@@ -90,7 +90,7 @@ function installTestBrowser(url: string) {
   };
 
   vi.stubGlobal("window", testWindow);
-  vi.stubGlobal("document", { title: "T4" });
+  vi.stubGlobal("document", { title: "N9" });
 
   return testWindow;
 }

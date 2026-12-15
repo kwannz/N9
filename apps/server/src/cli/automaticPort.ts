@@ -65,7 +65,7 @@ export const make = Effect.gen(function* () {
     }
     return yield* new CliError.UserError({
       cause:
-        "Windows is already using every port T4 tried. Pass --port or set T4CODE_PORT to a port Windows is not using.",
+        "Windows is already using every port N9 tried. Pass --port or set T4CODE_PORT to a port Windows is not using.",
     });
   });
 });

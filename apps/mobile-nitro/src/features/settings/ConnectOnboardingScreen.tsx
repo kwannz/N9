@@ -17,7 +17,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { optOutOfConnectOnboarding } from "./connectOnboarding.ts";
 import { CloudEnvironmentRows } from "./EnvironmentRows.tsx";
 
-/** apps/mobile's ConnectOnboardingRouteScreen: switch on the account's T4 Connect environments. */
+/** apps/mobile's ConnectOnboardingRouteScreen: switch on the account's N9 Connect environments. */
 export function ConnectOnboardingScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -75,7 +75,7 @@ export function ConnectOnboardingScreen() {
             style={{ background: theme.groupedCard, cornerRadius: 24 }}
           >
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-              {m(msg`Sign in to your T4 account to set up ${{ product: "T4 Connect" }}.`)}
+              {m(msg`Sign in to your N9 account to set up ${{ product: "N9 Connect" }}.`)}
             </Text>
           </View>
         ) : (

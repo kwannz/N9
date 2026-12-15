@@ -102,7 +102,7 @@ function CloudEnvironmentRowsContent(
     <View collapsable={false} className={cn("gap-3", showHeader && "mt-5")}>
       {showHeader ? (
         <View className="px-1">
-          <Text className="text-sm font-t4-bold uppercase text-foreground-muted">T4 Connect</Text>
+          <Text className="text-sm font-t4-bold uppercase text-foreground-muted">N9 Connect</Text>
         </View>
       ) : null}
 
@@ -161,7 +161,7 @@ function CloudEnvironmentRowsContent(
       !controller.relayDiscovery.isRefreshing ? (
         <View collapsable={false} className="gap-3 rounded-[24px] bg-grouped-card p-5">
           <Text className="text-base font-t4-bold text-foreground">
-            {gt`Could not load ${{ product: "T4 Connect" }} environments`}
+            {gt`Could not load ${{ product: "N9 Connect" }} environments`}
           </Text>
           <Text className="text-sm text-foreground-muted">{controller.relayDiscovery.error}</Text>
           {controller.relayDiscovery.errorTraceId ? (

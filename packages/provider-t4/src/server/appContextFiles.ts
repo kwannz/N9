@@ -66,7 +66,7 @@ const writeAppContextFile = Effect.fn("T4Harness.writeAppContextFile")(function*
       fileSystem.remove(temporary).pipe(
         Effect.ignore,
         Effect.andThen(
-          Effect.logWarning("T4 Harness could not write its appContext file", {
+          Effect.logWarning("N9 Harness could not write its appContext file", {
             threadId: input.threadId,
             cause,
           }),

@@ -152,6 +152,7 @@ import {
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadTasksLine } from "./ThreadTasksLine.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -1722,6 +1723,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   <ChildThreadApprovals threadRef={threadRef} />
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
+                  <ThreadTasksLine threadRef={threadRef} />
                   <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
                   <ThreadStatusPills

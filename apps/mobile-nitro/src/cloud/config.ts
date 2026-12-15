@@ -1,4 +1,4 @@
-// Personal build: no T4-hosted relay or identity is embedded. The relay origin stays a valid
+// Personal build: no N9-hosted relay or identity is embedded. The relay origin stays a valid
 // URL so request interception can parse it, but `.invalid` never resolves (RFC 6761).
 export const CLOUD_ENABLED = false;
 export const CLERK_PUBLISHABLE_KEY = "";

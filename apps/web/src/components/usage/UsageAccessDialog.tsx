@@ -197,7 +197,7 @@ function UsageAccessTitle() {
 }
 
 function UsageAccessIntro() {
-  return <T>T4 reads these from each agent, system-wide. Pick which agents to allow.</T>;
+  return <T>N9 reads these from each agent, system-wide. Pick which agents to allow.</T>;
 }
 
 function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices }) {

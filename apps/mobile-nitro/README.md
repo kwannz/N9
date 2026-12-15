@@ -1,14 +1,14 @@
-# T4 on Nitro UI (trial)
+# N9 on Nitro UI (trial)
 
 A trial port of the mobile client to [Nitro UI](https://github.com/margelo/nitro-ui) `0.4.0`, Margelo's
 Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app reuses
 `@t4tools/client-runtime` unchanged. Only the host layers in `src/platform`, `src/connection` and
 `src/cloud` are Nitro-specific.
 
-Scope: pair by link or sign in to T4 Connect; a cross-environment thread list; a thread view with
+Scope: pair by link or sign in to N9 Connect; a cross-environment thread list; a thread view with
 markdown, collapsed work and a keyboard-following, growing composer with dictation and a model picker;
 send a message; pull requests and issues across environments, with merge, approve, state actions and
-comments; usage (cost, tokens and limits); agent notifications through T4 Connect; `t4nitro://` links
+comments; usage (cost, tokens and limits); agent notifications through N9 Connect; `t4nitro://` links
 (`t4nitro-dev://` for Debug) to the RN app's paths that have a screen here; and the RN app's Settings
 list, minus pages that need native work (keyboard, language). Layout follows `apps/mobile`, and the
 colors come from its generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the

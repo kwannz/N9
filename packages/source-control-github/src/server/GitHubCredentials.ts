@@ -53,7 +53,7 @@ const SETTINGS = "Settings → Source control & issues";
  * through gh in a shell says nothing, and the repository stays unreachable from T4.
  */
 export const ACCESS_HINT_STAKES =
-  "Until then T4's own features stay broken for this repository, even if gh in a shell works, so the user needs to know.";
+  "Until then N9's own features stay broken for this repository, even if gh in a shell works, so the user needs to know.";
 
 /** A GitHub login, with the underscore enterprise-managed ones carry. Tokens are longer. */
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
@@ -71,13 +71,13 @@ export function credentialAccessHint(input: {
   const as = account === undefined ? "" : ` (account ${account})`;
   switch (source) {
     case "gh":
-      return `T4 used ${account === undefined ? "the active gh account" : `the gh account ${account}`} for ${host}. If another account can see it, pick that account in ${SETTINGS}.`;
+      return `N9 used ${account === undefined ? "the active gh account" : `the gh account ${account}`} for ${host}. If another account can see it, pick that account in ${SETTINGS}.`;
     case "settings":
-      return `T4 used the token saved in Settings for ${host}${as}. If another account can see it, replace the token in ${SETTINGS}.`;
+      return `N9 used the token saved in Settings for ${host}${as}. If another account can see it, replace the token in ${SETTINGS}.`;
     case "env":
-      return `T4 used the server's environment token for ${host}${as}, which outranks the account picked in ${SETTINGS}. If another account can see it, change or unset that token.`;
+      return `N9 used the server's environment token for ${host}${as}, which outranks the account picked in ${SETTINGS}. If another account can see it, change or unset that token.`;
     case "app":
-      return `T4 used its ${GitHubClient.APP_SIGN_IN.appName} sign-in for ${host}${as}, which reaches only repositories where the app is installed. Change how T4 signs in under ${SETTINGS}.`;
+      return `N9 used its ${GitHubClient.APP_SIGN_IN.appName} sign-in for ${host}${as}, which reaches only repositories where the app is installed. Change how N9 signs in under ${SETTINGS}.`;
     case undefined:
       return `If another GitHub account can see it, pick that account in ${SETTINGS}.`;
   }

@@ -1,0 +1,96 @@
+---
+// 职责：/faq 页（每个语种一份），分组问答 + FAQPage 结构化数据。
+// 边界：文案全部来自 i18n `faq` 命名空间；列表渲染复用 FaqList 组件。
+// 不变量：JSON-LD 与页面可见问答来自同一数组，二者永不偏离。
+import FaqList from "../../components/FaqList.astro";
+import Layout from "../../layouts/Layout.astro";
+import { messagesFor } from "../../i18n";
+import { localeStaticPaths, localizedHref } from "../../i18n/locales";
+import { breadcrumbJsonLd, faqJsonLd } from "../../lib/seo";
+
+export const getStaticPaths = localeStaticPaths;
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).faq;
+const allItems = t.groups.flatMap((group) => group.items);
+---
+
+<Layout
+  title={t.title}
+  description={t.description}
+  jsonLd={[
+    faqJsonLd(
+      { path: localizedHref(locale, "/faq"), name: t.heading, description: t.description, inLanguage: locale },
+      allItems,
+    ),
+    breadcrumbJsonLd([
+      { name: "N9", path: localizedHref(locale, "/") },
+      { name: t.breadcrumb, path: localizedHref(locale, "/faq") },
+    ]),
+  ]}
+  locale={locale}
+  localizedPath="/faq"
+>
+  <div class="container faq-page">
+    <header class="faq-head" data-rise>
+      <h1 class="display">{t.heading}</h1>
+      <p>{t.intro}</p>
+    </header>
+
+    {t.groups.map((group, index) => (
+      <section class="faq-group" data-rise style={`--d:${80 + index * 60}ms`}>
+        <h2>{group.title}</h2>
+        <FaqList items={group.items} />
+      </section>
+    ))}
+
+    <p class="faq-docs">
+      {t.docsCta} <a href="/docs">{t.docsLink} →</a>
+    </p>
+  </div>
+</Layout>
+
+<style>
+  .faq-page {
+    max-width: 860px;
+    padding-top: 140px;
+    padding-bottom: 120px;
+  }
+  .faq-head {
+    margin-bottom: 56px;
+  }
+  .faq-head h1 {
+    font-size: clamp(36px, 6vw, 56px);
+  }
+  .faq-head p {
+    margin-top: 14px;
+    color: var(--fg-muted);
+    font-size: 17px;
+  }
+  .faq-group + .faq-group {
+    margin-top: 48px;
+  }
+  .faq-group h2 {
+    margin-bottom: 8px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--fg-dim);
+  }
+  .faq-docs {
+    margin-top: 64px;
+    color: var(--fg-muted);
+  }
+  .faq-docs a {
+    color: var(--fg);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  @media (max-width: 820px) {
+    .faq-page {
+      padding: 110px 20px 80px;
+    }
+  }
+</style>

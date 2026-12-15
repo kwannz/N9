@@ -197,7 +197,7 @@ function environmentTranscriber(
       if (!native?.decodeRecording)
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: m(msg("Update T4 to transcribe on an environment.")),
+          message: m(msg("Update N9 to transcribe on an environment.")),
         });
       return native.decodeRecording(uri);
     },

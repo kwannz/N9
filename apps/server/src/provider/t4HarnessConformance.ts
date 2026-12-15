@@ -126,14 +126,14 @@ export function resolveT4HarnessProbeTarget(input: {
       ok: false,
       error: fail(
         "wrong_driver",
-        "Admission probes only run for T4 Harness instances. This instance uses a different driver.",
+        "Admission probes only run for N9 Harness instances. This instance uses a different driver.",
       ),
     };
   }
   if (input.settings.t4HarnessEnabled !== true) {
     return {
       ok: false,
-      error: fail("disabled", "T4 Harness is off in Settings → Labs."),
+      error: fail("disabled", "N9 Harness is off in Settings → Labs."),
     };
   }
   if (!resolveProviderInstanceEnabled(instance)) {

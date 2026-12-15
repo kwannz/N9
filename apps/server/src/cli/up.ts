@@ -126,7 +126,7 @@ const needsRestart = (before: Routes, after: Routes) =>
   after.lan !== before.lan || (after.connect && !before.connect);
 
 const CHOICES = {
-  connect: { title: "T4 Connect", description: "Creates a tunnel to control your PC." },
+  connect: { title: "N9 Connect", description: "Creates a tunnel to control your PC." },
   lan: { title: "Local network", description: "LAN and tailnet. Pairing code required." },
 } satisfies Record<Route, { readonly title: string; readonly description: string }>;
 
@@ -153,7 +153,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
   // This home's access settings reach no service, so only the service is shown.
   if (service.otherBaseDir !== undefined) {
     return [
-      `  ${"Service".padEnd(15)}installed for another T4 home · ${service.otherBaseDir}`,
+      `  ${"Service".padEnd(15)}installed for another N9 home · ${service.otherBaseDir}`,
       "",
       `Pass \`${BootService.formatBootServiceBaseDirOption(service.otherBaseDir)}\` to manage it.`,
     ].join("\n");
@@ -171,9 +171,9 @@ const formatSetup = (setup: Setup, hints: Hints) => {
       ? []
       : [
           [
-            "T4 Connect",
+            "N9 Connect",
             setup.connect
-              ? "on · your T4 account"
+              ? "on · your N9 account"
               : setup.connectRevoked
                 ? `off · link revoked. Run \`${hints.connect}\`.`
                 : "off",
@@ -207,15 +207,15 @@ const formatSetup = (setup: Setup, hints: Hints) => {
 const formatNextSteps = (routes: Routes, serviceInstalled: boolean, hints: Hints) =>
   [
     ...(routes.connect
-      ? ["On your other device, sign in to T4 Connect with the same account."]
+      ? ["On your other device, sign in to N9 Connect with the same account."]
       : []),
     ...(routes.lan ? [`Run \`${hints.pair}\`. Use the code on your other device.`] : []),
     ...(routes.connect || routes.lan
       ? []
       : [
           serviceInstalled
-            ? "Remote access is off. T4 still runs here in the background."
-            : `Remote access is off. Run \`${hints.run}\` to use T4 here.`,
+            ? "Remote access is off. N9 still runs here in the background."
+            : `Remote access is off. Run \`${hints.run}\` to use N9 here.`,
         ]),
   ].join("\n");
 
@@ -246,7 +246,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   if (before.connect === null && Option.getOrElse(flags.connect, () => false)) {
     return yield* new CliError.UserError({
       cause: "connect",
-      userMessage: "T4 Connect is unavailable in this build.",
+      userMessage: "N9 Connect is unavailable in this build.",
     });
   }
 
@@ -319,7 +319,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     const confirmed = yield* Prompt.run(
       Prompt.Confirm({
         message: update
-          ? "Update and restart T4? Running agent turns will stop."
+          ? "Update and restart N9? Running agent turns will stop."
           : "Apply changes and restart? Running agent turns will stop.",
         initial: true,
       }),
@@ -334,7 +334,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     });
     if (linked === null) return;
     yield* Console.log(
-      `✓ Signed in to T4 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
+      `✓ Signed in to N9 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
     );
   }
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
@@ -394,7 +394,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       yield* Console.log(`Keeping installed service version t4@${installedVersion}.`);
     }
     if (update && !interactive) {
-      yield* Console.log("Updating T4. Running agent turns will stop.");
+      yield* Console.log("Updating N9. Running agent turns will stop.");
     }
     const result = newer
       ? ({ changed: false } as const)
@@ -423,16 +423,16 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         (yield* Prompt.run(
           Prompt.Confirm({
             message:
-              "The running service still has T4 Connect on. Restart it? Running agent turns will stop.",
+              "The running service still has N9 Connect on. Restart it? Running agent turns will stop.",
             initial: true,
           }),
         ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) })));
       if (!confirmed) {
         const { command } = yield* resolveHostCliCommand("service restart", baseDirArgs);
-        yield* Console.log(`Run \`${command}\` to turn T4 Connect off.`);
+        yield* Console.log(`Run \`${command}\` to turn N9 Connect off.`);
       } else {
         if (!interactive && !stopped) {
-          yield* Console.log("Restarting T4. Running agent turns will stop.");
+          yield* Console.log("Restarting N9. Running agent turns will stop.");
         }
         const outcome = yield* service.restart.pipe(Effect.tapError(() => rollBack));
         if (outcome === "queued") {
@@ -464,7 +464,7 @@ export const upCommand = Command.make("up", {
   ...projectLocationFlags,
   connect: Flag.Boolean("connect").pipe(
     Flag.withDescription(
-      "Allow access through T4 Connect with your T4 account. Turn off with --no-connect.",
+      "Allow access through N9 Connect with your N9 account. Turn off with --no-connect.",
     ),
     Flag.optional,
   ),
@@ -476,19 +476,19 @@ export const upCommand = Command.make("up", {
   ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
-      "Ask nothing. Keep the access settings; a new machine gets T4 Connect. A restart stops running agent turns.",
+      "Ask nothing. Keep the access settings; a new machine gets N9 Connect. A restart stops running agent turns.",
     ),
     Flag.withDefault(false),
   ),
   headless: headlessFlag,
 }).pipe(
-  Command.withShortDescription("Set up remote access and the T4 background service."),
+  Command.withShortDescription("Set up remote access and the N9 background service."),
   Command.withDescription(
-    "Set up remote access and the T4 background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
+    "Set up remote access and the N9 background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
   ),
   Command.withExamples([
     { command: "t4 up", description: "Choose remote access." },
-    { command: "t4 up --connect", description: "Turn on T4 Connect. Keep other settings." },
+    { command: "t4 up --connect", description: "Turn on N9 Connect. Keep other settings." },
     { command: "t4 up --lan", description: "Allow LAN access with pairing codes." },
     { command: "t4 up --no-lan", description: "Stop LAN access." },
     { command: "t4 up --yes", description: "Take the defaults with no questions." },
@@ -503,10 +503,10 @@ export const connectCommand = Command.make("connect", {
   ...hostRequestFlags,
 }).pipe(
   Command.withDescription(
-    "Set up T4 Connect for this machine. Same as `t4 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
+    "Set up N9 Connect for this machine. Same as `t4 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
   ),
   Command.withExamples([
-    { command: "t4 connect", description: "Sign in here and turn on T4 Connect." },
+    { command: "t4 connect", description: "Sign in here and turn on N9 Connect." },
     {
       command: "t4 connect --for you@example.com --json",
       description: "Ask to join that account. Approve from a signed-in device, even hours later.",

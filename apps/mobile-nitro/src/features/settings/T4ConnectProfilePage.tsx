@@ -171,7 +171,7 @@ function HostRequestRows() {
               </Text>
               {muted(
                 "reported",
-                m(msg`Reported: ${{ platform }} ${{ arch }}, ${{ product: "T4" }} ${{ version }}`),
+                m(msg`Reported: ${{ platform }} ${{ arch }}, ${{ product: "N9" }} ${{ version }}`),
               )}
               {observed ? muted("observed", m(msg`Seen from ${{ observed }}`)) : null}
               {muted("age", m(msg`Requested ${{ time: relativeTime(request.createdAt, now, m) }}`))}
@@ -292,7 +292,7 @@ Trace ID: ${{ traceId }}`)
     const confirmed = await confirmAlert({
       title: mNow(msg("Deregister server?")),
       message: mNow(
-        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T4 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "N9 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
       ),
       confirmTitle: mNow(msg("Deregister")),
       destructive: true,
@@ -317,7 +317,7 @@ Trace ID: ${{ traceId }}`)
     rows.push(
       <ClerkRow
         key="error"
-        title={m(msg`Could not load ${{ product: "T4 Connect" }} environments`)}
+        title={m(msg`Could not load ${{ product: "N9 Connect" }} environments`)}
         subtitle={environmentsState.error}
       />,
     );
@@ -346,7 +346,7 @@ Trace ID: ${{ traceId }}`)
         key="empty"
         title={m(msg("No servers registered"))}
         subtitle={m(
-          msg`Link a server from its local Settings to reach it through ${{ product: "T4 Connect" }}.`,
+          msg`Link a server from its local Settings to reach it through ${{ product: "N9 Connect" }}.`,
         )}
       />,
     );
@@ -464,7 +464,7 @@ function ClerkRow(props: {
 
 let connectPage: ViewController | undefined;
 
-/** Opens apps/mobile's T4 Account sheet. The T4 Connect page's React root is made once and reused. */
+/** Opens apps/mobile's N9 Account sheet. The N9 Connect page's React root is made once and reused. */
 export function openAccount(): void {
   if (connectPage === undefined) {
     connectPage = new ViewController();

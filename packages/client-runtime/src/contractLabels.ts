@@ -75,13 +75,13 @@ export function projectCloneProgressSummary(
 
 /** @public */
 export function managedUpdatesMessage(organization: string, resolve: M = mFallback): string {
-  return resolve(msg`${{ organization }} manages T4 updates.`);
+  return resolve(msg`${{ organization }} manages N9 updates.`);
 }
 
 /** @public */
 export function managedNightlyDeniedMessage(organization: string, resolve: M = mFallback): string {
   return resolve(
-    msg`${{ organization }} manages T4 updates. Only stable releases can be installed.`,
+    msg`${{ organization }} manages N9 updates. Only stable releases can be installed.`,
   );
 }
 
@@ -165,7 +165,7 @@ function managedCapabilityDeniedMessage(
         msg`${{ organization }}'s policy does not allow connecting from other devices.`,
       );
     case "connect":
-      return resolve(msg`${{ organization }}'s policy does not allow T4 Connect.`);
+      return resolve(msg`${{ organization }}'s policy does not allow N9 Connect.`);
     case "webhookTasks":
       return resolve(msg`${{ organization }}'s policy does not allow webhook tasks.`);
     case "browserCookieImport":
@@ -217,7 +217,7 @@ const BROWSER_IMPORT_FAILURE_MESSAGES: Record<BrowserImportFailureReason, string
     "No encryption key in your Keychain. Sign in to that browser once, then retry.",
   ),
   needsFullDiskAccess: msg(
-    "Give T4 Full Disk Access in System Settings → Privacy & Security, then retry.",
+    "Give N9 Full Disk Access in System Settings → Privacy & Security, then retry.",
   ),
   browserRunning: msg("Quit the browser first so its cookie database can be read."),
   unsupportedPlatform: msg("Importing from this browser isn't possible on this platform."),

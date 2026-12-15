@@ -1,24 +1,24 @@
 # Remote access
 
-Drive T4 from your phone, browser (`app.t4.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+Drive N9 from your phone, browser (`app.t4.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
-## T4 Connect (recommended)
+## N9 Connect (recommended)
 
-T4 Connect links your host to your other devices without router port-forwarding.
+N9 Connect links your host to your other devices without router port-forwarding.
 
-- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T4 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
+- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **N9 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
 - **CLI / headless host**: Run `t4 up` (or `t4 connect` / `t4 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t4 status [--json]`.
-- **Other devices**: Sign in to the same T4 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+- **Other devices**: Sign in to the same N9 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
 ### Add a machine without signing in on it
 
-On the machine you want to add, run this command with a verified email address on your T4 account. Check the address carefully. Whoever owns it can approve the request and control this machine.
+On the machine you want to add, run this command with a verified email address on your N9 account. Check the address carefully. Whoever owns it can approve the request and control this machine.
 
 ```sh
 t4 connect --for you@example.com
 ```
 
-Save the code the command prints. You can close the terminal. Within 7 days, open your account menu → **T4 Connect** on a signed-in device. Check that the code matches before you approve the machine. The background service connects it automatically.
+Save the code the command prints. You can close the terminal. Within 7 days, open your account menu → **N9 Connect** on a signed-in device. Check that the code matches before you approve the machine. The background service connects it automatically.
 
 Run `t4 connect request status` to check progress or `t4 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
 
@@ -28,24 +28,24 @@ Environments use their machine's name. To rename one on every device, choose **R
 
 ### Approve new devices
 
-By default, any device signed into your T4 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `t4 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `t4 auth connect-device revoke <code>`.
+By default, any device signed into your N9 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `t4 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `t4 auth connect-device revoke <code>`.
 
 ### More machines with T4 Chat
 
-Free T4 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T4 Chat account from your account menu → **T4 Chat → Link T4 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+Free N9 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T4 Chat account from your account menu → **T4 Chat → Link T4 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
 
 ## Pair over a LAN or private network
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
 - **CLI host**: Run `t4 up --lan` (background service) or `t4 serve --lan` (foreground), then run `t4 pair` to generate a QR code / pairing URL (`t4code://pair` opens directly in the desktop app).
-- **Hosted web app (`app.t4.codes`)**: Requires an HTTPS endpoint (T4 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **Hosted web app (`app.t4.codes`)**: Requires an HTTPS endpoint (N9 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T4 Connect). T4 automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T4 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, N9 Connect). N9 automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above N9 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
 
-Routes T4 finds for a machine you added through T4 Connect still sign in through T4 Connect, so they stop working if T4 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T4 Connect. The button appears only when the machine runs a T4 version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T4 Connect, or switching accounts, removes these routes from the device.
+Routes N9 finds for a machine you added through N9 Connect still sign in through N9 Connect, so they stop working if N9 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through N9 Connect. The button appears only when the machine runs an N9 version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of N9 Connect, or switching accounts, removes these routes from the device.
 
 ### Tailscale HTTPS
 
@@ -60,16 +60,16 @@ On web and desktop with 2+ connected machines, enable **Settings → Environment
 
 ### Machines that are often offline
 
-T4 learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
+N9 learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T4 downloads its runtime to `~/.t4/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
+In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). N9 downloads its runtime to `~/.t4/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
 
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
 - Revoke unused SSH sessions in **Settings → Sharing & access** or `t4 auth session revoke <id>`.
-- If you open the T4 app on the host itself while a server started over SSH uses the host's default T4 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer T4 version is left running, and the app explains how to stop it.
+- If you open the N9 app on the host itself while a server started over SSH uses the host's default N9 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer N9 version is left running, and the app explains how to stop it.
 
 ## Browser on a remote environment
 
@@ -80,7 +80,7 @@ Browser tabs belong to the host environment so you and your agents share them fr
 - **Open on this device (mobile)**: Tap **Open on this device** on a streamed `localhost` tab or long-press a `localhost` link in chat for native touch scrolling.
 - **Disable preview tunnel**: Turn off **Settings → Sharing & access → Preview tunnel** on the host (or via [managed policy](./managed-policy.md#other-capabilities)) to disable port forwarding and **Open on this device** (streamed tabs continue working).
 - **Take control**: Click **Take control** before typing into an agent's tab, and release control when done.
-- **Local servers**: T4 lists listening ports from your terminals and agents as `http://localhost:<port>` (set a script's **Preview URL** for HTTPS or subpaths). Disable discovery with `T4CODE_PORT_DISCOVERY=0`.
+- **Local servers**: N9 lists listening ports from your terminals and agents as `http://localhost:<port>` (set a script's **Preview URL** for HTTPS or subpaths). Disable discovery with `T4CODE_PORT_DISCOVERY=0`.
 
 ### Browser host setup
 
@@ -90,11 +90,11 @@ The first server browser tab downloads ~120 MB headless Chromium (shared with [H
 sudo t4 browser setup
 ```
 
-This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the T4 server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `T4CODE_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
+This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the N9 server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `T4CODE_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
 
 ## Link another environment
 
-Link two T4 machines so agents on one can launch, message, delegate to, and manage threads on the other.
+Link two N9 machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
 1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t4 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
@@ -118,7 +118,7 @@ The thread continues there in a new worktree of the project with the same reposi
 
 If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A thread whose folder is not a Git repository with at least one commit cannot move.
 
-Update T4 on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
+Update N9 on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
 
 Git LFS files arrive as pointers. To download their contents, the other machine needs Git LFS installed and a trusted LFS endpoint. If the agent cannot verify the endpoint, it will ask you to confirm it before downloading.
 
@@ -135,13 +135,13 @@ Over a link with less than full access, the thread arrives limited the way that 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t4 auth --help`.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t4 pair`, `t4 auth pairing create`, or `t4 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from T4 Connect**: Open your account menu → **T4 Connect → Deregister** (or `t4 connect unlink` / `t4 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
+- **Deregister from N9 Connect**: Open your account menu → **N9 Connect → Deregister** (or `t4 connect unlink` / `t4 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only
 
-Switch off **Settings → Environments → Local environment** in the desktop app to run with no local server, WSL backend, or incoming connections while continuing to drive remote hosts (if a local background service uses the same T4 home, **Open in** still works locally).
+Switch off **Settings → Environments → Local environment** in the desktop app to run with no local server, WSL backend, or incoming connections while continuing to drive remote hosts (if a local background service uses the same N9 home, **Open in** still works locally).
 
 ## Troubleshooting
 
-See [T4 Connect troubleshooting](./t4-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+See [N9 Connect troubleshooting](./t4-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.

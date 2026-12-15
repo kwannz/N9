@@ -391,7 +391,7 @@ describe("t4 pair", () => {
         const rendered = String(
           typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
         );
-        assert.include(rendered, "No running T4 server found.");
+        assert.include(rendered, "No running N9 server found.");
         for (const subcommand of ["serve", "connect"]) {
           const { command } = yield* resolveHostCliCommand(subcommand, ["--base-dir", baseDir]);
           assert.include(rendered, `\`${command}\``);
@@ -431,7 +431,7 @@ describe("t4 pair", () => {
           ),
         );
 
-        assert.include(String(error), "No running T4 server found.");
+        assert.include(String(error), "No running N9 server found.");
         assert.notInclude(String(error), sharedHome);
         assert.deepEqual(NodeFS.readdirSync(NodePath.join(sharedHome, "userdata")), [
           "server-runtime.json",

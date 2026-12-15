@@ -18,7 +18,7 @@ export function detectPlatform(userAgent: string, maxTouchPoints: number): Platf
 }
 
 export function getMobileStoreUrl(platform: Platform): string | null {
-  if (platform.os === "ios") return IOS_APP_STORE_URL;
-  if (platform.os === "android") return ANDROID_PLAY_STORE_URL;
+  if (platform.os === "ios") return IOS_APP_STORE_URL ?? null;
+  if (platform.os === "android") return ANDROID_PLAY_STORE_URL ?? null;
   return null;
 }

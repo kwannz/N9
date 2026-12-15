@@ -5,8 +5,8 @@ package = JSON.parse(File.read(File.join(__dir__, 'package.json')))
 Pod::Spec.new do |s|
   s.name = 'T4TerminalNative'
   s.version = package['version']
-  s.summary = 'Native terminal surface for T4 mobile.'
-  s.description = 'Native terminal surface bridge used by the T4 React Native app.'
+  s.summary = 'Native terminal surface for N9 mobile.'
+  s.description = 'Native terminal surface bridge used by the N9 React Native app.'
   s.homepage = 'https://t4tools.com'
   s.license = { :type => 'UNLICENSED' }
   s.author = { 'T4' => 'hello@t4tools.com' }

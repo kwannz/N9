@@ -1114,7 +1114,7 @@ const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvid
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Codex is disabled in T4 settings.",
+        message: "Codex is disabled in N9 settings.",
       },
     });
   }
@@ -1217,7 +1217,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Codex is disabled in T4 settings.",
+        message: "Codex is disabled in N9 settings.",
       },
     });
   }

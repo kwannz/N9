@@ -129,7 +129,7 @@ export function buildComposerSlashCommandItems(
     readonly hasThread: boolean;
     readonly hasCompactableConversation?: boolean;
     readonly offersUsageLimits?: boolean;
-    /** T4's `/clear` replaces the provider's, which would clear a session T4 still treats as live. */
+    /** N9's `/clear` replaces the provider's, which would clear a session N9 still treats as live. */
     readonly offersFreshSession?: boolean;
     readonly offersSideChat?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
@@ -154,7 +154,7 @@ export function buildComposerSlashCommandItems(
       ]
     : [];
 
-  // Providers expand commands only at the start of a message. T4 commands
+  // Providers expand commands only at the start of a message. N9 commands
   // change local state and do not have this restriction, except `/clear`.
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {

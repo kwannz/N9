@@ -1,13 +1,13 @@
-# Install T4
+# Install N9
 
 > This is a personal build. The hosted installers, package-manager taps, and store listings
 > below install the official app, not this checkout. Build from source instead.
 
-T4 runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install T4 on the machine where your agents will run first.
+N9 runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install N9 on the machine where your agents will run first.
 
 ## Requirements
 
-You need at least one installed, authenticated coding agent (provider) before starting a thread. You can launch T4 first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**.
+You need at least one installed, authenticated coding agent (provider) before starting a thread. You can launch N9 first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**.
 
 ## Command line
 
@@ -72,7 +72,7 @@ The desktop app bundles `t4` and sets it up on first launch (manage anytime unde
 
 ### Windows Subsystem for Linux
 
-Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). T4 manages its own server runtime inside WSL automatically.
+Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). N9 manages its own server runtime inside WSL automatically.
 
 ## Mobile app
 
@@ -104,7 +104,7 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 
 ### Provider check timeouts
 
-If a working CLI times out during T4's readiness check, increase its probe deadline (in milliseconds) in the server's environment (or systemd override / `service.env`) and restart:
+If a working CLI times out during N9's readiness check, increase its probe deadline (in milliseconds) in the server's environment (or systemd override / `service.env`) and restart:
 
 ```bash
 T4CODE_CODEX_PROBE_TIMEOUT_MS=60000 T4CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t4 serve
@@ -125,8 +125,8 @@ T4CODE_CODEX_PROBE_TIMEOUT_MS=60000 T4CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t4 serv
 
 ## Next steps
 
-- [User guide index](./README.md): overview of how T4 works.
+- [User guide index](./README.md): overview of how N9 works.
 - [Working with threads](./thread-sidebar.md): start tasks and organize parallel work.
 - [Permission modes](./permission-modes.md): control when agents ask before acting.
 - [Remote access](./remote-access.md): connect from another device.
-- [Updating T4](./updating.md): keep apps, servers, and providers up to date.
+- [Updating N9](./updating.md): keep apps, servers, and providers up to date.

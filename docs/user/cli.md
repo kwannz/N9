@@ -1,8 +1,8 @@
 # CLI reference (`t4`)
 
-The `t4` command runs and manages T4 servers, background services, remote access, threads, workflows, and diagnostics. Run `t4 --help` or `t4 <command> --help` for full flags.
+The `t4` command runs and manages N9 servers, background services, remote access, threads, workflows, and diagnostics. Run `t4 --help` or `t4 <command> --help` for full flags.
 
-See [Install T4](./install.md#command-line) for installation (`curl -fsSL https://t4.codes/install.sh | sh`, `irm https://t4.codes/install.ps1 | iex`, or `npx t4@latest`).
+See [Install N9](./install.md#command-line) for installation (`curl -fsSL https://t4.codes/install.sh | sh`, `irm https://t4.codes/install.ps1 | iex`, or `npx t4@latest`).
 
 ## Running and connecting
 
@@ -11,8 +11,8 @@ See [Install T4](./install.md#command-line) for installation (`curl -fsSL https:
 | `t4 [path]` / `t4 start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
 | `t4 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
 | `t4 app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                 |
-| `t4 up`                  | Interactive setup for remote access (T4 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
-| `t4 connect`             | Manage T4 Connect (`t4 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                     |
+| `t4 up`                  | Interactive setup for remote access (N9 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
+| `t4 connect`             | Manage N9 Connect (`t4 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                     |
 | `t4 status`              | Show how other devices can reach this host (`--json`).                                                                           |
 | `t4 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
 
@@ -38,7 +38,7 @@ See [Install T4](./install.md#command-line) for installation (`curl -fsSL https:
 | Command          | Description                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `t4 environment` | Name this environment on every device (`t4 environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
-| `t4 auth`        | Manage pairing codes, sessions, and T4 Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`).                                |
+| `t4 auth`        | Manage pairing codes, sessions, and N9 Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`).                                |
 | `t4 theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                   |
 | `t4 policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                             |
 
@@ -49,5 +49,5 @@ See [Install T4](./install.md#command-line) for installation (`curl -fsSL https:
 | `t4 doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
 | `t4 browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
 | `t4 trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
-| `t4 triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the T4 triage playbook.                    |
+| `t4 triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the N9 triage playbook.                    |
 | `t4 feedback`      | Send or inspect agent feedback reports (`list [--json]`, `--kind`, `--subject`, `--expected`, `--actual`). |

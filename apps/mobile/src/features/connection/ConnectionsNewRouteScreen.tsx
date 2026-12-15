@@ -231,7 +231,7 @@ function PairingForm({
       <Button
         fullWidth
         tone="primary"
-        label={gt`Sign in to ${{ product: "T4 Connect" }}`}
+        label={gt`Sign in to ${{ product: "N9 Connect" }}`}
         disabled={account === "loading"}
         onPress={() => navigation.navigate("SettingsAuth")}
       />

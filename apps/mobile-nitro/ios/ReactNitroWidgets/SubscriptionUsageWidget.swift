@@ -75,7 +75,7 @@ struct SubscriptionUsageTimelineProvider: AppIntentTimelineProvider {
     ).sorted()
 
     let dates = [nowMs] + deadlines
-    let refreshLabel = payload.text?.refresh ?? "Open T4 to refresh"
+    let refreshLabel = payload.text?.refresh ?? "Open N9 to refresh"
     let entries = dates.map { timestampMs -> SubscriptionUsageEntry in
       var entryPayload = payload
       entryPayload.providers = payload.providers.map { provider in
@@ -155,29 +155,29 @@ private struct SubscriptionUsageWidgetView: View {
       ?? Color(hex: appearance == .light ? "#dc2626" : "#fca5a5")
 
     let text = props?.text
-    let refreshText = text?.refresh ?? "Open T4 to refresh"
+    let refreshText = text?.refresh ?? "Open N9 to refresh"
     let noSessionText = text?.noSessionLimit ?? "No session limit reported"
     let noWeeklyText = text?.noWeeklyLimit ?? "No weekly limit reported"
     let subscriptionRemainingText = text?.subscriptionRemaining ?? "Subscription remaining"
     let percentLeftTemplate = text?.percentLeft ?? "{remaining}% left"
     let notApplicableText = text?.notApplicable ?? "N/A"
-    let openAppText = text?.openApp ?? "Open T4"
+    let openAppText = text?.openApp ?? "Open N9"
     let noLimitsText = text?.noLimits ?? "No subscription limits available."
     let asOfTemplate = text?.asOf ?? "As of {time}"
-    let tapToConnectText = text?.tapToConnect ?? "Tap to connect in T4"
+    let tapToConnectText = text?.tapToConnect ?? "Tap to connect in N9"
     let moreInApp = text?.moreInApp ?? [:]
 
     let providers = props?.providers ?? [
       SubscriptionUsageProvider(
         name: "Codex",
-        detail: "Open T4 to connect",
+        detail: "Open N9 to connect",
         windows: [],
         expiresAt: 0,
         totalWindows: 0
       ),
       SubscriptionUsageProvider(
         name: "Claude",
-        detail: "Open T4 to connect",
+        detail: "Open N9 to connect",
         windows: [],
         expiresAt: 0,
         totalWindows: 0
@@ -410,7 +410,7 @@ private struct SubscriptionUsageWidgetView: View {
         }
 
         if !compact && !stale && hiddenCount > 0 {
-          Text(moreInApp[String(hiddenCount)] ?? "\(hiddenCount) more in T4")
+          Text(moreInApp[String(hiddenCount)] ?? "\(hiddenCount) more in N9")
             .font(.caption2)
             .foregroundStyle(secondaryColor)
             .lineLimit(1)

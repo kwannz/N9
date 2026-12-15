@@ -23,7 +23,8 @@ export type RelayStationPresetId =
   | "responses-relay"
   | "openrouter"
   | "deepseek"
-  | "siliconflow";
+  | "siliconflow"
+  | "noexp";
 
 export interface RelayStationPreset {
   readonly id: RelayStationPresetId;
@@ -43,6 +44,8 @@ export interface RelayStationPreset {
   readonly claudeEffortLevel: string | null;
   readonly claudeAutoCompactWindow: string | null;
   readonly t4DefaultModels: ReadonlyArray<string>;
+  /** Codex 只走 Responses；只有确知提供 `/v1/responses` 的固定端点才填，其余为 null。 */
+  readonly codexBaseUrl: string | null;
 }
 
 const DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL = "max";
@@ -66,6 +69,23 @@ export const RELAY_STATION_PRESETS = [
     claudeEffortLevel: DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL,
     claudeAutoCompactWindow: DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW,
     t4DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
+    codexBaseUrl: null,
+  },
+  {
+    id: "noexp",
+    displayName: "NOEXP",
+    protocol: "openai-responses",
+    baseUrlPlaceholder: "https://ai.noexp.net/v1",
+    defaultBaseUrl: "https://ai.noexp.net/v1",
+    binaryPath: "pi",
+    supportsClaudeCode: true,
+    claudeBaseUrl: "https://ai.noexp.net",
+    claudeBaseUrlPlaceholder: "https://ai.noexp.net",
+    claudeDefaultModels: [],
+    claudeEffortLevel: null,
+    claudeAutoCompactWindow: null,
+    t4DefaultModels: [],
+    codexBaseUrl: "https://ai.noexp.net/v1",
   },
   {
     id: "newapi-openai",
@@ -81,6 +101,7 @@ export const RELAY_STATION_PRESETS = [
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
     t4DefaultModels: [],
+    codexBaseUrl: null,
   },
   {
     id: "openrouter",
@@ -96,6 +117,7 @@ export const RELAY_STATION_PRESETS = [
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
     t4DefaultModels: [],
+    codexBaseUrl: null,
   },
   {
     id: "siliconflow",
@@ -111,6 +133,7 @@ export const RELAY_STATION_PRESETS = [
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
     t4DefaultModels: [],
+    codexBaseUrl: null,
   },
   {
     id: "anthropic-relay",
@@ -126,6 +149,7 @@ export const RELAY_STATION_PRESETS = [
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
     t4DefaultModels: [],
+    codexBaseUrl: null,
   },
   {
     id: "responses-relay",
@@ -141,6 +165,7 @@ export const RELAY_STATION_PRESETS = [
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
     t4DefaultModels: [],
+    codexBaseUrl: null,
   },
 ] as const satisfies ReadonlyArray<RelayStationPreset>;
 
@@ -150,6 +175,11 @@ export function relayPresetsForRuntime(
   return runtime === "claudeAgent"
     ? RELAY_STATION_PRESETS.filter((preset) => preset.supportsClaudeCode)
     : RELAY_STATION_PRESETS;
+}
+
+/** Codex 实例卡片可一键套用的预设：只列有固定 Responses 端点的。 */
+export function codexRelayPresets(): ReadonlyArray<RelayStationPreset> {
+  return RELAY_STATION_PRESETS.filter((preset) => preset.codexBaseUrl !== null);
 }
 
 export function relayPresetBaseUrl(

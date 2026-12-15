@@ -117,12 +117,12 @@ describe("mention links", () => {
     expect(mentionLinkTarget("$HOME", skills, models)).toBeNull();
   });
 
-  it("draws a T4 Harness model pill with its own logo and accent", () => {
+  it("draws an N9 Harness model pill with its own logo and accent", () => {
     const t4Models = [
       {
         source: "model:t4/muse-spark",
         label: "Muse Spark",
-        providerLabel: "T4 Harness",
+        providerLabel: "N9 Harness",
         driver: "t4",
       },
     ];
@@ -137,7 +137,7 @@ describe("mention links", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
       url: "model:t4/muse-spark",
-      color: "#2563EB",
+      color: "#006B50",
       icon: "context-chip-icons/provider-t4.png",
     });
     expect(entries[0]!.iconTint).toBeUndefined();

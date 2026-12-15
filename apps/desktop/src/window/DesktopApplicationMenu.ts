@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { DesktopUpdateChannel } from "@t4tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type DesktopUpdateChannel } from "@t4tools/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -93,7 +93,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       type: "info",
       title: m(msg("You're up to date!")),
       message: m(
-        msg`T4 ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+        msg`N9 ${{ version: updateState.currentVersion }} is currently the newest version available.`,
       ),
       buttons: [m(msg("OK"))],
     });
@@ -103,9 +103,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update available")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of T4 is available."))
-          : m(msg`T4 ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running T4 ${{ version: updateState.currentVersion }}.`),
+          ? m(msg("A new version of N9 is available."))
+          : m(msg`N9 ${{ version: updateState.availableVersion }} is available.`),
+      detail: m(msg`You're running N9 ${{ version: updateState.currentVersion }}.`),
       buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -117,8 +117,8 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update downloading")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of T4 is already downloading."))
-          : m(msg`T4 ${{ version: updateState.availableVersion }} is already downloading.`),
+          ? m(msg("A new version of N9 is already downloading."))
+          : m(msg`N9 ${{ version: updateState.availableVersion }} is already downloading.`),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "downloaded") {
@@ -128,9 +128,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update ready")),
       message:
         version === null
-          ? m(msg("A new version of T4 is ready to install."))
-          : m(msg`T4 ${{ version }} is ready to install.`),
-      detail: m(msg("T4 will restart to install it. Any running tasks will be interrupted.")),
+          ? m(msg("A new version of N9 is ready to install."))
+          : m(msg`N9 ${{ version }} is ready to install.`),
+      detail: m(msg("N9 will restart to install it. Any running tasks will be interrupted.")),
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -458,11 +458,13 @@ export const make = Effect.gen(function* () {
   const applySavedLanguage = Effect.gen(function* () {
     if (Option.isNone(clientSettings)) return;
     const saved = yield* clientSettings.value.get.pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isSome(saved)) {
-      yield* applyLanguage(saved.value.language).pipe(
-        Effect.provideService(ElectronApp.ElectronApp, electronApp),
-      );
-    }
+    const language = Option.match(saved, {
+      onNone: () => DEFAULT_CLIENT_SETTINGS.language,
+      onSome: (settings) => settings.language,
+    });
+    yield* applyLanguage(language).pipe(
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+    );
   });
 
   yield* frontend.onChange(() => runFork(configure));

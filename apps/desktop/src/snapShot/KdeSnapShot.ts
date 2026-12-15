@@ -33,7 +33,7 @@ function kdeCaptureDesktopEntry(executable: string): string {
   return [
     "[Desktop Entry]",
     "Type=Application",
-    "Name=T4 SnapShots",
+    "Name=N9 SnapShots",
     "NoDisplay=true",
     `Exec=${escapeDesktopEntryExecArgument(executable)} check`,
     // KService reads this custom property as a KConfig list, not an XDG ';' list.
@@ -115,7 +115,7 @@ export class KdeCaptureSetup {
       if (!bundle)
         return {
           status: "error",
-          message: "The capture helper is missing from this build. Update or reinstall T4.",
+          message: "The capture helper is missing from this build. Update or reinstall N9.",
         };
       if (!installed.equals(bundle) || entry.toString() !== kdeCaptureDesktopEntry(executable))
         return {
@@ -159,7 +159,7 @@ export class KdeCaptureSetup {
     } else {
       const bundle = await regularFile(this.paths.bundle);
       if (!bundle)
-        throw new Error("The capture helper is missing from this build. Update or reinstall T4.");
+        throw new Error("The capture helper is missing from this build. Update or reinstall N9.");
       await NodeFSP.mkdir(directory, { recursive: true });
       await NodeFSP.mkdir(NodePath.dirname(desktop), { recursive: true });
       const staging = await NodeFSP.mkdtemp(NodePath.join(directory, ".install-"));

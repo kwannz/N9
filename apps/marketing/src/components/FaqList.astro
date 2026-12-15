@@ -1,0 +1,75 @@
+---
+// 职责：渲染问答列表（原生 <details> 折叠），供 /faq 与首页精选共用。
+// 边界：纯展示组件，文案由调用方从 i18n 传入；不依赖任何客户端脚本。
+// 不变量：答案里的 `code` 只转成 <code>，其余文本一律转义输出，禁止 set:html 原文。
+interface Props {
+  items: ReadonlyArray<{ q: string; a: string }>;
+}
+
+const { items } = Astro.props;
+const segments = (text: string) =>
+  text.split(/(`[^`]+`)/).filter(Boolean).map((part) =>
+    part.startsWith("`") && part.endsWith("`") ? { code: part.slice(1, -1) } : part,
+  );
+---
+
+<div class="faq-list">
+  {items.map((item) => (
+    <details class="faq-item">
+      <summary>
+        <span>{item.q}</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </summary>
+      <p>
+        {segments(item.a).map((part) => (typeof part === "string" ? part : <code>{part.code}</code>))}
+      </p>
+    </details>
+  ))}
+</div>
+
+<style>
+  .faq-list {
+    border-top: 1px solid var(--border);
+  }
+  .faq-item {
+    border-bottom: 1px solid var(--border);
+  }
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 2px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--fg);
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary svg {
+    flex: none;
+    color: var(--fg-dim);
+    transition: transform 0.18s ease;
+  }
+  .faq-item[open] summary svg {
+    transform: rotate(180deg);
+  }
+  p {
+    padding: 0 2px 20px;
+    max-width: 68ch;
+    color: var(--fg-muted);
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--fg);
+  }
+</style>

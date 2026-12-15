@@ -7,9 +7,9 @@ function resolveLoopbackAuthorizationStage(): LoopbackAuthorizationStage {
 }
 
 const stageBrands = {
-  dev: "T4 (Dev)",
-  nightly: "T4 (Nightly)",
-  latest: "T4",
+  dev: "N9 (Dev)",
+  nightly: "N9 (Nightly)",
+  latest: "N9",
 } as const satisfies Record<LoopbackAuthorizationStage, string>;
 
 export function renderLoopbackAuthorizationCompleteHtml(
@@ -23,13 +23,13 @@ export function renderLoopbackAuthorizationCompleteHtml(
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>T4 Connect authorization complete</title>
+    <title>N9 Connect authorization complete</title>
     <style>
       :root {
         color-scheme: light dark;
         font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        background: #f6f7f9;
-        color: #17191f;
+        background: #f3faf6;
+        color: #102825;
       }
       * { box-sizing: border-box; }
       body {
@@ -39,8 +39,8 @@ export function renderLoopbackAuthorizationCompleteHtml(
         place-items: center;
         padding: 32px 16px;
         background:
-          radial-gradient(48rem 22rem at 50% -8rem, rgba(47, 119, 235, 0.15), transparent),
-          #f6f7f9;
+          radial-gradient(48rem 22rem at 50% -8rem, rgba(0, 107, 80, 0.15), transparent),
+          #f3faf6;
       }
       main {
         width: min(100%, 576px);
@@ -59,11 +59,11 @@ export function renderLoopbackAuthorizationCompleteHtml(
       }
       .stage-latest {
         background:
-          radial-gradient(circle at 76% 18%, rgba(136, 204, 255, 0.52), transparent 38%),
-          linear-gradient(135deg, #2468df, #172f82);
+          radial-gradient(circle at 76% 18%, rgba(160, 255, 206, 0.52), transparent 38%),
+          linear-gradient(135deg, #006b50, #102825);
       }
       .stage-dev {
-        background: linear-gradient(145deg, #5ab8fa 0%, #347ff8 46%, #1939bd 100%);
+        background: linear-gradient(145deg, #006b50 0%, #104b3f 46%, #102825 100%);
       }
       .stage-dev::before {
         content: "";
@@ -99,7 +99,7 @@ export function renderLoopbackAuthorizationCompleteHtml(
         inset: 0;
         background:
           radial-gradient(circle at 78% 20%, rgba(210, 255, 255, 0.36), transparent 34%),
-          linear-gradient(to bottom, transparent 24%, rgba(8, 28, 89, 0.38));
+          linear-gradient(to bottom, transparent 24%, rgba(16, 40, 37, 0.38));
       }
       .stage-content {
         position: relative;
@@ -116,24 +116,24 @@ export function renderLoopbackAuthorizationCompleteHtml(
         letter-spacing: 0.2em;
         text-transform: uppercase;
       }
-      .brand { color: rgba(255, 255, 255, 0.82); }
+      .brand { display: flex; align-items: center; gap: 8px; color: #a0ffce; }
       .content { padding: 30px 32px 34px; }
       .eyebrow {
         margin: 0 0 8px;
-        color: #2866cc;
+        color: #006b50;
         font-size: 10px;
         font-weight: 700;
         letter-spacing: 0.18em;
         text-transform: uppercase;
       }
       h1 { margin: 0; font-size: clamp(26px, 5vw, 34px); line-height: 1.12; letter-spacing: -0.035em; }
-      .description { margin: 12px 0 0; color: #646975; font-size: 15px; line-height: 1.6; }
+      .description { margin: 12px 0 0; color: #50665f; font-size: 15px; line-height: 1.6; }
       @media (prefers-color-scheme: dark) {
-        :root { background: #101115; color: #f1f3f7; }
-        body { background: radial-gradient(48rem 22rem at 50% -8rem, rgba(55, 102, 210, 0.2), transparent), #101115; }
-        main { border-color: rgba(255, 255, 255, 0.1); background: rgba(25, 27, 33, 0.96); }
-        .eyebrow { color: #77a8ff; }
-        .description { color: #a8adb8; }
+        :root { background: #101b1b; color: #f3faf6; }
+        body { background: radial-gradient(48rem 22rem at 50% -8rem, rgba(0, 107, 80, 0.2), transparent), #101b1b; }
+        main { border-color: rgba(255, 255, 255, 0.1); background: rgba(29, 48, 46, 0.96); }
+        .eyebrow { color: #a0ffce; }
+        .description { color: #b1c7bf; }
       }
     </style>
   </head>
@@ -141,13 +141,13 @@ export function renderLoopbackAuthorizationCompleteHtml(
     <main>
       <header class="stage stage-${stage}" data-stage="${stage}">
         <div class="stage-content">
-          <p class="brand">${stageBrand}</p>
+          <p class="brand"><svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true" fill="currentColor"><path fill-rule="evenodd" d="M8 14H20V21H28V28H72V21H80V14H92V36H95V76H82V85H18V76H5V36H8ZM21 45V67H79V45ZM31 50H41V62H31ZM59 50H69V62H59Z"/></svg>${stageBrand}</p>
         </div>
       </header>
       <section class="content">
         <p class="eyebrow">Browser authorization complete</p>
         <h1>You're connected</h1>
-        <p class="description">Return to your terminal to finish setting up T4 Connect. You can close this window.</p>
+        <p class="description">Return to your terminal to finish setting up N9 Connect. You can close this window.</p>
       </section>
     </main>
   </body>

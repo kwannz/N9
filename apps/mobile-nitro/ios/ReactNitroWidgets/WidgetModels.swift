@@ -2,7 +2,7 @@ import ActivityKit
 import Foundation
 import SwiftUI
 
-/// Matches the relay APNs `content-state: { name, props }` schema used by T4 Connect.
+/// Matches the relay APNs `content-state: { name, props }` schema used by N9 Connect.
 public struct LiveActivityAttributes: ActivityAttributes {
   public var url: String?
 
@@ -245,7 +245,7 @@ struct T4MarkLogo: View {
       .renderingMode(.template)
       .resizable()
       .aspectRatio(contentMode: .fit)
-      .frame(width: height * 1.5, height: height)
+      .frame(width: (height * 90) / 71, height: height)
       .foregroundStyle(color)
   }
 }

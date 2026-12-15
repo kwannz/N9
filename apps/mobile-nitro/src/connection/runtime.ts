@@ -85,9 +85,9 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   const request =
     endpoint.origin === relayOrigin
       ? path === "/v1/client/dpop-token"
-        ? "T4 Connect DPoP token"
+        ? "N9 Connect DPoP token"
         : relayConnectPath.test(path)
-          ? "T4 Connect environment route"
+          ? "N9 Connect environment route"
           : undefined
       : tracedConnectionRequests.get(path);
   if (request === undefined) return platformFetch(input, init);
@@ -180,5 +180,5 @@ const layerConnection = Layer.mergeAll(
 
 export const connectionAtomRuntime = Atom.runtime(layerConnection);
 
-/** The relay client alone, for account queries (T4 Connect's registered servers). */
+/** The relay client alone, for account queries (N9 Connect's registered servers). */
 export const relayAtomRuntime = Atom.runtime(layerHostWithRelay.pipe(Layer.orDie));

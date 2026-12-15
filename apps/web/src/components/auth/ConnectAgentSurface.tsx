@@ -351,7 +351,7 @@ export function McpConsent({
             />
             <p className="text-xs text-muted-foreground">
               <T>
-                Get one from Use T4 in another app (MCP), Settings → Sharing & access, or{" "}
+                Get one from Use N9 in another app (MCP), Settings → Sharing & access, or{" "}
                 <code>t4 auth pairing create</code> on this machine.
               </T>
             </p>

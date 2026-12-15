@@ -796,7 +796,7 @@ export const layerExecutor: Layer.Layer<
               runId,
               attemptId: run.activeAttemptId,
               rootNodeId: run.rootNodeId,
-              message: `T4 could not start this turn after repeated retries: ${error}`,
+              message: `N9 could not start this turn after repeated retries: ${error}`,
             })
             .pipe(
               Effect.catchTags({

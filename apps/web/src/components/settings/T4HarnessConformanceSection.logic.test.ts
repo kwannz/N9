@@ -40,7 +40,7 @@ const result: T4HarnessConformanceRunResult = {
   checkedAt: "now",
 };
 
-describe("T4 Harness admission models", () => {
+describe("N9 Harness admission models", () => {
   it("lists configured models in order without duplicates", () => {
     const config = {
       customModels: ["deepseek-flash", { slug: "deepseek-pro" }, "deepseek-flash"],
@@ -74,7 +74,7 @@ describe("T4 Harness admission models", () => {
   });
 });
 
-describe("T4 Harness admission action state", () => {
+describe("N9 Harness admission action state", () => {
   it("disables both entries without permission, without a model, or while running", () => {
     expect(
       conformanceActionView({ running: false, canRun: false, model: "m", probeCount: 11 })
@@ -108,7 +108,7 @@ describe("T4 Harness admission action state", () => {
   });
 });
 
-describe("T4 Harness admission result summary", () => {
+describe("N9 Harness admission result summary", () => {
   it("keeps the tier, failed probes and both spend numbers", () => {
     expect(summarizeConformanceResult(result)).toEqual({
       tier: "C",
@@ -125,7 +125,7 @@ describe("T4 Harness admission result summary", () => {
     expect(summarizeConformanceResult({ ...result, tier: null, results: [] }).tier).toBeNull();
   });
 
-  it("only shows the section for T4 Harness instances", () => {
+  it("only shows the section for N9 Harness instances", () => {
     expect(showsT4HarnessConformance({ driver: "t4" as never })).toBe(true);
     expect(showsT4HarnessConformance({ driver: "pi" as never })).toBe(false);
   });

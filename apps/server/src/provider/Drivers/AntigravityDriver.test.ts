@@ -590,7 +590,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "gives a thread session its own T4 thread and MCP fallback environment",
+    "gives a thread session its own N9 thread and MCP fallback environment",
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness({
@@ -694,7 +694,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
             }),
           ).pipe(Effect.flip);
-          const message = `Antigravity ${agentVersion} does not work with this T4 release. Update the Antigravity executable at ${old.executablePath} to >=1.5.22 <2, then retry.`;
+          const message = `Antigravity ${agentVersion} does not work with this N9 release. Update the Antigravity executable at ${old.executablePath} to >=1.5.22 <2, then retry.`;
           expect(knownProviderFailureMessage(error)).toBe(message);
           expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(message);
           const methods = (yield* h.readRequests).map((request) => request.method);

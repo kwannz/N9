@@ -1,3 +1,4 @@
+import type { OrchestrationV2PlanStep } from "@t4tools/contracts";
 import type { ReactNode } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -63,6 +64,8 @@ export interface ThreadStatusLineModel {
     readonly disabled: boolean;
     readonly onPress: () => void;
   };
+  /** Task-list steps shown under the line while it is expanded. */
+  readonly steps?: ReadonlyArray<OrchestrationV2PlanStep>;
 }
 
 /** A thread state that closes the feed with its one action, left-aligned as on web. */
@@ -81,38 +84,79 @@ export function ThreadStatusLine(props: {
     </>
   );
   return (
-    <View className="mb-3 flex-row items-center gap-1.5 px-1 py-1">
-      {line.onOpen ? (
+    <View className="mb-3">
+      <View className="flex-row items-center gap-1.5 px-1 py-1">
+        {line.onOpen ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={line.accessibilityLabel ?? line.label}
+            onPress={line.onOpen}
+            hitSlop={8}
+            className="shrink flex-row items-center gap-1.5 active:opacity-70"
+          >
+            {body}
+          </Pressable>
+        ) : (
+          <View
+            accessible
+            accessibilityLabel={line.accessibilityLabel ?? line.label}
+            className="shrink flex-row items-center gap-1.5"
+          >
+            {body}
+          </View>
+        )}
+        <Text className="text-xs text-foreground-muted">·</Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={line.accessibilityLabel ?? line.label}
-          onPress={line.onOpen}
+          accessibilityLabel={action.accessibilityLabel}
+          accessibilityState={{ disabled: action.disabled }}
+          disabled={action.disabled}
+          onPress={action.onPress}
           hitSlop={8}
-          className="shrink flex-row items-center gap-1.5 active:opacity-70"
+          className={`active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
         >
-          {body}
+          <Text className="font-t4-medium text-xs text-foreground">{action.label}</Text>
         </Pressable>
-      ) : (
-        <View
-          accessible
-          accessibilityLabel={line.accessibilityLabel ?? line.label}
-          className="shrink flex-row items-center gap-1.5"
-        >
-          {body}
+      </View>
+      {line.steps ? <ThreadTaskSteps steps={line.steps} iconColor={props.iconColor} /> : null}
+    </View>
+  );
+}
+
+/** Task-list steps under the task line, matching web's status icons. */
+function ThreadTaskSteps(props: {
+  readonly steps: ReadonlyArray<OrchestrationV2PlanStep>;
+  readonly iconColor: ColorValue;
+}) {
+  return (
+    <View className="gap-1 px-1 pb-1 pl-6">
+      {props.steps.map((step) => (
+        <View key={step.id} className="flex-row items-start gap-2">
+          <SymbolView
+            name={
+              step.status === "completed"
+                ? "checkmark"
+                : step.status === "running"
+                  ? "circle.inset.filled"
+                  : "circle"
+            }
+            size={12}
+            tintColor={props.iconColor}
+            type="monochrome"
+          />
+          <Text
+            className={
+              step.status === "completed"
+                ? "shrink text-xs text-foreground-muted"
+                : step.status === "running"
+                  ? "shrink font-t4-medium text-xs text-foreground"
+                  : "shrink text-xs text-foreground-muted"
+            }
+          >
+            {step.text}
+          </Text>
         </View>
-      )}
-      <Text className="text-xs text-foreground-muted">·</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={action.accessibilityLabel}
-        accessibilityState={{ disabled: action.disabled }}
-        disabled={action.disabled}
-        onPress={action.onPress}
-        hitSlop={8}
-        className={`active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
-      >
-        <Text className="font-t4-medium text-xs text-foreground">{action.label}</Text>
-      </Pressable>
+      ))}
     </View>
   );
 }

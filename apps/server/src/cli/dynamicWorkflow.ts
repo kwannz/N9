@@ -161,7 +161,7 @@ const withServerAuth = Effect.fn("cli.dynamicWorkflow.withServerAuth")(function*
 
 const scriptFlag = Flag.String("script").pipe(
   Flag.withDescription(
-    "Path to the workflow .js script. Must be inside the project workspace or T4's data folder.",
+    "Path to the workflow .js script. Must be inside the project workspace or N9's data folder.",
   ),
 );
 

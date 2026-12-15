@@ -191,7 +191,7 @@ describe("ServerLoggerLive", () => {
         const printed = (yield* TestConsole.logLines).map((line) =>
           Array.isArray(line) ? line.join(" ") : String(line),
         );
-        assert.isTrue(printed.some((line) => line.includes("T4 web interface ready.")));
+        assert.isTrue(printed.some((line) => line.includes("N9 web interface ready.")));
         assert.isFalse(printed.some((line) => line.includes("pairingUrl:")));
       }).pipe(Effect.provide(TestConsole.layer)),
     );

@@ -721,7 +721,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "t4-harness",
-    title: msg("T4 Harness"),
+    title: msg("N9 Harness"),
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [
@@ -1417,7 +1417,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
-    title: msg("Open pull requests in T4"),
+    title: msg("Open pull requests in N9"),
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
@@ -1618,7 +1618,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "t4-connect",
     localEnvironmentOnly: true,
-    title: msg("T4 Connect"),
+    title: msg("N9 Connect"),
     to: "/settings/access",
     targetId: "connections-environment",
     searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t4 chat")],

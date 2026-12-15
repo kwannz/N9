@@ -1,0 +1,420 @@
+{
+  "source": "Orca 1.4.301 (github.com/stablyai/orca, MIT)",
+  "clientSecretKeyHex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+  "clientPublicKeyHex": "c8feca81be196cdf2cadeabf13c4903d7632dce4955aa68b6e5d9adef54e2616",
+  "hostSecretKeyHex": "020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4db",
+  "hostPublicKeyHex": "73e79971c9110029723632a80b707bf4f62c125763346e1e8718d6c0dcc3aa3a",
+  "clientNonceHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc",
+  "hostNonceHex": "040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd",
+  "vectors": [
+    {
+      "cipher": null,
+      "hello": {
+        "type": "e2ee_hello",
+        "v": 2,
+        "clientPublicKeyB64": "yP7Kgb4ZbN8sreq/E8SQPXYy3OSVWqaLbl2a3vVOJhY=",
+        "clientNonceB64": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+        "capabilities": {
+          "framing": [2],
+          "payloadKinds": ["text", "binary"]
+        },
+        "context": {
+          "protocol": "orca-mobile-e2ee",
+          "initiator": "mobile",
+          "responder": "desktop",
+          "transport": "direct"
+        }
+      },
+      "ready": {
+        "type": "e2ee_ready",
+        "v": 2,
+        "desktopPublicKeyB64": "c+eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo=",
+        "clientNonceB64": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+        "desktopNonceB64": "BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t0=",
+        "selection": {
+          "framing": 2,
+          "payloadKinds": ["text", "binary"]
+        },
+        "context": {
+          "protocol": "orca-mobile-e2ee",
+          "initiator": "mobile",
+          "responder": "desktop",
+          "transport": "direct"
+        }
+      },
+      "sharedKeyHex": "99bf294f724c482fb2a77413cf04044ab50dd42edf01fb653cb123aaf54cffe3",
+      "transcriptHex": "00000006646f6d61696e0000001e6f7263612d6d6f62696c652d653265652f76322f7472616e736372697074000000166d6f62696c652d746f2d6465736b746f702e747970650000000a653265655f68656c6c6f000000196d6f62696c652d746f2d6465736b746f702e76657273696f6e0000000400000002000000236d6f62696c652d746f2d6465736b746f702e636c69656e742d7075626c69632d6b657900000020c8feca81be196cdf2cadeabf13c4903d7632dce4955aa68b6e5d9adef54e26160000001e6d6f62696c652d746f2d6465736b746f702e636c69656e742d6e6f6e636500000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc000000266d6f62696c652d746f2d6465736b746f702e6361706162696c69746965732e6672616d696e670000000800000001000000020000002c6d6f62696c652d746f2d6465736b746f702e6361706162696c69746965732e7061796c6f61642d6b696e6473000000160000000200000004746578740000000662696e617279000000226d6f62696c652d746f2d6465736b746f702e636f6e746578742e70726f746f636f6c000000106f7263612d6d6f62696c652d65326565000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e696e69746961746f72000000066d6f62696c65000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e726573706f6e646572000000076465736b746f70000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e7472616e73706f727400000006646972656374000000276d6f62696c652d746f2d6465736b746f702e636f6e746578742e72656c61792d686f73742d696400000000000000166465736b746f702d746f2d6d6f62696c652e747970650000000a653265655f7265616479000000196465736b746f702d746f2d6d6f62696c652e76657273696f6e0000000400000002000000246465736b746f702d746f2d6d6f62696c652e6465736b746f702d7075626c69632d6b65790000002073e79971c9110029723632a80b707bf4f62c125763346e1e8718d6c0dcc3aa3a000000236465736b746f702d746f2d6d6f62696c652e636c69656e742d6e6f6e63652d6563686f00000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc0000001f6465736b746f702d746f2d6d6f62696c652e6465736b746f702d6e6f6e636500000020040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd000000236465736b746f702d746f2d6d6f62696c652e73656c656374696f6e2e6672616d696e670000000400000002000000296465736b746f702d746f2d6d6f62696c652e73656c656374696f6e2e7061796c6f61642d6b696e6473000000160000000200000004746578740000000662696e617279000000226465736b746f702d746f2d6d6f62696c652e636f6e746578742e70726f746f636f6c000000106f7263612d6d6f62696c652d65326565000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e696e69746961746f72000000066d6f62696c65000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e726573706f6e646572000000076465736b746f70000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e7472616e73706f727400000006646972656374000000276465736b746f702d746f2d6d6f62696c652e636f6e746578742e72656c61792d686f73742d696400000000",
+      "m2dKeyHex": "f1566c46cd359d7b12ee54ce199cf1897104a42e4a101f3ac394c0ddbefb727c",
+      "d2mKeyHex": "a97b1af2fec5931a9ec274f05c6b45360543af3dd7061e39d4edaa622a8ede3f",
+      "sessionIdHex": "b40d7aa6a0acb2d4c9c63218b625ebbe273603b7e97a1024ba05cf3db598a5af",
+      "transcriptHashHex": "2a8ae842d4884e01132d9a5c292e720fb6c77b9106b28adbb25111c6b442d456",
+      "frames": [
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "b40d7aa6a0acb2d4c9c63218020000000000000000000000dfda487d39e1a622fb6381af6149b8e1b7b01c86e8efcf1904bc338c8d1369b4375d2cfd47ae2614e786ad7b06e4b5b0ef6c5307c31fe80a222f3ee12aa038"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "b40d7aa6a0acb2d4c9c63218020000000000000000000001a2361fffacd8305a8475c07903b30a81e8acea36166722627cf2a56c9cfadd4bef15a1f16ef0c9b769236457051a0b0eb91040440acc625a844f369c6962f754"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "b40d7aa6a0acb2d4c9c6321802000000000000000000012ca06eb214dc0cb052e4dde63ba4f20632add8fc6ef9ac922bd156a59b7b6aac5dea3e0fbebc35ab31692726e0daaec72c232e04d7f310f2ae5f49f37b573d3b"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "b40d7aa6a0acb2d4c9c632180200010000000000000000006a1c3a5ec0907ddc2c8b056c45bee87fb4ca2993cba5645d3050e47e88581ad067cd2648902379bf66e4b90c8606be586aa8e63bd116efa71081dd97de59eb"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "b40d7aa6a0acb2d4c9c632180200010000000000000000019ea177fadbf5ef3de541e21ec081159ba4d5bcbc2fd3fd38aa7a940463d05f3f755fdc5140ecce86ad7b178d67e9df4376ad8c6a7e03ccb52c3697283a9d440b"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "b40d7aa6a0acb2d4c9c6321802000100000000000000012cbc4762399dbff0716adad61724f073ae8963ffaae844ef906bc37c6429f1f9569935c42f2b6c161309a60ea8e4d92b31c762c3785be23e4f2bf10d8a817138"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "b40d7aa6a0acb2d4c9c632180201000000000000000000008c5331c0b37fd4644b6404b495e4464a81344606b676275b74035a47957e5918ba27b474192eb4706163c8dc535133ab33980de94cd61bdc411a368e06fba2"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "b40d7aa6a0acb2d4c9c63218020100000000000000000001fed60eb48b434c1d9f52abe49ea0fc6f4aaf361e46a5da333aa3c73239d5ddd7ec57167c8e5bac3640181dc293551e809fd3ae28d464eabec3462a1c71220e5a"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "b40d7aa6a0acb2d4c9c6321802010000000000000000012c96bb9a9bec5a5c1ab0a1a8d480cbea6e24937ef716a4ba7ce3336887154efd07fda156384caad3c7c4d93bf0e5000d3c30f64cd917e22579cdc976e15c6f9e"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "b40d7aa6a0acb2d4c9c63218020101000000000000000000bc628507893c6d5f0ce848fc106be917a4b2949f232cfdabdaec83e959c37eb6d70ae05a60bf728d30a367a438e64644fb8b83fc5dbaa553808ff4db9e25ea"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "b40d7aa6a0acb2d4c9c632180201010000000000000000019260d8a7a20aff497ac2dbf6a6199115104190c4173e2e496461104158b9a27e4601baa1a166fe8c47f03ca19411f02c9f4c90bc32d6e0a1814382ea82f9d49b"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "b40d7aa6a0acb2d4c9c6321802010100000000000000012cfd2e8382ac79e4e0a928add38d5f7ff421835e95c4e17f32001d3d5a7636cc6f18cfe06b378ee728c34733d67b76d15ef164345d3ea574b0f76ad366dcf4ed"
+        }
+      ]
+    },
+    {
+      "cipher": "xsalsa20-poly1305",
+      "hello": {
+        "type": "e2ee_hello",
+        "v": 2,
+        "clientPublicKeyB64": "yP7Kgb4ZbN8sreq/E8SQPXYy3OSVWqaLbl2a3vVOJhY=",
+        "clientNonceB64": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+        "capabilities": {
+          "framing": [2],
+          "payloadKinds": ["text", "binary"],
+          "ciphers": ["aes-256-gcm", "xsalsa20-poly1305"]
+        },
+        "context": {
+          "protocol": "orca-mobile-e2ee",
+          "initiator": "mobile",
+          "responder": "desktop",
+          "transport": "direct"
+        }
+      },
+      "ready": {
+        "type": "e2ee_ready",
+        "v": 2,
+        "desktopPublicKeyB64": "c+eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo=",
+        "clientNonceB64": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+        "desktopNonceB64": "BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t0=",
+        "selection": {
+          "framing": 2,
+          "payloadKinds": ["text", "binary"],
+          "cipher": "xsalsa20-poly1305"
+        },
+        "context": {
+          "protocol": "orca-mobile-e2ee",
+          "initiator": "mobile",
+          "responder": "desktop",
+          "transport": "direct"
+        }
+      },
+      "sharedKeyHex": "99bf294f724c482fb2a77413cf04044ab50dd42edf01fb653cb123aaf54cffe3",
+      "transcriptHex": "00000006646f6d61696e0000001e6f7263612d6d6f62696c652d653265652f76322f7472616e736372697074000000166d6f62696c652d746f2d6465736b746f702e747970650000000a653265655f68656c6c6f000000196d6f62696c652d746f2d6465736b746f702e76657273696f6e0000000400000002000000236d6f62696c652d746f2d6465736b746f702e636c69656e742d7075626c69632d6b657900000020c8feca81be196cdf2cadeabf13c4903d7632dce4955aa68b6e5d9adef54e26160000001e6d6f62696c652d746f2d6465736b746f702e636c69656e742d6e6f6e636500000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc000000266d6f62696c652d746f2d6465736b746f702e6361706162696c69746965732e6672616d696e670000000800000001000000020000002c6d6f62696c652d746f2d6465736b746f702e6361706162696c69746965732e7061796c6f61642d6b696e6473000000160000000200000004746578740000000662696e617279000000266d6f62696c652d746f2d6465736b746f702e6361706162696c69746965732e6369706865727300000028000000020000000b6165732d3235362d67636d000000117873616c736132302d706f6c7931333035000000226d6f62696c652d746f2d6465736b746f702e636f6e746578742e70726f746f636f6c000000106f7263612d6d6f62696c652d65326565000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e696e69746961746f72000000066d6f62696c65000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e726573706f6e646572000000076465736b746f70000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e7472616e73706f727400000006646972656374000000276d6f62696c652d746f2d6465736b746f702e636f6e746578742e72656c61792d686f73742d696400000000000000166465736b746f702d746f2d6d6f62696c652e747970650000000a653265655f7265616479000000196465736b746f702d746f2d6d6f62696c652e76657273696f6e0000000400000002000000246465736b746f702d746f2d6d6f62696c652e6465736b746f702d7075626c69632d6b65790000002073e79971c9110029723632a80b707bf4f62c125763346e1e8718d6c0dcc3aa3a000000236465736b746f702d746f2d6d6f62696c652e636c69656e742d6e6f6e63652d6563686f00000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc0000001f6465736b746f702d746f2d6d6f62696c652e6465736b746f702d6e6f6e636500000020040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd000000236465736b746f702d746f2d6d6f62696c652e73656c656374696f6e2e6672616d696e670000000400000002000000296465736b746f702d746f2d6d6f62696c652e73656c656374696f6e2e7061796c6f61642d6b696e6473000000160000000200000004746578740000000662696e617279000000226465736b746f702d746f2d6d6f62696c652e73656c656374696f6e2e636970686572000000117873616c736132302d706f6c7931333035000000226465736b746f702d746f2d6d6f62696c652e636f6e746578742e70726f746f636f6c000000106f7263612d6d6f62696c652d65326565000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e696e69746961746f72000000066d6f62696c65000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e726573706f6e646572000000076465736b746f70000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e7472616e73706f727400000006646972656374000000276465736b746f702d746f2d6d6f62696c652e636f6e746578742e72656c61792d686f73742d696400000000",
+      "m2dKeyHex": "07038bea56725a8639d45ffc625a4480de664dbe1b35a3eabd542ba06ee81ad8",
+      "d2mKeyHex": "a35ae1a48932e35b1a93bc9e3b24df27fd731a3d63f804088fa78ce608908f26",
+      "sessionIdHex": "31d26b9c19216ad6c23d0f6f5651c2fd0539ef849fec924d5de5615b48bea29a",
+      "transcriptHashHex": "12a453d31b54054f4336d8ede325118fb50f067fe268b90306128cde11b71e53",
+      "frames": [
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "31d26b9c19216ad6c23d0f6f020000000000000000000000af6d93e0dc95b608f0badd0f812f3be871556b656cfb2fa445a958bfd31bceb257e1ee8646ced3863f6a8d4ec3985e3e6f3499074979b0c14a228c6c3a1bee"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "31d26b9c19216ad6c23d0f6f020000000000000000000001ab93215e24ef11da5c9fd1a6c2d66901f742507da8811ec2cb102cb4fa1a34d73f4c0366d5152423d4212b00f0e2c83a39f023e5e38f3bac2fa469660809e353"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "31d26b9c19216ad6c23d0f6f02000000000000000000012ce015fbcf2e792def5f963f79580776771450e10962a82e53c4d8777b26e20b06061c98e90892f1bfb3f45cb7d5946702dbf50735f154e6baa18d70040e0dec"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "31d26b9c19216ad6c23d0f6f02000100000000000000000044911d719e9d9cef5d37cef5c982d1ae1e88db2c08b9d0345ec5de9edba0fef14bb8fc15a99e2f3db0eee5997105b6d0d1f437471a1e7c3d3ba9116e1876a6"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "31d26b9c19216ad6c23d0f6f0200010000000000000000016049f971cf89bac5e5d63816409b6fe93b5688555082a9a6a30f70d54bf97e2366a16f12de5952b9fa24a626f7ba4703906330d670689558653bf9ff0cdb7f6e"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "31d26b9c19216ad6c23d0f6f02000100000000000000012ce6706f80c3d7fd77c91c7950b83e25a983ef0772fb2f5d39464df36df8f0b57f95d7bd428457cfacc8ee976038b4464b6129e8fcac9e4bd9a787c9a69c52a0"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "31d26b9c19216ad6c23d0f6f020100000000000000000000cc19c08fcd30ef8624686b271f370b8244be07471b80d269acb560e112c2c5bf6358f0bc0c0eec59b992c2917bb07359ff716a8c4365dd48cb15feb1c5e41f"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "31d26b9c19216ad6c23d0f6f020100000000000000000001d996ed2c954eae88c89a3f9bfcb5b798fca3ea2e8a0465ec15c76d7dcbd10783f40c7a093feec119983ee321095ba0f80c48409b44018307cc4e250d9690c802"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "31d26b9c19216ad6c23d0f6f02010000000000000000012cb7db9117ff15b6ed298c9f119dfd6e86f61f65dd91f40f7d7b51b32fc3252396e42e83832f3dfdfb6676e6e309ff48d35e1655e6a25b93b41fa297c3c1ae38"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "31d26b9c19216ad6c23d0f6f02010100000000000000000096f482e75988d4b04fada9addd80f8f1aadfbf21d473f23dead5d1fb7a91c87430d069ff14fa43d8920a7eb868fda89b632f6da1e05285efcf8c29cc8f0fd9"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "31d26b9c19216ad6c23d0f6f020101000000000000000001700a4733beb878c244172c655f7c7bfced79a33d3845485de00c93dd4252a1309b852e664829e38e39f778c5888d5fedeedca6f17d0eb96a14223c499b672489"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "31d26b9c19216ad6c23d0f6f02010100000000000000012c6a80b8a6ec3ab8208574f95d464c10ef6d3ae05d34a2bd5b4eaaabe2252ef34cc2fec4ffade48f72348f577008be1bc0f5e015fd53db347cd8b130e1de4467"
+        }
+      ]
+    },
+    {
+      "cipher": "aes-256-gcm",
+      "hello": {
+        "type": "e2ee_hello",
+        "v": 2,
+        "clientPublicKeyB64": "yP7Kgb4ZbN8sreq/E8SQPXYy3OSVWqaLbl2a3vVOJhY=",
+        "clientNonceB64": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+        "capabilities": {
+          "framing": [2],
+          "payloadKinds": ["text", "binary"],
+          "ciphers": ["aes-256-gcm", "xsalsa20-poly1305"]
+        },
+        "context": {
+          "protocol": "orca-mobile-e2ee",
+          "initiator": "mobile",
+          "responder": "desktop",
+          "transport": "direct"
+        }
+      },
+      "ready": {
+        "type": "e2ee_ready",
+        "v": 2,
+        "desktopPublicKeyB64": "c+eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo=",
+        "clientNonceB64": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+        "desktopNonceB64": "BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t0=",
+        "selection": {
+          "framing": 2,
+          "payloadKinds": ["text", "binary"],
+          "cipher": "aes-256-gcm"
+        },
+        "context": {
+          "protocol": "orca-mobile-e2ee",
+          "initiator": "mobile",
+          "responder": "desktop",
+          "transport": "direct"
+        }
+      },
+      "sharedKeyHex": "99bf294f724c482fb2a77413cf04044ab50dd42edf01fb653cb123aaf54cffe3",
+      "transcriptHex": "00000006646f6d61696e0000001e6f7263612d6d6f62696c652d653265652f76322f7472616e736372697074000000166d6f62696c652d746f2d6465736b746f702e747970650000000a653265655f68656c6c6f000000196d6f62696c652d746f2d6465736b746f702e76657273696f6e0000000400000002000000236d6f62696c652d746f2d6465736b746f702e636c69656e742d7075626c69632d6b657900000020c8feca81be196cdf2cadeabf13c4903d7632dce4955aa68b6e5d9adef54e26160000001e6d6f62696c652d746f2d6465736b746f702e636c69656e742d6e6f6e636500000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc000000266d6f62696c652d746f2d6465736b746f702e6361706162696c69746965732e6672616d696e670000000800000001000000020000002c6d6f62696c652d746f2d6465736b746f702e6361706162696c69746965732e7061796c6f61642d6b696e6473000000160000000200000004746578740000000662696e617279000000266d6f62696c652d746f2d6465736b746f702e6361706162696c69746965732e6369706865727300000028000000020000000b6165732d3235362d67636d000000117873616c736132302d706f6c7931333035000000226d6f62696c652d746f2d6465736b746f702e636f6e746578742e70726f746f636f6c000000106f7263612d6d6f62696c652d65326565000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e696e69746961746f72000000066d6f62696c65000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e726573706f6e646572000000076465736b746f70000000236d6f62696c652d746f2d6465736b746f702e636f6e746578742e7472616e73706f727400000006646972656374000000276d6f62696c652d746f2d6465736b746f702e636f6e746578742e72656c61792d686f73742d696400000000000000166465736b746f702d746f2d6d6f62696c652e747970650000000a653265655f7265616479000000196465736b746f702d746f2d6d6f62696c652e76657273696f6e0000000400000002000000246465736b746f702d746f2d6d6f62696c652e6465736b746f702d7075626c69632d6b65790000002073e79971c9110029723632a80b707bf4f62c125763346e1e8718d6c0dcc3aa3a000000236465736b746f702d746f2d6d6f62696c652e636c69656e742d6e6f6e63652d6563686f00000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc0000001f6465736b746f702d746f2d6d6f62696c652e6465736b746f702d6e6f6e636500000020040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd000000236465736b746f702d746f2d6d6f62696c652e73656c656374696f6e2e6672616d696e670000000400000002000000296465736b746f702d746f2d6d6f62696c652e73656c656374696f6e2e7061796c6f61642d6b696e6473000000160000000200000004746578740000000662696e617279000000226465736b746f702d746f2d6d6f62696c652e73656c656374696f6e2e6369706865720000000b6165732d3235362d67636d000000226465736b746f702d746f2d6d6f62696c652e636f6e746578742e70726f746f636f6c000000106f7263612d6d6f62696c652d65326565000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e696e69746961746f72000000066d6f62696c65000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e726573706f6e646572000000076465736b746f70000000236465736b746f702d746f2d6d6f62696c652e636f6e746578742e7472616e73706f727400000006646972656374000000276465736b746f702d746f2d6d6f62696c652e636f6e746578742e72656c61792d686f73742d696400000000",
+      "m2dKeyHex": "aa3905bd991fc13b007b802541e7e2f143aca98f794a39c8259e2eb83c0f56c4",
+      "d2mKeyHex": "c55520636c2099c47b050624fb6426d13e7a5106c1373ce097fa74c8801513d0",
+      "sessionIdHex": "1bc230259e6c6d6b1b9733ae35c31a092a183ae0aa3bb9853a0f3494a9437a37",
+      "transcriptHashHex": "e59407066481029dd22b0d011f3d03497fbc455d70501f26ba4f4cf91850e77e",
+      "frames": [
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "1bc2020000000000000000002c702e25359b448e66cff5327e7cc3f3902bb4fa0d"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "1bc202000000000000000001baa862575b2315ec9004f49693616460626aa4fb74e0"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "text",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "1bc20200000000000000012c35a7ea1db4a723be7e054c31b00b3741f3b86dbe83"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "1bc202010000000000000000c7591e2956572d1449d92c52bf27730d4d29e71fb7"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "1bc2020100000000000000010a5f79d9d4114dcbed202ed258b2e8c6a038cb6544c5"
+        },
+        {
+          "direction": "mobile-to-desktop",
+          "payloadKind": "binary",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "1bc20201000000000000012cef48df7aad5dd9d8315eeaf59320bf3958fbe97ebe"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "1bc202020000000000000000482494266c0f52314fb07f69ccc5c63f0c4961ca48"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "1bc2020200000000000000010473e8b05398b3cdb23be2633010be35ee667a987f32"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "text",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "1bc20202000000000000012c0eb8d81879d230c967a7e3b796150b4814282366fb"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "0",
+          "payloadHex": "0910171e25",
+          "frameHex": "1bc202030000000000000000350170c3c60846feea44dbf4232acb82536f36f722"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "1",
+          "payloadHex": "0910171e252c",
+          "frameHex": "1bc2020300000000000000016d252908d228ad8a85d9a1332864626eb037b33ef0de"
+        },
+        {
+          "direction": "desktop-to-mobile",
+          "payloadKind": "binary",
+          "counter": "300",
+          "payloadHex": "0910171e25",
+          "frameHex": "1bc20203000000000000012c8e1e2e20a3b2283b9c727c1d5d72601383f33a378d"
+        }
+      ]
+    }
+  ],
+  "deviceProofMessageHex": "6f7263612d6465766963652d70726f6f662f7631006175746800050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de",
+  "channelFrames": [
+    {
+      "opcode": 1,
+      "channel": 1,
+      "payloadHex": "0102",
+      "frameHex": "6d010100010000000102"
+    },
+    {
+      "opcode": 2,
+      "channel": 4294967295,
+      "payloadHex": "",
+      "frameHex": "6d010200ffffffff"
+    },
+    {
+      "opcode": 1,
+      "channel": 7,
+      "payloadHex": "ff00ff",
+      "frameHex": "6d01010007000000ff00ff"
+    }
+  ]
+}

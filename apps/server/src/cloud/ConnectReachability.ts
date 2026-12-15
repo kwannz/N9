@@ -87,21 +87,21 @@ export function classifyReachability(
     fix: string,
     hint: string | null = null,
   ): Unreachable => ({ status: "unreachable", checkedAt, cause, reason, hint, fix });
-  const restart = "Restart T4. If it stays, run `t4 connect` again.";
+  const restart = "Restart N9. If it stays, run `t4 connect` again.";
 
   if (!facts.managedTunnelConfigured) {
     // A running server reads the link `t4 connect` stores only at startup.
     return fail(
       "not_linked",
-      "The server has not set up a T4 Connect tunnel.",
-      "Run `t4 connect`, then restart T4 so it applies the link.",
+      "The server has not set up an N9 Connect tunnel.",
+      "Run `t4 connect`, then restart N9 so it applies the link.",
     );
   }
   if (connector === null) {
     return fail(
       "connector_not_running",
       "The tunnel client (cloudflared) is not running.",
-      "Restart T4. If it stays down, check the server log for relay client errors.",
+      "Restart N9. If it stays down, check the server log for relay client errors.",
     );
   }
   const status = endpoint?.kind === "status" ? endpoint.status : null;
@@ -133,8 +133,8 @@ export function classifyReachability(
   if (status === 502) {
     return fail(
       "origin_unreachable",
-      "The tunnel is up, but it cannot reach the T4 server on this machine.",
-      "Restart T4 so the tunnel uses the port the server listens on.",
+      "The tunnel is up, but it cannot reach the N9 server on this machine.",
+      "Restart N9 so the tunnel uses the port the server listens on.",
     );
   }
   if (endpoint === null || connector.readyConnections === 0) {
@@ -157,15 +157,15 @@ export function classifyReachability(
   if (status === 530 && cloudflareError === "1016") {
     return fail(
       "dns_failed",
-      "The T4 Connect address no longer points to this machine's tunnel (Cloudflare error 1016). T4 Connect may have removed this environment.",
-      "Link this environment again. Turn T4 Connect off and on in Settings > Sharing & access, or run `t4 connect link` and then restart T4.",
+      "The N9 Connect address no longer points to this machine's tunnel (Cloudflare error 1016). N9 Connect may have removed this environment.",
+      "Link this environment again. Turn N9 Connect off and on in Settings > Sharing & access, or run `t4 connect link` and then restart N9.",
     );
   }
   if (status !== null) {
     const code = cloudflareError === undefined ? "" : ` (Cloudflare error ${cloudflareError})`;
     return fail(
       "unexpected_response",
-      `The T4 Connect address answered with HTTP ${status}${code}.`,
+      `The N9 Connect address answered with HTTP ${status}${code}.`,
       restart,
     );
   }
@@ -175,7 +175,7 @@ export function classifyReachability(
     if (endpoint.existsPublicly === true) {
       return fail(
         "dns_failed",
-        "The T4 Connect address resolves in public DNS, but this network's DNS still has an old cached answer that it does not exist.",
+        "The N9 Connect address resolves in public DNS, but this network's DNS still has an old cached answer that it does not exist.",
         "Wait. The cached answer usually clears within about 30 minutes.",
         exitNodeHint(exitNode),
       );
@@ -183,20 +183,20 @@ export function classifyReachability(
     if (endpoint.existsPublicly === false) {
       return fail(
         "dns_failed",
-        "The T4 Connect address is missing from public DNS. The relay did not publish it.",
+        "The N9 Connect address is missing from public DNS. The relay did not publish it.",
         restart,
       );
     }
     return fail(
       "dns_failed",
-      "The T4 Connect address does not resolve from this machine.",
+      "The N9 Connect address does not resolve from this machine.",
       "Check the DNS settings on this machine or its VPN.",
       exitNodeHint(exitNode),
     );
   }
   return fail(
     "timeout",
-    "The T4 Connect address did not answer from this machine.",
+    "The N9 Connect address did not answer from this machine.",
     "Check the network, VPN, or proxy on this machine.",
     exitNodeHint(exitNode),
   );
@@ -205,7 +205,7 @@ export function classifyReachability(
 /** The loud diagnosis the CLI prints and the server logs. */
 export function formatReachabilityFailure(result: Unreachable): string {
   return [
-    "✕ T4 Connect is NOT reachable from other devices",
+    "✕ N9 Connect is NOT reachable from other devices",
     `  ${result.reason}`,
     ...(result.hint ? [`  ${result.hint}`] : []),
     `  Fix: ${result.fix}`,
@@ -538,7 +538,7 @@ const make = Effect.gen(function* () {
       );
     } else {
       yield* Effect.logInfo(
-        `T4 Connect is reachable from other devices. ${formatConnectReachable(result)}`,
+        `N9 Connect is reachable from other devices. ${formatConnectReachable(result)}`,
       );
     }
     return result;

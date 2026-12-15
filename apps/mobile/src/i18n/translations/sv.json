@@ -143,7 +143,7 @@
   "e5d6452f7cc33d19": "Spara bild",
   "206e7ded56e57bd0": "Sparat i Bilder",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
-  "066076b84bb84247": "Allow T4 to add photos in Settings.",
+  "4802f31a6d5c7a22": "Allow N9 to add photos in Settings.",
   "2d73953823ca7484": [["position"], " av ", ["total"]],
   "222febaf80bd2401": "Inaktuell",
   "8f29268b15b0a3c9": "Misslyckades",
@@ -285,12 +285,12 @@
     ["reason"],
     " Du kan fortfarande använda den strömmade webbläsaren för den här fliken."
   ],
-  "4b382c3c5fca62e3": ["Update T4 on ", ["environment"]],
+  "723b16fb581752bf": ["Update N9 on ", ["environment"]],
   "75468727bc97f171": ["Inte ansluten till ", ["environment"]],
   "ef0966762e0bc8a2": ["Kan inte nå ", ["host"]],
-  "b01e50ac203d090a": [
+  "8c7336e44428d6d1": [
     ["environment"],
-    " runs a version of T4 that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of N9 that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Sidor på localhost i ",
@@ -347,13 +347,13 @@
       }
     ]
   ],
-  "796a1fc790a3353d": [
+  "caefc4bfc1350bbd": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in T4 on that computer."
+    ". If this was not you, remove it in Settings → Access in N9 on that computer."
   ],
-  "62451d9b78ad03d4": [
+  "398d7907ae86f70a": [
     [
       "count",
       "plural",
@@ -364,15 +364,15 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in T4 on that computer."
+    ". If this was not you, remove them in Settings → Access in N9 on that computer."
   ],
-  "e50b06daa2c0687d": [
+  "74cd59354778d87d": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in T4 on each computer."
+    ". If this was not you, remove it in Settings → Access in N9 on each computer."
   ],
-  "b166cfcd4a3b2173": [
+  "83b30c2e1d8b1039": [
     [
       "count",
       "plural",
@@ -383,7 +383,7 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in T4 on each computer."
+    ". If this was not you, remove them in Settings → Access in N9 on each computer."
   ],
   "1b724aa461039271": "Neka",
   "24cb27df6ff1c9fc": "Godkänn",
@@ -660,9 +660,9 @@
   "20de429f218cecde": [["name"], " är överbelastad"],
   "cc68f10e6c5a1150": "Agenterna väntar hela tiden medan systemet frigör minne och kan sluta svara. Att stoppa den största agenten hjälper resten.",
   "86bfd4007360f1b2": "Agenterna misslyckas när disken är full. Ta bort worktrees du inte längre behöver.",
-  "94366887ca853d6c": [
+  "549480d593ea196f": [
     ["free"],
-    " left where T4 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where N9 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Arbetet väntar på en ledig processor större delen av tiden, så agenter och byggen går långsamt.",
   "a6932d527b6e3772": "Arbetet väntar på läsningar och skrivningar till disken större delen av tiden, så agenterna går långsamt.",
@@ -1105,7 +1105,7 @@
   "06f372b474ad4cc7": "Miljön är offline",
   "d499607681259951": "Anslut igen för att läsa in ärenden.",
   "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
-  "d301883b4591b27f": "Uppdatera miljöns T4-server för att bläddra bland ärenden.",
+  "582be303067070be": "Uppdatera miljöns N9-server för att bläddra bland ärenden.",
   "a20baba0c6f9c47f": "Anslut en miljö",
   "6302509a41c43566": "Lägg till en miljö i Inställningar för att bläddra bland dess ärenden.",
   "ee07a37a7d4fa36f": "Nästa sida misslyckades.",
@@ -2501,6 +2501,7 @@
   "d25a9db990248157": "Glöd",
   "bb794d9162d42d48": "Iris",
   "74f2a3cac928b01b": "Visa alla",
+  "3eea9d71e49b0c3f": ["Uppgifter ", ["done"], "/", ["total"]],
   "99143ca58211f28b": "Dölj lyckade",
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
@@ -2578,7 +2579,7 @@
   "4453bd64f3953ed4": ["Konfigurationsmapp, t.ex. ", ["path"]],
   "200b118f02777c45": "Lägg till",
   "a7ddc2e3231f2462": "Uppdatera miljöer",
-  "852d81546c424014": ["Sign in to your T4 account to set up ", ["product"], "."],
+  "00fad7897a231309": ["Sign in to your N9 account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "Visa inte det här igen",
   "f340e3b7ed882d90": [
     "Den finns kvar på ditt ",
@@ -2674,11 +2675,11 @@
   "27c4ea0622dd8d08": "Inga miljöer anslutna än.",
   "20fb17df3ae85930": "Tryck på + för att lägga till en.",
   "30744965b7824336": "Av",
-  "7589b57146df06b8": "Agents send no feedback to the T4 team.",
+  "c67348d2ae179390": "Agents send no feedback to the N9 team.",
   "67b629d0f2dcabdb": "När jag ber om det",
   "0c642bfe7530bfda": "När du ber om det visas en kort rapport som du kan godkänna och skicka.",
   "7649181bd2173f19": "Automatisk",
-  "618edf8267590f25": "Agents also report T4 problems they hit on their own.",
+  "79e5b864c248aa26": "Agents also report N9 problems they hit on their own.",
   "6274c9c302ffafc6": "Sidofält",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
@@ -2686,11 +2687,11 @@
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
-  "1a35b9fd5cd43505": "On a Mac, clone new worktrees from a checkout cached in the T4 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "d853f6dbf8ac664c": "On a Mac, clone new worktrees from a checkout cached in the N9 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
-  "93367581ec530cd7": "T4 Harness",
+  "3dcc9de039b0f676": "N9 Harness",
   "6017d84b2e16dc27": "Kör en OpenAI-kompatibel eller Anthropic-kompatibel slutpunkt som leverantör på Pi. Lägg till slutpunkter under Leverantörer när du har aktiverat det.",
-  "b0c656c178b75f18": "Reports go to the T4 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+  "9884e3ae21838246": "Reports go to the N9 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Anslut en miljö för att prova dess betafunktioner.",
   "115808deb6cce3ae": "Beta: återkoppling från agenter",
   "0679c5c182b11ff5": ["Beta: återkoppling från agenter · ", ["label"]],
@@ -3131,7 +3132,7 @@
   "ed2b58aa84b4ca1c": "Håll vaken medan agenter arbetar",
   "6422aaf10e826a7a": "Hindra datorn från att gå i viloläge medan agenter arbetar. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
   "b35682794f0edef1": "Anslutningar",
-  "bbb8016621935a1b": "T4 Account",
+  "cc1813e8eb67053d": "N9 Account",
   "d29aa6295b2ed960": "logga in",
   "15368ca423bc9cd5": "logga ut",
   "d84e696bb1658803": "inloggning",
@@ -3760,8 +3761,8 @@
   "334d39ccc4da3883": "Ange värden säkert",
   "60bdf5a1798475b3": "Ange säkert",
   "11635de46626cc0f": "Avböj",
-  "380ee2823d5f9db9": "Feedback for the T4 team",
-  "9b20ccced9d7676b": "Send this report to the T4 team?",
+  "5d8276a921cea046": "Feedback for the N9 team",
+  "874a170f010e9c96": "Send this report to the N9 team?",
   "b8cf226928423636": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "840a2c62208b6191": "Ta med konversationen",
   "3edaf4f782a485b3": "Bara den som kan köra agenter på den här datorn kan skicka eller avböja rapporten.",
@@ -3956,7 +3957,7 @@
   "5ac735f4140f3a07": ["Kunde inte skicka köat meddelande. ", ["reason"]],
   "6d49600afc9dede2": "Inga meddelanden väntar i kön.",
   "7ac271fd763812bc": "Köat meddelande",
-  "0340eb4fa2f23081": "Sent by T4",
+  "c80d29d7dec10006": "Sent by N9",
   "79dc8f0e03d92a29": "Redigeras",
   "a4a5a4c55a65e00d": ["Åtgärder för köat meddelande ", ["number"]],
   "30acc752519ca54c": "Skicka nu",
@@ -4849,10 +4850,10 @@
   "ece7c59acc26a52f": "Löser deltan",
   "72ff7998c0bc5796": "Checkar ut filer",
   "f999afca00c8768e": "Har stannat",
-  "0ccb420862147950": [["organization"], " manages T4 updates."],
-  "4c6a26b43dd52338": [
+  "f1f4ea2642795cc4": [["organization"], " manages N9 updates."],
+  "788863425615bb56": [
     ["organization"],
-    " manages T4 updates. Only stable releases can be installed."
+    " manages N9 updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " begränsar trådar till Övervakat."],
   "3d01047596ba4f86": [["organization"], " begränsar trådar till Godkänn ändringar automatiskt."],
@@ -4867,7 +4868,7 @@
     ["organization"],
     " tillåter inte anslutning från andra enheter."
   ],
-  "27aba647b55cd55c": [["organization"], "'s policy does not allow T4 Connect."],
+  "7dbc19274ad41883": [["organization"], "'s policy does not allow N9 Connect."],
   "ce3cd163937e0408": ["Policyn för ", ["organization"], " tillåter inte webhook-uppgifter."],
   "dd55ffa14363ed2b": [
     "Policyn för ",
@@ -4895,7 +4896,7 @@
   "173fdc5b4643db9d": "Inte installerad på den här datorn.",
   "844111bf06abda7b": "Behöver åtkomst till nyckelringen för att läsa sina cookies.",
   "5200d1e06ba2b6af": "Ingen krypteringsnyckel i nyckelringen. Logga in i webbläsaren en gång och försök sedan igen.",
-  "7f50433a79710a8e": "Give T4 Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "da4193575103da4b": "Give N9 Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Avsluta webbläsaren först så att dess cookie-databas kan läsas.",
   "a9c9b92f663fa340": "Import från den här webbläsaren går inte på den här plattformen.",
   "d8429a8868b599d8": "Systemets nyckelring kunde inte nås. Kontrollera att skrivbordets nyckelring körs och är upplåst och försök sedan igen.",
@@ -5100,8 +5101,8 @@
   "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
-  "7cbae872f1b5344a": [["target"], " is not online in T4."],
-  "322ce74aa279e21b": "Start T4 there, then reconnect to link without a pairing code.",
+  "e6ed9dde3e2fd213": [["target"], " is not online in N9."],
+  "e3947b64b6b0030f": "Start N9 there, then reconnect to link without a pairing code.",
   "3286abe604774ebb": "Väntar på svar i den ursprungliga tråden",
   "c2214771bde36125": "Länkade en dator",
   "2cf067643b7be5e5": ["Länkade ", ["target"]],
@@ -7490,9 +7491,9 @@
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
   "29996e99c60908c9": "Kontexten komprimerades före sändning",
-  "3bc5060509f0bc33": "Link this environment to T4 Connect for a public URL.",
-  "b586df8a08679095": "Only this computer can call this address. Link T4 Connect for a public URL.",
-  "ebdd71014586f7fa": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link T4 Connect for a public URL.",
+  "d7e603d634ce9c0a": "Link this environment to N9 Connect for a public URL.",
+  "25ca862dd46d5ee1": "Only this computer can call this address. Link N9 Connect for a public URL.",
+  "f1bf0bd7067fc022": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link N9 Connect for a public URL.",
   "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
   "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
   "3a22d6e521b377c5": "Startas manuellt",
@@ -7528,7 +7529,7 @@
   ],
   "f2364cf2e915fb11": "Kunde inte skapa auktoriseringsbeviset för websocket.",
   "fa218ed09d743bea": "Din molninloggning har ändrats. Logga in igen för att auktorisera miljön.",
-  "54183d72b6a26615": "Waiting for the T4 Connect sign-in to load.",
+  "6fc4782aa72a7201": "Waiting for the N9 Connect sign-in to load.",
   "84d2e00915e85ac4": "Kunde inte skapa miljöns auktoriseringsbevis.",
   "bb92b468263bf828": "Kunde inte läsa in miljöns auktoriseringsnyckel.",
   "10a08bee0ec77b65": "Tidsgränsen nåddes när miljöns autentiseringsuppgift skulle förnyas.",
@@ -7537,48 +7538,48 @@
     ["host"],
     "."
   ],
-  "5ee92c31a573285c": [
-    "This client requires a newer server. Update T4 on ",
+  "5b2d206aeb9fe8b3": [
+    "This client requires a newer server. Update N9 on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "Den här enheten är offline",
-  "b6c7ccf93eaa996c": "This device is still loading its T4 Connect sign-in",
+  "75dbbe648a2b8d33": "This device is still loading its N9 Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
-  "674c5521aafe5ec2": [["host"], " runs an older T4"],
+  "3fd6515c92f4d9a3": [["host"], " runs an older N9"],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
   "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
-  "a274c49976327e1d": ["T4 on ", ["host"], " did not receive this device's sign-in"],
-  "0dd382e818b6d0ca": "T4 Connect rejected this device's sign-in proof",
-  "36e89eaec0c006d3": ["T4 on ", ["host"], " rejected this device's sign-in proof"],
-  "a0a26ed3985ffc3f": [["host"], " is not linked to your T4 Connect account"],
-  "91bc64cc3286655d": "T4 Connect returned an error",
+  "c76175199589cd86": ["N9 on ", ["host"], " did not receive this device's sign-in"],
+  "d16e4d0ffc99f52c": "N9 Connect rejected this device's sign-in proof",
+  "ae607e48895ffcb4": ["N9 on ", ["host"], " rejected this device's sign-in proof"],
+  "4a3c53043c829e63": [["host"], " is not linked to your N9 Connect account"],
+  "f0e2578eedc87fe0": "N9 Connect returned an error",
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
-  "fdf82c52fb4be0cb": ["T4 Connect is not turned on for ", ["host"]],
+  "9d29b3bd5fd5eceb": ["N9 Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": ["Tunneln för ", ["host"], " är offline"],
-  "7c01df08555bccd3": ["Tunnel works, but T4 on ", ["host"], " did not answer"],
-  "3e84493c36aa82d7": ["T4 on ", ["host"], " sent an unexpected answer"],
+  "b3f68485d108d5a1": ["Tunnel works, but N9 on ", ["host"], " did not answer"],
+  "04b2556b1ea80506": ["N9 on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["Tunneladressen för ", ["host"], " kunde inte slås upp"],
   "e10f24b8aaffb6cc": ["Den säkra anslutningen till tunneln för ", ["host"], " misslyckades"],
   "89afd6fd3f7e1da0": ["Tunneln för ", ["host"], " nekade anslutningen"],
   "b55a208cde6310e5": [["host"], " svarade inte i tid"],
   "0e7c41f9168ff3d4": "Den här enheten kunde inte förbereda anslutningen",
-  "d12669eac308f80d": "T4 Connect did not accept this device's sign-in",
-  "0eab91870de72ac0": "This device can't reach T4 Connect",
+  "0c6c933d07f3057f": "N9 Connect did not accept this device's sign-in",
+  "0f4228e79251a42e": "This device can't reach N9 Connect",
   "8f820ec6dbabefd2": ["Den här enheten når inte tunneln för ", ["host"]],
-  "b76ac1621b5774d3": ["T4 Connect could not reach ", ["host"], "'s tunnel"],
+  "6d5ca183fada2966": ["N9 Connect could not reach ", ["host"], "'s tunnel"],
   "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
-  "54f31543c2029e2b": ["T4 on ", ["host"], " did not accept this device"],
-  "d66de4e86af752af": ["T4 on ", ["host"], " did not answer"],
+  "5213dba5a41e3876": ["N9 on ", ["host"], " did not accept this device"],
+  "e36d41dbb040d44c": ["N9 on ", ["host"], " did not answer"],
   "33ed3e7945dab1ff": [
     "On ",
     ["host"],
     ", check Settings > Sharing & access or run `t4 connect status`."
   ],
-  "e6c6f05c9b3d2219": "Connect this device to the internet. T4 reconnects on its own.",
-  "34572e1494122b7d": "Wait a moment. T4 retries on its own.",
-  "441e8b640e476756": "If it keeps waiting, reload or restart T4 on this device.",
+  "19ef5f89461e564d": "Connect this device to the internet. N9 reconnects on its own.",
+  "4fb5f101b6e34de6": "Wait a moment. N9 retries on its own.",
+  "35db927de268dfbe": "If it keeps waiting, reload or restart N9 on this device.",
   "d8acbd125d2486c5": [
     "Öppna Inställningar > Delning och åtkomst på en enhet som redan är ansluten till ",
     ["host"],
@@ -7592,16 +7593,16 @@
     " och godkänn den här enheten."
   ],
   "ed0a67243ad53b4b": ["Or run `t4 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
-  "026f2b61538a411b": ["Update T4 on ", ["host"], "."],
+  "19ca4f7086aa07e8": ["Update N9 on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktivera automatiskt datum och tid på den här enheten och på ",
     ["host"],
     " och försök sedan igen."
   ],
-  "d3b9766fb1cb8f60": [
+  "ba972c4829fb91ae": [
     "This device's session on ",
     ["host"],
-    " expired. Retry, or sign out of T4 Connect and sign in again."
+    " expired. Retry, or sign out of N9 Connect and sign in again."
   ],
   "296de0abdaad2844": [
     "Den här enhetens session på ",
@@ -7624,7 +7625,7 @@
     ["host"],
     "."
   ],
-  "385534e239d99979": "Retry. If it keeps failing, sign out of T4 Connect and sign in again.",
+  "6293ffb274a99be0": "Retry. If it keeps failing, sign out of N9 Connect and sign in again.",
   "16c7db717f07a9cc": [
     "Kontrollera om en omvänd proxy framför ",
     ["host"],
@@ -7637,38 +7638,38 @@
     ["host"],
     ", eller parkoppla den här enheten igen."
   ],
-  "aa23ee6a27572333": "Check that this device is signed in to the same T4 Connect account as the host.",
-  "0552d91cf5e799cc": [
+  "7612d22b69452c5c": "Check that this device is signed in to the same N9 Connect account as the host.",
+  "cdbb8e4163a7b2ac": [
     "On ",
     ["host"],
-    ", open Settings > Sharing & access and turn T4 Connect on."
+    ", open Settings > Sharing & access and turn N9 Connect on."
   ],
-  "8ef661515ad0f6dd": "Wait a minute. T4 retries on its own.",
-  "602e07d9e9e376c6": "Wait a few minutes. T4 retries on its own.",
+  "6e6e267dc35129a3": "Wait a minute. N9 retries on its own.",
+  "54a133ae115be9ea": "Wait a few minutes. N9 retries on its own.",
   "e3f82d69d5f4af68": "Om det fortsätter att misslyckas, kopiera diagnostiken och rapportera det.",
-  "01befaf237e869d3": ["Make sure ", ["host"], " is awake and T4 is running on it."],
+  "981a3aa8a884ec61": ["Make sure ", ["host"], " is awake and N9 is running on it."],
   "39eb7a38b5f05efa": [
     "Ett VPN eller en Tailscale-exitnod på ",
     ["host"],
     " kan blockera tunneln (port 7844). Stäng av det eller tillåt tunneln."
   ],
-  "c514fe6168d15b10": ["Open or restart T4 on ", ["host"], "."],
+  "56fa270f93bc4cc8": ["Open or restart N9 on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Se till att ", ["host"], " är vaken och online."],
-  "70c9273a90a86e5c": "Restart T4 on this device.",
+  "d1c54c9125609bcc": "Restart N9 on this device.",
   "a06bdd94d9a766d7": [
     "Om det fortsätter att misslyckas, ta bort ",
     ["host"],
     " från den här enheten och lägg till den igen."
   ],
-  "8b102c03c55bc08c": "Sign out of T4 Connect and sign in again.",
+  "d07e0db227fb113c": "Sign out of N9 Connect and sign in again.",
   "e074b845dd506894": "Kontrollera den här enhetens internetanslutning.",
-  "c8588d5edb24352a": "A VPN, firewall, or ad blocker on this device can block T4 Connect.",
+  "d27822cdd79c4b06": "A VPN, firewall, or ad blocker on this device can block N9 Connect.",
   "78e71c35396e1200": "Ett VPN, en brandvägg eller ett DNS-filter på den här enheten kan blockera tunneln.",
   "1a91e028fcc66d25": "Prova ett annat nätverk eller lägg till en direkt rutt, till exempel en Tailscale-adress.",
-  "24e67850617b89f6": [
+  "bf5e0008e3163f1c": [
     "This device's sign-in to ",
     ["host"],
-    " does not grant the required access. Retry, or sign out of T4 Connect and sign in again."
+    " does not grant the required access. Retry, or sign out of N9 Connect and sign in again."
   ],
   "be9c037310085460": [
     "Den här enhetens inloggning till ",
@@ -7677,10 +7678,10 @@
     ["host"],
     " som ger de behörigheter som behövs."
   ],
-  "78a121d8da14978b": [
-    "T4 on ",
+  "0a7be01c1f44d2ec": [
+    "N9 on ",
     ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T4 Connect and sign in again."
+    " did not accept this device's sign-in. Retry, or sign out of N9 Connect and sign in again."
   ],
   "a13e24621d73dee1": [
     "Den här enhetens inloggning till ",
@@ -7689,10 +7690,10 @@
     ["host"],
     "."
   ],
-  "37a1a2a3cafb16f3": ["Make sure T4 is running on ", ["host"], "."],
+  "fe5fa8d704d4fdae": ["Make sure N9 is running on ", ["host"], "."],
   "908211dc25baaa25": "Försök igen. Om det fortsätter att misslyckas, kopiera diagnostiken.",
   "febd60fc49e52e52": ["Tunnel för ", ["host"]],
-  "0739f1fd2249c75b": ["T4 on ", ["host"]],
+  "bde35898403a3108": ["N9 on ", ["host"]],
   "19525502f7f9d83d": "Orsak",
   "142615b813f083e3": "HTTP-status",
   "5097e97ca9105f0b": "Försök",
@@ -7710,8 +7711,8 @@
     ["connectionId"],
     " är inte tillgänglig."
   ],
-  "eb686058b317efea": [
-    "This address now runs a different T4 install (",
+  "8d1b3eb52287539d": [
+    "This address now runs a different N9 install (",
     ["actual"],
     ", not ",
     ["expected"],
@@ -7741,26 +7742,26 @@
     ],
     ")."
   ],
-  "bc7972da6055f056": ["T4 on ", ["host"], " was too busy to answer."],
+  "88971f868295f5c1": ["N9 on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "Uppgifterna för parkopplingen är ogiltiga.",
   "f0d1a3ad1f6a872f": [
     "Den adressen leder till ",
     ["host"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
   ],
-  "e16436a7d81d5d55": "Only an address T4 Connect found can be paired directly.",
+  "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
-  "490361f303b197f4": "Connect to this environment through T4 Connect before pairing directly.",
-  "764ada668d74eb97": "Update T4 on this environment to pair directly.",
+  "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
+  "dc510037e375cc91": "Update N9 on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
   "fdf05ae83a79abfe": "Den här miljön är inte längre sparad.",
   "515cd49a93147b17": "Den här enheten kunde inte signera parkopplingsbegäran.",
-  "aebf5b300241e470": "You signed out of T4 Connect while pairing.",
+  "764256acadd29f73": "You signed out of N9 Connect while pairing.",
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
   "78b74c9039fcde9a": "Bara sparade bearer-miljöer kan redigeras.",
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
-  "60c10b38b8f743aa": ["Update T4 on ", ["host"], " manually; it cannot update itself."],
-  "29a0452367396a9c": [["host"], " did not come back on a compatible T4 version."],
+  "17b7e8669bf1e460": ["Update N9 on ", ["host"], " manually; it cannot update itself."],
+  "a684cd369ceae8b6": [["host"], " did not come back on a compatible N9 version."],
   "967e098b5f1cd486": "Tillgänglig",
   "e5178e2feb17b236": "Ansluter...",
   "fc6c336587b4276a": "Väntar på godkännande på värden",
@@ -7817,7 +7818,7 @@
   "4f334daae8d6f5fd": "Den här webbläsaren kan inte ta emot enhetens WebRTC-ström.",
   "f1b60a28c714227b": "Den här webbläsaren kan inte avkoda Android-strömmen (WebCodecs är inte tillgängligt).",
   "65dacd78e64ee408": "Den här webbläsaren kan inte avkoda enhetens ström (WebCodecs är inte tillgängligt).",
-  "1a0ee02f96f78583": "Your DNS or firewall may be blocking T4 Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "6913f3a0e7a56920": "Your DNS or firewall may be blocking N9 Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "Den kan vara överbelastad, i viloläge eller utanför nätverket.",
   "94bf1f38fc8b649e": [["host"], " bekräftade inte meddelandet inom 60 sekunder."],
   "43f8b64a91308514": "Git-URL",
@@ -7852,9 +7853,9 @@
   "c0f95819f7b40c4a": "Reläet avvisade den autentiserade begäran.",
   "d97bd3895f42af39": "Reläet avvisade ett utgånget bevis för miljölänken.",
   "ef1c3cc4ca798ef0": ["Reläet avvisade beviset för miljölänken (", ["reason"], ")."],
-  "02cd7eb2164f816d": "Relay has no active link for this environment. If it was deregistered from T4 Connect, link it again on that machine.",
-  "2f462a5d5df65393": "The environment's T4 Connect tunnel is still being set up.",
-  "c308799f0d0de3f9": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn T4 Connect on.",
+  "a728f383c946e9ee": "Relay has no active link for this environment. If it was deregistered from N9 Connect, link it again on that machine.",
+  "5792483b22c57454": "The environment's N9 Connect tunnel is still being set up.",
+  "651f1c1a1ae891f6": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn N9 Connect on.",
   "0185144978496216": ["Reläet avvisade miljöns anslutningsbegäran (", ["reason"], ")."],
   "7862e9408c2e2094": "Reläet avvisade miljöns anslutningsbegäran.",
   "a7ae4d73f8f95762": ["Reläet kunde inte nå miljöns slutpunkt (", ["reason"], ")."],
@@ -7868,10 +7869,10 @@
     "."
   ],
   "0eb6b4d6d8d550e8": ["Reläet kan inte etablera den hanterade slutpunkten (", ["reason"], ")."],
-  "005f2cf67fa744f6": [
+  "75ec748a9e5691b8": [
     "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T4 Chat account in your T4 Connect account settings on web or desktop. Pro raises the default limit to ",
+    " managed tunnels. Unlink an environment, or link a paid T4 Chat account in your N9 Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
     " and Premier to ",
     ["premier"],
@@ -7897,7 +7898,7 @@
   "95690dfe04bff138": ["Reläet råkade ut för ett internt fel (", ["reason"], ")."],
   "451052f59781a678": "Reläet fick timeout innan begäran var klar (HTTP 504). Försök igen om några minuter. Om det fortsätter att misslyckas, kopiera spårnings-ID:t när du rapporterar det.",
   "cd1b7f7fe4209f60": ["Reläet returnerade en oväntad HTTP ", ["status"], "."],
-  "eeb4d05d2949726f": "Offline for a while, so its T4 Connect tunnel was removed. Start T4 on that computer and update it to the latest version to reconnect.",
+  "f7c243d915189aba": "Offline for a while, so its N9 Connect tunnel was removed. Start N9 on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "Kunde inte läsa in reläets DPoP-bevisnyckel.",
   "9516251633488486": "Tidsgränsen nåddes vid utbyte av reläets DPoP-åtkomsttoken.",
   "1860144bdea16f13": "Tidsgränsen nåddes vid listning av reläets miljöer.",
@@ -7957,15 +7958,15 @@
   "732a89aba392f0e2": "Reläet beviljade oväntade omfång för DPoP-åtkomsttoken.",
   "5f452876d6f22e93": "Kunde inte skapa DPoP-bevis för relätoken.",
   "5ccb5d6ac62fb4c4": "Kunde inte skapa DPoP-bevis för relä-begäran.",
-  "e028504cbae7d61e": "Could not obtain the T4 Connect session token.",
-  "926972f4221da114": "Timed out obtaining the T4 Connect session token.",
-  "a0ef1784029c8d39": "The T4 Connect session token is unavailable.",
-  "889050b666e77a05": "Sign in to T4 Connect before deregistering an environment.",
-  "086c467cf5c2b478": "Sign in to T4 Connect before linking T4 Chat.",
-  "f3ca79163b04ec0f": "Sign in to T4 Connect before unlinking T4 Chat.",
-  "175c42d3cfb3dd4e": "Sign in to T4 Connect before adding or rejecting a machine.",
-  "d5fb0fc42cab4368": "Sign in to T4 Connect before loading relay data.",
-  "7236a0676b011d2f": "Could not load T4 Connect data.",
+  "d06077a94e77bdd5": "Could not obtain the N9 Connect session token.",
+  "36553a1d31abb048": "Timed out obtaining the N9 Connect session token.",
+  "50f1b695e2db9d24": "The N9 Connect session token is unavailable.",
+  "62f99b32d62262c3": "Sign in to N9 Connect before deregistering an environment.",
+  "50cc351ee9d6362b": "Sign in to N9 Connect before linking T4 Chat.",
+  "5e505de7711fb8fa": "Sign in to N9 Connect before unlinking T4 Chat.",
+  "55aa39159a0c37c0": "Sign in to N9 Connect before adding or rejecting a machine.",
+  "cc6f470eb544f742": "Sign in to N9 Connect before loading relay data.",
+  "fd23c57d595db96b": "Could not load N9 Connect data.",
   "3d04fa76db44a4c8": ["Den här anslutningen kräver ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " är inte ansluten."],
   "0521142bfed308ba": [
@@ -8010,7 +8011,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
-  "b3def70f5256c994": "Could not reach that environment through T4 Connect with this account.",
+  "3148c2a3439bb27b": "Could not reach that environment through N9 Connect with this account.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",
   "faf9a54c3da0cfa0": "Enhetshubb",
   "dd60f32ec278b01d": "Agentverktyg",
@@ -8029,7 +8030,7 @@
   "805d4132c9755233": "Versionerna har inte kontrollerats. Återanslut värden och kontrollera versionerna.",
   "ee8f10f9673d9aa2": "Uppdatering väntar. Nödvändiga verktyg installeras automatiskt nästa gång de används. Värden behöver nätverksåtkomst; en äldre installation används inte som reserv.",
   "97ecf466ac79272d": "Nödvändiga verktyg installeras automatiskt när de behövs. Att kontrollera versioner installerar eller startar ingenting.",
-  "95244d153f5be06a": "This environment's T4 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "e720c8784b4a66c8": "This environment's N9 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "Ingen DPoP-signerare finns för att auktorisera miljöbegäran.",
   "1cc3606699b32265": "Kunde inte skapa auktoriseringsbeviset för miljöbegäran.",
   "b99d23b1147d1483": "Ingen auktoriseringstjänst för reläet finns för miljöbegäran.",
@@ -8275,14 +8276,14 @@
   "94e485621988ab44": ["Sökväg: ", ["path"]],
   "ff56417bdb195448": ["Miljö: ", ["environment"]],
   "d4c2ae84e841347e": ["Det här tar bort ", ["count"], " grupperade projektposter."],
-  "32d40c365a46de3b": "Those threads and any archived threads are deleted from T4. Provider sessions are kept.",
-  "af888aad9d8ff2e0": "Any archived threads are deleted from T4. Provider sessions are kept.",
+  "9fd0da3fe2f4f657": "Those threads and any archived threads are deleted from N9. Provider sessions are kept.",
+  "882ebbabc3b5b2b8": "Any archived threads are deleted from N9. Provider sessions are kept.",
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
   "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
   "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
-  "77aef6720f461280": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T4.",
+  "f997cac9af7f2701": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen N9.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
   "d08ccb18ce9f350f": "Miljöns HTTP-anslutning är inte klar.",
@@ -8513,7 +8514,7 @@
   "86fd5e56fce46f08": "Konfigurerad hook",
   "983f531acc51c3c2": "Varför får jag den här frågan?",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
-  "9cd048e3acda176a": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T4 can't turn these off, so check the request and approve it if it's what you expect.",
+  "8cd4cb71fee7cd82": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. N9 can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -9290,87 +9291,87 @@
       }
     ]
   ],
-  "22bb5628e23837fb": [
+  "871be27bd9ff9225": [
     [
       "status",
       "select",
       {
-        "completed": "Created T4 threads",
-        "declined": "Declined to create T4 threads",
-        "failed": "Failed to create T4 threads",
-        "inProgress": "Creating T4 threads",
-        "other": "Creating T4 threads",
-        "stopped": "Stopped creating T4 threads"
+        "completed": "Created N9 threads",
+        "declined": "Declined to create N9 threads",
+        "failed": "Failed to create N9 threads",
+        "inProgress": "Creating N9 threads",
+        "other": "Creating N9 threads",
+        "stopped": "Stopped creating N9 threads"
       }
     ]
   ],
-  "ea8226eb8547e8cb": [
+  "c15d2739635d24c7": [
     [
       "status",
       "select",
       {
-        "completed": "Started a T4 thread",
-        "declined": "Declined to start a T4 thread",
-        "failed": "Failed to start a T4 thread",
-        "inProgress": "Starting a T4 thread",
-        "other": "Starting a T4 thread",
-        "stopped": "Stopped starting a T4 thread"
+        "completed": "Started an N9 thread",
+        "declined": "Declined to start an N9 thread",
+        "failed": "Failed to start an N9 thread",
+        "inProgress": "Starting an N9 thread",
+        "other": "Starting an N9 thread",
+        "stopped": "Stopped starting an N9 thread"
       }
     ]
   ],
-  "3e33035b7eb8c3b7": [
+  "8a5ed74397fb6074": [
     [
       "status",
       "select",
       {
-        "completed": "Listed T4 threads",
-        "declined": "Declined to list T4 threads",
-        "failed": "Failed to list T4 threads",
-        "inProgress": "Listing T4 threads",
-        "other": "Listing T4 threads",
-        "stopped": "Stopped listing T4 threads"
+        "completed": "Listed N9 threads",
+        "declined": "Declined to list N9 threads",
+        "failed": "Failed to list N9 threads",
+        "inProgress": "Listing N9 threads",
+        "other": "Listing N9 threads",
+        "stopped": "Stopped listing N9 threads"
       }
     ]
   ],
-  "a8d489734c6d7a12": [
+  "86c3f752a5f653ff": [
     [
       "status",
       "select",
       {
-        "completed": "Read a T4 thread",
-        "declined": "Declined to read a T4 thread",
-        "failed": "Failed to read a T4 thread",
-        "inProgress": "Reading a T4 thread",
-        "other": "Reading a T4 thread",
-        "stopped": "Stopped reading a T4 thread"
+        "completed": "Read an N9 thread",
+        "declined": "Declined to read an N9 thread",
+        "failed": "Failed to read an N9 thread",
+        "inProgress": "Reading an N9 thread",
+        "other": "Reading an N9 thread",
+        "stopped": "Stopped reading an N9 thread"
       }
     ]
   ],
-  "ac52146909e49f0d": [
+  "83e1efbb8b816dd5": [
     [
       "status",
       "select",
       {
-        "completed": "Sent to a T4 thread",
-        "declined": "Declined to send to a T4 thread",
-        "failed": "Failed to send to a T4 thread",
-        "inProgress": "Sending to a T4 thread",
-        "other": "Sending to a T4 thread",
-        "stopped": "Stopped sending to a T4 thread"
+        "completed": "Sent to an N9 thread",
+        "declined": "Declined to send to an N9 thread",
+        "failed": "Failed to send to an N9 thread",
+        "inProgress": "Sending to an N9 thread",
+        "other": "Sending to an N9 thread",
+        "stopped": "Stopped sending to an N9 thread"
       }
     ]
   ],
-  "df401c7dd0dee276": [
+  "d4e841bf76f8db24": [
     [
       "status",
       "select",
       {
-        "completed": "Waited for a T4 thread",
-        "declined": "Declined to wait for a T4 thread",
-        "failed": "Failed to wait for a T4 thread",
-        "inProgress": "Waiting for a T4 thread",
-        "other": "Waiting for a T4 thread",
-        "stopped": "Stopped waiting for a T4 thread"
+        "completed": "Waited for an N9 thread",
+        "declined": "Declined to wait for an N9 thread",
+        "failed": "Failed to wait for an N9 thread",
+        "inProgress": "Waiting for an N9 thread",
+        "other": "Waiting for an N9 thread",
+        "stopped": "Stopped waiting for an N9 thread"
       }
     ]
   ],
@@ -9402,17 +9403,17 @@
       }
     ]
   ],
-  "1a9b73fc5a6ac8ed": [
+  "79844d21cb80f8d8": [
     [
       "status",
       "select",
       {
-        "completed": "Requested an interrupt of a T4 thread",
-        "declined": "Declined to interrupt a T4 thread",
-        "failed": "Failed to interrupt a T4 thread",
-        "inProgress": "Interrupting a T4 thread",
-        "other": "Interrupting a T4 thread",
-        "stopped": "Stopped interrupting a T4 thread"
+        "completed": "Requested an interrupt of an N9 thread",
+        "declined": "Declined to interrupt an N9 thread",
+        "failed": "Failed to interrupt an N9 thread",
+        "inProgress": "Interrupting an N9 thread",
+        "other": "Interrupting an N9 thread",
+        "stopped": "Stopped interrupting an N9 thread"
       }
     ]
   ],
@@ -10060,17 +10061,17 @@
       }
     ]
   ],
-  "f379c68de393b4cf": [
+  "e1f99f34be7fe773": [
     [
       "status",
       "select",
       {
-        "completed": "Updated T4 thread metadata",
-        "declined": "Declined to update T4 thread metadata",
-        "failed": "Failed to update T4 thread metadata",
-        "inProgress": "Updating T4 thread metadata",
-        "other": "Updating T4 thread metadata",
-        "stopped": "Stopped updating T4 thread metadata"
+        "completed": "Updated N9 thread metadata",
+        "declined": "Declined to update N9 thread metadata",
+        "failed": "Failed to update N9 thread metadata",
+        "inProgress": "Updating N9 thread metadata",
+        "other": "Updating N9 thread metadata",
+        "stopped": "Stopped updating N9 thread metadata"
       }
     ]
   ],
@@ -10518,9 +10519,9 @@
   "db5c97ba37b447fc": "Visa relä",
   "ab1791be94df42b5": "Granska anslutningen för det hanterade reläet.",
   "c4753af3e09f2b90": "Hantera relä",
-  "779800eb63bb5404": "Update relay preferences or unlink T4 Connect.",
+  "6e50029fb13d656c": "Update relay preferences or unlink N9 Connect.",
   "131302c65dab486f": "Konfigurera relä (admin)",
-  "62e1e8b538b1103d": "Set up or replace T4 Connect, including its trusted pairing credential issuer.",
+  "0eaaafe501ea0762": "Set up or replace N9 Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Anslut till den här miljön för att se den här sessionens behörigheter.",
   "e15223b5e89cdd51": "Den här miljön godtog inte din session. Anslut igen för att försöka på nytt.",
   "599f8a0035749616": "Kunde inte verifiera dina behörigheter. Försöker igen automatiskt.",
@@ -10545,19 +10546,19 @@
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
   "88cabe9d3d76aa3c": [["name"], " (när klar)"],
-  "e8df9e4ca5d76315": [
+  "45c32a83662b3e3a": [
     "This prompt is longer than ",
     ["maxLength"],
-    " characters, so T4 did not open it."
+    " characters, so N9 did not open it."
   ],
-  "ccab2e4130edd03b": "This prompt had only hidden characters, so it may be malicious. T4 did not open it.",
-  "a3e0f78f3ab5cd85": "This link names a pull request T4 cannot read.",
+  "28847b65bae0affc": "This prompt had only hidden characters, so it may be malicious. N9 did not open it.",
+  "231cfe0b32bdb334": "This link names a pull request N9 cannot read.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
-  "6a6b022a1887f530": "This link names a repository T4 cannot read.",
-  "1eec59ef1e66ba34": [
+  "32374f415550c27a": "This link names a repository N9 cannot read.",
+  "dcc92658e969b015": [
     "After you stop, ",
     ["environment"],
-    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. T4 requests zero data retention; your OpenRouter account may allow safety retention."
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. N9 requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "När du stoppar skickar ",
@@ -10602,15 +10603,15 @@
   "40c8e225eed10ca7": "Uppdatera en schemalagd uppgift",
   "0e50139ae52e8574": "Ta bort en schemalagd uppgift",
   "426e688beafeafb5": "Be om en hemlighet",
-  "46bfa06e13329bfb": "Create T4 threads",
-  "74ccb29a16b525aa": "Start a T4 thread",
-  "5850f373bbd7571e": "List T4 threads",
-  "11149614cb8874a6": "Read a T4 thread",
-  "cbd941b4d543914b": "Send to a T4 thread",
-  "68dd7aed5909ca03": "Wait for a T4 thread",
+  "732ba2617167f3fd": "Create N9 threads",
+  "b498f993809f36f3": "Start an N9 thread",
+  "ac050c3c51adf30b": "List N9 threads",
+  "1bf21631132210a8": "Read an N9 thread",
+  "eef086a07a075059": "Send to an N9 thread",
+  "284a7b72804046c4": "Wait for an N9 thread",
   "6c0f36e93d8e8707": "Stoppa ett arbetsflöde",
   "ad9eee7524568002": "Uppdatera bakgrundsväntan",
-  "7e990f5a8bc14ffa": "Interrupt a T4 thread",
+  "7eca171c50e6a609": "Interrupt an N9 thread",
   "c2df5bdda884d8bc": "Lämna över tråden till en git-worktree",
   "d27ed5407327d529": "Hämta trådens worktree-status",
   "fc504215ae399b8d": "Hämta förhandsvisningswebbläsarens status",
@@ -10657,7 +10658,7 @@
   "b8f026420851a65e": "Sök i trådinnehåll",
   "5f92fd5ae0997594": "Läs trådöverföringar",
   "51dba0dc3fafe4af": "Organisera en tråd",
-  "30486c5c044c5f2f": "Update T4 thread metadata",
+  "633858230e9842d0": "Update N9 thread metadata",
   "bfe15d7f26aa7012": "Lista arbetsytans grenar",
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",
@@ -10790,7 +10791,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Förhandsversion",
   "72204cfcf2944f48": "Mobil kontrollyta för dina aktiva kodmiljöer",
-  "fdcea661313fef51": "T4, Threads",
+  "d3e6dac719ea28c2": "N9, Threads",
   "fef8fba3d31d6e90": ["Försök ladda upp ", ["name"], " igen"],
   "c487d01b5d9e8bf4": ["Laddar upp ", ["name"], ", ", ["percent"], " %"],
   "b7fc3c8b11777d62": ["Öppna ", ["name"]],
@@ -11471,7 +11472,7 @@
       "t": "s"
     }
   },
-  "150e539958603437": "Helps the T4 team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T4 > Diagnostics.",
+  "ef027706a603e709": "Helps the N9 team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About N9 > Diagnostics.",
   "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
   "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
   "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
@@ -11638,14 +11639,14 @@
   "7464b878a45eda77": "Poster om krascher vid start sparas bara i App Store- och TestFlight-versioner.",
   "b769ecfb64585798": "Kraschrapporter",
   "dc7bb245682702c3": "Skicka kraschrapporter",
-  "bc649f960d011a68": [
+  "f98d50c707303bfc": [
     "When the app connects to a computer through ",
     ["product"],
-    ", it sends the T4 team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+    ", it sends the N9 team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Läser kraschloggen…",
   "4429ccae147b2b2f": "Klistra in rapporten i ett GitHub-ärende. Den innehåller appversionen, JavaScript-felmeddelandet och komponentstacken. Felmeddelanden kan citera värden från appen, så läs igenom den innan du delar den.",
-  "73eb22d46e4e942e": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the T4 team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "2967d02fcafb361c": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the N9 team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Kunde inte visa diffen",
   "9f5803fbf9c4c9f2": "Försök läsa in diff-vyn igen.",
   "6303d25312581389": "Försök med diffen igen",
@@ -12323,7 +12324,7 @@
   "96e7eff0afd7ffac": "Uppdatera aktuell diff",
   "69a36916f8f58f1c": "Öppna källmeddelandet",
   "4b20f457b0da1d43": "Ta bort fäst anteckning",
-  "9b0c6775c8d1803d": ["Öppna tråden för ", ["name"], " i T4"],
+  "9b0c6775c8d1803d": ["Öppna tråden för ", ["name"], " i N9"],
   "5fe7ad5c896432c8": "Medlemmen togs bort. Den finns kvar tills ångrafönstret på 4 s stängs.",
   "00a7035cc1afa68c": "Den fästa anteckningen togs bort. Den finns kvar tills ångrafönstret på 4 s stängs.",
   "8f00bd32d5f54767": "Rummet stoppas. Det stoppas när ångrafönstret på 4 s stängs.",
@@ -12348,7 +12349,7 @@
   "7b7075fbefa09a51": ["Ta bort rutten ", ["route"]],
   "8b2c656056276495": "Hittad automatiskt",
   "e5b172ccc7d67441": "Parkopplad direkt",
-  "3e041c64d83a8a55": "Removed when you sign out of T4 Connect or switch accounts.",
+  "ea3efc1800df1fd0": "Removed when you sign out of N9 Connect or switch accounts.",
   "3d4be11b053efa4a": ["Rutt ", ["position"], " av ", ["count"]],
   "ebecc712208e02ad": [["address"], " · hittad automatiskt"],
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
@@ -12419,7 +12420,7 @@
   "06159fe223ae0433": "Hoppa över kodblock",
   "95be9183d2878d55": "Stoppa förhandsvisningen",
   "92d17671e6a4dff8": "Spela upp förhandsvisning",
-  "7feee39c2bda840e": "This is T4. Your agent’s response is ready to read aloud.",
+  "0fa5aa49608d8e0f": "This is N9. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "Körs på den valda miljön, så svar läses upp utan att lämna den.",
   "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
   "f3df412f1662e110": [["percent"], " % nedladdat"],
@@ -12701,7 +12702,7 @@
   "c8c52fccfab3ed12": "Inaktiva dagar",
   "bd1801b4c1402c9f": "Standardvärdena för automatisk markering som klar skiljer sig åt",
   "a39859173ceced06": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i listan när de behöver dig. När detta är på sorteras aktiva trådar efter tid och kan inte flyttas.",
-  "6b6715836e2b281a": "Reports go to the T4 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+  "032172d016c67410": "Reports go to the N9 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["Ladda ned ", ["model"], "?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -12868,7 +12869,7 @@
   ],
   "cd33167e7c49cac0": "Åtgärden kräver en sparad tråd.",
   "bd011a70a5d3a000": "Kunde inte pulla",
-  "7dc6ec3d8b47427f": "Send this report to the T4 team?",
+  "904c92f6416a7fe6": "Send this report to the N9 team?",
   "bddfc683c21e1362": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "bf19826f81484328": "Ta med konversationen",
   "ddb7e6f8ce99e657": "Bara den som kan köra agenter på den här datorn kan skicka eller avböja rapporten.",
@@ -13014,7 +13015,7 @@
     }
   ],
   "22061afc7cad5f74": "Adressen till sidan som webbläsaren öppnade",
-  "4ffaf0dfcfbdd5cb": ["Turn off ", ["server"], " for agents in T4"],
+  "cb0ad6101f69b6f2": ["Turn off ", ["server"], " for agents in N9"],
   "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
   "5a0125dd9241cdec": "Läser in…",
@@ -13614,7 +13615,7 @@
   ],
   "1f8486f9b5a75976": "Kunde inte spara användningsåtkomst",
   "411d9136c9e0dae3": "Visa agenternas användning?",
-  "d3e3ea9088cc884e": "T4 reads these from each agent, system-wide. Pick which agents to allow.",
+  "43fd1b7d786e3107": "N9 reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "Du kan ändra detta för varje agent under Inställningar → Leverantörer på webben eller i skrivbordsappen.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Tillåt",
@@ -13840,7 +13841,7 @@
   "7b24d6356be51736": "Starta diktering",
   "6cd19936ba9f9f89": "Försök diktera igen",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
-  "4402f6c397c5bf82": "Update T4 to transcribe on an environment.",
+  "da341d4b123d99b6": "Update N9 to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
   "5609160185fd6322": [
     "frågade",

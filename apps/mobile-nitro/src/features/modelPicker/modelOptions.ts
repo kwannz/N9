@@ -68,7 +68,7 @@ export function findModelOption(
 }
 
 /**
- * A new selection may only offer a T4 Harness endpoint while Labs enables it; a thread already on
+ * A new selection may only offer an N9 Harness endpoint while Labs enables it; a thread already on
  * one keeps it, so hiding the provider never rewrites a conversation.
  */
 export function isProviderOffered(input: {

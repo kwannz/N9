@@ -17,7 +17,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
-const T4_CONNECT_NAME = "T4 Connect";
+const T4_CONNECT_NAME = "N9 Connect";
 
 /**
  * Shown wherever a link goes to an address this app does not already have for a

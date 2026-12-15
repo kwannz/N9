@@ -237,7 +237,7 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
 }
 
 const SURFACE_DISABLED_REASONS = {
-  browser: msg("Browser previews are only available in the T4 desktop app."),
+  browser: msg("Browser previews are only available in the N9 desktop app."),
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
   diff: msg("Diff is only available for server threads in Git repositories."),
@@ -245,7 +245,7 @@ const SURFACE_DISABLED_REASONS = {
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
-  t4Bots: msg("T4 Bots are only available from a thread when enabled in Labs."),
+  t4Bots: msg("N9 Bots are only available from a thread when enabled in Labs."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
@@ -273,7 +273,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
-  t4Bots: msg("Available from a thread when T4 Bots are enabled in Labs."),
+  t4Bots: msg("Available from a thread when N9 Bots are enabled in Labs."),
   sideChat: msg("Available after the first message."),
 } as const;
 
@@ -513,8 +513,8 @@ function RightPanelEmptyState(props: {
     ...(props.onAddT4Bots
       ? [
           {
-            label: msg("T4 Bots"),
-            description: msg("Chat with this thread's T4 Bots side by side."),
+            label: msg("N9 Bots"),
+            description: msg("Chat with this thread's N9 Bots side by side."),
             icon: MessagesSquare,
             available: props.t4BotsAvailable,
             disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.t4Bots),
@@ -727,7 +727,7 @@ function surfaceTitle(
     case "subagents":
       return resolve(msg("Subagents"));
     case "t4-bots":
-      return resolve(msg("T4 Bots"));
+      return resolve(msg("N9 Bots"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -1568,7 +1568,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     ...(props.onAddT4Bots
       ? [
           {
-            label: msg("T4 Bots"),
+            label: msg("N9 Bots"),
             icon: MessagesSquare,
             available: props.t4BotsAvailable === true,
             disabledReason: messages(SURFACE_DISABLED_REASONS.t4Bots),

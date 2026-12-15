@@ -1,6 +1,6 @@
 # Working with threads
 
-Use a separate thread for each task. Choose **New worktree** when a task needs its own Git branch and working directory; threads sharing a checkout share its branch, so T4 blocks branch switches while one is running.
+Use a separate thread for each task. Choose **New worktree** when a task needs its own Git branch and working directory; threads sharing a checkout share its branch, so N9 blocks branch switches while one is running.
 
 ## Start a thread
 
@@ -13,7 +13,7 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t4/scratch/<date>-<slug>-<id>`.
 
 - Deleting a scratch thread leaves its folder on disk.
-- Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T4 data directory itself is inside a Git repo).
+- Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your N9 data directory itself is inside a Git repo).
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.
 
 ### Start in the background and multi-model runs
@@ -26,10 +26,10 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 
 Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps its conversation and link. The next message runs in the destination project folder. Files stay in the folder where you left them.
 
-If a turn fails because its workspace folder is missing, T4 pauses sending and shows recovery options at the end of the conversation. If you restore the folder yourself, use **Check again** to re-enable sending.
+If a turn fails because its workspace folder is missing, N9 pauses sending and shows recovery options at the end of the conversation. If you restore the folder yourself, use **Check again** to re-enable sending.
 
 - **Change project folder** opens the folder picker on the thread's machine. Threads that use the project folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes that thread's workspace.
-- **Continue without project** moves only this thread to an empty folder managed by T4. Use **Move to project…** when you want to attach it to a project again.
+- **Continue without project** moves only this thread to an empty folder managed by N9. Use **Move to project…** when you want to attach it to a project again.
 
 ## Sidebar layout and organization
 

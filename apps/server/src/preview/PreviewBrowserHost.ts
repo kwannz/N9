@@ -56,7 +56,7 @@ export class PreviewBrowserSandboxError extends Schema.TaggedError<PreviewBrowse
   { setupCommand: Schema.String },
 ) {
   override get message(): string {
-    return `This host blocks the sandbox T4's browser runs in (AppArmor on Ubuntu 23.10+). Run \`${this.setupCommand}\` on the host once to allow it, then try again.`;
+    return `This host blocks the sandbox N9's browser runs in (AppArmor on Ubuntu 23.10+). Run \`${this.setupCommand}\` on the host once to allow it, then try again.`;
   }
 }
 
@@ -65,7 +65,7 @@ export class PreviewBrowserLibrariesError extends Schema.TaggedError<PreviewBrow
   { setupCommand: Schema.String, libraries: Schema.Array(Schema.String) },
 ) {
   override get message(): string {
-    return `This host is missing libraries T4's browser needs (${this.libraries.join(", ")}). Run \`${this.setupCommand}\` on the host to install them, then try again.`;
+    return `This host is missing libraries N9's browser needs (${this.libraries.join(", ")}). Run \`${this.setupCommand}\` on the host to install them, then try again.`;
   }
 }
 
@@ -75,7 +75,7 @@ export class PreviewBrowserRootError extends Schema.TaggedError<PreviewBrowserRo
   {},
 ) {
   override get message(): string {
-    return "T4 server is running as root; Chrome's sandbox cannot start. Run T4 as a nonroot user. Otherwise set `T4CODE_SERVER_BROWSER_SANDBOX=0` in the T4 server's environment and restart the server; this disables Chrome's sandbox. Manual: `T4CODE_SERVER_BROWSER_SANDBOX=0 t4 serve`. Systemd: add `Environment=T4CODE_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `t4 browser setup` cannot fix root sandboxing.";
+    return "N9 server is running as root; Chrome's sandbox cannot start. Run N9 as a nonroot user. Otherwise set `T4CODE_SERVER_BROWSER_SANDBOX=0` in the N9 server's environment and restart the server; this disables Chrome's sandbox. Manual: `T4CODE_SERVER_BROWSER_SANDBOX=0 t4 serve`. Systemd: add `Environment=T4CODE_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `t4 browser setup` cannot fix root sandboxing.";
   }
 }
 

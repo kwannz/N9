@@ -70,7 +70,7 @@ export function ChatGptWelcomeCoordinator() {
           </DialogTitle>
           <DialogDescription>
             <T>
-              Eligible usage in T4 uses your ChatGPT plan. Manage your shared usage and any credit
+              Eligible usage in N9 uses your ChatGPT plan. Manage your shared usage and any credit
               settings in ChatGPT.
             </T>
           </DialogDescription>

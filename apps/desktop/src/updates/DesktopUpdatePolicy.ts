@@ -99,7 +99,7 @@ const make = Effect.gen(function* () {
             mode: "off",
             feedUrl: undefined,
             allowNightly: false,
-            message: `Updates are off because T4 cannot use the managed policy at ${error.path}. Contact your administrator.`,
+            message: `Updates are off because N9 cannot use the managed policy at ${error.path}. Contact your administrator.`,
           }),
         ),
     }),

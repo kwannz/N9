@@ -16,7 +16,7 @@ export const T4_CONNECT_ACCOUNT_PAGES = [
     content: <MobileClientsUserProfilePage />,
   },
   {
-    label: "T4 Connect",
+    label: "N9 Connect",
     url: "t4-connect",
     icon: <ServerIcon className="size-4" />,
     content: <T4ConnectUserProfilePage />,

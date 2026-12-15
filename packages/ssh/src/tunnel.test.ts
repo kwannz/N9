@@ -1573,7 +1573,7 @@ describe("SSH launch during desktop update", () => {
         assert.equal(result.status, 1);
         assert.equal(result.now, expectedNow);
         assert.isTrue(result.breakLockExists);
-        assert.include(result.stderr, "A T4 server launch stopped while recovering");
+        assert.include(result.stderr, "An N9 server launch stopped while recovering");
         assert.include(result.stderr, ".launch.lock.break");
       }),
   );

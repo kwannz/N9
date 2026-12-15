@@ -536,7 +536,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (botsRootDir === null) return;
     const now = yield* nowIso;
     yield* provideSql(syncT4BotsFromDisk({ botsRootDir, state: t4Files, now })).pipe(
-      Effect.mapError(toRoomError("sync T4 bots from disk")),
+      Effect.mapError(toRoomError("sync N9 bots from disk")),
     );
   });
 

@@ -1,17 +1,18 @@
 ---
 import Layout from "../layouts/Layout.astro";
+import { SITE, SITE_HOST } from "../lib/site";
 ---
 
-<Layout title="Page not found | T4" description="This page does not exist on t4.codes." noindex>
+<Layout title={`Page not found | ${SITE.name}`} description={`This page does not exist on ${SITE_HOST}.`} noindex>
   <section class="not-found container">
     <p class="eyebrow">404</p>
     <h1 class="display">This page does not exist.</h1>
     <p class="not-found-lede">
-      t4.codes is the only official T4 website. Download builds from this site, GitHub releases,
-      or the app stores.
+      {SITE_HOST} is the only official {SITE.name} website. Download builds from this site or its
+      GitHub releases.
     </p>
     <div class="not-found-actions">
-      <a class="btn btn-primary btn-lg" href="/download">Download T4</a>
+      <a class="btn btn-primary btn-lg" href="/download">Download {SITE.name}</a>
       <a class="btn btn-ghost btn-lg" href="/">Home</a>
     </div>
   </section>

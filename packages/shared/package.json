@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./brandSky": "./src/brandSky.ts",
     "./personalBuild": {
       "types": "./src/personalBuild.ts",
       "import": "./src/personalBuild.ts"
@@ -775,12 +776,29 @@
     "./markdownFenceHelpers": {
       "types": "./src/markdownFenceHelpers.ts",
       "import": "./src/markdownFenceHelpers.ts"
+    },
+    "./remoteE2ee/session": {
+      "types": "./src/remoteE2ee/session.ts",
+      "import": "./src/remoteE2ee/session.ts"
+    },
+    "./remoteE2ee/binaryChannel": {
+      "types": "./src/remoteE2ee/binaryChannel.ts",
+      "import": "./src/remoteE2ee/binaryChannel.ts"
+    },
+    "./remoteE2ee/deviceProof": {
+      "types": "./src/remoteE2ee/deviceProof.ts",
+      "import": "./src/remoteE2ee/deviceProof.ts"
+    },
+    "./remoteE2ee/tunnel": {
+      "types": "./src/remoteE2ee/tunnel.ts",
+      "import": "./src/remoteE2ee/tunnel.ts"
     }
   },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@noble/ciphers": "2.4.0",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@t4tools/contracts": "workspace:*",

@@ -10519,7 +10519,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   catch: () =>
                     new ProviderMcpSignInError({
                       server,
-                      detail: `Codex returned a sign-in page for ${server} that T4 can't open.`,
+                      detail: `Codex returned a sign-in page for ${server} that N9 can't open.`,
                     }),
                 });
                 const redirectUri = params.get("redirect_uri");

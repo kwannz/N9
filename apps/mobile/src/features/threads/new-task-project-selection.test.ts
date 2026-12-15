@@ -48,7 +48,7 @@ function makeProject(
 function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScope {
   return {
     key: "github.com/t4tools/t4code",
-    title: "T4",
+    title: "N9",
     representative: projects[0]!,
     projects,
     projectRefs: projects.map((project) => ({

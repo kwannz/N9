@@ -1,4 +1,4 @@
-// 职责：校验模型选择器的两项显隐：Labs → Workflows 关闭时隐藏 ultracode，T4 Harness 关闭时隐藏 t4。
+// 职责：校验模型选择器的两项显隐：Labs → Workflows 关闭时隐藏 ultracode，N9 Harness 关闭时隐藏 t4。
 // 边界：纯函数测试，不渲染 UI、不读写设置。
 // 不变量：隐藏只作用于展示列表；描述符与已保存的选项值保持原样；已选 t4 永远保留。
 
@@ -41,13 +41,13 @@ describe("workflow option visibility", () => {
 });
 
 describe("t4 harness provider visibility", () => {
-  it("names the driver T4 Harness", () => {
+  it("names the driver N9 Harness", () => {
     expect(
       resolveProviderInstanceDisplayName({
         instanceId: ProviderInstanceId.make("t4"),
         driver: ProviderDriverKind.make("t4"),
       }),
-    ).toBe("T4 Harness");
+    ).toBe("N9 Harness");
   });
 
   it("only offers t4 while Labs enables it, and always keeps the current selection", () => {

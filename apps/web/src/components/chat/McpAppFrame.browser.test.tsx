@@ -122,7 +122,7 @@ describe("McpAppFrame", () => {
     await expect
       .element(
         screen.getByText(
-          "The Demo app needs a newer T4 server on this environment. Update the server to use it.",
+          "The Demo app needs a newer N9 server on this environment. Update the server to use it.",
         ),
       )
       .toBeInTheDocument();
@@ -189,7 +189,7 @@ describe("McpAppFrame", () => {
     );
   });
 
-  it("opens a same-environment thread link in T4 instead of a browser tab", async () => {
+  it("opens a same-environment thread link in N9 instead of a browser tab", async () => {
     const target = "https://app.t4.codes/threads/environment/other-thread";
     setup(
       injectMcpAppDocumentBootstrap(

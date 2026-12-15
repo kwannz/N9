@@ -183,7 +183,7 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
       return false;
     }
 
-    yield* Effect.logInfo("stopping a server launched over SSH to use this T4 home", owner.value);
+    yield* Effect.logInfo("stopping a server launched over SSH to use this N9 home", owner.value);
     yield* Effect.try({
       try: () => process.kill(owner.value.pid, "SIGTERM"),
       catch: () => undefined,
@@ -225,7 +225,7 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
     onNone: () =>
       m(
         msg(
-          "Another T4 server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t4 update`. If the older launcher cannot update, run `t4 service uninstall` and optionally reinstall with `t4 service install` from a current CLI. Use `npx t4@latest` if `t4` is missing or outdated, and pass `--base-dir` with the service's T4 home to each command. Then reopen T4. You can also set a separate T4CODE_HOME and pair with the running server.",
+          "Another N9 server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t4 update`. If the older launcher cannot update, run `t4 service uninstall` and optionally reinstall with `t4 service install` from a current CLI. Use `npx t4@latest` if `t4` is missing or outdated, and pass `--base-dir` with the service's N9 home to each command. Then reopen N9. You can also set a separate T4CODE_HOME and pair with the running server.",
         ),
       ),
     onSome: (owner) => {
@@ -237,18 +237,18 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
-              msg`The T4 background service is using this T4 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`t4 service uninstall\`, passing \`--base-dir\` with this T4 home, and reopen T4. You can also set a separate T4CODE_HOME and pair with the running server.`,
+              msg`The N9 background service is using this N9 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`t4 service uninstall\`, passing \`--base-dir\` with this N9 home, and reopen N9. You can also set a separate T4CODE_HOME and pair with the running server.`,
             )
           : m(
-              msg`The T4 background service is using this T4 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`t4 service uninstall\`, passing \`--base-dir\` with this T4 home, and reopen T4. You can also set a separate T4CODE_HOME and pair with the running server.`,
+              msg`The N9 background service is using this N9 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`t4 service uninstall\`, passing \`--base-dir\` with this N9 home, and reopen N9. You can also set a separate T4CODE_HOME and pair with the running server.`,
             );
       }
       return owner.serverVersion
         ? m(
-            msg`Another T4 server (for example \`t4 serve\`, or one started over SSH) is using this T4 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a T4 app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T4. You can also set a separate T4CODE_HOME and pair with the running server.`,
+            msg`Another N9 server (for example \`t4 serve\`, or one started over SSH) is using this N9 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If an N9 app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N9. You can also set a separate T4CODE_HOME and pair with the running server.`,
           )
         : m(
-            msg`Another T4 server (for example \`t4 serve\`, or one started over SSH) is using this T4 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a T4 app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T4. You can also set a separate T4CODE_HOME and pair with the running server.`,
+            msg`Another N9 server (for example \`t4 serve\`, or one started over SSH) is using this N9 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If an N9 app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N9. You can also set a separate T4CODE_HOME and pair with the running server.`,
           );
     },
   });

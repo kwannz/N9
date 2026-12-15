@@ -247,7 +247,7 @@ export default async function t4HarnessContextExtension(pi: T4HarnessContextPi):
       warnedMissingAppContext = true;
       if (!NodeFS.existsSync(appContextPath)) {
         ctx?.ui?.notify?.(
-          "T4 did not write this thread's appContext file; thread context and room identity are missing.",
+          "N9 did not write this thread's appContext file; thread context and room identity are missing.",
           "warning",
         );
       }

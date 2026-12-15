@@ -73,7 +73,7 @@ final class T4NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
     do {
       try audioSession.setCategory(.playback, mode: .moviePlayback)
     } catch {
-      NSLog("T4 video audio session: %@", error.localizedDescription)
+      NSLog("N9 video audio session: %@", error.localizedDescription)
     }
     // AVKit exposes programmatic inline-to-full-screen entry through this selector.
     // This is the same guarded entry point used by expo-video's enterFullscreen().

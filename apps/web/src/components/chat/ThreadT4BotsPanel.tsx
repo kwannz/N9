@@ -123,7 +123,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const defaultChecked = defaultSelectedBotIds(bots);
   const isChecked = (botId: string) => botOverrides[botId] ?? defaultChecked.has(botId);
   const checkedBots = bots.filter((bot) => isChecked(bot.id));
-  const productName = messages(msg("T4 Bots"));
+  const productName = messages(msg("N9 Bots"));
   const defaultRoomName = shell === null ? productName : `${shell.title} · ${productName}`;
   const roomNameValue = roomName.trim().length > 0 ? roomName.trim() : defaultRoomName;
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- mirrors the visible room's members for read-only toast suppression outside React
@@ -225,10 +225,10 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 bg-background p-6 text-center">
         <h2 className="font-semibold text-sm">
-          <T>T4 Bots are off</T>
+          <T>N9 Bots are off</T>
         </h2>
         <p className="text-muted-foreground text-xs">
-          <T>Turn on T4 Bots in Labs to use the T4 Bots side chat.</T>
+          <T>Turn on N9 Bots in Labs to use the N9 Bots side chat.</T>
         </p>
       </div>
     );
@@ -251,7 +251,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               <SelectTrigger
                 size="sm"
                 className="w-auto min-w-0 max-w-56"
-                aria-label={gt`T4 Bots room`}
+                aria-label={gt`N9 Bots room`}
               >
                 <SelectValue>{activeRoom?.room.name ?? productName}</SelectValue>
               </SelectTrigger>
@@ -284,7 +284,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
         <Button
           size="compact"
           variant="outline"
-          aria-label={gt`Open full T4 Bots page`}
+          aria-label={gt`Open full N9 Bots page`}
           onClick={openFullPage}
         >
           <ArrowUpRightIcon aria-hidden />
@@ -313,18 +313,18 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
       ) : listLoading ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
           <p role="status" className="text-muted-foreground text-xs">
-            <T>Loading T4 Bots rooms…</T>
+            <T>Loading N9 Bots rooms…</T>
           </p>
         </div>
       ) : showCard ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
           <div className="flex flex-col gap-1">
             <h3 className="font-semibold text-sm">
-              <T>Start a T4 Bots group chat</T>
+              <T>Start an N9 Bots group chat</T>
             </h3>
             <p className="text-muted-foreground text-xs">
               <T>
-                Pick T4 Bots from the t4-bots folder. Each one gets its own dedicated thread in this
+                Pick N9 Bots from the t4-bots folder. Each one gets its own dedicated thread in this
                 room, capped by this thread's runtime mode.
               </T>
             </p>
@@ -336,11 +336,11 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
           )}
           {botsQuery.error !== null ? null : botsQuery.data === null ? (
             <p role="status" className="text-muted-foreground text-xs">
-              <T>Loading T4 Bots…</T>
+              <T>Loading N9 Bots…</T>
             </p>
           ) : bots.length === 0 ? (
             <p className="text-muted-foreground text-xs">
-              <T>No T4 Bots found in this server's t4-bots folder yet.</T>
+              <T>No N9 Bots found in this server's t4-bots folder yet.</T>
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -481,7 +481,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               }
               onClick={() => void createGroupChat()}
             >
-              <T>Start T4 Bots group chat</T>
+              <T>Start N9 Bots group chat</T>
             </Button>
           </div>
         </div>

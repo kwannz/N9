@@ -69,7 +69,7 @@ export function protectedPathReason(input: ProtectedPathInput): string | undefin
     isSamePath(target, t4Home, caseInsensitive) ||
     isPathInside(t4Home, target, caseInsensitive)
   ) {
-    return "the T4 home directory";
+    return "the N9 home directory";
   }
   if (!isPathInside(root, target, caseInsensitive)) {
     return "outside the workspace";

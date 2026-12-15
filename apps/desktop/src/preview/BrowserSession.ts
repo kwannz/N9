@@ -196,10 +196,10 @@ const mediaRequestMessage = (devices: ReadonlyArray<MediaDevice>, origin: string
 
 const mediaBlockedMessage = (devices: ReadonlyArray<MediaDevice>): string =>
   devices.length === 2
-    ? m(msg("macOS blocked T4 from using your camera and microphone"))
+    ? m(msg("macOS blocked N9 from using your camera and microphone"))
     : devices[0] === "microphone"
-      ? m(msg("macOS blocked T4 from using your microphone"))
-      : m(msg("macOS blocked T4 from using your camera"));
+      ? m(msg("macOS blocked N9 from using your microphone"))
+      : m(msg("macOS blocked N9 from using your camera"));
 
 /**
  * macOS gates capture devices per app and lists an app under Privacy & Security
@@ -597,7 +597,7 @@ ${{ url: truncateForPrompt(url) }}`),
                           m(msg`Could not trust the certificate for ${{ host }}`),
                           m(
                             msg(
-                              "T4 could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
+                              "N9 could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
                             ),
                           ),
                         ),
@@ -819,7 +819,7 @@ ${{ url: truncateForPrompt(url) }}`),
                             message: mediaBlockedMessage(blocked),
                             detail: m(
                               msg(
-                                "Allow T4 in System Settings › Privacy & Security, then restart T4.",
+                                "Allow N9 in System Settings › Privacy & Security, then restart N9.",
                               ),
                             ),
                           },

@@ -153,7 +153,7 @@ export const getServerOwners = Effect.gen(function* () {
   const connectUser = yield* secrets.get(CLOUD_LINKED_USER_ID).pipe(
     Effect.map(Option.map((bytes) => new TextDecoder().decode(bytes))),
     Effect.catch((cause) =>
-      Effect.logWarning("Failed to read the linked T4 Connect account for telemetry", {
+      Effect.logWarning("Failed to read the linked N9 Connect account for telemetry", {
         errorTag: cause._tag,
       }).pipe(Effect.as(Option.none<string>())),
     ),

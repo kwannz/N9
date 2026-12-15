@@ -392,7 +392,7 @@ function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
   return [
     ...(servers.includes(T4_MCP_SERVER)
       ? [
-          "Your Grok Build team's MCP policy blocks T4's MCP server, so Grok Build runs in this thread without T4 tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the t4-code server.",
+          "Your Grok Build team's MCP policy blocks N9's MCP server, so Grok Build runs in this thread without N9 tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the t4-code server.",
         ]
       : []),
     ...(others.length === 0

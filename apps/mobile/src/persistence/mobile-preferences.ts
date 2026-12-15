@@ -163,7 +163,7 @@ export interface Preferences {
   readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
   readonly collapsedProjectGroups?: readonly string[];
   readonly dismissedDatabaseStorageNotices?: readonly string[];
-  /** Per host, when the newest T4 Connect device this phone has announced first signed in. */
+  /** Per host, when the newest N9 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
   /** Hardware-keyboard Return behavior in the composer. */
@@ -174,7 +174,7 @@ export interface Preferences {
   readonly streamingHapticsEnabled?: boolean;
   /** Unset means on: attached images scale down to 2000px on the longest edge unless turned off. */
   readonly resizeImageAttachments?: boolean;
-  /** The client `language` setting: a locale code or "system". Unset means English. */
+  /** The client `language` setting: a locale code or "system". Unset means Simplified Chinese. */
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly dictationEnabled?: boolean;

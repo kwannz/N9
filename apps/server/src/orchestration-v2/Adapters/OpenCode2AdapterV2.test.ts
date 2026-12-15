@@ -2132,7 +2132,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       assert.equal(ended?.status, "failed");
       assert.equal(
         ended?.status === "failed" ? ended.failure.message : undefined,
-        "OpenCode is waiting on a request T4 couldn't answer.",
+        "OpenCode is waiting on a request N9 couldn't answer.",
       );
       assert.equal(response._tag, sample.outcome);
     }),

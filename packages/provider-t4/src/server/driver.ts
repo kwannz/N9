@@ -61,7 +61,7 @@ const decodePiSettings = Schema.decodeSync(PiSettings);
 const DRIVER_KIND = T4_HARNESS_DRIVER_KIND;
 
 const T4_HARNESS_PRESENTATION = {
-  displayName: "T4 Harness",
+  displayName: "N9 Harness",
   badgeLabel: "Labs",
   reportsContextWindow: true,
   // Clients fall back to every mode when this is missing, which would offer `auto` again.
@@ -73,7 +73,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
     Effect.fail(
       new TextGenerationError({
         operation,
-        detail: "T4 Harness does not provide application text generation.",
+        detail: "N9 Harness does not provide application text generation.",
       }),
     );
   return {
@@ -240,7 +240,7 @@ export function withT4HarnessLabsGate(
   session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
   labsEnabled: Effect.Effect<boolean>,
 ): ProviderAdapter.ProviderAdapterV2SessionRuntime {
-  const disabledMessage = "T4 Harness is disabled in Settings → Labs.";
+  const disabledMessage = "N9 Harness is disabled in Settings → Labs.";
   const disabledCause = () => new Error(disabledMessage);
   const disabled = (
     input: Pick<
@@ -407,7 +407,7 @@ export function buildSnapshot(
         ? { message: "Add an endpoint URL and at least one model to use this instance." }
         : {}),
       // Labs 关闭是最外层的门禁：提示必须压过密钥格式等实例内问题。
-      ...(labsEnabled ? {} : { message: "T4 Harness is disabled in Labs settings." }),
+      ...(labsEnabled ? {} : { message: "N9 Harness is disabled in Labs settings." }),
     },
   });
 }
@@ -469,7 +469,7 @@ export const t4HarnessProcessEnvironment = Effect.fn("T4HarnessDriver.processEnv
 export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverEnv> = {
   driverKind: DRIVER_KIND,
   metadata: {
-    displayName: "T4 Harness",
+    displayName: "N9 Harness",
     supportsMultipleInstances: true,
     hasDefaultInstance: false,
   },
@@ -494,7 +494,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to read the Labs switch for T4 Harness.",
+            detail: "Failed to read the Labs switch for N9 Harness.",
             cause,
           }),
       ),
@@ -539,7 +539,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to write the T4 Harness extensions.",
+            detail: "Failed to write the N9 Harness extensions.",
             cause,
           }),
       ),
@@ -583,7 +583,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to build the T4 Harness orchestration adapter.",
+            detail: "Failed to build the N9 Harness orchestration adapter.",
             cause,
           }),
       ),
@@ -617,7 +617,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
             return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
               driver: DRIVER_KIND,
               providerSessionId: input.providerSessionId,
-              cause: new Error("T4 Harness is disabled in Settings → Labs."),
+              cause: new Error("N9 Harness is disabled in Settings → Labs."),
             });
           }
           const opened = yield* piAdapter.openSession(input);
@@ -663,7 +663,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
             }),
           ),
           Effect.catch((error) =>
-            Effect.logWarning("failed to refresh T4 Harness models configuration", error),
+            Effect.logWarning("failed to refresh N9 Harness models configuration", error),
           ),
         );
       }
@@ -689,7 +689,7 @@ export const T4HarnessDriver: ProviderDriver<T4HarnessSettings, T4HarnessDriverE
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to build the T4 Harness snapshot.",
+            detail: "Failed to build the N9 Harness snapshot.",
             cause,
           }),
       ),

@@ -80,13 +80,12 @@ import {
   ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
-  MessageSquareIcon,
   MessagesSquareIcon,
   Minimize2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
 } from "lucide-react";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
@@ -1898,9 +1897,7 @@ function ConversationTimeline({
           )}
           {hideEmptyPlaceholder ? null : (
             <Empty size="compact">
-              <EmptyMedia variant="icon">
-                <MessageSquareIcon />
-              </EmptyMedia>
+              <img src="/n9-motion.svg" alt="" className="size-20" />
               <EmptyHeader>
                 <EmptyTitle>
                   <T>No messages yet</T>

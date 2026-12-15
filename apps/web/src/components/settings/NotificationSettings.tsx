@@ -27,7 +27,7 @@ export function NotificationSettings() {
       {...searchableSetting("thread-notifications")}
       description={
         permissionMessage ??
-        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T4 is open.`
+        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while N9 is open.`
       }
       control={
         <Select

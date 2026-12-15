@@ -382,8 +382,8 @@ internal object T4AndroidAppShortcutsStore {
         }
         val iconResId = appContext.resources.getIdentifier(iconResName, "drawable", appContext.packageName)
         val builder = ShortcutInfoCompat.Builder(appContext, item.id)
-          .setShortLabel(item.title.take(25).ifBlank { "T4" })
-          .setLongLabel(item.title.take(60).ifBlank { "T4" })
+          .setShortLabel(item.title.take(25).ifBlank { "N9" })
+          .setLongLabel(item.title.take(60).ifBlank { "N9" })
           .setIntent(launchIntent)
         if (iconResId != 0) {
           builder.setIcon(IconCompat.createWithResource(appContext, iconResId))

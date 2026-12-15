@@ -323,7 +323,7 @@ describe("headlessServeOutput", () => {
       expect(text).not.toContain("oken");
       expect(text).toBe(
         [
-          "T4 server is ready.",
+          "N9 server is ready.",
           "Connection string: http://127.0.0.1:3773",
           "Run `t4 pair` on this machine to connect a device.",
           "",

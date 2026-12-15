@@ -78,7 +78,7 @@ export function clientPresentationMetadata(input: {
   if (input.desktopBridge !== undefined) {
     return {
       // oxlint-disable-next-line t4code/no-untranslated-copy -- client label stored on the server
-      label: "T4 Desktop",
+      label: "N9 Desktop",
       deviceType: "desktop",
       os: clientOsFromElectronPlatform(input.desktopBridge.getClientPlatform()),
       surface: "desktop",
@@ -88,7 +88,7 @@ export function clientPresentationMetadata(input: {
 
   return {
     // oxlint-disable-next-line t4code/no-untranslated-copy -- client label stored on the server
-    label: "T4 Web",
+    label: "N9 Web",
     deviceType: browserDeviceType(input.identity),
     os: browserClientOs(input.identity),
     surface: "web",

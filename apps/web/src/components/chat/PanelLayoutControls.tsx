@@ -81,8 +81,8 @@ const T4BotsHeaderControl = memo(function T4BotsHeaderControl({
       render={<span className="flex shrink-0" data-t4-bots-toggle-wrapper />}
       label={
         badgeCount > 0
-          ? gt`Toggle T4 Bots side chat (${{ count: badgeCount }} active)`
-          : gt`Toggle T4 Bots side chat`
+          ? gt`Toggle N9 Bots side chat (${{ count: badgeCount }} active)`
+          : gt`Toggle N9 Bots side chat`
       }
       side="bottom"
     >
@@ -92,7 +92,7 @@ const T4BotsHeaderControl = memo(function T4BotsHeaderControl({
         onPointerEnter={preloadThreadT4BotsPanel}
         onFocus={preloadThreadT4BotsPanel}
         onPressedChange={onToggle}
-        aria-label={gt`Toggle T4 Bots side chat`}
+        aria-label={gt`Toggle N9 Bots side chat`}
         data-t4-bots-toggle
         variant="ghost"
         size="sm"

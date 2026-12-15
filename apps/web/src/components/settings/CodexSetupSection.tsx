@@ -487,11 +487,11 @@ function ManagedCodexSetup({
             ? installation?.installedVersion
               ? installation?.source === "local"
                 ? gt`Using your installed Codex · v${{ version: installation.installedVersion }}.`
-                : gt`Managed by T4 · v${{ version: installation.installedVersion }}.`
+                : gt`Managed by N9 · v${{ version: installation.installedVersion }}.`
               : installation?.source === "local"
                 ? gt`Using your installed Codex.`
-                : gt`Managed by T4.`
-            : (installation?.message ?? gt`T4 downloads and manages Codex for you.`);
+                : gt`Managed by N9.`
+            : (installation?.message ?? gt`N9 downloads and manages Codex for you.`);
   const accountDescription = finishingSignIn ? (
     gt`Finishing sign-in...`
   ) : installActive ? (
@@ -568,7 +568,7 @@ function ManagedCodexSetup({
     !handoff && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
         <p>
-          <T>If sign-in doesn't return to T4, paste the URL from the final localhost page.</T>
+          <T>If sign-in doesn't return to N9, paste the URL from the final localhost page.</T>
         </p>
         <form
           className="flex flex-col gap-2 sm:flex-row sm:items-center"
@@ -627,7 +627,7 @@ function ManagedCodexSetup({
               <T>Other ways to connect</T>
             </summary>
             <Button className="mt-2" size="sm" variant="outline" render={<a href={handoffUrl} />}>
-              <T>Use T4 desktop for automatic return</T>
+              <T>Use N9 desktop for automatic return</T>
             </Button>
           </details>
         ) : null}
@@ -844,7 +844,7 @@ export function CodexManagedRuntimeFields({
     <>
       <SettingsRow
         title={gt`Binary path`}
-        description={gt`Selected by T4.`}
+        description={gt`Selected by N9.`}
         control={
           <div className="w-full sm:w-80">
             <Input

@@ -222,7 +222,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
-  ConnectOnboarding: msg`Set up ${{ product: "T4 Connect" }}`,
+  ConnectOnboarding: msg`Set up ${{ product: "N9 Connect" }}`,
   Connections: msg("Environments"),
   ConnectionsNew: msg("Add Environment"),
 };

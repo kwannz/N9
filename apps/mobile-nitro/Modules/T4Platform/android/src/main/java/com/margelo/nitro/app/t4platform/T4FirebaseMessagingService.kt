@@ -33,7 +33,7 @@ class T4FirebaseMessagingService : FirebaseMessagingService() {
 
     val title = message.notification?.title
       ?: message.data["title"]
-      ?: "T4"
+      ?: "N9"
     val text = message.notification?.body
       ?: message.data["message"]
       ?: message.data["subtitle"]

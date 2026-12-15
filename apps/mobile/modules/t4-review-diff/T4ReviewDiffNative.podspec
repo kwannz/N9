@@ -5,7 +5,7 @@ package = JSON.parse(File.read(File.join(__dir__, 'package.json')))
 Pod::Spec.new do |s|
   s.name = 'T4ReviewDiffNative'
   s.version = package['version']
-  s.summary = 'Native review diff debug surface for T4 mobile.'
+  s.summary = 'Native review diff debug surface for N9 mobile.'
   s.description = 'Native iOS review diff renderer used to prototype fast mobile review scrolling.'
   s.homepage = 'https://t4tools.com'
   s.license = { :type => 'UNLICENSED' }

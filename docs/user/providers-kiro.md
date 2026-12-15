@@ -1,6 +1,6 @@
 # Kiro
 
-Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T4 with your Kiro account, custom agents, steering, hooks, and MCP config.
+Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in N9 with your Kiro account, custom agents, steering, hooks, and MCP config.
 
 ## Set up Kiro
 

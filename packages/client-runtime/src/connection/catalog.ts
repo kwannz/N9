@@ -34,6 +34,11 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      * holds it for the signed-in account, so signing out or switching accounts removes it.
      */
     pairedOver: Schema.optionalKey(Schema.Literal("t4-connect")),
+    /**
+     * The host's X25519 key from the pairing link's `e2ee` param (unpadded base64url). A route
+     * with one sends every request through the encrypted tunnel and never in the clear.
+     */
+    hostE2eeKey: Schema.optionalKey(Schema.String),
   },
 ) {}
 

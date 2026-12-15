@@ -81,7 +81,7 @@ function useSampleChipContent(): ThreadRowItemContent {
     titleClassName: "text-base font-t4-medium text-foreground",
     project: {
       title: "t4code",
-      projectIcon: { kind: "monogram", text: "T4", color: "blue" },
+      projectIcon: { kind: "monogram", text: "N9", color: "blue" },
       workspaceRoot: null,
       faviconPath: null,
     },

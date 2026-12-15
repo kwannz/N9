@@ -182,15 +182,15 @@ function formatServiceStatus(
   protection?: ServiceProtection.ServiceProtectionState,
 ): string {
   if (!status.supported) {
-    return "T4 service\n  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler";
+    return "N9 service\n  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler";
   }
   if (!status.installed) {
-    return `T4 service\n  Status: not installed\n  Next: Run \`${commands.install}\`.`;
+    return `N9 service\n  Status: not installed\n  Next: Run \`${commands.install}\`.`;
   }
   if (status.otherBaseDir !== undefined) {
     return [
-      "T4 service",
-      "  Status: installed for another T4 home",
+      "N9 service",
+      "  Status: installed for another N9 home",
       `  Base dir: ${status.otherBaseDir}`,
       `  Next: Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to manage it.`,
     ].join("\n");
@@ -205,7 +205,7 @@ function formatServiceStatus(
     compareExactServiceVersions(status.installedVersion, cliVersion) > 0
   ) {
     return [
-      "T4 service",
+      "N9 service",
       `  Status: installed · t4@${installedVersion} (newer than this t4@${cliVersion} CLI)`,
       `  Unit: ${status.unitPath}`,
       `  Logs: ${status.logPath}`,
@@ -215,7 +215,7 @@ function formatServiceStatus(
     ].join("\n");
   }
   return [
-    "T4 service",
+    "N9 service",
     `  Status: ${status.current ? `installed · t4@${installedVersion}` : "needs an update or repair"}`,
     `  Unit: ${status.unitPath}`,
     `  Logs: ${status.logPath}`,
@@ -244,7 +244,7 @@ const serviceReconcileFlags = {
 
 const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
   Command.withDescription(
-    "Install T4 as a background service for this user. `t4 up` also chooses how your other devices reach it.",
+    "Install N9 as a background service for this user. `t4 up` also chooses how your other devices reach it.",
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -253,7 +253,7 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
           yield* Console.log(
-            `T4 service is already installed with t4@${packageJson.version} (${yield* resolveEntryPath}).`,
+            `N9 service is already installed with t4@${packageJson.version} (${yield* resolveEntryPath}).`,
           );
           return;
         }
@@ -280,7 +280,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
           yield* Console.log(
-            `T4 service is already using t4@${packageJson.version} (${yield* resolveEntryPath}).`,
+            `N9 service is already using t4@${packageJson.version} (${yield* resolveEntryPath}).`,
           );
           return;
         }
@@ -305,14 +305,14 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
           status.installedVersion === undefined ? "" : ` on t4@${status.installedVersion}`;
         yield* Console.log(
           outcome === "restarted"
-            ? `Restarted the T4 service${onVersion}.`
+            ? `Restarted the N9 service${onVersion}.`
             : outcome === "queued"
-              ? `Queued a restart of the T4 service${onVersion}. This session runs inside the service and disconnects when it goes down.\nLogs: ${status.logPath}`
+              ? `Queued a restart of the N9 service${onVersion}. This session runs inside the service and disconnects when it goes down.\nLogs: ${status.logPath}`
               : status.otherBaseDir !== undefined
-                ? `The T4 service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
+                ? `The N9 service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
                 : status.installed
-                  ? `A T4 service definition was found, but its T4 home could not be determined, so it was not restarted. Check ${status.unitPath}.`
-                  : "T4 service is not installed.",
+                  ? `An N9 service definition was found, but its N9 home could not be determined, so it was not restarted. Check ${status.unitPath}.`
+                  : "N9 service is not installed.",
         );
       }),
     ),
@@ -320,7 +320,7 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
 );
 
 const serviceUninstallCommand = Command.make("uninstall", projectLocationFlags).pipe(
-  Command.withDescription("Stop and remove the T4 background service."),
+  Command.withDescription("Stop and remove the N9 background service."),
   Command.withHandler((flags) =>
     runServiceCommand(
       flags,
@@ -333,19 +333,19 @@ const serviceUninstallCommand = Command.make("uninstall", projectLocationFlags).
         );
         if (otherBaseDir !== undefined) {
           yield* Console.log(
-            `The T4 service serves ${otherBaseDir}, so it was not removed. Pass \`${BootService.formatBootServiceBaseDirOption(otherBaseDir)}\` to remove it.`,
+            `The N9 service serves ${otherBaseDir}, so it was not removed. Pass \`${BootService.formatBootServiceBaseDirOption(otherBaseDir)}\` to remove it.`,
           );
           return;
         }
         const removed = yield* service.uninstall;
-        yield* Console.log(removed ? "Removed the T4 service." : "T4 service is not installed.");
+        yield* Console.log(removed ? "Removed the N9 service." : "N9 service is not installed.");
       }),
     ),
   ),
 );
 
 const serviceStatusCommand = Command.make("status", projectLocationFlags).pipe(
-  Command.withDescription("Show whether the T4 background service is installed."),
+  Command.withDescription("Show whether the N9 background service is installed."),
   Command.withHandler((flags) =>
     runServiceCommand(
       flags,
@@ -392,7 +392,7 @@ const serviceProtectCommand = Command.make("protect", {
   ),
 }).pipe(
   Command.withDescription(
-    "Protect the T4 server from agents under memory pressure (Linux with systemd). Asks for sudo.",
+    "Protect the N9 server from agents under memory pressure (Linux with systemd). Asks for sudo.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -401,7 +401,7 @@ const serviceProtectCommand = Command.make("protect", {
       // Before resolving config, which creates T4 directories that root would then own.
       if ((yield* HostProcess.UserId) === 0) {
         return yield* Console.log(
-          "Run `t4 service protect` as the user that runs T4, without sudo. It asks for sudo when it needs root.",
+          "Run `t4 service protect` as the user that runs N9, without sudo. It asks for sudo when it needs root.",
         );
       }
       return yield* runServiceCommand(
@@ -424,7 +424,7 @@ const serviceProtectCommand = Command.make("protect", {
               }),
             );
             if (installed === undefined) {
-              return yield* Console.log("T4 service protection is not set up.");
+              return yield* Console.log("N9 service protection is not set up.");
             }
             yield* Console.log(
               [
@@ -435,17 +435,17 @@ const serviceProtectCommand = Command.make("protect", {
                 ),
               ].join("\n"),
             );
-            if (!(yield* confirm(flags.yes, "Remove T4 service protection?"))) return;
+            if (!(yield* confirm(flags.yes, "Remove N9 service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              "Removed T4 service protection. The server's OOM score returns to normal after `t4 service restart`.",
+              "Removed N9 service protection. The server's OOM score returns to normal after `t4 service restart`.",
             );
           }
 
           yield* Console.log(
             [
-              "Keeps T4 running when agents fill this machine's memory:",
-              "  - reserves memory for the T4 server, so the kernel takes memory from agents first",
+              "Keeps N9 running when agents fill this machine's memory:",
+              "  - reserves memory for the N9 server, so the kernel takes memory from agents first",
               "  - makes the out-of-memory killer pick agents before the server",
               "It adds systemd drop-in files and changes nothing else. Undo with `t4 service protect --undo`.",
             ].join("\n"),
@@ -478,8 +478,8 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? "Protected T4. Memory protection applies now; the server takes its OOM score after `t4 service restart`. Undo with `t4 service protect --undo`."
-              : "Protected T4's OOM score; the server takes it after `t4 service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `t4 service protect --undo`.",
+              ? "Protected N9. Memory protection applies now; the server takes its OOM score after `t4 service restart`. Undo with `t4 service protect --undo`."
+              : "Protected N9's OOM score; the server takes it after `t4 service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `t4 service protect --undo`.",
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );
@@ -488,7 +488,7 @@ const serviceProtectCommand = Command.make("protect", {
 );
 
 export const serviceCommand = Command.make("service").pipe(
-  Command.withDescription("Manage the T4 background service."),
+  Command.withDescription("Manage the N9 background service."),
   Command.withSubcommands([
     serviceInstallCommand,
     serviceRestartCommand,

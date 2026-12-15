@@ -20,6 +20,8 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
+import { CurrentE2eeRouter } from "../e2ee/router.ts";
+
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 
 export class RemoteEnvironmentAuthFetchError extends Schema.TaggedError<RemoteEnvironmentAuthFetchError>()(
@@ -91,11 +93,21 @@ export type RemoteEnvironmentRequestError =
   | RemoteEnvironmentAuthUndeclaredStatusError
   | RemoteEnvironmentAuthTimeoutError;
 
+/** Requests to an origin with a pinned host key go through its E2EE tunnel, never `fetchFn`. */
 export const layerRemoteHttpClient = (
   fetchFn: typeof globalThis.fetch,
 ): Layer.Layer<HttpClient.HttpClient> =>
   Layer.merge(
-    FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchFn))),
+    FetchHttpClient.layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          FetchHttpClient.Fetch,
+          Effect.gen(function* () {
+            return (yield* CurrentE2eeRouter).fetch(fetchFn);
+          }),
+        ),
+      ),
+    ),
     HttpObservability.layer,
   );
 

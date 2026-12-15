@@ -204,7 +204,7 @@ function SwitchPlan({
           ? [gt`This app's updates are off here, so reinstall it yourself to switch.`]
           : []),
         ...(switchesLocal && isMacPlatform(navigator.platform)
-          ? [gt`If T4 does not reopen after it restarts, open it again.`]
+          ? [gt`If N9 does not reopen after it restarts, open it again.`]
           : []),
       ]}
       restarts={everything.restarts}

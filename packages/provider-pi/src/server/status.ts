@@ -413,7 +413,7 @@ export const buildInitialPiProviderSnapshot = Effect.fn(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Pi is disabled in T4 settings.",
+        message: "Pi is disabled in N9 settings.",
       },
     });
   }
@@ -452,7 +452,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Pi is disabled in T4 settings.",
+        message: "Pi is disabled in N9 settings.",
       },
     });
   }
@@ -530,7 +530,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: "T4 could not determine the Pi version. Update Pi, then refresh its status.",
+        message: "N9 could not determine the Pi version. Update Pi, then refresh its status.",
       },
     });
   }
@@ -605,7 +605,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         status: "ready",
         auth: { status: "unknown" },
         message:
-          "Pi is available, but T4 could not refresh its models and commands. The live session will retry startup.",
+          "Pi is available, but N9 could not refresh its models and commands. The live session will retry startup.",
       },
     });
   }

@@ -146,7 +146,7 @@ describe("T4 Harness conformance writer", () => {
       }).pipe(Effect.flip);
       assert.equal(error._tag, "T4HarnessConformanceError");
       assert.equal(error.reason, "wrong_driver");
-      assert.include(error.message, "T4 Harness instances");
+      assert.include(error.message, "N9 Harness instances");
       assert.isFalse(called);
     }).pipe(Effect.provide(NodeServices.layer)),
   );

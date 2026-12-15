@@ -32,7 +32,7 @@ async function applyConnectionTracesChange(
   if (value) setConnectionTracesEnabled(true);
 }
 
-/** The phone's T4 Connect connection traces, separate from crash reports. */
+/** The phone's N9 Connect connection traces, separate from crash reports. */
 export function ConnectionTracesSwitch() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });

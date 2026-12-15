@@ -1,7 +1,62 @@
-export const GITHUB_REPOSITORY_URL = "https://github.com/pingdotgg/t4code";
+// 职责：官网唯一的品牌与渠道配置——域名、发布者、源码仓库、可选外部渠道。上线前只需改这一个文件。
+// 边界：被 astro.config、vercel.ts、页面、SEO、llms.txt、robots、security.txt 读取；本文件不得 import 任何站内模块。
+// 不变量：未配置（undefined）的渠道一律不渲染、不进结构化数据、不生成重定向；禁止在别处硬编码域名或渠道 URL。
 
-export const IOS_APP_STORE_URL =
-  "https://apps.apple.com/us/app/t4-code-remote-claude-more/id6787819824";
+export interface SiteConfig {
+  /** 正式域名，带协议、不带尾斜杠。 */
+  origin: string;
+  /** 产品名，出现在标题、OG 与结构化数据中。 */
+  name: string;
+  /** 发布者（个人或组织），出现在页脚版权与 Organization 结构化数据中。 */
+  publisher: string;
+  /** GitHub `owner/repo`：决定源码链接、Releases 下载与星标数。 */
+  repository: string;
+  /** 安全漏洞报告邮箱；未设置时 security.txt 改指向仓库 Security 页。 */
+  securityEmail?: string;
+  /** 页脚展示的开源许可证名称；未设置则不展示。 */
+  license?: { name: string; url: string };
+  channels: {
+    iosAppStore?: string;
+    googlePlay?: string;
+    discord?: string;
+    /** X/Twitter 账号，不带 @。 */
+    x?: string;
+    /** 托管网页版地址。 */
+    webApp?: string;
+    /** npm 包名，用于 `npx <pkg>@latest`。 */
+    npmPackage?: string;
+  };
+  /** 是否提供 `curl | sh` 安装脚本（由 scripts/stage-install-scripts.mjs 拷到站点根目录）。 */
+  installScripts: boolean;
+}
 
-export const ANDROID_PLAY_STORE_URL =
-  "https://play.google.com/store/apps/details?id=com.t4tools.t4code";
+// TODO(上线前)：以下均为占位值。`.example` 是 RFC 2606 保留域名，不会解析到任何真实站点。
+export const SITE = {
+  origin: "https://n9.example",
+  name: "N9",
+  publisher: "N9",
+  repository: "your-github-name/n9",
+  securityEmail: undefined,
+  license: undefined,
+  channels: {
+    iosAppStore: undefined,
+    googlePlay: undefined,
+    discord: undefined,
+    x: undefined,
+    webApp: undefined,
+    npmPackage: undefined,
+  },
+  // 仓库 scripts/install.{sh,ps1} 仍硬编码上游仓库与域名白名单；改成你的发布源后再开。
+  installScripts: false,
+} satisfies SiteConfig as SiteConfig;
+
+export const SITE_HOST = new URL(SITE.origin).host;
+export const GITHUB_REPOSITORY_URL = `https://github.com/${SITE.repository}`;
+export const IOS_APP_STORE_URL = SITE.channels.iosAppStore;
+export const ANDROID_PLAY_STORE_URL = SITE.channels.googlePlay;
+export const DISCORD_URL = SITE.channels.discord;
+export const X_URL = SITE.channels.x ? `https://x.com/${SITE.channels.x}` : undefined;
+export const NPM_PACKAGE_URL = SITE.channels.npmPackage
+  ? `https://www.npmjs.com/package/${SITE.channels.npmPackage}`
+  : undefined;
+export const HAS_MOBILE_APPS = Boolean(IOS_APP_STORE_URL || ANDROID_PLAY_STORE_URL);

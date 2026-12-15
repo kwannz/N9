@@ -1,69 +1,69 @@
 # FAQ
 
-## Is T4 a harness?
+## Is N9 a harness?
 
-No. A harness turns an LLM into an agent (tools, execution loop, and results)—like Claude Code's Agent SDK or Codex App Server. T4 drives those harnesses through one fast interface; it does not work without at least one installed agent.
+No. A harness turns an LLM into an agent (tools, execution loop, and results)—like Claude Code's Agent SDK or Codex App Server. N9 drives those harnesses through one fast interface; it does not work without at least one installed agent.
 
 Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers). (Longer read: [What is a harness?](https://t4.gg/blog/post/what-is-a-harness))
 
-## Why use T4 instead of Claude Code or the Codex app?
+## Why use N9 instead of Claude Code or the Codex app?
 
 - **Bring your own subscription**: Use Claude, Codex, and every other agent you already have installed in one place.
 - **Remote-first**: Run `t4 up` on any box and drive it from anywhere.
 - **Native mobile app**: Approve steps, review PRs, and steer threads from iOS and Android.
 - **Open source (MIT)**: Fork the source code under your own branding if you ever want something different.
 
-## Can I use T4 with my Claude Code subscription?
+## Can I use N9 with my Claude Code subscription?
 
 Yes.
 
-## How much does T4 cost?
+## How much does N9 cost?
 
-Nothing. You pay your own model/agent providers. T4 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+Nothing. You pay your own model/agent providers. N9 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
 
-## Can I fork or redistribute T4?
+## Can I fork or redistribute N9?
 
 This is a private personal build of the source, so it carries no license file or trademark notices.
 
-## Can I connect more than 3 machines with T4 Connect?
+## Can I connect more than 3 machines with N9 Connect?
 
 Yes. Link a paid T4 Chat account from your account menu → **T4 Chat → Link T4 Chat**: T4 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T4 Chat](./remote-access.md#more-machines-with-t4-chat).
 
 ## Why is my Claude 5-hour limit draining so fast?
 
-Since v0.1.7, Claude in T4 drains your 5-hour limit at the same rate as Claude Code directly (an earlier Anthropic Agent SDK discrepancy has been resolved). If you still see it, [update T4](./updating.md) on the machine running your agents.
+Since v0.1.7, Claude in N9 drains your 5-hour limit at the same rate as Claude Code directly (an earlier Anthropic Agent SDK discrepancy has been resolved). If you still see it, [update N9](./updating.md) on the machine running your agents.
 
-## How do I use T4 remotely?
+## How do I use N9 remotely?
 
-Your agents run wherever the T4 server runs (desktop, server, or VPS). Run `t4 up` on that machine and connect via T4 Connect, LAN, Tailscale, or [app.t4.codes](https://app.t4.codes). See [Remote access](./remote-access.md).
+Your agents run wherever the N9 server runs (desktop, server, or VPS). Run `t4 up` on that machine and connect via N9 Connect, LAN, Tailscale, or [app.t4.codes](https://app.t4.codes). See [Remote access](./remote-access.md).
 
-## How do I use T4 on my phone?
+## How do I use N9 on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/t4-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.t4tools.t4code) app and connect it to your computer with T4 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+Install the [iOS](https://apps.apple.com/us/app/t4-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.t4tools.t4code) app and connect it to your computer with N9 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
-## Why does T4 Connect keep disconnecting?
+## Why does N9 Connect keep disconnecting?
 
-Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [T4 Connect troubleshooting](./t4-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
+Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [N9 Connect troubleshooting](./t4-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
 
 ## Will I get banned for using my subscription?
 
-No. T4 stays within the TOS of Claude Code, Codex, Google Antigravity, Grok Build, and official ACP bindings.
+No. N9 stays within the TOS of Claude Code, Codex, Google Antigravity, Grok Build, and official ACP bindings.
 
 ## Can I add a bunch of accounts for one provider?
 
-T4 intentionally does not include an automatic multi-account switcher to avoid risking provider TOS bans. Adding a separate work/personal account is supported ([Codex](./providers-codex.md#use-multiple-accounts), [Claude](./providers-claude.md#multiple-accounts-and-presets)). For larger pools managed externally (e.g. via [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)), T4 can display pooled limits under Usage ([Connect a hub](./usage.md#connect-a-cliproxyapi-hub)).
+N9 intentionally does not include an automatic multi-account switcher to avoid risking provider TOS bans. Adding a separate work/personal account is supported ([Codex](./providers-codex.md#use-multiple-accounts), [Claude](./providers-claude.md#multiple-accounts-and-presets)). For larger pools managed externally (e.g. via [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)), N9 can display pooled limits under Usage ([Connect a hub](./usage.md#connect-a-cliproxyapi-hub)).
 
 ## Can I use an API key or OpenRouter instead of a subscription?
 
 Yes. Add another provider instance in **Settings → Providers** with its own environment variables and endpoint (your subscription setup stays untouched). See [OpenRouter for Claude](./providers-claude.md#openrouter-and-local-routers) and [Providers](./install.md#providers).
 
-## Does T4 support local models?
+## Does N9 support local models?
 
-No. T4 focuses on frontier coding agents.
+No. N9 focuses on frontier coding agents.
 
-## Does my code go to T4 servers?
+## Does my code go to N9 servers?
 
-No. Code and prompts go directly from your machine to your chosen provider. With T4 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); T4's relay coordinates the link without proxying your HTTP/WebSocket sessions.
+No. Code and prompts go directly from your machine to your chosen provider. With N9 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); N9's relay coordinates the link without proxying your HTTP/WebSocket sessions.
 
 This personal build sends no product usage events, crash reports, or connection traces. See [Data and telemetry](./telemetry.md).
 

@@ -383,13 +383,13 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
 
 /** Prints the one-time admin pairing URL to stdout only; logger records reach trace files and collectors. */
 export const announceStartupPairingUrl = (pairingUrl: string) =>
-  Effect.logInfo("Authentication required. Open T4 using the pairing URL.").pipe(
+  Effect.logInfo("Authentication required. Open N9 using the pairing URL.").pipe(
     Effect.andThen(Console.log(`  pairingUrl: ${pairingUrl}`)),
   );
 
 // Pairing tokens belong only in announceStartupPairingUrl's stdout output.
 export const logBrowserAutoOpenUnavailable = Effect.logInfo("browser auto-open unavailable", {
-  hint: "Open T4 in your browser.",
+  hint: "Open N9 in your browser.",
 });
 
 export const maybeOpenBrowser = Effect.fn("serverRuntimeStartup.maybeOpenBrowser")(function* (
@@ -422,7 +422,7 @@ export const openStartupBrowser = Effect.gen(function* () {
   const target =
     serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
   if (serverConfig.mode !== "desktop") {
-    yield* Effect.logInfo("T4 web interface ready.", { url: target });
+    yield* Effect.logInfo("N9 web interface ready.", { url: target });
   }
   yield* runStartupPhase("browser.open", maybeOpenBrowser(target));
 });

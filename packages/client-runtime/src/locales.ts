@@ -13,13 +13,24 @@ const NATIVE_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   ru: "Русский",
   sv: "Svenska",
   zh: "中文（简体）",
+  "zh-Hant": "中文（繁體）",
 };
 
 export function nativeLanguageName(locale: string): string {
   return NATIVE_LANGUAGE_NAMES[locale] ?? locale;
 }
 
-// Our `zh` is Simplified, so Traditional tags only match an exact locale.
+const PINNED_LOCALES = ["zh", "en", "zh-Hant"];
+
+/** Picker order: Simplified Chinese, English, Traditional Chinese, then the rest as given. */
+export function orderSupportedLocales(locales: ReadonlyArray<string>): string[] {
+  return [
+    ...PINNED_LOCALES.filter((locale) => locales.includes(locale)),
+    ...locales.filter((locale) => !PINNED_LOCALES.includes(locale)),
+  ];
+}
+
+// Our `zh` is Simplified, so Traditional tags never fall through to it.
 const TRADITIONAL_CHINESE = /^zh-(hant|tw|hk|mo)\b/;
 
 function matchSupportedLocale(tag: string, supported: ReadonlyArray<string>): string | undefined {
@@ -31,7 +42,10 @@ function matchSupportedLocale(tag: string, supported: ReadonlyArray<string>): st
     const candidate = locale.toLowerCase();
     return candidate === normalized || candidate === base;
   });
-  if (exact || TRADITIONAL_CHINESE.test(normalized)) return exact;
+  if (exact) return exact;
+  if (TRADITIONAL_CHINESE.test(normalized)) {
+    return supported.find((locale) => locale.toLowerCase() === "zh-hant");
+  }
   return supported.find((locale) => locale.toLowerCase() === language);
 }
 

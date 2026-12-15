@@ -179,7 +179,7 @@ function settingsSections(input: {
         {
           id: "account",
           icon: "person.crop.circle",
-          title: m(msg("T4 Account")),
+          title: m(msg("N9 Account")),
           detail: input.accountLabel,
           disabled: !input.accountLoaded,
           terms: [
@@ -572,7 +572,7 @@ export function SettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
-        title={showsBrandHeader ? { text: "T4", brand: true } : { text: m(msg("Settings")) }}
+        title={showsBrandHeader ? { text: "N9", brand: true } : { text: m(msg("Settings")) }}
         railCompose
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}

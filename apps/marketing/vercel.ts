@@ -1,5 +1,7 @@
 import type { VercelConfig } from "@vercel/config/v1";
 
+import { SITE } from "./src/lib/site";
+
 export const config: VercelConfig = {
   git: {
     deploymentEnabled: false,
@@ -28,29 +30,32 @@ export const config: VercelConfig = {
       ],
     },
   ],
+  // Only channels configured in src/lib/site.ts get a redirect; unset ones would point nowhere.
   redirects: [
-    {
-      source: "/app",
-      destination: "https://app.t4.codes",
-      permanent: true,
-    },
+    ...(SITE.channels.webApp
+      ? [{ source: "/app", destination: SITE.channels.webApp, permanent: true }]
+      : []),
     // One QR code in the desktop app serves both stores. iPadOS reports a Mac, so it gets /download.
-    {
-      source: "/mobile",
-      has: [{ type: "header", key: "user-agent", value: ".*(iPhone|iPad|iPod).*" }],
-      destination: "https://apps.apple.com/us/app/t4-code-remote-claude-more/id6787819824",
-      permanent: false,
-    },
-    {
-      source: "/mobile",
-      has: [{ type: "header", key: "user-agent", value: ".*Android.*" }],
-      destination: "https://play.google.com/store/apps/details?id=com.t4tools.t4code",
-      permanent: false,
-    },
-    {
-      source: "/mobile",
-      destination: "/download",
-      permanent: false,
-    },
+    ...(SITE.channels.iosAppStore
+      ? [
+          {
+            source: "/mobile",
+            has: [{ type: "header" as const, key: "user-agent", value: ".*(iPhone|iPad|iPod).*" }],
+            destination: SITE.channels.iosAppStore,
+            permanent: false,
+          },
+        ]
+      : []),
+    ...(SITE.channels.googlePlay
+      ? [
+          {
+            source: "/mobile",
+            has: [{ type: "header" as const, key: "user-agent", value: ".*Android.*" }],
+            destination: SITE.channels.googlePlay,
+            permanent: false,
+          },
+        ]
+      : []),
+    { source: "/mobile", destination: "/download", permanent: false },
   ],
 };

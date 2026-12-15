@@ -224,7 +224,7 @@ export function CaptureShortcutConfig({
         <>
           <p className="text-muted-foreground">
             <T>
-              Allow T4 to read your desktop settings. You'll review any changes here before saving.
+              Allow N9 to read your desktop settings. You'll review any changes here before saving.
             </T>
           </p>
           <Button
@@ -245,7 +245,7 @@ export function CaptureShortcutConfig({
         <p role="status" className="text-muted-foreground">
           {state.shortcutPending
             ? gt`Connecting to your desktop…`
-            : gt`Restart T4 to finish connecting your shortcut.`}
+            : gt`Restart N9 to finish connecting your shortcut.`}
         </p>
       ) : null}
       <details className="text-xs text-muted-foreground">
@@ -272,7 +272,7 @@ export function CaptureShortcutConfig({
             </p>
             {niri ? (
               <p>
-                <T>T4 also reads any files included by this file.</T>
+                <T>N9 also reads any files included by this file.</T>
               </p>
             ) : null}
             {preview && preview.resolvedPath !== preview.path ? (
@@ -342,7 +342,7 @@ export function CaptureShortcutConfig({
           </Button>
           <p>
             <T>
-              Turn capture off in T4 to stop it. Remove the shortcut from <Var>{desktop}</Var> to
+              Turn capture off in N9 to stop it. Remove the shortcut from <Var>{desktop}</Var> to
               free up the keys.
             </T>
           </p>

@@ -168,7 +168,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
 
         expect(error._tag).toBe("PreviewBrowserInstallError");
         expect(error.message).toMatch(
-          /^T4 could not install its headless browser: .+ Try again\.$/,
+          /^N9 could not install its headless browser: .+ Try again\.$/,
         );
         expect(yield* fs.readDirectory(installRoot)).toEqual([]);
         yield* browser.executable.pipe(Effect.flip);

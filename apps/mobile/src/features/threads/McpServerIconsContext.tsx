@@ -34,7 +34,7 @@ export function McpServerIconsProvider({
 }
 
 /**
- * The icon T4 found for the MCP server a tool call came from, when T4 serves that server.
+ * The icon N9 found for the MCP server a tool call came from, when N9 serves that server.
  * `sourceKey` is the call's `toolSource.key`, such as `mcp:axiom`.
  */
 export function useMcpServerIcon(sourceKey: string | undefined): ToolActivityIcon | undefined {

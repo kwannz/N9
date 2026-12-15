@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-// apps/docs builds the user docs for t4.codes/docs; this deployment serves them.
+// apps/docs builds the user docs for the site's /docs; this deployment serves them.
 const marketingDir = NodePath.dirname(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
 const docsDist = NodePath.join(marketingDir, "..", "docs", "dist");
 const target = NodePath.join(marketingDir, "dist", "docs");

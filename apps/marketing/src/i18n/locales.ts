@@ -2,16 +2,16 @@
 // segment. pt-BR lives at `/pt-br`: lowercase like every other path on the site, with the region
 // kept so a future pt-PT can sit beside it. zh is Simplified Chinese.
 export const LOCALES = [
-  { code: "en", path: "", name: "English" },
-  { code: "es", path: "es", name: "Español" },
-  { code: "zh-Hans", path: "zh", name: "简体中文" },
-  { code: "pt-BR", path: "pt-br", name: "Português (Brasil)" },
-  { code: "fr", path: "fr", name: "Français" },
-  { code: "de", path: "de", name: "Deutsch" },
-  { code: "ja", path: "ja", name: "日本語" },
-  { code: "ko", path: "ko", name: "한국어" },
-  { code: "pl", path: "pl", name: "Polski" },
-  { code: "ru", path: "ru", name: "Русский" },
+  { code: "en", path: "", name: "English", ogLocale: "en_US" },
+  { code: "es", path: "es", name: "Español", ogLocale: "es_ES" },
+  { code: "zh-Hans", path: "zh", name: "简体中文", ogLocale: "zh_CN" },
+  { code: "pt-BR", path: "pt-br", name: "Português (Brasil)", ogLocale: "pt_BR" },
+  { code: "fr", path: "fr", name: "Français", ogLocale: "fr_FR" },
+  { code: "de", path: "de", name: "Deutsch", ogLocale: "de_DE" },
+  { code: "ja", path: "ja", name: "日本語", ogLocale: "ja_JP" },
+  { code: "ko", path: "ko", name: "한국어", ogLocale: "ko_KR" },
+  { code: "pl", path: "pl", name: "Polski", ogLocale: "pl_PL" },
+  { code: "ru", path: "ru", name: "Русский", ogLocale: "ru_RU" },
 ] as const;
 
 export type Locale = (typeof LOCALES)[number]["code"];
@@ -19,7 +19,7 @@ export type Locale = (typeof LOCALES)[number]["code"];
 export const DEFAULT_LOCALE: Locale = "en";
 
 /** Pages that exist in every locale. Legal pages, the 404, and /95 stay English-only. */
-export const LOCALIZED_PATHS = ["/", "/download"] as const;
+export const LOCALIZED_PATHS = ["/", "/download", "/faq", "/about"] as const;
 
 export type LocalizedPath = (typeof LOCALIZED_PATHS)[number];
 

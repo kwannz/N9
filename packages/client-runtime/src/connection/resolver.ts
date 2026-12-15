@@ -52,6 +52,7 @@ import {
 } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { CurrentE2eeRouter } from "../e2ee/router.ts";
 
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
@@ -281,11 +282,14 @@ export const make = Effect.gen(function* () {
   const relay = yield* makeRelayBroker();
   const ssh = yield* makeSshBroker();
   const httpClient = yield* HttpClient.HttpClient;
+  const e2ee = yield* CurrentE2eeRouter;
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
   ) {
     const target: ConnectionTarget = entry.target;
+    // Before the first request, so a pinned route never sends one in the clear.
+    yield* Effect.sync(() => e2ee.pinRoute(entry));
     yield* Effect.annotateCurrentSpan({
       "connection.environment.id": target.environmentId,
       "connection.target.kind": target._tag,

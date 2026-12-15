@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name = 'T4VoiceTranscription'
   s.version = '1.0.0'
-  s.summary = 'Local recording conversion for T4 dictation.'
+  s.summary = 'Local recording conversion for N9 dictation.'
   s.author = 'T4'
   s.homepage = 'https://t4tools.com'
   s.platform = :ios, '18.0'

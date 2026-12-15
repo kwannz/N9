@@ -1,7 +1,7 @@
 {
   "uuid": "snap-shot@t4.codes",
-  "name": "T4 SnapShots",
-  "description": "Allows T4 to capture the focused window, identify it for optional accessibility text, and animate it into T4. Disable this extension to revoke access.",
+  "name": "N9 SnapShots",
+  "description": "Allows N9 to capture the focused window, identify it for optional accessibility text, and animate it into N9. Disable this extension to revoke access.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
   "version": 3
 }

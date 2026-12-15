@@ -31,7 +31,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
-import type { TaskListPlan } from "../../session-logic";
+import type { TaskListPlan } from "@t4tools/client-runtime/state/thread-execution";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
   resolveThreadDetailsOrder,

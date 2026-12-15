@@ -39,6 +39,18 @@ describe("mobile-nitro i18n (GT v12)", () => {
     expect(m(msg("Cancel"))).toBe("Cancel");
   });
 
+  it("loads Traditional Chinese for a zh-TW device and keeps Simplified for zh", async () => {
+    await applyLanguage("system", ["zh-TW"]);
+    expect(m(msg("Settings"))).toBe("設置");
+    expect(
+      m(
+        msg`${plural({ count: 3 }, { one: part`${{ count: 3 }} language`, other: part`${{ count: 3 }} languages` })}`,
+      ),
+    ).toBe("3 種語言");
+    await applyLanguage("zh", []);
+    expect(m(msg("Settings"))).toBe("设置");
+  });
+
   it("keeps cached plural answers apart for rules that differ", () => {
     const ask = (rules: Intl.PluralRules) => [1, 2].map((count) => rules.select(count));
     expect(ask(new Intl.PluralRules("en"))).toEqual(["one", "other"]);

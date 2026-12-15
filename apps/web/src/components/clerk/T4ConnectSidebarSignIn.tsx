@@ -62,7 +62,7 @@ function ConfiguredT4ConnectSidebarSignIn() {
           <SidebarMenuButton onClick={retryClerkLoad}>
             <RotateCwIcon />
             <span>
-              <T>Retry T4 Connect</T>
+              <T>Retry N9 Connect</T>
             </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -77,7 +77,7 @@ function ConfiguredT4ConnectSidebarSignIn() {
         <SidebarMenuButton onClick={openAuthPrompt}>
           <LogInIcon />
           <span>
-            <T>Sign in to T4 Connect</T>
+            <T>Sign in to N9 Connect</T>
           </span>
         </SidebarMenuButton>
       </SidebarMenuItem>

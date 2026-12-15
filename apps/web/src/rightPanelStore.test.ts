@@ -996,7 +996,7 @@ describe("rightPanelStore", () => {
     ]);
   });
 
-  it("opens, activates, closes and restores the singleton T4 Bots surface", async () => {
+  it("opens, activates, closes and restores the singleton N9 Bots surface", async () => {
     const store = useRightPanelStore.getState();
     store.open(refA, "files");
     store.open(refA, "t4-bots");

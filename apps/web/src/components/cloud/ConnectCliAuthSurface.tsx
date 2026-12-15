@@ -83,8 +83,8 @@ export function ConnectCliAuthorizeSurface() {
         title={gt`Connecting your terminal`}
         description={
           isSignedIn
-            ? gt`Redirecting to authorize T4 Connect for your CLI…`
-            : gt`Sign in to continue authorizing T4 Connect for your CLI.`
+            ? gt`Redirecting to authorize N9 Connect for your CLI…`
+            : gt`Sign in to continue authorizing N9 Connect for your CLI.`
         }
       />
       {loadFailed ? (

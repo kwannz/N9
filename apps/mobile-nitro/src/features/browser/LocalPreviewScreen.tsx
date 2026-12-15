@@ -96,13 +96,13 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
       : failed
         ? {
             title: outdated
-              ? m(msg`Update T4 on ${{ environment: environmentLabel }}`)
+              ? m(msg`Update N9 on ${{ environment: environmentLabel }}`)
               : disconnected
                 ? m(msg`Not connected to ${{ environment: environmentLabel }}`)
                 : m(msg`Can't reach ${{ host: hostOf(current) }}`),
             detail: outdated
               ? m(
-                  msg`${{ environment: environmentLabel }} runs a version of T4 that can't open its localhost pages on this device. Update it there, then try again.`,
+                  msg`${{ environment: environmentLabel }} runs a version of N9 that can't open its localhost pages on this device. Update it there, then try again.`,
                 )
               : disconnected
                 ? m(

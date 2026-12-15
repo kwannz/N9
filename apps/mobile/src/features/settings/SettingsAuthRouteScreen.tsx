@@ -14,7 +14,7 @@ import { T4ConnectProfilePage } from "../cloud/T4ConnectProfilePage";
 const USER_PROFILE_CUSTOM_PAGES = [
   {
     path: "t4-connect",
-    label: "T4 Connect",
+    label: "N9 Connect",
     icon: "globe",
     content: <T4ConnectProfilePage />,
   },
@@ -35,7 +35,7 @@ function ConfiguredSettingsAuthRouteScreen() {
   if (isSignedIn && !hasBeenSignedIn) setHasBeenSignedIn(true);
 
   // Clerk reports sign-out only through its auth store (the native profile view
-  // and the T4 Connect page can both sign out), so this follows that store.
+  // and the N9 Connect page can both sign out), so this follows that store.
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- pops the navigator when Clerk's auth store reports a sign-out from the profile view or Connect page
   useEffect(() => {
     if (hasBeenSignedIn && isLoaded && isSignedIn === false) {

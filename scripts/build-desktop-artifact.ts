@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 职责：构建桌面端三平台产物，按受信 Generic Feed 配置生成 provider=generic 的 electron-builder 发布配置与 app-update.yml。
 // 边界：仅构建期脚本；校验 T4CODE_DESKTOP_UPDATE_FEED_URL，不发起网络发布。
-// 不变量：固定 productName=T4；预览构建不携带更新源；非法 Feed URL 立即 fail-closed。
+// 不变量：固定 productName=N9；预览构建不携带更新源；非法 Feed URL 立即 fail-closed。
 // oxlint-disable effecttsgo/node-builtin-import -- Node's typed junction API avoids Windows symlink privileges while keeping the probe isolated.
 
 import * as NodeFSP from "node:fs/promises";
@@ -2837,7 +2837,7 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 }
 
 export function resolveDesktopProductName(_version: string): string {
-  return desktopPackageJson.productName ?? "T4";
+  return desktopPackageJson.productName ?? "N9";
 }
 
 export class DesktopUpdateFeedUrlError extends Schema.TaggedError<DesktopUpdateFeedUrlError>()(
@@ -2961,22 +2961,22 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "T4 connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
-        NSCalendarsUsageDescription: "Commands you run in T4 may need access to your calendars.",
+          "N9 connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+        NSCalendarsUsageDescription: "Commands you run in N9 may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in T4 may need to read and write your calendar events.",
+          "Commands you run in N9 may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in T4 may need to add events to your calendars.",
+          "Commands you run in N9 may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "T4 captures the active window when you use the window capture shortcut.",
+          "N9 captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "T4 lets commands run by terminals and coding agents use the camera.",
+          "N9 lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-          "T4 lets commands run by terminals and coding agents use the microphone.",
+          "N9 lets commands run by terminals and coding agents use the microphone.",
         NSAppleEventsUsageDescription:
-          "T4 lets commands run by terminals and coding agents control other apps.",
+          "N9 lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
-          "T4 transcribes your dictation on this Mac when you choose Apple Speech.",
+          "N9 transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -2990,7 +2990,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "T4",
+          name: "N9",
           schemes: ["t4code", "t4code-dev"],
         },
         {
@@ -3043,7 +3043,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       maintainer: "Personal Build <personal@localhost>",
       protocols: [
         {
-          name: "T4",
+          name: "N9",
           schemes: ["t4code", "t4code-dev"],
         },
       ],
@@ -4163,10 +4163,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "T4 is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      "N9 is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
     homepage: "https://t4.codes",
-    author: "T4",
+    author: "N9",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,
@@ -4488,7 +4488,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Build a desktop artifact for T4."),
+  Command.withDescription("Build a desktop artifact for N9."),
   Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
 );
 

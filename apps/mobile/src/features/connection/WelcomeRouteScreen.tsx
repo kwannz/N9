@@ -17,7 +17,7 @@ export function WelcomeRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const signIn = gt`Sign in to ${{ product: "T4 Connect" }}`;
+  const signIn = gt`Sign in to ${{ product: "N9 Connect" }}`;
   const pair = gt`Connect locally instead`;
   const focused = useIsFocused();
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
@@ -69,7 +69,7 @@ export function WelcomeRouteScreen() {
             className="text-center font-t4-bold text-white"
             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25 }}
           >
-            {gt`Welcome to ${{ product: "T4" }}`}
+            {gt`Welcome to ${{ product: "N9" }}`}
           </Text>
           <Text
             className="mt-3 max-w-[246px] text-center"

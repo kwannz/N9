@@ -27,19 +27,19 @@ function promptLinkErrorMessage(
         ? PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString(options.locale)
         : PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US");
       return resolve(
-        msg`This prompt is longer than ${{ maxLength }} characters, so T4 did not open it.`,
+        msg`This prompt is longer than ${{ maxLength }} characters, so N9 did not open it.`,
       );
     }
     case "prompt-only-hidden":
       return resolve(
-        msg("This prompt had only hidden characters, so it may be malicious. T4 did not open it."),
+        msg("This prompt had only hidden characters, so it may be malicious. N9 did not open it."),
       );
     case "unreadable-pull-request":
-      return resolve(msg("This link names a pull request T4 cannot read."));
+      return resolve(msg("This link names a pull request N9 cannot read."));
     case "missing-prompt":
       return resolve(msg("This link has no prompt."));
     case "unreadable-repository":
-      return resolve(msg("This link names a repository T4 cannot read."));
+      return resolve(msg("This link names a repository N9 cannot read."));
   }
 }
 

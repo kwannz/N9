@@ -1,4 +1,4 @@
-# T4 Mobile Terminal Native Module
+# N9 Mobile Terminal Native Module
 
 This local Expo module owns the native terminal surface for the mobile app.
 

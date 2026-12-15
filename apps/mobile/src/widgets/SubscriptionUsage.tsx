@@ -57,26 +57,26 @@ function SubscriptionUsage(
   const secondary = palette?.secondary ?? "secondary";
   // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
-    refresh: "Open T4 to refresh",
+    refresh: "Open N9 to refresh",
     noSessionLimit: "No session limit reported",
     noWeeklyLimit: "No weekly limit reported",
     subscriptionRemaining: "Subscription remaining",
     percentLeft: "{remaining}% left",
     windowPercentLeft: "{window} · {remaining}% left",
     notApplicable: "N/A",
-    openApp: "Open T4",
+    openApp: "Open N9",
     noLimits: "No subscription limits available.",
     asOf: "As of {time}",
-    tapToConnect: "Tap to connect in T4",
+    tapToConnect: "Tap to connect in N9",
     providerAccessibility: "{provider}. {detail}.",
     windowAccessibility: "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
     moreInApp: {} as Record<string, string>,
   };
   const providers = props.providers ?? [
     // oxlint-disable-next-line t4code/no-untranslated-copy -- widget fallback until the app publishes translated text
-    { name: "Codex", detail: "Open T4 to connect", windows: [], expiresAt: 0 },
+    { name: "Codex", detail: "Open N9 to connect", windows: [], expiresAt: 0 },
     // oxlint-disable-next-line t4code/no-untranslated-copy -- widget fallback until the app publishes translated text
-    { name: "Claude", detail: "Open T4 to connect", windows: [], expiresAt: 0 },
+    { name: "Claude", detail: "Open N9 to connect", windows: [], expiresAt: 0 },
   ];
   const columns = providers.map((provider) => {
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
@@ -263,7 +263,7 @@ function SubscriptionUsage(
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
             {/* oxlint-disable-next-line t4code/no-untranslated-copy -- widget fallback until the app publishes translated text */}
-            {text.moreInApp[String(hiddenCount)] ?? `${hiddenCount} more in T4`}
+            {text.moreInApp[String(hiddenCount)] ?? `${hiddenCount} more in N9`}
           </Text>
         ) : null}
       </VStack>

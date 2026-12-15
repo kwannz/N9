@@ -598,103 +598,103 @@ const T4_TOOL_SENTENCES: ReadonlyMap<string, T4ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Create\nCreating\nCreated\nT3 threads",
+    "Create\nCreating\nCreated\nN9 threads",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Creating T4 threads",
-            completed: "Created T4 threads",
-            failed: "Failed to create T4 threads",
-            declined: "Declined to create T4 threads",
-            stopped: "Stopped creating T4 threads",
-            other: "Creating T4 threads",
+            inProgress: "Creating N9 threads",
+            completed: "Created N9 threads",
+            failed: "Failed to create N9 threads",
+            declined: "Declined to create N9 threads",
+            stopped: "Stopped creating N9 threads",
+            other: "Creating N9 threads",
           },
         )}`,
     },
   ],
   [
-    "Start\nStarting\nStarted\na T4 thread",
+    "Start\nStarting\nStarted\nan N9 thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Starting a T4 thread",
-            completed: "Started a T4 thread",
-            failed: "Failed to start a T4 thread",
-            declined: "Declined to start a T4 thread",
-            stopped: "Stopped starting a T4 thread",
-            other: "Starting a T4 thread",
+            inProgress: "Starting an N9 thread",
+            completed: "Started an N9 thread",
+            failed: "Failed to start an N9 thread",
+            declined: "Declined to start an N9 thread",
+            stopped: "Stopped starting an N9 thread",
+            other: "Starting an N9 thread",
           },
         )}`,
     },
   ],
   [
-    "List\nListing\nListed\nT3 threads",
+    "List\nListing\nListed\nN9 threads",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Listing T4 threads",
-            completed: "Listed T4 threads",
-            failed: "Failed to list T4 threads",
-            declined: "Declined to list T4 threads",
-            stopped: "Stopped listing T4 threads",
-            other: "Listing T4 threads",
+            inProgress: "Listing N9 threads",
+            completed: "Listed N9 threads",
+            failed: "Failed to list N9 threads",
+            declined: "Declined to list N9 threads",
+            stopped: "Stopped listing N9 threads",
+            other: "Listing N9 threads",
           },
         )}`,
     },
   ],
   [
-    "Read\nReading\nRead\na T4 thread",
+    "Read\nReading\nRead\nan N9 thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Reading a T4 thread",
-            completed: "Read a T4 thread",
-            failed: "Failed to read a T4 thread",
-            declined: "Declined to read a T4 thread",
-            stopped: "Stopped reading a T4 thread",
-            other: "Reading a T4 thread",
+            inProgress: "Reading an N9 thread",
+            completed: "Read an N9 thread",
+            failed: "Failed to read an N9 thread",
+            declined: "Declined to read an N9 thread",
+            stopped: "Stopped reading an N9 thread",
+            other: "Reading an N9 thread",
           },
         )}`,
     },
   ],
   [
-    "Send\nSending\nSent\nto a T4 thread",
+    "Send\nSending\nSent\nto an N9 thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Sending to a T4 thread",
-            completed: "Sent to a T4 thread",
-            failed: "Failed to send to a T4 thread",
-            declined: "Declined to send to a T4 thread",
-            stopped: "Stopped sending to a T4 thread",
-            other: "Sending to a T4 thread",
+            inProgress: "Sending to an N9 thread",
+            completed: "Sent to an N9 thread",
+            failed: "Failed to send to an N9 thread",
+            declined: "Declined to send to an N9 thread",
+            stopped: "Stopped sending to an N9 thread",
+            other: "Sending to an N9 thread",
           },
         )}`,
     },
   ],
   [
-    "Wait\nWaiting\nWaited\nfor a T4 thread",
+    "Wait\nWaiting\nWaited\nfor an N9 thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Waiting for a T4 thread",
-            completed: "Waited for a T4 thread",
-            failed: "Failed to wait for a T4 thread",
-            declined: "Declined to wait for a T4 thread",
-            stopped: "Stopped waiting for a T4 thread",
-            other: "Waiting for a T4 thread",
+            inProgress: "Waiting for an N9 thread",
+            completed: "Waited for an N9 thread",
+            failed: "Failed to wait for an N9 thread",
+            declined: "Declined to wait for an N9 thread",
+            stopped: "Stopped waiting for an N9 thread",
+            other: "Waiting for an N9 thread",
           },
         )}`,
     },
@@ -734,18 +734,18 @@ const T4_TOOL_SENTENCES: ReadonlyMap<string, T4ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Interrupt\nInterrupting\nRequested an interrupt of\na T4 thread",
+    "Interrupt\nInterrupting\nRequested an interrupt of\nan N9 thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Interrupting a T4 thread",
-            completed: "Requested an interrupt of a T4 thread",
-            failed: "Failed to interrupt a T4 thread",
-            declined: "Declined to interrupt a T4 thread",
-            stopped: "Stopped interrupting a T4 thread",
-            other: "Interrupting a T4 thread",
+            inProgress: "Interrupting an N9 thread",
+            completed: "Requested an interrupt of an N9 thread",
+            failed: "Failed to interrupt an N9 thread",
+            declined: "Declined to interrupt an N9 thread",
+            stopped: "Stopped interrupting an N9 thread",
+            other: "Interrupting an N9 thread",
           },
         )}`,
     },
@@ -1533,18 +1533,18 @@ const T4_TOOL_SENTENCES: ReadonlyMap<string, T4ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Update\nUpdating\nUpdated\nT3 thread metadata",
+    "Update\nUpdating\nUpdated\nN9 thread metadata",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Updating T4 thread metadata",
-            completed: "Updated T4 thread metadata",
-            failed: "Failed to update T4 thread metadata",
-            declined: "Declined to update T4 thread metadata",
-            stopped: "Stopped updating T4 thread metadata",
-            other: "Updating T4 thread metadata",
+            inProgress: "Updating N9 thread metadata",
+            completed: "Updated N9 thread metadata",
+            failed: "Failed to update N9 thread metadata",
+            declined: "Declined to update N9 thread metadata",
+            stopped: "Stopped updating N9 thread metadata",
+            other: "Updating N9 thread metadata",
           },
         )}`,
     },

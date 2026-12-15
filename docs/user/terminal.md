@@ -1,12 +1,12 @@
 # Terminal
 
-T4 includes integrated terminals running on the environment's host machine, with persistent scrollback across reconnects.
+N9 includes integrated terminals running on the environment's host machine, with persistent scrollback across reconnects.
 
 ## Choose a shell
 
-Set `T4CODE_TERMINAL_SHELL` in the T4 server's environment to an executable name or full path (no quotes or arguments) to override the platform default shell for new terminals. This does not affect agent commands or project setup/settle scripts.
+Set `T4CODE_TERMINAL_SHELL` in the N9 server's environment to an executable name or full path (no quotes or arguments) to override the platform default shell for new terminals. This does not affect agent commands or project setup/settle scripts.
 
-Example for Git Bash on Windows (PowerShell, then fully quit and reopen T4):
+Example for Git Bash on Windows (PowerShell, then fully quit and reopen N9):
 
 ```powershell
 [Environment]::SetEnvironmentVariable('T4CODE_TERMINAL_SHELL', 'C:\Program Files\Git\bin\bash.exe', 'User')
@@ -29,4 +29,4 @@ On iOS/iPadOS, long-press the terminal to paste or choose **Select Text**.
 
 ## fish shell
 
-T4 launches `fish` with `no-query-term` to avoid startup delays, which overrides universal `fish_features`. To keep custom flags or re-enable `query-term`, export `fish_features` in the environment that launches T4.
+N9 launches `fish` with `no-query-term` to avoid startup delays, which overrides universal `fish_features`. To keep custom flags or re-enable `query-term`, export `fish_features` in the environment that launches N9.

@@ -1,20 +1,20 @@
 # Dynamic workflows
 
-A dynamic workflow is a small JavaScript file that a model writes for one task. T4 runs it in the background: the script calls `agent()` to start child threads, keeps intermediate results in its own variables, and returns one final value. Unlike a saved T4 Workflow, a dynamic workflow is not a durable definition with triggers; it belongs to the run that started it.
+A dynamic workflow is a small JavaScript file that a model writes for one task. N9 runs it in the background: the script calls `agent()` to start child threads, keeps intermediate results in its own variables, and returns one final value. Unlike a saved N9 Workflow, a dynamic workflow is not a durable definition with triggers; it belongs to the run that started it.
 
 Turn the feature on in **Settings → Labs → Workflows**. While it is off, new runs are refused; runs already in progress keep going.
 
-Models reached through a T4 Harness instance also need to pass the C11 authoring check. Run **Check workflow authoring (C11)** in that instance's **Model admission** section under **Settings → Providers**. Until it passes, the thread does not see the dynamic workflow tool; a new result applies without a restart. The check spends tokens on the instance's API key.
+Models reached through an N9 Harness instance also need to pass the C11 authoring check. Run **Check workflow authoring (C11)** in that instance's **Model admission** section under **Settings → Providers**. Until it passes, the thread does not see the dynamic workflow tool; a new result applies without a restart. The check spends tokens on the instance's API key.
 
 ## Starting a run
 
-From a terminal against a running T4 server:
+From a terminal against a running N9 server:
 
 ```sh
 t4 dynamic-workflow start --script ./audit.js --thread <thread-id>
 ```
 
-`--script` must point at a `.js` file inside the thread's project workspace or T4's data folder. T4 resolves the real path and refuses a symbolic link that leads anywhere else. The script is copied into T4's data folder; the run reports that copy's path so you can audit exactly what ran.
+`--script` must point at a `.js` file inside the thread's project workspace or N9's data folder. N9 resolves the real path and refuses a symbolic link that leads anywhere else. The script is copied into N9's data folder; the run reports that copy's path so you can audit exactly what ran.
 
 The command returns a run id and either `running` or `awaiting_approval`.
 
@@ -35,7 +35,7 @@ Each thread has a **Process mode** toggle in its header, shown only while Workfl
 
 ## Approval
 
-Before a run starts its first child thread, T4 may show an approval card with the workflow's name and description, its phases, a large-run reminder, its token budget, and the resolved source file when the run was started by name or path. The card shows that file's full path, so two commands with the same name in a project and in your personal folder are told apart before you approve. When it asks depends on the initiating thread's runtime mode:
+Before a run starts its first child thread, N9 may show an approval card with the workflow's name and description, its phases, a large-run reminder, its token budget, and the resolved source file when the run was started by name or path. The card shows that file's full path, so two commands with the same name in a project and in your personal folder are told apart before you approve. When it asks depends on the initiating thread's runtime mode:
 
 - **Supervised** and **Auto-accept edits**: every run asks.
 - **Auto**: only the first run of this script asks. Approving with "always" remembers the project path, workflow name, and a digest of the script; changing one byte asks again.
@@ -51,7 +51,7 @@ The initiating thread shows one app-owned subagent record for the run. It carrie
 
 The thread's Agents panel lists every workflow run on that thread with its phase progress, agent counts, and token usage. Expand a run to see its phases and agents, filter them by status, and read its recent narration lines (the last ten are kept). A long phase renders one page at a time, so a run with a hundred agents stays responsive.
 
-The run's child threads are ordinary T4 threads. Open one to see its prompt, tool calls, and result.
+The run's child threads are ordinary N9 threads. Open one to see its prompt, tool calls, and result.
 
 ## Stopping and resuming
 
@@ -73,8 +73,8 @@ The script's return value comes back to the initiating thread as a data envelope
 
 A finished run can become a named command. Open the run card in the thread's run list and choose **Save to this project** or **Save to my commands**.
 
-- Project commands live in `.claude/workflows/<name>.js`, the same folder Claude Code uses. In a monorepo, T4 picks the nearest existing `.claude/workflows` or `.claude` from the working directory up to the repository root.
-- Personal commands live under `dynamic-workflows/` in T4's home directory. Commands in `~/.claude/workflows/` are read as well, but T4 never writes there.
+- Project commands live in `.claude/workflows/<name>.js`, the same folder Claude Code uses. In a monorepo, N9 picks the nearest existing `.claude/workflows` or `.claude` from the working directory up to the repository root.
+- Personal commands live under `dynamic-workflows/` in N9's home directory. Commands in `~/.claude/workflows/` are read as well, but N9 never writes there.
 - When both exist with the same name, the project command runs.
 
 Type `/name` in the composer, or pick it from the command palette, and type the arguments after it. The agent passes those arguments to the script as structured `args`. Saving never writes through a symbolic link: a linked `.claude`, `.claude/workflows`, or target file is refused for project saves, and a linked target file for personal saves.

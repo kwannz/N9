@@ -421,7 +421,7 @@ it.layer(layerTest)("T4 Harness Labs snapshot refresh", (it) => {
             Stream.runForEach((snapshot) =>
               snapshot.enabled
                 ? Deferred.succeed(enabledSnapshots, snapshot).pipe(Effect.asVoid)
-                : snapshot.message === "T4 Harness is disabled in Labs settings."
+                : snapshot.message === "N9 Harness is disabled in Labs settings."
                   ? Deferred.succeed(disabledSnapshots, snapshot).pipe(Effect.asVoid)
                   : Effect.void,
             ),
@@ -1038,7 +1038,7 @@ it.layer(layerTest)("T4 Harness status and models.json credential boundaries", (
               : "ready";
           assert.equal(snapshot.status, expected);
           if (!labsEnabled) {
-            assert.equal(snapshot.message, "T4 Harness is disabled in Labs settings.");
+            assert.equal(snapshot.message, "N9 Harness is disabled in Labs settings.");
           } else if (invalidKey) {
             assert.include(snapshot.message ?? "", "API key contains whitespace");
           }

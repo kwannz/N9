@@ -36,7 +36,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly title: string;
   readonly description: string;
 }> = [
-  { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the T4 team.") },
+  { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the N9 team.") },
   {
     mode: "on-request",
     title: msg("When I ask"),
@@ -45,7 +45,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "auto",
     title: msg("Automatic"),
-    description: msg("Agents also report T4 problems they hit on their own."),
+    description: msg("Agents also report N9 problems they hit on their own."),
   },
 ];
 
@@ -127,7 +127,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T4 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+              "On a Mac, clone new worktrees from a checkout cached in the N9 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
             ),
           )}
         >
@@ -158,7 +158,7 @@ export function LabsScreen() {
       {environments.length === 0 ? null : (
         <GroupedSection
           key="t4-harness"
-          title={m(msg`Beta: ${{ feature: m(msg("T4 Harness")) }}`)}
+          title={m(msg`Beta: ${{ feature: m(msg("N9 Harness")) }}`)}
           footer={m(
             msg(
               "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
@@ -185,7 +185,7 @@ export function LabsScreen() {
         <Note key="feedback-note">
           {m(
             msg(
-              "Reports go to the T4 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+              "Reports go to the N9 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
             ),
           )}
         </Note>

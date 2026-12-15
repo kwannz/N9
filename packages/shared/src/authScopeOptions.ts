@@ -104,13 +104,13 @@ export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
   {
     scope: AuthRelayWriteScope,
     title: msg("Manage relay"),
-    description: msg("Update relay preferences or unlink T4 Connect."),
+    description: msg("Update relay preferences or unlink N9 Connect."),
   },
   {
     scope: AuthRelayConfigureScope,
     title: msg("Configure relay (admin)"),
     description: msg(
-      "Set up or replace T4 Connect, including its trusted pairing credential issuer.",
+      "Set up or replace N9 Connect, including its trusted pairing credential issuer.",
     ),
   },
 ];

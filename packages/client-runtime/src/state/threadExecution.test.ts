@@ -1,6 +1,9 @@
+import * as fc from "fast-check";
 import {
   TurnItemId,
   NodeId,
+  PlanId,
+  ThreadId,
   MessageId,
   ProviderThreadId,
   ProviderSessionId,
@@ -25,7 +28,9 @@ import {
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
   presentRunStop,
+  presentTaskListNow,
   threadRuntimeHasInterruptibleRun,
+  type TaskListPlan,
 } from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
@@ -456,5 +461,52 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
     );
+  });
+});
+
+describe("task list above the composer", () => {
+  const RUN = RunId.make("run-latest");
+  const OLD_RUN = RunId.make("run-old");
+  const statusArb = fc.constantFrom("pending", "running", "completed" as const);
+  const planArb = (runId: RunId | null) =>
+    fc.array(statusArb, { minLength: 1, maxLength: 8 }).map((statuses): TaskListPlan => ({
+      id: PlanId.make("plan"),
+      threadId: ThreadId.make("thread"),
+      runId,
+      nodeId: NodeId.make("node"),
+      status: "active",
+      kind: "todo_list",
+      steps: statuses.map((status, index) => ({
+        id: `step-${index}`,
+        text: `Step ${index}`,
+        status,
+      })),
+    }));
+
+  it("∀ lists: shows done/total and the running, else first pending, step until all are done", () => {
+    fc.assert(
+      fc.property(planArb(RUN), (plan) => {
+        const now = presentTaskListNow(plan, RUN);
+        const done = plan.steps.filter((step) => step.status === "completed").length;
+        if (done === plan.steps.length) {
+          expect(now).toBeNull();
+          return;
+        }
+        expect(now).toMatchObject({ done, total: plan.steps.length });
+        expect(now?.current).toBe(
+          plan.steps.find((step) => step.status === "running") ??
+            plan.steps.find((step) => step.status === "pending"),
+        );
+      }),
+    );
+  });
+
+  it("∀ lists from an earlier run: never shown", () => {
+    fc.assert(
+      fc.property(planArb(OLD_RUN), (plan) => {
+        expect(presentTaskListNow(plan, RUN)).toBeNull();
+      }),
+    );
+    expect(presentTaskListNow(null, RUN)).toBeNull();
   });
 });

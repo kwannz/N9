@@ -49,7 +49,7 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyR
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `A T4 server already owns ${this.stateDir}. Stop that server, or use a separate T4 home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
+    return `An N9 server already owns ${this.stateDir}. Stop that server, or use a separate N9 home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
   }
 }
 
@@ -60,7 +60,7 @@ export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceEr
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `A T4 background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`t4 update\` and let it restart (or run \`t4 service restart\` if the update is already installed). If the older launcher cannot update, run \`t4 service uninstall\`, then reinstall with \`t4 service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and use \`npx t4@latest\` if \`t4\` is not installed or is outdated. Then retry. No server was stopped.`;
+    return `An N9 background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`t4 update\` and let it restart (or run \`t4 service restart\` if the update is already installed). If the older launcher cannot update, run \`t4 service uninstall\`, then reinstall with \`t4 service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and use \`npx t4@latest\` if \`t4\` is not installed or is outdated. Then retry. No server was stopped.`;
   }
 }
 
@@ -71,7 +71,7 @@ export class BootServiceUpdatingError extends Schema.TaggedError<BootServiceUpda
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `The T4 background service for ${this.baseDir} is updating. Wait for the update to finish or roll back, then retry.`;
+    return `The N9 background service for ${this.baseDir} is updating. Wait for the update to finish or roll back, then retry.`;
   }
 }
 
@@ -349,7 +349,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
         current.ino !== lock.identity.ino;
     }
     yield* Effect.logError(
-      `Server ownership lock at ${lockPath} was deleted or replaced. Another server may now share this T4 home. Stop any other server using this home, then restart this server. Do not delete server-owner.sqlite while a server is running.`,
+      `Server ownership lock at ${lockPath} was deleted or replaced. Another server may now share this N9 home. Stop any other server using this home, then restart this server. Do not delete server-owner.sqlite while a server is running.`,
     );
   }).pipe(Effect.forkScoped);
 

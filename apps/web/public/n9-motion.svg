@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="180" height="180">
+  <title>N9</title>
+  <style>
+    #dawn:target ~ defs {
+      --top: #413c79; --bottom: #ef9079;
+      --shade: #a76091; --light: #ffcc9c; --edge: #c87794;
+    }
+    #day:target ~ defs {
+      --top: #05568c; --bottom: #27add1;
+      --shade: #60bce6; --light: #d9f5ff; --edge: #68c7e3;
+    }
+    #dusk:target ~ defs {
+      --top: #3d205c; --bottom: #d05243;
+      --shade: #ae4566; --light: #ffac68; --edge: #8d3566;
+    }
+    #day:target ~ g .starlight { display: none }
+    #dawn:target ~ g .starlight, #dusk:target ~ g .starlight { opacity: .45 }
+    .visor, .sun { display: none }
+    #dawn:target ~ g .visor, #day:target ~ g .visor, #dusk:target ~ g .visor { display: block }
+    #day:target ~ g .sun { display: block }
+    #dawn:target ~ g .sun { display: block; transform: translate(-18px, 9px) }
+    #dusk:target ~ g .sun { display: block; transform: translate(18px, 11px); fill: #ffbc6c }
+    @media (prefers-reduced-motion: no-preference) {
+      .high { animation: high 13s ease-in-out infinite alternate }
+      .low { animation: low 17s ease-in-out infinite alternate }
+      .stars { animation: glint 6.7s ease-in-out infinite }
+      .nova { animation: glint 4.9s -2s ease-in-out infinite }
+      .cat {
+        animation: hop 1s .16s ease-in-out, breathe 4.8s 1.16s ease-in-out infinite;
+      }
+      .eyes {
+        transform-origin: 50px 56px;
+        animation: blink 32s ease-in-out infinite, gleam 5.7s ease-in-out infinite;
+      }
+    }
+    @keyframes high {
+      from { transform: translate(15px, 5px) }
+      to { transform: translate(-13px, -4px) }
+    }
+    @keyframes low {
+      from { transform: translate(-19px, 6px) }
+      to { transform: translate(10px, -5px) }
+    }
+    @keyframes glint { 50% { opacity: .28 } }
+    @keyframes gleam { 45% { fill: #e0fff3 } }
+    @keyframes hop {
+      18% { transform: translateY(4px) }
+      48% { transform: translateY(-12px) }
+      78% { transform: translateY(2px) }
+    }
+    @keyframes breathe {
+      0%, 100% { transform: translateY(0) }
+      44% { transform: translateY(-5px) }
+    }
+    @keyframes blink {
+      5%, 5.8%, 18%, 18.8%, 26%, 26.8%, 44%, 44.8%,
+      55%, 55.8%, 74%, 74.8%, 83%, 83.8%, 96%, 96.8% { transform: scaleY(1) }
+      5.35%, 18.35%, 26.35%, 44.35%, 55.35%, 74.35%, 83.35%, 96.35% { transform: scaleY(.2) }
+    }
+  </style>
+  <g id="dawn"/><g id="day"/><g id="dusk"/><g id="night"/>
+  <defs>
+    <linearGradient id="sky" x2=".8" y2="1">
+      <stop style="stop-color:var(--top, #06182f)"/><stop offset="1" style="stop-color:var(--bottom, #301655)"/>
+    </linearGradient>
+    <linearGradient id="cloud" x2=".2" y2="1">
+      <stop style="stop-color:var(--shade, #4458b5)"/><stop offset=".48" style="stop-color:var(--light, #808adc)"/><stop offset="1" style="stop-color:var(--edge, #56369d)"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".65" y2=".8">
+      <stop stop-color="#ffffff" stop-opacity=".65"/><stop offset=".55" stop-color="#b0a2ff" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="180" height="180" rx="40"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="180" height="180" fill="url(#sky)"/>
+    <circle class="sun" cx="90" cy="22" r="10" fill="#fff2b9"/>
+    <g class="high" fill="url(#cloud)">
+      <path d="M84 95Q88 81 111 79Q117 56 146 58Q166 31 203 54V95Z"/>
+      <path opacity=".7" d="M96 84Q108 68 134 72Q153 38 186 61H200V84Z"/>
+    </g>
+    <g class="low" fill="url(#cloud)">
+      <path d="M-12 107Q26 86 64 126Q87 109 111 134Q142 137 155 188H-12Z"/>
+      <path opacity=".78" d="M-12 128Q12 99 55 129Q70 126 81 145Q115 126 135 188H-12Z"/>
+    </g>
+    <g class="starlight" fill="#e2faff">
+      <path class="stars" d="M22 23h2v2h-2zM75 17h1v1h-1zM164 123h1v1h-1zM12 98h1v1h-1zM162 56h1v1h-1zM114 32h1v1h-1z"/>
+      <path class="nova" d="M42 28h1v3h3v1h-3v3h-1v-3h-3v-1h3zM156 81h1v2h2v1h-2v2h-1v-2h-2v-1h2zM26 142h1v2h2v1h-2v2h-1v-2h-2v-1h2z"/>
+    </g>
+    <g class="cat" fill="#a0ffce">
+      <g transform="translate(22.68 22.68) scale(1.3464)">
+        <path fill-rule="evenodd" d="M8 14H20V21H28V28H72V21H80V14H92V36H95V76H82V85H18V76H5V36H8ZM21 45V67H79V45Z"/>
+        <rect class="visor" x="21" y="45" width="58" height="22" fill="#081837" opacity=".63"/>
+        <path class="eyes" d="M31 50H41V62H31ZM59 50H69V62H59Z"/>
+      </g>
+    </g>
+    <rect x="1" y="1" width="178" height="178" rx="39" fill="none" stroke="url(#rim)" stroke-width="2"/>
+  </g>
+</svg>

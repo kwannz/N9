@@ -112,7 +112,7 @@ it("preserves actionable T4 errors wrapped by turn startup", () => {
     new ProviderSetupError({
       instanceId: ProviderInstanceId.make("codex"),
       operation: "runtime",
-      detail: "Codex 0.144.3 does not work with this T4 release.",
+      detail: "Codex 0.144.3 does not work with this N9 release.",
     }),
   ]) {
     const cause = new ProviderAdapter.ProviderAdapterTurnStartError({

@@ -41,7 +41,7 @@ describe("importPastedComposerText", () => {
     expect(imported.map((fragment) => fragment.records)).toEqual([target.fragment!.records]);
   });
 
-  it("makes a chip of a v2 link pasted without T4's clipboard format", () => {
+  it("makes a chip of a v2 link pasted without N9's clipboard format", () => {
     const text = importPastedComposerText(
       clipboard({ "text/plain": "[Login](t4-thread://v2/env-1/thread-1)" }),
       importAll([]),

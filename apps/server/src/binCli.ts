@@ -56,7 +56,7 @@ const layerCliRuntime = Layer.mergeAll(
 );
 
 const connectPublicConfigMissingMessage =
-  "T4 Connect commands are unavailable: this build is missing T4 Connect public configuration.";
+  "N9 Connect commands are unavailable: this build is missing N9 Connect public configuration.";
 
 class ConnectPublicConfigMissingError extends CliError.UserError {
   override get message() {
@@ -67,7 +67,7 @@ class ConnectPublicConfigMissingError extends CliError.UserError {
 const connectUnavailableCommand = Command.make("connect", {
   command: Argument.String("command").pipe(Argument.variadic),
 }).pipe(
-  Command.withDescription("T4 Connect is unavailable in builds without public configuration."),
+  Command.withDescription("N9 Connect is unavailable in builds without public configuration."),
   Command.unlisted,
   Command.withHandler(() =>
     Effect.fail(
@@ -82,7 +82,7 @@ const connectUnavailableCommand = Command.make("connect", {
 export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
   Command.make("t4", { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
-      "Run T4 in this terminal and open it in your browser. To use it from your other devices, run `t4 up`.",
+      "Run N9 in this terminal and open it in your browser. To use it from your other devices, run `t4 up`.",
     ),
     Command.withHandler(runDefaultServerCommand),
     Command.withSubcommands([

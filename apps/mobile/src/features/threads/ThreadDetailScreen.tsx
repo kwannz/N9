@@ -86,6 +86,7 @@ import {
   presentPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
+  deriveTaskListNow,
 } from "@t4tools/client-runtime/state/thread-execution";
 import { resolveSubagentPillSegment } from "@t4tools/client-runtime/state/thread-subagents";
 import {
@@ -221,6 +222,7 @@ import {
 } from "./floating-working-status";
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
 import type { ThreadStatusLineModel } from "./thread-context-divider";
+import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import {
   derivePendingUserInputMaxHeight,
   ESTIMATED_KEYBOARD_HEIGHT,
@@ -863,6 +865,26 @@ function ThreadDetailBody(
       },
     };
   })();
+  const tasksNow = deriveTaskListNow(
+    useQuietThreadStructure(props.selectedThreadDetailRef)?.projection ?? null,
+  );
+  const [tasksExpanded, setTasksExpanded] = useState(false);
+  const tasksLine = ((): ThreadStatusLineModel | null => {
+    if (tasksNow === null || contentPresentationKind !== "ready") return null;
+    const label = gt`Tasks ${{ done: tasksNow.done }}/${{ total: tasksNow.total }}`;
+    return {
+      key: "tasks",
+      icon: "checklist",
+      label: `${label} · ${tasksNow.current.text}`,
+      action: {
+        label: tasksExpanded ? gt`Hide` : gt`Show all`,
+        accessibilityLabel: tasksExpanded ? gt`Hide` : gt`Show all`,
+        disabled: false,
+        onPress: () => setTasksExpanded((expanded) => !expanded),
+      },
+      ...(tasksExpanded ? { steps: tasksNow.plan.steps } : {}),
+    };
+  })();
   const lifecycleLine = ((): ThreadStatusLineModel | null => {
     if (contentPresentationKind !== "ready" || !(lifecycleSnoozed || settled || woke)) return null;
     const actionLabel = lifecycleSnoozed
@@ -904,7 +926,7 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const statusLines = [tasksLine, backgroundLine, lifecycleLine].filter((line) => line !== null);
   const goalPresentation =
     props.selectedThread.goal !== null && contentPresentationKind === "ready"
       ? presentProviderGoal(props.selectedThread.goal, props.activeThreadBusy, messages)

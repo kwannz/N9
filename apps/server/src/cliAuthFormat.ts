@@ -230,7 +230,7 @@ export function formatConnectDeviceList(
         (request) => `  ${request.verificationCode}  ${describe(request.client)}`,
       ),
       "",
-      devices.trusted.length === 0 ? "No trusted T4 Connect devices." : "Trusted:",
+      devices.trusted.length === 0 ? "No trusted N9 Connect devices." : "Trusted:",
       ...devices.trusted.map(
         (device) =>
           `  ${device.verificationCode}  ${describe(device.client)}  since ${toIsoString(device.approvedAt)}`,

@@ -35,7 +35,7 @@ export function npmLauncherPackageManifest(version: string, databaseMigration: n
     name: NPM_LAUNCHER_PACKAGE_NAME,
     version,
     description:
-      "T4 CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
+      "N9 CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
     bin: { t4: "./bin/t4.mjs" },
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },

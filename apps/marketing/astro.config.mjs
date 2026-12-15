@@ -1,6 +1,7 @@
 import { defineConfig } from "astro/config";
 
 import { LOCALES } from "./src/i18n/locales.ts";
+import { SITE } from "./src/lib/site.ts";
 
 // Astro loads env with an empty prefix, and under `vp run` Vite+'s loadEnv then reports every
 // variable to the task cache. Any env difference (TERM, VP_RAW_SUBCOMMAND, an agent's session
@@ -9,7 +10,7 @@ import { LOCALES } from "./src/i18n/locales.ts";
 delete process.env.VP_RUN_NODE_CLIENT_PATH;
 
 export default defineConfig({
-  site: "https://t4.codes",
+  site: SITE.origin,
   // Vercel 308s `/path/` to `/path` (see vercel.ts), so every internal link and canonical uses one form.
   trailingSlash: "never",
   // English stays unprefixed at `/`; see src/i18n/locales.ts for each locale's URL segment.

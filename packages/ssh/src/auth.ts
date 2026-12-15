@@ -84,14 +84,14 @@ if [ "\${T4_SSH_AUTH_SECRET+x}" = "x" ]; then
   printf "%s\\n" "$T4_SSH_AUTH_SECRET"
   exit 0
 fi
-printf 'T4 ssh-askpass invoked without T4_SSH_AUTH_SECRET.\\n' >&2
+printf 'N9 ssh-askpass invoked without T4_SSH_AUTH_SECRET.\\n' >&2
 exit 1
 `;
 
 // Windows has no helper form every ssh can start. Win32-OpenSSH starts `"<node>" "<this file>"`
 // directly; Cygwin/MSYS ssh (Git for Windows) execs ssh-askpass.sh through its own sh. Either
 // way ssh appends the prompt as a plain trailing argument, which the helpers never read.
-const ASKPASS_WINDOWS_NODE_SCRIPT = `// Invoked by ssh via SSH_ASKPASS when T4 re-runs ssh with a cached password
+const ASKPASS_WINDOWS_NODE_SCRIPT = `// Invoked by ssh via SSH_ASKPASS when N9 re-runs ssh with a cached password
 // from the renderer's in-app prompt. Answers from T4_SSH_AUTH_SECRET only and
 // never reads its arguments; if the secret is missing, that's a caller bug and
 // we fail loudly.
@@ -99,7 +99,7 @@ if ("T4_SSH_AUTH_SECRET" in process.env) {
   process.stdout.write((process.env.T4_SSH_AUTH_SECRET || "") + "\\n");
   process.exit(0);
 }
-process.stderr.write("T4 ssh-askpass invoked without T4_SSH_AUTH_SECRET.\\n");
+process.stderr.write("N9 ssh-askpass invoked without T4_SSH_AUTH_SECRET.\\n");
 process.exit(1);
 `;
 

@@ -112,7 +112,7 @@ function QueuedRunSender(props: {
             label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
           }
         : attribution === "t4code"
-          ? { icon: null, label: gt`Sent by T4` }
+          ? { icon: null, label: gt`Sent by N9` }
           : null;
   if (sender === null) return null;
   return (

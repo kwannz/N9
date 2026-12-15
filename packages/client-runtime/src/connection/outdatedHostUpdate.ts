@@ -22,6 +22,7 @@ import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
+import { CurrentE2eeRouter } from "../e2ee/router.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT } from "../rpc/protocol.ts";
 import {
@@ -86,7 +87,9 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     onStage: (stage: OutdatedHostUpdateStage) => Effect.Effect<void>,
   ) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    const webSocketConstructor = yield* Socket.WebSocketConstructor;
+    const webSocketConstructor = (yield* CurrentE2eeRouter).webSocketConstructor(
+      yield* Socket.WebSocketConstructor,
+    );
     const httpClient = yield* HttpClient.HttpClient;
     const { entry, prepared, descriptor } = yield* reachOutdatedHost(environmentId);
     // Discovery still holds the old relay descriptor and would re-block the
@@ -115,7 +118,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg`Update T4 on ${{ host: descriptor.label }} manually; it cannot update itself.`,
+          msg`Update N9 on ${{ host: descriptor.label }} manually; it cannot update itself.`,
         ),
       });
     }
@@ -237,7 +240,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg`${{ host: descriptor.label }} did not come back on a compatible T4 version.`,
+          msg`${{ host: descriptor.label }} did not come back on a compatible N9 version.`,
         ),
       });
     }

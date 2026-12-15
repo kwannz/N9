@@ -109,8 +109,8 @@ const WHOLE_TEXT_NAMES = new Set([
 
 // Names shown as-is in every language. Removed from the text before looking for words.
 const PROPER_NOUNS = [
-  "T4",
-  "T4 Connect",
+  "N9",
+  "N9 Connect",
   "T4 Chat",
   "GitHub",
   "GitLab",

@@ -350,7 +350,7 @@ private constructor(
       tag = CUSTOM_TITLE_TAG
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      contentDescription = "T4"
+      contentDescription = "N9"
     }
     val wordmarkId = context.resources.getIdentifier("ic_t4_wordmark", "drawable", context.packageName)
     if (wordmarkId != 0) {
@@ -359,10 +359,10 @@ private constructor(
         setColorFilter(palette.headerFg)
         scaleType = ImageView.ScaleType.FIT_CENTER
       }
-      row.addView(mark, LinearLayout.LayoutParams(dp(context, 25f), dp(context, 15f)))
+      row.addView(mark, LinearLayout.LayoutParams(dp(context, 19f), dp(context, 15f)))
     }
     val codeLabel = TextView(context).apply {
-      text = "Code"
+      text = "N9"
       setTextColor(palette.headerMuted)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)

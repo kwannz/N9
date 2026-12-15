@@ -91,7 +91,7 @@ it("detects a bundled update, updates explicitly, and removes only capture's reg
   expect(await NodeFSP.readFile(unrelated, "utf8")).toBe("keep me");
 });
 
-it("captures with verified identity, cleans private files, and activates only the owning T4 PID/title", async () => {
+it("captures with verified identity, cleans private files, and activates only the owning N9 PID/title", async () => {
   await setup.perform("install-kde-helper");
   const capture = await captureKdeWindow(paths);
   expect(capture.png).toEqual(png);

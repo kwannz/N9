@@ -36,7 +36,7 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
 
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
-/** Asks before T4 reads an agent's usage files or sign-in. It stays until every agent is answered. */
+/** Asks before N9 reads an agent's usage files or sign-in. It stays until every agent is answered. */
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
   const messages = useMessages();
@@ -102,7 +102,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
       <EmptyState
         variant="plain"
         title={gt`Show agent usage?`}
-        detail={gt`T4 reads these from each agent, system-wide. Pick which agents to allow.`}
+        detail={gt`N9 reads these from each agent, system-wide. Pick which agents to allow.`}
       />
       <View className="gap-5">
         <SettingsSection

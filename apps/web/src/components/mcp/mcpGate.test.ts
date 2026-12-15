@@ -92,7 +92,7 @@ describe("resolveMcpGate", () => {
   });
 
   it.each([
-    ["no T4 Connect sign-in", { ...open, signedIn: false }, "sign-in"],
+    ["no N9 Connect sign-in", { ...open, signedIn: false }, "sign-in"],
     ["no tunnel", { ...open, linkState: { ...tunnel, managedTunnelActive: false } }, "turn-on"],
     [
       "an offline tunnel",
@@ -104,7 +104,7 @@ describe("resolveMcpGate", () => {
           cause: "no_connector",
           reason: "Cloudflare has no live connection from this machine for the tunnel.",
           hint: null,
-          fix: "Restart T4.",
+          fix: "Restart N9.",
         },
       },
       "offline",

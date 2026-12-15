@@ -23,7 +23,7 @@ import {
 import { optOutOfConnectOnboarding } from "./connectOnboardingOptOut";
 import { hasCloudPublicConfig } from "./publicConfig";
 
-// Only reachable with cloud config: onboarding is requested after a T4 Connect
+// Only reachable with cloud config: onboarding is requested after an N9 Connect
 // sign-in, and appLinking drops the deep link otherwise.
 export function ConnectOnboardingRouteScreen() {
   return hasCloudPublicConfig() ? <ConfiguredConnectOnboardingRouteScreen /> : null;
@@ -66,7 +66,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <AppBar
-        title={gt`Set up ${{ product: "T4 Connect" }}`}
+        title={gt`Set up ${{ product: "N9 Connect" }}`}
         onClose={handleClose}
         refresh={{
           accessibilityLabel: gt`Refresh environments`,
@@ -98,7 +98,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
         ) : (
           <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
             <Text className="text-sm leading-normal text-foreground-muted">
-              {gt`Sign in to your T4 account to set up ${{ product: "T4 Connect" }}.`}
+              {gt`Sign in to your N9 account to set up ${{ product: "N9 Connect" }}.`}
             </Text>
           </View>
         )}
@@ -109,7 +109,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
               <ConnectionTracesSwitch />
             </View>
             <Text className="px-2 text-sm leading-normal text-foreground-muted">
-              {gt`Helps the T4 team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T4 > Diagnostics.`}
+              {gt`Helps the N9 team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About N9 > Diagnostics.`}
             </Text>
           </View>
         ) : null}

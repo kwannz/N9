@@ -90,6 +90,8 @@ export class ServerConfig extends Context.Service<
     readonly host: string | undefined;
     /** Set when the host was defaulted to a private-network listener for the service. */
     readonly privateNetworkOnly?: boolean | undefined;
+    /** Refuse plaintext API, OAuth and RPC requests from other machines; they must use /ws/e2ee. */
+    readonly requireE2ee?: boolean | undefined;
     readonly cwd: string;
     readonly baseDir: string;
     readonly staticDir: string | undefined;

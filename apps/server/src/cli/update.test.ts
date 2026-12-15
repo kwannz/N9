@@ -230,7 +230,7 @@ it.layer(NodeServices.layer)("t4 update under a managed policy", (it) => {
   it.effect("refuses to update when updates are off", () =>
     Effect.gen(function* () {
       const error = yield* runWithPolicy({ mode: "off" });
-      assert.equal(error.message, "Example Corp manages T4 updates.");
+      assert.equal(error.message, "Example Corp manages N9 updates.");
     }),
   );
 
@@ -247,7 +247,7 @@ it.layer(NodeServices.layer)("t4 update under a managed policy", (it) => {
       for (const error of [byChannel, byVersion]) {
         assert.equal(
           error.message,
-          "Example Corp manages T4 updates. Only stable releases can be installed.",
+          "Example Corp manages N9 updates. Only stable releases can be installed.",
         );
       }
     }),
@@ -274,8 +274,8 @@ it.layer(NodeServices.layer)("t4 update under a managed policy", (it) => {
 
 it.layer(NodeServices.layer)("t4 update launcher", (it) => {
   it.effect.each([
-    { home: "the physical T4 home", symlinked: false },
-    { home: "a symlink to the T4 home", symlinked: true },
+    { home: "the physical N9 home", symlinked: false },
+    { home: "a symlink to the N9 home", symlinked: true },
   ])("updates the version a legacy symlink runs using $home", ({ symlinked }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

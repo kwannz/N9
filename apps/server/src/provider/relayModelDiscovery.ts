@@ -591,7 +591,12 @@ export function parseDiscoveredRelayModels(
     seen.add(id);
     const label = firstString(entry, ["display_name", "displayName", "label", "title"]);
     const ownedBy = firstString(entry, ["owned_by", "ownedBy"]);
-    const contextWindow = firstCount(entry, ["context_length", "context_window", "contextWindow"]);
+    // `max_context_window` only stands in when no current window is declared; an explicit null stays unknown.
+    const contextWindow =
+      firstCount(entry, ["context_length", "context_window", "contextWindow"]) ??
+      (Object.hasOwn(entry, "context_window")
+        ? undefined
+        : firstCount(entry, ["max_context_window"]));
     const maxTokens = firstCount(entry, ["max_tokens", "max_output_tokens", "maxTokens"]);
     models.push({
       id,

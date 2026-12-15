@@ -189,6 +189,13 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
   return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
 }
 
+/** Whether the client itself runs on this machine, behind at most a local proxy that names it. */
+export function isLoopbackClientRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  if (request.headers["cf-ray"] !== undefined) return false;
+  const address = resolveClientIpAddress(request);
+  return address !== undefined && isLoopbackIpAddress(address);
+}
+
 /**
  * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
  * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.

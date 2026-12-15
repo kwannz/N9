@@ -303,12 +303,12 @@ describe("RELAY_STATION_PRESETS application", () => {
 
   it("suggests a preset name only when the label was not customized", () => {
     for (const preset of RELAY_STATION_PRESETS) {
-      expect(suggestRelayPresetInstanceLabel("", "T4 Harness", preset)).toBe(preset.displayName);
-      expect(suggestRelayPresetInstanceLabel("   ", "T4 Harness", preset)).toBe(preset.displayName);
-      expect(suggestRelayPresetInstanceLabel("T4 Harness", "T4 Harness", preset)).toBe(
+      expect(suggestRelayPresetInstanceLabel("", "N9 Harness", preset)).toBe(preset.displayName);
+      expect(suggestRelayPresetInstanceLabel("   ", "N9 Harness", preset)).toBe(preset.displayName);
+      expect(suggestRelayPresetInstanceLabel("N9 Harness", "N9 Harness", preset)).toBe(
         preset.displayName,
       );
-      expect(suggestRelayPresetInstanceLabel("My Work Relay", "T4 Harness", preset)).toBe(
+      expect(suggestRelayPresetInstanceLabel("My Work Relay", "N9 Harness", preset)).toBe(
         "My Work Relay",
       );
     }
@@ -319,9 +319,9 @@ describe("RELAY_STATION_PRESETS application", () => {
         fc.constantFrom(...RELAY_STATION_PRESETS),
         (preset, previousPreset) => {
           expect(
-            suggestRelayPresetInstanceLabel(previousPreset.displayName, "T4 Harness", preset),
+            suggestRelayPresetInstanceLabel(previousPreset.displayName, "N9 Harness", preset),
           ).toBe(preset.displayName);
-          expect(suggestRelayPresetInstanceLabel("My Work Relay", "T4 Harness", preset)).toBe(
+          expect(suggestRelayPresetInstanceLabel("My Work Relay", "N9 Harness", preset)).toBe(
             "My Work Relay",
           );
         },
@@ -406,7 +406,7 @@ describe("quick third-party preset switching across claudeAgent and t4", () => {
     ),
   );
 
-  it("keeps claudeAgent config untouched and leaves T4 protocol/endpoint to t4 runtime", () => {
+  it("keeps claudeAgent config untouched and leaves N9 protocol/endpoint to t4 runtime", () => {
     const deepseek = presetById("deepseek");
     const claudeConfig = applyRelayStationPreset(
       { launchArgs: "--chrome", autoCompactWindow: "300000" },
@@ -462,6 +462,7 @@ describe("quick third-party preset switching across claudeAgent and t4", () => {
     expect(relayLabelFromBaseUrl("https://api.deepseek.com/anthropic")).toBe("DeepSeek");
     expect(relayLabelFromBaseUrl("https://openrouter.ai/api")).toBe("OpenRouter");
     expect(relayLabelFromBaseUrl("https://api.siliconflow.cn/anthropic")).toBe("SiliconFlow");
+    expect(relayLabelFromBaseUrl("https://ai.noexp.net/v1")).toBe("NOEXP");
     expect(relayLabelFromBaseUrl("https://my-relay.example.com")).toBe("my-relay.example.com");
     expect(relayLabelFromBaseUrl("not a url")).toBeNull();
     expect(
@@ -701,7 +702,7 @@ describe("single-step quick relay config and environment", () => {
     ).toStrictEqual(environment);
   });
 
-  it("keeps the T4 Harness single-step config with protocol, endpoint and selected models", () => {
+  it("keeps the N9 Harness single-step config with protocol, endpoint and selected models", () => {
     const deepseek = RELAY_STATION_PRESETS.find((preset) => preset.id === "deepseek")!;
     const presetConfig = applyRelayStationPreset({}, deepseek, "t4");
     const config = buildCreateProviderInstanceConfig(t4, presetConfig, [

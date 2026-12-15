@@ -2355,6 +2355,11 @@ export function createServerEnvironmentAtoms<R, E>(
       // server again, which reuses a Registry index fetched in the last five minutes.
       staleTimeMs: 5 * 60_000,
     }),
+    detectLocalAgents: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:detect-local-agents",
+      tag: WS_METHODS.serverDetectLocalAgents,
+      staleTimeMs: 30_000,
+    }),
     configProjection,
     welcome,
     updateOutcome,

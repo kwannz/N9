@@ -210,7 +210,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     if (!cursorSettings.enabled) {
       return yield* new TextGenerationError({
         operation,
-        detail: "Grok Build is disabled in T4 settings.",
+        detail: "Grok Build is disabled in N9 settings.",
       });
     }
 

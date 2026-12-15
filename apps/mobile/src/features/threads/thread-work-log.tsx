@@ -1650,7 +1650,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@t4tools/contracts").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
-  /** The group's tool source, for an icon T4 found that the provider didn't send. */
+  /** The group's tool source, for an icon N9 found that the provider didn't send. */
   readonly toolSourceKey?: string | undefined;
   readonly hasFailure: boolean;
   readonly shimmer: boolean;

@@ -1672,7 +1672,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: gt`Triage an issue`,
-      description: gt`An agent investigates a T4 problem and helps file an issue`,
+      description: gt`An agent investigates an N9 problem and helps file an issue`,
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -1968,7 +1968,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:open-t4-bots-side-chat",
       searchTerms: ["t4 bots", "bots", "side chat", "sidechat", "room", "rooms", "group chat"],
-      title: gt`Open T4 Bots side chat`,
+      title: gt`Open N9 Bots side chat`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "t4-bots");
@@ -2229,7 +2229,7 @@ function OpenCommandPaletteDialog(props: {
       "openclaw",
       "hermes",
     ],
-    title: gt`Use T4 in another app (MCP)`,
+    title: gt`Use N9 in another app (MCP)`,
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openUseInAnotherApp(
@@ -2259,7 +2259,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:rooms",
       searchTerms: ["t4 bots", "bots", "rooms", "room", "group chat", "collaboration", "handoff"],
-      title: gt`T4 Bots`,
+      title: gt`N9 Bots`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/rooms" });

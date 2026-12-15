@@ -29,7 +29,7 @@ import {
 } from "./connectDeviceApproval.ts";
 
 /**
- * apps/mobile's ConnectDeviceApprovalCoordinator: asks to approve T4 Connect devices waiting on
+ * apps/mobile's ConnectDeviceApprovalCoordinator: asks to approve N9 Connect devices waiting on
  * hosts that require it and this phone manages, and alerts on devices that got in on hosts that
  * do not.
  */
@@ -156,7 +156,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
       notice.hosts.length === 1
         ? notice.devices.length === 1
           ? m(
-              msg`${{ device: firstDevice }} connected through ${{ product: "T4 Connect" }}. If this was not you, remove it in Settings → Access in T4 on that computer.`,
+              msg`${{ device: firstDevice }} connected through ${{ product: "N9 Connect" }}. If this was not you, remove it in Settings → Access in N9 on that computer.`,
             )
           : m(
               msg`${plural(
@@ -165,11 +165,11 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
                   one: part`${{ count: notice.devices.length }} device`,
                   other: part`${{ count: notice.devices.length }} devices`,
                 },
-              )} connected through ${{ product: "T4 Connect" }}. If this was not you, remove them in Settings → Access in T4 on that computer.`,
+              )} connected through ${{ product: "N9 Connect" }}. If this was not you, remove them in Settings → Access in N9 on that computer.`,
             )
         : notice.devices.length === 1
           ? m(
-              msg`${{ device: firstDevice }} connected through ${{ product: "T4 Connect" }}. If this was not you, remove it in Settings → Access in T4 on each computer.`,
+              msg`${{ device: firstDevice }} connected through ${{ product: "N9 Connect" }}. If this was not you, remove it in Settings → Access in N9 on each computer.`,
             )
           : m(
               msg`${plural(
@@ -178,7 +178,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
                   one: part`${{ count: notice.devices.length }} device`,
                   other: part`${{ count: notice.devices.length }} devices`,
                 },
-              )} connected through ${{ product: "T4 Connect" }}. If this was not you, remove them in Settings → Access in T4 on each computer.`,
+              )} connected through ${{ product: "N9 Connect" }}. If this was not you, remove them in Settings → Access in N9 on each computer.`,
             ),
       [{ title: m(msg("OK")), style: "default" }],
     );

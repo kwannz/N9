@@ -66,6 +66,7 @@ import {
   readCliRelayEnvironment,
   relayPresetModelMetadata,
   relayPresetSelectedModels,
+  codexRelayPresets,
   relayPresetsForRuntime,
   type RelayStationPreset,
 } from "./providerRelay.logic";
@@ -1016,8 +1017,22 @@ function ProviderRelayModelSync(props: {
     if (discovered !== undefined && discovered.length > 0) setDiscoveredModels(discovered);
   };
 
-  const handleApplyClaudePreset = (preset: RelayStationPreset) => {
+  const cliRelayPresets =
+    props.driverKind === "claudeAgent"
+      ? relayPresetsForRuntime("claudeAgent")
+      : props.driverKind === "codex"
+        ? codexRelayPresets()
+        : [];
+
+  const handleApplyCliPreset = (preset: RelayStationPreset) => {
     if (editingDisabled || !canManageProviders) return;
+    if (props.driverKind === "codex") {
+      setCliBaseUrlDraft(preset.codexBaseUrl ?? cliBaseUrlDraft);
+      setModelDraft({ key: storedSlugsKey, slugs: [] });
+      setDiscoveredModels([]);
+      setManualDraft("");
+      return;
+    }
     setCliBaseUrlDraft(applyRelayPresetBaseUrl(cliBaseUrlDraft, preset, "claudeAgent"));
     const presetModels = relayPresetSelectedModels(preset, "claudeAgent");
     setModelDraft({
@@ -1152,16 +1167,16 @@ function ProviderRelayModelSync(props: {
           <div className="grid gap-3 border-t border-border/70 p-3">
             {isCliRelay ? (
               <>
-                {props.driverKind === "claudeAgent" ? (
+                {cliRelayPresets.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5">
-                    {relayPresetsForRuntime("claudeAgent").map((preset) => (
+                    {cliRelayPresets.map((preset) => (
                       <Button
                         key={preset.id}
                         type="button"
                         size="xs"
                         variant="outline"
                         disabled={editingDisabled}
-                        onClick={() => handleApplyClaudePreset(preset)}
+                        onClick={() => handleApplyCliPreset(preset)}
                       >
                         {preset.displayName}
                       </Button>

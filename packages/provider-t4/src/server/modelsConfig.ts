@@ -127,7 +127,7 @@ export function buildT4HarnessModelsConfig(settings: T4HarnessSettings): T4Harne
     $schema: T4_HARNESS_MODELS_SCHEMA_URL,
     providers: {
       [T4_HARNESS_PI_PROVIDER_ID]: {
-        name: "T4 Harness",
+        name: "N9 Harness",
         baseUrl: normalizeT4HarnessBaseUrl(settings.baseUrl, protocol),
         api: piApiForProtocol(protocol),
         ...(apiKey === undefined ? {} : { apiKey }),

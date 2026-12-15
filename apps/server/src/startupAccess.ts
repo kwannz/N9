@@ -21,6 +21,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as E2eeIdentity from "./e2ee/E2eeIdentity.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -225,11 +226,19 @@ const resolveListeningPort = (address: unknown, fallbackPort: number): number =>
   return fallbackPort;
 };
 
-export const buildPairingUrl = (connectionString: string, token: string): string => {
+/** `e2eeHostKey` pins the host's E2EE key for clients that encrypt; the fragment never reaches a server. */
+export const buildPairingUrl = (
+  connectionString: string,
+  token: string,
+  e2eeHostKey?: string,
+): string => {
   const url = new URL(connectionString);
   url.pathname = "/pair";
   url.searchParams.delete("token");
-  url.hash = new URLSearchParams([["token", token]]).toString();
+  url.hash = new URLSearchParams([
+    ["token", token],
+    ...(e2eeHostKey === undefined ? [] : [["e2ee", e2eeHostKey] as const]),
+  ]).toString();
   return url.toString();
 };
 
@@ -257,7 +266,7 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
 
 const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
   [
-    "T4 server is ready.",
+    "N9 server is ready.",
     `Connection string: ${accessInfo.connectionString}`,
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
@@ -324,11 +333,12 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
     (yield* resolveTailscaleServeConnectionString(awaitTailscaleServePublished)) ??
     (yield* resolveServeConnectionString);
   const issued = yield* serverAuth.issueStartupPairingCredential();
+  const e2ee = yield* E2eeIdentity.E2eeIdentity;
 
   return {
     connectionString,
     token: issued.credential,
-    pairingUrl: buildPairingUrl(connectionString, issued.credential),
+    pairingUrl: buildPairingUrl(connectionString, issued.credential, e2ee.hostKeyParam),
   } satisfies HeadlessServeAccessInfo;
 });
 
@@ -349,7 +359,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
     );
   }
   return [
-    "T4 server is ready.",
+    "N9 server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
     "Run `t4 pair` on this machine to connect a device.",
     "",

@@ -362,7 +362,7 @@ public final class T4NativeControlsModule: Module {
         promise.reject(NSError(
           domain: "T4NativePhotos",
           code: 1,
-          userInfo: [NSLocalizedDescriptionKey: "Allow T4 to add photos in Settings."]
+          userInfo: [NSLocalizedDescriptionKey: "Allow N9 to add photos in Settings."]
         ))
         return
       }

@@ -147,7 +147,7 @@
   "e5d6452f7cc33d19": "画像を保存",
   "206e7ded56e57bd0": "写真に保存しました",
   "5d9ec13a4496fad2": "画像を保存できませんでした",
-  "066076b84bb84247": "Allow T4 to add photos in Settings.",
+  "4802f31a6d5c7a22": "Allow N9 to add photos in Settings.",
   "2d73953823ca7484": [["position"], " / ", ["total"]],
   "222febaf80bd2401": "古い情報",
   "8f29268b15b0a3c9": "失敗",
@@ -280,12 +280,12 @@
   "82bcca755b3375da": "そちらではプレビュートンネルがオフのため、ローカルサーバーはストリーミングブラウザでのみ開けます。",
   "02149a5e94cf92b9": "このデバイスでは localhost のページを開けません",
   "01e9eeba94f16e47": [["reason"], " このタブではストリーミングブラウザを引き続き使えます。"],
-  "4b382c3c5fca62e3": ["Update T4 on ", ["environment"]],
+  "723b16fb581752bf": ["Update N9 on ", ["environment"]],
   "75468727bc97f171": [["environment"], " に接続されていません"],
   "ef0966762e0bc8a2": [["host"], " に到達できません"],
-  "b01e50ac203d090a": [
+  "8c7336e44428d6d1": [
     ["environment"],
-    " runs a version of T4 that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of N9 that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     ["environment"],
@@ -339,13 +339,13 @@
     ],
     "に新しいデバイスがサインインしました"
   ],
-  "796a1fc790a3353d": [
+  "caefc4bfc1350bbd": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in T4 on that computer."
+    ". If this was not you, remove it in Settings → Access in N9 on that computer."
   ],
-  "62451d9b78ad03d4": [
+  "398d7907ae86f70a": [
     [
       "count",
       "plural",
@@ -356,15 +356,15 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in T4 on that computer."
+    ". If this was not you, remove them in Settings → Access in N9 on that computer."
   ],
-  "e50b06daa2c0687d": [
+  "74cd59354778d87d": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in T4 on each computer."
+    ". If this was not you, remove it in Settings → Access in N9 on each computer."
   ],
-  "b166cfcd4a3b2173": [
+  "83b30c2e1d8b1039": [
     [
       "count",
       "plural",
@@ -375,7 +375,7 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in T4 on each computer."
+    ". If this was not you, remove them in Settings → Access in N9 on each computer."
   ],
   "1b724aa461039271": "拒否",
   "24cb27df6ff1c9fc": "承認",
@@ -647,9 +647,9 @@
   "20de429f218cecde": [["name"], " が過負荷です"],
   "cc68f10e6c5a1150": "システムがメモリを解放する間、エージェントが待たされ続けるため、応答しなくなる可能性があります。最も大きいエージェントを停止すると、他のエージェントが楽になります。",
   "86bfd4007360f1b2": "ディスクがいっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。",
-  "94366887ca853d6c": [
+  "549480d593ea196f": [
     ["free"],
-    " left where T4 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where N9 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "ほとんどの時間、処理が空き CPU を待っているため、エージェントとビルドの動作が遅くなっています。",
   "a6932d527b6e3772": "ほとんどの時間、処理がディスクの読み書きを待っているため、エージェントの動作が遅くなっています。",
@@ -1072,7 +1072,7 @@
   "06f372b474ad4cc7": "環境はオフラインです",
   "d499607681259951": "Issue を読み込むには再接続してください。",
   "9d4dd7d1d3c2c1bf": "Issue を利用できません",
-  "d301883b4591b27f": "課題を閲覧するには、環境の T4 サーバーを更新してください。",
+  "582be303067070be": "課題を閲覧するには、環境の N9 サーバーを更新してください。",
   "a20baba0c6f9c47f": "環境を接続",
   "6302509a41c43566": "Issue を参照するには、設定で環境を追加してください。",
   "ee07a37a7d4fa36f": "次のページを読み込めませんでした。",
@@ -2399,6 +2399,7 @@
   "d25a9db990248157": "Ember",
   "bb794d9162d42d48": "Iris",
   "74f2a3cac928b01b": "すべて表示",
+  "3eea9d71e49b0c3f": ["タスク ", ["done"], "/", ["total"]],
   "99143ca58211f28b": "成功したものを非表示",
   "729aee320c60dae6": "すべて非表示",
   "85e05be6a9ae3c23": "Zen",
@@ -2474,7 +2475,7 @@
   "4453bd64f3953ed4": ["設定フォルダー (例: ", ["path"], ")"],
   "200b118f02777c45": "追加",
   "a7ddc2e3231f2462": "環境を更新",
-  "852d81546c424014": ["Sign in to your T4 account to set up ", ["product"], "."],
+  "00fad7897a231309": ["Sign in to your N9 account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "今後表示しない",
   "f340e3b7ed882d90": [
     ["connect"],
@@ -2575,11 +2576,11 @@
   "27c4ea0622dd8d08": "まだ接続されている環境はありません。",
   "20fb17df3ae85930": "+ をタップして追加します。",
   "30744965b7824336": "オフ",
-  "7589b57146df06b8": "Agents send no feedback to the T4 team.",
+  "c67348d2ae179390": "Agents send no feedback to the N9 team.",
   "67b629d0f2dcabdb": "依頼したとき",
   "0c642bfe7530bfda": "依頼すると短いレポートが表示され、承認した場合に送信します。",
   "7649181bd2173f19": "自動",
-  "618edf8267590f25": "Agents also report T4 problems they hit on their own.",
+  "79e5b864c248aa26": "Agents also report N9 problems they hit on their own.",
   "6274c9c302ffafc6": "サイドバー",
   "305873990baf4738": "サイドバーのスレッドをプロジェクトフォルダーにまとめます。ピン留めしたスレッドは上部に残り、スヌーズ中と対応済みはフォルダーの下に表示されます。",
   "ccc1e5c173b087a2": "シンプルなサイドバー(プロジェクトでグループ化)",
@@ -2587,11 +2588,11 @@
   "2f50aa20dc2b1bf0": "スレッドグループ",
   "af6b4f3907152a1f": "マシンの関連するスレッドを、ほかのプロジェクトやマシンのスレッドと一緒にスレッド一覧でまとめます。そのマシンのエージェントはグループを読み取り、変更できます。マシンごとにオンにしてください。グループの作成と編集は Web またはデスクトップで行います。",
   "eaa192350a5a77de": "高速ワークツリーチェックアウト",
-  "1a35b9fd5cd43505": "On a Mac, clone new worktrees from a checkout cached in the T4 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "d853f6dbf8ac664c": "On a Mac, clone new worktrees from a checkout cached in the N9 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "バックグラウンド圧縮",
-  "93367581ec530cd7": "T4 Harness",
+  "3dcc9de039b0f676": "N9 Harness",
   "6017d84b2e16dc27": "OpenAI 互換または Anthropic 互換のエンドポイントを Pi のプロバイダーとして実行します。有効にしたら「プロバイダー」でエンドポイントを追加してください。",
-  "b0c656c178b75f18": "Reports go to the T4 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+  "9884e3ae21838246": "Reports go to the N9 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "ベータ機能を試すには環境を接続してください。",
   "115808deb6cce3ae": "ベータ: エージェントのフィードバック",
   "0679c5c182b11ff5": ["ベータ: エージェントのフィードバック · ", ["label"]],
@@ -3022,7 +3023,7 @@
   "ed2b58aa84b4ca1c": "エージェントの作業中はスリープしない",
   "6422aaf10e826a7a": "エージェントの作業中はコンピューターがスリープしないようにします。ノートパソコンの蓋を閉じた場合はスリープします。",
   "b35682794f0edef1": "接続",
-  "bbb8016621935a1b": "T4 Account",
+  "cc1813e8eb67053d": "N9 Account",
   "d29aa6295b2ed960": "サインイン",
   "15368ca423bc9cd5": "サインアウト",
   "d84e696bb1658803": "ログイン",
@@ -3638,8 +3639,8 @@
   "334d39ccc4da3883": "値を安全に入力",
   "60bdf5a1798475b3": "安全に入力",
   "11635de46626cc0f": "拒否",
-  "380ee2823d5f9db9": "Feedback for the T4 team",
-  "9b20ccced9d7676b": "Send this report to the T4 team?",
+  "5d8276a921cea046": "Feedback for the N9 team",
+  "874a170f010e9c96": "Send this report to the N9 team?",
   "b8cf226928423636": "この内容だけがこのマシンから送信されます。「送信」をタップするまで何も送信されません。",
   "840a2c62208b6191": "会話を含める",
   "3edaf4f782a485b3": "このマシンでエージェントを実行できる人だけが、送信または拒否できます。",
@@ -3832,7 +3833,7 @@
   "5ac735f4140f3a07": ["キュー内のメッセージを送信できませんでした。", ["reason"]],
   "6d49600afc9dede2": "このキューで待機中のメッセージはありません。",
   "7ac271fd763812bc": "キュー内のメッセージ",
-  "0340eb4fa2f23081": "Sent by T4",
+  "c80d29d7dec10006": "Sent by N9",
   "79dc8f0e03d92a29": "編集中",
   "a4a5a4c55a65e00d": ["キュー内のメッセージ ", ["number"], " の操作"],
   "30acc752519ca54c": "今すぐ送信",
@@ -4719,10 +4720,10 @@
   "ece7c59acc26a52f": "差分を解決しています",
   "72ff7998c0bc5796": "ファイルをチェックアウトしています",
   "f999afca00c8768e": "停滞中",
-  "0ccb420862147950": [["organization"], " manages T4 updates."],
-  "4c6a26b43dd52338": [
+  "f1f4ea2642795cc4": [["organization"], " manages N9 updates."],
+  "788863425615bb56": [
     ["organization"],
-    " manages T4 updates. Only stable releases can be installed."
+    " manages N9 updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " により、スレッドは「要承認」に制限されています。"],
   "3d01047596ba4f86": [
@@ -4739,7 +4740,7 @@
     ["organization"],
     " のポリシーでは、他のデバイスからの接続は許可されていません。"
   ],
-  "27aba647b55cd55c": [["organization"], "'s policy does not allow T4 Connect."],
+  "7dbc19274ad41883": [["organization"], "'s policy does not allow N9 Connect."],
   "ce3cd163937e0408": [["organization"], " のポリシーでは、Webhook タスクは許可されていません。"],
   "dd55ffa14363ed2b": [
     ["organization"],
@@ -4765,7 +4766,7 @@
   "173fdc5b4643db9d": "このマシンにはインストールされていません。",
   "844111bf06abda7b": "Cookie を読み取るにはキーチェーンへのアクセスが必要です。",
   "5200d1e06ba2b6af": "キーチェーンに暗号化キーがありません。そのブラウザーに一度サインインしてから、再試行してください。",
-  "7f50433a79710a8e": "Give T4 Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "da4193575103da4b": "Give N9 Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Cookie データベースを読み取れるように、先にブラウザーを終了してください。",
   "a9c9b92f663fa340": "このプラットフォームでは、このブラウザーからインポートできません。",
   "d8429a8868b599d8": "システムのキーリングにアクセスできませんでした。デスクトップのキーリングが実行中でロック解除されていることを確認してから、再試行してください。",
@@ -4969,8 +4970,8 @@
   "36f90da0385c22bf": [["target"], " に接続中…"],
   "a225a064cdcfc41a": [["target"], " はまだこのデバイスを承認していません。"],
   "9a0dec0467a9d35e": [["target"], " に接続できませんでした。"],
-  "7cbae872f1b5344a": [["target"], " is not online in T4."],
-  "322ce74aa279e21b": "Start T4 there, then reconnect to link without a pairing code.",
+  "e6ed9dde3e2fd213": [["target"], " is not online in N9."],
+  "e3947b64b6b0030f": "Start N9 there, then reconnect to link without a pairing code.",
   "3286abe604774ebb": "元のスレッドで回答を待っています",
   "c2214771bde36125": "マシンをリンクしました",
   "2cf067643b7be5e5": [["target"], " をリンクしました"],
@@ -7081,9 +7082,9 @@
   "01072a167f10eb08": "圧縮しています…",
   "cd7b04b6cf312a8e": "キャッシュの期限切れ前に自動圧縮しました",
   "29996e99c60908c9": "送信前にコンテキストを圧縮しました",
-  "3bc5060509f0bc33": "Link this environment to T4 Connect for a public URL.",
-  "b586df8a08679095": "Only this computer can call this address. Link T4 Connect for a public URL.",
-  "ebdd71014586f7fa": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link T4 Connect for a public URL.",
+  "d7e603d634ce9c0a": "Link this environment to N9 Connect for a public URL.",
+  "25ca862dd46d5ee1": "Only this computer can call this address. Link N9 Connect for a public URL.",
+  "f1bf0bd7067fc022": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link N9 Connect for a public URL.",
   "50bf2c8a1914d74d": "このサーバーにはもう登録されていません",
   "ff740b9a85183f7a": "他のワークフローの一部として実行",
   "3a22d6e521b377c5": "手動で開始",
@@ -7118,7 +7119,7 @@
   ],
   "f2364cf2e915fb11": "WebSocket の認可証明を作成できませんでした。",
   "fa218ed09d743bea": "クラウドのサインインが変更されました。環境を認可するには、もう一度サインインしてください。",
-  "54183d72b6a26615": "Waiting for the T4 Connect sign-in to load.",
+  "6fc4782aa72a7201": "Waiting for the N9 Connect sign-in to load.",
   "84d2e00915e85ac4": "環境の認可証明を作成できませんでした。",
   "bb92b468263bf828": "環境の認可キーを読み込めませんでした。",
   "10a08bee0ec77b65": "環境の資格情報の更新がタイムアウトしました。",
@@ -7127,48 +7128,48 @@
     ["host"],
     " に接続するには、アプリを更新するか、互換性のあるリリースを使用してください。"
   ],
-  "5ee92c31a573285c": [
-    "This client requires a newer server. Update T4 on ",
+  "5b2d206aeb9fe8b3": [
+    "This client requires a newer server. Update N9 on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "このデバイスはオフラインです",
-  "b6c7ccf93eaa996c": "This device is still loading its T4 Connect sign-in",
+  "75dbbe648a2b8d33": "This device is still loading its N9 Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " はこのデバイスの承認を待っています"],
-  "674c5521aafe5ec2": [["host"], " runs an older T4"],
+  "3fd6515c92f4d9a3": [["host"], " runs an older N9"],
   "1264a8595d7f54c0": "このデバイスの時計がずれています",
   "4b3c32488aeb6888": ["このデバイスの ", ["host"], " でのセッションが期限切れになりました"],
   "4f999b756625e3c9": ["このデバイスの ", ["host"], " へのアクセスが取り消されました"],
-  "a274c49976327e1d": ["T4 on ", ["host"], " did not receive this device's sign-in"],
-  "0dd382e818b6d0ca": "T4 Connect rejected this device's sign-in proof",
-  "36e89eaec0c006d3": ["T4 on ", ["host"], " rejected this device's sign-in proof"],
-  "a0a26ed3985ffc3f": [["host"], " is not linked to your T4 Connect account"],
-  "91bc64cc3286655d": "T4 Connect returned an error",
+  "c76175199589cd86": ["N9 on ", ["host"], " did not receive this device's sign-in"],
+  "d16e4d0ffc99f52c": "N9 Connect rejected this device's sign-in proof",
+  "ae607e48895ffcb4": ["N9 on ", ["host"], " rejected this device's sign-in proof"],
+  "4a3c53043c829e63": [["host"], " is not linked to your N9 Connect account"],
+  "f0e2578eedc87fe0": "N9 Connect returned an error",
   "9cb566bb725d2984": [["host"], " のトンネルはまだ設定中です"],
-  "fdf82c52fb4be0cb": ["T4 Connect is not turned on for ", ["host"]],
+  "9d29b3bd5fd5eceb": ["N9 Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], " のトンネルはオフラインです"],
-  "7c01df08555bccd3": ["Tunnel works, but T4 on ", ["host"], " did not answer"],
-  "3e84493c36aa82d7": ["T4 on ", ["host"], " sent an unexpected answer"],
+  "b3f68485d108d5a1": ["Tunnel works, but N9 on ", ["host"], " did not answer"],
+  "04b2556b1ea80506": ["N9 on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], " のトンネルアドレスを解決できませんでした"],
   "e10f24b8aaffb6cc": [["host"], " のトンネルへの安全な接続に失敗しました"],
   "89afd6fd3f7e1da0": [["host"], " のトンネルが接続を拒否しました"],
   "b55a208cde6310e5": [["host"], " が時間内に応答しませんでした"],
   "0e7c41f9168ff3d4": "このデバイスは接続を準備できませんでした",
-  "d12669eac308f80d": "T4 Connect did not accept this device's sign-in",
-  "0eab91870de72ac0": "This device can't reach T4 Connect",
+  "0c6c933d07f3057f": "N9 Connect did not accept this device's sign-in",
+  "0f4228e79251a42e": "This device can't reach N9 Connect",
   "8f820ec6dbabefd2": ["このデバイスから ", ["host"], " のトンネルに接続できません"],
-  "b76ac1621b5774d3": ["T4 Connect could not reach ", ["host"], "'s tunnel"],
+  "6d5ca183fada2966": ["N9 Connect could not reach ", ["host"], "'s tunnel"],
   "99764ff16fb386f2": ["このデバイスには ", ["host"], " にアクセスする権限がありません"],
-  "54f31543c2029e2b": ["T4 on ", ["host"], " did not accept this device"],
-  "d66de4e86af752af": ["T4 on ", ["host"], " did not answer"],
+  "5213dba5a41e3876": ["N9 on ", ["host"], " did not accept this device"],
+  "e36d41dbb040d44c": ["N9 on ", ["host"], " did not answer"],
   "33ed3e7945dab1ff": [
     "On ",
     ["host"],
     ", check Settings > Sharing & access or run `t4 connect status`."
   ],
-  "e6c6f05c9b3d2219": "Connect this device to the internet. T4 reconnects on its own.",
-  "34572e1494122b7d": "Wait a moment. T4 retries on its own.",
-  "441e8b640e476756": "If it keeps waiting, reload or restart T4 on this device.",
+  "19ef5f89461e564d": "Connect this device to the internet. N9 reconnects on its own.",
+  "4fb5f101b6e34de6": "Wait a moment. N9 retries on its own.",
+  "35db927de268dfbe": "If it keeps waiting, reload or restart N9 on this device.",
   "d8acbd125d2486c5": [
     ["host"],
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、",
@@ -7180,16 +7181,16 @@
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、このデバイスを承認してください。"
   ],
   "ed0a67243ad53b4b": ["Or run `t4 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
-  "026f2b61538a411b": ["Update T4 on ", ["host"], "."],
+  "19ca4f7086aa07e8": ["Update N9 on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "このデバイスと ",
     ["host"],
     " で日付と時刻の自動設定をオンにしてから、再試行してください。"
   ],
-  "d3b9766fb1cb8f60": [
+  "ba972c4829fb91ae": [
     "This device's session on ",
     ["host"],
-    " expired. Retry, or sign out of T4 Connect and sign in again."
+    " expired. Retry, or sign out of N9 Connect and sign in again."
   ],
   "296de0abdaad2844": [
     "このデバイスの ",
@@ -7212,7 +7213,7 @@
     ["host"],
     " の新しいペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "385534e239d99979": "Retry. If it keeps failing, sign out of T4 Connect and sign in again.",
+  "6293ffb274a99be0": "Retry. If it keeps failing, sign out of N9 Connect and sign in again.",
   "16c7db717f07a9cc": [
     ["host"],
     " の前にあるリバースプロキシが Authorization ヘッダーを削除していないか確認するか、",
@@ -7224,37 +7225,37 @@
     ["host"],
     " の間にあるプロキシを確認するか、このデバイスをもう一度ペアリングしてください。"
   ],
-  "aa23ee6a27572333": "Check that this device is signed in to the same T4 Connect account as the host.",
-  "0552d91cf5e799cc": [
+  "7612d22b69452c5c": "Check that this device is signed in to the same N9 Connect account as the host.",
+  "cdbb8e4163a7b2ac": [
     "On ",
     ["host"],
-    ", open Settings > Sharing & access and turn T4 Connect on."
+    ", open Settings > Sharing & access and turn N9 Connect on."
   ],
-  "8ef661515ad0f6dd": "Wait a minute. T4 retries on its own.",
-  "602e07d9e9e376c6": "Wait a few minutes. T4 retries on its own.",
+  "6e6e267dc35129a3": "Wait a minute. N9 retries on its own.",
+  "54a133ae115be9ea": "Wait a few minutes. N9 retries on its own.",
   "e3f82d69d5f4af68": "失敗が続く場合は、診断情報をコピーして報告してください。",
-  "01befaf237e869d3": ["Make sure ", ["host"], " is awake and T4 is running on it."],
+  "981a3aa8a884ec61": ["Make sure ", ["host"], " is awake and N9 is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     " の VPN や Tailscale の出口ノードがトンネル (ポート 7844) をブロックしている可能性があります。オフにするか、トンネルを許可してください。"
   ],
-  "c514fe6168d15b10": ["Open or restart T4 on ", ["host"], "."],
+  "56fa270f93bc4cc8": ["Open or restart N9 on ", ["host"], "."],
   "9bf7e48e6694d2cf": [["host"], " がスリープしておらず、オンラインであることを確認してください。"],
-  "70c9273a90a86e5c": "Restart T4 on this device.",
+  "d1c54c9125609bcc": "Restart N9 on this device.",
   "a06bdd94d9a766d7": [
     "失敗が続く場合は、このデバイスから ",
     ["host"],
     " を削除して追加し直してください。"
   ],
-  "8b102c03c55bc08c": "Sign out of T4 Connect and sign in again.",
+  "d07e0db227fb113c": "Sign out of N9 Connect and sign in again.",
   "e074b845dd506894": "このデバイスのインターネット接続を確認してください。",
-  "c8588d5edb24352a": "A VPN, firewall, or ad blocker on this device can block T4 Connect.",
+  "d27822cdd79c4b06": "A VPN, firewall, or ad blocker on this device can block N9 Connect.",
   "78e71c35396e1200": "このデバイスの VPN、ファイアウォール、DNS フィルターがトンネルをブロックしている可能性があります。",
   "1a91e028fcc66d25": "別のネットワークを試すか、Tailscale アドレスなどの直接ルートを追加してください。",
-  "24e67850617b89f6": [
+  "bf5e0008e3163f1c": [
     "This device's sign-in to ",
     ["host"],
-    " does not grant the required access. Retry, or sign out of T4 Connect and sign in again."
+    " does not grant the required access. Retry, or sign out of N9 Connect and sign in again."
   ],
   "be9c037310085460": [
     "このデバイスの ",
@@ -7263,10 +7264,10 @@
     ["host"],
     " のペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "78a121d8da14978b": [
-    "T4 on ",
+  "0a7be01c1f44d2ec": [
+    "N9 on ",
     ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T4 Connect and sign in again."
+    " did not accept this device's sign-in. Retry, or sign out of N9 Connect and sign in again."
   ],
   "a13e24621d73dee1": [
     "このデバイスの ",
@@ -7275,10 +7276,10 @@
     ["host"],
     " の新しいペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "37a1a2a3cafb16f3": ["Make sure T4 is running on ", ["host"], "."],
+  "fe5fa8d704d4fdae": ["Make sure N9 is running on ", ["host"], "."],
   "908211dc25baaa25": "再試行してください。失敗が続く場合は、診断情報をコピーしてください。",
   "febd60fc49e52e52": [["host"], " のトンネル"],
-  "0739f1fd2249c75b": ["T4 on ", ["host"]],
+  "bde35898403a3108": ["N9 on ", ["host"]],
   "19525502f7f9d83d": "原因",
   "142615b813f083e3": "HTTP ステータス",
   "5097e97ca9105f0b": "試行回数",
@@ -7292,8 +7293,8 @@
   "1a0b465bc6ae14a6": [["host"], " は保存されたどのルートでも応答しませんでした。"],
   "f5ab5f07f6647836": ["接続プロファイル ", ["connectionId"], " は利用できません。"],
   "1b71a62f4551088c": ["接続の資格情報 ", ["connectionId"], " は利用できません。"],
-  "eb686058b317efea": [
-    "This address now runs a different T4 install (",
+  "8d1b3eb52287539d": [
+    "This address now runs a different N9 install (",
     ["actual"],
     ", not ",
     ["expected"],
@@ -7310,26 +7311,26 @@
   "c168c9fffdde7ad8": "環境が接続を認可できませんでした。",
   "306dc7a7b3d1ea18": [["host"], " が ", ["seconds"], " 秒間フリーズしました"],
   "3fefb8cc98706b0e": ["CPU が過負荷です (", ["cpuCount"], " コアで負荷 ", ["load"], ")。"],
-  "bc7972da6055f056": ["T4 on ", ["host"], " was too busy to answer."],
+  "88971f868295f5c1": ["N9 on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "ペアリングの詳細が無効です。",
   "f0d1a3ad1f6a872f": [
     "そのアドレスは別のマシンである ",
     ["host"],
     " につながります。代わりに独立した環境として追加してください。"
   ],
-  "e16436a7d81d5d55": "Only an address T4 Connect found can be paired directly.",
+  "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "直接ペアリングする前に、この環境に接続してください。",
-  "490361f303b197f4": "Connect to this environment through T4 Connect before pairing directly.",
-  "764ada668d74eb97": "Update T4 on this environment to pair directly.",
+  "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
+  "dc510037e375cc91": "Update N9 on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["環境がペアリングコードを発行できませんでした: ", ["cause"]],
   "fdf05ae83a79abfe": "この環境はもう保存されていません。",
   "515cd49a93147b17": "このデバイスはペアリング要求に署名できませんでした。",
-  "aebf5b300241e470": "You signed out of T4 Connect while pairing.",
+  "764256acadd29f73": "You signed out of N9 Connect while pairing.",
   "9e0bfb0117e752dd": "環境の URL が無効です。",
   "78b74c9039fcde9a": "編集できるのは保存済みのベアラー環境のみです。",
   "3aebd53b885b54da": "保存済みのベアラー資格情報は利用できません。",
-  "60c10b38b8f743aa": ["Update T4 on ", ["host"], " manually; it cannot update itself."],
-  "29a0452367396a9c": [["host"], " did not come back on a compatible T4 version."],
+  "17b7e8669bf1e460": ["Update N9 on ", ["host"], " manually; it cannot update itself."],
+  "a684cd369ceae8b6": [["host"], " did not come back on a compatible N9 version."],
   "967e098b5f1cd486": "利用可能",
   "e5178e2feb17b236": "接続しています...",
   "fc6c336587b4276a": "ホストでの承認を待っています",
@@ -7398,7 +7399,7 @@
   "4f334daae8d6f5fd": "このブラウザーはデバイスの WebRTC ストリームを受信できません。",
   "f1b60a28c714227b": "このブラウザーは Android のストリームをデコードできません (WebCodecs が利用できません)。",
   "65dacd78e64ee408": "このブラウザーはこのデバイスのストリームをデコードできません (WebCodecs が利用できません)。",
-  "1a0ee02f96f78583": "Your DNS or firewall may be blocking T4 Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "6913f3a0e7a56920": "Your DNS or firewall may be blocking N9 Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "過負荷、スリープ中、またはネットワークから切断されている可能性があります。",
   "94bf1f38fc8b649e": [["host"], " は 60 秒以内にメッセージを確認しませんでした。"],
   "43f8b64a91308514": "Git URL",
@@ -7433,9 +7434,9 @@
   "c0f95819f7b40c4a": "リレーが認証済みリクエストを拒否しました。",
   "d97bd3895f42af39": "リレーが期限切れの環境リンク証明を拒否しました。",
   "ef1c3cc4ca798ef0": ["リレーが環境リンク証明を拒否しました (", ["reason"], ")。"],
-  "02cd7eb2164f816d": "Relay has no active link for this environment. If it was deregistered from T4 Connect, link it again on that machine.",
-  "2f462a5d5df65393": "The environment's T4 Connect tunnel is still being set up.",
-  "c308799f0d0de3f9": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn T4 Connect on.",
+  "a728f383c946e9ee": "Relay has no active link for this environment. If it was deregistered from N9 Connect, link it again on that machine.",
+  "5792483b22c57454": "The environment's N9 Connect tunnel is still being set up.",
+  "651f1c1a1ae891f6": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn N9 Connect on.",
   "0185144978496216": ["リレーが環境への接続リクエストを拒否しました (", ["reason"], ")。"],
   "7862e9408c2e2094": "リレーが環境への接続リクエストを拒否しました。",
   "a7ae4d73f8f95762": ["リレーが環境のエンドポイントに到達できませんでした (", ["reason"], ")。"],
@@ -7453,10 +7454,10 @@
     ["reason"],
     ")。"
   ],
-  "005f2cf67fa744f6": [
+  "75ec748a9e5691b8": [
     "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T4 Chat account in your T4 Connect account settings on web or desktop. Pro raises the default limit to ",
+    " managed tunnels. Unlink an environment, or link a paid T4 Chat account in your N9 Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
     " and Premier to ",
     ["premier"],
@@ -7482,7 +7483,7 @@
   "95690dfe04bff138": ["リレーで内部エラーが発生しました (", ["reason"], ")。"],
   "451052f59781a678": "リレーがリクエストを完了する前にタイムアウトしました (HTTP 504)。数分後にもう一度お試しください。失敗が続く場合は、報告時にトレース ID をコピーしてください。",
   "cd1b7f7fe4209f60": ["リレーが予期しない HTTP ", ["status"], " を返しました。"],
-  "eeb4d05d2949726f": "Offline for a while, so its T4 Connect tunnel was removed. Start T4 on that computer and update it to the latest version to reconnect.",
+  "f7c243d915189aba": "Offline for a while, so its N9 Connect tunnel was removed. Start N9 on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "リレーの DPoP 証明キーを読み込めませんでした。",
   "9516251633488486": "リレーの DPoP アクセストークンの交換がタイムアウトしました。",
   "1860144bdea16f13": "リレーの環境一覧の取得がタイムアウトしました。",
@@ -7542,15 +7543,15 @@
   "732a89aba392f0e2": "リレーが予期しない DPoP アクセストークンのスコープを付与しました。",
   "5f452876d6f22e93": "リレートークンの DPoP 証明を作成できませんでした。",
   "5ccb5d6ac62fb4c4": "リレーリクエストの DPoP 証明を作成できませんでした。",
-  "e028504cbae7d61e": "Could not obtain the T4 Connect session token.",
-  "926972f4221da114": "Timed out obtaining the T4 Connect session token.",
-  "a0ef1784029c8d39": "The T4 Connect session token is unavailable.",
-  "889050b666e77a05": "Sign in to T4 Connect before deregistering an environment.",
-  "086c467cf5c2b478": "Sign in to T4 Connect before linking T4 Chat.",
-  "f3ca79163b04ec0f": "Sign in to T4 Connect before unlinking T4 Chat.",
-  "175c42d3cfb3dd4e": "Sign in to T4 Connect before adding or rejecting a machine.",
-  "d5fb0fc42cab4368": "Sign in to T4 Connect before loading relay data.",
-  "7236a0676b011d2f": "Could not load T4 Connect data.",
+  "d06077a94e77bdd5": "Could not obtain the N9 Connect session token.",
+  "36553a1d31abb048": "Timed out obtaining the N9 Connect session token.",
+  "50f1b695e2db9d24": "The N9 Connect session token is unavailable.",
+  "62f99b32d62262c3": "Sign in to N9 Connect before deregistering an environment.",
+  "50cc351ee9d6362b": "Sign in to N9 Connect before linking T4 Chat.",
+  "5e505de7711fb8fa": "Sign in to N9 Connect before unlinking T4 Chat.",
+  "55aa39159a0c37c0": "Sign in to N9 Connect before adding or rejecting a machine.",
+  "cc6f470eb544f742": "Sign in to N9 Connect before loading relay data.",
+  "fd23c57d595db96b": "Could not load N9 Connect data.",
   "3d04fa76db44a4c8": ["この接続には ", ["scope"], " が必要です。"],
   "849d98121b8e81c5": [["host"], " は接続されていません。"],
   "0521142bfed308ba": [
@@ -7604,7 +7605,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["「", ["name"], "」は添付ファイルの上限 ", ["size"], " を超えています。"],
-  "b3def70f5256c994": "Could not reach that environment through T4 Connect with this account.",
+  "3148c2a3439bb27b": "Could not reach that environment through N9 Connect with this account.",
   "2cab5cc58b8bf952": "デバイスツールのバージョンはまだ確認されていません。",
   "faf9a54c3da0cfa0": "デバイスハブ",
   "dd60f32ec278b01d": "エージェントツール",
@@ -7630,7 +7631,7 @@
   "805d4132c9755233": "バージョンはまだ確認されていません。ホストに再接続してバージョンを確認してください。",
   "ee8f10f9673d9aa2": "更新を保留中です。必要なツールは次回使用時に自動的にインストールされます。ホストにはネットワーク接続が必要です。古いインストールはフォールバックとして使用されません。",
   "97ecf466ac79272d": "必要なツールは必要に応じて自動的にインストールされます。バージョンの確認では何もインストールや起動はしません。",
-  "95244d153f5be06a": "This environment's T4 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "e720c8784b4a66c8": "This environment's N9 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "環境リクエストを認可するための DPoP 署名者がありません。",
   "1cc3606699b32265": "環境リクエストの認可証明を作成できませんでした。",
   "b99d23b1147d1483": "環境リクエストに使えるリレーの認可サービスがありません。",
@@ -7891,14 +7892,14 @@
   "94e485621988ab44": ["パス: ", ["path"]],
   "ff56417bdb195448": ["環境: ", ["environment"]],
   "d4c2ae84e841347e": ["グループ化された ", ["count"], " 件のプロジェクトエントリを削除します。"],
-  "32d40c365a46de3b": "Those threads and any archived threads are deleted from T4. Provider sessions are kept.",
-  "af888aad9d8ff2e0": "Any archived threads are deleted from T4. Provider sessions are kept.",
+  "9fd0da3fe2f4f657": "Those threads and any archived threads are deleted from N9. Provider sessions are kept.",
+  "882ebbabc3b5b2b8": "Any archived threads are deleted from N9. Provider sessions are kept.",
   "bebcd316dae945d9": "削除されるのはプロジェクトのエントリだけで、ディスク上のファイルは削除されません。",
   "35dbd4fa0d95b57e": "このグループ化されたプロジェクト内の他のエントリには影響しません。",
   "0e54bead1984a4c7": "この操作は元に戻せません。",
   "dfed99393c514126": "この環境のセッションは期限切れになりました。ページを再読み込みするか、このデバイスをもう一度ペアリングしてください。",
   "e86e515f1ecc08b7": "この環境のセッションは取り消されました。アクセスを復元するには、このデバイスをもう一度ペアリングしてください。",
-  "77aef6720f461280": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T4.",
+  "f997cac9af7f2701": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen N9.",
   "f35ed412353e4761": "環境が PR のリクエストに応答しませんでした。",
   "fbd8f6c6e68baa18": "環境が削除されました。",
   "d08ccb18ce9f350f": "環境の HTTP 接続の準備ができていません。",
@@ -8125,7 +8126,7 @@
   "86fd5e56fce46f08": "設定されたフック",
   "983f531acc51c3c2": "なぜこれを尋ねられているのですか？",
   "2f74dfe54d8347e3": "フルアクセスでは承認がスキップされますが、エージェント自身の設定にある確認ルールがこの操作に一致するため、確認が求められます。このプロンプトを止めるには、そのルールを削除するか対象を絞ってください。",
-  "9cd048e3acda176a": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T4 can't turn these off, so check the request and approve it if it's what you expect.",
+  "8cd4cb71fee7cd82": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. N9 can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -8876,87 +8877,87 @@
       }
     ]
   ],
-  "22bb5628e23837fb": [
+  "871be27bd9ff9225": [
     [
       "status",
       "select",
       {
-        "completed": "Created T4 threads",
-        "declined": "Declined to create T4 threads",
-        "failed": "Failed to create T4 threads",
-        "inProgress": "Creating T4 threads",
-        "other": "Creating T4 threads",
-        "stopped": "Stopped creating T4 threads"
+        "completed": "Created N9 threads",
+        "declined": "Declined to create N9 threads",
+        "failed": "Failed to create N9 threads",
+        "inProgress": "Creating N9 threads",
+        "other": "Creating N9 threads",
+        "stopped": "Stopped creating N9 threads"
       }
     ]
   ],
-  "ea8226eb8547e8cb": [
+  "c15d2739635d24c7": [
     [
       "status",
       "select",
       {
-        "completed": "Started a T4 thread",
-        "declined": "Declined to start a T4 thread",
-        "failed": "Failed to start a T4 thread",
-        "inProgress": "Starting a T4 thread",
-        "other": "Starting a T4 thread",
-        "stopped": "Stopped starting a T4 thread"
+        "completed": "Started an N9 thread",
+        "declined": "Declined to start an N9 thread",
+        "failed": "Failed to start an N9 thread",
+        "inProgress": "Starting an N9 thread",
+        "other": "Starting an N9 thread",
+        "stopped": "Stopped starting an N9 thread"
       }
     ]
   ],
-  "3e33035b7eb8c3b7": [
+  "8a5ed74397fb6074": [
     [
       "status",
       "select",
       {
-        "completed": "Listed T4 threads",
-        "declined": "Declined to list T4 threads",
-        "failed": "Failed to list T4 threads",
-        "inProgress": "Listing T4 threads",
-        "other": "Listing T4 threads",
-        "stopped": "Stopped listing T4 threads"
+        "completed": "Listed N9 threads",
+        "declined": "Declined to list N9 threads",
+        "failed": "Failed to list N9 threads",
+        "inProgress": "Listing N9 threads",
+        "other": "Listing N9 threads",
+        "stopped": "Stopped listing N9 threads"
       }
     ]
   ],
-  "a8d489734c6d7a12": [
+  "86c3f752a5f653ff": [
     [
       "status",
       "select",
       {
-        "completed": "Read a T4 thread",
-        "declined": "Declined to read a T4 thread",
-        "failed": "Failed to read a T4 thread",
-        "inProgress": "Reading a T4 thread",
-        "other": "Reading a T4 thread",
-        "stopped": "Stopped reading a T4 thread"
+        "completed": "Read an N9 thread",
+        "declined": "Declined to read an N9 thread",
+        "failed": "Failed to read an N9 thread",
+        "inProgress": "Reading an N9 thread",
+        "other": "Reading an N9 thread",
+        "stopped": "Stopped reading an N9 thread"
       }
     ]
   ],
-  "ac52146909e49f0d": [
+  "83e1efbb8b816dd5": [
     [
       "status",
       "select",
       {
-        "completed": "Sent to a T4 thread",
-        "declined": "Declined to send to a T4 thread",
-        "failed": "Failed to send to a T4 thread",
-        "inProgress": "Sending to a T4 thread",
-        "other": "Sending to a T4 thread",
-        "stopped": "Stopped sending to a T4 thread"
+        "completed": "Sent to an N9 thread",
+        "declined": "Declined to send to an N9 thread",
+        "failed": "Failed to send to an N9 thread",
+        "inProgress": "Sending to an N9 thread",
+        "other": "Sending to an N9 thread",
+        "stopped": "Stopped sending to an N9 thread"
       }
     ]
   ],
-  "df401c7dd0dee276": [
+  "d4e841bf76f8db24": [
     [
       "status",
       "select",
       {
-        "completed": "Waited for a T4 thread",
-        "declined": "Declined to wait for a T4 thread",
-        "failed": "Failed to wait for a T4 thread",
-        "inProgress": "Waiting for a T4 thread",
-        "other": "Waiting for a T4 thread",
-        "stopped": "Stopped waiting for a T4 thread"
+        "completed": "Waited for an N9 thread",
+        "declined": "Declined to wait for an N9 thread",
+        "failed": "Failed to wait for an N9 thread",
+        "inProgress": "Waiting for an N9 thread",
+        "other": "Waiting for an N9 thread",
+        "stopped": "Stopped waiting for an N9 thread"
       }
     ]
   ],
@@ -8988,17 +8989,17 @@
       }
     ]
   ],
-  "1a9b73fc5a6ac8ed": [
+  "79844d21cb80f8d8": [
     [
       "status",
       "select",
       {
-        "completed": "Requested an interrupt of a T4 thread",
-        "declined": "Declined to interrupt a T4 thread",
-        "failed": "Failed to interrupt a T4 thread",
-        "inProgress": "Interrupting a T4 thread",
-        "other": "Interrupting a T4 thread",
-        "stopped": "Stopped interrupting a T4 thread"
+        "completed": "Requested an interrupt of an N9 thread",
+        "declined": "Declined to interrupt an N9 thread",
+        "failed": "Failed to interrupt an N9 thread",
+        "inProgress": "Interrupting an N9 thread",
+        "other": "Interrupting an N9 thread",
+        "stopped": "Stopped interrupting an N9 thread"
       }
     ]
   ],
@@ -9646,17 +9647,17 @@
       }
     ]
   ],
-  "f379c68de393b4cf": [
+  "e1f99f34be7fe773": [
     [
       "status",
       "select",
       {
-        "completed": "Updated T4 thread metadata",
-        "declined": "Declined to update T4 thread metadata",
-        "failed": "Failed to update T4 thread metadata",
-        "inProgress": "Updating T4 thread metadata",
-        "other": "Updating T4 thread metadata",
-        "stopped": "Stopped updating T4 thread metadata"
+        "completed": "Updated N9 thread metadata",
+        "declined": "Declined to update N9 thread metadata",
+        "failed": "Failed to update N9 thread metadata",
+        "inProgress": "Updating N9 thread metadata",
+        "other": "Updating N9 thread metadata",
+        "stopped": "Stopped updating N9 thread metadata"
       }
     ]
   ],
@@ -10104,9 +10105,9 @@
   "db5c97ba37b447fc": "リレーの表示",
   "ab1791be94df42b5": "マネージドリレーの接続状態を確認します。",
   "c4753af3e09f2b90": "リレーの管理",
-  "779800eb63bb5404": "Update relay preferences or unlink T4 Connect.",
+  "6e50029fb13d656c": "Update relay preferences or unlink N9 Connect.",
   "131302c65dab486f": "リレーを設定（管理者）",
-  "62e1e8b538b1103d": "Set up or replace T4 Connect, including its trusted pairing credential issuer.",
+  "0eaaafe501ea0762": "Set up or replace N9 Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "このセッションの権限を表示するには、この環境に接続してください。",
   "e15223b5e89cdd51": "この環境はセッションを受け付けませんでした。再接続してもう一度お試しください。",
   "599f8a0035749616": "権限を確認できませんでした。自動的に再試行しています。",
@@ -10131,19 +10132,19 @@
   "b6696b946a92478c": [["name"], " (セットアップ、対応済み時)"],
   "28876a1af0f91aaf": [["name"], " (セットアップ)"],
   "88cabe9d3d76aa3c": [["name"], " (対応済み時)"],
-  "e8df9e4ca5d76315": [
+  "45c32a83662b3e3a": [
     "This prompt is longer than ",
     ["maxLength"],
-    " characters, so T4 did not open it."
+    " characters, so N9 did not open it."
   ],
-  "ccab2e4130edd03b": "This prompt had only hidden characters, so it may be malicious. T4 did not open it.",
-  "a3e0f78f3ab5cd85": "This link names a pull request T4 cannot read.",
+  "28847b65bae0affc": "This prompt had only hidden characters, so it may be malicious. N9 did not open it.",
+  "231cfe0b32bdb334": "This link names a pull request N9 cannot read.",
   "7e2a2a42f64ae9aa": "このリンクにはプロンプトがありません。",
-  "6a6b022a1887f530": "This link names a repository T4 cannot read.",
-  "1eec59ef1e66ba34": [
+  "32374f415550c27a": "This link names a repository N9 cannot read.",
+  "dcc92658e969b015": [
     "After you stop, ",
     ["environment"],
-    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. T4 requests zero data retention; your OpenRouter account may allow safety retention."
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. N9 requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "停止すると、",
@@ -10188,15 +10189,15 @@
   "40c8e225eed10ca7": "スケジュールタスクを更新",
   "0e50139ae52e8574": "スケジュールタスクを削除",
   "426e688beafeafb5": "シークレットを求める",
-  "46bfa06e13329bfb": "Create T4 threads",
-  "74ccb29a16b525aa": "Start a T4 thread",
-  "5850f373bbd7571e": "List T4 threads",
-  "11149614cb8874a6": "Read a T4 thread",
-  "cbd941b4d543914b": "Send to a T4 thread",
-  "68dd7aed5909ca03": "Wait for a T4 thread",
+  "732ba2617167f3fd": "Create N9 threads",
+  "b498f993809f36f3": "Start an N9 thread",
+  "ac050c3c51adf30b": "List N9 threads",
+  "1bf21631132210a8": "Read an N9 thread",
+  "eef086a07a075059": "Send to an N9 thread",
+  "284a7b72804046c4": "Wait for an N9 thread",
   "6c0f36e93d8e8707": "ワークフローを停止",
   "ad9eee7524568002": "バックグラウンドの待機を更新",
-  "7e990f5a8bc14ffa": "Interrupt a T4 thread",
+  "7eca171c50e6a609": "Interrupt an N9 thread",
   "c2df5bdda884d8bc": "スレッドを Git ワークツリーに引き継ぐ",
   "d27ed5407327d529": "スレッドのワークツリーの状態を取得",
   "fc504215ae399b8d": "プレビューブラウザーの状態を取得",
@@ -10243,7 +10244,7 @@
   "b8f026420851a65e": "スレッドの内容を検索",
   "5f92fd5ae0997594": "スレッドの移動を読み取る",
   "51dba0dc3fafe4af": "スレッドを整理",
-  "30486c5c044c5f2f": "Update T4 thread metadata",
+  "633858230e9842d0": "Update N9 thread metadata",
   "bfe15d7f26aa7012": "ワークスペースのブランチを一覧表示",
   "509b376752a0aaac": "プレビュータブを一覧表示",
   "289a225a6b746ff3": "プレビュータブを閉じる",
@@ -10371,7 +10372,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "プレビュー",
   "72204cfcf2944f48": "稼働中のコーディング環境を操作するモバイルコントロール",
-  "fdcea661313fef51": "T4, Threads",
+  "d3e6dac719ea28c2": "N9, Threads",
   "fef8fba3d31d6e90": [["name"], " のアップロードを再試行"],
   "c487d01b5d9e8bf4": [["name"], " をアップロード中、", ["percent"], "%"],
   "b7fc3c8b11777d62": [["name"], " を開く"],
@@ -10957,7 +10958,7 @@
       "t": "s"
     }
   },
-  "150e539958603437": "Helps the T4 team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T4 > Diagnostics.",
+  "ef027706a603e709": "Helps the N9 team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About N9 > Diagnostics.",
   "53d86c6c1d6bd54c": "マシンにこのコードが表示されている場合のみ追加してください。",
   "ed5a32eddd489a9d": "マシンの接続を待っています",
   "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。",
@@ -11118,14 +11119,14 @@
   "7464b878a45eda77": "起動時のクラッシュの記録は、ストア版と TestFlight 版のビルドでのみ保存されます。",
   "b769ecfb64585798": "クラッシュレポート",
   "dc7bb245682702c3": "クラッシュレポートを送信",
-  "bc649f960d011a68": [
+  "f98d50c707303bfc": [
     "When the app connects to a computer through ",
     ["product"],
-    ", it sends the T4 team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+    ", it sends the N9 team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "クラッシュログを読み込んでいます…",
   "4429ccae147b2b2f": "レポートを GitHub の Issue に貼り付けてください。アプリのバージョン、JavaScript のエラーメッセージ、コンポーネントスタックが含まれます。エラーメッセージにはアプリ内の値が含まれる場合があるため、共有する前に内容を確認してください。",
-  "73eb22d46e4e942e": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the T4 team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "2967d02fcafb361c": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the N9 team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "差分を表示できませんでした",
   "9f5803fbf9c4c9f2": "差分ビューをもう一度読み込んでください。",
   "6303d25312581389": "差分を再試行",
@@ -11779,7 +11780,7 @@
   "7b7075fbefa09a51": ["ルート ", ["route"], " を削除"],
   "8b2c656056276495": "自動検出",
   "e5b172ccc7d67441": "直接ペアリング済み",
-  "3e041c64d83a8a55": "Removed when you sign out of T4 Connect or switch accounts.",
+  "ea3efc1800df1fd0": "Removed when you sign out of N9 Connect or switch accounts.",
   "3d4be11b053efa4a": ["ルート ", ["position"], " / ", ["count"]],
   "ebecc712208e02ad": [["address"], " · 自動検出"],
   "5a6ecd53c23f1ef1": [["address"], " · 直接ペアリング済み"],
@@ -11849,7 +11850,7 @@
   "06159fe223ae0433": "コードブロックをスキップ",
   "95be9183d2878d55": "プレビューを停止",
   "92d17671e6a4dff8": "プレビューを再生",
-  "7feee39c2bda840e": "This is T4. Your agent’s response is ready to read aloud.",
+  "0fa5aa49608d8e0f": "This is N9. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "選択した環境で実行されるため、返信は環境の外に出ずに読み上げられます。",
   "635dac88b4f0e978": [["name"], " のダウンロードをキャンセル"],
   "f3df412f1662e110": [["percent"], "% ダウンロード済み"],
@@ -12122,7 +12123,7 @@
   "c8c52fccfab3ed12": "非アクティブ日数",
   "bd1801b4c1402c9f": "自動で対応済みにするデフォルトが異なります",
   "a39859173ceced06": "作業中と監視中のスレッドを「作業中」セクションにまとめます。対応が必要になると一覧の先頭に戻ります。オンの間、アクティブなスレッドは時刻順に並び、移動できません。",
-  "6b6715836e2b281a": "Reports go to the T4 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+  "032172d016c67410": "Reports go to the N9 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": [["model"], " をダウンロードしますか？"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -12291,7 +12292,7 @@
   ],
   "cd33167e7c49cac0": "この操作には保存済みのスレッドが必要です。",
   "bd011a70a5d3a000": "プルできませんでした",
-  "7dc6ec3d8b47427f": "Send this report to the T4 team?",
+  "904c92f6416a7fe6": "Send this report to the N9 team?",
   "bddfc683c21e1362": "この内容だけがこのマシンから送信されます。「送信」をタップするまで何も送信されません。",
   "bf19826f81484328": "会話を含める",
   "ddb7e6f8ce99e657": "このマシンでエージェントを実行できる人だけが、送信または拒否できます。",
@@ -12431,7 +12432,7 @@
     " アプリを読み込めません"
   ],
   "22061afc7cad5f74": "ブラウザーが開いたページのアドレス",
-  "4ffaf0dfcfbdd5cb": ["Turn off ", ["server"], " for agents in T4"],
+  "cb0ad6101f69b6f2": ["Turn off ", ["server"], " for agents in N9"],
   "8aecbd38f1facf71": "ブラウザーでアクセスを許可してください。その後、読み込まれない場合があるページが開きます。そのページのアドレスをコピーして、ここに貼り付けてください。",
   "4740c38b2edd194d": "読み取り専用です。これらのサブエージェントはメッセージを受け付けません。",
   "5a0125dd9241cdec": "読み込んでいます…",
@@ -13020,7 +13021,7 @@
   ],
   "1f8486f9b5a75976": "使用状況へのアクセスを保存できませんでした",
   "411d9136c9e0dae3": "エージェントの使用状況を表示しますか？",
-  "d3e3ea9088cc884e": "T4 reads these from each agent, system-wide. Pick which agents to allow.",
+  "43fd1b7d786e3107": "N9 reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "エージェントごとに、Web 版またはデスクトップ版の「設定」→「プロバイダー」で変更できます。",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "許可",
@@ -13234,7 +13235,7 @@
   "7b24d6356be51736": "音声入力を開始",
   "6cd19936ba9f9f89": "音声入力を再試行",
   "136e886dfbe5951a": "ボイスレコーダーの準備ができていません。もう一度お試しください。",
-  "4402f6c397c5bf82": "Update T4 to transcribe on an environment.",
+  "da341d4b123d99b6": "Update N9 to transcribe on an environment.",
   "60fbd9ca94b40a70": [["title"], " の理由"],
   "5609160185fd6322": [
     {

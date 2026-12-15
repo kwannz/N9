@@ -13,7 +13,7 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "T4 (Dev)" : "T4 (Beta)";
+const APP_DISPLAY_NAME = isDevelopment ? "N9 (Dev)" : "N9 (Beta)";
 const APP_BUNDLE_ID = isDevelopment
   ? `com.t4tools.t4code.dev.${devBundleIdSuffix || "local"}`
   : "com.t4tools.t4code";
@@ -268,8 +268,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "T4 captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "T4 reads project files you open in the desktop app.",
+      "N9 captures the active window when you use the snapshot shortcut.",
+    NSDocumentsFolderUsageDescription: "N9 reads project files you open in the desktop app.",
   };
 }
 

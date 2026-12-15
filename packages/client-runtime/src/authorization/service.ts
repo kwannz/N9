@@ -344,7 +344,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const sessionPending = () =>
     new ConnectionTransientError({
       reason: "session-pending",
-      ...translatableDetail(msg("Waiting for the T4 Connect sign-in to load.")),
+      ...translatableDetail(msg("Waiting for the N9 Connect sign-in to load.")),
     });
 
   const assertSession = Effect.fnUntraced(function* (

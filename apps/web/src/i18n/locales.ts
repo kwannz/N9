@@ -1,9 +1,12 @@
-import { resolveLocale } from "@t4tools/client-runtime/locales";
+import { orderSupportedLocales, resolveLocale } from "@t4tools/client-runtime/locales";
 
 import gtConfig from "../../gt.config.json";
 
 export const DEFAULT_LOCALE = gtConfig.defaultLocale;
-export const SUPPORTED_LOCALES: ReadonlyArray<string> = [DEFAULT_LOCALE, ...gtConfig.locales];
+export const SUPPORTED_LOCALES: ReadonlyArray<string> = orderSupportedLocales([
+  DEFAULT_LOCALE,
+  ...gtConfig.locales,
+]);
 
 export function resolveWebLocaleSelection(
   language: string,

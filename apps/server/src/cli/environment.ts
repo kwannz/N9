@@ -211,7 +211,7 @@ const environmentLinkCommand = Command.make("link", {
   ...authLocationFlags,
   url: Argument.String("url").pipe(
     Argument.withDescription(
-      "Where the other environment answers: its T4 Connect, Tailscale, LAN or loopback address.",
+      "Where the other environment answers: its N9 Connect, Tailscale, LAN or loopback address.",
     ),
     Argument.optional,
   ),
@@ -237,7 +237,7 @@ const environmentLinkCommand = Command.make("link", {
   ),
 }).pipe(
   Command.withDescription(
-    "Link another T4 environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
+    "Link another N9 environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -388,7 +388,7 @@ const environmentNameCommand = Command.make("name", {
 
 export const environmentCommand = Command.make("environment").pipe(
   Command.withDescription(
-    "Name this environment, or link other T4 environments so agents here can work there.",
+    "Name this environment, or link other N9 environments so agents here can work there.",
   ),
   Command.withSubcommands([
     environmentNameCommand,

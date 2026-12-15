@@ -18,7 +18,7 @@ Place `.ts` files in `~/.t4/workflows/` (or the path in `T4CODE_WORKFLOWS`). The
 Example (`~/.t4/workflows/release.ts`):
 
 ```ts
-const { workflow, step, ask, stop, title } = T4;
+const { workflow, step, ask, stop, title } = N9;
 
 export default workflow(
   "release",
@@ -36,7 +36,7 @@ export default workflow(
 );
 ```
 
-- `T4`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
+- `N9`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; edits to them reload the workflows that import them).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 

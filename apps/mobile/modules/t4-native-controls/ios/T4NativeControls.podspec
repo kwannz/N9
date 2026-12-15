@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name           = 'T4NativeControls'
   s.version        = '1.0.0'
-  s.summary        = 'Native UIKit controls for T4 mobile.'
+  s.summary        = 'Native UIKit controls for N9 mobile.'
   s.description    = 'UIKit-backed controls that match native iOS navigation chrome.'
   s.author         = 'T4'
   s.homepage       = 'https://t4tools.com'

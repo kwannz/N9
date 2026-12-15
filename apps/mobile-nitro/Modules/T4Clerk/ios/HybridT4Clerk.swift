@@ -187,12 +187,12 @@ private struct AccountSheet: SwiftUI.View {
         UserProfileView(isDismissible: true)
           .userProfileRows([
             UserProfileCustomRow(
-              route: "t4-connect", title: "T4 Connect", icon: .system(name: "globe"))
+              route: "t4-connect", title: "N9 Connect", icon: .system(name: "globe"))
           ])
           .userProfileDestination { (_: String) in
             HostedPage(controller: connectPage)
               .background(theme.colors.muted)
-              .navigationTitle("T4 Connect")
+              .navigationTitle("N9 Connect")
               .navigationBarTitleDisplayMode(.inline)
           }
       } else {
@@ -242,19 +242,19 @@ private struct T4ClerkThemeModifier: ViewModifier {
 
   private static let light = ClerkTheme(
     colors: .init(
-      primary: hex(0x1b4ed8), background: hex(0xfcfcfc), input: hex(0xffffff),
+      primary: hex(0x006b50), background: hex(0xfcfcfc), input: hex(0xffffff),
       danger: hex(0xc10007), success: hex(0x059669), warning: hex(0xbb4d00),
       foreground: hex(0x27272a), mutedForeground: hex(0x71717b),
       primaryForeground: hex(0xffffff), inputForeground: hex(0x27272a), neutral: hex(0xfafafa),
-      ring: hex(0x1b4ed8), muted: hex(0xfafafa), shadow: hex(0x000000), border: hex(0xe4e4e7)),
+      ring: hex(0x006b50), muted: hex(0xfafafa), shadow: hex(0x000000), border: hex(0xe4e4e7)),
     design: design)
 
   private static let dark = ClerkTheme(
     colors: .init(
-      primary: hex(0x346bf1), background: hex(0x0a0a0a), input: hex(0x111111),
+      primary: hex(0xa0ffce), background: hex(0x0a0a0a), input: hex(0x111111),
       danger: hex(0xff6467), success: hex(0x34d399), warning: hex(0xffb900),
       foreground: hex(0xf5f5f5), mutedForeground: hex(0x818181),
-      primaryForeground: hex(0xffffff), inputForeground: hex(0xf5f5f5), neutral: hex(0x111111),
-      ring: hex(0x346bf1), muted: hex(0x111111), shadow: hex(0x000000), border: hex(0x191919)),
+      primaryForeground: hex(0x102825), inputForeground: hex(0xf5f5f5), neutral: hex(0x111111),
+      ring: hex(0xa0ffce), muted: hex(0x111111), shadow: hex(0x000000), border: hex(0x191919)),
     design: design)
 }

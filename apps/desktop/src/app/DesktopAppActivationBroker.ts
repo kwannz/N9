@@ -44,7 +44,7 @@ export class DesktopAppActivationBroker {
   request(request: DesktopAppActivationRequest): Promise<DesktopAppActivationResponse> {
     if (this.#closed) {
       return Promise.resolve(
-        failure(request.requestId, "renderer-unavailable", "T4 is shutting down."),
+        failure(request.requestId, "renderer-unavailable", "N9 is shutting down."),
       );
     }
     if (this.#pending.has(request.requestId)) {
@@ -89,7 +89,7 @@ export class DesktopAppActivationBroker {
           failure(
             pending.request.requestId,
             "renderer-unavailable",
-            "The T4 window closed before it opened the project.",
+            "The N9 window closed before it opened the project.",
           ),
         );
       }
@@ -102,7 +102,7 @@ export class DesktopAppActivationBroker {
 
   cancel(requestId: string): void {
     this.#settle(
-      failure(requestId, "renderer-unavailable", "The command closed before T4 was ready."),
+      failure(requestId, "renderer-unavailable", "The command closed before N9 was ready."),
     );
   }
 
@@ -111,7 +111,7 @@ export class DesktopAppActivationBroker {
     this.#renderer = null;
     for (const pending of this.#pending.values()) {
       this.#settle(
-        failure(pending.request.requestId, "renderer-unavailable", "T4 is shutting down."),
+        failure(pending.request.requestId, "renderer-unavailable", "N9 is shutting down."),
       );
     }
   }

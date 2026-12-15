@@ -1,0 +1,54 @@
+/* 只让导航和独立页的猫头浮动，保持旁边的文字静止。
+   眼睛随猫头移动，围绕自身中心眨眼，闭眼时保留约一像素。 */
+@media (prefers-reduced-motion: no-preference) {
+  svg.n9-brand,
+  .n9-brand > svg {
+    animation: n9-breathe 4.8s ease-in-out infinite;
+  }
+  @keyframes n9-breathe {
+    44% {
+      transform: translateY(-1px);
+    }
+  }
+  .n9-brand .n9-eyes {
+    transform-origin: 50px 56px;
+    animation: n9-blink 25s ease-in-out infinite;
+  }
+  @keyframes n9-blink {
+    9%,
+    10%,
+    24%,
+    25%,
+    46%,
+    47%,
+    58%,
+    59%,
+    77%,
+    78%,
+    87%,
+    88% {
+      transform: scaleY(1);
+    }
+    9.4%,
+    24.4%,
+    46.4%,
+    58.4%,
+    77.4%,
+    87.4% {
+      transform: scaleY(0.34);
+    }
+  }
+}
+
+:root[data-n9-sky="dawn"] {
+  --n9-glow: #fb9e883d;
+  --n9-haze: #ca9cff38;
+}
+:root[data-n9-sky="day"] {
+  --n9-glow: #42ddf535;
+  --n9-haze: #3b9fff42;
+}
+:root[data-n9-sky="dusk"] {
+  --n9-glow: #ff8a4a3b;
+  --n9-haze: #ec539445;
+}

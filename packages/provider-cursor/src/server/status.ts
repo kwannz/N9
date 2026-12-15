@@ -55,7 +55,7 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Grok Build is disabled in T4 settings.",
+        message: "Grok Build is disabled in N9 settings.",
       },
     });
   }
@@ -271,7 +271,7 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Grok Build is disabled in T4 settings.",
+        message: "Grok Build is disabled in N9 settings.",
       },
     });
   }
@@ -322,8 +322,8 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
     } else if (failure.planRequired) {
       message =
         authenticationType === "browser"
-          ? "Grok Build needs a paid plan to run in T4. Upgrade this account or sign in with a different one."
-          : "Grok Build needs a paid plan to run in T4. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.";
+          ? "Grok Build needs a paid plan to run in N9. Upgrade this account or sign in with a different one."
+          : "Grok Build needs a paid plan to run in N9. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.";
     }
     return buildServerProvider({
       presentation: CURSOR_PRESENTATION,

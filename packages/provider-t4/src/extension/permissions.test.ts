@@ -90,7 +90,7 @@ describe("permission binding replay", () => {
     });
     expect(harness.confirmCalls).toHaveLength(1);
     expect(harness.confirmCalls[0]!.title).toBe("Allow bash?");
-    expect(declined).toEqual({ block: true, reason: "bash was declined in T4." });
+    expect(declined).toEqual({ block: true, reason: "bash was declined in N9." });
 
     // 拒绝返回的是工具结果而不是异常：只读调用与后续编辑继续走同一个回合。
     expect(
@@ -198,7 +198,7 @@ describe("permission binding replay", () => {
     harness.decisions.push(false);
     expect(
       await harness.invoke("tool_call", { toolName: "bash", input: { command: "git status" } }),
-    ).toEqual({ block: true, reason: "bash was declined in T4." });
+    ).toEqual({ block: true, reason: "bash was declined in N9." });
     expect(harness.confirmCalls).toHaveLength(1);
 
     const denyHarness = makeHarness();
@@ -265,7 +265,7 @@ describe("permission binding replay", () => {
     harness.decisions.push(false);
     expect(
       await harness.invoke("tool_call", { toolName: "bash", input: { command: "git status" } }),
-    ).toEqual({ block: true, reason: "bash was declined in T4." });
+    ).toEqual({ block: true, reason: "bash was declined in N9." });
     expect(harness.confirmCalls).toHaveLength(1);
   });
 
@@ -281,7 +281,7 @@ describe("permission binding replay", () => {
     harness.decisions.push(false);
     expect(
       await harness.invoke("tool_call", { toolName: "edit", input: { path: "src/a.ts" } }),
-    ).toEqual({ block: true, reason: "edit was declined in T4." });
+    ).toEqual({ block: true, reason: "edit was declined in N9." });
     expect(harness.confirmCalls).toHaveLength(1);
     expect(harness.confirmCalls[0]!.detail).toContain("could not be resolved");
   });
@@ -313,7 +313,7 @@ describe("permission binding replay", () => {
           toolName: "edit",
           input: { path: "link/secret.txt" },
         }),
-      ).toEqual({ block: true, reason: "edit was declined in T4." });
+      ).toEqual({ block: true, reason: "edit was declined in N9." });
       expect(harness.confirmCalls).toHaveLength(1);
       expect(harness.confirmCalls[0]!.detail).toContain("outside the workspace");
     } finally {
@@ -344,10 +344,10 @@ describe("permission binding replay", () => {
 
       expect(
         await harness.invoke("tool_call", { toolName: "write", input: { path: "link" } }),
-      ).toEqual({ block: true, reason: "write was declined in T4." });
+      ).toEqual({ block: true, reason: "write was declined in N9." });
       expect(
         await harness.invoke("tool_call", { toolName: "write", input: { path: "into-git" } }),
-      ).toEqual({ block: true, reason: "write was declined in T4." });
+      ).toEqual({ block: true, reason: "write was declined in N9." });
       expect(harness.confirmCalls).toHaveLength(2);
       expect(harness.confirmCalls[0]!.detail).toContain("could not be resolved");
       expect(harness.confirmCalls[1]!.detail).toContain("could not be resolved");
@@ -377,7 +377,7 @@ describe("permission binding replay", () => {
       harness.decisions.push(false);
       expect(
         await harness.invoke("tool_call", { toolName: "edit", input: { path: "hard.txt" } }),
-      ).toEqual({ block: true, reason: "edit was declined in T4." });
+      ).toEqual({ block: true, reason: "edit was declined in N9." });
       expect(harness.confirmCalls).toHaveLength(1);
       expect(harness.confirmCalls[0]!.detail).toContain("could not be resolved");
     } finally {
@@ -446,7 +446,7 @@ describe("permission binding replay", () => {
     harness.decisions.push(false);
     expect(
       await harness.invoke("tool_call", { toolName: "bash", input: { command: "git status" } }),
-    ).toEqual({ block: true, reason: "bash was declined in T4." });
+    ).toEqual({ block: true, reason: "bash was declined in N9." });
     expect(harness.confirmCalls).toHaveLength(1);
   });
 });
@@ -490,7 +490,7 @@ describe("session approval generation", () => {
 
     expect(await harness.invoke("tool_call", forcePush)).toEqual({
       block: true,
-      reason: "bash was declined in T4.",
+      reason: "bash was declined in N9.",
     });
     expect(await harness.invoke("tool_call", forcePush)).toBeUndefined();
     expect(harness.confirmCalls).toHaveLength(2);
@@ -589,7 +589,7 @@ describe("policy denial and dangling symlink properties", () => {
               toolName: "write",
               input: { path: name },
             });
-            expect(decision).toEqual({ block: true, reason: "write was declined in T4." });
+            expect(decision).toEqual({ block: true, reason: "write was declined in N9." });
             expect(harness.confirmCalls).toHaveLength(1);
             expect(harness.confirmCalls[0]!.detail).toContain("could not be resolved");
           } finally {

@@ -240,7 +240,7 @@ function previewProjects(
       updatedAt: "2026-01-01T00:00:00.000Z",
     }) satisfies EnvironmentProject;
   return [
-    project("preview-project-app", "t4code", "T4", "blue"),
+    project("preview-project-app", "t4code", "N9", "blue"),
     project("preview-project-site", "website", "WS", "emerald"),
   ];
 }

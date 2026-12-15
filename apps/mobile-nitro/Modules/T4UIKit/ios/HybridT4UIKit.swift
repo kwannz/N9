@@ -1038,11 +1038,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
     applyPlacement()
   }
 
-  /// T4's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
+  /// N9's primary accent (#006b50 light / #a0ffce dark), matching apps/mobile's tab bar tint.
   static let primaryTintColor = UIColor { traits in
     traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0x34 / 255.0, green: 0x6b / 255.0, blue: 0xf1 / 255.0, alpha: 1)
-      : UIColor(red: 0x1b / 255.0, green: 0x4e / 255.0, blue: 0xd8 / 255.0, alpha: 1)
+      ? UIColor(red: 0xa0 / 255.0, green: 1, blue: 0xce / 255.0, alpha: 1)
+      : UIColor(red: 0, green: 0x6b / 255.0, blue: 0x50 / 255.0, alpha: 1)
   }
 
   private func configureCompose() {

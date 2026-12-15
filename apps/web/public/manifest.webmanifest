@@ -1,12 +1,12 @@
 {
   "id": "/",
-  "name": "T4",
-  "short_name": "T4",
+  "name": "N9",
+  "short_name": "N9",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#161616",
-  "theme_color": "#161616",
+  "background_color": "#102825",
+  "theme_color": "#102825",
   "icons": [
     {
       "src": "/favicon-32x32.png",

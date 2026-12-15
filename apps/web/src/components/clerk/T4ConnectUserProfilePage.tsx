@@ -105,7 +105,7 @@ function T4ConnectEnvironmentRow(props: {
               </p>
               <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
                 <T>
-                  T4 Connect access will be revoked, any managed tunnel will be removed, and a host
+                  N9 Connect access will be revoked, any managed tunnel will be removed, and a host
                   space will become available. Local connections on your devices are not changed.
                 </T>
               </p>
@@ -229,7 +229,7 @@ export function T4ConnectUserProfilePage() {
       toastManager.add({
         type: "success",
         title: gt`Server deregistered`,
-        description: gt`T4 Connect access was revoked and a host space is now available.`,
+        description: gt`N9 Connect access was revoked and a host space is now available.`,
       });
       return;
     }
@@ -284,7 +284,7 @@ export function T4ConnectUserProfilePage() {
 
   return (
     <ClerkUserProfilePage
-      title="T4 Connect"
+      title="N9 Connect"
       description={gt`Environments registered to your account. Connections on this device are managed in Settings.`}
       action={
         <ClerkUserProfileRefreshButton
@@ -300,7 +300,7 @@ export function T4ConnectUserProfilePage() {
         {environmentsState.error ? (
           <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">
             <p className="font-medium text-destructive-foreground">
-              <T>Could not load T4 Connect environments</T>
+              <T>Could not load N9 Connect environments</T>
             </p>
             <p className="mt-1 text-xs text-muted-foreground">{environmentsState.error}</p>
           </div>
@@ -333,11 +333,11 @@ export function T4ConnectUserProfilePage() {
               </EmptyMedia>
               <EmptyHeader>
                 <EmptyTitle>
-                  <T>No T4 Connect environments</T>
+                  <T>No N9 Connect environments</T>
                 </EmptyTitle>
                 <EmptyDescription>
                   <T>
-                    Link an environment from its local Settings to make it available through T4
+                    Link an environment from its local Settings to make it available through N9
                     Connect.
                   </T>
                 </EmptyDescription>

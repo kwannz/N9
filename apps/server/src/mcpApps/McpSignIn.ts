@@ -257,7 +257,7 @@ const make = Effect.gen(function* () {
         throughRunOrdinal: 0,
         keepIf: unfinished,
         reason: "manual_shutdown",
-        detail: `Signed in to ${input.server}; reopening through T4's MCP gateway.`,
+        detail: `Signed in to ${input.server}; reopening through N9's MCP gateway.`,
       });
       if (!released) {
         yield* Effect.logInfo("mcp-sign-in.reopen-deferred", {
@@ -294,7 +294,7 @@ const make = Effect.gen(function* () {
     );
     if (runtime === undefined) return yield* stopped(input.server);
     if (runtime.mcpSignIn === undefined) {
-      return yield* fail(input.server, "This agent can't sign MCP servers in from T4.");
+      return yield* fail(input.server, "This agent can't sign MCP servers in from N9.");
     }
     return { providerThread, mcpSignIn: runtime.mcpSignIn };
   });
@@ -582,7 +582,7 @@ const make = Effect.gen(function* () {
       return yield* fail(name, "Turn on Labs → MCP gateway to sign servers in here.");
     }
     if (unavailable !== undefined || Option.isNone(oauth)) {
-      return yield* fail(name, `T4 can't sign ${name} in for the gateway.`);
+      return yield* fail(name, `N9 can't sign ${name} in for the gateway.`);
     }
     return { server, oauth: oauth.value };
   });
@@ -760,7 +760,7 @@ const make = Effect.gen(function* () {
         yield* oauth.value.signOut(previous).pipe(
           Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
           Effect.mapError((error) =>
-            fail(input.name, `Saved, but T4 couldn't sign out of the old address: ${error.detail}`),
+            fail(input.name, `Saved, but N9 couldn't sign out of the old address: ${error.detail}`),
           ),
         );
       }

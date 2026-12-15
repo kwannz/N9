@@ -19,7 +19,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
 
-/** apps/mobile's Environments page: this device's environments, then T4 Connect's. */
+/** apps/mobile's Environments page: this device's environments, then N9 Connect's. */
 export function EnvironmentsScreen() {
   const theme = useTheme();
   const m = useMessages();

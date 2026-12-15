@@ -48,10 +48,10 @@ export function RemoveT4ConnectEnvironmentDialog({
         openAccountPage();
       }}
     >
-      <T>T4 Connect settings</T>
+      <T>N9 Connect settings</T>
     </InlineButton>
   ) : (
-    gt`T4 Connect settings`
+    gt`N9 Connect settings`
   );
 
   return (
@@ -75,14 +75,14 @@ export function RemoveT4ConnectEnvironmentDialog({
             <AlertDialogDescription>
               {shown.registration === "registered" ? (
                 <T>
-                  It stays on your T4 Connect account and keeps its host space. Deregister it in{" "}
+                  It stays on your N9 Connect account and keeps its host space. Deregister it in{" "}
                   <Var>{accountPageLink}</Var> to free it.
                 </T>
               ) : shown.registration === "unregistered" ? (
-                gt`It's no longer on your T4 Connect account.`
+                gt`It's no longer on your N9 Connect account.`
               ) : (
                 <T>
-                  This doesn't change your T4 Connect account. To deregister it there, use{" "}
+                  This doesn't change your N9 Connect account. To deregister it there, use{" "}
                   <Var>{accountPageLink}</Var>.
                 </T>
               )}

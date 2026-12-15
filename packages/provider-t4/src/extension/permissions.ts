@@ -432,7 +432,7 @@ export function createT4HarnessPermissionEnforcer(
       }
       return approved
         ? await revalidatePendingWrite(event)
-        : { block: true, reason: `${event.toolName} was declined in T4.` };
+        : { block: true, reason: `${event.toolName} was declined in N9.` };
     } catch {
       // 绑定层自身的任何错误都 fail closed：先询问一次，而不是放行。
       try {
@@ -443,9 +443,9 @@ export function createT4HarnessPermissionEnforcer(
         );
         return approved
           ? await revalidatePendingWrite(event)
-          : { block: true, reason: `${event.toolName} was declined in T4.` };
+          : { block: true, reason: `${event.toolName} was declined in N9.` };
       } catch {
-        return { block: true, reason: `${event.toolName} was declined in T4.` };
+        return { block: true, reason: `${event.toolName} was declined in N9.` };
       }
     }
   };

@@ -957,7 +957,7 @@ const make = Effect.gen(function* () {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
             reason: "not-found",
-            detail: "No project in T4 holds that local issue.",
+            detail: "No project in N9 holds that local issue.",
           });
         }
         return {
@@ -1024,7 +1024,7 @@ const make = Effect.gen(function* () {
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
-            detail: `No project in T4 is on ${link.host}. Add any ${link.host} project to read its issues.`,
+            detail: `No project in N9 is on ${link.host}. Add any ${link.host} project to read its issues.`,
           });
         }
         return found.resolved;

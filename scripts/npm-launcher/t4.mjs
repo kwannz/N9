@@ -64,7 +64,7 @@ async function download(url, file) {
         shown = step;
         const percent = total ? ` ${step}%` : "";
         process.stderr.write(
-          `\r\x1b[2Kt3: downloading T4 ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
+          `\r\x1b[2KN9: downloading N9 ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
         );
       }
     }
@@ -178,7 +178,7 @@ async function main() {
   const key = `${process.platform}-${process.arch}`;
   if (!SUPPORTED.includes(key)) {
     throw new Error(
-      `no T4 CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
+      `no N9 CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
         "The desktop app is at https://github.com/pingdotgg/t4code/releases",
     );
   }
@@ -192,7 +192,7 @@ async function main() {
     process.argv.slice(2),
     {
       stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
-      // The executable lives in the T4 home, so this is how it knows npm launched it.
+      // The executable lives in the N9 home, so this is how it knows npm launched it.
       env: { ...process.env, T4CODE_NPM_LAUNCHER_PATH: import.meta.filename },
     },
   );
@@ -240,7 +240,7 @@ function killTree(child) {
 
 function executableError(key, detail) {
   return new Error(
-    `could not run T4 ${version} for ${key}: ${detail}` +
+    `could not run N9 ${version} for ${key}: ${detail}` +
       (process.platform === "linux"
         ? "\nThe Linux release requires glibc; musl-based systems such as Alpine are not supported. Use a glibc-based Linux environment."
         : ""),

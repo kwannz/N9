@@ -1,4 +1,6 @@
-// Coordinates in the original 640 × 380 illustration.
+// 为两端欢迎页计算背景、轨道和像素猫的单帧变换。
+// React Native 的 worklet 和 Nitro 的动画回调共用此函数，不能依赖平台 API。
+// 坐标基于 640 × 380，入场结束后仅更新背景、星芒和像素猫。
 const orbits = [
   [322, 155, 185, 44, -18],
   [312, 159, 215, 68, 14],
@@ -23,9 +25,30 @@ export const layers = [
   ...lights.map((_, index) => ({ name: "trail", width: 80, height: 4, index }) as const),
   ...lights.map((_, index) => ({ name: "light", width: 64, height: 64, index }) as const),
   { name: "mark", width: 140, height: 108 },
+  { name: "eyes", width: 140, height: 108 },
   { name: "spark", width: 128, height: 44 },
 ] as const;
 type Layer = (typeof layers)[number];
+
+export function hasIdleMotion(layer: Layer) {
+  return (
+    layer.name === "horizon" ||
+    layer.name === "spark" ||
+    layer.name === "mark" ||
+    layer.name === "eyes"
+  );
+}
+
+// 眨眼时保留细线，眼睛上下沿同步移动，不切换可见性。
+function blinkAmount(ms: number) {
+  "worklet";
+  const phase = ms % 32000;
+  for (const start of [1400, 5910, 12420, 15570, 21110, 27900]) {
+    if (phase < start) break;
+    if (phase < start + 280) return 0.76 * Math.sin(Math.PI * ((phase - start) / 280)) ** 2;
+  }
+  return 0;
+}
 
 function step(ms: number, begin: number, length: number) {
   "worklet";
@@ -57,17 +80,28 @@ export function motion(layer: Layer, ms: number) {
   ) => ({ x: x - layer.width / 2, y: y - layer.height / 2, opacity, scaleX, scaleY, rotation });
   const rise = 32 * (1 - ease(step(ms, 0, 1120)));
   const dawn = smooth(step(ms, 0, 970));
-  if (layer.name === "horizon") return position(320, 190 + rise, 0.28 + 0.72 * dawn);
+  if (layer.name === "horizon") {
+    const drift = Math.sin((Math.PI * Math.max(0, ms - duration)) / 16000) ** 2;
+    const zoom = 1 + 0.045 * (1 - smooth(step(ms, 0, duration))) + 0.04 * drift;
+    return position(320, 190 + rise, 0.28 + 0.72 * dawn, zoom);
+  }
   if (layer.name === "orbits") {
     const t = ease(step(ms, 90, 1240));
     return position(320, 135 + rise, smooth(step(ms, 80, 860)), 0.78 + 0.22 * t, 0.6 + 0.4 * t);
   }
-  if (layer.name === "mark") {
+  if (layer.name === "mark" || layer.name === "eyes") {
     const t = ease(step(ms, 140, 1240));
-    return position(320, 136 + (1 - t) * 32, smooth(step(ms, 135, 550)), 0.87 + 0.13 * t);
+    const jump = 10 * Math.sin(Math.PI * step(ms, 420, 820)) ** 2;
+    const lift = 4 * Math.sin((Math.PI * Math.max(0, ms - duration)) / 4800) ** 2;
+    const scale = 0.87 + 0.13 * t;
+    const blink = layer.name === "eyes" ? blinkAmount(ms) : 0;
+    // 以三倍图中的眼睛中心为轴压缩，避免眨眼时向上偏移。
+    const y = 136 + (1 - t) * 32 - jump - lift + ((188.2 - 162) / 3) * blink;
+    return position(320, y, smooth(step(ms, 135, 550)), scale, scale * (1 - blink));
   }
   if (layer.name === "spark") {
-    const x = 205 + 172 * ease(step(ms, 140, 1330));
+    const drift = Math.sin((Math.PI * Math.max(0, ms - duration)) / 24000) ** 2;
+    const x = 205 + 172 * ease(step(ms, 140, 1330)) - 114 * drift;
     const flare = 0.7 + 0.3 * dawn + 0.53 * Math.sin(Math.PI * step(ms, 250, 1300)) ** 4;
     return position(x, 826 - Math.sqrt(598 ** 2 - (x - 320) ** 2) + rise, 0.6 + 0.4 * dawn, flare);
   }

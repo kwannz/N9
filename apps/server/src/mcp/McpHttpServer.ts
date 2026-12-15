@@ -164,7 +164,7 @@ const unauthorized = (input: {
   return HttpServerResponse.jsonUnsafe(
     {
       error: "invalid_mcp_credential",
-      message: "A valid T4 MCP credential is required.",
+      message: "A valid N9 MCP credential is required.",
     },
     {
       status: 401,

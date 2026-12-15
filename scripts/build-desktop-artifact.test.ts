@@ -193,7 +193,7 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   const stageDistDir = path.join(tempDir, "dist");
   const resourcesDir = path.join(
     stageDistDir,
-    input.resourcesPath ?? "mac-arm64/T4.app/Contents/Resources",
+    input.resourcesPath ?? "mac-arm64/N9.app/Contents/Resources",
   );
   yield* fs.makeDirectory(resourcesDir, { recursive: true });
   yield* Effect.promise(() =>
@@ -392,8 +392,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(config.publish, [
           { provider: "generic", url: "https://t4.codes/t4" },
         ]);
-        assert.equal(config.productName, "T4");
-        assert.equal(resolveDesktopProductName("1.2.3-nightly.20261214.1"), "T4");
+        assert.equal(config.productName, "N9");
+        assert.equal(resolveDesktopProductName("1.2.3-nightly.20261214.1"), "N9");
         assert.equal(
           renderGenericAppUpdateYml("https://t4.codes/t4/"),
           "provider: generic\nurl: https://t4.codes/t4\n",

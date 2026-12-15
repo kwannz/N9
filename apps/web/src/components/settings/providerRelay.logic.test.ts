@@ -31,6 +31,7 @@ import {
   relayPresetModelMetadata,
   relayPresetSelectedModels,
   relayPresetsForRuntime,
+  codexRelayPresets,
   selectAllDiscoveredRelayModels,
   toggleDiscoveredRelayModel,
   type CliRelaySettingsDraft,
@@ -492,14 +493,14 @@ describe("applyCliRelayEnvironment invariants", () => {
   );
 });
 
-describe("relay station presets for Claude Code and T4 Harness", () => {
+describe("relay station presets for Claude Code and N9 Harness", () => {
   const presetById = (id: string) => {
     const preset = RELAY_STATION_PRESETS.find((candidate) => candidate.id === id);
     expect(preset).toBeDefined();
     return preset!;
   };
 
-  it("exposes the DeepSeek embedded Claude Code profile while keeping T4 defaults backward-compatible", () => {
+  it("exposes the DeepSeek embedded Claude Code profile while keeping N9 defaults backward-compatible", () => {
     const deepseek = presetById("deepseek");
     expect(deepseek).toMatchObject({
       displayName: "DeepSeek",
@@ -517,7 +518,7 @@ describe("relay station presets for Claude Code and T4 Harness", () => {
     });
   });
 
-  it("keeps every preset's Anthropic endpoint, placeholder and T4 endpoint accurate", () => {
+  it("keeps every preset's Anthropic endpoint, placeholder and N9 endpoint accurate", () => {
     expect(presetById("newapi-openai")).toMatchObject({
       supportsClaudeCode: true,
       claudeBaseUrl: null,
@@ -549,9 +550,30 @@ describe("relay station presets for Claude Code and T4 Harness", () => {
       protocol: "openai-responses",
       baseUrlPlaceholder: "https://your-relay.example.com/v1",
     });
+    expect(presetById("noexp")).toMatchObject({
+      supportsClaudeCode: true,
+      claudeBaseUrl: "https://ai.noexp.net",
+      protocol: "openai-responses",
+      defaultBaseUrl: "https://ai.noexp.net/v1",
+      codexBaseUrl: "https://ai.noexp.net/v1",
+    });
   });
 
-  it("filters Responses-only presets out of Claude Code while keeping all presets for T4 Harness", () => {
+  it("offers Codex only presets with a fixed Responses endpoint", () => {
+    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["noexp"]);
+    fc.assert(
+      fc.property(fc.constantFrom(...RELAY_STATION_PRESETS), (preset) => {
+        const offered = codexRelayPresets().includes(preset);
+        expect(offered).toBe(preset.codexBaseUrl !== null);
+        if (offered) {
+          expect(cliRelayBaseUrlError(preset.codexBaseUrl ?? "")).toBeNull();
+          expect(preset.protocol).toBe("openai-responses");
+        }
+      }),
+    );
+  });
+
+  it("filters Responses-only presets out of Claude Code while keeping all presets for N9 Harness", () => {
     const claudePresets = relayPresetsForRuntime("claudeAgent");
     expect(claudePresets.length).toBeGreaterThan(0);
     expect(claudePresets.every((preset) => preset.supportsClaudeCode)).toBe(true);

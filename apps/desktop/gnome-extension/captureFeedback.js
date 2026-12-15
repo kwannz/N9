@@ -54,7 +54,7 @@ export class CaptureFeedback {
       }
     } catch (error) {
       this._clearActors();
-      console.warn(`T4 capture effects unavailable: ${error.message}`);
+      console.warn(`N9 capture effects unavailable: ${error.message}`);
     }
     return Boolean(this._actor);
   }
@@ -108,7 +108,7 @@ export class CaptureFeedback {
         check();
       }));
     if (this._owned(sender) !== session || !target)
-      throw new Error("T4's window is not available for activation.");
+      throw new Error("N9's window is not available for activation.");
     session.target = target;
     Main.activateWindow(target, global.get_current_time());
   }

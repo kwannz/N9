@@ -450,7 +450,7 @@ describe("T4 Harness models config", () => {
       } else {
         assert.equal(
           JSON.parse(yield* fs.readFileString(file)).providers["t4-harness"].name,
-          "T4 Harness",
+          "N9 Harness",
         );
       }
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -468,7 +468,7 @@ describe("T4 Harness models config", () => {
       const parsed = JSON.parse(yield* fs.readFileString(file)) as {
         providers: Record<string, { name: string }>;
       };
-      assert.equal(parsed.providers["t4-harness"]?.name, "T4 Harness");
+      assert.equal(parsed.providers["t4-harness"]?.name, "N9 Harness");
     }).pipe(
       Effect.provideService(HostProcess.Platform, "win32"),
       Effect.provide(NodeServices.layer),

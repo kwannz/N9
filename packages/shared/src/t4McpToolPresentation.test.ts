@@ -21,6 +21,7 @@ describe("resolveT4McpToolPresentation", () => {
         "t4_code/",
         "t4code:",
         "mcp_t4-code_",
+        "N9 ",
         "T4 ",
         "t4-code · ",
       ]) {

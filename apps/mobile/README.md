@@ -1,4 +1,4 @@
-# T4 Mobile
+# N9 Mobile
 
 > [!NOTE]
 > To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
@@ -10,13 +10,13 @@
 
 This app has three variants:
 
-- `development`: Expo dev client, installable side-by-side as `T4 Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `T4 Preview`
-- `production`: store/release build as `T4`
+- `development`: Expo dev client, installable side-by-side as `N9 Dev`
+- `preview`: persistent internal preview build, installable side-by-side as `N9 Preview`
+- `production`: store/release build as `N9`
 
 Run commands from `apps/mobile`.
 
-T4 Connect is optional and disabled in a fresh clone. Public configuration belongs in the
+N9 Connect is optional and disabled in a fresh clone. Public configuration belongs in the
 repository-root `.env` or `.env.local`, not an `apps/mobile/.env` file. See
 [`../../.env.example`](../../.env.example).
 

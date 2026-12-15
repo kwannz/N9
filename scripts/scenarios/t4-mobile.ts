@@ -36,7 +36,7 @@ const devClientPath = Effect.gen(function* () {
     yield* HostProcess.HomeDirectory,
     ".cache/t4code/native-clients/artifacts/ios/development",
     fingerprint,
-    "T4CodeDev.app",
+    "N9Dev.app",
   );
 });
 

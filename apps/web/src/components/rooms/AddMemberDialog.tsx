@@ -403,7 +403,7 @@ export function AddMemberDialog(props: {
                 />
                 <span className="flex flex-col gap-0.5">
                   <span>
-                    <T>Auto-create dedicated thread for this T4 Bot</T>
+                    <T>Auto-create dedicated thread for this N9 Bot</T>
                   </span>
                   <span className="text-xs text-muted-foreground">
                     <T>

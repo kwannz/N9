@@ -127,14 +127,14 @@ it("selects the native adapter without needing a portal or GNOME extension", asy
   expect(await NodeFSP.stat(NodePath.dirname(capturePath!)).catch(() => undefined)).toBeUndefined();
 });
 
-it("does not activate T4 until requested, then matches PID and title", async () => {
+it("does not activate N9 until requested, then matches PID and title", async () => {
   const snapshot = await captureNiriWindow(socketPath);
   expect(calls.some((call) => typeof call !== "string" && call.Action.FocusWindow)).toBe(false);
   windows = [
-    { ...window, id: 1, pid: 999, title: "T4" },
-    { ...window, id: 2, pid: process.pid, title: "Other T4" },
-    { ...window, id: 3, pid: process.pid, title: "T4" },
+    { ...window, id: 1, pid: 999, title: "N9" },
+    { ...window, id: 2, pid: process.pid, title: "Other N9" },
+    { ...window, id: 3, pid: process.pid, title: "N9" },
   ];
-  await snapshot.feedback!.activate("T4");
+  await snapshot.feedback!.activate("N9");
   expect(calls).toContainEqual({ Action: { FocusWindow: { id: 3 } } });
 });

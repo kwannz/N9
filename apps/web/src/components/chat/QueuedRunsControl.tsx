@@ -633,7 +633,7 @@ function QueuedMessage(props: {
     <>
       {attribution === "t4code" ? (
         <p className="me-1 text-2xs text-muted-foreground/70">
-          <T>Sent by T4</T>
+          <T>Sent by N9</T>
         </p>
       ) : null}
       {presentation?.guestName === undefined ? null : (

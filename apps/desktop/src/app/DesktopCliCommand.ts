@@ -301,7 +301,7 @@ export const make = Effect.gen(function* () {
       // PATH would split the folder at the `;`, leaving two wrong entries behind.
       if (binDirectory.includes(";")) {
         return yield* fail(
-          `T4 cannot put ${binDirectory} on PATH because it has a ";". Run ${launcher} directly.`,
+          `N9 cannot put ${binDirectory} on PATH because it has a ";". Run ${launcher} directly.`,
         );
       }
       const entries = pathEntries(yield* readUserPath, ";");
@@ -427,15 +427,15 @@ export const make = Effect.gen(function* () {
       return yield* fail("Install the t4 command first.");
     }
     const setup = startupLine(installed.value);
-    if (setup === undefined) return yield* fail("T4 cannot add t4 to this shell's PATH.");
+    if (setup === undefined) return yield* fail("N9 cannot add t4 to this shell's PATH.");
     const shadowedBy = yield* foreignFirstOnPath;
     if (Option.isSome(shadowedBy)) {
-      return yield* fail(`Another t4 at ${shadowedBy.value} runs first; T4 leaves it in place.`);
+      return yield* fail(`Another t4 at ${shadowedBy.value} runs first; N9 leaves it in place.`);
     }
     if (!(yield* folderOnPath(installed.value)) && !(yield* hasLine(setup))) {
       yield* fs.makeDirectory(path.dirname(setup.path), { recursive: true }).pipe(
         Effect.andThen(
-          fs.writeFileString(setup.path, `\n# Added by T4\n${setup.line}\n`, { flag: "a" }),
+          fs.writeFileString(setup.path, `\n# Added by N9\n${setup.line}\n`, { flag: "a" }),
         ),
         Effect.mapError(() => fail(`Could not add t4 to ${setup.file}.`)),
       );
@@ -456,7 +456,7 @@ export const make = Effect.gen(function* () {
       if (existing !== undefined) {
         const target = yield* fs.readLink(existing).pipe(Effect.option);
         if (Option.getOrUndefined(target) !== launcher) {
-          return yield* logInfo("left another T4 app's t4 command in place", {
+          return yield* logInfo("left another N9 app's t4 command in place", {
             existing,
           });
         }

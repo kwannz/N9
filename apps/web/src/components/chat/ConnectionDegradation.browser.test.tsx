@@ -8,7 +8,7 @@ import { ConnectionDegradationStatus } from "./ConnectionDegradation";
 
 const diagnosis: ConnectionDiagnosis = {
   headline: "Mac mini is unreachable",
-  hops: [{ hop: "server", label: "T4 on Mac mini", result: "failed" }],
+  hops: [{ hop: "server", label: "N9 on Mac mini", result: "failed" }],
   steps: ["Wake the host"],
   facts: [],
   moreInfoUrl: null,

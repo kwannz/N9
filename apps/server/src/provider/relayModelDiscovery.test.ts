@@ -1447,6 +1447,22 @@ describe("relay model discovery responses", () => {
     ]);
   });
 
+  it("falls back to max_context_window only when context_window is absent", () => {
+    expect(
+      parseDiscoveredRelayModels({
+        data: [
+          { id: "declared", context_window: 400_000, max_context_window: 1_000_000 },
+          { id: "max-only", max_context_window: 1_000_000 },
+          { id: "unknown", context_window: null, max_context_window: 1_000_000 },
+        ],
+      }),
+    ).toEqual([
+      { id: "declared", contextWindow: 400_000 },
+      { id: "max-only", contextWindow: 1_000_000 },
+      { id: "unknown" },
+    ]);
+  });
+
   it.effect("rejects a content-length above 4 MiB and cancels the body", () =>
     Effect.gen(function* () {
       let cancelled = false;

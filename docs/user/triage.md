@@ -1,6 +1,6 @@
 # Triage an issue
 
-Let your own coding agent investigate a T4 problem—reading local logs/state, inspecting the source for your installed version, checking known issues, and helping draft a GitHub issue. The agent always asks before applying fixes or posting anything.
+Let your own coding agent investigate an N9 problem—reading local logs/state, inspecting the source for your installed version, checking known issues, and helping draft a GitHub issue. The agent always asks before applying fixes or posting anything.
 
 ## In the app
 
@@ -17,4 +17,4 @@ npx t4 triage --agent codex --model <model-id>
 npx t4 triage --agent antigravity
 ```
 
-Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; T4's managed ACP runtime does not include the standalone terminal CLI).
+Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; N9's managed ACP runtime does not include the standalone terminal CLI).

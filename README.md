@@ -1,19 +1,21 @@
-<h1 align="center">T4 — personal build</h1>
+<p align="center"><img src="./assets/prod/logo.svg" width="96" height="96" alt="N9" /></p>
 
-<p align="center">A private, local-only build of T4.</p>
+<h1 align="center">N9 — personal build</h1>
+
+<p align="center">A private, local-only build of N9.</p>
 
 This checkout is a personal fork, not an official release. It carries no license files or
-third-party notices, no product analytics or telemetry, no T4 Connect relay, and no update
-checks. The name is kept only as an internal label.
+third-party notices, no product analytics or telemetry, no N9 Connect relay, and no update
+checks. The CLI remains `t4` and existing profiles stay in `~/.t4`.
 
-T4 runs the coding agents on your machine and gives them one fast interface. It works with
+N9 runs the coding agents on your machine and gives them one fast interface. It works with
 Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any
-[ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T4 can
+[ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, N9 can
 control it.
 
 ## What you get
 
-- **Your subscriptions.** T4 does not resell tokens. It drives the agents you are already signed in to.
+- **Your subscriptions.** N9 does not resell tokens. It drives the agents you are already signed in to.
 - **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
 - **Desktop, web, and phone.** One server, and every client shows the same threads. The mobile clients connect directly; there is no hosted relay.
 - **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
@@ -46,9 +48,9 @@ the CLI.
 
 ### Sign in to an agent
 
-T4 needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+N9 needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T4](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install N9](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
 
 ## Documentation
 

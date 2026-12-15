@@ -6,7 +6,7 @@ This is a personal build with no telemetry. Nothing is collected and nothing lea
 - No crash reports, connection traces, or agent feedback are uploaded.
 - No OTLP export: traces, metrics, and logs stay in the local files under the server's state
   directory.
-- No update checks, release lookups, or T4-hosted relay connections.
+- No update checks, release lookups, or N9-hosted relay connections.
 
 The only outbound connections are the ones you start: your coding agents' provider APIs and any
 Git remotes you use.

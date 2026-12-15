@@ -443,7 +443,7 @@ export default function SideThreadPane(props: {
       ) : (
         <SubagentPaneHeader
           title={title}
-          backLabel={isT4BotsThread ? gt`Back to T4 Bots` : undefined}
+          backLabel={isT4BotsThread ? gt`Back to N9 Bots` : undefined}
           onBackToSubagents={
             isT4BotsThread
               ? backToT4Bots

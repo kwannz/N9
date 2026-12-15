@@ -80,7 +80,7 @@ export function SettingsLabsRouteScreen() {
           icon="bolt.circle"
           capability="fastWorktreeCheckout"
           setting="fastWorktreeCheckout"
-          description={gt`On a Mac, clone new worktrees from a checkout cached in the T4 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+          description={gt`On a Mac, clone new worktrees from a checkout cached in the N9 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
         <MachineBetaSection
           title={gt`Background compaction`}
@@ -89,7 +89,7 @@ export function SettingsLabsRouteScreen() {
           description={m(backgroundCompactionDescription)}
         />
         <MachineBetaSection
-          title={gt`T4 Harness`}
+          title={gt`N9 Harness`}
           icon="bolt.circle"
           setting="t4HarnessEnabled"
           description={gt`Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.`}
@@ -300,7 +300,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly label: string;
   readonly description: string;
 }> = [
-  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the T4 team.") },
+  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the N9 team.") },
   {
     mode: "on-request",
     label: msg("When I ask"),
@@ -309,7 +309,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "auto",
     label: msg("Automatic"),
-    description: msg("Agents also report T4 problems they hit on their own."),
+    description: msg("Agents also report N9 problems they hit on their own."),
   },
 ];
 
@@ -368,7 +368,7 @@ function AgentFeedbackSection() {
       })}
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
-          Reports go to the T4 team. A report you ask for is shown to you first in a card, with an
+          Reports go to the N9 team. A report you ask for is shown to you first in a card, with an
           outline of recent turns. Turn on Include the conversation there to add the messages of the
           turns the report is about.
         </T>

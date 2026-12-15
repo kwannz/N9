@@ -68,7 +68,7 @@ function checkForkMigrationHistory(databasePath: string): { readonly reason?: st
     const future = rows.findLast((row) => row.id > maxManifestId);
     if (future !== undefined) {
       return {
-        reason: `This T4 build does not support database fork migration ${future.id}_${future.name}. Its latest fork migration is ${maxManifestId}. Start the build that wrote the database or update to a release that includes this migration.`,
+        reason: `This N9 build does not support database fork migration ${future.id}_${future.name}. Its latest fork migration is ${maxManifestId}. Start the build that wrote the database or update to a release that includes this migration.`,
       };
     }
     const recorded = new Map(rows.map((row) => [row.id, row.name]));

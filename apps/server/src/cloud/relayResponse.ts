@@ -29,7 +29,7 @@ export function relayRequestError(cause: unknown): RelayRequestError {
     ? cause
     : new RelayRequestError({
         rejection: "unavailable",
-        description: `Could not complete the T4 Connect relay request. ${relayFailureReason(cause)} Check this machine's network connection and relay availability, then retry.`,
+        description: `Could not complete the N9 Connect relay request. ${relayFailureReason(cause)} Check this machine's network connection and relay availability, then retry.`,
       });
 }
 
@@ -69,16 +69,16 @@ export function relayRetryAfterMillis(error: unknown): number | undefined {
 function recoveryHint(error: RelayProtectedError): string {
   switch (error._tag) {
     case "RelayEnvironmentLinkLimitExceededError":
-      return "Unlink an unused environment in T4 Connect, then restart T4 on this machine.";
+      return "Unlink an unused environment in N9 Connect, then restart N9 on this machine.";
     case "RelayAuthInvalidError":
-      return "Run `t4 connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `t4 connect logout`, then run `t4 connect` again. Restart T4 after signing in.";
+      return "Run `t4 connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `t4 connect logout`, then run `t4 connect` again. Restart N9 after signing in.";
     case "RelayEnvironmentLinkProofInvalidError":
       if (error.reason === "environment_key_mismatch") {
-        return "T4 Connect already has this environment linked with a different key. Unlink it in T4 Connect, then restart T4 on this machine.";
+        return "N9 Connect already has this environment linked with a different key. Unlink it in N9 Connect, then restart N9 on this machine.";
       }
-      return "Check this machine's date and time, update T4, then restart it.";
+      return "Check this machine's date and time, update N9, then restart it.";
     case "RelayEnvironmentLinkProofExpiredError":
-      return "Check this machine's date and time, update T4, then restart it.";
+      return "Check this machine's date and time, update N9, then restart it.";
     default:
       return "Retry when the relay is available. If this continues, include the trace ID when reporting it.";
   }
@@ -94,8 +94,8 @@ export const filterRelayResponse = Effect.fn("cloud.filter_relay_response")(func
   const ray = response.headers["cf-ray"];
   const requestId = ray && /^[a-zA-Z0-9-]{1,128}$/.test(ray) ? ` Cloudflare Ray ID: ${ray}.` : "";
   const description = Option.isSome(decoded)
-    ? `T4 Connect: ${decoded.value.message}. ${recoveryHint(decoded.value)} Trace ID: ${decoded.value.traceId}.`
-    : `T4 Connect relay returned HTTP ${response.status} without a recognized error response. Check relay access and any proxy or firewall restrictions, then restart T4.${requestId}`;
+    ? `N9 Connect: ${decoded.value.message}. ${recoveryHint(decoded.value)} Trace ID: ${decoded.value.traceId}.`
+    : `N9 Connect relay returned HTTP ${response.status} without a recognized error response. Check relay access and any proxy or firewall restrictions, then restart N9.${requestId}`;
 
   // Only a schema-decoded expired-proof 401 is retryable for clock skew; every other 401 is permanent.
   if (

@@ -140,14 +140,14 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
           try: () => readCachedClerkToken(nowMillis),
           catch: (cause) =>
             new ManagedRelaySessionError({
-              ...translatableMessage(msg("Could not obtain the T4 Connect session token.")),
+              ...translatableMessage(msg("Could not obtain the N9 Connect session token.")),
               cause,
             }),
         }).pipe(Effect.timeoutOption(CLERK_TOKEN_READ_TIMEOUT_MS));
         if (Option.isSome(token)) return token.value;
       }
       return yield* new ManagedRelaySessionError(
-        translatableMessage(msg("Timed out obtaining the T4 Connect session token.")),
+        translatableMessage(msg("Timed out obtaining the N9 Connect session token.")),
       );
     }),
   };
@@ -202,17 +202,17 @@ function readSessionClerkToken(
       (token): token is string => Boolean(token),
       () =>
         new ManagedRelaySessionError(
-          translatableMessage(msg("The T4 Connect session token is unavailable.")),
+          translatableMessage(msg("The N9 Connect session token is unavailable.")),
         ),
     ),
   );
 }
 
 const SIGN_IN_BEFORE = {
-  deregister: msg("Sign in to T4 Connect before deregistering an environment."),
-  "link-t4chat": msg("Sign in to T4 Connect before linking T4 Chat."),
-  "unlink-t4chat": msg("Sign in to T4 Connect before unlinking T4 Chat."),
-  "decide-host-request": msg("Sign in to T4 Connect before adding or rejecting a machine."),
+  deregister: msg("Sign in to N9 Connect before deregistering an environment."),
+  "link-t4chat": msg("Sign in to N9 Connect before linking T4 Chat."),
+  "unlink-t4chat": msg("Sign in to N9 Connect before unlinking T4 Chat."),
+  "decide-host-request": msg("Sign in to N9 Connect before adding or rejecting a machine."),
 };
 
 function requireSessionClerkToken(
@@ -282,7 +282,7 @@ function requireClerkToken(
   if (!session || session.accountId !== accountId) {
     return Effect.fail(
       new ManagedRelaySessionError(
-        translatableMessage(msg("Sign in to T4 Connect before loading relay data.")),
+        translatableMessage(msg("Sign in to N9 Connect before loading relay data.")),
       ),
     );
   }
@@ -301,7 +301,7 @@ function describeManagedRelayFailure(cause: Cause.Cause<unknown>): {
   }
   return error instanceof Error
     ? { ...messageFromError(error), traceId }
-    : { ...translatableMessage(msg("Could not load T4 Connect data.")), traceId };
+    : { ...translatableMessage(msg("Could not load N9 Connect data.")), traceId };
 }
 
 export function readManagedRelaySnapshotState<A>(

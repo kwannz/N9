@@ -5,7 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { RelayConnectionRegistration } from "./catalog.ts";
+import * as Socket from "effect/socket/Socket";
+import { type ConnectionCatalogEntry, RelayConnectionRegistration } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { RelayConnectionTarget } from "./model.ts";
 
@@ -18,6 +19,7 @@ import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
+import { CurrentE2eeRouter, E2eePlatform, makeE2eeTransport } from "../e2ee/router.ts";
 
 export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
   function* () {
@@ -176,7 +178,7 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
               )
               .pipe(
                 Effect.catch((error) =>
-                  Effect.logWarning("Could not save a discovered T4 Connect environment.", {
+                  Effect.logWarning("Could not save a discovered N9 Connect environment.", {
                     environmentId,
                     error,
                   }),
@@ -188,6 +190,26 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
     );
   },
 );
+
+/**
+ * Hands the E2EE router the platform's raw socket and crypto, and keeps its pins to the saved
+ * routes so a removed route's address stops being pinned. Without a socket constructor the
+ * router stays unconfigured and pinned requests fail rather than go out in the clear.
+ */
+const syncE2eePins = Effect.fn("connection.syncE2eePins")(function* (
+  registry: EnvironmentRegistry.EnvironmentRegistry["Service"],
+) {
+  const router = yield* CurrentE2eeRouter;
+  const platform = yield* E2eePlatform;
+  const webSocketConstructor = yield* Effect.serviceOption(Socket.WebSocketConstructor);
+  if (Option.isSome(webSocketConstructor)) {
+    router.configure(makeE2eeTransport(webSocketConstructor.value, platform));
+  }
+  const sync = (entries: ReadonlyMap<unknown, ConnectionCatalogEntry>) =>
+    Effect.sync(() => router.syncSaved([...entries.values()].flatMap(connectionRoutes)));
+  yield* sync(yield* SubscriptionRef.get(registry.entries));
+  yield* SubscriptionRef.changes(registry.entries).pipe(Stream.runForEach(sync), Effect.forkScoped);
+});
 
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
@@ -216,6 +238,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
+      yield* syncE2eePins(registry);
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);

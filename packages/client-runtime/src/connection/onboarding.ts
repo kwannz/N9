@@ -5,7 +5,8 @@ import type {
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
 } from "@t4tools/contracts";
-import { resolveRemotePairingTarget } from "@t4tools/shared/remote";
+import { readHashParams, resolveRemotePairingTarget } from "@t4tools/shared/remote";
+import { decodeHostKeyParam } from "@t4tools/shared/remoteE2ee/tunnel";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -39,7 +40,12 @@ import {
   SshConnectionRegistration,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
+import {
+  e2eeRefusalError,
+  mapRemoteDpopEnvironmentError,
+  mapRemoteEnvironmentError,
+} from "./errors.ts";
+import { CurrentE2eeRouter } from "../e2ee/router.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
@@ -66,6 +72,8 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  /** The host key from the link's `e2ee` fragment param, when the link was parsed elsewhere. */
+  readonly hostE2eeKey?: string;
 }
 
 export interface SshConnectionInput {
@@ -147,10 +155,49 @@ function differentMachineError(label: string) {
   });
 }
 
+/** The pinned host key a pairing carries, from the input or the link's fragment. */
+export function pairingHostE2eeKey(input: PairingConnectionInput): string | undefined {
+  if (input.hostE2eeKey !== undefined) return input.hostE2eeKey;
+  if (input.pairingUrl === undefined) return undefined;
+  try {
+    return readHashParams(new URL(input.pairingUrl)).get("e2ee")?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * With a pinned host key, every request of the pairing, the one-time code included, goes
+ * through the encrypted tunnel, and a host that cannot prove the key blocks the pairing.
+ */
 export const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
+  const hostE2eeKey = pairingHostE2eeKey(input);
+  if (hostE2eeKey === undefined) return yield* redeemPairing(input, target, undefined);
+  if (decodeHostKeyParam(hostE2eeKey) === null) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("The pairing link's encryption key is invalid.")),
+    });
+  }
+  const router = yield* CurrentE2eeRouter;
+  return yield* Effect.acquireUseRelease(
+    Effect.sync(() => router.lease(target.httpBaseUrl, hostE2eeKey)),
+    () =>
+      redeemPairing(input, target, hostE2eeKey).pipe(
+        Effect.mapError((error) => e2eeRefusalError(router, target) ?? error),
+      ),
+    (release) => Effect.sync(release),
+  );
+});
+
+const redeemPairing = Effect.fnUntraced(function* (
+  input: PairingConnectionInput,
+  target: Effect.Success<ReturnType<typeof resolvePairingTarget>>,
+  hostE2eeKey: string | undefined,
+) {
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
@@ -175,6 +222,7 @@ export const preparePairingRegistration = Effect.fn(
       label: descriptor.label,
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
+      ...(hostE2eeKey === undefined ? {} : { hostE2eeKey }),
     }),
   };
   // The registry checks again under its lease; this early check keeps a refused code unspent.
@@ -282,7 +330,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       learned?._tag !== "BearerConnectionProfile"
     ) {
       return yield* directPairingError(
-        msg("Only an address T4 Connect found can be paired directly."),
+        msg("Only an address N9 Connect found can be paired directly."),
       );
     }
     const mintCode = Effect.gen(function* () {
@@ -299,11 +347,11 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       );
       if (!signsInThroughConnect(active)) {
         return yield* directPairingError(
-          msg("Connect to this environment through T4 Connect before pairing directly."),
+          msg("Connect to this environment through N9 Connect before pairing directly."),
         );
       }
       if (!supportsDirectPairing(prepared.descriptor)) {
-        return yield* directPairingError(msg("Update T4 on this environment to pair directly."));
+        return yield* directPairingError(msg("Update N9 on this environment to pair directly."));
       }
       return yield* executeConnectedEnvironmentHttpRequest({
         group: "auth",
@@ -363,7 +411,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
     });
     const directPairing = { generation, routeId: input.routeId };
     if (!(yield* registry.register(registration, { directPairing }))) {
-      return yield* directPairingError(msg("You signed out of T4 Connect while pairing."));
+      return yield* directPairingError(msg("You signed out of N9 Connect while pairing."));
     }
   },
 );
@@ -473,6 +521,10 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       ...(entry.profile.value.pairedOver === undefined
         ? {}
         : { pairedOver: entry.profile.value.pairedOver }),
+      // The same host answers at its new address, with the same key.
+      ...(entry.profile.value.hostE2eeKey === undefined
+        ? {}
+        : { hostE2eeKey: entry.profile.value.hostE2eeKey }),
     }),
     credential: credential.value,
   });

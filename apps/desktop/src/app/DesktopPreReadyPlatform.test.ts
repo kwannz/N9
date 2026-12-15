@@ -127,7 +127,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "com.t4tools.T4Code.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/com.t4tools.T4Code/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
-        assert.include(identity.desktopEntry ?? "", "Name=T4 (Beta)");
+        assert.include(identity.desktopEntry ?? "", "Name=N9 (Beta)");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t4code;");
         assert.include(
           identity.desktopEntry ?? "",

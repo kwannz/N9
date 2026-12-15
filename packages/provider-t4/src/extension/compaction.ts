@@ -116,7 +116,7 @@ function notifyUser(
 }
 
 function failureMessage(reason: string, detail: string | undefined): string {
-  return `T4 compaction did not run (${reason})${detail === undefined ? "" : `: ${detail}`}.`;
+  return `N9 compaction did not run (${reason})${detail === undefined ? "" : `: ${detail}`}.`;
 }
 
 /** 基础扩展在本轮 emit 里接受了 prepared 压缩时为真；它先于本绑定执行。 */

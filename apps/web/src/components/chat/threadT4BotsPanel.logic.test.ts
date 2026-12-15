@@ -143,7 +143,7 @@ describe("selectPreferredBotModel", () => {
       {
         instanceId: ProviderInstanceId.make("t4-harness"),
         driverKind: ProviderDriverKind.make("t4"),
-        displayName: "T4 Harness",
+        displayName: "N9 Harness",
         enabled: true,
         isAvailable: true,
         models: [
@@ -197,7 +197,7 @@ describe("selectPreferredBotModel", () => {
       {
         instanceId: ProviderInstanceId.make("t4"),
         driverKind: ProviderDriverKind.make("t4"),
-        displayName: "T4 Harness",
+        displayName: "N9 Harness",
         enabled: true,
         isAvailable: true,
         models: [

@@ -2,17 +2,18 @@
 // `{name}` placeholders are filled at render time and must survive translation.
 export const en = {
   layout: {
-    defaultTitle: "T4",
-    defaultDescription: "T4. The open-source control plane for coding agents.",
+    defaultTitle: "N9",
+    defaultDescription: "N9. The open-source control plane for coding agents.",
     socialImageAlt:
-      "T4: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build, Muse Code and Antigravity.",
-    homeLabel: "T4 home",
+      "N9: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build, Muse Code and Antigravity.",
+    homeLabel: "N9 home",
     docs: "Docs",
     download: "Download",
-    starsLabel: "Star T4 on GitHub, {stars} stars",
+    faq: "FAQ",
+    about: "About",
+    starsLabel: "Star N9 on GitHub, {stars} stars",
     githubStars: "{stars} GitHub stars",
     language: "Language",
-    mitLicensed: "MIT licensed",
     iosApp: "iOS app",
     androidApp: "Android app",
     terms: "Terms",
@@ -20,8 +21,8 @@ export const en = {
     security: "Security",
   },
   home: {
-    title: "T4 | The open-source control plane for coding agents",
-    description: "T4. The open-source control plane for coding agents.",
+    title: "N9 | The open-source control plane for coding agents",
+    description: "N9. The open-source control plane for coding agents.",
     heroTitle: ["The open-source", "control plane", "for coding agents."],
     heroSub:
       "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Grok Build, and Muse Code from one surface. Bring your own subscription. Fork the whole thing.",
@@ -32,14 +33,14 @@ export const en = {
     downloadForAndroid: "Download for Android",
     sourceLink: "Steal our code (legally)",
     alsoOnPhone: "Also on your phone:",
-    screenshotAlt: "T4 running Claude, Codex, Muse, and Gemini subagents in one thread",
+    screenshotAlt: "N9 running Claude, Codex, Muse, and Gemini subagents in one thread",
     endorsementsTitle: "Tolerated by over {users} devs",
     endorsementsSub: "Some of them even tweeted about it.",
     endorsementsLabel: "Developer endorsements",
     readPost: "Read {handle}'s post on X",
     harnessTitle: "Bring your own sub",
     harnessBody:
-      "T4 doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. We orchestrate them, you keep your plan.",
+      "N9 doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. We orchestrate them, you keep your plan.",
     googleSignIn: "Google sign-in",
     harnessPoints: [
       "No keys resold. No quota caps.",
@@ -47,7 +48,7 @@ export const en = {
       "More harnesses shipping weekly.",
     ],
     gitVisualLabel:
-      "Illustration of the T4 Git workflow: review a diff, commit and push changes, and open a pull request.",
+      "Illustration of the N9 Git workflow: review a diff, commit and push changes, and open a pull request.",
     prReady: "Ready",
     prCommits: "3 commits",
     viewDiff: "View diff",
@@ -73,15 +74,36 @@ export const en = {
     browseSource: "Browse source",
     ctaTitle: "Your agents deserve better than a terminal.",
     ctaSub:
-      "T4 is free, open source and fast. Install it, plug in the harness you already pay for, and let your agents get to work.",
+      "N9 is free, open source and fast. Install it, plug in the harness you already pay for, and let your agents get to work.",
     otherPlatforms: "Other platforms",
+    stepsTitle: "How do I get started?",
+    stepsSub: "Three steps from download to your first agent thread.",
+    steps: [
+      {
+        title: "Install N9",
+        body: "Get the desktop app, or build from source and run the CLI.",
+        code: "pnpm install && pnpm run dev",
+      },
+      {
+        title: "Sign in to one agent",
+        body: "N9 drives the agents already on your machine. Sign in to any of them once.",
+        code: "claude auth login",
+      },
+      {
+        title: "Open a project, start a thread",
+        body: "Pick a folder, choose an agent and model, and describe the task.",
+        code: "t4 .",
+      },
+    ],
+    faqTeaserTitle: "Common questions",
+    faqTeaserMore: "Read the full FAQ",
   },
   download: {
-    title: "Download T4 for macOS, Windows, and Linux | T4",
+    title: "Download N9 for macOS, Windows, and Linux | N9",
     description:
-      "Download the official T4 desktop app for macOS, Windows, or Linux, or get the iOS and Android apps. t4.codes is the only official download site.",
+      "N9 is a personal build. Download links point to upstream desktop and mobile releases.",
     breadcrumb: "Download",
-    heading: "Download T4",
+    heading: "Download N9",
     channelLabel: "Release channel",
     stable: "Stable",
     nightly: "Nightly",
@@ -96,6 +118,115 @@ export const en = {
     releasesPage: "GitHub releases page",
     builtAgo: "Built {age}",
     releasesFallback: "Releases",
+  },
+  faq: {
+    title: "N9 FAQ: setup, agents, pricing, and privacy | N9",
+    description:
+      "Answers about N9: what it costs, which coding agents it supports, whether your code leaves your machine, and how to fix a missing provider.",
+    breadcrumb: "FAQ",
+    heading: "Frequently asked questions",
+    intro: "Short answers. The docs have the long ones.",
+    groups: [
+      {
+        title: "The basics",
+        items: [
+          {
+            q: "What is N9?",
+            a: "A desktop and web client for coding agents. It drives Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any ACP agent through one interface.",
+          },
+          {
+            q: "Is N9 an agent itself?",
+            a: "No. N9 does not run a model. It needs at least one agent installed and signed in on your machine, and it controls that agent for you.",
+          },
+          {
+            q: "How much does N9 cost?",
+            a: "Nothing. You keep paying your own agent or model provider. N9 does not sell tokens or subscriptions.",
+          },
+          {
+            q: "Why use N9 instead of the agent's own app?",
+            a: "Every agent sits in one place, you can switch models mid-thread, each thread can work in its own Git worktree, and a finished thread becomes a pull request with one button.",
+          },
+        ],
+      },
+      {
+        title: "Agents and accounts",
+        items: [
+          {
+            q: "Can I use my Claude Code or Codex subscription?",
+            a: "Yes. Sign in with the agent's own CLI (for example `claude auth login` or `codex login`) and N9 picks it up.",
+          },
+          {
+            q: "Can I use an API key or OpenRouter instead?",
+            a: "Yes. Add another provider instance in Settings → Providers with its own environment variables and endpoint. Your subscription setup stays as it is.",
+          },
+          {
+            q: "Does N9 support local models?",
+            a: "No. N9 focuses on frontier coding agents.",
+          },
+          {
+            q: "Why is my agent not showing up?",
+            a: "Usually its CLI is not installed, not signed in, or not on the PATH of the machine running N9. Sign in there first, and set Binary path in Settings → Providers if you use a version manager.",
+          },
+        ],
+      },
+      {
+        title: "Privacy and data",
+        items: [
+          {
+            q: "Does my code go to N9's servers?",
+            a: "No. Code and prompts go straight from your machine to the provider you chose.",
+          },
+          {
+            q: "Does N9 collect telemetry?",
+            a: "This build sends no product usage events, crash reports, or connection traces.",
+          },
+        ],
+      },
+      {
+        title: "Setup and platforms",
+        items: [
+          {
+            q: "Which systems does N9 run on?",
+            a: "macOS, Windows, and Linux, as a desktop app and a CLI. On Windows you can also run agents inside WSL.",
+          },
+          {
+            q: "Can I use N9 from another machine?",
+            a: "Yes. Run `t4 up` on the machine that runs your agents and connect over your LAN or Tailscale.",
+          },
+          {
+            q: "Worktrees are filling my disk. How do I clean them up?",
+            a: "Turn on automatic cleanup, or press Delete now, in Settings → Worktrees → Cleanup.",
+          },
+        ],
+      },
+    ],
+    docsCta: "Still stuck? The docs cover every setting.",
+    docsLink: "Open the docs",
+  },
+  about: {
+    title: "About N9: a client for the coding agents you already use | N9",
+    description:
+      "N9 is a free, open-source client for Claude Code, Codex, and other coding agents. It runs on your machine and does not resell tokens.",
+    breadcrumb: "About",
+    heading: "About N9",
+    lead: "N9 is one fast interface for the coding agents you already pay for.",
+    paragraphs: [
+      "Each coding agent ships its own terminal or app. Once you use more than one, you juggle windows, lose context between them, and repeat the same Git steps by hand.",
+      "N9 puts every agent in one place. It runs on your own machine, talks to the agents you have signed in to, and leaves your subscriptions and your code where they are.",
+    ],
+    principlesTitle: "What we hold to",
+    principles: [
+      {
+        lead: "Your subscription stays yours.",
+        rest: "N9 never resells tokens or sits between you and your provider.",
+      },
+      { lead: "Your code stays local.", rest: "No telemetry, no hosted relay in this build." },
+      { lead: "Speed is a feature.", rest: "We measure it, and a dropped frame counts as a bug." },
+      { lead: "The source is open.", rest: "If you don't like something, change it." },
+    ],
+    contactTitle: "Contact",
+    contactBody: "Questions, bugs, and ideas go to {link}.",
+    contactLink: "the issue tracker",
   },
 };
 

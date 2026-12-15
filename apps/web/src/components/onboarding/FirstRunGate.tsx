@@ -199,7 +199,7 @@ function FirstRunRecovery({
         <p className="mt-2 text-sm text-muted-foreground">
           {settingsReadFailed
             ? gt`Your saved settings could not be loaded.`
-            : gt`T4 could not confirm this workspace.`}
+            : gt`N9 could not confirm this workspace.`}
         </p>
         <Button
           className="mt-5"

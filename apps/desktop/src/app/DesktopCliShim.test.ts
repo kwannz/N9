@@ -45,7 +45,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
   const root = tempRoot();
   const image = NodePath.join(root, "image");
   writeExecutable(NodePath.join(image, "t4code"), app);
-  const appImage = NodePath.join(root, "T4.AppImage");
+  const appImage = NodePath.join(root, "N9.AppImage");
   writeExecutable(
     appImage,
     [
@@ -108,7 +108,7 @@ describe("renderCliShim", () => {
         "",
       ].join("\n"),
     );
-    const appImage = NodePath.join(root, "T4.AppImage");
+    const appImage = NodePath.join(root, "N9.AppImage");
     writeExecutable(
       appImage,
       [
@@ -139,7 +139,7 @@ describe("renderCliShim", () => {
     }
   });
 
-  it("keeps the install's T4 home under sudo, unless one is set", () => {
+  it("keeps the install's N9 home under sudo, unless one is set", () => {
     const root = tempRoot();
     writeExecutable(NodePath.join(root, "app"), REPORTER);
     const shim = writeShim(root, {
@@ -155,7 +155,7 @@ describe("renderCliShim", () => {
 
   it("runs an installed app's server directly", () => {
     const root = tempRoot();
-    const executable = NodePath.join(root, "opt", "T4", "t4code");
+    const executable = NodePath.join(root, "opt", "N9", "t4code");
     writeExecutable(executable, REPORTER);
     const shim = writeShim(root, {
       kind: "direct",

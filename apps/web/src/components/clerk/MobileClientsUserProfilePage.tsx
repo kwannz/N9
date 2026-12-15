@@ -111,7 +111,7 @@ function EmptyMobileClients() {
         </EmptyTitle>
         <EmptyDescription>
           <T>
-            Install T4 on your phone and sign in to T4 Connect to get push notifications and Live
+            Install N9 on your phone and sign in to N9 Connect to get push notifications and Live
             Activities.
           </T>
         </EmptyDescription>

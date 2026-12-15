@@ -114,7 +114,7 @@ function createWindow(
     resizable: false,
     show: false,
     skipTaskbar: true,
-    title: "T4 Snapshot Animation",
+    title: "N9 Snapshot Animation",
     transparent: true,
     webPreferences: {
       backgroundThrottling: false,

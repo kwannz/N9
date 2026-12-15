@@ -132,8 +132,8 @@ describe("toCommandArgumentRows", () => {
   });
 });
 
-describe("T4 Harness package field text", () => {
-  it("translates every displayed T4 Harness field text, description, placeholder and option", () => {
+describe("N9 Harness package field text", () => {
+  it("translates every displayed N9 Harness field text, description, placeholder and option", () => {
     const t4 = providerClients.get(ProviderDriverKind.make("t4"));
     expect(t4).toBeDefined();
 
@@ -208,7 +208,7 @@ const optionalOf = <T>(arbitrary: fc.Arbitrary<T>): fc.Arbitrary<T | undefined> 
   fc.oneof(arbitrary, fc.constant(undefined));
 
 describe("deriveProviderSettingsFields excludeKeys", () => {
-  it("limits the quick T4 Harness Advanced form to protocol and binaryPath", () => {
+  it("limits the quick N9 Harness Advanced form to protocol and binaryPath", () => {
     const t4 = providerClients.get(ProviderDriverKind.make("t4"));
     expect(t4).toBeDefined();
     expect(

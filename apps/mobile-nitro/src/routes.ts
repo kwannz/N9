@@ -356,7 +356,7 @@ export type SettingsRoutes = {
   /** Rooms: the bot-room list and one room's merged timeline (read-only plus speaking). */
   Rooms: undefined;
   Archive: undefined;
-  /** apps/mobile's ConnectOnboarding: the account's environments, after a T4 Connect sign-in. */
+  /** apps/mobile's ConnectOnboarding: the account's environments, after an N9 Connect sign-in. */
   ConnectOnboarding: undefined;
   /** Overflow navigation tabs opened from the top of Settings when not pinned to the tab bar. */
   OverflowChats: undefined;

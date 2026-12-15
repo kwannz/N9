@@ -941,7 +941,7 @@ function FindProjectsSection({
           </span>
           <span className="block text-xs text-muted-foreground">
             <T>
-              T4 can read your <Var>{importSourcesLabel}</Var> session history to find the folders
+              N9 can read your <Var>{importSourcesLabel}</Var> session history to find the folders
               you worked in, and their git remotes.
             </T>
           </span>
@@ -1174,7 +1174,7 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
             <SmartphoneIcon className="size-4" />
           </RowIcon>
           <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-            <T>Use T4 on your phone</T>
+            <T>Use N9 on your phone</T>
           </span>
           <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
             {open ? gt`Hide` : gt`Set up`}
@@ -1240,7 +1240,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
   if (isSignedIn && link === null && linkState.isPending) {
     return (
       <p className="text-sm text-muted-foreground">
-        <T>Checking T4 Connect…</T>
+        <T>Checking N9 Connect…</T>
       </p>
     );
   }
@@ -1248,9 +1248,9 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
     return (
       <>
         <p className="text-sm text-foreground">
-          <T>Could not check T4 Connect.</T>
+          <T>Could not check N9 Connect.</T>
         </p>
-        {settingsLink(gt`Check T4 Connect`)}
+        {settingsLink(gt`Check N9 Connect`)}
       </>
     );
   }
@@ -1265,7 +1265,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
   if (isSignedIn && shared && reachability === undefined) {
     return (
       <p className="text-sm text-foreground">
-        <T>T4 Connect is on for this computer. Sign in to the app with the same account.</T>
+        <T>N9 Connect is on for this computer. Sign in to the app with the same account.</T>
       </p>
     );
   }
@@ -1275,17 +1275,17 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       <>
         <p className="text-sm text-foreground">
           {shared
-            ? gt`T4 Connect is on, but the app cannot reach this computer.`
+            ? gt`N9 Connect is on, but the app cannot reach this computer.`
             : gt`Signed in. Share this computer so the app can reach it.`}
         </p>
-        {settingsLink(shared ? gt`Check T4 Connect` : gt`Set up T4 Connect`)}
+        {settingsLink(shared ? gt`Check N9 Connect` : gt`Set up N9 Connect`)}
       </>
     );
   }
   return (
     <>
       <p className="text-sm text-foreground">
-        <T>Sign in to T4 Connect here, then in the app with the same account.</T>
+        <T>Sign in to N9 Connect here, then in the app with the same account.</T>
       </p>
       {loadFailed ? (
         <Button variant="outline" size="xs" onClick={retryClerkLoad}>
@@ -1293,7 +1293,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
         </Button>
       ) : (
         <Button variant="outline" size="xs" disabled={!isLoaded} onClick={openAuthPrompt}>
-          <T>Sign in to T4 Connect</T>
+          <T>Sign in to N9 Connect</T>
         </Button>
       )}
     </>

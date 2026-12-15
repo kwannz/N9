@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import { CurrentE2eeRouter } from "../e2ee/router.ts";
 import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
@@ -308,7 +309,10 @@ function socketFailureLocation(via: "relay" | "direct") {
 export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
-  const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  // A route with a pinned host key opens its socket inside the E2EE tunnel.
+  const webSocketConstructor = (yield* CurrentE2eeRouter).webSocketConstructor(
+    yield* Socket.WebSocketConstructor,
+  );
   const keybindingsOverridesOnly =
     options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
   const serverConfigInputFor = (target: ConnectionTarget): ServerConfigSubscriptionInput => {

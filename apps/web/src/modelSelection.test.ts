@@ -760,7 +760,7 @@ describe("composer fallback to another instance of the same driver", () => {
   });
 });
 
-describe("T4 Harness model slugs", () => {
+describe("N9 Harness model slugs", () => {
   const driver = ProviderDriverKind.make("t4");
   const instanceId = ProviderInstanceId.make("t4-harness");
 

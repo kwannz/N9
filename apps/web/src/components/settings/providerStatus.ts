@@ -73,7 +73,7 @@ export function getProviderSummary(
       headline: resolve(msg({ context: "provider status" })`Disabled`),
       detail:
         provider.message ??
-        resolve(msg("This provider is installed but disabled for new sessions in T4.")),
+        resolve(msg("This provider is installed but disabled for new sessions in N9.")),
     };
   }
   if (!provider.installed) {

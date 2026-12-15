@@ -178,14 +178,14 @@ describe("prompt-controlled reasoning", () => {
   });
 });
 
-describe("T4 Harness provider visibility", () => {
-  it("names the driver T4 Harness", () => {
+describe("N9 Harness provider visibility", () => {
+  it("names the driver N9 Harness", () => {
     expect(
       resolveProviderInstanceDisplayName({
         instanceId: ProviderInstanceId.make("t4"),
         driver: ProviderDriverKind.make("t4"),
       }),
-    ).toBe("T4 Harness");
+    ).toBe("N9 Harness");
   });
 
   it("only offers t4 while Labs enables it, keeping the current or draft selection", () => {

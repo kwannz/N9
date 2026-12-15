@@ -8,16 +8,18 @@ import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "./settings.ts";
 
 export const t4HarnessClient = defineProviderClient({
   driverKind: T4_HARNESS_DRIVER_KIND,
-  label: "T4 Harness",
+  label: "N9 Harness",
   hasDefaultInstance: false,
   featured: true,
   settingsSchema: T4HarnessSettings,
   icon: {
-    viewBox: "0 0 32 32",
-    fill: { light: "#111827", dark: "#F9FAFB" },
+    viewBox: "0 0 100 100",
+    fill: { light: "#006B50", dark: "#A0FFCE" },
     paths: [
-      { d: "M4 6h24v4H20v16h-8V10H4z" },
-      { d: "M22 16h6v10h-6z", fill: { light: "#2563EB", dark: "#60A5FA" } },
+      {
+        d: "M8 14H20V21H28V28H72V21H80V14H92V36H95V76H82V85H18V76H5V36H8ZM21 45V67H79V45ZM31 50H41V62H31ZM59 50H69V62H59Z",
+        fillRule: "evenodd",
+      },
     ],
   },
 });

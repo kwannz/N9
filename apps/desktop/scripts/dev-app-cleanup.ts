@@ -53,7 +53,7 @@ export const terminateDevApps = Effect.fn("DevAppCleanup.terminateDevApps")(func
   const survivors = yield* waitForDevAppsGone(desktopDir, killWait);
   if (survivors.length > 0) {
     yield* Console.error(
-      `[dev-electron] could not stop T4 (Dev) pid ${survivors.join(", ")}; the next launch may lose the single-instance lock`,
+      `[dev-electron] could not stop N9 (Dev) pid ${survivors.join(", ")}; the next launch may lose the single-instance lock`,
     );
   }
 });

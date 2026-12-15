@@ -242,12 +242,12 @@ const T4_MCP_TOOLS: Readonly<Record<string, T4McpToolDefinition>> = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
-  create_threads: tool(["Create", "Creating", "Created", "T4 threads"], "thread-create"),
-  t4_thread_start: tool(["Start", "Starting", "Started", "a T4 thread"], "thread-create"),
-  t4_thread_list: tool(["List", "Listing", "Listed", "T4 threads"], "thread-list"),
-  t4_thread_read: tool(["Read", "Reading", "Read", "a T4 thread"], "thread-read"),
-  t4_thread_send: tool(["Send", "Sending", "Sent", "to a T4 thread"], "thread-send"),
-  t4_thread_wait: tool(["Wait", "Waiting", "Waited", "for a T4 thread"], "thread-wait"),
+  create_threads: tool(["Create", "Creating", "Created", "N9 threads"], "thread-create"),
+  t4_thread_start: tool(["Start", "Starting", "Started", "an N9 thread"], "thread-create"),
+  t4_thread_list: tool(["List", "Listing", "Listed", "N9 threads"], "thread-list"),
+  t4_thread_read: tool(["Read", "Reading", "Read", "an N9 thread"], "thread-read"),
+  t4_thread_send: tool(["Send", "Sending", "Sent", "to an N9 thread"], "thread-send"),
+  t4_thread_wait: tool(["Wait", "Waiting", "Waited", "for an N9 thread"], "thread-wait"),
   t4_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
@@ -257,7 +257,7 @@ const T4_MCP_TOOLS: Readonly<Record<string, T4McpToolDefinition>> = {
     "background-wait",
   ),
   t4_thread_interrupt: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a T4 thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "an N9 thread"],
     "thread-interrupt",
   ),
   t4_worktree_handoff: tool(
@@ -412,7 +412,7 @@ const T4_MCP_TOOLS: Readonly<Record<string, T4McpToolDefinition>> = {
   t4_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
   t4_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   t4_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  t4_thread_update: tool(["Update", "Updating", "Updated", "T4 thread metadata"], "thread-update"),
+  t4_thread_update: tool(["Update", "Updating", "Updated", "N9 thread metadata"], "thread-update"),
   t4_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   t4_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t4_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
@@ -515,8 +515,8 @@ function parseT4McpToolName(value: string): string | null {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  // The product's own display label prefixes a tool name as "T4 <tool>".
-  const brandPrefixed = /^t4\s+(?<tool>.+)$/i.exec(label);
+  // The product's own display label prefixes a tool name as "N9 <tool>" or the legacy "T4 <tool>".
+  const brandPrefixed = /^(?:n9|np|t4)\s+(?<tool>.+)$/i.exec(label);
   if (
     brandPrefixed?.groups?.tool !== undefined &&
     Object.hasOwn(T4_MCP_TOOLS, brandPrefixed.groups.tool)

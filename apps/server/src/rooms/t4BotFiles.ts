@@ -374,7 +374,7 @@ const scanT4BotsDirectory = async (
         watermark,
       });
     } catch (_error) {
-      warnings.push(`Skipped unreadable T4 bot folder: ${dirent.name}`);
+      warnings.push(`Skipped unreadable N9 bot folder: ${dirent.name}`);
     }
   }
   result.sort((left, right) => left.entry.slug.localeCompare(right.entry.slug));
@@ -913,7 +913,7 @@ export const syncT4BotsFromDisk = Effect.fn("t4BotFiles.syncT4BotsFromDisk")(fun
         }),
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning("Failed to sync a T4 bot folder", {
+        Effect.logWarning("Failed to sync an N9 bot folder", {
           slug: entry.slug,
           cause: String(cause),
         }),

@@ -173,6 +173,6 @@ describe("base extension approval fallback across reloads", () => {
     );
     expect(confirmCalls).toHaveLength(1);
     expect(confirmCalls[0]!.title).toBe("Allow bash?");
-    expect(result).toEqual({ block: true, reason: "bash was declined in T4." });
+    expect(result).toEqual({ block: true, reason: "bash was declined in N9." });
   });
 });

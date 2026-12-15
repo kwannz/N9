@@ -223,5 +223,5 @@ export const resolveServerEnvironmentLabel = Effect.fn("resolveServerEnvironment
     return hostname;
   }
 
-  return normalizeLabel(input.cwdBaseName) ?? "T4 environment";
+  return normalizeLabel(input.cwdBaseName) ?? "N9 environment";
 });

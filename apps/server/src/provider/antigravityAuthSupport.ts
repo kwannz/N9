@@ -489,7 +489,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     helperExecutable.includes("%s")
   ) {
     return yield* authSupportError(
-      "The T4 runtime path cannot be used to suppress Antigravity browser launches.",
+      "The N9 runtime path cannot be used to suppress Antigravity browser launches.",
     );
   }
 

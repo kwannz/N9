@@ -47,7 +47,7 @@ const hostFlag = Flag.String("host").pipe(
 );
 export const baseDirFlag = Flag.String("base-dir").pipe(
   Flag.withDescription(
-    "Explicit T4 data directory; runtime state is stored under userdata (equivalent to T4CODE_HOME).",
+    "Explicit N9 data directory; runtime state is stored under userdata (equivalent to T4CODE_HOME).",
   ),
   Flag.optional,
 );
@@ -87,6 +87,12 @@ const tailscaleServeFlag = Flag.Boolean("tailscale-serve").pipe(
 const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withSchema(PortSchema),
   Flag.withDescription("HTTPS port for Tailscale Serve when --tailscale-serve is enabled."),
+  Flag.optional,
+);
+const requireE2eeFlag = Flag.Boolean("require-e2ee").pipe(
+  Flag.withDescription(
+    "Answer plaintext API, OAuth and RPC requests from other machines with 426, so remote clients must use end-to-end encryption (equivalent to T4CODE_REQUIRE_E2EE).",
+  ),
   Flag.optional,
 );
 const lanFlag = Flag.Boolean("lan").pipe(
@@ -176,6 +182,10 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   lan: Config.Boolean("T4CODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  requireE2ee: Config.Boolean("T4CODE_REQUIRE_E2EE").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
 });
 
 const DevAuthTokenConfig = Config.Redacted("T4CODE_DEV_AUTH_TOKEN").pipe(
@@ -212,6 +222,7 @@ export interface CliServerFlags {
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
+  readonly requireE2ee?: Option.Option<boolean>;
 }
 
 export interface CliAuthLocationFlags {
@@ -247,6 +258,7 @@ export const sharedServerCommandFlags = {
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
+  requireE2ee: requireE2eeFlag,
 } as const;
 
 const resolveOptionPrecedence = <Value>(
@@ -307,6 +319,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
     lan: flags.lan ?? Option.none(),
+    requireE2ee: flags.requireE2ee ?? Option.none(),
   } satisfies CliServerFlags;
   const bootstrapFd = Option.getOrUndefined(normalizedFlags.bootstrapFd) ?? env.bootstrapFd;
   const bootstrapEnvelope =
@@ -366,7 +379,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
         baseDir,
       ]);
       return yield* new CliError.UserError({
-        cause: `A T4 server is already running for ${baseDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). To open it, run \`${pairCommand}\` and open the pairing URL it prints. To start another server, stop this one first or use a different --base-dir.`,
+        cause: `An N9 server is already running for ${baseDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). To open it, run \`${pairCommand}\` and open the pairing URL it prints. To start another server, stop this one first or use a different --base-dir.`,
       });
     }
   }
@@ -458,6 +471,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
           Effect.map((launcher) => launcher.managed),
           Effect.orElseSucceed(() => false),
         ));
+  const requireE2ee = Option.getOrElse(
+    resolveOptionPrecedence(normalizedFlags.requireE2ee, Option.fromUndefinedOr(env.requireE2ee)),
+    () => false,
+  );
   const host = Option.getOrElse(explicitHost, () =>
     privateNetworkOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
   );
@@ -553,6 +570,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     serverTracePath,
     host,
     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
+    ...(requireE2ee ? { requireE2ee } : {}),
     staticDir,
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),

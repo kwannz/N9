@@ -843,7 +843,7 @@ export function AddProviderInstanceDialog({
         setIsSaving(false);
         toastManager.add({
           type: "error",
-          title: gt`Could not enable T4 Harness`,
+          title: gt`Could not enable N9 Harness`,
           description: gt`The settings update failed.`,
         });
         return;
@@ -991,7 +991,7 @@ export function AddProviderInstanceDialog({
                       disabled={!t4HarnessAllowed || isSaving}
                       onClick={() => handleQuickRuntimeChange("t4")}
                     >
-                      <T>T4 Harness</T>
+                      <T>N9 Harness</T>
                     </Button>
                   </div>
                 </div>

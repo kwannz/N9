@@ -42,6 +42,7 @@ import sym_selector from "./android/selector.svg";
 import sym_circle from "./android/circle.svg";
 import sym_circle_dashed from "./android/circle-dashed.svg";
 import sym_circle_dot from "./android/circle-dot.svg";
+import sym_list_check from "./android/list-check.svg";
 import sym_circle_filled from "./android/circle-filled.svg";
 import sym_clock from "./android/clock.svg";
 import sym_cloud from "./android/cloud.svg";
@@ -187,6 +188,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   car: sym_car,
   "chart.bar.xaxis": sym_chart_bar,
   checkmark: sym_check,
+  checklist: sym_list_check,
   "checkmark.circle": sym_circle_check,
   "checkmark.circle.fill": sym_circle_check,
   "checkmark.shield": sym_shield_check,

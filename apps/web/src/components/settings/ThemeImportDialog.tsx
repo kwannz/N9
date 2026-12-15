@@ -557,7 +557,7 @@ function ThemeImportBody({
                   <T>Theme file</T>
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {fileName ?? gt`Drop T4 or VS Code .json files`}
+                  {fileName ?? gt`Drop N9 or VS Code .json files`}
                 </p>
               </div>
               {chooseButton()}

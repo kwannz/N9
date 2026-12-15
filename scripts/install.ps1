@@ -1,4 +1,4 @@
-# Installs the T4 CLI from the trusted Generic HTTPS update feed on Windows.
+# Installs the N9 CLI from the trusted Generic HTTPS update feed on Windows.
 # Needs only PowerShell 5.1+; no Node, npm, or compiler.
 #
 #   irm https://t4.codes/install.ps1 | iex
@@ -7,7 +7,7 @@
 #   T4CODE_CHANNEL           release train to follow: stable, nightly, or preview
 #                            (default: stable; preview is a maintainers' test train)
 #   T4CODE_VERSION           exact version to install (overrides T4CODE_CHANNEL)
-#   T4CODE_HOME              T4 home directory (default: ~\.t4)
+#   T4CODE_HOME              N9 home directory (default: ~\.t4)
 #   T4CODE_INSTALL_BIN_DIR   where t4.exe is linked (default: ~\.local\bin)
 #   T4CODE_RELEASE_BASE_URL  trusted Generic Feed base URL
 #                            (default: https://t4.codes/t4; loopback allowed for local tests)
@@ -133,16 +133,16 @@ function Fetch([string] $uri, [string] $destination, [switch] $progress) {
 if ($interactive) {
   # Block characters are constructed so this file also loads correctly in PowerShell 5.1.
   $mark = @(
-    "########## ######## ",
-    "    ###       _##^  ",
-    "    ###       ####_ ",
-    "    ###    _     ###",
-    "    ###    #######^ "
+    " ##              ## ",
+    " ####__________#### ",
+    "####################",
+    "###   ##    ##   ###",
+    " ^################^ "
   )
   [Console]::Error.WriteLine()
   for ($i = 0; $i -lt $mark.Length; $i++) {
     $row = $mark[$i].Replace('#', [char]0x2588).Replace('^', [char]0x2580).Replace('_', [char]0x2584)
-    $label = if ($i -eq 1) { "     ${bold}T4$reset" } elseif ($i -eq 2) { "     ${muted}CLI installer$reset" } else { "" }
+    $label = if ($i -eq 1) { "     ${bold}N9$reset" } elseif ($i -eq 2) { "     ${muted}CLI installer$reset" } else { "" }
     [Console]::Error.WriteLine("  $bold$row$reset$label")
   }
   [Console]::Error.WriteLine()
@@ -209,7 +209,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
   New-Item -ItemType Directory -Path $staging | Out-Null
   try {
     if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
-    [Console]::Error.WriteLine("  ${muted}Installing$reset T4 $bold$version$reset`n")
+    [Console]::Error.WriteLine("  ${muted}Installing$reset N9 $bold$version$reset`n")
     Step "Downloading..."
     try {
       Fetch "$baseUrl/v$version/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
@@ -230,7 +230,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
     if ($actual -ne $expected) { Fail "checksum mismatch for $archive" }
 
-    Step "Extracting T4..."
+    Step "Extracting N9..."
     # The archive module reads the global preference, not the caller's local scope.
     $savedProgress = $global:ProgressPreference
     try {
@@ -282,7 +282,7 @@ if (-not ((Test-Path $launchers) -and ((Get-Content $launchers) -contains $shimP
   [System.IO.File]::AppendAllText($launchers, "$shimPath`r`n", (New-Object System.Text.UTF8Encoding $false))
 }
 if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
-[Console]::Error.WriteLine("  ${green}Installed T4 $version$reset`n")
+[Console]::Error.WriteLine("  ${green}Installed N9 $version$reset`n")
 if ($binDir.Contains(";")) {
   # PATH would split the folder at the `;`, so name the command in full instead.
   Write-Host "  Run ${bold}& '$($shim.Replace("'", "''"))'$reset to get started.`n"
@@ -299,6 +299,6 @@ if ($binDir.Contains(";")) {
   } elseif ($added) {
     Write-Host "  Run ${bold}t4$reset to get started. For new windows, add $binDir to your PATH.`n"
   } else {
-    Write-Host "  Run ${bold}t4$reset to use T4 here, or ${bold}t4 up$reset to use it from your other devices.`n"
+    Write-Host "  Run ${bold}t4$reset to use N9 here, or ${bold}t4 up$reset to use it from your other devices.`n"
   }
 }

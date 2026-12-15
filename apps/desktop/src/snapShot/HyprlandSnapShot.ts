@@ -96,7 +96,7 @@ export class HyprlandCaptureSetup {
       const bundle = await regularFile(this.paths.bundle);
       if (!bundle)
         throw new Error(
-          "The Hyprland capture helper is missing from this build. Update or reinstall T4.",
+          "The Hyprland capture helper is missing from this build. Update or reinstall N9.",
         );
       if (!installed.equals(bundle))
         return {

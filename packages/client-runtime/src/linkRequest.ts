@@ -411,8 +411,8 @@ export function linkPairingNotice(
       };
     case "offline":
       return {
-        title: resolve(msg`${{ target }} is not online in T4.`),
-        detail: resolve(msg("Start T4 there, then reconnect to link without a pairing code.")),
+        title: resolve(msg`${{ target }} is not online in N9.`),
+        detail: resolve(msg("Start N9 there, then reconnect to link without a pairing code.")),
         reconnect: true,
       };
   }

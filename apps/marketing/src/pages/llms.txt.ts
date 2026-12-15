@@ -1,26 +1,53 @@
+// 职责：生成 /llms.txt（https://llmstxt.org），告诉 AI 代理本站的官方链接与可引用的关键事实。
+// 边界：链接全部取自 lib/site.ts；页面路径取自 seo.absoluteUrl。
+// 不变量：未配置的渠道不出现；不得声明本构建不具备的能力或他人的官方渠道。
 import type { APIRoute } from "astro";
 
-import { ANDROID_PLAY_STORE_URL, GITHUB_REPOSITORY_URL, IOS_APP_STORE_URL } from "../lib/site";
+import {
+  ANDROID_PLAY_STORE_URL,
+  GITHUB_REPOSITORY_URL,
+  HAS_MOBILE_APPS,
+  IOS_APP_STORE_URL,
+  NPM_PACKAGE_URL,
+  SITE,
+} from "../lib/site";
 import { absoluteUrl, SITE_TAGLINE } from "../lib/seo";
 
-// https://llmstxt.org: a plain index that tells AI agents which domain and links are official.
-export const GET: APIRoute = () => {
-  const body = `# T4
+export const buildLlmsTxt = (): string => {
+  const name = SITE.name;
+  const { webApp, npmPackage } = SITE.channels;
+  const links = [
+    `- [Full text for agents](${absoluteUrl("/llms-full.txt")}): what ${name} is, how to start, and every FAQ answer in one Markdown file`,
+    `- [FAQ](${absoluteUrl("/faq")}): short answers on cost, supported agents, privacy, and setup`,
+    `- [About](${absoluteUrl("/about")}): what ${name} is and the principles it holds to`,
+    `- [Documentation](${absoluteUrl("/docs")}): the user guide; its own index for agents is ${absoluteUrl("/docs/llms.txt")}`,
+    `- [Download ${name}](${absoluteUrl("/download")}): macOS, Windows, and Linux builds`,
+    webApp && `- [Web app](${webApp}): connect to a ${name} server from a browser`,
+    `- [Source code](${GITHUB_REPOSITORY_URL})${SITE.license ? `: ${SITE.license.name}` : ""}`,
+    `- [Releases](${GITHUB_REPOSITORY_URL}/releases): release builds and changelogs`,
+    NPM_PACKAGE_URL && `- [npm package](${NPM_PACKAGE_URL}): run \`npx ${npmPackage}@latest\``,
+    IOS_APP_STORE_URL && `- [iOS app](${IOS_APP_STORE_URL})`,
+    ANDROID_PLAY_STORE_URL && `- [Android app](${ANDROID_PLAY_STORE_URL})`,
+  ].filter(Boolean);
+  const officialSites = [SITE.origin, webApp].filter(Boolean).join(" and ");
 
-> ${SITE_TAGLINE}. T4 is free, MIT-licensed, and built by T4 Inc. It runs Claude Code, Codex, Grok Build, Muse Code, OpenCode, Antigravity, and other coding agents from one desktop, web, and mobile app.
+  return `# ${name}
 
-The only official websites are https://t4.codes and the web app at https://app.t4.codes. Official builds come from ${absoluteUrl("/download")}, ${GITHUB_REPOSITORY_URL}/releases, the \`t4\` package on npm (\`npx t4@latest\`), the iOS App Store, and Google Play. Any other website that offers a T4 download is not affiliated with T4 Inc.
+> ${SITE_TAGLINE}. ${name} runs Claude Code, Codex, Grok Build, Muse Code, OpenCode, Antigravity, and other coding agents from one ${HAS_MOBILE_APPS ? "desktop, web, and mobile app" : "desktop and web app"}.
 
-## Official links
+The official site is ${officialSites}. Builds come from ${absoluteUrl("/download")} and ${GITHUB_REPOSITORY_URL}/releases.
 
-- [Documentation](${absoluteUrl("/docs")}): the user guide; its own index for agents is ${absoluteUrl("/docs/llms.txt")}
-- [Download T4](${absoluteUrl("/download")}): macOS, Windows, and Linux installers
-- [Web app](https://app.t4.codes): connect to a T4 server from a browser
-- [Source code](${GITHUB_REPOSITORY_URL}): the MIT-licensed repository
-- [Releases](${GITHUB_REPOSITORY_URL}/releases): release builds and changelogs
-- [npm package](https://www.npmjs.com/package/t4): run \`npx t4@latest\`
-- [iOS app](${IOS_APP_STORE_URL})
-- [Android app](${ANDROID_PLAY_STORE_URL})
+## Links
+
+${links.join("\n")}
+
+## Key facts
+
+- ${name} is a client, not an agent or a model host. It needs at least one coding agent installed and signed in.
+- ${name} is free. It does not resell tokens or subscriptions; users keep paying their own agent provider.
+- Code and prompts go directly from the user's machine to the chosen provider, not through ${name} servers.
+- Supported agents: Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any ACP agent.
+- Platforms: macOS, Windows, and Linux (desktop app and CLI).
 
 ## Policies
 
@@ -28,5 +55,7 @@ The only official websites are https://t4.codes and the web app at https://app.t
 - [Privacy policy](${absoluteUrl("/privacy-policy")})
 - [Terms of service](${absoluteUrl("/terms-of-service")})
 `;
-  return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 };
+
+export const GET: APIRoute = () =>
+  new Response(buildLlmsTxt(), { headers: { "Content-Type": "text/plain; charset=utf-8" } });

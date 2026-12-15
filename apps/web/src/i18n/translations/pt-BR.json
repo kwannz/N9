@@ -1,4 +1,5 @@
 {
+  "3e1c44a7f23b43bb": "Encontrado nesta máquina",
   "58340a699c9ec941": "Chat paralelo",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
@@ -16,10 +17,10 @@
   "ece7c59acc26a52f": "Resolvendo deltas",
   "72ff7998c0bc5796": "Fazendo checkout dos arquivos",
   "f999afca00c8768e": "Travado",
-  "0ccb420862147950": [["organization"], " manages T4 updates."],
-  "4c6a26b43dd52338": [
+  "f1f4ea2642795cc4": [["organization"], " manages N9 updates."],
+  "788863425615bb56": [
     ["organization"],
-    " manages T4 updates. Only stable releases can be installed."
+    " manages N9 updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " limita as threads a Supervisionado."],
   "3d01047596ba4f86": [["organization"], " limita as threads a Aceitar edições automaticamente."],
@@ -34,7 +35,7 @@
     ["organization"],
     " não permite conexões de outros dispositivos."
   ],
-  "27aba647b55cd55c": [["organization"], "'s policy does not allow T4 Connect."],
+  "7dbc19274ad41883": [["organization"], "'s policy does not allow N9 Connect."],
   "ce3cd163937e0408": ["A política de ", ["organization"], " não permite tarefas de webhook."],
   "dd55ffa14363ed2b": [
     "A política de ",
@@ -63,7 +64,7 @@
   "173fdc5b4643db9d": "Não instalado nesta máquina.",
   "844111bf06abda7b": "Precisa de acesso ao Keychain para ler os cookies.",
   "5200d1e06ba2b6af": "Não há chave de criptografia no seu Keychain. Entre nesse navegador uma vez e tente novamente.",
-  "7f50433a79710a8e": "Give T4 Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "da4193575103da4b": "Give N9 Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Feche o navegador primeiro para que o banco de dados de cookies possa ser lido.",
   "a9c9b92f663fa340": "Não é possível importar deste navegador nesta plataforma.",
   "d8429a8868b599d8": "Não foi possível acessar o keyring do sistema. Verifique se o keyring da área de trabalho está em execução e desbloqueado e tente novamente.",
@@ -277,8 +278,8 @@
   "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
-  "7cbae872f1b5344a": [["target"], " is not online in T4."],
-  "322ce74aa279e21b": "Start T4 there, then reconnect to link without a pairing code.",
+  "e6ed9dde3e2fd213": [["target"], " is not online in N9."],
+  "e3947b64b6b0030f": "Start N9 there, then reconnect to link without a pairing code.",
   "3286abe604774ebb": "Aguardando uma resposta na thread original",
   "c2214771bde36125": "Máquina vinculada",
   "2cf067643b7be5e5": [["target"], " vinculado"],
@@ -2676,9 +2677,9 @@
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automaticamente antes de o cache expirar",
   "29996e99c60908c9": "Contexto compactado antes do envio",
-  "3bc5060509f0bc33": "Link this environment to T4 Connect for a public URL.",
-  "b586df8a08679095": "Only this computer can call this address. Link T4 Connect for a public URL.",
-  "ebdd71014586f7fa": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link T4 Connect for a public URL.",
+  "d7e603d634ce9c0a": "Link this environment to N9 Connect for a public URL.",
+  "25ca862dd46d5ee1": "Only this computer can call this address. Link N9 Connect for a public URL.",
+  "f1bf0bd7067fc022": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link N9 Connect for a public URL.",
   "50bf2c8a1914d74d": "Não está mais registrado neste servidor",
   "ff740b9a85183f7a": "Executa como parte de outros workflows",
   "3a22d6e521b377c5": "Iniciado manualmente",
@@ -2716,7 +2717,7 @@
   ],
   "f2364cf2e915fb11": "Não foi possível criar a prova de autorização do websocket.",
   "fa218ed09d743bea": "Seu login na nuvem mudou. Entre novamente para autorizar o ambiente.",
-  "54183d72b6a26615": "Waiting for the T4 Connect sign-in to load.",
+  "6fc4782aa72a7201": "Waiting for the N9 Connect sign-in to load.",
   "84d2e00915e85ac4": "Não foi possível criar a prova de autorização do ambiente.",
   "bb92b468263bf828": "Não foi possível carregar a chave de autorização do ambiente.",
   "10a08bee0ec77b65": "Tempo esgotado ao renovar a credencial do ambiente.",
@@ -2725,48 +2726,48 @@
     ["host"],
     "."
   ],
-  "5ee92c31a573285c": [
-    "This client requires a newer server. Update T4 on ",
+  "5b2d206aeb9fe8b3": [
+    "This client requires a newer server. Update N9 on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "Este dispositivo está offline",
-  "b6c7ccf93eaa996c": "This device is still loading its T4 Connect sign-in",
+  "75dbbe648a2b8d33": "This device is still loading its N9 Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " está aguardando alguém aprovar este dispositivo"],
-  "674c5521aafe5ec2": [["host"], " runs an older T4"],
+  "3fd6515c92f4d9a3": [["host"], " runs an older N9"],
   "1264a8595d7f54c0": "O relógio deste dispositivo está errado",
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
   "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
-  "a274c49976327e1d": ["T4 on ", ["host"], " did not receive this device's sign-in"],
-  "0dd382e818b6d0ca": "T4 Connect rejected this device's sign-in proof",
-  "36e89eaec0c006d3": ["T4 on ", ["host"], " rejected this device's sign-in proof"],
-  "a0a26ed3985ffc3f": [["host"], " is not linked to your T4 Connect account"],
-  "91bc64cc3286655d": "T4 Connect returned an error",
+  "c76175199589cd86": ["N9 on ", ["host"], " did not receive this device's sign-in"],
+  "d16e4d0ffc99f52c": "N9 Connect rejected this device's sign-in proof",
+  "ae607e48895ffcb4": ["N9 on ", ["host"], " rejected this device's sign-in proof"],
+  "4a3c53043c829e63": [["host"], " is not linked to your N9 Connect account"],
+  "f0e2578eedc87fe0": "N9 Connect returned an error",
   "9cb566bb725d2984": ["O túnel de ", ["host"], " ainda está sendo configurado"],
-  "fdf82c52fb4be0cb": ["T4 Connect is not turned on for ", ["host"]],
+  "9d29b3bd5fd5eceb": ["N9 Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": ["O túnel de ", ["host"], " está offline"],
-  "7c01df08555bccd3": ["Tunnel works, but T4 on ", ["host"], " did not answer"],
-  "3e84493c36aa82d7": ["T4 on ", ["host"], " sent an unexpected answer"],
+  "b3f68485d108d5a1": ["Tunnel works, but N9 on ", ["host"], " did not answer"],
+  "04b2556b1ea80506": ["N9 on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["O endereço do túnel de ", ["host"], " não foi resolvido"],
   "e10f24b8aaffb6cc": ["A conexão segura com o túnel de ", ["host"], " falhou"],
   "89afd6fd3f7e1da0": ["O túnel de ", ["host"], " recusou a conexão"],
   "b55a208cde6310e5": [["host"], " não respondeu a tempo"],
   "0e7c41f9168ff3d4": "Este dispositivo não conseguiu preparar a conexão",
-  "d12669eac308f80d": "T4 Connect did not accept this device's sign-in",
-  "0eab91870de72ac0": "This device can't reach T4 Connect",
+  "0c6c933d07f3057f": "N9 Connect did not accept this device's sign-in",
+  "0f4228e79251a42e": "This device can't reach N9 Connect",
   "8f820ec6dbabefd2": ["Este dispositivo não consegue acessar o túnel de ", ["host"]],
-  "b76ac1621b5774d3": ["T4 Connect could not reach ", ["host"], "'s tunnel"],
+  "6d5ca183fada2966": ["N9 Connect could not reach ", ["host"], "'s tunnel"],
   "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
-  "54f31543c2029e2b": ["T4 on ", ["host"], " did not accept this device"],
-  "d66de4e86af752af": ["T4 on ", ["host"], " did not answer"],
+  "5213dba5a41e3876": ["N9 on ", ["host"], " did not accept this device"],
+  "e36d41dbb040d44c": ["N9 on ", ["host"], " did not answer"],
   "33ed3e7945dab1ff": [
     "On ",
     ["host"],
     ", check Settings > Sharing & access or run `t4 connect status`."
   ],
-  "e6c6f05c9b3d2219": "Connect this device to the internet. T4 reconnects on its own.",
-  "34572e1494122b7d": "Wait a moment. T4 retries on its own.",
-  "441e8b640e476756": "If it keeps waiting, reload or restart T4 on this device.",
+  "19ef5f89461e564d": "Connect this device to the internet. N9 reconnects on its own.",
+  "4fb5f101b6e34de6": "Wait a moment. N9 retries on its own.",
+  "35db927de268dfbe": "If it keeps waiting, reload or restart N9 on this device.",
   "d8acbd125d2486c5": [
     "Em um dispositivo já conectado a ",
     ["host"],
@@ -2780,16 +2781,16 @@
     ", abra Configurações > Compartilhamento e acesso e aprove este dispositivo."
   ],
   "ed0a67243ad53b4b": ["Or run `t4 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
-  "026f2b61538a411b": ["Update T4 on ", ["host"], "."],
+  "19ca4f7086aa07e8": ["Update N9 on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Ative data e hora automáticas neste dispositivo e em ",
     ["host"],
     " e tente novamente."
   ],
-  "d3b9766fb1cb8f60": [
+  "ba972c4829fb91ae": [
     "This device's session on ",
     ["host"],
-    " expired. Retry, or sign out of T4 Connect and sign in again."
+    " expired. Retry, or sign out of N9 Connect and sign in again."
   ],
   "296de0abdaad2844": [
     "A sessão deste dispositivo em ",
@@ -2812,7 +2813,7 @@
     ["host"],
     "."
   ],
-  "385534e239d99979": "Retry. If it keeps failing, sign out of T4 Connect and sign in again.",
+  "6293ffb274a99be0": "Retry. If it keeps failing, sign out of N9 Connect and sign in again.",
   "16c7db717f07a9cc": [
     "Verifique se um proxy reverso na frente de ",
     ["host"],
@@ -2825,38 +2826,38 @@
     ["host"],
     " ou pareie este dispositivo novamente."
   ],
-  "aa23ee6a27572333": "Check that this device is signed in to the same T4 Connect account as the host.",
-  "0552d91cf5e799cc": [
+  "7612d22b69452c5c": "Check that this device is signed in to the same N9 Connect account as the host.",
+  "cdbb8e4163a7b2ac": [
     "On ",
     ["host"],
-    ", open Settings > Sharing & access and turn T4 Connect on."
+    ", open Settings > Sharing & access and turn N9 Connect on."
   ],
-  "8ef661515ad0f6dd": "Wait a minute. T4 retries on its own.",
-  "602e07d9e9e376c6": "Wait a few minutes. T4 retries on its own.",
+  "6e6e267dc35129a3": "Wait a minute. N9 retries on its own.",
+  "54a133ae115be9ea": "Wait a few minutes. N9 retries on its own.",
   "e3f82d69d5f4af68": "Se continuar falhando, copie o diagnóstico e relate o problema.",
-  "01befaf237e869d3": ["Make sure ", ["host"], " is awake and T4 is running on it."],
+  "981a3aa8a884ec61": ["Make sure ", ["host"], " is awake and N9 is running on it."],
   "39eb7a38b5f05efa": [
     "Uma VPN ou um exit node do Tailscale em ",
     ["host"],
     " pode bloquear o túnel (porta 7844). Desative-o ou libere o túnel."
   ],
-  "c514fe6168d15b10": ["Open or restart T4 on ", ["host"], "."],
+  "56fa270f93bc4cc8": ["Open or restart N9 on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Verifique se ", ["host"], " está ativo e online."],
-  "70c9273a90a86e5c": "Restart T4 on this device.",
+  "d1c54c9125609bcc": "Restart N9 on this device.",
   "a06bdd94d9a766d7": [
     "Se continuar falhando, remova ",
     ["host"],
     " deste dispositivo e adicione-o novamente."
   ],
-  "8b102c03c55bc08c": "Sign out of T4 Connect and sign in again.",
+  "d07e0db227fb113c": "Sign out of N9 Connect and sign in again.",
   "e074b845dd506894": "Verifique a conexão com a internet deste dispositivo.",
-  "c8588d5edb24352a": "A VPN, firewall, or ad blocker on this device can block T4 Connect.",
+  "d27822cdd79c4b06": "A VPN, firewall, or ad blocker on this device can block N9 Connect.",
   "78e71c35396e1200": "Uma VPN, um firewall ou um filtro de DNS neste dispositivo pode bloquear o túnel.",
   "1a91e028fcc66d25": "Tente outra rede ou adicione uma rota direta, como um endereço do Tailscale.",
-  "24e67850617b89f6": [
+  "bf5e0008e3163f1c": [
     "This device's sign-in to ",
     ["host"],
-    " does not grant the required access. Retry, or sign out of T4 Connect and sign in again."
+    " does not grant the required access. Retry, or sign out of N9 Connect and sign in again."
   ],
   "be9c037310085460": [
     "O login deste dispositivo em ",
@@ -2865,10 +2866,10 @@
     ["host"],
     " que conceda as permissões necessárias."
   ],
-  "78a121d8da14978b": [
-    "T4 on ",
+  "0a7be01c1f44d2ec": [
+    "N9 on ",
     ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T4 Connect and sign in again."
+    " did not accept this device's sign-in. Retry, or sign out of N9 Connect and sign in again."
   ],
   "a13e24621d73dee1": [
     "O login deste dispositivo em ",
@@ -2877,11 +2878,11 @@
     ["host"],
     "."
   ],
-  "37a1a2a3cafb16f3": ["Make sure T4 is running on ", ["host"], "."],
+  "fe5fa8d704d4fdae": ["Make sure N9 is running on ", ["host"], "."],
   "908211dc25baaa25": "Tente novamente. Se continuar falhando, copie o diagnóstico.",
   "d794ec1b0592d85a": "Este dispositivo",
   "febd60fc49e52e52": ["Túnel de ", ["host"]],
-  "0739f1fd2249c75b": ["T4 on ", ["host"]],
+  "bde35898403a3108": ["N9 on ", ["host"]],
   "19525502f7f9d83d": "Causa",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Tentativas",
@@ -2895,8 +2896,8 @@
   "1a0b465bc6ae14a6": [["host"], " não respondeu em nenhuma rota salva."],
   "f5ab5f07f6647836": ["O perfil de conexão ", ["connectionId"], " não está disponível."],
   "1b71a62f4551088c": ["A credencial de conexão ", ["connectionId"], " não está disponível."],
-  "eb686058b317efea": [
-    "This address now runs a different T4 install (",
+  "8d1b3eb52287539d": [
+    "This address now runs a different N9 install (",
     ["actual"],
     ", not ",
     ["expected"],
@@ -2926,26 +2927,26 @@
     ],
     ")."
   ],
-  "bc7972da6055f056": ["T4 on ", ["host"], " was too busy to answer."],
+  "88971f868295f5c1": ["N9 on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "Os detalhes de pareamento são inválidos.",
   "f0d1a3ad1f6a872f": [
     "Esse endereço leva a ",
     ["host"],
     ", outra máquina. Adicione-a como um ambiente próprio."
   ],
-  "e16436a7d81d5d55": "Only an address T4 Connect found can be paired directly.",
+  "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Conecte-se a este ambiente antes de parear diretamente.",
-  "490361f303b197f4": "Connect to this environment through T4 Connect before pairing directly.",
-  "764ada668d74eb97": "Update T4 on this environment to pair directly.",
+  "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
+  "dc510037e375cc91": "Update N9 on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["O ambiente não conseguiu emitir um código de pareamento: ", ["cause"]],
   "fdf05ae83a79abfe": "Este ambiente não está mais salvo.",
   "515cd49a93147b17": "Este dispositivo não conseguiu assinar a solicitação de pareamento.",
-  "aebf5b300241e470": "You signed out of T4 Connect while pairing.",
+  "764256acadd29f73": "You signed out of N9 Connect while pairing.",
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",
   "78b74c9039fcde9a": "Só é possível editar ambientes bearer salvos.",
   "3aebd53b885b54da": "A credencial bearer salva não está disponível.",
-  "60c10b38b8f743aa": ["Update T4 on ", ["host"], " manually; it cannot update itself."],
-  "29a0452367396a9c": [["host"], " did not come back on a compatible T4 version."],
+  "17b7e8669bf1e460": ["Update N9 on ", ["host"], " manually; it cannot update itself."],
+  "a684cd369ceae8b6": [["host"], " did not come back on a compatible N9 version."],
   "967e098b5f1cd486": "Disponível",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Conectando...",
@@ -3012,7 +3013,7 @@
   "4f334daae8d6f5fd": "Este navegador não consegue receber o stream WebRTC do dispositivo.",
   "f1b60a28c714227b": "Este navegador não consegue decodificar o stream do Android (WebCodecs indisponível).",
   "65dacd78e64ee408": "Este navegador não consegue decodificar o stream deste dispositivo (WebCodecs indisponível).",
-  "1a0ee02f96f78583": "Your DNS or firewall may be blocking T4 Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "6913f3a0e7a56920": "Your DNS or firewall may be blocking N9 Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "Ele pode estar sobrecarregado, em repouso ou fora da rede.",
   "94bf1f38fc8b649e": [["host"], " não confirmou a mensagem em 60 segundos."],
   "43f8b64a91308514": "URL do Git",
@@ -3049,9 +3050,9 @@
   "c0f95819f7b40c4a": "O relay rejeitou a solicitação autenticada.",
   "d97bd3895f42af39": "O relay rejeitou uma prova de vínculo de ambiente expirada.",
   "ef1c3cc4ca798ef0": ["O relay rejeitou a prova de vínculo do ambiente (", ["reason"], ")."],
-  "02cd7eb2164f816d": "Relay has no active link for this environment. If it was deregistered from T4 Connect, link it again on that machine.",
-  "2f462a5d5df65393": "The environment's T4 Connect tunnel is still being set up.",
-  "c308799f0d0de3f9": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn T4 Connect on.",
+  "a728f383c946e9ee": "Relay has no active link for this environment. If it was deregistered from N9 Connect, link it again on that machine.",
+  "5792483b22c57454": "The environment's N9 Connect tunnel is still being set up.",
+  "651f1c1a1ae891f6": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn N9 Connect on.",
   "0185144978496216": ["O relay rejeitou a solicitação de conexão do ambiente (", ["reason"], ")."],
   "7862e9408c2e2094": "O relay rejeitou a solicitação de conexão do ambiente.",
   "a7ae4d73f8f95762": ["O relay não conseguiu acessar o endpoint do ambiente (", ["reason"], ")."],
@@ -3069,10 +3070,10 @@
     ["reason"],
     ")."
   ],
-  "005f2cf67fa744f6": [
+  "75ec748a9e5691b8": [
     "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T4 Chat account in your T4 Connect account settings on web or desktop. Pro raises the default limit to ",
+    " managed tunnels. Unlink an environment, or link a paid T4 Chat account in your N9 Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
     " and Premier to ",
     ["premier"],
@@ -3098,7 +3099,7 @@
   "95690dfe04bff138": ["O relay encontrou um erro interno (", ["reason"], ")."],
   "451052f59781a678": "O relay atingiu o tempo limite antes de concluir a solicitação (HTTP 504). Tente novamente em alguns minutos. Se continuar falhando, copie o ID de rastreamento ao relatar o problema.",
   "cd1b7f7fe4209f60": ["O relay retornou um HTTP ", ["status"], " inesperado."],
-  "eeb4d05d2949726f": "Offline for a while, so its T4 Connect tunnel was removed. Start T4 on that computer and update it to the latest version to reconnect.",
+  "f7c243d915189aba": "Offline for a while, so its N9 Connect tunnel was removed. Start N9 on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "Não foi possível carregar a chave de prova DPoP do relay.",
   "9516251633488486": "A troca do token de acesso DPoP do relay atingiu o tempo limite.",
   "1860144bdea16f13": "A listagem de ambientes do relay atingiu o tempo limite.",
@@ -3158,15 +3159,15 @@
   "732a89aba392f0e2": "O relay concedeu escopos inesperados ao token de acesso DPoP.",
   "5f452876d6f22e93": "Não foi possível criar a prova DPoP do token do relay.",
   "5ccb5d6ac62fb4c4": "Não foi possível criar a prova DPoP da solicitação ao relay.",
-  "e028504cbae7d61e": "Could not obtain the T4 Connect session token.",
-  "926972f4221da114": "Timed out obtaining the T4 Connect session token.",
-  "a0ef1784029c8d39": "The T4 Connect session token is unavailable.",
-  "889050b666e77a05": "Sign in to T4 Connect before deregistering an environment.",
-  "086c467cf5c2b478": "Sign in to T4 Connect before linking T4 Chat.",
-  "f3ca79163b04ec0f": "Sign in to T4 Connect before unlinking T4 Chat.",
-  "175c42d3cfb3dd4e": "Sign in to T4 Connect before adding or rejecting a machine.",
-  "d5fb0fc42cab4368": "Sign in to T4 Connect before loading relay data.",
-  "7236a0676b011d2f": "Could not load T4 Connect data.",
+  "d06077a94e77bdd5": "Could not obtain the N9 Connect session token.",
+  "36553a1d31abb048": "Timed out obtaining the N9 Connect session token.",
+  "50f1b695e2db9d24": "The N9 Connect session token is unavailable.",
+  "62f99b32d62262c3": "Sign in to N9 Connect before deregistering an environment.",
+  "50cc351ee9d6362b": "Sign in to N9 Connect before linking T4 Chat.",
+  "5e505de7711fb8fa": "Sign in to N9 Connect before unlinking T4 Chat.",
+  "55aa39159a0c37c0": "Sign in to N9 Connect before adding or rejecting a machine.",
+  "cc6f470eb544f742": "Sign in to N9 Connect before loading relay data.",
+  "fd23c57d595db96b": "Could not load N9 Connect data.",
   "3d04fa76db44a4c8": ["Esta conexão exige ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " não está conectado."],
   "0521142bfed308ba": [
@@ -3221,7 +3222,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
-  "b3def70f5256c994": "Could not reach that environment through T4 Connect with this account.",
+  "3148c2a3439bb27b": "Could not reach that environment through N9 Connect with this account.",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
   "faf9a54c3da0cfa0": "Hub de dispositivos",
   "dd60f32ec278b01d": "Ferramentas do agente",
@@ -3240,7 +3241,7 @@
   "805d4132c9755233": "As versões não foram verificadas. Reconecte o host e verifique as versões.",
   "ee8f10f9673d9aa2": "Atualização pendente. As ferramentas necessárias serão instaladas automaticamente no próximo uso. O host precisa de acesso à rede; uma instalação antiga não é usada como alternativa.",
   "97ecf466ac79272d": "As ferramentas necessárias são instaladas automaticamente quando preciso. Verificar as versões não instala nem inicia nada.",
-  "95244d153f5be06a": "This environment's T4 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "e720c8784b4a66c8": "This environment's N9 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "Não há um assinante DPoP disponível para autorizar a solicitação ao ambiente.",
   "1cc3606699b32265": "Não foi possível criar a prova de autorização da solicitação ao ambiente.",
   "80f2e896f90df81a": "O ambiente não está conectado.",
@@ -3508,14 +3509,14 @@
   "94e485621988ab44": ["Caminho: ", ["path"]],
   "ff56417bdb195448": ["Ambiente: ", ["environment"]],
   "d4c2ae84e841347e": ["Isto remove ", ["count"], " entradas de projeto agrupadas."],
-  "32d40c365a46de3b": "Those threads and any archived threads are deleted from T4. Provider sessions are kept.",
-  "af888aad9d8ff2e0": "Any archived threads are deleted from T4. Provider sessions are kept.",
+  "9fd0da3fe2f4f657": "Those threads and any archived threads are deleted from N9. Provider sessions are kept.",
+  "882ebbabc3b5b2b8": "Any archived threads are deleted from N9. Provider sessions are kept.",
   "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
   "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
   "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
-  "77aef6720f461280": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T4.",
+  "f997cac9af7f2701": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen N9.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
   "d08ccb18ce9f350f": "A conexão HTTP do ambiente não está pronta.",
@@ -3770,7 +3771,7 @@
   "86fd5e56fce46f08": "Hook configurado",
   "983f531acc51c3c2": "Por que estou recebendo esta pergunta?",
   "2f74dfe54d8347e3": "O acesso total ignora as aprovações, mas uma regra de pergunta nas configurações do próprio agente corresponde a esta ação, então ele ainda pergunta. Remova ou restrinja essa regra para parar esses pedidos.",
-  "9cd048e3acda176a": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T4 can't turn these off, so check the request and approve it if it's what you expect.",
+  "8cd4cb71fee7cd82": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. N9 can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -4562,87 +4563,87 @@
       }
     ]
   ],
-  "22bb5628e23837fb": [
+  "871be27bd9ff9225": [
     [
       "status",
       "select",
       {
-        "completed": "Created T4 threads",
-        "declined": "Declined to create T4 threads",
-        "failed": "Failed to create T4 threads",
-        "inProgress": "Creating T4 threads",
-        "other": "Creating T4 threads",
-        "stopped": "Stopped creating T4 threads"
+        "completed": "Created N9 threads",
+        "declined": "Declined to create N9 threads",
+        "failed": "Failed to create N9 threads",
+        "inProgress": "Creating N9 threads",
+        "other": "Creating N9 threads",
+        "stopped": "Stopped creating N9 threads"
       }
     ]
   ],
-  "ea8226eb8547e8cb": [
+  "c15d2739635d24c7": [
     [
       "status",
       "select",
       {
-        "completed": "Started a T4 thread",
-        "declined": "Declined to start a T4 thread",
-        "failed": "Failed to start a T4 thread",
-        "inProgress": "Starting a T4 thread",
-        "other": "Starting a T4 thread",
-        "stopped": "Stopped starting a T4 thread"
+        "completed": "Started a N9 thread",
+        "declined": "Declined to start a N9 thread",
+        "failed": "Failed to start a N9 thread",
+        "inProgress": "Starting a N9 thread",
+        "other": "Starting a N9 thread",
+        "stopped": "Stopped starting a N9 thread"
       }
     ]
   ],
-  "3e33035b7eb8c3b7": [
+  "8a5ed74397fb6074": [
     [
       "status",
       "select",
       {
-        "completed": "Listed T4 threads",
-        "declined": "Declined to list T4 threads",
-        "failed": "Failed to list T4 threads",
-        "inProgress": "Listing T4 threads",
-        "other": "Listing T4 threads",
-        "stopped": "Stopped listing T4 threads"
+        "completed": "Listed N9 threads",
+        "declined": "Declined to list N9 threads",
+        "failed": "Failed to list N9 threads",
+        "inProgress": "Listing N9 threads",
+        "other": "Listing N9 threads",
+        "stopped": "Stopped listing N9 threads"
       }
     ]
   ],
-  "a8d489734c6d7a12": [
+  "86c3f752a5f653ff": [
     [
       "status",
       "select",
       {
-        "completed": "Read a T4 thread",
-        "declined": "Declined to read a T4 thread",
-        "failed": "Failed to read a T4 thread",
-        "inProgress": "Reading a T4 thread",
-        "other": "Reading a T4 thread",
-        "stopped": "Stopped reading a T4 thread"
+        "completed": "Read a N9 thread",
+        "declined": "Declined to read a N9 thread",
+        "failed": "Failed to read a N9 thread",
+        "inProgress": "Reading a N9 thread",
+        "other": "Reading a N9 thread",
+        "stopped": "Stopped reading a N9 thread"
       }
     ]
   ],
-  "ac52146909e49f0d": [
+  "83e1efbb8b816dd5": [
     [
       "status",
       "select",
       {
-        "completed": "Sent to a T4 thread",
-        "declined": "Declined to send to a T4 thread",
-        "failed": "Failed to send to a T4 thread",
-        "inProgress": "Sending to a T4 thread",
-        "other": "Sending to a T4 thread",
-        "stopped": "Stopped sending to a T4 thread"
+        "completed": "Sent to a N9 thread",
+        "declined": "Declined to send to a N9 thread",
+        "failed": "Failed to send to a N9 thread",
+        "inProgress": "Sending to a N9 thread",
+        "other": "Sending to a N9 thread",
+        "stopped": "Stopped sending to a N9 thread"
       }
     ]
   ],
-  "df401c7dd0dee276": [
+  "d4e841bf76f8db24": [
     [
       "status",
       "select",
       {
-        "completed": "Waited for a T4 thread",
-        "declined": "Declined to wait for a T4 thread",
-        "failed": "Failed to wait for a T4 thread",
-        "inProgress": "Waiting for a T4 thread",
-        "other": "Waiting for a T4 thread",
-        "stopped": "Stopped waiting for a T4 thread"
+        "completed": "Waited for a N9 thread",
+        "declined": "Declined to wait for a N9 thread",
+        "failed": "Failed to wait for a N9 thread",
+        "inProgress": "Waiting for a N9 thread",
+        "other": "Waiting for a N9 thread",
+        "stopped": "Stopped waiting for a N9 thread"
       }
     ]
   ],
@@ -4674,17 +4675,17 @@
       }
     ]
   ],
-  "1a9b73fc5a6ac8ed": [
+  "79844d21cb80f8d8": [
     [
       "status",
       "select",
       {
-        "completed": "Requested an interrupt of a T4 thread",
-        "declined": "Declined to interrupt a T4 thread",
-        "failed": "Failed to interrupt a T4 thread",
-        "inProgress": "Interrupting a T4 thread",
-        "other": "Interrupting a T4 thread",
-        "stopped": "Stopped interrupting a T4 thread"
+        "completed": "Requested an interrupt of a N9 thread",
+        "declined": "Declined to interrupt a N9 thread",
+        "failed": "Failed to interrupt a N9 thread",
+        "inProgress": "Interrupting a N9 thread",
+        "other": "Interrupting a N9 thread",
+        "stopped": "Stopped interrupting a N9 thread"
       }
     ]
   ],
@@ -5332,17 +5333,17 @@
       }
     ]
   ],
-  "f379c68de393b4cf": [
+  "e1f99f34be7fe773": [
     [
       "status",
       "select",
       {
-        "completed": "Updated T4 thread metadata",
-        "declined": "Declined to update T4 thread metadata",
-        "failed": "Failed to update T4 thread metadata",
-        "inProgress": "Updating T4 thread metadata",
-        "other": "Updating T4 thread metadata",
-        "stopped": "Stopped updating T4 thread metadata"
+        "completed": "Updated N9 thread metadata",
+        "declined": "Declined to update N9 thread metadata",
+        "failed": "Failed to update N9 thread metadata",
+        "inProgress": "Updating N9 thread metadata",
+        "other": "Updating N9 thread metadata",
+        "stopped": "Stopped updating N9 thread metadata"
       }
     ]
   ],
@@ -5729,7 +5730,7 @@
   "dd4c9171aa1932db": "Contexto transferido",
   "93518930036bf744": "Thread ramificada",
   "680804065f42e3a9": "Thread criada",
-  "380ee2823d5f9db9": "Feedback for the T4 team",
+  "5d8276a921cea046": "Feedback for the N9 team",
   "fd895c390f33d87d": "Mover esta conversa",
   "804788512db53b4b": ["Vincular ", ["target"]],
   "3731506899160dae": "Chamada de ferramenta",
@@ -5807,9 +5808,9 @@
   "db5c97ba37b447fc": "Ver relay",
   "ab1791be94df42b5": "Inspecionar a conectividade do relay gerenciado.",
   "c4753af3e09f2b90": "Gerenciar relay",
-  "779800eb63bb5404": "Update relay preferences or unlink T4 Connect.",
+  "6e50029fb13d656c": "Update relay preferences or unlink N9 Connect.",
   "131302c65dab486f": "Configurar relay (admin)",
-  "62e1e8b538b1103d": "Set up or replace T4 Connect, including its trusted pairing credential issuer.",
+  "0eaaafe501ea0762": "Set up or replace N9 Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Conecte-se a este ambiente para ver as permissões desta sessão.",
   "e15223b5e89cdd51": "Este ambiente não aceitou sua sessão. Reconecte para tentar novamente.",
   "599f8a0035749616": "Não foi possível verificar suas permissões. Tentando novamente automaticamente.",
@@ -5836,19 +5837,19 @@
   "b6696b946a92478c": [["name"], " (setup, ao concluir)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (ao concluir)"],
-  "e8df9e4ca5d76315": [
+  "45c32a83662b3e3a": [
     "This prompt is longer than ",
     ["maxLength"],
-    " characters, so T4 did not open it."
+    " characters, so N9 did not open it."
   ],
-  "ccab2e4130edd03b": "This prompt had only hidden characters, so it may be malicious. T4 did not open it.",
-  "a3e0f78f3ab5cd85": "This link names a pull request T4 cannot read.",
+  "28847b65bae0affc": "This prompt had only hidden characters, so it may be malicious. N9 did not open it.",
+  "231cfe0b32bdb334": "This link names a pull request N9 cannot read.",
   "7e2a2a42f64ae9aa": "Este link não tem prompt.",
-  "6a6b022a1887f530": "This link names a repository T4 cannot read.",
-  "1eec59ef1e66ba34": [
+  "32374f415550c27a": "This link names a repository N9 cannot read.",
+  "dcc92658e969b015": [
     "After you stop, ",
     ["environment"],
-    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. T4 requests zero data retention; your OpenRouter account may allow safety retention."
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. N9 requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "Depois que você parar, ",
@@ -5893,15 +5894,15 @@
   "40c8e225eed10ca7": "Atualizar uma tarefa agendada",
   "0e50139ae52e8574": "Excluir uma tarefa agendada",
   "426e688beafeafb5": "Pedir um segredo",
-  "46bfa06e13329bfb": "Create T4 threads",
-  "74ccb29a16b525aa": "Start a T4 thread",
-  "5850f373bbd7571e": "List T4 threads",
-  "11149614cb8874a6": "Read a T4 thread",
-  "cbd941b4d543914b": "Send to a T4 thread",
-  "68dd7aed5909ca03": "Wait for a T4 thread",
+  "732ba2617167f3fd": "Create N9 threads",
+  "b498f993809f36f3": "Start a N9 thread",
+  "ac050c3c51adf30b": "List N9 threads",
+  "1bf21631132210a8": "Read a N9 thread",
+  "eef086a07a075059": "Send to a N9 thread",
+  "284a7b72804046c4": "Wait for a N9 thread",
   "6c0f36e93d8e8707": "Parar um workflow",
   "ad9eee7524568002": "Atualizar esperas em segundo plano",
-  "7e990f5a8bc14ffa": "Interrupt a T4 thread",
+  "7eca171c50e6a609": "Interrupt a N9 thread",
   "c2df5bdda884d8bc": "Transferir a thread para um worktree do git",
   "d27ed5407327d529": "Obter o status do worktree da thread",
   "fc504215ae399b8d": "Obter o status do navegador de pré-visualização",
@@ -5948,7 +5949,7 @@
   "b8f026420851a65e": "Pesquisar o conteúdo das threads",
   "5f92fd5ae0997594": "Ler transferências de threads",
   "51dba0dc3fafe4af": "Organizar uma thread",
-  "30486c5c044c5f2f": "Update T4 thread metadata",
+  "633858230e9842d0": "Update N9 thread metadata",
   "bfe15d7f26aa7012": "Listar os branches do workspace",
   "509b376752a0aaac": "Listar as abas de pré-visualização",
   "289a225a6b746ff3": "Fechar uma aba de pré-visualização",
@@ -6307,7 +6308,7 @@
   "6d29eb163aa86dc7": ["Expira em ", ["duration"]],
   "33097b99f6ffff3b": "O arquivo não está disponível neste computador.",
   "5e082ee6394012c0": "Não foi possível arrastar o arquivo",
-  "fba8985ffa917b82": "Version mismatch. Try syncing the client and server to the same T4 version.",
+  "aa606424e91e45f6": "Version mismatch. Try syncing the client and server to the same N9 version.",
   "5a9071da109c45cb": "Esse arquivo de tema não é um JSON válido.",
   "891e0ec4c7b45484": "Tema do VS Code",
   "a7bcc4ed3e4e3383": "Esse tema do VS Code não tem a cor \"editor.background\", então não há base para criar uma paleta.",
@@ -6372,7 +6373,7 @@
     ["port"],
     " roda em outra máquina, e o encaminhamento de portas não está disponível para ela agora."
   ],
-  "90fade5ed13225ab": "Could not read T4 Connect link state.",
+  "46045016e605b8bd": "Could not read N9 Connect link state.",
   "1bd3d2043eeca3bf": "Não foi possível abrir o armazenamento da chave DPoP.",
   "2921b05cd53a6a10": "Não foi possível ler a chave DPoP.",
   "5794512fbf5eb6cb": "Não foi possível gravar a chave DPoP.",
@@ -6384,8 +6385,8 @@
   "71ef516a6e88d519": "Não foi possível carregar a chave de prova DPoP.",
   "3f9563182b529c14": "Não foi possível assinar a prova DPoP.",
   "ff1dd4ea3170126c": "Não foi possível verificar a disponibilidade do cliente do relay.",
-  "7f23bb2998df0339": [
-    "T4 cannot install the relay client automatically on ",
+  "614d181a2c1b16e7": [
+    "N9 cannot install the relay client automatically on ",
     ["platform"],
     "-",
     ["arch"],
@@ -6406,8 +6407,8 @@
     "Não foi possível ler o estado do vínculo do ambiente com a nuvem: ",
     ["detail"]
   ],
-  "22d278295e331816": "Could not check T4 Connect.",
-  "3f330b33830eca79": ["Could not check T4 Connect: ", ["detail"]],
+  "e85a01e116dd6288": "Could not check N9 Connect.",
+  "412f58890e759609": ["Could not check N9 Connect: ", ["detail"]],
   "b2c710b504122c28": "Não foi possível atualizar as preferências de nuvem do ambiente.",
   "8a14edbbeff4ced8": [
     "Não foi possível atualizar as preferências de nuvem do ambiente: ",
@@ -6415,26 +6416,26 @@
   ],
   "fdbd1c065b321168": "Não foi possível desvincular o ambiente da nuvem.",
   "c95c7a4b64686703": ["Não foi possível desvincular o ambiente da nuvem: ", ["detail"]],
-  "51e282722a3309f9": "Disconnected locally, but T4 Connect did not confirm it removed this environment",
+  "58dbb0c24122fb53": "Disconnected locally, but N9 Connect did not confirm it removed this environment",
   "49976d69bc531856": [["name"], " não está configurado."],
   "8644905e6409f91f": [["url"], " falhou"],
   "f8df23da823ee450": "Não foi possível obter a prova de vínculo do ambiente.",
   "0bb9f236205a2fd7": ["Não foi possível obter a prova de vínculo do ambiente: ", ["detail"]],
   "e2899c8054fbb173": "Não foi possível configurar o acesso do ambiente ao relay.",
   "c378c8beacc25fb8": ["Não foi possível configurar o acesso do ambiente ao relay: ", ["detail"]],
-  "2f7333b8716438bb": "T4 Connect timed out. Try again.",
-  "ebd94c10fe47bfb1": "Could not reach T4 Connect. Check your network.",
-  "26a12cf7d2a6f9e1": "T4 Connect is unavailable. Try again.",
-  "9bbd9f0d9afbb596": "Could not update T4 Connect access.",
+  "4ac25fd18775cc3d": "N9 Connect timed out. Try again.",
+  "73191a461d4587b2": "Could not reach N9 Connect. Check your network.",
+  "cd49ee145349f3cc": "N9 Connect is unavailable. Try again.",
+  "b10132c0a30d68fd": "Could not update N9 Connect access.",
   "385a9f8ad88f5675": [["message"], " ID de rastreamento: ", ["traceId"]],
-  "53b5bce686c24572": "Could not update T4 Connect",
+  "db2e86efca4852f6": "Could not update N9 Connect",
   "2ca15ba9ec14d00b": "Copiar ID de rastreamento",
   "a5f88f29cfa6eec8": "Escolha um ambiente primeiro.",
-  "0a17af62d5bd7393": "This connection needs permission to view and manage T4 Connect settings.",
-  "9fc56671f04bbd24": "Wait until the current T4 Connect settings can be read.",
-  "edb95ecde17367b3": "Disconnected here, but T4 Connect still lists it. Remove it in Account.",
-  "e3743bbfd8b23551": "Sign in to T4 Connect before enabling this.",
-  "1614ce03f77ca1ef": "This connection needs the relay configuration permission to configure T4 Connect.",
+  "fe74153e3a74442d": "This connection needs permission to view and manage N9 Connect settings.",
+  "fa2a8e3d8e5d52b1": "Wait until the current N9 Connect settings can be read.",
+  "4ab4035de826093f": "Disconnected here, but N9 Connect still lists it. Remove it in Account.",
+  "9d66f2b529c5514b": "Sign in to N9 Connect before enabling this.",
+  "1306475c3fd702f9": "This connection needs the relay configuration permission to configure N9 Connect.",
   "4dab407e4b5bb516": "Escolha uma pasta na outra máquina.",
   "36ece9a6a959f73c": "Não foi possível iniciar o clone.",
   "26ae99e654c28a70": "Esta máquina",
@@ -6701,7 +6702,7 @@
   "a3bf0c85c10be78d": "Chats paralelos não podem iniciar chats paralelos.",
   "809d0e3585ae77f9": "Threads de subagentes não podem iniciar chats paralelos.",
   "2bf8fbd744403f7e": "Os chats paralelos ainda não estão prontos. Tente novamente em instantes.",
-  "74bb5bf37a32791d": "Update this environment's T4 server to use side chats.",
+  "20326ea0e0a9389b": "Update this environment's N9 server to use side chats.",
   "7ce4baaec52762dd": "Volte para a janela principal para iniciar um chat paralelo.",
   "04c97ae61f290b83": "Os chats paralelos começam após a primeira mensagem.",
   "48b6684ebd5e0190": "Disponível quando o worktree da thread estiver configurado.",
@@ -6768,7 +6769,7 @@
   "7ad1ff3a368cfe88": "Nova thread em...",
   "571ffaa4bc0b1432": "Nova thread sem projeto",
   "9a9813c9ac981d18": "Fazer a triagem de um problema",
-  "bbc0fc6de95be920": "Um agente investiga um problema do T4 e ajuda a abrir uma issue",
+  "9c50d2e5ba109873": "Um agente investiga um problema do N9 e ajuda a abrir uma issue",
   "6fb067503148acf4": "Process mode: on",
   "b0013dcd36eb134b": "Process mode: off",
   "e5df2d549f0a5a37": "Messages in this thread may start a process automatically. Choose to turn it off.",
@@ -6786,7 +6787,7 @@
   "e7c030ee935e6eff": "Copiar link do prompt com repositório e modelo",
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
-  "3188045f93d81817": "Abrir chat paralelo do T4 Bots",
+  "a9d093622a4e5fb4": "Abrir chat paralelo do N9 Bots",
   "1157f537c401b4c1": "Mostrar subagentes",
   "ee6c5844f9bfa854": "Compartilhar com convidado",
   "2d3d7b18b952105e": "Reiniciar a sessão do agente",
@@ -6798,9 +6799,9 @@
   "5e80a98bcdfca4b7": "Abrir pasta do WSL",
   "62b66356b58cb841": "Abrir pull requests",
   "6e63446be265174c": "Abrir issues",
-  "ed1b468c91d31a58": "Usar o T4 em outro aplicativo (MCP)",
+  "cea629f0c2be4990": "Usar o N9 em outro aplicativo (MCP)",
   "c4a57796810f295b": "Abrir workflows",
-  "3bcf5c6f9c681402": "T4 Bots",
+  "59e1a649a6e9cb86": "N9 Bots",
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
@@ -7113,7 +7114,7 @@
   "2c7dd1701c1e4878": "O provedor gravou o conteúdo do arquivo sem um diff.",
   "7af7238975f15a8f": "Carregando código...",
   "0b9f7b7a24d4faf3": ["Máquina, ", ["label"]],
-  "594989b348afa3bb": "T4 environment",
+  "37a26c69d8ede651": "N9 environment",
   "6f06b922ea9c03e7": "Máquina fora deste app",
   "c147bd28217fd690": "Servidor",
   "ad68fc61081a248e": "VM na nuvem",
@@ -7451,9 +7452,9 @@
   "809d74fd98dd8b0f": "Fazer checkout do branch de feature e continuar",
   "cfb1a85746fe42a4": "Dando estrela…",
   "567b7f461cf778d0": "Obrigado pela estrela!",
-  "a08379684edea5a7": "It really helps T4 grow.",
+  "d531e3ab21453453": "It really helps N9 grow.",
   "3c5be802ccc64b05": "Abrir o GitHub",
-  "c20376acbcee073e": "Enjoying T4?",
+  "80704af7e5f96522": "Enjoying N9?",
   "99020a2649fd8ba8": "Dê uma estrela no GitHub para nos contar!",
   "0bd1b8f50cb4b363": "Dar estrela no GitHub",
   "a9c009ddc444e832": "Dispensar",
@@ -7461,7 +7462,7 @@
   "ae659281075cedc6": "Nenhum computador conectado",
   "3ad17519c118edf8": "Ligue-o novamente ou conecte outro computador.",
   "1fa714c0c7855545": "Seus agentes rodam no seu computador.",
-  "8de65fde586580db": "Your agents run on your computer. Start T4 there first.",
+  "62a5fc00b1489937": "Your agents run on your computer. Start N9 there first.",
   "0e2f68b7c6915c72": "Abrir Ambientes",
   "6b4bbecf3df324fa": "Tentar entrar novamente",
   "83be7aade7ff6360": "Conectado",
@@ -7810,7 +7811,7 @@
   "d71dae2d1974f886": ["Pressione ", ["shortcut"], " de novo para sair"],
   "95edd468c7119d8f": "Não foi possível reabrir a visualização",
   "158a785cabe10dda": "Painel do workspace",
-  "f17da5e70e48bd74": "As visualizações do navegador só estão disponíveis no aplicativo desktop do T4.",
+  "3d0fc83bc238c343": "As visualizações do navegador só estão disponíveis no aplicativo desktop do N9.",
   "0391227db64b87f9": "Os terminais só estão disponíveis a partir de uma thread de projeto.",
   "102c7f0fb471514a": "Os arquivos só estão disponíveis com um projeto aberto.",
   "f50dec606ae09c8d": "O diff só está disponível para threads do servidor em repositórios Git.",
@@ -7818,7 +7819,7 @@
   "a6eca6c52b605d23": "Esta thread não tem itens vinculados.",
   "7c0ef22b4d86d3b2": "Os dispositivos só estão disponíveis a partir de uma thread.",
   "812a2837be6f89a7": "Esta conversa ainda não tem subagentes.",
-  "c028797d0cf8191a": "Os T4 Bots só ficam disponíveis em uma thread quando o Labs está ativado.",
+  "33a5ea988f5cf4ff": "Os N9 Bots só ficam disponíveis em uma thread quando o Labs está ativado.",
   "55c60f20f43cc38d": "Disponível só no app para desktop.",
   "867cd06c54968cc5": "Disponível com um projeto aberto.",
   "087a6522627d7159": "Disponível para repositórios Git.",
@@ -7826,7 +7827,7 @@
   "e5fd2e5bc474f6f6": "Nenhum item vinculado disponível.",
   "386a6a7a91f8971f": "Disponível a partir de uma thread.",
   "af78759c2937cec5": "Ainda não há subagentes nesta conversa.",
-  "9f755ce97b38c50f": "Disponível em uma thread quando os T4 Bots estão ativados no Labs.",
+  "28a66414560c2020": "Disponível em uma thread quando os N9 Bots estão ativados no Labs.",
   "a431afada3e32d25": "Disponível após a primeira mensagem.",
   "e16e8202786b7d0a": "Ativar som da aba",
   "b9a80f392159f169": "Silenciar aba",
@@ -7840,7 +7841,7 @@
   "9a471246c0b75e69": "Subagentes",
   "87c43dba480dd8e0": "Acompanhe e abra os subagentes em execução nesta conversa.",
   "e00d3a5841d2ccdc": "Faça uma pergunta paralela enquanto esta thread continua trabalhando.",
-  "8283c586fc646920": "Converse com os T4 Bots desta thread lado a lado.",
+  "319a3403c691735c": "Converse com os N9 Bots desta thread lado a lado.",
   "39727ba5f67a4a40": ["Thread em ", ["label"]],
   "f95dc5670367329e": "precisa de aprovação",
   "89d8a5ccb300286d": "precisa de resposta",
@@ -7934,8 +7935,8 @@
   "a44c52a5872e5f6a": "Falha ao copiar o comando de atualização para a área de transferência.",
   "d301890d58e8e79d": "A API da área de transferência não está disponível ao copiar o comando de reinicialização.",
   "2bf4d5fc40e2f0fa": "Falha ao copiar o comando de reinicialização para a área de transferência.",
-  "19963ddae5691979": [
-    "Update the T4 desktop apps on ",
+  "cc9d5dc15bd80a71": [
+    "Update the N9 desktop apps on ",
     ["servers"],
     "? They will close and relaunch on those machines."
   ],
@@ -7957,8 +7958,8 @@
     "` using the same subcommand and options. This does not update an installed t4 command."
   ],
   "bb3c0629dd10fa7b": "Não foi possível copiar o comando de atualização",
-  "7d0a0f1ea50af839": [
-    "Update the T4 desktop app that runs the ",
+  "fc60613b613ab2a3": [
+    "Update the N9 desktop app that runs the ",
     ["serverLabel"],
     "? It will close and relaunch on that machine."
   ],
@@ -8679,9 +8680,9 @@
   "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
   "37f1cbba3275d771": "Esta instalação usa a arquitetura correta.",
-  "b4765418d63cf041": "This Mac has Apple Silicon, but T4 is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
-  "523ed0137486870b": "This Mac has Apple Silicon, but T4 is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
-  "eea0e1d9c56eb324": "This Mac has Apple Silicon, but T4 is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+  "b66648334609517b": "This Mac has Apple Silicon, but N9 is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+  "1421e715527036aa": "This Mac has Apple Silicon, but N9 is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+  "a82707619d7e6cbf": "This Mac has Apple Silicon, but N9 is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
   "58403ab5a809153d": [
     "A atualização ",
     ["version"],
@@ -8706,12 +8707,12 @@
   "da7dbb06eb0521bc": "Atualizado",
   "1d45e88138b4a837": "Atualização pronta para baixar",
   "f44a122983fb1952": "Atualização pronta para instalar",
-  "9336204dc4f00aed": [
+  "9298fbbf82c3593b": [
     "Install update ",
     ["version"],
-    " and restart T4?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+    " and restart N9?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
-  "caf3cb4ae142cae7": "Install update and restart T4?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+  "719a0d3ed1649de4": "Install update and restart N9?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
   "592fa6b64e637926": "Atualizações automáticas não estão disponíveis nesta versão.",
   "21f3082feec7a4a3": "Atualizações indisponíveis",
   "785d723afe13e35d": "Verificar atualizações",
@@ -8859,20 +8860,20 @@
     ["label"],
     ", outra máquina. Adicione-a como um ambiente próprio."
   ],
-  "ab8c5e40996ccc52": [
+  "3ccef7c1ab683137": [
     ["label"],
-    " runs T4 ",
+    " runs N9 ",
     ["serverVersion"],
     ", but this desktop is ",
     ["appVersion"],
-    ", and that server could not accept its pairing. Restart the T4 server on ",
+    ", and that server could not accept its pairing. Restart the N9 server on ",
     ["label"],
     " so it runs ",
     ["appVersion"],
     ", then retry."
   ],
-  "7f2522264380e874": "Sign in to T4 Connect to connect this environment.",
-  "3c36e0470d206591": "The T4 Connect session is unavailable.",
+  "efb7bf6f64c1ebe7": "Sign in to N9 Connect to connect this environment.",
+  "c54e5ae4cd9377a5": "The N9 Connect session is unavailable.",
   "584160a2f4e6cbc8": ["Não foi possível carregar a credencial principal do desktop: ", ["cause"]],
   "a35015b99f6767d7": "Ambientes SSH só estão disponíveis no app para desktop.",
   "56bf3393b6277ba5": ["Não foi possível desconectar o ambiente SSH: ", ["cause"]],
@@ -9074,7 +9075,7 @@
     ["error"],
     " Ele vai aparecer na barra lateral quando este cliente se atualizar."
   ],
-  "b7a2ba6427cca374": "T4 could not add the project.",
+  "26e7ce84d2b52e40": "N9 could not add the project.",
   "fb68ae7ea4686b5e": "Conecte o ambiente selecionado e tente novamente.",
   "12c17fc60b42a941": ["Conecte ", ["environment"], " e tente novamente."],
   "03a98c96b3759e56": [["title"], " no ambiente atual"],
@@ -9113,7 +9114,7 @@
     ["command"],
     " em um terminal naquela máquina."
   ],
-  "ee709fb3dc06912d": "T4 could not open a new thread.",
+  "e76a19cf0abeff4f": "N9 could not open a new thread.",
   "6e01e12de3f3f856": "Esta máquina não pode iniciar threads sem projeto.",
   "2154e532c4f5d9e7": "Iniciando a triagem…",
   "d8110806b37e275e": "Não foi possível criar a thread",
@@ -9434,7 +9435,7 @@
     " para alterar as configurações."
   ],
   "886648d451e3a22e": "A pré-visualização é exclusiva do desktop",
-  "3abd0b565eaef928": "Open T4 in the desktop app to use the in-app preview.",
+  "2ac5c7b15fb39688": "Open N9 in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -9514,12 +9515,12 @@
   "47ab21883dc618d5": "Abra esta página em uma janela própria",
   "9da717fbc5b08a6d": "Para sua segurança, logins de agentes não podem ser aprovados dentro de outro site.",
   "292e4d639a9c548c": "Não foi possível carregar o login",
-  "0db5bd3cb06e284e": "T4 Connect sign-in did not load. Check your connection, then try again.",
+  "53086ab16a3aaa72": "N9 Connect sign-in did not load. Check your connection, then try again.",
   "8083855caa76e0e9": "Login do agente",
-  "f22bd6c72e3f0fc3": "Connecting to T4 Connect",
+  "070b8af926c42fd3": "Connecting to N9 Connect",
   "c676da8becd21c5a": "Um momento enquanto sua conta carrega.",
   "d6c43dfe20214413": "Entre para aprovar",
-  "f605accadd7084a5": "Sign in to T4 Connect with the account this environment is linked to.",
+  "130a1f9e61e3ea27": "Sign in to N9 Connect with the account this environment is linked to.",
   "f1002e7e5d33605c": "Usar um código de login",
   "5913b58cf86d9b58": "Usar outra conta",
   "cbb0ab0547a749c5": "Somente leitura",
@@ -9606,8 +9607,8 @@
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
   "e9f4b93c4ec30453": "Código de login",
-  "92c5e109f8fdd6c1": [
-    "Get one from Use T4 in another app (MCP), Settings → Sharing & access, or",
+  "2d213f342ca4f2a4": [
+    "Get one from Use N9 in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
@@ -10126,21 +10127,21 @@
   "63727ceadb25a196": "Retry the connection",
   "9f46d7eeefa45be5": "Wait for the automatic retry",
   "ddb743c86ee8555f": "Approve this device on the host",
-  "0b9b6c0b0d96f805": "Update T4 on the host",
+  "c3b98acd012c47b3": "Update N9 on the host",
   "e122e8aa4bfbddb4": "Fix the device clock",
   "efe494823426a7f9": "Entrar novamente",
   "0cc7f8bca1768bc9": "Approve this device again",
   "4a8e24b61ed0727d": "Repair the device sign-in",
   "035f549e61d13bad": "Link this device again",
-  "c6218651cf762a25": "Turn on T4 Connect on the host",
+  "5cdbd6877adb23d0": "Turn on N9 Connect on the host",
   "44ad114fc99f52d3": "Copy the diagnostics",
-  "b9ac0897c9944176": "Check T4 Connect on the host",
+  "42a4ccf78d3b1379": "Check N9 Connect on the host",
   "43b113748ea506c5": "Wake the host",
   "9607eaf65ab7affc": "Check VPN and firewall rules",
-  "389ab5fa90faa6f6": "Restart T4 on the host",
-  "0183e2f3e3fad853": "Restart T4 on this device",
+  "b050d20922c6b9c8": "Restart N9 on the host",
+  "e47fc4c18a52099e": "Restart N9 on this device",
   "7fd31ee80d432f9e": "Pair this device again",
-  "6dda7c6698ef3889": "Sign out of T4 Connect and sign in again",
+  "40cfc5010666f513": "Sign out of N9 Connect and sign in again",
   "04cdc143502dcc98": "Check permissions on the host",
   "31fa979339004a2f": "Drafts stay saved on this device until the connection returns.",
   "8935dc919af1a128": "Loading panel",
@@ -10177,7 +10178,7 @@
   "2b36dc7c5be8ad4e": "Próxima mídia",
   "49e543f73bb88d18": "Reconecte-se a este ambiente e abra a mídia novamente.",
   "d6b607cda6d4b09c": "O ambiente retornou uma URL de mídia inválida.",
-  "7dc6ec3d8b47427f": "Send this report to the T4 team?",
+  "904c92f6416a7fe6": "Send this report to the N9 team?",
   "87d0ae0723ba75d1": "Isto é tudo o que sai da sua máquina. Nada é enviado até você clicar em Enviar.",
   "bf19826f81484328": "Incluir a conversa",
   "ddb7e6f8ce99e657": "Somente quem pode executar agentes nesta máquina pode enviar ou recusar o relatório.",
@@ -10430,13 +10431,13 @@
     }
   ],
   "247271111f0b1553": ["Entrar em ", ["server"]],
-  "4ffaf0dfcfbdd5cb": ["Turn off ", ["server"], " for agents in T4"],
+  "cb0ad6101f69b6f2": ["Turn off ", ["server"], " for agents in N9"],
   "44217ed844aab32e": ["Não pedir novamente para entrar em ", ["server"]],
   "f43fa890850a3e27": "Desativado",
   "34866ffe6c166212": "Desativar",
   "7833bb766b06f6d4": "Não perguntar novamente",
   "03266c0790a8be16": ["Você entrou em ", ["server"]],
-  "8cafd7a6eb935f59": [["server"], " needs a sign-in in T4"],
+  "47d4b140b01864d8": [["server"], " needs a sign-in in N9"],
   "40444c5493b45927": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "2281dc87b05d4a4c": "Iniciando o login…",
@@ -10591,8 +10592,8 @@
   ],
   "d951cb8c12ccd52e": "Abrir no…",
   "88c91fd12cf0f7d7": "Escolher editor",
-  "6ff400e4e7680062": ["Alternar chat paralelo do T4 Bots (", ["count"], " ativos)"],
-  "43d23af6d916aaf4": "Alternar chat paralelo do T4 Bots",
+  "ac2be51f61511c18": ["Alternar chat paralelo do N9 Bots (", ["count"], " ativos)"],
+  "ee6f19c8eb2c3886": "Alternar chat paralelo do N9 Bots",
   "cdda050d769e26c1": "Alternar painel de detalhes da thread",
   "635f510f4af6bde9": ["Alternar detalhes da thread (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Alternar detalhes da thread",
@@ -10802,7 +10803,7 @@
   "0a390286be34ef82": "Salvando",
   "aa48b4d278b7fae5": "Editando no editor de mensagens",
   "49414ffb9aed57ab": "Remover da fila",
-  "a821463036c351f3": "Sent by T4",
+  "7cdc79c113db23e7": "Sent by N9",
   "ded43a280aed9f20": "Abrir thread",
   "7635dd64bbbe10ec": "Abrir automação",
   "a5f0bcfda41e0b8c": "Retomar leitura",
@@ -10816,9 +10817,9 @@
   "88e63f144acff25e": "Parar leitura",
   "912fdb97fe4427d7": "Cancelar geração de voz",
   "6f0e108a57a89d78": "Pull requests indisponíveis",
-  "925de832b0611882": "Update this environment's T4 server to browse pull requests.",
+  "183c141ce455da8d": "Update this environment's N9 server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues indisponíveis",
-  "17a67e8e10a263f0": "Update this environment's T4 server to browse issues.",
+  "e9af7049bd6da6fb": "Update this environment's N9 server to browse issues.",
   "d11234c744676a1e": ["Mostrar ", ["label"]],
   "993dcd04611f9571": "Salvar com segurança",
   "37369a29116b293b": "Voltar para subagentes",
@@ -10829,7 +10830,7 @@
   "1c6364f171ad0ff0": "Adiciona este chat paralelo à próxima mensagem da thread principal.",
   "45c215da3febd92d": "Excluir chat paralelo",
   "62f78eb2a68beddf": "Fechar chat paralelo",
-  "f05d33376a1600ca": "Voltar para T4 Bots",
+  "e04ddee045e64d9c": "Voltar para N9 Bots",
   "8d085c9ed0273724": "Parar todo o fluxo de trabalho",
   "e7f34f4a3a1ad8ad": "Parar subagente",
   "a5e57fdfde50aade": "Adicionar ao chat",
@@ -11437,21 +11438,21 @@
   "bb587c71ad619254": "Não foi possível carregar os subagentes",
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "c64ab020a8d1c210": "Modelo",
-  "136013e7423f1927": "Sala dos T4 Bots",
-  "724d4e01f9b025ec": "Abrir página completa dos T4 Bots",
-  "966e075896d2c994": "Os T4 Bots estão desativados",
-  "8dbbee6edcf0335e": "Ative o T4 Bots no Labs para usar o chat lateral do T4 Bots.",
+  "562bd93c2ebcb447": "Sala dos N9 Bots",
+  "38d94a0498a2e760": "Abrir página completa dos N9 Bots",
+  "d2e6b7d28e9fe31f": "Os N9 Bots estão desativados",
+  "c81e18e77db9158b": "Ative o N9 Bots no Labs para usar o chat lateral do N9 Bots.",
   "6bfff6aae236cca4": "Novo chat em grupo",
   "eaf52f7b04cabd81": "Página completa",
-  "0cdb7018313c76d7": "Carregando salas dos T4 Bots…",
-  "ccf468daa08966cd": "Iniciar chat em grupo dos T4 Bots",
-  "c291f7705e9b381b": "Escolha T4 Bots da pasta t4-bots. Cada um recebe sua própria thread dedicada nesta sala, limitada pelo modo de execução desta thread.",
-  "ec591eb115571d72": "Carregando T4 Bots…",
-  "898828f3d2941e18": "Nenhum T4 Bot encontrado ainda na pasta t4-bots deste servidor.",
+  "f11bd60e35418fdc": "Carregando salas dos N9 Bots…",
+  "1159c0a3da6f3dc9": "Iniciar chat em grupo dos N9 Bots",
+  "6b45eb7d25dd7c24": "Escolha N9 Bots da pasta t4-bots. Cada um recebe sua própria thread dedicada nesta sala, limitada pelo modo de execução desta thread.",
+  "3ba9ceabd9256fb9": "Carregando N9 Bots…",
+  "2c947f0f243bfdb2": "Nenhum N9 Bot encontrado ainda na pasta t4-bots deste servidor.",
   "7481bab825c1bee5": "Nenhum modelo disponível",
   "8f85d03dd3e62bfe": "Nome do chat em grupo",
   "cbcf6e42299b26da": "Ative pelo menos um modelo disponível nas Configurações antes de iniciar um chat em grupo.",
-  "a1d40750878fc84d": "Iniciar chat em grupo dos T4 Bots",
+  "1dc4a8d1b09dcca8": "Iniciar chat em grupo dos N9 Bots",
   "81bf3a8bb6a206ad": ["Reason for ", ["choice"]],
   "3da9c122a9234cc4": "Explain what should change, in a sentence.",
   "70d708f684a36350": "Needs you",
@@ -11695,7 +11696,7 @@
   "75cdbffdefbbae3a": "Modo Ultrafast ativado",
   "79c3a186139f8c86": "Modo Fast ativado",
   "a772b49a38a3db40": "O que deu errado?",
-  "1d4f7e9585f2ecbe": "The agent reads T4's logs and source here, and asks before it applies a fix or posts anything.",
+  "02a2b9fadabafd48": "The agent reads N9's logs and source here, and asks before it applies a fix or posts anything.",
   "b29e1856c4aab31f": "Esta máquina",
   "275a97b4af3c6482": "Copiar comando para um terminal",
   "e7588632064e0364": "Copiado",
@@ -12316,11 +12317,11 @@
   "5f22769ea6e0ca23": "Clientes móveis",
   "e3fdf96d0915cc82": "Dispositivos móveis que recebem notificações dos seus ambientes.",
   "fe4e834cd36123fe": "Nenhum cliente móvel",
-  "eb1610e21f39e2d4": "Install T4 on your phone and sign in to T4 Connect to get push notifications and Live Activities.",
+  "64f126faecb21d74": "Install N9 on your phone and sign in to N9 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "Não foi possível carregar os clientes móveis",
-  "5c60ae7f7e9a7235": "T4 Connect settings",
-  "e3964fe8c349dc93": "It's no longer on your T4 Connect account.",
-  "217b542434182a33": "T4 Connect settings",
+  "3a06d199aba84419": "N9 Connect settings",
+  "1ffe5e452f787630": "It's no longer on your N9 Connect account.",
+  "24d103cacf934722": "N9 Connect settings",
   "9bcc27e193d36027": [
     "Remover ",
     {
@@ -12330,8 +12331,8 @@
     " deste dispositivo?"
   ],
   "e4881cc289fa945c": "Isso esquece o pareamento, as credenciais e as threads em cache dele aqui.",
-  "94ccb565eca0434a": [
-    "It stays on your T4 Connect account and keeps its host space. Deregister it in",
+  "108f192e5c1d938b": [
+    "It stays on your N9 Connect account and keeps its host space. Deregister it in",
     " ",
     {
       "i": 1,
@@ -12339,8 +12340,8 @@
     },
     " to free it."
   ],
-  "78e638c7252642a0": [
-    "This doesn't change your T4 Connect account. To deregister it there, use",
+  "0be780ecddcefa1c": [
+    "This doesn't change your N9 Connect account. To deregister it there, use",
     " ",
     {
       "i": 1,
@@ -12349,8 +12350,8 @@
     "."
   ],
   "3bd17825c03a079e": "Remover deste dispositivo",
-  "8d07319f172afc6f": [
-    "Link a paid T4 Chat account for more T4 Connect tunnels: up to ",
+  "800b41b9aee3250c": [
+    "Link a paid T4 Chat account for more N9 Connect tunnels: up to ",
     ["pro"],
     " with Pro, ",
     ["premier"],
@@ -12401,7 +12402,7 @@
     "for more tunnels"
   ],
   "7d1d0424b87f102c": "Could not load T4 Chat link",
-  "d7738e0ae4c28254": "This T4 Connect server does not support T4 Chat linking.",
+  "198ace30a961c508": "This N9 Connect server does not support T4 Chat linking.",
   "c2776b690069bb20": [
     "Confirm on",
     " ",
@@ -12412,8 +12413,8 @@
     },
     ", then select Refresh."
   ],
-  "b4e17a6c88ff0715": "Retry T4 Connect",
-  "76b2640d7725bfa9": "Sign in to T4 Connect",
+  "0739d321003ae88a": "Retry N9 Connect",
+  "d070fa5e0c1039ad": "Sign in to N9 Connect",
   "e6c774f715d65012": "Data do vínculo indisponível",
   "94faa9bf76c95da8": ["Vinculado em ", ["date"]],
   "d72c13c30407b66f": "Túnel gerenciado",
@@ -12422,7 +12423,7 @@
   "531e92cd18322177": "Cancelando o registro…",
   "69ab232e17f6e4b2": "Cancelar registro",
   "5edb5dd2581f34f0": "Registro do servidor cancelado",
-  "62ff1f1ec23f1ee2": "T4 Connect access was revoked and a host space is now available.",
+  "df530606e69083c7": "N9 Connect access was revoked and a host space is now available.",
   "899d14ca4313cbfc": "Não foi possível cancelar o registro do servidor.",
   "c99e8d1021a90ea8": "Não foi possível cancelar o registro do servidor",
   "e8205a3b0f0edb04": "Ambientes registrados na sua conta. As conexões deste dispositivo são gerenciadas nas Configurações.",
@@ -12436,25 +12437,25 @@
     },
     "” será removido desta conta."
   ],
-  "db8fd542f9615e8f": "T4 Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
+  "b820509c4801f6e3": "N9 Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
   "fd78b913a9b106f8": "Upgrade on T4 Chat",
-  "66b326d3cb688f01": "Could not load T4 Connect environments",
+  "e16cd7ad93f7ef40": "Could not load N9 Connect environments",
   "6e9c36110fff2893": "Carregando ambientes…",
-  "abb415e7bc22e60c": "No T4 Connect environments",
-  "cfe4debb265478e9": "Link an environment from its local Settings to make it available through T4 Connect.",
+  "a46842d4db69f156": "No N9 Connect environments",
+  "114c3872460fb1ac": "Link an environment from its local Settings to make it available through N9 Connect.",
   "48beca36dbecf6fa": "Não foi possível iniciar o vínculo",
   "5ad36bdbb0383f4f": "Could not unlink T4 Chat",
-  "563fafe330ff3186": "T4 Connect route added",
+  "3a01ad7003c8a731": "N9 Connect route added",
   "3012aa4f77a3c1cb": "Ambiente adicionado",
-  "9f808d257d7f8303": [
+  "e0408e14273d25e0": [
     ["environment"],
-    " falls back to T4 Connect when its other routes are unreachable."
+    " falls back to N9 Connect when its other routes are unreachable."
   ],
-  "ffe83eb2199dba23": ["Connecting to ", ["environment"], " through T4 Connect."],
-  "7ac466fb37c0688b": "Could not connect the T4 Connect environment.",
+  "c31bb056e72b4693": ["Connecting to ", ["environment"], " through N9 Connect."],
+  "ea744e93a0d46ad2": "Could not connect the N9 Connect environment.",
   "2b8428279389cdb2": "Não foi possível conectar o ambiente",
   "a96f5ab812199261": "Parece que você está offline.",
-  "fcdf41a5f074eeef": "Saved without T4 Connect",
+  "6f429a2b2bae3ef4": "Saved without N9 Connect",
   "3f8d665962f5a2a4": "Não adicionado",
   "129078f5268de503": "Relay online",
   "05ef30f104d234b1": "Relay offline",
@@ -12472,21 +12473,21 @@
   "1ac85ba72df7bd22": "The link is missing its authorization request. Re-run `t4 connect` in your terminal and open the freshly printed URL.",
   "07f8d431b51259fc": "Autorização pelo navegador",
   "4875506ed308b0d1": "Conectando seu terminal",
-  "08b53d6731073533": "Redirecting to authorize T4 Connect for your CLI…",
-  "c5bdc234f7947755": "Sign in to continue authorizing T4 Connect for your CLI.",
+  "7a16508ccac54982": "Redirecting to authorize N9 Connect for your CLI…",
+  "ca108f9b8f23338f": "Sign in to continue authorizing N9 Connect for your CLI.",
   "b3a5fbbe45a4bf16": "Publicar",
   "08f25beb431e8577": "Conectar dispositivos",
-  "b1f5f6437b4c82a3": "T4 Connect enabled",
-  "1965435d30c93af0": "This environment is available to your other devices through T4 Connect.",
+  "6dbbcbd62fb62f7a": "N9 Connect enabled",
+  "e3ed034e2cb5858f": "This environment is available to your other devices through N9 Connect.",
   "383fb443fa6bb964": "Este ambiente publica a atividade dos agentes nos seus clientes móveis.",
-  "7b256c1ed149d08b": "Set up T4 Connect",
+  "ea08ccfb573c8c55": "Set up N9 Connect",
   "087be4f220cd9c0d": "Ativando…",
   "f60a8d6d329437a6": "Publicar este ambiente",
-  "200661d86385cede": "Make this environment available to your other devices through T4 Connect.",
+  "1be4a5026203def6": "Make this environment available to your other devices through N9 Connect.",
   "33a5b339776a29de": "Publicar atividade dos agentes",
   "61b9f342dda10bd9": "Envia a atividade deste ambiente aos seus clientes móveis para notificações push e Live Activities.",
   "597e777d938cc3f1": "Exigir aprovação para novos dispositivos",
-  "b34a8baeceadd000": "Devices that sign in to your T4 Connect account wait until someone already connected here approves them.",
+  "500d71392c72dd29": "Devices that sign in to your N9 Connect account wait until someone already connected here approves them.",
   "830c0d59f168e295": "Conecte seus dispositivos em rede. Publique este ambiente e conecte os demais, tudo em um só lugar.",
   "caaf2ca5395728f5": "Não mostrar novamente",
   "fb4516dffeebe159": "Concluído",
@@ -12495,7 +12496,7 @@
   "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
   "d87189f4efe88d9a": "Tente novamente em instantes.",
   "cd54512f1e4f9f95": "Máquinas aguardando entrada",
-  "d30cc8dc9fe31f99": [
+  "ed823dcc9d01a212": [
     "Reported: ",
     {
       "i": 1,
@@ -12506,7 +12507,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T4 ",
+    ", N9 ",
     {
       "i": 3,
       "v": "v"
@@ -12539,14 +12540,14 @@
   "cc1b93a186ef9ecd": "Validando o executável",
   "3d8d39f959fa89d0": "Ativando a instalação",
   "3b60fb128c3c1e17": "Instalar o cliente do relay?",
-  "ef3f0b3b96454160": "T4 is preparing this environment for secure access through T4 Connect.",
-  "5a5824df745bb206": "T4 needs the relay client to make this environment available through T4 Connect.",
+  "ac0f150cf9687b97": "N9 is preparing this environment for secure access through N9 Connect.",
+  "2243df82c954a440": "N9 needs the relay client to make this environment available through N9 Connect.",
   "6ea64dac7a097177": [["step"], " de ", ["total"]],
   "8ad71d41ce8a808e": "Progresso da instalação do cliente do relay",
-  "54fc5f496e6a8fe4": "Keep T4 open while the relay client is installed.",
+  "b310f357205fc735": "Keep N9 open while the relay client is installed.",
   "0932e0330e2f409d": "Cliente do relay gerenciado",
-  "d4a1b197461c659e": [
-    "T4 will download and install version",
+  "0110a6e2b1538425": [
+    "N9 will download and install version",
     " ",
     {
       "i": 1,
@@ -12571,7 +12572,7 @@
   ],
   "1c1be3c19eb47b07": ["Upgrade to T4 Chat Premier for up to ", ["premier"], " tunnels."],
   "72ed38b42795f9db": [["used"], " de ", ["limit"], " túneis em uso"],
-  "543ca3444776b105": "T4 Connect tunnels in use",
+  "4f1f8bd6d7c9108c": "N9 Connect tunnels in use",
   "1bda01bd9078a64d": "Switch to Tailscale or get more tunnels by linking your T4 Chat sub (sorry!)",
   "71058b58f0a25297": "Switch to Tailscale or get more tunnels by upgrading your T4 Chat sub (sorry!)",
   "a9a310f1ecb28055": "Mude para o Tailscale ou cancele o registro de um ambiente que você não usa mais (desculpe!)",
@@ -12598,7 +12599,7 @@
   "be40f211fbbc30c2": "Falha no pedido de verificação SSH.",
   "525b4957642458df": "Este pedido de verificação SSH expirou. Tente conectar novamente.",
   "f76ea65218a25f9f": "Verificação SSH necessária",
-  "e65cd7c444dcfa69": [
+  "88992c927093d8b2": [
     "Enter the password or verification code required by",
     " ",
     {
@@ -12609,7 +12610,7 @@
         "v": "v"
       }
     },
-    ". T4 passes your response to the local SSH process and keeps it in memory to reuse for this host. T4 does not write it to disk."
+    ". N9 passes your response to the local SSH process and keeps it in memory to reuse for this host. N9 does not write it to disk."
   ],
   "1c26f62937f27d39": "Chaves SSH podem substituir uma senha, mas seu servidor ainda pode exigir um código de verificação.",
   "542ef10ed251b050": "O comando de dobrar atingiu o tempo limite.",
@@ -13557,7 +13558,7 @@
   "e97ae06dbdd1bb66": "Acesso",
   "11940688ec3a7047": "Conectar",
   "f5ccb1b5c018dcf4": "Conecte-se a um ambiente primeiro.",
-  "be68cc6a706ee1c7": "T4 Connect is not available in this build.",
+  "d68808527c3f7feb": "N9 Connect is not available in this build.",
   "3086b6040d9dca6a": "O que o app pode fazer?",
   "b3ef59c48894e675": ["O que ", ["app"], " pode fazer?"],
   "d3be0244005cb3ff": "Executa comandos e edita arquivos sem perguntar",
@@ -13567,24 +13568,24 @@
     "."
   ],
   "cf4ca2ac7999d102": ["Este dispositivo não pode conceder isso em ", ["environment"], "."],
-  "d3abc758245d3de6": [["environment"], "'s T4 Connect is offline"],
-  "59ee7b3a4f214f95": ["Can't check T4 Connect on ", ["environment"]],
-  "8bad3e5f53ebe6ee": "Sign in to T4 Connect",
+  "5506f6c2c1a5d3fa": [["environment"], "'s N9 Connect is offline"],
+  "c87909f265aa180c": ["Can't check N9 Connect on ", ["environment"]],
+  "1ffa9a234d84ccd6": "Sign in to N9 Connect",
   "4f22714726648d59": [
     "Apps como Poke e Claude rodam na nuvem. Eles precisam de um endereço público para acessar ",
     ["environment"],
     "."
   ],
-  "4b14001571fc9555": [
-    "T4 Connect gives ",
+  "9e1964a4d86532c5": [
+    "N9 Connect gives ",
     ["environment"],
     " that address. Each app still needs your approval."
   ],
   "0433d09e488ada99": ["Conecte-se a ", ["environment"], " primeiro."],
-  "4b382c3c5fca62e3": ["Update T4 on ", ["environment"]],
+  "723b16fb581752bf": ["Update N9 on ", ["environment"]],
   "77270e69fabec88c": ["Este dispositivo precisa da permissão Ver relay em ", ["environment"], "."],
   "a9698336bd4db2c3": ["Correção: ", ["fix"]],
-  "ee320ff1f2239882": ["Turn on T4 Connect for ", ["environment"]],
+  "b24e4e18b64fbae1": ["Turn on N9 Connect for ", ["environment"]],
   "764176096fdf8d5b": [
     ["environment"],
     " ganha um endereço https público, sem configurar o roteador."
@@ -13592,11 +13593,11 @@
   "8997cba2abc2b94f": "Só os apps que você aprovar podem usá-lo. Você pode desativá-lo nas Configurações.",
   "e0ba31a8b02bd1a8": "Ativar",
   "92fb7ae87f357ba8": "Gerenciar túneis",
-  "2b17d8abb0dd330e": "When the app opens the sign-in page, choose what it may do and approve with your T4 Connect account.",
-  "3ad15a6488aae0b1": [
+  "9b07c7878982779c": "When the app opens the sign-in page, choose what it may do and approve with your N9 Connect account.",
+  "c634b1e84804cc69": [
     "When ",
     ["app"],
-    " opens the sign-in page, choose what it may do and approve with your T4 Connect account."
+    " opens the sign-in page, choose what it may do and approve with your N9 Connect account."
   ],
   "c9891dc3d7c338f5": "URL",
   "1f2cb8dd96ddd135": "Mensagem",
@@ -13621,10 +13622,10 @@
   "a25aa3b0fd78e5ae": ["Copiar ", ["label"]],
   "af036929f69c9eca": ["Vinculado: ", ["environments"]],
   "9ec433045537acfc": "Verificar novamente",
-  "8c3614adf6c0e647": "Checking T4 Connect…",
-  "96ea85d7ff1810fa": "Your T4 Connect account is out of tunnels.",
-  "cc7ebc228b75a594": [
-    "Restart T4 on ",
+  "8d06fa1ad66464dd": "Checking N9 Connect…",
+  "1bd97ed589b70c5c": "Your N9 Connect account is out of tunnels.",
+  "f4d160eb09ed77cc": [
+    "Restart N9 on ",
     {
       "i": 1,
       "v": "v"
@@ -13673,7 +13674,7 @@
   "aad799ddb3be5d22": "URL copiada",
   "066001599b487d19": ["Copiar mensagem e abrir ", ["app"]],
   "f4b1dbf0f214c2f8": "Mensagem copiada",
-  "a4771b236f302980": "Could not reach T4 Connect.",
+  "5a9b4620a42d8709": "Could not reach N9 Connect.",
   "78a3e2dfa09aa9e0": "Esta mídia não está disponível. Tente reabrir a pré-visualização.",
   "8d312dd412580772": "Reconecte-se a este ambiente e tente novamente.",
   "8a46b319e4725444": "Não é possível copiar a imagem. Use uma conexão segura no navegador ou salve a imagem.",
@@ -13721,12 +13722,12 @@
   "02b46c0369b573ca": "Entrar com uma chave de acesso",
   "271368293f28803c": "Boas-vindas",
   "47707c446d5d4f6b": "Pular por enquanto",
-  "26875fb0dac39d5e": "Welcome to T4",
+  "7b7fcdd8b9b566dc": "Welcome to N9",
   "f932a5c20cca3fa7": "Entre abaixo para ter a melhor experiência",
   "4c55f95d7bf70897": "Não foi possível ler as configurações",
   "a88b5d1676f9a308": "Ainda conectando",
   "a57764994115b134": "Não foi possível carregar suas configurações salvas.",
-  "9877d563d24f4438": "T4 could not confirm this workspace.",
+  "1bd62d0e91cf97db": "N9 could not confirm this workspace.",
   "cc423ba542c74378": "Recarregar",
   "148cf2b3cf1dc68a": "A API da área de transferência não está disponível ao copiar o código de login.",
   "462408c0af7ee994": "Não foi possível copiar o código de login para a área de transferência.",
@@ -13879,8 +13880,8 @@
   ],
   "7f07dbeb56cf7789": ["Não foi possível verificar os projetos novamente. ", ["error"]],
   "37594e7aadec2c39": "Celular",
-  "093d1f7053bbc78a": "Check T4 Connect",
-  "e1c1812e90b6f234": "T4 Connect is on, but the app cannot reach this computer.",
+  "a2bd8962e1bdf8fc": "Check N9 Connect",
+  "0cb937e4a03ac34f": "N9 Connect is on, but the app cannot reach this computer.",
   "2a87380f9cfca8b4": "Conectado. Compartilhe este computador para que o app consiga acessá-lo.",
   "cbd74fb932556cd7": "Revise o comando e pressione Enter para executá-lo.",
   "e0d076c5eb27f9e9": "Não foi possível abrir o terminal de configuração.",
@@ -13943,8 +13944,8 @@
   "41c978af6006ea19": "Mais agentes no ACP Registry",
   "2e2db5059c528f47": "Navegar",
   "53d6f3510e1d2505": "Traga seus projetos",
-  "6efb07a6f9d53a7a": [
-    "T4 can read your ",
+  "1348838695643ce1": [
+    "N9 can read your ",
     {
       "i": 1,
       "v": "v"
@@ -13968,12 +13969,12 @@
       "v": "v"
     }
   ],
-  "f8c1751a7f3fb5e7": "Use T4 on your phone",
+  "a5428a49128183b8": "Use N9 on your phone",
   "a21fe167f5bf1415": "Install your own mobile build on the phone, then pair it below.",
-  "26214323278e539a": "Could not check T4 Connect.",
+  "e1abc30b34064d8f": "Could not check N9 Connect.",
   "7b10d40dd15938e5": "Seu celular consegue acessar este computador. Entre no app com a mesma conta.",
-  "73f67dabd2fb1c34": "T4 Connect is on for this computer. Sign in to the app with the same account.",
-  "dd9afa448ea7dec3": "Sign in to T4 Connect here, then in the app with the same account.",
+  "a40bc5e23ca613e0": "N9 Connect is on for this computer. Sign in to the app with the same account.",
+  "32433e7c7722c0b9": "Sign in to N9 Connect here, then in the app with the same account.",
   "fc05a3512bf05489": "Verificando…",
   "8ea6b18a95b11d41": [
     "Execute",
@@ -14072,7 +14073,7 @@
   ],
   "ea8745cfdf25286d": "Limpar cookies",
   "2f7b5572591cd41e": "Limpar cache",
-  "634b70a9eb177878": "Preview is only available in the T4 desktop app.",
+  "5dab81f1842e6393": "Preview is only available in the N9 desktop app.",
   "4c3c081c81a78125": "Pareie este cliente novamente com acesso à pré-visualização para controlar as pré-visualizações no navegador.",
   "62b5ae473fdf126c": ["Remover ", ["url"], " do histórico"],
   "88520f583bd9918c": "Ocultar detalhes",
@@ -14142,7 +14143,7 @@
   "b0a1af4e89b4e8f3": "Não foi possível capturar o elemento escolhido",
   "41ac21fdaa637d6d": "A anotação foi mantida sem a captura de tela.",
   "9549a160004549ab": "A página não carregou. Escolher elementos fica indisponível até a página renderizar",
-  "f42e652157ce0bba": "This tab is open in the T4 desktop app.",
+  "71aa7eb871e8a3ec": "This tab is open in the N9 desktop app.",
   "f106196e1bc1a00a": "Não foi possível destacar a pré-visualização",
   "0e3e43dd1a4b9723": "Pré-visualização flutuante do navegador",
   "8e68e7854bab1b9f": "Fechar a pré-visualização destacada",
@@ -14173,19 +14174,19 @@
   "38227f5b6b4c543f": "Abrir este prompt",
   "167cf684e9d85641": "Ele abre como rascunho. Nada roda até você pressionar Enviar.",
   "7c0f0bd5e505a698": "Abrir esta thread",
-  "e44f335c7b83243a": "It opens in T4 if you're connected to the machine it runs on.",
+  "d90ea369ad93313f": "It opens in N9 if you're connected to the machine it runs on.",
   "cbc73ea0c2e9b6cb": "Abre uma das suas threads.",
   "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Repositório ", ["repository"]],
   "cd186c9e57ca07aa": ["Modelo ", ["model"]],
-  "1c81c0f41b6ddeec": [
+  "10a3f1f15d319a07": [
     [
       "count",
       "plural",
       {
-        "one": ["T4 removed ", ["count"], " hidden character. Read the prompt before you send it."],
+        "one": ["N9 removed ", ["count"], " hidden character. Read the prompt before you send it."],
         "other": [
-          "T4 removed ",
+          "N9 removed ",
           ["count"],
           " hidden characters. Read the prompt before you send it."
         ]
@@ -14210,7 +14211,7 @@
     " não oferece aqui, então o modelo padrão dele será usado."
   ],
   "4b20f4873b1cf837": "Nenhuma das suas máquinas pode iniciar uma thread sem projeto agora.",
-  "9d8c91e3c3685170": "This machine cannot clone from a link. Update T4 on it, or clone the repository from the command palette.",
+  "b6eacc1944cbd90d": "This machine cannot clone from a link. Update N9 on it, or clone the repository from the command palette.",
   "d15324f768b3e25e": "O clone começou, mas o projeto não apareceu.",
   "59be9c259fa76f57": ["Clonando ", ["repository"]],
   "1fe57bd1a1dcff23": "Abra este link de novo quando o clone terminar.",
@@ -15885,7 +15886,7 @@
   "a29603c0eaad2794": "Pesquise pull requests ou label:bug",
   "15ee8bc75c1646fe": "Selecione um pull request primeiro",
   "73b5306b70c02abc": "Carregando os pull requests…",
-  "884959870a987b1d": "Update your T4 servers to browse pull requests.",
+  "a8e1fcedbf088f51": "Update your N9 servers to browse pull requests.",
   "afacf4f25b6a2a2a": [["error"], " Mostrando os últimos pull requests carregados."],
   "0dbb6316a2cd3f42": "Atualizando os pull requests",
   "46980a32845968e2": "Carregando mais",
@@ -16200,7 +16201,7 @@
   "aea35dbc8aa1be92": "Limite do modo de execução",
   "50c5f751095dd276": "Modelo padrão",
   "8f7fffa8dbdf7e8d": "Thread do membro",
-  "60a58d89e92a0261": "Criar automaticamente uma thread dedicada para este T4 Bot",
+  "7d4a875b96af16e3": "Criar automaticamente uma thread dedicada para este N9 Bot",
   "57351973c74ba095": "O servidor cria uma nova thread neste projeto, limitada pelo modo de execução da thread anfitriã.",
   "0fb0161bc4659d9a": "Vincular thread existente",
   "edf8c73230964c0d": "Escolha uma thread",
@@ -16371,19 +16372,19 @@
   "b07191acfe62eb29": "Carregando trabalho pendente…",
   "5ec3c9caf8c94d48": "Não foi possível carregar o trabalho pendente.",
   "d89b971a822105a2": "Todos estão em dia.",
-  "cf0010ca2b9f99f1": "Ative os T4 Bots no Labs para abrir os T4 Bots pela paleta de comandos.",
+  "fd093b56fdbfe9a0": "Ative os N9 Bots no Labs para abrir os N9 Bots pela paleta de comandos.",
   "96a93da2b0cbb58c": "Abrir Labs",
-  "22ee915294ecb575": "T4 Bots",
-  "ca0909561499c416": "Conecte um ambiente para usar os T4 Bots.",
+  "35b009b84933f24c": "N9 Bots",
+  "b81b335c754c3ad8": "Conecte um ambiente para usar os N9 Bots.",
   "099f7e25532a4d8d": "Este ambiente não está conectado.",
-  "5253b2ebd6c9e64b": "Ainda não há salas dos T4 Bots.",
+  "be9b1624f689067d": "Ainda não há salas dos N9 Bots.",
   "b64caa335fca6053": "menções",
   "c0850b88b708db27": "todos",
-  "bf6e7a16e3fbe5ed": "Conecte um ambiente em Configurações para usar o T4 Bots.",
-  "1a0f197b9d4d59c3": "Essa sala do T4 Bots não está disponível.",
+  "402ebf63cee0dba0": "Conecte um ambiente em Configurações para usar o N9 Bots.",
+  "0da0e9b75ccf6c6f": "Essa sala do N9 Bots não está disponível.",
   "a5806282c21a75e9": "Escolha outra sala na lista ou crie uma nova.",
-  "72075313a5d94711": "Ou crie uma e convide os T4 Bots para trabalhar em conjunto.",
-  "09ded482ac36c5c2": "Escolha uma sala dos T4 Bots",
+  "4e5ab2f7f0db89ce": "Ou crie uma e convide os N9 Bots para trabalhar em conjunto.",
+  "92409d03123eb5c2": "Escolha uma sala dos N9 Bots",
   "e3c12bab85257cc2": "A requisição da sala falhou.",
   "8ea93270a64cab1d": "Pesquisar no conteúdo do projeto…",
   "3a69e037cacc240b": ["Pesquisar no conteúdo dos arquivos de ", ["project"]],
@@ -16494,7 +16495,7 @@
   "20f3cb39c1f669d7": "Não foi possível desativar o provedor ACP",
   "47d6ece51d3ebbb2": "Não foi possível sair do agente ACP",
   "d625821545e3ae43": "Sessões nativas",
-  "b7413fda0f3a605b": "Resume agent-owned conversations as T4 threads.",
+  "2e8d205fcb754a1f": "Resume agent-owned conversations as N9 threads.",
   "e516960215bf709e": "Adicione um projeto antes de importar sessões.",
   "8b3cdd5bc557db66": "Saindo",
   "5271f62a8c9e39ef": "Sair",
@@ -16553,8 +16554,8 @@
   "b9ef8b708adba03c": "Usa a configuração SSH local, o agent e túneis para o backend.",
   "e147ee6a5a38e6cd": "Host",
   "5e11277c0af743da": "Cole uma URL de pareamento completa aqui para preencher os dois campos automaticamente.",
-  "22751ae2779454e5": "This machine is on your T4 Connect account. Use it as a fallback route.",
-  "ac9f339b87195dc4": "Add T4 Connect",
+  "a0bcdea87736761c": "This machine is on your N9 Connect account. Use it as a fallback route.",
+  "7173a7aa790e9778": "Add N9 Connect",
   "5cb52026e1ff75f1": "Host ou alias SSH",
   "41f365a84e96f8ec": "Carregando hosts…",
   "1c39480bc32ff60c": [
@@ -16585,7 +16586,7 @@
   "6d514bae93eaa6c6": "Selecione um ACP ou configure um manualmente.",
   "41f5ded3b43327ed": "Comando ACP local",
   "f2c54a3cbb70d886": "ACP local",
-  "b845e7c4b60b98a0": "Não foi possível ativar o T4 Harness",
+  "6a53a254b76fadc9": "Não foi possível ativar o N9 Harness",
   "4d4bae0235d33bf5": "Não foi possível adicionar a instância do provedor",
   "6b2748dff14da0f2": "Instância do provedor adicionada",
   "2d287723ff1c491a": ["A instância '", ["instanceId"], "' do ", ["provider"], " foi adicionada."],
@@ -16623,7 +16624,7 @@
   "844bb853ef310314": "Quick presets",
   "0841e779c6286e29": "Provider engine",
   "069ad9cbcc10519f": "Claude Code (recommended)",
-  "b7015d621eebe6c7": "T4 Harness",
+  "d0bcca2300fe43fa": "N9 Harness",
   "6af3b30604820829": "Models",
   "27b770d3402abfa2": "Avançado",
   "100e99f08fd3ab4b": "Exibido na lista de provedores.",
@@ -16895,8 +16896,8 @@
   "cd5e05a529847cb4": "Não foi possível abrir as Configurações do Sistema. Tente Permitir novamente.",
   "47fc369e9a4a7dd4": "Acesso Total ao Disco",
   "a7d90441942c4c42": ["Ler os cookies do ", ["browser"], " para esta importação."],
-  "a10c37f1ea7c9785": "Access is still required. Quit and reopen T4 if you just allowed it, then retry the import.",
-  "91308fcfa5b18716": "If access doesn't update after you allow it, quit and reopen T4, then retry the import.",
+  "bdaa1db46de91f5a": "Access is still required. Quit and reopen N9 if you just allowed it, then retry the import.",
+  "4f721fd9b5ff1b83": "If access doesn't update after you allow it, quit and reopen N9, then retry the import.",
   "e4955b221bd7c8ed": "Você atingiu o limite de perfis. Escolha um perfil existente para importar.",
   "85ad4f28189b521f": "De",
   "d61bde17529b8cf1": "Para",
@@ -16973,21 +16974,21 @@
     " está aberto, então os cookies dele ainda não podem ser lidos. Feche-o e continue."
   ],
   "33e46d95a6e43975": "Já fechei",
-  "6718e385b3dafc11": [
-    "Let T4 read ",
+  "28104d368fd0cdd5": [
+    "Let N9 read ",
     {
       "i": 1,
       "v": "v"
     },
     "’s cookies"
   ],
-  "faca675204a34cea": [
+  "a5142ab3ef352d76": [
     "To import cookies from ",
     {
       "i": 1,
       "v": "v"
     },
-    ", T4 needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
+    ", N9 needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
   ],
   "defcbc970d66a405": [
     "Importar do ",
@@ -17038,7 +17039,7 @@
   "23c1cb8450787fa4": "Preparando as alterações…",
   "e5303c69b96c06dc": "Revisar alterações",
   "c2ab637b0bf64772": "Conectando ao seu desktop…",
-  "5b0bca750eceabe7": "Restart T4 to finish connecting your shortcut.",
+  "0fa32052e8267290": "Restart N9 to finish connecting your shortcut.",
   "85474a0da7454f91": "Use o arquivo de configuração de atalhos do seu desktop. Um --config personalizado ou NIRI_CONFIG pode mudar o local dele.",
   "b62fb1454a000d47": "Use o arquivo de configuração de atalhos do seu desktop. No Omarchy, use seu próprio arquivo de bindings, não os padrões dele.",
   "1fea9b88e86bfcea": ["Backup: ", ["path"]],
@@ -17052,10 +17053,10 @@
   "256a718904049152": "Atalho",
   "8e69f303e7e62311": "Pressione seu atalho. Esc cancela.",
   "8ab8ef3dc5c9ccbe": "Só estas alterações serão salvas. Vamos manter um backup.",
-  "ec10af135a4e8ba3": "Allow T4 to read your desktop settings. You'll review any changes here before saving.",
+  "7292314b635ccb06": "Allow N9 to read your desktop settings. You'll review any changes here before saving.",
   "0f3ce8b38a3b806f": "Solução de problemas",
   "b472a7b2482b54bf": "Arquivo de configuração",
-  "ec4e40f5e616f78e": "T4 also reads any files included by this file.",
+  "e29d0599de522203": "N9 also reads any files included by this file.",
   "527020f2ae8b43af": [
     "Vinculado a ",
     {
@@ -17068,8 +17069,8 @@
   "e1fcc4b74faaae02": "Remover atalho…",
   "efa55bbb1d3aa45e": "Revisar alterações",
   "3e02b74615e20d82": "Configuração manual",
-  "719567ce2e713f46": [
-    "Turn capture off in T4 to stop it. Remove the shortcut from ",
+  "7ceaa33bbdcc3cf2": [
+    "Turn capture off in N9 to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
@@ -17084,7 +17085,7 @@
   "647aa17e2ff223b1": "Remover conexão",
   "182883a609f139c2": "Continuar com o ChatGPT",
   "6b9b6ebc5d641bc1": "Seu plano do ChatGPT está conectado",
-  "37014893e03bc0d6": "Eligible usage in T4 uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
+  "4c52068f4daed59b": "Eligible usage in N9 uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -17099,12 +17100,12 @@
   "99e32e2d942316fe": "Could not install t4",
   "52a79edc1b0c2eae": "Could not remove t4",
   "d61376f11f3830bf": "Could not add t4 to PATH",
-  "8c66ef37725b4610": [
+  "fed1b0fc7d32bb9f": [
     "Another t4 at ",
     ["path"],
-    " runs first in a new terminal. Remove it to use T4's."
+    " runs first in a new terminal. Remove it to use N9's."
   ],
-  "96e646c5e6425c58": "Run T4's CLI as `t4` from any terminal.",
+  "73259463effb9149": "Run N9's CLI as `t4` from any terminal.",
   "497204e7b2dfae2d": ["Instalado em ", ["path"], ". Abra um novo terminal para usá-lo."],
   "08a21c563e58a6e1": [
     "Instalado em ",
@@ -17212,10 +17213,10 @@
   "73e395d4cb08ad28": "Instalando o Codex.",
   "2d911c334e9f2a0d": "Verificando o Codex.",
   "cbbe7293960a5d6f": ["Usando o Codex instalado · v", ["version"], "."],
-  "f1ee01900e0d4773": ["Managed by T4 · v", ["version"], "."],
+  "d17afa680c31f0b1": ["Managed by N9 · v", ["version"], "."],
   "ce84e0c74d921247": "Usando o Codex instalado.",
-  "c5fc7f0d8ab0cb51": "Managed by T4.",
-  "eee9b8765013008c": "T4 downloads and manages Codex for you.",
+  "6f359abb4a393937": "Managed by N9.",
+  "ee44e74079e89f61": "N9 downloads and manages Codex for you.",
   "66f98835467ce801": "Concluindo o login...",
   "222f13f4adfb81ed": ["Continue como ", ["email"], " na OpenAI."],
   "ba40572040ee5f0f": "Conclua o login no seu navegador.",
@@ -17236,7 +17237,7 @@
   "06356117a40f80ea": "Reconectar conta",
   "564d9e9e3de4ea8d": "Não foi possível ler o status da configuração do Codex. Reconecte e tente novamente.",
   "9a12ec418f919ea5": "Caminho do binário",
-  "11ccb2ba424ed0bc": "Selected by T4.",
+  "ebeaa3f81b0d5fa0": "Selected by N9.",
   "5154ad8f04662671": "Caminho do binário do Codex",
   "3dade534f028d632": "Não foi possível ler o caminho do runtime",
   "9fe8ab688d5a67b8": "Caminho do CODEX_HOME",
@@ -17258,16 +17259,16 @@
     },
     "."
   ],
-  "0ab14df3785c2f0c": "If sign-in doesn't return to T4, paste the URL from the final localhost page.",
+  "2bb24fd8825b6ee6": "If sign-in doesn't return to N9, paste the URL from the final localhost page.",
   "90f46dbf8782cfde": "Conectar",
   "2c2103f711ffceb5": "Tente entrar pelo navegador",
   "f2400365e53495c3": "Outras formas de conectar",
-  "f1820835cd8a9971": "Use T4 desktop for automatic return",
+  "d8de0a3e030792d7": "Use N9 desktop for automatic return",
   "ee07cdc25d1562d0": "Atualizar o Codex",
   "c4e68ca143d1cb28": "Trocar de conta",
   "d356add77d113720": "Desconectar",
   "ad6392ce4488c5dc": "Usar o CLI existente",
-  "fd53710d7a4dcca4": "T4 Connect devices",
+  "1bfd45c3ccb737c8": "N9 Connect devices",
   "9cadf972da80c2d7": ["Revogar ", ["name"], "?"],
   "495adccdce09ec07": "Não foi possível revogar o dispositivo",
   "485d8d60c22f0aaa": [
@@ -17297,7 +17298,7 @@
       "v": "v"
     }
   ],
-  "8413c36a386b700b": "No device has connected through T4 Connect yet.",
+  "0d5d321f377fe52b": "No device has connected through N9 Connect yet.",
   "4de11659532e840c": "Falhou",
   "1bd6cbce8aeaade3": "Não verificado",
   "7c40c7c6662797ee": "A API da área de transferência não está disponível ao copiar o diagnóstico da conexão.",
@@ -17402,7 +17403,7 @@
   "4b3ae2362abf9fda": "Backend do WSL",
   "40054beb65cb31c5": "(padrão)",
   "d239ed7c6e542da6": "Só WSL",
-  "bd877eb174a79cef": "Run only the WSL backend. T4 restarts when this changes.",
+  "9f625a5cf2fba1a4": "Run only the WSL backend. N9 restarts when this changes.",
   "ba3bf51fa2a6ae22": "Executar só o WSL",
   "6a8d63ab52d247dd": "Usa o Tailscale Serve para expor este backend por uma URL HTTPS do MagicDNS.",
   "98d6a6eacdf5ff2b": "Ativar o Tailscale HTTPS",
@@ -17431,8 +17432,8 @@
   "a353886ba6693ab7": "Clientes autorizados",
   "320abbac2c297ca3": "Ativar o acesso à rede?",
   "e3f8e8aa11137a18": "Desativar o acesso à rede?",
-  "d53107215a4d32d0": "Let your other devices connect to T4 over the network. Pair devices to give them access. T4 will restart.",
-  "19010308e0729e0e": "Devices connected over your local network will disconnect. Existing tunnels, such as T4 Connect or Tailscale HTTPS, keep working. T4 will restart.",
+  "ce55b0d880fb790f": "Let your other devices connect to N9 over the network. Pair devices to give them access. N9 will restart.",
+  "b161241e99873090": "Devices connected over your local network will disconnect. Existing tunnels, such as N9 Connect or Tailscale HTTPS, keep working. N9 will restart.",
   "cbe80eca0e698d0a": "Reiniciar e ativar",
   "2628614d596fcd69": "Reiniciar e desativar",
   "a2d5eb6f5a1d67ea": "Desativar o WSL e voltar para o Windows?",
@@ -17441,12 +17442,12 @@
   "25514bc3306419ab": "Iniciar o backend do WSL",
   "05274816cd0b8669": "Executar só o backend do WSL?",
   "c3e67c8230a47a12": "Reativar o backend do Windows?",
-  "054ddcebf2bbef4b": "T4 will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
-  "2218678dd29f9de6": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in T4 until you re-enable WSL.",
-  "b58a8300ef022473": "T4 will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
+  "488e9404c49eb8ec": "N9 will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
+  "7153d468ba2917c0": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in N9 until you re-enable WSL.",
+  "2033addbd65b518b": "N9 will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
   "bf5ef5a44a36a059": "Executar o backend do WSL junto com o do Windows ou parar o backend do Windows e usar só o WSL? Você pode mudar isso depois nas Configurações.",
-  "ea65f34ebd8838e1": "T4 will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
-  "61f19697d364cb02": "T4 will restart and bring the Windows backend back up alongside WSL.",
+  "d6a6cdc1030ca31e": "N9 will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
+  "804b41defc89e064": "N9 will restart and bring the Windows backend back up alongside WSL.",
   "033c5775e5fb5b00": "Usar só o WSL",
   "c920939b5c6dd8af": "Executar os dois backends",
   "81c78109f4ae0e38": "Mudar para o Windows",
@@ -17476,10 +17477,10 @@
   "5efa21c55ba2ac54": "Esta conexão pode criar links de acesso, mas não pode ver os clientes autorizados.",
   "40335d08877bc746": "Aplicando…",
   "84fc63fcbcce915e": "Desativar o Tailscale HTTPS?",
-  "e68981ead30aebb3": "T4 will restart the local backend without Tailscale Serve.",
+  "8ad39172a2857719": "N9 will restart the local backend without Tailscale Serve.",
   "336b538d6e55ed78": "Reiniciando…",
   "cd7ad8d91a063d09": "Configurar o Tailscale HTTPS?",
-  "2699318abad4f9cd": "T4 will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
+  "dd72d572a2b85904": "N9 will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
   "2a0148ea9068a814": "Porta HTTPS",
   "7f4f2ba57d3d1c76": "Informe uma porta de 1 a 65535.",
   "82af9c66caf2f40c": "Endpoint HTTPS",
@@ -17515,9 +17516,9 @@
   "60edca873aeab5aa": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico. Execute o comando em cada máquina para recuperá-lo. Isso reinicia o serviço em segundo plano. Feche o app desktop antes se ele hospedar o ambiente.",
   "63e94f9165c2d8be": [["amount"], " em ", ["environment"]],
   "5e566004b35a229c": ["Recuperando ", ["amount"], " em ", ["environment"]],
-  "6b4251d945f5d5b4": ["T4 there restarts and is back in about ", ["minutes"], " min."],
+  "2c3d1cc290dc4f5b": ["N9 there restarts and is back in about ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Não foi possível recuperar espaço em ", ["environment"]],
-  "4c42fa4c0e8ca135": ["Restarts T4 there. It will be offline for about ", ["minutes"], " min."],
+  "2b04dfed9def4e1a": ["Restarts N9 there. It will be offline for about ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["A última tentativa falhou: ", ["reason"]],
   "2b083cdcf213ce2f": "Recuperar",
   "32441d85d8403ba4": "Copiar comando",
@@ -17534,8 +17535,8 @@
     },
     "?"
   ],
-  "7912f25ab3600f0f": [
-    "T4 on ",
+  "313238678c7e6500": [
+    "N9 on ",
     {
       "i": 1,
       "v": "v"
@@ -17651,7 +17652,7 @@
   "e2ac02a6e1c73828": ["Falha ao enviar ", ["signal"], "."],
   "ce6972cd8f367f64": ["Não foi possível enviar ", ["signal"]],
   "ffdd21efa04271ce": "O processo já foi encerrado",
-  "541e6b6bb2a97f76": "The process is not a child of the T4 Server. It might already have exited.",
+  "2447b0eb2ae7860a": "The process is not a child of the N9 Server. It might already have exited.",
   "ed33043f6024489c": "Conecte um ambiente para ver o diagnóstico.",
   "09dcfad3da6317c4": "Verificando acesso ao diagnóstico…",
   "3eb589386105b027": "Processos ativos",
@@ -17666,7 +17667,7 @@
   "d489f6ab9a0ef0cd": "Histórico de recursos",
   "2f19f17367b3ab23": "Atualizar histórico de recursos",
   "cb4cf9fd738f6d4d": "Tempo de CPU",
-  "849579f10ddf25d5": "Approximate active CPU time for the T4 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.",
+  "a5d75c95936dc9dd": "Approximate active CPU time for the N9 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.",
   "683c45c1912cd9de": "Amostras",
   "c3b9d0afcb711282": "Amostras de processos mantidas em memória pelo servidor. O servidor só coleta amostras enquanto o diagnóstico está aberto, e isso é zerado quando o servidor reinicia.",
   "6fc1033f8bf7f4ed": "Intervalo",
@@ -17783,9 +17784,9 @@
   "ead3fcfb887f845b": "Adicionar rota",
   "cc0b642bad761dcd": "Em uso",
   "9270e2da9105b813": "Login recusado",
-  "f0bfb5d5e7134534": "Removed when you sign out of T4 Connect or switch accounts.",
+  "151a18f65f8ff413": "Removed when you sign out of N9 Connect or switch accounts.",
   "191fa21f1cfda1ef": "O host recusou o login deste dispositivo. Pareie este endereço novamente com Adicionar rota.",
-  "f02580b8dc5cf364": "Pair this address so it keeps working without T4 Connect. The host lists this device under Sharing & access.",
+  "8843e9b06bb47077": "Pair this address so it keeps working without N9 Connect. The host lists this device under Sharing & access.",
   "7fb949a3145125c8": "Pareando…",
   "621b9cb6cfa5b290": "Parear diretamente",
   "219bc3612d646a01": "Remover rota",
@@ -17886,9 +17887,9 @@
       }
     ]
   ],
-  "0e5f1ed535fa0b3a": [
+  "2b9f92334e7fdeb5": [
     ["label"],
-    ", on your T4 Connect account, not added to this app. ",
+    ", on your N9 Connect account, not added to this app. ",
     ["status"]
   ],
   "386326d53cb75a3d": [["status"], ". Vínculos desconhecidos"],
@@ -18138,9 +18139,9 @@
   "82af8a0e0d14fc69": "URL de pesquisa personalizada",
   "31d7676b713825e4": "Use %s onde entram os termos de pesquisa.",
   "a34a786b38317a5a": "Informe uma URL http ou https que contenha %s. Até lá, as pesquisas usam o DuckDuckGo.",
-  "4ad10ab5348f14b2": "Clicking a pull request link opens it in T4. Turn off to open pull request links like any other link, on your git host.",
-  "87a983b63ef7a951": "Reset open pull requests in T4 to default",
-  "c92ec747ce441c19": "Open pull requests in T4",
+  "2a6333a4b6d0f119": "Clicking a pull request link opens it in N9. Turn off to open pull request links like any other link, on your git host.",
+  "8ecc7dc2be07a703": "Reset open pull requests in N9 to default",
+  "93989f550ca99a2b": "Open pull requests in N9",
   "62017ef7b25bf4cd": "Configurações de dispositivo não salvas em todos os ambientes",
   "1fa14cc049b3d8bc": ["Não foi possível atualizar ", ["environments"], "."],
   "b54d5742ca89d371": "Atualizar",
@@ -18363,7 +18364,7 @@
   "0d1271defa812dae": "Abrir keybindings.json",
   "ba861fd9cbf4595e": "Conecte um ambiente para alterar os atalhos de teclado.",
   "d2579ef5c9a5da83": "Esta conexão pode ver os atalhos de teclado, mas não alterá-los.",
-  "034818caa5534afe": "T4 does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
+  "ddb118c4ad9522ba": "N9 does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
   "be1f3ea0fa490562": "O atalho correspondente mais recente vence quando as duas condições se aplicam.",
   "bc73d7a0c9ccc021": "Corrija a expressão acima para continuar editando visualmente.",
   "7189314b73d9fe61": "Não atribuído",
@@ -18377,8 +18378,8 @@
   "4d8fc9313e363b2d": "Abra uma thread em sua própria janela pelo menu do título ou pelo menu do botão direito.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
   "6017d84b2e16dc27": "Execute um endpoint compatível com OpenAI ou Anthropic como provedor no Pi. Adicione endpoints em Provedores após ativá-lo.",
-  "93367581ec530cd7": "T4 Harness",
-  "e3b494a5e3b8acc2": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T4 Connect to use guest links.",
+  "3dcc9de039b0f676": "N9 Harness",
+  "ff022b7b3c14c7f6": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to N9 Connect to use guest links.",
   "8d64869059ad6f90": "Links de convidado",
   "4c0423e97ba90055": "Start new threads with process mode on. Process mode lets a message route into a built-in process.",
   "2131d430c55abf68": "Reset default process mode to default",
@@ -18405,7 +18406,7 @@
   "c2fd3596ce6c7d3b": "Mixed. Enter role models to apply to all selected targets.",
   "dd0c9903e9578a71": "judgment: claude-opus-4-8\nbuilder: gpt-5.6",
   "afc17fa3af11c6a4": "Role models",
-  "28da881a447e4743": "Run multi-step workflows from files in the workflows folder of this server's T4 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
+  "4c4d1055e00cb6b7": "Run multi-step workflows from files in the workflows folder of this server's N9 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "Workflows",
   "5c60c66007e91321": "Salas",
   "bac5d89ddaa30d41": "Reúna várias threads de bots em uma única linha do tempo da sala, mencione membros com @ para colaborar e revise e aceite propostas de pedidos entre membros na sala. Abra salas pela paleta de comandos enquanto isto estiver ativo.",
@@ -18423,13 +18424,13 @@
   "cf6b871479751d7b": "Qual o tamanho do workflow dinâmico que o agente deve planejar. É uma sugestão ao modelo, não um limite.",
   "ff048f1d7f147743": "Sugestão de escala do workflow dinâmico",
   "bfe8496c33b2169d": "Compactação em segundo plano",
-  "7c6ff2fe53d9f2c2": "Agents reach HTTP MCP servers through T4, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
+  "50ea86f948da86b8": "Agents reach HTTP MCP servers through N9, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "889c35cc22f62748": "Gateway MCP",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
-  "1a35b9fd5cd43505": "On a Mac, clone new worktrees from a checkout cached in the T4 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "d853f6dbf8ac664c": "On a Mac, clone new worktrees from a checkout cached in the N9 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
-  "979d67042b533a57": [
-    "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T4 Connect: sign in and link this machine in",
+  "92ea816622d056e5": [
+    "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs N9 Connect: sign in and link this machine in",
     " ",
     {
       "t": "Link",
@@ -18439,7 +18440,7 @@
     ". Turning it off stops every guest link."
   ],
   "406daf0c62f87b56": "No providers available.",
-  "9191453934ca4ff1": [
+  "fb63d974fef53b74": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
     {
@@ -18455,7 +18456,7 @@
       "i": 2,
       "c": "Devices"
     },
-    ". An alpha that may change or break. T4 never installs Simlock."
+    ". An alpha that may change or break. N9 never installs Simlock."
   ],
   "3836976622328d61": "O que os agentes daqui podem fazer lá",
   "b20c269e7ad96f42": "Um agente nunca recebe lá mais acesso do que o próprio modo dele aqui. Abaixo do acesso total, ele só pode alterar threads iniciadas por este vínculo, não as threads, projetos ou configurações daquela máquina.",
@@ -18543,7 +18544,7 @@
   "03860d65c4052ab5": "Verificando quais máquinas já estão vinculadas…",
   "6ae265d3fb660da8": "Não foi possível carregar os ambientes vinculados",
   "0b6c86f601844b68": "Nenhum ambiente vinculado",
-  "c14fc8e8b3afffe5": "Link another machine running T4, such as a VPS, so agents here can launch and drive threads there.",
+  "1f3047a664ab5d08": "Link another machine running N9, such as a VPS, so agents here can launch and drive threads there.",
   "193ef0f7d070bed2": [["via"], " não conseguiu obter um código de pareamento de ", ["target"]],
   "bd3cdefd7c725f7f": "Informe o endereço e um código de pareamento dessa máquina.",
   "0e731b3862330fb5": "Não foi possível vincular o ambiente",
@@ -18574,8 +18575,8 @@
     " também termina se ele responder."
   ],
   "0c2beb684fd0c722": [["label"], " não respondeu"],
-  "797b509866e5a0de": [
-    "Revoke \"T4 · …\" in ",
+  "8f80d369785fd50c": [
+    "Revoke \"N9 · …\" in ",
     ["label"],
     "'s Sharing & access to end the session there too."
   ],
@@ -18595,25 +18596,25 @@
   "0437f14dc850d81d": ["Preferência de carga de ", ["environment"]],
   "a49a651079f9664d": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
   "eee9cceb562f819c": "Não foi possível alterar esta configuração.",
-  "8f2333476db22a61": "Run agents on this computer. Turn off to use T4 only with remote environments.",
+  "8a88d642bb714d3c": "Run agents on this computer. Turn off to use N9 only with remote environments.",
   "6dae9abc78e31699": "Desativado. Os agentes só rodam em ambientes remotos.",
   "c876a52d35e9bda6": "Ambiente local",
   "98f22d2462790e6b": "Desativar o ambiente local?",
   "b0923967c1b81c03": "Ativar o ambiente local?",
-  "bb7ae8db99e3253b": "T4 will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
-  "671961244dbc282f": "T4 will restart and start running a server on this computer again.",
+  "30df61b9cb28ac19": "N9 will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+  "c65931abc493f748": "N9 will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "Reiniciar e desativar",
   "6cf55bab5d92fa90": "Reiniciar e ativar",
   "46d479d1b152442f": [["server"], " salvo"],
   "d4a54e392cc7b9aa": [["server"], " adicionado"],
   "f59c4eab59b5c8dd": "Adicionar um servidor MCP",
   "d3262164682ff1f5": ["Editar ", ["server"]],
-  "8a3ffdb98dd97ecd": ["Add ", ["server"], " to T4"],
-  "0a641c41f6aca976": "How T4 reaches it",
+  "c183ef2a9759b7d2": ["Add ", ["server"], " to N9"],
+  "6b54e003dd52fd49": "How N9 reaches it",
   "b9c4c7d3dfe7987e": "Registro do cliente",
   "e97d4e7821636f8b": "Salvo. Digite para substituir.",
   "29dd981bf838aad1": "Só se o cliente tiver um",
-  "022bdf1ee58eb44f": ["T4 doesn't keep these settings: ", ["settings"], "."],
+  "7f73fa688793d2d7": ["N9 doesn't keep these settings: ", ["settings"], "."],
   "be21b2f58d2e4c60": "Nome do cabeçalho",
   "1894118c5ac15892": "Nome da variável",
   "3bcdb4aa83c99ebf": "Valor",
@@ -18621,7 +18622,7 @@
   "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
   "305dbd9eab931373": "Remover cabeçalho",
   "a8f1086a51ee475d": "Remover variável",
-  "001d78f4811d6701": "Every agent gets it from T4. The agent's own config stays as it is.",
+  "fd8d30f58b2ce98b": "Every agent gets it from N9. The agent's own config stays as it is.",
   "c6441dec648218e1": "Todo agente deste ambiente o recebe.",
   "dc634d8a4725cea7": "URL",
   "4b38d6d240fa28ea": "Argumentos, um por linha",
@@ -18641,15 +18642,15 @@
   "8bc4b2121710b2ea": "Registro do cliente",
   "5f35cdb6701a255d": "Automático",
   "503855211a14e0ae": "Manual",
-  "78e1115181eb6a50": "Use a client you registered with the server, for servers such as Google's that don't let T4 register one.",
-  "c84113fa3d7b7e7e": "T4 registers a client itself when the server signs in with OAuth and allows it.",
+  "43aee72790f1fbd4": "Use a client you registered with the server, for servers such as Google's that don't let N9 register one.",
+  "7aa0f7a613abdf29": "N9 registers a client itself when the server signs in with OAuth and allows it.",
   "43c1f0f9ff920a00": "ID do cliente",
   "c684ff9c409fc8c0": "Segredo do cliente",
   "2645be659a9140fb": "Emissor, se não for o do servidor",
   "7cdd2d273988c65d": "Endpoint de token, se não estiver no endereço do emissor",
   "ef9d2fa913e924e7": "Este servidor MCP não existe mais.",
   "27b44316eab62b46": "Adicionar servidor",
-  "0264176f81c5dc9b": "T4 already has a server with this name.",
+  "0e2399ca6f4f04e9": "N9 already has a server with this name.",
   "d5ae1220fef464ca": "Use letras minúsculas, dígitos, - e _, começando com uma letra.",
   "b8f689eb90bde889": "Digite o comando que inicia o servidor.",
   "5997d8db800cf069": "Digite a URL do servidor.",
@@ -18691,13 +18692,13 @@
   "111dbc8f88feacff": "Nenhum idioma corresponde.",
   "003aa9115365f752": "Ordenar por",
   "736406a96ddadcd8": "Só baixados",
-  "5764070477bc0203": [
+  "f70c79d36507f61e": [
     "We do not recommend managing multiple ",
     {
       "i": 1,
       "v": "v"
     },
-    " accounts in T4.",
+    " accounts in N9.",
     " ",
     {
       "t": "a",
@@ -18705,7 +18706,7 @@
       "c": "More info"
     }
   ],
-  "f1c2a4c01f83d8a5": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T4 is open.",
+  "dd6b666bffae4b8f": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while N9 is open.",
   "8f3543ce0f2efc8f": "As notificações exigem um navegador compatível via HTTPS ou o app desktop. A opção só som continua disponível.",
   "ef17f1556922239b": "As notificações não estão disponíveis neste navegador. A opção só som continua disponível.",
   "9ee6f063bf6f5ed6": "Permita notificações nas configurações do navegador ou do sistema e escolha esta opção novamente. A opção só som continua disponível.",
@@ -19171,7 +19172,7 @@
   "49c842ce00271970": "Caminho do binário da CLI do Kiro.",
   "8c50f508a32ef536": "Caminho do binário do Muse Code neste ambiente. Entre com muse login nesse host.",
   "55c5e772a15a272b": "Caminho do binário do OpenCode.",
-  "16d8631ce7cccacf": "Leave blank to let T4 spawn the server when needed.",
+  "1b05d1f18f6af2a5": "Leave blank to let N9 spawn the server when needed.",
   "85ed7d87f9d82e97": "Armazenado separadamente no host.",
   "05100e67460b0231": "Caminho do binário do agente de código Pi.",
   "0cd1d572e8d4d0de": "Argumentos de CLI adicionais passados ao pi --mode rpc no início da sessão.",
@@ -19240,7 +19241,7 @@
   "e466d65f3252de93": ["Não foi possível atualizar o ", ["provider"]],
   "f3d22b20bb1626fd": "Não foi possível iniciar o comando de atualização do provedor.",
   "bf8dc75bfb03ff52": "Não foi possível atualizar a instância do provedor",
-  "511e46a6b6c029e5": "This environment does not support this setting. Update T4 on it.",
+  "f3dbb3a24dae50fb": "This environment does not support this setting. Update N9 on it.",
   "169deb753849aaea": ["Remover a instância do provedor ", ["provider"], "?"],
   "c7cbf68c5346e288": "Não foi possível excluir a instância do provedor",
   "e2b388715f77b641": "Provedor excluído, mas os arquivos gerenciados permanecem",
@@ -19424,7 +19425,7 @@
   "a7ed9f047a895afc": "Pular blocos de código ao ler",
   "c4bc14284dfb850e": "Prévia",
   "327315889483ee44": "Reproduz uma amostra curta com o provedor de voz selecionado.",
-  "7feee39c2bda840e": "This is T4. Your agent’s response is ready to read aloud.",
+  "0fa5aa49608d8e0f": "This is N9. Your agent’s response is ready to read aloud.",
   "95be9183d2878d55": "Parar prévia",
   "92d17671e6a4dff8": "Reproduzir prévia",
   "41713934f94f2521": [
@@ -19545,7 +19546,7 @@
   "973a8fda8936c1d5": "Nenhum modelo selecionado ainda.",
   "ace3070cbeb32e31": "Mostrar menos",
   "add9fe899cdbb545": "Conecte-se a este ambiente para renomeá-lo.",
-  "6cac5e273024edc6": "Update T4 on this environment to rename it.",
+  "924168c1f98acca9": "Update N9 on this environment to rename it.",
   "d9b307729a2ddeaf": "Nome da máquina",
   "7a5b4572ef7aeae7": "Renomear ambiente",
   "5316e9d9a5da0eb9": [["value"], "s"],
@@ -19570,7 +19571,7 @@
   "400a0f9306c4cf67": "Renderer",
   "c087e1da0dc9378b": "Utilitário do Electron",
   "3cbac41eddac50a5": "Monitor",
-  "d1648807dc5e0cac": "T4 process",
+  "67827ccfadef4010": "N9 process",
   "addc78bb457301d6": "Bytes de armazenamento",
   "dbcb24b060cb8669": "Bytes lógicos",
   "002cdca641ce0cb6": "Todos os bytes de E/S",
@@ -19704,7 +19705,7 @@
   "cd6fd6913adfa373": "Contagem",
   "4d05417a58dd4fc2": "Nenhuma E/S instrumentada do aplicativo foi registrada ainda.",
   "ca04162de1fbce83": "Atualizar snapshot de telemetria",
-  "a10cd69f6e7afc37": "T4 system footprint",
+  "c1f060ad4734f3dd": "N9 system footprint",
   "68adbf70a881158a": "Contadores nativos ao vivo do servidor, provedores, terminais, processos do desktop e do próprio monitor.",
   "d8aa38c63052c605": "Tentar o monitor novamente",
   "1486685f8451aff4": "Estado do host",
@@ -19721,8 +19722,8 @@
     }
   ],
   "e3f32bcf2e8f7f4e": "Bytes lógicos por operação",
-  "3310cdb9086bde28": "Native counters identify which process is reading or writing. These application-level counters identify known T4 operations so process spikes can be correlated with specific persistence and logging paths.",
-  "e053f47cda475eda": "Approval for new devices is off, so a revoked device signed in to your T4 Connect account can connect again on its own.",
+  "f80959e3c4105101": "Native counters identify which process is reading or writing. These application-level counters identify known N9 operations so process spikes can be correlated with specific persistence and logging paths.",
+  "97210cbd77e44017": "Approval for new devices is off, so a revoked device signed in to your N9 Connect account can connect again on its own.",
   "080160002915c666": "Exigir aprovação para novos dispositivos",
   "73dd0f86f5363431": "O dispositivo precisa ser aprovado aqui antes de poder se conectar novamente.",
   "7df42b68a7c35187": ["Reconectando: ", ["error"]],
@@ -19762,45 +19763,45 @@
     "Túnel conectado. Forneça esta URL a um agente hospedado, como o ChatGPT: ",
     ["url"]
   ],
-  "bafcc87be7b79a30": [
-    "T4 Connect is unreachable right now, so a hosted agent can use this URL after the tunnel recovers: ",
+  "6ce6a8026aaa3786": [
+    "N9 Connect is unreachable right now, so a hosted agent can use this URL after the tunnel recovers: ",
     ["url"]
   ],
   "1172f362d3063199": ["Forneça esta URL a um agente hospedado, como o ChatGPT: ", ["url"]],
   "f43cde9caafdd870": ["Forneça esta URL a um agente em execução nesta máquina: ", ["url"]],
   "b1c1013f48732aec": ["Forneça esta URL a um agente que possa acessar este ambiente: ", ["url"]],
-  "a2412cc87807aa84": "Enable T4 Connect",
-  "6230183bc5f7b255": "Your session does not have permission to manage T4 Connect access.",
-  "acd2ad22ca33b25f": "T4 Connect linked",
-  "7428a263c4c8166f": "T4 Connect tunnel disabled",
-  "15f1d6f7e9cdb3a6": "T4 Connect unlinked",
-  "cb814765617e814a": "This environment is available through T4 Connect.",
+  "f21be19c4594c7f6": "Enable N9 Connect",
+  "7d6b178be919fa04": "Your session does not have permission to manage N9 Connect access.",
+  "c8b5aaebd0bc34db": "N9 Connect linked",
+  "ed5db63346977c10": "N9 Connect tunnel disabled",
+  "c593c8a44a0c625e": "N9 Connect unlinked",
+  "19610f2defefbd9f": "This environment is available through N9 Connect.",
   "5fe066e3511629ad": "O túnel gerenciado foi removido. A publicação da atividade dos agentes continua ativada.",
-  "b0f99e40f89f0249": "This environment is no longer available through T4 Connect.",
+  "2fa9c5277de91a08": "This environment is no longer available through N9 Connect.",
   "5039c51daa949346": "Atividade dos agentes ativada",
   "bb7518996f4e5b4a": "Atividade dos agentes desativada",
   "1dd3bbf9648270cd": "Este ambiente vai parar de publicar a atividade dos agentes.",
   "9e1e1979787e6e67": "Webhooks retidos enquanto offline",
   "2cab47bc07d1607d": "Webhooks não são mais retidos",
-  "08794ddc11745c99": "T4 Connect keeps webhook requests for up to 24 hours while this environment is offline.",
+  "4ec7c47972cdcbb2": "N9 Connect keeps webhook requests for up to 24 hours while this environment is offline.",
   "286fdd2dd3d73246": "As requisições a um ambiente offline agora falham. O que já foi retido ainda é entregue.",
-  "828e4a0c82abd3cd": "Sign in to make this environment available to your other devices through T4 Connect.",
-  "945a3dac1feba917": "This environment was removed from T4 Connect. Turn it on to link it again.",
-  "729bd4f2b6ef3274": "T4 Connect is on, but other devices cannot reach this environment.",
-  "9c6f32524e8fb170": "T4 Connect is on. Reachability has not been checked yet.",
-  "bad66a1d31c2a1a1": "T4 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T4 Connect on to repair it.",
-  "faf789d95baf1e65": "This environment was removed from T4 Connect. Run `t4 connect link` on the host to link it again.",
-  "b566c55ec7274a5b": "Run `t4 connect link` on the host, then restart T4 there.",
+  "5ba93daabc6c08f3": "Sign in to make this environment available to your other devices through N9 Connect.",
+  "5789e8c80a0a56fe": "This environment was removed from N9 Connect. Turn it on to link it again.",
+  "252e58cf3c8e9cdf": "N9 Connect is on, but other devices cannot reach this environment.",
+  "17ec0a23dbe9f52e": "N9 Connect is on. Reachability has not been checked yet.",
+  "77358c4d18318680": "N9 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn N9 Connect on to repair it.",
+  "acb100a2ebe46282": "This environment was removed from N9 Connect. Run `t4 connect link` on the host to link it again.",
+  "7cda60932aaf388b": "Run `t4 connect link` on the host, then restart N9 there.",
   "6e2e0ba1e1976ebf": "Entre para enviar a atividade às notificações móveis e às Live Activities.",
-  "88245e95b1eb80ca": "Send activity to mobile notifications and Live Activities without T4 Connect.",
+  "8eb81d17194bf918": "Send activity to mobile notifications and Live Activities without N9 Connect.",
   "d7034d415686736e": "Publicar a atividade dos agentes nos clientes móveis",
-  "dce725bab5720113": "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: T4 Connect only forwards requests and stores nothing.",
+  "4528a30ba68ed65b": "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: N9 Connect only forwards requests and stores nothing.",
   "5f669fd5872b89f4": "Reter requisições de webhook enquanto este ambiente está offline",
-  "3147318063662958": "Require approval for new T4 Connect devices",
+  "a5bd179b241025cb": "Require approval for new N9 Connect devices",
   "3bcb3fc1a1c35db7": "Sua sessão não tem permissão para gerenciar o acesso.",
-  "04b50e0e196a6a56": "T4 Connect",
+  "990b4e7aab410453": "N9 Connect",
   "74e07ef595e2da40": "Para editar estas configurações, pareie esta conexão com as permissões View relay e Manage relay.",
-  "ef462071b819e66e": "Click “Add environment” to pair another environment, or connect one from T4 Connect.",
+  "a61b9bbe682e9e0a": "Click “Add environment” to pair another environment, or connect one from N9 Connect.",
   "65bd4de1da736b95": "Clique em “Adicionar ambiente” para parear outro ambiente.",
   "579a261154e2db62": "Copiar URL do MCP",
   "4a1e6124e121d54f": "Copiar ID de rastreamento",
@@ -19913,7 +19914,7 @@
   "4f24fa4f183c947d": "Intervalo inválido",
   "20ff7cde5d7004c3": "Informe um intervalo de pelo menos um minuto.",
   "5e234c337a1af33b": "\"Uma vez\" não está disponível aqui",
-  "490f07fadf9d753f": "This environment runs an older T4. Update it to schedule a one-time task, or pick another schedule.",
+  "69ba4893c841abf7": "This environment runs an older N9. Update it to schedule a one-time task, or pick another schedule.",
   "99799e968e7056d2": "O caminho do checkout é obrigatório",
   "cab08d42617e77cc": "Informe o caminho do checkout em que executar.",
   "e9cb2528597b7ea5": "Não foi possível salvar a tarefa agendada",
@@ -20059,8 +20060,8 @@
   "64f4418aeb64d5dc": "Adicione uma conta do 1Password e escolha-a como origem de uma variável de provedor.",
   "89f807b5e63060fe": "Alternar visibilidade da conta",
   "c65abbd37077ac5b": ["Provedor sem suporte (", ["kind"], ")"],
-  "5e10681cfefa4ffe": [
-    "Update T4 on ",
+  "6cc3132ded279bd3": [
+    "Update N9 on ",
     {
       "i": 1,
       "v": "v"
@@ -20772,7 +20773,7 @@
   "7c4ba57761477cff": "Não foi possível permitir a captura de texto do app",
   "f39eb68f8fe1edc6": "Não foi possível verificar este atalho.",
   "33de3826e1268c6a": "Pressione seu atalho. Esc cancela.",
-  "3523b7cd26436509": ["T4 already uses this for \"", ["command"], "\"."],
+  "302c68ba457da2a9": ["N9 already uses this for \"", ["command"], "\"."],
   "eb34ce091b425e55": "Verificando atalho…",
   "8babdbdd84de9c84": "Pronto para salvar.",
   "3f6cbae9912730a2": "Tente um atalho como Ctrl+Shift+2.",
@@ -20811,7 +20812,7 @@
   "2d192f49e02b8859": "Acesso",
   "17c269657b2c23a1": "Atalho",
   "1815b62081d354ef": "Instalar a extensão",
-  "747dd9eba1ce0060": "The T4 GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
+  "3abacc877f882e9d": "The N9 GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
   "08a52827eb121ee5": "Extensão instalada",
   "82803d4b15897dd5": "Salve seu trabalho e depois saia e entre novamente na sessão. Sua configuração estará esperando aqui.",
   "7fa9827113b721e0": "Atualizar a extensão",
@@ -20819,13 +20820,13 @@
   "c0b46f14d6e28750": "Permitir extensões do GNOME",
   "18d968335ebca0e2": "Abra o GNOME Extensions, ative as extensões e verifique novamente.",
   "9f3f07294dea7d56": "Ativar a extensão",
-  "d54ad5f48a5e7a8f": "Enable T4 SnapShots to start capturing windows.",
+  "c9478dfd8a0fbbc3": "Enable N9 SnapShots to start capturing windows.",
   "a89203266254bb69": "A captura está pronta",
   "f9e09253d998c3a3": "Agora, escolha seu atalho.",
   "76a265aaea458a65": "A captura automática não está disponível",
   "a34017c7bb90d72b": "Use Tirar snapshot na paleta de comandos para escolher uma janela.",
   "9368ba432b822921": "Não foi possível configurar a extensão",
-  "e5464ce95d9dcfe1": "Check T4 SnapShots in GNOME Extensions, then try again.",
+  "385e6d9f374494ef": "Check N9 SnapShots in GNOME Extensions, then try again.",
   "b330a212b79494e3": "Vamos tentar de novo",
   "b2ade4e31e35e148": "Não foi possível verificar os snapshots. Tente novamente para continuar.",
   "40ad1b4baf743921": "Verificar acesso à captura",
@@ -20834,7 +20835,7 @@
   "0cc7fef8947a1735": "Tente reinstalar o assistente de captura e verifique novamente.",
   "09b4a36d585552d2": "Atualizar o assistente de captura",
   "b360e6afc4560223": "Permitir snapshots",
-  "82bb50eb12b69a52": "T4's capture helper lets you capture other apps and return to your draft. It's included with T4.",
+  "04fb8cffa97a15dd": "N9's capture helper lets you capture other apps and return to your draft. It's included with N9.",
   "1c17416799e52ded": "Escolher uma janela a cada vez",
   "83c414f0c86928ae": "Seu desktop não suporta captura automática. Em vez disso, você escolherá a janela a capturar.",
   "f23678ed61f02362": "Seu desktop pode pedir permissão na primeira captura.",
@@ -20865,7 +20866,7 @@
   "065d4e8c98bf7fd1": "Reinstalar assistente",
   "96f626130ea0ccc5": "A captura precisa de atenção. Volte para verificar o acesso.",
   "435b1ca4e061c17d": "Não foi possível concluir esta etapa. Tente novamente ou veja Avançado para obter ajuda.",
-  "e7db63fe11ca8206": "Included with T4. No download needed.",
+  "341e1869c561f0ba": "Included with N9. No download needed.",
   "e67452f247cc5272": "Desativar extensão",
   "199401965e68b97b": "Remover assistente de captura",
   "1da20f6040c60f86": [
@@ -21281,7 +21282,7 @@
   "4d6851557ad60082": "Alterações sem commit",
   "768b9a26068535b1": "Arquivos rastreados editados",
   "80efb3b748eec039": [["counts"], " em todas as máquinas"],
-  "e24c8c6d6c8c749b": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T4 home folder.",
+  "cfe1522479524477": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the N9 home folder.",
   "d8db23c37e3b4683": "Redefinir o local dos worktrees para o padrão",
   "06488e13efb35ebc": "Local dos worktrees",
   "95e2dbc011342486": ["Diminuir ", ["label"]],
@@ -21658,7 +21659,7 @@
   "2d5c2ae988aab0e2": "Esse arquivo de tema é inválido.",
   "e0dba26c06830eb7": "Escolher arquivos",
   "7a0519cb192a9918": "Lendo…",
-  "1dbc05f6263b0512": "Drop T4 or VS Code .json files",
+  "cf493cd0a7e8fbc9": "Drop N9 or VS Code .json files",
   "d9b33fc9ec6e71e5": "Adicionar um tema",
   "bd980445dcea2bc1": "ou importe um arquivo",
   "00980f2deaad3a4c": "JSON do tema",
@@ -21801,17 +21802,17 @@
   "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
   "4f9386d0bebc066a": ["Mais opções de ", ["server"]],
   "68175de4e6df4d1d": ["Remover ", ["server"], "?"],
-  "220b74ff0dbfc62b": ["Turn ", ["server"], " back on for agents in T4"],
+  "b334d5c9b07aa875": ["Turn ", ["server"], " back on for agents in N9"],
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
-  "625bf36b5962a0a7": "Already in T4.",
-  "e4cb780665a602bc": "Uses SSE, which T4 doesn't support.",
+  "f764d0fb81838373": "Already in N9.",
+  "0ffd24ea82b55af0": "Uses SSE, which N9 doesn't support.",
   "62f675cebd956a18": "Desativado",
-  "d063dc6c218dd521": "Turned off in settings. T4 still holds its sign-in.",
+  "d9d03acbcb60ce9c": "Turned off in settings. N9 still holds its sign-in.",
   "0462bb0803bc46c8": "Local",
-  "da363de5b61008f4": "Runs on this machine. T4 still holds its sign-in.",
+  "52d4ac423944c962": "Runs on this machine. N9 still holds its sign-in.",
   "4fb23f60717d69d3": "HTTP simples",
-  "7a857781f785acba": "Plain HTTP to another machine; T4 won't send it a sign-in. T4 still holds its sign-in.",
+  "4dccff8a6b71f373": "Plain HTTP to another machine; N9 won't send it a sign-in. N9 still holds its sign-in.",
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",
@@ -21819,7 +21820,7 @@
   "599789f783e8fee1": "Sem login",
   "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
   "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
-  "90c58efc6a8a795b": "Plain HTTP to another machine; T4 won't send it a sign-in.",
+  "4b03ce883df3b9b5": "Plain HTTP to another machine; N9 won't send it a sign-in.",
   "87f474254f5564fe": "Desativado nas configurações.",
   "d7bf7c4fdd617190": "Verificando seus servidores MCP…",
   "0b5843cf39b250c2": "Não foi possível verificar seus servidores MCP",
@@ -21835,10 +21836,10 @@
   "09699211838572a5": "Precisa de login",
   "4cfc9c05b5b568d7": "Outros servidores",
   "ce3e67b64d87bb9c": "Saindo…",
-  "5042cbd1598ccf0e": "Agents stop getting it from T4, and T4 signs out of it.",
-  "36941753a3188f55": "Agents stop getting it from T4.",
+  "7f079e4942180142": "Agents stop getting it from N9, and N9 signs out of it.",
+  "6e33fe44d4305026": "Agents stop getting it from N9.",
   "6e033e6754f40bdd": "Ativar",
-  "d7f17f4bcfc3d237": "Servers from your agents' own configs. Adding one copies it to T4 without changing their files.",
+  "61b3c752751a03dd": "Servers from your agents' own configs. Adding one copies it to N9 without changing their files.",
   "7d15dc75ec276b91": "Lendo as configurações dos seus agentes…",
   "14f96c8b70800339": "Não foi possível ler as configurações dos seus agentes",
   "afa0931235ed3081": "Nenhum servidor MCP encontrado",
@@ -21891,7 +21892,7 @@
   ],
   "203b0c7de6b8a59b": ["Mudar para ", ["label"], "?"],
   "b12bea69716ccd10": "As atualizações deste app estão desativadas aqui, então reinstale-o você mesmo para mudar.",
-  "83d86985de619641": "If T4 does not reopen after it restarts, open it again.",
+  "c0d6d1f112dcf3c9": "If N9 does not reopen after it restarts, open it again.",
   "af1ffbe630449b72": ["Mudar para ", ["label"]],
   "3f2a49a89d19f97d": [
     "Mudar para ",
@@ -22112,7 +22113,7 @@
   "d0e96f3fe761fab8": "Endpoint de API personalizado",
   "8666717172688da8": "Verificando o status do provedor",
   "e855a298a345f695": "Aguardando o servidor informar os detalhes de instalação e autenticação.",
-  "83681934b4809e97": "This provider is installed but disabled for new sessions in T4.",
+  "cc3e4f3598c90aac": "This provider is installed but disabled for new sessions in N9.",
   "0e32cc7d63961210": "Não encontrado",
   "f07b905ec4f8c3cb": "CLI não detectado no PATH.",
   "08edaeb8f59af541": ["Não autenticado · ", ["method"]],
@@ -22485,7 +22486,7 @@
   "5d79960ab601b701": "Escolher atalho",
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
-  "60adb75cb12087d7": "Início do T4",
+  "c3aef8c0a4f6f976": "Início do N9",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -22503,7 +22504,7 @@
   "559c03ba240f117f": "O servidor deste computador ainda não está conectado",
   "4f9941ad8ed5c541": "Tente novamente quando ele se conectar.",
   "9a31dcf7a4717ebd": ["Não foi possível adicionar \"", ["name"], "\""],
-  "1b53a5f900b0278a": "T4 could not read the folder's path.",
+  "36a9859da7aa4033": "N9 could not read the folder's path.",
   "975137f883225ea8": "Só pastas podem ser adicionadas como projetos",
   "b1334089f58d4000": "Solte arquivos em uma thread para anexá-los.",
   "ba96aa0a018ba351": "Solte pastas para adicionar projetos",
@@ -22520,9 +22521,9 @@
   "20de429f218cecde": [["name"], " está sobrecarregado"],
   "cc68f10e6c5a1150": "Os agentes ficam esperando enquanto o sistema libera memória, então podem parar de responder. Parar o maior agente ajuda os demais.",
   "86bfd4007360f1b2": "Os agentes falham quando o disco enche. Remova os worktrees de que você não precisa mais.",
-  "94366887ca853d6c": [
+  "549480d593ea196f": [
     ["free"],
-    " left where T4 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where N9 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "O trabalho espera por uma CPU livre a maior parte do tempo, então agentes e builds ficam lentos.",
   "a6932d527b6e3772": "O trabalho espera por leituras e gravações no disco a maior parte do tempo, então os agentes ficam lentos.",
@@ -22841,7 +22842,7 @@
   "3d9a2f6b9c114039": "Provedores",
   "f4baf8deafbb227d": "Ignorado",
   "f938bb483eb3d189": "reinicia por último",
-  "76d3141a808c2914": "update T4 on that machine",
+  "6000515956d0e9dd": "update N9 on that machine",
   "4a537961b4c9ed6d": "não conectado",
   "b65827a0bb2842d9": "precisa de atualização manual",
   "034c3b83bc55849a": ["no canal ", ["channel"]],
@@ -23113,8 +23114,8 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Não voltou após ", ["minutes"], " minutos"],
   "2d7f09fb99b5c4a9": "A atualização não foi aplicada",
-  "27f236c810d3e054": [
-    "T4 is still on ",
+  "2f55e4441fd72518": [
+    "N9 is still on ",
     ["current"],
     ". Install ",
     ["version"],
@@ -23146,13 +23147,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", etapa ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", etapa ", ["number"]],
   "8d802467f2a7f93b": "Mostrar o uso dos agentes?",
-  "beb7070fd4ab7742": "T4 reads these from each agent, system-wide. Pick which agents to allow.",
+  "c0680fd806bb518d": "N9 reads these from each agent, system-wide. Pick which agents to allow.",
   "d0eb90f0a42166b7": "Não permitir",
   "c23c1f8ee3808edb": "Permitir",
   "bdce0ad68690fdc1": "Lê o histórico de sessões e o login para associar os limites à sua conta e consultar na Anthropic seus créditos de redefinição.",
   "693a46777fff9c2c": "Lê o banco de dados de uso e a chave do Go para consultar na OpenCode seus limites do Go.",
   "642b2fc0473884a4": "Lê o histórico de conversas e o login para consultar no Google seus limites.",
-  "8a27585375984c21": "Asks Grok Build for your account's usage, using the API key you gave T4.",
+  "1f751769c454e5ec": "Asks Grok Build for your account's usage, using the API key you gave N9.",
   "dd05e52097323d6a": "Lê o histórico de sessões.",
   "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
   "5c8b7faca2aff2b3": "No ritmo da janela",
@@ -23246,7 +23247,7 @@
       "v": "v"
     }
   ],
-  "7cf3539c43eaa14a": "T4 cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+  "ccf1872d2dec2e48": "N9 cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "d57eef71f53204b9": "Custo",
   "794c799ae95f95cd": "Sem preço",

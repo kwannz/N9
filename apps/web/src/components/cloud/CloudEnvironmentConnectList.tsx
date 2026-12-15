@@ -178,11 +178,11 @@ export function CloudEnvironmentConnectRows({
       toastManager.add({
         type: "success",
         title: savedWithoutRelay.has(environment.environmentId)
-          ? gt`T4 Connect route added`
+          ? gt`N9 Connect route added`
           : gt`Environment added`,
         description: savedWithoutRelay.has(environment.environmentId)
-          ? gt`${{ environment: environment.label }} falls back to T4 Connect when its other routes are unreachable.`
-          : gt`Connecting to ${{ environment: environment.label }} through T4 Connect.`,
+          ? gt`${{ environment: environment.label }} falls back to N9 Connect when its other routes are unreachable.`
+          : gt`Connecting to ${{ environment: environment.label }} through N9 Connect.`,
       });
       return true;
     }
@@ -191,7 +191,7 @@ export function CloudEnvironmentConnectRows({
     }
     const cause = squashAtomCommandFailure(result);
     const message =
-      thrownErrorMessage(cause, m) ?? gt`Could not connect the T4 Connect environment.`;
+      thrownErrorMessage(cause, m) ?? gt`Could not connect the N9 Connect environment.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t4-connect] Could not connect environment", { message, traceId, cause });
     toastManager.add({
@@ -282,7 +282,7 @@ export function CloudEnvironmentConnectRows({
       return (
         <div className={ITEM_ROW_CLASSNAME}>
           <p className="text-sm font-medium text-destructive">
-            <T>Could not load T4 Connect environments</T>
+            <T>Could not load N9 Connect environments</T>
           </p>
           <p className="mt-1 text-xs text-muted-foreground">{discoveryProblem}</p>
           <Button
@@ -345,23 +345,23 @@ export function CloudEnvironmentConnectRows({
             ? "bg-warning"
             : "bg-muted-foreground/35";
     const notAdded = savedWithoutRelay.has(environment.environmentId)
-      ? gt`Saved without T4 Connect`
+      ? gt`Saved without N9 Connect`
       : gt`Not added`;
     const statusText =
       unsupported && !savedEnvironment
-        ? `T4 Connect · ${notAdded} · ${gt`Client not supported`}`
+        ? `N9 Connect · ${notAdded} · ${gt`Client not supported`}`
         : offlineReason !== null
           ? offlineReason
           : savedConnection
             ? savedConnection.statusText
             : availability === "online"
-              ? `T4 Connect · ${notAdded} · ${gt`Relay online`}`
+              ? `N9 Connect · ${notAdded} · ${gt`Relay online`}`
               : availability === "offline"
-                ? `T4 Connect · ${notAdded} · ${gt`Relay offline`}`
+                ? `N9 Connect · ${notAdded} · ${gt`Relay offline`}`
                 : availability === "checking"
-                  ? `T4 Connect · ${notAdded} · ${gt`Checking relay status…`}`
+                  ? `N9 Connect · ${notAdded} · ${gt`Checking relay status…`}`
                   : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                    `T4 Connect · ${notAdded} · ${gt`Relay status unavailable`}`);
+                    `N9 Connect · ${notAdded} · ${gt`Relay status unavailable`}`);
     if (selection) {
       return (
         <label

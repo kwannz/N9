@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t4tools/contracts";
+import {
+  T4_MCP_TOOL_NAMES,
+  resolveT4McpToolDefinition,
+} from "@t4tools/shared/t4McpToolPresentation";
 import * as DateTime from "effect/DateTime";
 import { mFallback, type M } from "gt-i18n";
 
@@ -14,6 +18,17 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
 } from "./presentation.js";
+
+import { t4ToolSentence } from "./t4ToolSentences.js";
+
+it("resolves localized rows for every branded thread action", () => {
+  for (const tool of T4_MCP_TOOL_NAMES) {
+    const labels = resolveT4McpToolDefinition(tool)?.labels;
+    if (labels?.some((label) => label.includes("N9 thread"))) {
+      expect(t4ToolSentence(labels), tool).toBeDefined();
+    }
+  }
+});
 
 describe("liveThoughtLine", () => {
   it.each([

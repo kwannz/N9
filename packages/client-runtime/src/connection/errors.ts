@@ -20,6 +20,7 @@ import {
   type ConnectionAttemptError,
   ConnectionTransientError,
 } from "./model.ts";
+import type { E2eeRouter } from "../e2ee/router.ts";
 
 export function profileMissingError(connectionId: string): ConnectionBlockedError {
   return new ConnectionBlockedError({
@@ -38,6 +39,25 @@ export function credentialMissingError(connectionId: string): ConnectionBlockedE
 }
 
 /** The host itself answered and refused this device's credential, which pairing again fixes. */
+/**
+ * A pinned route whose host could not prove the key from its pairing link. Retrying cannot fix
+ * that, so it blocks like a refused credential until the device pairs again.
+ */
+export function e2eeRefusalError(
+  router: E2eeRouter,
+  pin: { readonly httpBaseUrl: string } | null,
+): ConnectionBlockedError | null {
+  if (pin === null || !router.handshakeRefused(pin.httpBaseUrl)) return null;
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    ...translatableDetail(
+      msg("This host did not prove the identity in its pairing link. Pair this device again."),
+    ),
+    hop: "server",
+    via: "direct",
+  });
+}
+
 export function isHostCredentialRefusal(error: ConnectionAttemptError): boolean {
   return (
     error._tag === "ConnectionBlockedError" &&
@@ -54,7 +74,7 @@ export function environmentMismatchError(input: {
   return new ConnectionBlockedError({
     reason: "configuration",
     ...translatableDetail(
-      msg`This address now runs a different T4 install (${{ actual: input.actual }}, not ${{ expected: input.expected }}). Remove this connection and add it again.`,
+      msg`This address now runs a different N9 install (${{ actual: input.actual }}, not ${{ expected: input.expected }}). Remove this connection and add it again.`,
     ),
   });
 }

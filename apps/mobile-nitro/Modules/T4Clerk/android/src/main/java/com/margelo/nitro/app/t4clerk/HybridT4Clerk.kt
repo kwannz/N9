@@ -178,7 +178,7 @@ class HybridT4Clerk : HybridT4ClerkSpec() {
         setOnClickListener { renderAccountView() }
       }
       val title = TextView(activity).apply {
-        text = "T4 Connect"
+        text = "N9 Connect"
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         setTypeface(typeface, Typeface.BOLD)
         setTextColor(fgColor)
@@ -208,7 +208,7 @@ class HybridT4Clerk : HybridT4ClerkSpec() {
         }
         col.addView(
           TextView(activity).apply {
-            text = "T4 Account"
+            text = "N9 Account"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(fgColor)
@@ -224,7 +224,7 @@ class HybridT4Clerk : HybridT4ClerkSpec() {
         )
         if (connectPage != null) {
           val connectBtn = MaterialButton(activity).apply {
-            text = "T4 Connect"
+            text = "N9 Connect"
             setOnClickListener { renderConnectPage() }
           }
           col.addView(
@@ -275,7 +275,7 @@ class HybridT4Clerk : HybridT4ClerkSpec() {
       }
       col.addView(
         TextView(activity).apply {
-          text = "Sign in to T4 Connect"
+          text = "Sign in to N9 Connect"
           setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
           setTypeface(typeface, Typeface.BOLD)
           setTextColor(fgColor)

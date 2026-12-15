@@ -264,7 +264,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="ConnectOnboarding"
         component={ConnectOnboardingScreen}
-        options={{ title: m(msg`Set up ${{ product: "T4 Connect" }}`) }}
+        options={{ title: m(msg`Set up ${{ product: "N9 Connect" }}`) }}
       />
       <SettingsStack.Screen
         name="Labs"

@@ -65,7 +65,7 @@ export function T4ChatUserProfilePage() {
   return (
     <ClerkUserProfilePage
       title="T4 Chat"
-      description={gt`Link a paid T4 Chat account for more T4 Connect tunnels: up to ${{ pro: T4CHAT_PLAN_TUNNEL_LIMITS.pro }} with Pro, ${{ premier: T4CHAT_PLAN_TUNNEL_LIMITS.premier }} with Premier.`}
+      description={gt`Link a paid T4 Chat account for more N9 Connect tunnels: up to ${{ pro: T4CHAT_PLAN_TUNNEL_LIMITS.pro }} with Pro, ${{ premier: T4CHAT_PLAN_TUNNEL_LIMITS.premier }} with Premier.`}
       action={
         <ClerkUserProfileRefreshButton
           disabled={pending !== null}
@@ -83,7 +83,7 @@ export function T4ChatUserProfilePage() {
         </div>
       ) : data === null ? null : !data.available ? (
         <p className="border-t py-4 text-xs text-muted-foreground">
-          <T>This T4 Connect server does not support T4 Chat linking.</T>
+          <T>This N9 Connect server does not support T4 Chat linking.</T>
         </p>
       ) : (
         <ul className="border-t">

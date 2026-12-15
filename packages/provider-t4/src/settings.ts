@@ -81,7 +81,7 @@ export type T4HarnessProtocolSetting = typeof T4HarnessProtocolSetting.Type;
 export function piApiForProtocol(protocol: T4HarnessProtocolSetting): string {
   const entry = T4_HARNESS_PROTOCOLS.find((candidate) => candidate.id === protocol);
   if (entry === undefined) {
-    throw new Error(`Unknown T4 Harness protocol '${protocol}'.`);
+    throw new Error(`Unknown N9 Harness protocol '${protocol}'.`);
   }
   return entry.piApi;
 }

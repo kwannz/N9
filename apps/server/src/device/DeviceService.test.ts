@@ -1393,7 +1393,7 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
     expect(error.message).toBe(
       failure === "exit"
         ? "Device update device tool failed: The device command failed (exit code 243)."
-        : "Device update device tool failed: Device support needs npm, which is not on the T4 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart T4, then retry.",
+        : "Device update device tool failed: Device support needs npm, which is not on the N9 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart N9, then retry.",
     );
   }).pipe(
     Effect.provide(

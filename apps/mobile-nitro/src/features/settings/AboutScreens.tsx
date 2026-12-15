@@ -39,10 +39,10 @@ export function AboutScreen() {
         footer={
           isAndroid
             ? m(
-                msg`${{ product: "T4" }} for Android, built on NitroUI. It shares ${{ package: "@t4tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "N9" }} for Android, built on NitroUI. It shares ${{ package: "@t4tools/client-runtime" }} with the other clients.`,
               )
             : m(
-                msg`${{ product: "T4" }} for iOS, built on NitroUI. It shares ${{ package: "@t4tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "N9" }} for iOS, built on NitroUI. It shares ${{ package: "@t4tools/client-runtime" }} with the other clients.`,
               )
         }
       >
@@ -86,7 +86,7 @@ export function AboutScreen() {
               detail={
                 presentation.serverConfig === null
                   ? m(msg("Not connected"))
-                  : `T4 ${presentation.serverConfig.environment.serverVersion}`
+                  : `N9 ${presentation.serverConfig.environment.serverVersion}`
               }
             />
           ))}
@@ -267,7 +267,7 @@ export function DiagnosticsScreen() {
         key="connection-traces"
         title={m(msg("Connection diagnostics"))}
         footer={m(
-          msg`When the app connects to a computer through ${{ product: "T4 Connect" }}, it records how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`,
+          msg`When the app connects to a computer through ${{ product: "N9 Connect" }}, it records how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`,
         )}
       >
         <ToggleRow

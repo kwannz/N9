@@ -3,17 +3,18 @@ import type { Messages } from "./en";
 
 export const pl: Messages = {
   layout: {
-    defaultTitle: "T4",
-    defaultDescription: "T4. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    defaultTitle: "N9",
+    defaultDescription: "N9. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
     socialImageAlt:
-      "T4: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build, Muse Code i Antigravity.",
-    homeLabel: "Strona główna T4",
+      "N9: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build, Muse Code i Antigravity.",
+    homeLabel: "Strona główna N9",
     docs: "Dokumentacja",
     download: "Pobierz",
-    starsLabel: "Oznacz T4 gwiazdką na GitHubie, {stars} gwiazdek",
+    faq: "FAQ",
+    about: "O nas",
+    starsLabel: "Oznacz N9 gwiazdką na GitHubie, {stars} gwiazdek",
     githubStars: "{stars} gwiazdek na GitHubie",
     language: "Język",
-    mitLicensed: "Licencja MIT",
     iosApp: "Aplikacja na iOS",
     androidApp: "Aplikacja na Androida",
     terms: "Warunki",
@@ -21,8 +22,8 @@ export const pl: Messages = {
     security: "Bezpieczeństwo",
   },
   home: {
-    title: "T4 | Open source'owa płaszczyzna sterowania dla agentów kodujących",
-    description: "T4. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    title: "N9 | Open source'owa płaszczyzna sterowania dla agentów kodujących",
+    description: "N9. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
     heroTitle: ["Open source'owa", "płaszczyzna sterowania", "dla agentów kodujących."],
     heroSub:
       "Orkiestruj Claude Code, Codex, Antigravity, OpenCode, Grok Build i Muse Code z jednego miejsca. Używaj własnej subskrypcji. Sforkuj całość.",
@@ -33,14 +34,14 @@ export const pl: Messages = {
     downloadForAndroid: "Pobierz na Androida",
     sourceLink: "Ukradnij nasz kod (legalnie)",
     alsoOnPhone: "Dostępne też na telefonie:",
-    screenshotAlt: "T4 uruchamiający subagenty Claude, Codex, Muse i Gemini w jednym wątku",
+    screenshotAlt: "N9 uruchamiający subagenty Claude, Codex, Muse i Gemini w jednym wątku",
     endorsementsTitle: "Tolerowany przez ponad {users} programistów",
     endorsementsSub: "Niektórzy nawet tweetowali o tym.",
     endorsementsLabel: "Opinie programistów",
     readPost: "Przeczytaj post {handle} na X",
     harnessTitle: "Przynieś własną subskrypcję",
     harnessBody:
-      "T4 nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
+      "N9 nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
     googleSignIn: "Logowanie Google",
     harnessPoints: [
       "Bez odsprzedaży kluczy. Bez limitów.",
@@ -48,7 +49,7 @@ export const pl: Messages = {
       "Kolejne harnessy wypuszczamy co tydzień.",
     ],
     gitVisualLabel:
-      "Ilustracja przepływu Git w T4: przegląd diffa, commit i push zmian oraz otwarcie pull requesta.",
+      "Ilustracja przepływu Git w N9: przegląd diffa, commit i push zmian oraz otwarcie pull requesta.",
     prReady: "Gotowy",
     prCommits: "3 commity",
     viewDiff: "Zobacz diff",
@@ -77,15 +78,36 @@ export const pl: Messages = {
     browseSource: "Przeglądaj kod źródłowy",
     ctaTitle: "Twoi agenci zasługują na coś lepszego niż terminal.",
     ctaSub:
-      "T4 jest darmowy, open source i szybki. Zainstaluj go, podłącz harness, za który już płacisz, i pozwól agentom zabrać się do pracy.",
+      "N9 jest darmowy, open source i szybki. Zainstaluj go, podłącz harness, za który już płacisz, i pozwól agentom zabrać się do pracy.",
     otherPlatforms: "Inne platformy",
+    stepsTitle: "Jak zacząć?",
+    stepsSub: "Trzy kroki od pobrania do pierwszego wątku agenta.",
+    steps: [
+      {
+        title: "Zainstaluj N9",
+        body: "Pobierz aplikację desktopową albo zbuduj ze źródeł i uruchom CLI.",
+        code: "pnpm install && pnpm run dev",
+      },
+      {
+        title: "Zaloguj się do jednego agenta",
+        body: "N9 steruje agentami, które już masz na swojej maszynie. Zaloguj się do dowolnego z nich raz.",
+        code: "claude auth login",
+      },
+      {
+        title: "Otwórz projekt, zacznij wątek",
+        body: "Wybierz folder, agenta i model, a potem opisz zadanie.",
+        code: "t4 .",
+      },
+    ],
+    faqTeaserTitle: "Częste pytania",
+    faqTeaserMore: "Przeczytaj pełne FAQ",
   },
   download: {
-    title: "Pobierz T4 na macOS, Windows i Linux | T4",
+    title: "Pobierz N9 na macOS, Windows i Linux | N9",
     description:
-      "Pobierz oficjalną aplikację desktopową T4 na macOS, Windows lub Linux albo pobierz aplikacje na iOS i Androida. t4.codes to jedyna oficjalna strona pobierania.",
+      "N9 to osobista kompilacja. Linki prowadzą do wydań oryginalnego projektu na komputery i urządzenia mobilne.",
     breadcrumb: "Pobierz",
-    heading: "Pobierz T4",
+    heading: "Pobierz N9",
     channelLabel: "Kanał wydań",
     stable: "Stabilna",
     nightly: "Nightly",
@@ -100,5 +122,117 @@ export const pl: Messages = {
     releasesPage: "stronie wydań na GitHubie",
     builtAgo: "Zbudowano {age}",
     releasesFallback: "Wydania",
+  },
+  faq: {
+    title: "FAQ N9: konfiguracja, agenci, cennik i prywatność | N9",
+    description:
+      "Odpowiedzi o N9: ile kosztuje, jakich agentów kodujących obsługuje, czy Twój kod opuszcza Twoją maszynę i co zrobić, gdy brakuje providera.",
+    breadcrumb: "FAQ",
+    heading: "Najczęściej zadawane pytania",
+    intro: "Krótkie odpowiedzi. Długie są w dokumentacji.",
+    groups: [
+      {
+        title: "Podstawy",
+        items: [
+          {
+            q: "Czym jest N9?",
+            a: "Klientem desktopowym i webowym dla agentów kodujących. Steruje Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx i dowolnym agentem ACP przez jeden interfejs.",
+          },
+          {
+            q: "Czy N9 sam jest agentem?",
+            a: "Nie. N9 nie uruchamia żadnego modelu. Potrzebuje co najmniej jednego agenta zainstalowanego i zalogowanego na Twojej maszynie, i to nim steruje za Ciebie.",
+          },
+          {
+            q: "Ile kosztuje N9?",
+            a: "Nic. Dalej płacisz swojemu dostawcy agenta lub modelu. N9 nie sprzedaje tokenów ani subskrypcji.",
+          },
+          {
+            q: "Po co N9 zamiast własnej aplikacji agenta?",
+            a: "Wszyscy agenci są w jednym miejscu, możesz zmieniać modele w trakcie wątku, każdy wątek może pracować we własnym worktree Gita, a gotowy wątek jednym przyciskiem staje się pull requestem.",
+          },
+        ],
+      },
+      {
+        title: "Agenci i konta",
+        items: [
+          {
+            q: "Czy mogę używać subskrypcji Claude Code lub Codex?",
+            a: "Tak. Zaloguj się przez CLI agenta (na przykład `claude auth login` albo `codex login`), an N9 to wykryje.",
+          },
+          {
+            q: "Czy mogę zamiast tego użyć klucza API lub OpenRouter?",
+            a: "Tak. Dodaj kolejną instancję providera w Settings → Providers z własnymi zmiennymi środowiskowymi i endpointem. Konfiguracja subskrypcji zostaje bez zmian.",
+          },
+          {
+            q: "Czy N9 obsługuje modele lokalne?",
+            a: "Nie. N9 skupia się na czołowych agentach kodujących.",
+          },
+          {
+            q: "Dlaczego mój agent się nie pojawia?",
+            a: "Zwykle jego CLI nie jest zainstalowane, nie jest zalogowane albo nie ma go w PATH na maszynie, na której działan N9. Najpierw zaloguj się tam, a jeśli używasz menedżera wersji, ustaw Binary path w Settings → Providers.",
+          },
+        ],
+      },
+      {
+        title: "Prywatność i dane",
+        items: [
+          {
+            q: "Czy mój kod trafia na serwery N9?",
+            a: "Nie. Kod i prompty idą prosto z Twojej maszyny do wybranego providera.",
+          },
+          {
+            q: "Czy N9 zbiera telemetrię?",
+            a: "Ta wersja nie wysyła zdarzeń użycia, raportów awarii ani śladów połączeń.",
+          },
+        ],
+      },
+      {
+        title: "Konfiguracja i platformy",
+        items: [
+          {
+            q: "Na jakich systemach działan N9?",
+            a: "macOS, Windows i Linux, jako aplikacja desktopowa i CLI. Na Windows możesz też uruchamiać agentów w WSL.",
+          },
+          {
+            q: "Czy mogę używać N9 z innej maszyny?",
+            a: "Tak. Uruchom `t4 up` na maszynie, na której działają Twoi agenci, i połącz się przez sieć lokalną lub Tailscale.",
+          },
+          {
+            q: "Worktree zapychają mi dysk. Jak je posprzątać?",
+            a: "Włącz automatyczne czyszczenie albo kliknij Delete now w Settings → Worktrees → Cleanup.",
+          },
+        ],
+      },
+    ],
+    docsCta: "Dalej utknąłeś? Dokumentacja opisuje każde ustawienie.",
+    docsLink: "Otwórz dokumentację",
+  },
+  about: {
+    title: "O N9: klient dla agentów kodujących, których już używasz | N9",
+    description:
+      "N9 to darmowy, open source'owy klient dla Claude Code, Codex i innych agentów kodujących. Działa na Twojej maszynie i nie odsprzedaje tokenów.",
+    breadcrumb: "O nas",
+    heading: "O N9",
+    lead: "N9 to jeden szybki interfejs dla agentów kodujących, za których już płacisz.",
+    paragraphs: [
+      "Każdy agent kodujący ma własny terminal lub aplikację. Gdy używasz więcej niż jednego, żonglujesz oknami, gubisz kontekst między nimi i ręcznie powtarzasz te same kroki w Gicie.",
+      "N9 zbiera wszystkich agentów w jednym miejscu. Działa na Twojej maszynie, rozmawia z agentami, do których jesteś zalogowany, i zostawia Twoje subskrypcje oraz kod tam, gdzie są.",
+    ],
+    principlesTitle: "Czego się trzymamy",
+    principles: [
+      {
+        lead: "Twoja subskrypcja zostaje Twoja.",
+        rest: "N9 nigdy nie odsprzedaje tokenów ani nie staje między Tobą a providerem.",
+      },
+      {
+        lead: "Twój kod zostaje lokalnie.",
+        rest: "Bez telemetrii i bez hostowanego przekaźnika w tej wersji.",
+      },
+      { lead: "Szybkość to funkcja.", rest: "Mierzymy ją, a zgubiona klatka to dla nas bug." },
+      { lead: "Kod jest otwarty.", rest: "Nie podoba Ci się coś? Zmień to." },
+    ],
+    contactTitle: "Kontakt",
+    contactBody: "Pytania, bugi i pomysły zgłaszaj w {link}.",
+    contactLink: "issue trackerze",
   },
 };

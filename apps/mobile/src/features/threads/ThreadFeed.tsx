@@ -1967,7 +1967,7 @@ function ThreadAutomationMessageRow(props: {
   );
 }
 
-/** Leads with why T4 compacted, when it did so without being asked. */
+/** Leads with why N9 compacted, when it did so without being asked. */
 function compactionLabel(
   label: string,
   title: string | undefined,
@@ -2567,7 +2567,7 @@ function renderFeedEntry(
         >
           {presentation.attribution === "t4code" ? (
             <Text className="mb-1 pr-1 font-t4-medium text-2xs text-foreground-muted opacity-60">
-              {m(msg("Sent by T4"))}
+              {m(msg("Sent by N9"))}
             </Text>
           ) : null}
           {presentation.guestName !== undefined ? (
@@ -3585,7 +3585,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       path: fileRoutePathSegments(path),
     });
   };
-  // The message's own server serves T4, so its thread routes open here too.
+  // The message's own server serves N9, so its thread routes open here too.
   const parseMessageThreadLink = (href: string) => {
     const connection = appAtomRegistry.get(
       environmentSession.preparedConnectionValueAtom(props.environmentId),

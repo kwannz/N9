@@ -24,6 +24,7 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2PlanArtifact,
   orchestrationV2RunWorkStartedAt,
   type RunId,
   type ThreadId,
@@ -1048,4 +1049,61 @@ export function notificationChildThreadId(
       source satisfies never;
       return undefined;
   }
+}
+
+export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+
+// Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
+export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
+  if (projection === null) return null;
+  const runOrdinals = new Map<RunId | null, number>(
+    projection.runs.map((run) => [run.id, run.ordinal]),
+  );
+  let latest: TaskListPlan | null = null;
+  for (const plan of projection.plans) {
+    if (plan.kind !== "todo_list" || plan.status === "superseded") continue;
+    if (
+      latest === null ||
+      (runOrdinals.get(plan.runId) ?? -1) >= (runOrdinals.get(latest.runId) ?? -1)
+    ) {
+      latest = plan;
+    }
+  }
+  return latest === null || latest.steps.length === 0 ? null : latest;
+}
+
+export interface TaskListNow {
+  readonly plan: TaskListPlan;
+  readonly done: number;
+  readonly total: number;
+  /** The running step, else the first pending one. */
+  readonly current: TaskListPlan["steps"][number];
+}
+
+/**
+ * The task list for the line above the composer: the latest run's list while a step is left.
+ * A finished list hides at once: a new turn's run appears after the send, so "latest" can still
+ * name the previous run for a moment.
+ */
+export function presentTaskListNow(
+  plan: TaskListPlan | null,
+  latestRunId: RunId | null,
+): TaskListNow | null {
+  if (plan === null || plan.runId !== latestRunId) return null;
+  const done = plan.steps.filter((step) => step.status === "completed").length;
+  const total = plan.steps.length;
+  if (done === total) return null;
+  const current =
+    plan.steps.find((step) => step.status === "running") ??
+    plan.steps.find((step) => step.status === "pending");
+  return current === undefined ? null : { plan, done, total, current };
+}
+
+/** The task-list line above the composer, shared by every client. */
+export function deriveTaskListNow(projection: ThreadStructure | null): TaskListNow | null {
+  if (projection === null) return null;
+  return presentTaskListNow(
+    findLatestTaskList(projection),
+    deriveLatestThreadRun(projection)?.runId ?? null,
+  );
 }

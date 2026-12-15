@@ -172,11 +172,11 @@ function McpServerForm({
             ? gt`Add an MCP server`
             : mode.kind === "edit"
               ? gt`Edit ${{ server: mode.name }}`
-              : gt`Add ${{ server: mode.name }} to T4`}
+              : gt`Add ${{ server: mode.name }} to N9`}
         </DialogTitle>
         <DialogDescription>
           {mode.kind === "import" ? (
-            <T>Every agent gets it from T4. The agent's own config stays as it is.</T>
+            <T>Every agent gets it from N9. The agent's own config stays as it is.</T>
           ) : (
             <T>Every agent in this environment gets it.</T>
           )}
@@ -204,7 +204,7 @@ function McpServerForm({
           </Field>
           {mode.kind === "add" ? (
             <ToggleGroup
-              aria-label={gt`How T4 reaches it`}
+              aria-label={gt`How N9 reaches it`}
               value={[draft.kind]}
               onValueChange={(values) => {
                 const kind = values[0];
@@ -320,11 +320,11 @@ function McpServerForm({
                 {draft.oauth.manual ? (
                   <T>
                     Use a client you registered with the server, for servers such as Google's that
-                    don't let T4 register one.
+                    don't let N9 register one.
                   </T>
                 ) : (
                   <T>
-                    T4 registers a client itself when the server signs in with OAuth and allows it.
+                    N9 registers a client itself when the server signs in with OAuth and allows it.
                   </T>
                 )}
               </p>
@@ -398,7 +398,7 @@ function McpServerForm({
           ) : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
             <p className="text-xs text-muted-foreground">
-              {gt`T4 doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
+              {gt`N9 doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
             </p>
           ) : null}
           {removed ? (
@@ -448,7 +448,7 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
     switch (problem.field) {
       case "name":
         return problem.reason === "taken" ? (
-          <T>T4 already has a server with this name.</T>
+          <T>N9 already has a server with this name.</T>
         ) : (
           <T>Use lowercase letters, digits, - and _, starting with a letter.</T>
         );

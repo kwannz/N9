@@ -347,7 +347,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     delete output.T4CODE_HOME;
   }
 
-  // Managed T4 service shells leak launcher variables that make dev servers fail version checks.
+  // Managed N9 service shells leak launcher variables that make dev servers fail version checks.
   // Dev-runner servers are never launcher-managed (serviceLauncherClient.ts resolveStartup).
   delete output.T4_SERVICE_LAUNCHER_CONTEXT;
   delete output.T4_BOOT_SERVICE_UNIT;
@@ -389,7 +389,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     delete output.T4CODE_DEV_AUTH_TOKEN;
   }
 
-  // Agent shells inherit the parent T4 server's bind settings; only --host widens the dev server.
+  // Agent shells inherit the parent N9 server's bind settings; only --host widens the dev server.
   delete output.T4CODE_LAN;
   if (!isDesktopMode && host !== undefined) {
     output.T4CODE_HOST = host;
@@ -1011,7 +1011,7 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   t4Home: Flag.String("home-dir").pipe(
     Flag.withDescription(
-      "Explicit T4 data directory; runtime state is stored under userdata (equivalent to T4CODE_HOME). Inside a git worktree this defaults to that worktree's own .t4 so dev state stays off the shared home.",
+      "Explicit N9 data directory; runtime state is stored under userdata (equivalent to T4CODE_HOME). Inside a git worktree this defaults to that worktree's own .t4 so dev state stays off the shared home.",
     ),
     Flag.optional,
     Flag.map(Option.getOrUndefined),
@@ -1033,7 +1033,7 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   host: Flag.String("host").pipe(
     Flag.withDescription(
-      "Server host/interface override (forwards to T4CODE_HOST). Ambient T4CODE_HOST is ignored: agent shells inherit it from the T4 server that spawned them.",
+      "Server host/interface override (forwards to T4CODE_HOST). Ambient T4CODE_HOST is ignored: agent shells inherit it from the N9 server that spawned them.",
     ),
     Flag.optional,
     Flag.map(Option.getOrUndefined),
@@ -1041,7 +1041,7 @@ const devRunnerCli = Command.make("dev-runner", {
   port: Flag.Int("port").pipe(
     Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
     Flag.withDescription(
-      "Server port override (forwards to T4CODE_PORT). Ambient T4CODE_PORT is ignored: agent shells inherit it from the T4 server that spawned them.",
+      "Server port override (forwards to T4CODE_PORT). Ambient T4CODE_PORT is ignored: agent shells inherit it from the N9 server that spawned them.",
     ),
     Flag.optional,
     Flag.map(Option.getOrUndefined),

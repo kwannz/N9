@@ -12,7 +12,7 @@ export function startHomeMotion({
   if (typeof IntersectionObserver === "undefined") return () => {};
 
   const marks = Array.from(field.querySelectorAll<HTMLElement>(".hero-float-mark"));
-  const gated = [...marks, ...tracks, caret];
+  const gated = [hero, ...marks, ...tracks, caret];
   const visible = new Set<Element>();
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const finePointer = window.matchMedia("(pointer: fine)");

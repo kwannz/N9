@@ -143,7 +143,7 @@
   "e5d6452f7cc33d19": "이미지 저장",
   "206e7ded56e57bd0": "사진에 저장됨",
   "5d9ec13a4496fad2": "이미지를 저장할 수 없습니다",
-  "066076b84bb84247": "Allow T4 to add photos in Settings.",
+  "4802f31a6d5c7a22": "Allow N9 to add photos in Settings.",
   "2d73953823ca7484": [["total"], "개 중 ", ["position"], "번째"],
   "222febaf80bd2401": "오래됨",
   "8f29268b15b0a3c9": "실패",
@@ -276,12 +276,12 @@
   "82bcca755b3375da": "그곳에서 미리보기 터널이 꺼져 있어 로컬 서버는 스트리밍 브라우저에서만 열립니다.",
   "02149a5e94cf92b9": "이 기기에서는 localhost 페이지를 열 수 없습니다",
   "01e9eeba94f16e47": [["reason"], " 이 탭에서는 스트리밍 브라우저를 계속 사용할 수 있습니다."],
-  "4b382c3c5fca62e3": ["Update T4 on ", ["environment"]],
+  "723b16fb581752bf": ["Update N9 on ", ["environment"]],
   "75468727bc97f171": [["environment"], "에 연결되지 않음"],
   "ef0966762e0bc8a2": [["host"], "에 연결할 수 없음"],
-  "b01e50ac203d090a": [
+  "8c7336e44428d6d1": [
     ["environment"],
-    " runs a version of T4 that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of N9 that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     ["environment"],
@@ -335,13 +335,13 @@
     ],
     "에 새 기기가 로그인했습니다"
   ],
-  "796a1fc790a3353d": [
+  "caefc4bfc1350bbd": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in T4 on that computer."
+    ". If this was not you, remove it in Settings → Access in N9 on that computer."
   ],
-  "62451d9b78ad03d4": [
+  "398d7907ae86f70a": [
     [
       "count",
       "plural",
@@ -352,15 +352,15 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in T4 on that computer."
+    ". If this was not you, remove them in Settings → Access in N9 on that computer."
   ],
-  "e50b06daa2c0687d": [
+  "74cd59354778d87d": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in T4 on each computer."
+    ". If this was not you, remove it in Settings → Access in N9 on each computer."
   ],
-  "b166cfcd4a3b2173": [
+  "83b30c2e1d8b1039": [
     [
       "count",
       "plural",
@@ -371,7 +371,7 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in T4 on each computer."
+    ". If this was not you, remove them in Settings → Access in N9 on each computer."
   ],
   "1b724aa461039271": "거부",
   "24cb27df6ff1c9fc": "승인",
@@ -643,9 +643,9 @@
   "20de429f218cecde": [["name"], " 과부하"],
   "cc68f10e6c5a1150": "시스템이 메모리를 확보하는 동안 에이전트가 계속 기다리므로 응답하지 않을 수 있습니다. 가장 큰 에이전트를 중지하면 나머지에 도움이 됩니다.",
   "86bfd4007360f1b2": "디스크가 가득 차면 에이전트가 실패합니다. 더 이상 필요 없는 워크트리를 삭제하세요.",
-  "94366887ca853d6c": [
+  "549480d593ea196f": [
     ["free"],
-    " left where T4 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where N9 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "작업이 대부분의 시간 동안 여유 CPU를 기다리고 있어 에이전트와 빌드가 느리게 실행됩니다.",
   "a6932d527b6e3772": "작업이 대부분의 시간 동안 디스크 읽기와 쓰기를 기다리고 있어 에이전트가 느리게 실행됩니다.",
@@ -1064,7 +1064,7 @@
   "06f372b474ad4cc7": "환경 오프라인",
   "d499607681259951": "이슈를 불러오려면 다시 연결하세요.",
   "9d4dd7d1d3c2c1bf": "이슈를 사용할 수 없음",
-  "d301883b4591b27f": "이슈를 둘러보려면 환경의 T4 서버를 업데이트하세요.",
+  "582be303067070be": "이슈를 둘러보려면 환경의 N9 서버를 업데이트하세요.",
   "a20baba0c6f9c47f": "환경 연결",
   "6302509a41c43566": "이슈를 탐색하려면 설정에서 환경을 추가하세요.",
   "ee07a37a7d4fa36f": "다음 페이지를 불러오지 못했습니다.",
@@ -2432,6 +2432,7 @@
   "d25a9db990248157": "불씨",
   "bb794d9162d42d48": "아이리스",
   "74f2a3cac928b01b": "모두 표시",
+  "3eea9d71e49b0c3f": ["작업 ", ["done"], "/", ["total"]],
   "99143ca58211f28b": "성공한 항목 숨기기",
   "729aee320c60dae6": "모두 숨기기",
   "85e05be6a9ae3c23": "Zen",
@@ -2503,7 +2504,7 @@
   "4453bd64f3953ed4": ["구성 폴더, 예: ", ["path"]],
   "200b118f02777c45": "추가",
   "a7ddc2e3231f2462": "환경 새로 고침",
-  "852d81546c424014": ["Sign in to your T4 account to set up ", ["product"], "."],
+  "00fad7897a231309": ["Sign in to your N9 account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "다시 표시하지 않음",
   "f340e3b7ed882d90": [
     ["connect"],
@@ -2601,11 +2602,11 @@
   "27c4ea0622dd8d08": "아직 연결된 환경이 없습니다.",
   "20fb17df3ae85930": "+를 탭하여 추가하세요.",
   "30744965b7824336": "끔",
-  "7589b57146df06b8": "Agents send no feedback to the T4 team.",
+  "c67348d2ae179390": "Agents send no feedback to the N9 team.",
   "67b629d0f2dcabdb": "내가 요청할 때",
   "0c642bfe7530bfda": "요청하면 짧은 보고서가 표시되며, 승인하면 보냅니다.",
   "7649181bd2173f19": "자동",
-  "618edf8267590f25": "Agents also report T4 problems they hit on their own.",
+  "79e5b864c248aa26": "Agents also report N9 problems they hit on their own.",
   "6274c9c302ffafc6": "사이드바",
   "305873990baf4738": "사이드바 스레드를 프로젝트 폴더로 묶습니다. 고정된 스레드는 맨 위에, 다시 알림과 정리됨은 폴더 아래에 유지됩니다.",
   "ccc1e5c173b087a2": "단순 사이드바(프로젝트별 그룹화)",
@@ -2613,11 +2614,11 @@
   "2f50aa20dc2b1bf0": "스레드 그룹",
   "af6b4f3907152a1f": "머신의 관련된 스레드를 다른 프로젝트와 머신의 스레드와 함께 스레드 목록에서 묶습니다. 해당 머신의 에이전트가 그룹을 읽고 변경할 수 있습니다. 머신마다 켜세요. 그룹은 웹이나 데스크톱에서 만들고 편집하세요.",
   "eaa192350a5a77de": "빠른 워크트리 체크아웃",
-  "1a35b9fd5cd43505": "On a Mac, clone new worktrees from a checkout cached in the T4 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "d853f6dbf8ac664c": "On a Mac, clone new worktrees from a checkout cached in the N9 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "백그라운드 압축",
-  "93367581ec530cd7": "T4 Harness",
+  "3dcc9de039b0f676": "N9 Harness",
   "6017d84b2e16dc27": "OpenAI 호환 또는 Anthropic 호환 엔드포인트를 Pi의 공급자로 실행합니다. 활성화한 뒤 공급자에서 엔드포인트를 추가하세요.",
-  "b0c656c178b75f18": "Reports go to the T4 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+  "9884e3ae21838246": "Reports go to the N9 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "베타 기능을 사용해 보려면 환경을 연결하세요.",
   "115808deb6cce3ae": "베타: 에이전트 피드백",
   "0679c5c182b11ff5": ["베타: 에이전트 피드백 · ", ["label"]],
@@ -3037,7 +3038,7 @@
   "ed2b58aa84b4ca1c": "에이전트 작업 중 절전 방지",
   "6422aaf10e826a7a": "에이전트가 작업하는 동안 컴퓨터가 절전 모드로 전환되지 않게 합니다. 노트북 덮개를 닫으면 여전히 절전 모드로 전환됩니다.",
   "b35682794f0edef1": "연결",
-  "bbb8016621935a1b": "T4 Account",
+  "cc1813e8eb67053d": "N9 Account",
   "d29aa6295b2ed960": "로그인",
   "15368ca423bc9cd5": "로그아웃",
   "d84e696bb1658803": "로그인",
@@ -3664,8 +3665,8 @@
   "334d39ccc4da3883": "값을 안전하게 입력",
   "60bdf5a1798475b3": "안전하게 입력",
   "11635de46626cc0f": "거절",
-  "380ee2823d5f9db9": "Feedback for the T4 team",
-  "9b20ccced9d7676b": "Send this report to the T4 team?",
+  "5d8276a921cea046": "Feedback for the N9 team",
+  "874a170f010e9c96": "Send this report to the N9 team?",
   "b8cf226928423636": "이 내용만 이 컴퓨터에서 전송됩니다. 보내기를 탭하기 전에는 아무것도 전송되지 않습니다.",
   "840a2c62208b6191": "대화 포함",
   "3edaf4f782a485b3": "이 컴퓨터에서 에이전트를 실행할 수 있는 사람만 보고서를 보내거나 거절할 수 있습니다.",
@@ -3858,7 +3859,7 @@
   "5ac735f4140f3a07": ["대기 중인 메시지를 보낼 수 없습니다. ", ["reason"]],
   "6d49600afc9dede2": "이 대기열에 대기 중인 메시지가 없습니다.",
   "7ac271fd763812bc": "대기 메시지",
-  "0340eb4fa2f23081": "Sent by T4",
+  "c80d29d7dec10006": "Sent by N9",
   "79dc8f0e03d92a29": "편집 중",
   "a4a5a4c55a65e00d": ["대기 메시지 ", ["number"], " 작업"],
   "30acc752519ca54c": "지금 보내기",
@@ -4740,10 +4741,10 @@
   "ece7c59acc26a52f": "델타 처리 중",
   "72ff7998c0bc5796": "파일 체크아웃 중",
   "f999afca00c8768e": "멈춤",
-  "0ccb420862147950": [["organization"], " manages T4 updates."],
-  "4c6a26b43dd52338": [
+  "f1f4ea2642795cc4": [["organization"], " manages N9 updates."],
+  "788863425615bb56": [
     ["organization"],
-    " manages T4 updates. Only stable releases can be installed."
+    " manages N9 updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], "에서 스레드를 감독 모드로 제한합니다."],
   "3d01047596ba4f86": [["organization"], "에서 스레드를 편집 자동 수락 모드로 제한합니다."],
@@ -4754,7 +4755,7 @@
   "ee9ff58cbf4e181d": "이 프로젝트의 Claude 설정에서 자동 모드가 꺼져 있습니다.",
   "4066a6fa46581d96": "Claude 설정에서 자동 모드가 꺼져 있습니다.",
   "38a44e5419e8155a": [["organization"], "의 정책상 다른 기기에서 연결할 수 없습니다."],
-  "27aba647b55cd55c": [["organization"], "'s policy does not allow T4 Connect."],
+  "7dbc19274ad41883": [["organization"], "'s policy does not allow N9 Connect."],
   "ce3cd163937e0408": [["organization"], "의 정책상 웹후크 작업을 사용할 수 없습니다."],
   "dd55ffa14363ed2b": [["organization"], "의 정책상 브라우저 쿠키를 가져올 수 없습니다."],
   "dd955cc248d3f3c2": [
@@ -4777,7 +4778,7 @@
   "173fdc5b4643db9d": "이 머신에 설치되어 있지 않습니다.",
   "844111bf06abda7b": "쿠키를 읽으려면 키체인 액세스 권한이 필요합니다.",
   "5200d1e06ba2b6af": "키체인에 암호화 키가 없습니다. 해당 브라우저에 한 번 로그인한 후 다시 시도하세요.",
-  "7f50433a79710a8e": "Give T4 Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "da4193575103da4b": "Give N9 Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "쿠키 데이터베이스를 읽을 수 있도록 먼저 브라우저를 종료하세요.",
   "a9c9b92f663fa340": "이 플랫폼에서는 이 브라우저에서 가져올 수 없습니다.",
   "d8429a8868b599d8": "시스템 키링에 액세스할 수 없습니다. 데스크톱 키링이 실행 중이고 잠금 해제되어 있는지 확인한 후 다시 시도하세요.",
@@ -4965,8 +4966,8 @@
   "36f90da0385c22bf": [["target"], "에 연결 중…"],
   "a225a064cdcfc41a": [["target"], "에서 아직 이 기기를 승인하지 않았습니다."],
   "9a0dec0467a9d35e": [["target"], "에 연결할 수 없습니다."],
-  "7cbae872f1b5344a": [["target"], " is not online in T4."],
-  "322ce74aa279e21b": "Start T4 there, then reconnect to link without a pairing code.",
+  "e6ed9dde3e2fd213": [["target"], " is not online in N9."],
+  "e3947b64b6b0030f": "Start N9 there, then reconnect to link without a pairing code.",
   "3286abe604774ebb": "원래 스레드에서 답변을 기다리는 중",
   "c2214771bde36125": "머신 연결됨",
   "2cf067643b7be5e5": [["target"], " 연결됨"],
@@ -7058,9 +7059,9 @@
   "01072a167f10eb08": "압축하는 중…",
   "cd7b04b6cf312a8e": "캐시 만료 전에 자동 압축됨",
   "29996e99c60908c9": "보내기 전에 컨텍스트 압축됨",
-  "3bc5060509f0bc33": "Link this environment to T4 Connect for a public URL.",
-  "b586df8a08679095": "Only this computer can call this address. Link T4 Connect for a public URL.",
-  "ebdd71014586f7fa": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link T4 Connect for a public URL.",
+  "d7e603d634ce9c0a": "Link this environment to N9 Connect for a public URL.",
+  "25ca862dd46d5ee1": "Only this computer can call this address. Link N9 Connect for a public URL.",
+  "f1bf0bd7067fc022": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link N9 Connect for a public URL.",
   "50bf2c8a1914d74d": "이 서버에 더 이상 등록되어 있지 않음",
   "ff740b9a85183f7a": "다른 워크플로의 일부로 실행",
   "3a22d6e521b377c5": "수동으로 시작",
@@ -7095,7 +7096,7 @@
   ],
   "f2364cf2e915fb11": "WebSocket 인증 증명을 만들 수 없습니다.",
   "fa218ed09d743bea": "클라우드 로그인이 변경되었습니다. 환경을 인증하려면 다시 로그인하세요.",
-  "54183d72b6a26615": "Waiting for the T4 Connect sign-in to load.",
+  "6fc4782aa72a7201": "Waiting for the N9 Connect sign-in to load.",
   "84d2e00915e85ac4": "환경 인증 증명을 만들 수 없습니다.",
   "bb92b468263bf828": "환경 인증 키를 불러올 수 없습니다.",
   "10a08bee0ec77b65": "환경 자격 증명 갱신 시간이 초과되었습니다.",
@@ -7104,48 +7105,48 @@
     ["host"],
     "에 연결하려면 앱을 업데이트하거나 호환되는 릴리스를 사용하세요."
   ],
-  "5ee92c31a573285c": [
-    "This client requires a newer server. Update T4 on ",
+  "5b2d206aeb9fe8b3": [
+    "This client requires a newer server. Update N9 on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "이 기기는 오프라인입니다",
-  "b6c7ccf93eaa996c": "This device is still loading its T4 Connect sign-in",
+  "75dbbe648a2b8d33": "This device is still loading its N9 Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], "에서 이 기기의 승인을 기다리는 중입니다"],
-  "674c5521aafe5ec2": [["host"], " runs an older T4"],
+  "3fd6515c92f4d9a3": [["host"], " runs an older N9"],
   "1264a8595d7f54c0": "이 기기의 시계가 맞지 않습니다",
   "4b3c32488aeb6888": ["이 기기의 ", ["host"], " 세션이 만료되었습니다"],
   "4f999b756625e3c9": ["이 기기의 ", ["host"], " 액세스 권한이 취소되었습니다"],
-  "a274c49976327e1d": ["T4 on ", ["host"], " did not receive this device's sign-in"],
-  "0dd382e818b6d0ca": "T4 Connect rejected this device's sign-in proof",
-  "36e89eaec0c006d3": ["T4 on ", ["host"], " rejected this device's sign-in proof"],
-  "a0a26ed3985ffc3f": [["host"], " is not linked to your T4 Connect account"],
-  "91bc64cc3286655d": "T4 Connect returned an error",
+  "c76175199589cd86": ["N9 on ", ["host"], " did not receive this device's sign-in"],
+  "d16e4d0ffc99f52c": "N9 Connect rejected this device's sign-in proof",
+  "ae607e48895ffcb4": ["N9 on ", ["host"], " rejected this device's sign-in proof"],
+  "4a3c53043c829e63": [["host"], " is not linked to your N9 Connect account"],
+  "f0e2578eedc87fe0": "N9 Connect returned an error",
   "9cb566bb725d2984": [["host"], "의 터널을 아직 설정하는 중입니다"],
-  "fdf82c52fb4be0cb": ["T4 Connect is not turned on for ", ["host"]],
+  "9d29b3bd5fd5eceb": ["N9 Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], "의 터널이 오프라인입니다"],
-  "7c01df08555bccd3": ["Tunnel works, but T4 on ", ["host"], " did not answer"],
-  "3e84493c36aa82d7": ["T4 on ", ["host"], " sent an unexpected answer"],
+  "b3f68485d108d5a1": ["Tunnel works, but N9 on ", ["host"], " did not answer"],
+  "04b2556b1ea80506": ["N9 on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], "의 터널 주소를 확인할 수 없습니다"],
   "e10f24b8aaffb6cc": [["host"], "의 터널에 대한 보안 연결에 실패했습니다"],
   "89afd6fd3f7e1da0": [["host"], "의 터널이 연결을 거부했습니다"],
   "b55a208cde6310e5": [["host"], "이(가) 제시간에 응답하지 않았습니다"],
   "0e7c41f9168ff3d4": "이 기기에서 연결을 준비할 수 없습니다",
-  "d12669eac308f80d": "T4 Connect did not accept this device's sign-in",
-  "0eab91870de72ac0": "This device can't reach T4 Connect",
+  "0c6c933d07f3057f": "N9 Connect did not accept this device's sign-in",
+  "0f4228e79251a42e": "This device can't reach N9 Connect",
   "8f820ec6dbabefd2": ["이 기기에서 ", ["host"], "의 터널에 연결할 수 없습니다"],
-  "b76ac1621b5774d3": ["T4 Connect could not reach ", ["host"], "'s tunnel"],
+  "6d5ca183fada2966": ["N9 Connect could not reach ", ["host"], "'s tunnel"],
   "99764ff16fb386f2": ["이 기기에는 ", ["host"], "에 액세스할 권한이 없습니다"],
-  "54f31543c2029e2b": ["T4 on ", ["host"], " did not accept this device"],
-  "d66de4e86af752af": ["T4 on ", ["host"], " did not answer"],
+  "5213dba5a41e3876": ["N9 on ", ["host"], " did not accept this device"],
+  "e36d41dbb040d44c": ["N9 on ", ["host"], " did not answer"],
   "33ed3e7945dab1ff": [
     "On ",
     ["host"],
     ", check Settings > Sharing & access or run `t4 connect status`."
   ],
-  "e6c6f05c9b3d2219": "Connect this device to the internet. T4 reconnects on its own.",
-  "34572e1494122b7d": "Wait a moment. T4 retries on its own.",
-  "441e8b640e476756": "If it keeps waiting, reload or restart T4 on this device.",
+  "19ef5f89461e564d": "Connect this device to the internet. N9 reconnects on its own.",
+  "4fb5f101b6e34de6": "Wait a moment. N9 retries on its own.",
+  "35db927de268dfbe": "If it keeps waiting, reload or restart N9 on this device.",
   "d8acbd125d2486c5": [
     ["host"],
     "에 이미 연결된 기기에서 설정 > 공유 및 액세스를 열고 ",
@@ -7157,16 +7158,16 @@
     "에 이미 연결된 기기에서 설정 > 공유 및 액세스를 열고 이 기기를 승인하세요."
   ],
   "ed0a67243ad53b4b": ["Or run `t4 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
-  "026f2b61538a411b": ["Update T4 on ", ["host"], "."],
+  "19ca4f7086aa07e8": ["Update N9 on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "이 기기와 ",
     ["host"],
     "에서 날짜 및 시간 자동 설정을 켠 다음 다시 시도하세요."
   ],
-  "d3b9766fb1cb8f60": [
+  "ba972c4829fb91ae": [
     "This device's session on ",
     ["host"],
-    " expired. Retry, or sign out of T4 Connect and sign in again."
+    " expired. Retry, or sign out of N9 Connect and sign in again."
   ],
   "296de0abdaad2844": [
     "이 기기의 ",
@@ -7189,7 +7190,7 @@
     ["host"],
     "의 새 페어링 링크로 다시 페어링하세요."
   ],
-  "385534e239d99979": "Retry. If it keeps failing, sign out of T4 Connect and sign in again.",
+  "6293ffb274a99be0": "Retry. If it keeps failing, sign out of N9 Connect and sign in again.",
   "16c7db717f07a9cc": [
     ["host"],
     " 앞의 리버스 프록시가 Authorization 헤더를 제거하고 있는지 확인하거나, ",
@@ -7201,33 +7202,33 @@
     ["host"],
     " 사이의 프록시를 확인하거나 이 기기를 다시 페어링하세요."
   ],
-  "aa23ee6a27572333": "Check that this device is signed in to the same T4 Connect account as the host.",
-  "0552d91cf5e799cc": [
+  "7612d22b69452c5c": "Check that this device is signed in to the same N9 Connect account as the host.",
+  "cdbb8e4163a7b2ac": [
     "On ",
     ["host"],
-    ", open Settings > Sharing & access and turn T4 Connect on."
+    ", open Settings > Sharing & access and turn N9 Connect on."
   ],
-  "8ef661515ad0f6dd": "Wait a minute. T4 retries on its own.",
-  "602e07d9e9e376c6": "Wait a few minutes. T4 retries on its own.",
+  "6e6e267dc35129a3": "Wait a minute. N9 retries on its own.",
+  "54a133ae115be9ea": "Wait a few minutes. N9 retries on its own.",
   "e3f82d69d5f4af68": "계속 실패하면 진단 정보를 복사하여 보고하세요.",
-  "01befaf237e869d3": ["Make sure ", ["host"], " is awake and T4 is running on it."],
+  "981a3aa8a884ec61": ["Make sure ", ["host"], " is awake and N9 is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     "의 VPN 또는 Tailscale 출구 노드가 터널(포트 7844)을 차단할 수 있습니다. 끄거나 터널을 허용하세요."
   ],
-  "c514fe6168d15b10": ["Open or restart T4 on ", ["host"], "."],
+  "56fa270f93bc4cc8": ["Open or restart N9 on ", ["host"], "."],
   "9bf7e48e6694d2cf": [["host"], "이(가) 깨어 있고 온라인인지 확인하세요."],
-  "70c9273a90a86e5c": "Restart T4 on this device.",
+  "d1c54c9125609bcc": "Restart N9 on this device.",
   "a06bdd94d9a766d7": ["계속 실패하면 이 기기에서 ", ["host"], "을(를) 제거한 후 다시 추가하세요."],
-  "8b102c03c55bc08c": "Sign out of T4 Connect and sign in again.",
+  "d07e0db227fb113c": "Sign out of N9 Connect and sign in again.",
   "e074b845dd506894": "이 기기의 인터넷 연결을 확인하세요.",
-  "c8588d5edb24352a": "A VPN, firewall, or ad blocker on this device can block T4 Connect.",
+  "d27822cdd79c4b06": "A VPN, firewall, or ad blocker on this device can block N9 Connect.",
   "78e71c35396e1200": "이 기기의 VPN, 방화벽 또는 DNS 필터가 터널을 차단할 수 있습니다.",
   "1a91e028fcc66d25": "다른 네트워크를 사용하거나 Tailscale 주소 같은 직접 경로를 추가하세요.",
-  "24e67850617b89f6": [
+  "bf5e0008e3163f1c": [
     "This device's sign-in to ",
     ["host"],
-    " does not grant the required access. Retry, or sign out of T4 Connect and sign in again."
+    " does not grant the required access. Retry, or sign out of N9 Connect and sign in again."
   ],
   "be9c037310085460": [
     "이 기기의 ",
@@ -7236,10 +7237,10 @@
     ["host"],
     "의 페어링 링크로 다시 페어링하세요."
   ],
-  "78a121d8da14978b": [
-    "T4 on ",
+  "0a7be01c1f44d2ec": [
+    "N9 on ",
     ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T4 Connect and sign in again."
+    " did not accept this device's sign-in. Retry, or sign out of N9 Connect and sign in again."
   ],
   "a13e24621d73dee1": [
     "이 기기의 ",
@@ -7248,10 +7249,10 @@
     ["host"],
     "의 새 페어링 링크로 다시 페어링하세요."
   ],
-  "37a1a2a3cafb16f3": ["Make sure T4 is running on ", ["host"], "."],
+  "fe5fa8d704d4fdae": ["Make sure N9 is running on ", ["host"], "."],
   "908211dc25baaa25": "다시 시도하세요. 계속 실패하면 진단 정보를 복사하세요.",
   "febd60fc49e52e52": [["host"], " 터널"],
-  "0739f1fd2249c75b": ["T4 on ", ["host"]],
+  "bde35898403a3108": ["N9 on ", ["host"]],
   "19525502f7f9d83d": "원인",
   "142615b813f083e3": "HTTP 상태",
   "5097e97ca9105f0b": "시도 횟수",
@@ -7265,8 +7266,8 @@
   "1a0b465bc6ae14a6": [["host"], "이(가) 저장된 경로 중 어디에서도 응답하지 않았습니다."],
   "f5ab5f07f6647836": ["연결 프로필 ", ["connectionId"], "을(를) 사용할 수 없습니다."],
   "1b71a62f4551088c": ["연결 자격 증명 ", ["connectionId"], "을(를) 사용할 수 없습니다."],
-  "eb686058b317efea": [
-    "This address now runs a different T4 install (",
+  "8d1b3eb52287539d": [
+    "This address now runs a different N9 install (",
     ["actual"],
     ", not ",
     ["expected"],
@@ -7289,26 +7290,26 @@
     ["load"],
     ")."
   ],
-  "bc7972da6055f056": ["T4 on ", ["host"], " was too busy to answer."],
+  "88971f868295f5c1": ["N9 on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "페어링 정보가 올바르지 않습니다.",
   "f0d1a3ad1f6a872f": [
     "이 주소는 다른 머신인 ",
     ["host"],
     "에 연결됩니다. 대신 별도의 환경으로 추가하세요."
   ],
-  "e16436a7d81d5d55": "Only an address T4 Connect found can be paired directly.",
+  "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "직접 페어링하기 전에 이 환경에 연결하세요.",
-  "490361f303b197f4": "Connect to this environment through T4 Connect before pairing directly.",
-  "764ada668d74eb97": "Update T4 on this environment to pair directly.",
+  "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
+  "dc510037e375cc91": "Update N9 on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["환경에서 페어링 코드를 발급하지 못했습니다: ", ["cause"]],
   "fdf05ae83a79abfe": "이 환경은 더 이상 저장되어 있지 않습니다.",
   "515cd49a93147b17": "이 기기에서 페어링 요청에 서명하지 못했습니다.",
-  "aebf5b300241e470": "You signed out of T4 Connect while pairing.",
+  "764256acadd29f73": "You signed out of N9 Connect while pairing.",
   "9e0bfb0117e752dd": "환경 URL이 올바르지 않습니다.",
   "78b74c9039fcde9a": "저장된 bearer 환경만 편집할 수 있습니다.",
   "3aebd53b885b54da": "저장된 bearer 자격 증명을 사용할 수 없습니다.",
-  "60c10b38b8f743aa": ["Update T4 on ", ["host"], " manually; it cannot update itself."],
-  "29a0452367396a9c": [["host"], " did not come back on a compatible T4 version."],
+  "17b7e8669bf1e460": ["Update N9 on ", ["host"], " manually; it cannot update itself."],
+  "a684cd369ceae8b6": [["host"], " did not come back on a compatible N9 version."],
   "967e098b5f1cd486": "사용 가능",
   "e5178e2feb17b236": "연결하는 중...",
   "fc6c336587b4276a": "호스트에서 승인을 기다리는 중",
@@ -7361,7 +7362,7 @@
   "4f334daae8d6f5fd": "이 브라우저는 기기의 WebRTC 스트림을 받을 수 없습니다.",
   "f1b60a28c714227b": "이 브라우저는 Android 스트림을 디코딩할 수 없습니다(WebCodecs 사용 불가).",
   "65dacd78e64ee408": "이 브라우저는 이 기기의 스트림을 디코딩할 수 없습니다(WebCodecs 사용 불가).",
-  "1a0ee02f96f78583": "Your DNS or firewall may be blocking T4 Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "6913f3a0e7a56920": "Your DNS or firewall may be blocking N9 Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "과부하 상태이거나, 절전 중이거나, 네트워크에 연결되어 있지 않을 수 있습니다.",
   "94bf1f38fc8b649e": [["host"], "이(가) 60초 안에 메시지를 확인하지 않았습니다."],
   "43f8b64a91308514": "Git URL",
@@ -7396,9 +7397,9 @@
   "c0f95819f7b40c4a": "릴레이가 인증된 요청을 거부했습니다.",
   "d97bd3895f42af39": "릴레이가 만료된 환경 연결 증명을 거부했습니다.",
   "ef1c3cc4ca798ef0": ["릴레이가 환경 연결 증명을 거부했습니다(", ["reason"], ")."],
-  "02cd7eb2164f816d": "Relay has no active link for this environment. If it was deregistered from T4 Connect, link it again on that machine.",
-  "2f462a5d5df65393": "The environment's T4 Connect tunnel is still being set up.",
-  "c308799f0d0de3f9": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn T4 Connect on.",
+  "a728f383c946e9ee": "Relay has no active link for this environment. If it was deregistered from N9 Connect, link it again on that machine.",
+  "5792483b22c57454": "The environment's N9 Connect tunnel is still being set up.",
+  "651f1c1a1ae891f6": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn N9 Connect on.",
   "0185144978496216": ["릴레이가 환경 연결 요청을 거부했습니다(", ["reason"], ")."],
   "7862e9408c2e2094": "릴레이가 환경 연결 요청을 거부했습니다.",
   "a7ae4d73f8f95762": ["릴레이가 환경 엔드포인트에 연결할 수 없습니다(", ["reason"], ")."],
@@ -7412,10 +7413,10 @@
     "."
   ],
   "0eb6b4d6d8d550e8": ["릴레이가 관리형 엔드포인트를 프로비저닝할 수 없습니다(", ["reason"], ")."],
-  "005f2cf67fa744f6": [
+  "75ec748a9e5691b8": [
     "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T4 Chat account in your T4 Connect account settings on web or desktop. Pro raises the default limit to ",
+    " managed tunnels. Unlink an environment, or link a paid T4 Chat account in your N9 Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
     " and Premier to ",
     ["premier"],
@@ -7437,7 +7438,7 @@
   "95690dfe04bff138": ["릴레이에서 내부 오류가 발생했습니다(", ["reason"], ")."],
   "451052f59781a678": "릴레이가 요청을 완료하기 전에 시간이 초과되었습니다(HTTP 504). 몇 분 후 다시 시도하세요. 계속 실패하면 보고할 때 추적 ID를 복사하세요.",
   "cd1b7f7fe4209f60": ["릴레이가 예상치 못한 HTTP ", ["status"], "을(를) 반환했습니다."],
-  "eeb4d05d2949726f": "Offline for a while, so its T4 Connect tunnel was removed. Start T4 on that computer and update it to the latest version to reconnect.",
+  "f7c243d915189aba": "Offline for a while, so its N9 Connect tunnel was removed. Start N9 on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "릴레이 DPoP 증명 키를 불러올 수 없습니다.",
   "9516251633488486": "릴레이 DPoP 액세스 토큰 교환 시간이 초과되었습니다.",
   "1860144bdea16f13": "릴레이 환경 목록 조회 시간이 초과되었습니다.",
@@ -7497,15 +7498,15 @@
   "732a89aba392f0e2": "릴레이가 예상치 못한 DPoP 액세스 토큰 범위를 부여했습니다.",
   "5f452876d6f22e93": "릴레이 토큰 DPoP 증명을 만들 수 없습니다.",
   "5ccb5d6ac62fb4c4": "릴레이 요청 DPoP 증명을 만들 수 없습니다.",
-  "e028504cbae7d61e": "Could not obtain the T4 Connect session token.",
-  "926972f4221da114": "Timed out obtaining the T4 Connect session token.",
-  "a0ef1784029c8d39": "The T4 Connect session token is unavailable.",
-  "889050b666e77a05": "Sign in to T4 Connect before deregistering an environment.",
-  "086c467cf5c2b478": "Sign in to T4 Connect before linking T4 Chat.",
-  "f3ca79163b04ec0f": "Sign in to T4 Connect before unlinking T4 Chat.",
-  "175c42d3cfb3dd4e": "Sign in to T4 Connect before adding or rejecting a machine.",
-  "d5fb0fc42cab4368": "Sign in to T4 Connect before loading relay data.",
-  "7236a0676b011d2f": "Could not load T4 Connect data.",
+  "d06077a94e77bdd5": "Could not obtain the N9 Connect session token.",
+  "36553a1d31abb048": "Timed out obtaining the N9 Connect session token.",
+  "50f1b695e2db9d24": "The N9 Connect session token is unavailable.",
+  "62f99b32d62262c3": "Sign in to N9 Connect before deregistering an environment.",
+  "50cc351ee9d6362b": "Sign in to N9 Connect before linking T4 Chat.",
+  "5e505de7711fb8fa": "Sign in to N9 Connect before unlinking T4 Chat.",
+  "55aa39159a0c37c0": "Sign in to N9 Connect before adding or rejecting a machine.",
+  "cc6f470eb544f742": "Sign in to N9 Connect before loading relay data.",
+  "fd23c57d595db96b": "Could not load N9 Connect data.",
   "3d04fa76db44a4c8": ["이 연결에는 ", ["scope"], "이(가) 필요합니다."],
   "849d98121b8e81c5": [["host"], "이(가) 연결되어 있지 않습니다."],
   "0521142bfed308ba": [
@@ -7555,7 +7556,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["‘", ["name"], "’이(가) 첨부 파일 한도 ", ["size"], "을(를) 초과합니다."],
-  "b3def70f5256c994": "Could not reach that environment through T4 Connect with this account.",
+  "3148c2a3439bb27b": "Could not reach that environment through N9 Connect with this account.",
   "2cab5cc58b8bf952": "기기 도구 버전을 아직 확인하지 않았습니다.",
   "faf9a54c3da0cfa0": "기기 허브",
   "dd60f32ec278b01d": "에이전트 도구",
@@ -7574,7 +7575,7 @@
   "805d4132c9755233": "버전을 아직 확인하지 않았습니다. 호스트를 다시 연결하고 버전을 확인하세요.",
   "ee8f10f9673d9aa2": "업데이트 대기 중입니다. 필요한 도구는 다음에 사용할 때 자동으로 설치됩니다. 호스트에 네트워크 액세스가 필요하며, 이전 설치는 대체용으로 사용되지 않습니다.",
   "97ecf466ac79272d": "필요한 도구는 필요할 때 자동으로 설치됩니다. 버전 확인은 아무것도 설치하거나 시작하지 않습니다.",
-  "95244d153f5be06a": "This environment's T4 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "e720c8784b4a66c8": "This environment's N9 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "환경 요청을 인증할 DPoP 서명자가 없습니다.",
   "1cc3606699b32265": "환경 요청 인증 증명을 만들 수 없습니다.",
   "b99d23b1147d1483": "환경 요청에 사용할 릴레이 인증 서비스가 없습니다.",
@@ -7831,14 +7832,14 @@
   "94e485621988ab44": ["경로: ", ["path"]],
   "ff56417bdb195448": ["환경: ", ["environment"]],
   "d4c2ae84e841347e": ["그룹화된 프로젝트 항목 ", ["count"], "개를 제거합니다."],
-  "32d40c365a46de3b": "Those threads and any archived threads are deleted from T4. Provider sessions are kept.",
-  "af888aad9d8ff2e0": "Any archived threads are deleted from T4. Provider sessions are kept.",
+  "9fd0da3fe2f4f657": "Those threads and any archived threads are deleted from N9. Provider sessions are kept.",
+  "882ebbabc3b5b2b8": "Any archived threads are deleted from N9. Provider sessions are kept.",
   "bebcd316dae945d9": "디스크의 파일이 아닌 프로젝트 항목만 제거합니다.",
   "35dbd4fa0d95b57e": "이 그룹화된 프로젝트의 다른 항목은 영향을 받지 않습니다.",
   "0e54bead1984a4c7": "이 작업은 되돌릴 수 없습니다.",
   "dfed99393c514126": "이 환경 세션이 만료되었습니다. 페이지를 새로 고치거나 이 기기를 다시 페어링하세요.",
   "e86e515f1ecc08b7": "이 환경 세션이 취소되었습니다. 액세스를 복원하려면 이 기기를 다시 페어링하세요.",
-  "77aef6720f461280": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T4.",
+  "f997cac9af7f2701": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen N9.",
   "f35ed412353e4761": "환경이 PR 요청에 응답하지 않았습니다.",
   "fbd8f6c6e68baa18": "환경이 제거되었습니다.",
   "d08ccb18ce9f350f": "환경 HTTP 연결이 준비되지 않았습니다.",
@@ -8061,7 +8062,7 @@
   "86fd5e56fce46f08": "설정된 훅",
   "983f531acc51c3c2": "왜 이 질문을 받나요?",
   "2f74dfe54d8347e3": "전체 액세스는 승인을 건너뛰지만, 에이전트 자체 설정의 ask 규칙이 이 작업과 일치하므로 계속 확인을 요청합니다. 이 메시지를 멈추려면 해당 규칙을 제거하거나 범위를 좁히세요.",
-  "9cd048e3acda176a": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T4 can't turn these off, so check the request and approve it if it's what you expect.",
+  "8cd4cb71fee7cd82": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. N9 can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -8808,87 +8809,87 @@
       }
     ]
   ],
-  "22bb5628e23837fb": [
+  "871be27bd9ff9225": [
     [
       "status",
       "select",
       {
-        "completed": "Created T4 threads",
-        "declined": "Declined to create T4 threads",
-        "failed": "Failed to create T4 threads",
-        "inProgress": "Creating T4 threads",
-        "other": "Creating T4 threads",
-        "stopped": "Stopped creating T4 threads"
+        "completed": "Created N9 threads",
+        "declined": "Declined to create N9 threads",
+        "failed": "Failed to create N9 threads",
+        "inProgress": "Creating N9 threads",
+        "other": "Creating N9 threads",
+        "stopped": "Stopped creating N9 threads"
       }
     ]
   ],
-  "ea8226eb8547e8cb": [
+  "c15d2739635d24c7": [
     [
       "status",
       "select",
       {
-        "completed": "Started a T4 thread",
-        "declined": "Declined to start a T4 thread",
-        "failed": "Failed to start a T4 thread",
-        "inProgress": "Starting a T4 thread",
-        "other": "Starting a T4 thread",
-        "stopped": "Stopped starting a T4 thread"
+        "completed": "Started an N9 thread",
+        "declined": "Declined to start an N9 thread",
+        "failed": "Failed to start an N9 thread",
+        "inProgress": "Starting an N9 thread",
+        "other": "Starting an N9 thread",
+        "stopped": "Stopped starting an N9 thread"
       }
     ]
   ],
-  "3e33035b7eb8c3b7": [
+  "8a5ed74397fb6074": [
     [
       "status",
       "select",
       {
-        "completed": "Listed T4 threads",
-        "declined": "Declined to list T4 threads",
-        "failed": "Failed to list T4 threads",
-        "inProgress": "Listing T4 threads",
-        "other": "Listing T4 threads",
-        "stopped": "Stopped listing T4 threads"
+        "completed": "Listed N9 threads",
+        "declined": "Declined to list N9 threads",
+        "failed": "Failed to list N9 threads",
+        "inProgress": "Listing N9 threads",
+        "other": "Listing N9 threads",
+        "stopped": "Stopped listing N9 threads"
       }
     ]
   ],
-  "a8d489734c6d7a12": [
+  "86c3f752a5f653ff": [
     [
       "status",
       "select",
       {
-        "completed": "Read a T4 thread",
-        "declined": "Declined to read a T4 thread",
-        "failed": "Failed to read a T4 thread",
-        "inProgress": "Reading a T4 thread",
-        "other": "Reading a T4 thread",
-        "stopped": "Stopped reading a T4 thread"
+        "completed": "Read an N9 thread",
+        "declined": "Declined to read an N9 thread",
+        "failed": "Failed to read an N9 thread",
+        "inProgress": "Reading an N9 thread",
+        "other": "Reading an N9 thread",
+        "stopped": "Stopped reading an N9 thread"
       }
     ]
   ],
-  "ac52146909e49f0d": [
+  "83e1efbb8b816dd5": [
     [
       "status",
       "select",
       {
-        "completed": "Sent to a T4 thread",
-        "declined": "Declined to send to a T4 thread",
-        "failed": "Failed to send to a T4 thread",
-        "inProgress": "Sending to a T4 thread",
-        "other": "Sending to a T4 thread",
-        "stopped": "Stopped sending to a T4 thread"
+        "completed": "Sent to an N9 thread",
+        "declined": "Declined to send to an N9 thread",
+        "failed": "Failed to send to an N9 thread",
+        "inProgress": "Sending to an N9 thread",
+        "other": "Sending to an N9 thread",
+        "stopped": "Stopped sending to an N9 thread"
       }
     ]
   ],
-  "df401c7dd0dee276": [
+  "d4e841bf76f8db24": [
     [
       "status",
       "select",
       {
-        "completed": "Waited for a T4 thread",
-        "declined": "Declined to wait for a T4 thread",
-        "failed": "Failed to wait for a T4 thread",
-        "inProgress": "Waiting for a T4 thread",
-        "other": "Waiting for a T4 thread",
-        "stopped": "Stopped waiting for a T4 thread"
+        "completed": "Waited for an N9 thread",
+        "declined": "Declined to wait for an N9 thread",
+        "failed": "Failed to wait for an N9 thread",
+        "inProgress": "Waiting for an N9 thread",
+        "other": "Waiting for an N9 thread",
+        "stopped": "Stopped waiting for an N9 thread"
       }
     ]
   ],
@@ -8920,17 +8921,17 @@
       }
     ]
   ],
-  "1a9b73fc5a6ac8ed": [
+  "79844d21cb80f8d8": [
     [
       "status",
       "select",
       {
-        "completed": "Requested an interrupt of a T4 thread",
-        "declined": "Declined to interrupt a T4 thread",
-        "failed": "Failed to interrupt a T4 thread",
-        "inProgress": "Interrupting a T4 thread",
-        "other": "Interrupting a T4 thread",
-        "stopped": "Stopped interrupting a T4 thread"
+        "completed": "Requested an interrupt of an N9 thread",
+        "declined": "Declined to interrupt an N9 thread",
+        "failed": "Failed to interrupt an N9 thread",
+        "inProgress": "Interrupting an N9 thread",
+        "other": "Interrupting an N9 thread",
+        "stopped": "Stopped interrupting an N9 thread"
       }
     ]
   ],
@@ -9578,17 +9579,17 @@
       }
     ]
   ],
-  "f379c68de393b4cf": [
+  "e1f99f34be7fe773": [
     [
       "status",
       "select",
       {
-        "completed": "Updated T4 thread metadata",
-        "declined": "Declined to update T4 thread metadata",
-        "failed": "Failed to update T4 thread metadata",
-        "inProgress": "Updating T4 thread metadata",
-        "other": "Updating T4 thread metadata",
-        "stopped": "Stopped updating T4 thread metadata"
+        "completed": "Updated N9 thread metadata",
+        "declined": "Declined to update N9 thread metadata",
+        "failed": "Failed to update N9 thread metadata",
+        "inProgress": "Updating N9 thread metadata",
+        "other": "Updating N9 thread metadata",
+        "stopped": "Stopped updating N9 thread metadata"
       }
     ]
   ],
@@ -10036,9 +10037,9 @@
   "db5c97ba37b447fc": "릴레이 보기",
   "ab1791be94df42b5": "관리형 릴레이 연결 상태를 확인합니다.",
   "c4753af3e09f2b90": "릴레이 관리",
-  "779800eb63bb5404": "Update relay preferences or unlink T4 Connect.",
+  "6e50029fb13d656c": "Update relay preferences or unlink N9 Connect.",
   "131302c65dab486f": "릴레이 구성(관리자)",
-  "62e1e8b538b1103d": "Set up or replace T4 Connect, including its trusted pairing credential issuer.",
+  "0eaaafe501ea0762": "Set up or replace N9 Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "이 세션의 권한을 보려면 이 환경에 연결하세요.",
   "e15223b5e89cdd51": "이 환경에서 세션을 수락하지 않았습니다. 다시 연결해 보세요.",
   "599f8a0035749616": "권한을 확인할 수 없습니다. 자동으로 다시 시도합니다.",
@@ -10063,19 +10064,19 @@
   "b6696b946a92478c": [["name"], "(설정, 정리 시)"],
   "28876a1af0f91aaf": [["name"], "(설정)"],
   "88cabe9d3d76aa3c": [["name"], "(정리 시)"],
-  "e8df9e4ca5d76315": [
+  "45c32a83662b3e3a": [
     "This prompt is longer than ",
     ["maxLength"],
-    " characters, so T4 did not open it."
+    " characters, so N9 did not open it."
   ],
-  "ccab2e4130edd03b": "This prompt had only hidden characters, so it may be malicious. T4 did not open it.",
-  "a3e0f78f3ab5cd85": "This link names a pull request T4 cannot read.",
+  "28847b65bae0affc": "This prompt had only hidden characters, so it may be malicious. N9 did not open it.",
+  "231cfe0b32bdb334": "This link names a pull request N9 cannot read.",
   "7e2a2a42f64ae9aa": "이 링크에는 프롬프트가 없습니다.",
-  "6a6b022a1887f530": "This link names a repository T4 cannot read.",
-  "1eec59ef1e66ba34": [
+  "32374f415550c27a": "This link names a repository N9 cannot read.",
+  "dcc92658e969b015": [
     "After you stop, ",
     ["environment"],
-    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. T4 requests zero data retention; your OpenRouter account may allow safety retention."
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. N9 requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "녹음을 멈추면 ",
@@ -10120,15 +10121,15 @@
   "40c8e225eed10ca7": "예약된 작업 업데이트",
   "0e50139ae52e8574": "예약된 작업 삭제",
   "426e688beafeafb5": "시크릿 요청",
-  "46bfa06e13329bfb": "Create T4 threads",
-  "74ccb29a16b525aa": "Start a T4 thread",
-  "5850f373bbd7571e": "List T4 threads",
-  "11149614cb8874a6": "Read a T4 thread",
-  "cbd941b4d543914b": "Send to a T4 thread",
-  "68dd7aed5909ca03": "Wait for a T4 thread",
+  "732ba2617167f3fd": "Create N9 threads",
+  "b498f993809f36f3": "Start an N9 thread",
+  "ac050c3c51adf30b": "List N9 threads",
+  "1bf21631132210a8": "Read an N9 thread",
+  "eef086a07a075059": "Send to an N9 thread",
+  "284a7b72804046c4": "Wait for an N9 thread",
   "6c0f36e93d8e8707": "워크플로 중지",
   "ad9eee7524568002": "백그라운드 대기 업데이트",
-  "7e990f5a8bc14ffa": "Interrupt a T4 thread",
+  "7eca171c50e6a609": "Interrupt an N9 thread",
   "c2df5bdda884d8bc": "git 워크트리로 스레드 넘기기",
   "d27ed5407327d529": "스레드 워크트리 상태 가져오기",
   "fc504215ae399b8d": "미리 보기 브라우저 상태 가져오기",
@@ -10175,7 +10176,7 @@
   "b8f026420851a65e": "스레드 내용 검색",
   "5f92fd5ae0997594": "스레드 이전 읽기",
   "51dba0dc3fafe4af": "스레드 분류",
-  "30486c5c044c5f2f": "Update T4 thread metadata",
+  "633858230e9842d0": "Update N9 thread metadata",
   "bfe15d7f26aa7012": "작업 영역 브랜치 목록 조회",
   "509b376752a0aaac": "미리 보기 탭 목록 조회",
   "289a225a6b746ff3": "미리 보기 탭 닫기",
@@ -10303,7 +10304,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "실행 중인 코딩 환경을 위한 모바일 제어 화면",
-  "fdcea661313fef51": "T4, Threads",
+  "d3e6dac719ea28c2": "N9, Threads",
   "fef8fba3d31d6e90": [["name"], " 다시 업로드"],
   "c487d01b5d9e8bf4": [["name"], " 업로드 중, ", ["percent"], "%"],
   "b7fc3c8b11777d62": [["name"], " 열기"],
@@ -10887,7 +10888,7 @@
       "t": "s"
     }
   },
-  "150e539958603437": "Helps the T4 team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T4 > Diagnostics.",
+  "ef027706a603e709": "Helps the N9 team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About N9 > Diagnostics.",
   "53d86c6c1d6bd54c": "컴퓨터에 이 코드가 표시될 때만 추가하세요.",
   "ed5a32eddd489a9d": "컴퓨터 연결을 기다리는 중",
   "60886391b6fa0380": "이 요청의 키가 일치하지 않습니다. 거부하세요.",
@@ -11049,14 +11050,14 @@
   "7464b878a45eda77": "시작 시 충돌 기록은 스토어 및 TestFlight 빌드에서만 보관됩니다.",
   "b769ecfb64585798": "충돌 보고서",
   "dc7bb245682702c3": "충돌 보고서 보내기",
-  "bc649f960d011a68": [
+  "f98d50c707303bfc": [
     "When the app connects to a computer through ",
     ["product"],
-    ", it sends the T4 team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+    ", it sends the N9 team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "충돌 로그 읽는 중…",
   "4429ccae147b2b2f": "보고서를 GitHub 이슈에 붙여 넣으세요. 앱 버전, JavaScript 오류 메시지, 구성 요소 스택이 포함됩니다. 오류 메시지에 앱의 값이 인용될 수 있으므로 공유하기 전에 읽어 보세요.",
-  "73eb22d46e4e942e": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the T4 team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "2967d02fcafb361c": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the N9 team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "변경 사항을 표시할 수 없습니다",
   "9f5803fbf9c4c9f2": "변경 사항 보기를 다시 불러와 보세요.",
   "6303d25312581389": "변경 사항 다시 시도",
@@ -11719,7 +11720,7 @@
   "7b7075fbefa09a51": [["route"], " 경로 제거"],
   "8b2c656056276495": "자동으로 찾음",
   "e5b172ccc7d67441": "직접 페어링됨",
-  "3e041c64d83a8a55": "Removed when you sign out of T4 Connect or switch accounts.",
+  "ea3efc1800df1fd0": "Removed when you sign out of N9 Connect or switch accounts.",
   "3d4be11b053efa4a": ["경로 ", ["count"], "개 중 ", ["position"], "번째"],
   "ebecc712208e02ad": [["address"], " · 자동으로 찾음"],
   "5a6ecd53c23f1ef1": [["address"], " · 직접 페어링됨"],
@@ -11789,7 +11790,7 @@
   "06159fe223ae0433": "코드 블록 건너뛰기",
   "95be9183d2878d55": "미리 듣기 중지",
   "92d17671e6a4dff8": "미리 듣기 재생",
-  "7feee39c2bda840e": "This is T4. Your agent’s response is ready to read aloud.",
+  "0fa5aa49608d8e0f": "This is N9. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "선택한 환경에서 실행되므로 답변이 환경 밖으로 나가지 않고 읽힙니다.",
   "635dac88b4f0e978": [["name"], " 다운로드 취소"],
   "f3df412f1662e110": [["percent"], "% 다운로드됨"],
@@ -12062,7 +12063,7 @@
   "c8c52fccfab3ed12": "비활성 일수",
   "bd1801b4c1402c9f": "자동 정리 기본값이 서로 다릅니다",
   "a39859173ceced06": "작업 중이거나 모니터링 중인 스레드를 작업 중 섹션으로 접어 둡니다. 응답이 필요해지면 목록 맨 위로 다시 올라옵니다. 켜져 있는 동안 활성 스레드는 시간순으로 정렬되며 이동할 수 없습니다.",
-  "6b6715836e2b281a": "Reports go to the T4 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+  "032172d016c67410": "Reports go to the N9 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": [["model"], "을(를) 다운로드할까요?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -12227,7 +12228,7 @@
   ],
   "cd33167e7c49cac0": "이 작업에는 저장된 스레드가 필요합니다.",
   "bd011a70a5d3a000": "풀할 수 없습니다",
-  "7dc6ec3d8b47427f": "Send this report to the T4 team?",
+  "904c92f6416a7fe6": "Send this report to the N9 team?",
   "bddfc683c21e1362": "이 내용만 이 컴퓨터에서 전송됩니다. 보내기를 탭하기 전에는 아무것도 전송되지 않습니다.",
   "bf19826f81484328": "대화 포함",
   "ddb7e6f8ce99e657": "이 컴퓨터에서 에이전트를 실행할 수 있는 사람만 보고서를 보내거나 거절할 수 있습니다.",
@@ -12367,7 +12368,7 @@
     " 앱을 불러올 수 없습니다"
   ],
   "22061afc7cad5f74": "브라우저가 연 페이지의 주소",
-  "4ffaf0dfcfbdd5cb": ["Turn off ", ["server"], " for agents in T4"],
+  "cb0ad6101f69b6f2": ["Turn off ", ["server"], " for agents in N9"],
   "8aecbd38f1facf71": "브라우저에서 액세스를 승인하세요. 그러면 로드되지 않을 수 있는 페이지가 열립니다. 그 페이지의 주소를 복사해 여기에 붙여넣으세요.",
   "4740c38b2edd194d": "읽기 전용입니다. 이 서브에이전트는 메시지를 받을 수 없습니다.",
   "5a0125dd9241cdec": "불러오는 중…",
@@ -12956,7 +12957,7 @@
   ],
   "1f8486f9b5a75976": "사용량 접근 설정을 저장할 수 없습니다",
   "411d9136c9e0dae3": "에이전트 사용량을 표시할까요?",
-  "d3e3ea9088cc884e": "T4 reads these from each agent, system-wide. Pick which agents to allow.",
+  "43fd1b7d786e3107": "N9 reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "웹 또는 데스크톱의 설정 → 제공자에서 에이전트별로 변경할 수 있습니다.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "허용",
@@ -13169,7 +13170,7 @@
   "7b24d6356be51736": "받아쓰기 시작",
   "6cd19936ba9f9f89": "받아쓰기 다시 시도",
   "136e886dfbe5951a": "음성 녹음기가 준비되지 않았습니다. 다시 시도하세요.",
-  "4402f6c397c5bf82": "Update T4 to transcribe on an environment.",
+  "da341d4b123d99b6": "Update N9 to transcribe on an environment.",
   "60fbd9ca94b40a70": [["title"], "의 이유"],
   "5609160185fd6322": [
     {

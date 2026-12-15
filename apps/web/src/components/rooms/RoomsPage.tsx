@@ -83,10 +83,10 @@ export function RoomsPage() {
         <WorkspacePageHeader electron={isElectron} className="border-b" />
         <div className="mx-auto flex max-w-md flex-col items-center gap-3 p-8 text-center">
           <h1 className="font-semibold text-xl">
-            <T>T4 Bots are off</T>
+            <T>N9 Bots are off</T>
           </h1>
           <p className="text-muted-foreground text-sm">
-            <T>Turn on T4 Bots in Labs to open T4 Bots from the command palette.</T>
+            <T>Turn on N9 Bots in Labs to open N9 Bots from the command palette.</T>
           </p>
           <Button render={<Link to="/settings/labs" />}>
             <T>Open Labs</T>
@@ -104,7 +104,7 @@ export function RoomsPage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <h1 className="min-w-0 flex-1 truncate font-semibold">
-            <T>T4 Bots</T>
+            <T>N9 Bots</T>
           </h1>
           {connected.length > 1 && environmentId !== null ? (
             <Select
@@ -130,12 +130,12 @@ export function RoomsPage() {
         </WorkspacePageHeader>
         <div className="flex min-h-0 flex-1">
           <aside
-            aria-label={gt`T4 Bots`}
+            aria-label={gt`N9 Bots`}
             className="flex w-64 min-h-0 shrink-0 flex-col border-e border-border/60"
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
               <span className="font-medium text-sm">
-                <T>T4 Bots</T>
+                <T>N9 Bots</T>
               </span>
               <Button
                 size="compact"
@@ -150,7 +150,7 @@ export function RoomsPage() {
               {environmentId === null ? (
                 <p className="p-2 text-muted-foreground text-sm">
                   {asked === null ? (
-                    <T>Connect an environment to use T4 Bots.</T>
+                    <T>Connect an environment to use N9 Bots.</T>
                   ) : (
                     <T>This environment is not connected.</T>
                   )}
@@ -162,9 +162,9 @@ export function RoomsPage() {
               ) : rooms.length === 0 ? (
                 <p className="p-2 text-muted-foreground text-sm">
                   {listQuery.isPending ? (
-                    <T>Loading T4 Bots rooms…</T>
+                    <T>Loading N9 Bots rooms…</T>
                   ) : (
-                    <T>No T4 Bots rooms yet.</T>
+                    <T>No N9 Bots rooms yet.</T>
                   )}
                 </p>
               ) : (
@@ -206,13 +206,13 @@ export function RoomsPage() {
                 <>
                   <p className="font-medium">
                     {asked === null ? (
-                      <T>Connect an environment to use T4 Bots.</T>
+                      <T>Connect an environment to use N9 Bots.</T>
                     ) : (
                       <T>This environment is not connected.</T>
                     )}
                   </p>
                   <p className="max-w-sm text-muted-foreground text-sm">
-                    <T>Connect an environment in Settings to start using T4 Bots.</T>
+                    <T>Connect an environment in Settings to start using N9 Bots.</T>
                   </p>
                 </>
               ) : listQuery.error !== null ? (
@@ -226,12 +226,12 @@ export function RoomsPage() {
                 </>
               ) : listQuery.isPending ? (
                 <p role="status" className="text-muted-foreground text-sm">
-                  <T>Loading T4 Bots rooms…</T>
+                  <T>Loading N9 Bots rooms…</T>
                 </p>
               ) : search.room !== undefined ? (
                 <>
                   <p className="font-medium">
-                    <T>That T4 Bots room is not available.</T>
+                    <T>That N9 Bots room is not available.</T>
                   </p>
                   <p className="max-w-sm text-muted-foreground text-sm">
                     <T>Pick another room from the list or create a new one.</T>
@@ -240,19 +240,19 @@ export function RoomsPage() {
               ) : rooms.length === 0 ? (
                 <>
                   <p className="font-medium">
-                    <T>No T4 Bots rooms yet.</T>
+                    <T>No N9 Bots rooms yet.</T>
                   </p>
                   <p className="max-w-sm text-muted-foreground text-sm">
-                    <T>Or create one and invite T4 Bots to work together.</T>
+                    <T>Or create one and invite N9 Bots to work together.</T>
                   </p>
                 </>
               ) : (
                 <>
                   <p className="font-medium">
-                    <T>Pick a T4 Bots room</T>
+                    <T>Pick an N9 Bots room</T>
                   </p>
                   <p className="max-w-sm text-muted-foreground text-sm">
-                    <T>Or create one and invite T4 Bots to work together.</T>
+                    <T>Or create one and invite N9 Bots to work together.</T>
                   </p>
                 </>
               )}

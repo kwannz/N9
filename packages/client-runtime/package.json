@@ -237,6 +237,10 @@
       "types": "./src/errors/index.ts",
       "default": "./src/errors/index.ts"
     },
+    "./e2ee": {
+      "types": "./src/e2ee/router.ts",
+      "default": "./src/e2ee/router.ts"
+    },
     "./rpc": {
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"

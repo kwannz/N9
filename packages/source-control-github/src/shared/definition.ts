@@ -49,7 +49,7 @@ function isRepositoryPath(repository: string): boolean {
 
 /** Signing in through the T4 for GitHub app lifts the per-user API rate limit to the app's. */
 export const APP_SIGN_IN: SourceControlAppSignIn = {
-  appName: "T4 for GitHub",
+  appName: "N9 for GitHub",
   hosts: ["github.com"],
   installUrl: "https://github.com/apps/t4-code-for-github/installations/new",
   revokeUrl: "https://github.com/settings/apps/authorizations",

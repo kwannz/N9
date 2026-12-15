@@ -72,6 +72,7 @@ import {
   serverEnvironment,
 } from "../../state/server";
 import { useEnvironmentSessionState } from "../../state/session";
+import { useEnvironmentQuery } from "../../state/query";
 import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
@@ -139,6 +140,8 @@ import {
   type ProviderOperateAccess,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
+  deriveLocalAgentRows,
+  type LocalAgentRow,
 } from "./ProviderSettingsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -220,7 +223,7 @@ function ProviderLastChecked({ environmentId }: { environmentId: EnvironmentId }
   );
 }
 
-const T4_CONNECT_NAME = "T4 Connect";
+const T4_CONNECT_NAME = "N9 Connect";
 
 function providerEnvironmentDetail(
   environment: EnvironmentPresentation,
@@ -587,6 +590,11 @@ export function EnvironmentProviderSettings({
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const localAgents = useEnvironmentQuery(
+    canManageProviders ? serverEnvironment.detectLocalAgents({ environmentId, input: {} }) : null,
+    useMessages(),
+  );
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
   const toggleModelFavorite = useToggleEnvironmentModelFavorite(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
@@ -827,6 +835,10 @@ export function EnvironmentProviderSettings({
     rows.find((row) => row.instanceId === selectedInstanceId) ??
     (targetInstanceMissing ? null : (rows[0] ?? null));
 
+  const localAgentRows = deriveLocalAgentRows(
+    localAgents.data?.agents ?? [],
+    settings.providerInstances,
+  );
   const persistInstance = async (
     instanceId: ProviderInstanceId,
     next: ProviderInstanceConfig,
@@ -863,7 +875,7 @@ export function EnvironmentProviderSettings({
       toastManager.add({
         type: "error",
         title: gt`Could not update provider instance`,
-        description: gt`This environment does not support this setting. Update T4 on it.`,
+        description: gt`This environment does not support this setting. Update N9 on it.`,
       });
       return false;
     }
@@ -893,6 +905,20 @@ export function EnvironmentProviderSettings({
     (instanceId: ProviderInstanceId, next: ProviderInstanceConfig) =>
       persistInstance(instanceId, next),
   );
+
+  const actOnLocalAgent = async (row: LocalAgentRow) => {
+    const { action } = row;
+    const saved =
+      action.kind === "add"
+        ? await persistInstance(action.instanceId, action.instance)
+        : await enableInstance(action.instanceId, {
+            ...(settings.providerInstances?.[action.instanceId] ?? {
+              driver: ProviderDriverKind.make(row.entry.driver),
+            }),
+            enabled: true,
+          });
+    if (saved) setSelectedInstanceId(action.instanceId);
+  };
 
   const deleteInstance = useStableCallback(
     async (instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) => {
@@ -1112,6 +1138,13 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
+        {localAgentRows.length > 0 ? (
+          <LocalAgentsDetected
+            rows={localAgentRows}
+            canAct={canAddProvider}
+            onAct={(row) => void actOnLocalAgent(row)}
+          />
+        ) : null}
         <SettingsGroup
           divided={false}
           className={cn(
@@ -1263,6 +1296,43 @@ export function EnvironmentProviderSettings({
         />
       ) : null}
     </>
+  );
+}
+
+function LocalAgentsDetected({
+  rows,
+  canAct,
+  onAct,
+}: {
+  readonly rows: ReadonlyArray<LocalAgentRow>;
+  readonly canAct: boolean;
+  readonly onAct: (row: LocalAgentRow) => void;
+}) {
+  const gt = useGT();
+  return (
+    <SettingsGroup divided={false} className="overflow-hidden">
+      <div className="px-3 pt-3 text-xs font-medium text-muted-foreground sm:px-4">
+        {gt`Found on this machine`}
+      </div>
+      <ul className="divide-y divide-border/50">
+        {rows.map((row) => (
+          <li
+            key={row.entry.command}
+            className="flex min-w-0 items-center gap-3 px-3 py-2.5 text-sm sm:px-4"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium">{row.entry.label}</div>
+              <div className="truncate font-mono text-xs text-muted-foreground">{row.path}</div>
+            </div>
+            {canAct ? (
+              <Button size="sm" variant="outline" onClick={() => onAct(row)}>
+                {row.action.kind === "add" ? gt`Add` : gt`Turn on`}
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </SettingsGroup>
   );
 }
 

@@ -96,7 +96,7 @@ export function McpSignInAction({
           </InlineButton>
           {canDismiss && settings != null && ownServer ? (
             <InlineButton
-              aria-label={gt`Turn off ${{ server }} for agents in T4`}
+              aria-label={gt`Turn off ${{ server }} for agents in N9`}
               onClick={(event) => {
                 event.stopPropagation();
                 void writeAgentMcpServerOff(

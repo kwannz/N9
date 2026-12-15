@@ -75,7 +75,7 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
 }
 
 export function hasCloudPublicConfig(): boolean {
-  // Personal build: T4 Connect is unavailable on mobile too.
+  // Personal build: N9 Connect is unavailable on mobile too.
   if (!T4_HOSTED_SERVICES_ENABLED) return false;
   const config = resolveCloudPublicConfig();
   return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);

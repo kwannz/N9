@@ -1,10 +1,13 @@
-import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { CircleAlertIcon, ListChecksIcon, RefreshCwIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import { cn } from "~/lib/utils";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
+import type { TaskListNow } from "@t4tools/client-runtime/state/thread-execution";
+import { InlineButton } from "../ui/button";
+import { TaskStepRows } from "./ThreadDetailsTasks";
 
 /** A line of thread state for the end of the timeline. */
 export interface ThreadNowItem {
@@ -83,23 +86,66 @@ export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase })
   );
 }
 
+/** The agent's task list: the current step on one line, every step when expanded. */
+function ThreadNowTasks({ now }: { readonly now: TaskListNow }) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const listId = `thread-now-tasks-${now.plan.id}`;
+  return (
+    <>
+      <ThreadNowLine
+        item={{
+          id: listId,
+          icon: <ListChecksIcon />,
+          title: (
+            <span className="tabular-nums">
+              {gt`Tasks ${{ done: now.done }}/${{ total: now.total }}`}
+            </span>
+          ),
+          description: now.current.text,
+          actions: (
+            <InlineButton
+              aria-expanded={expanded}
+              aria-controls={listId}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded ? gt`Hide` : gt`Show all`}
+            </InlineButton>
+          ),
+        }}
+      />
+      {expanded ? (
+        <ul
+          id={listId}
+          className="mx-auto mb-2 flex max-h-48 w-full max-w-(--chat-content-max-width) flex-col overflow-y-auto text-xs"
+        >
+          <TaskStepRows steps={now.plan.steps} />
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
 /**
- * What the thread is doing now, at the end of the timeline: what needs you, background work,
- * then the goal.
+ * What the thread is doing now, at the end of the timeline: what needs you, the task list,
+ * background work, then the goal.
  */
 export function ThreadNow({
   attention,
+  tasks,
   work,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
+  readonly tasks: TaskListNow | null;
   readonly work: ThreadNowItem | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
+      {tasks ? <ThreadNowTasks now={tasks} /> : null}
       {work ? <ThreadNowLine item={work} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>

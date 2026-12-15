@@ -905,7 +905,7 @@ describe("pairing directly over T4 Connect", () => {
         Effect.flip,
       );
 
-      expect(error.message).toContain("through T4 Connect");
+      expect(error.message).toContain("through N9 Connect");
       expect(calls).toEqual([]);
       expect(registered).toEqual([]);
     }),
@@ -917,7 +917,7 @@ describe("pairing directly over T4 Connect", () => {
       const registered: Array<ConnectionRegistration> = [];
       const error = yield* run({ calls, registered, sessionKeyPairing: false }).pipe(Effect.flip);
 
-      expect(error.message).toContain("Update T4");
+      expect(error.message).toContain("Update N9");
       expect(calls).toEqual([]);
       expect(registered).toEqual([]);
     }),

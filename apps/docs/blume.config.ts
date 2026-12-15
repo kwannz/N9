@@ -30,9 +30,9 @@ function sidebarFromReadme() {
 }
 
 export default defineConfig({
-  title: "T4 Docs",
-  description: "How to install, use, and run T4, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "Code", href: "https://t4.codes" },
+  title: "N9 Docs",
+  description: "How to install, use, and run N9, the open-source control plane for coding agents.",
+  logo: { image: "/logo.svg", text: "N9", href: "https://t4.codes" },
   github: { owner: "pingdotgg", repo: "t4code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },

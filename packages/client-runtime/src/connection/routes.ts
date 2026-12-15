@@ -246,7 +246,7 @@ function routeAddressKey(route: ConnectionRoute): string | null {
   }
 }
 
-const T4_CONNECT_NAME = "T4 Connect";
+const T4_CONNECT_NAME = "N9 Connect";
 
 /** @public */
 export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mFallback): string {
@@ -320,6 +320,9 @@ export function mergeLearnedRoutes(input: {
     authorization === undefined && active._tag === "BearerConnectionTarget"
       ? credentialConnectionId(active.connectionId)
       : undefined;
+  // The host's key is the host's, so an address it reports over a pinned route is pinned too.
+  const hostE2eeKey =
+    activeProfile?._tag === "BearerConnectionProfile" ? activeProfile.hostE2eeKey : undefined;
   const reported = new Map<string, URL>();
   const tailscaleOrigins = new Set<string>();
   for (const endpoint of input.reported) {
@@ -362,6 +365,7 @@ export function mergeLearnedRoutes(input: {
     if (known.has(url.origin)) continue;
     if (
       url.protocol === "http:" &&
+      hostE2eeKey === undefined &&
       sharedCredential !== undefined &&
       !tailscaleOrigins.has(url.origin) &&
       !tokenAllowsPlainHttp(saved, sharedCredential)
@@ -390,6 +394,7 @@ export function mergeLearnedRoutes(input: {
           learned: true,
           ...(authorization === undefined ? {} : { authorization }),
           ...(tailscaleOrigins.has(url.origin) ? { network: "tailscale" as const } : {}),
+          ...(hostE2eeKey === undefined ? {} : { hostE2eeKey }),
         }),
       ),
     });
@@ -431,7 +436,12 @@ export function sendsTokenInClear(
   tailscale?: boolean,
 ): boolean {
   const profile = Option.getOrNull(route.profile);
-  if (profile?._tag !== "BearerConnectionProfile" || profile.authorization === "t4-connect") {
+  if (
+    profile?._tag !== "BearerConnectionProfile" ||
+    profile.authorization === "t4-connect" ||
+    // A pinned route sends nothing in the clear: the tunnel carries the token.
+    profile.hostE2eeKey !== undefined
+  ) {
     return false;
   }
   if ((tailscale ?? profile.network === "tailscale") || !profile.httpBaseUrl.startsWith("http:")) {
@@ -471,6 +481,7 @@ function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRout
         ...(profile.authorization === undefined ? {} : { authorization: profile.authorization }),
         ...(tailscale ? { network: "tailscale" as const } : {}),
         ...(profile.pairedOver === undefined ? {} : { pairedOver: profile.pairedOver }),
+        ...(profile.hostE2eeKey === undefined ? {} : { hostE2eeKey: profile.hostE2eeKey }),
       }),
     ),
   };
