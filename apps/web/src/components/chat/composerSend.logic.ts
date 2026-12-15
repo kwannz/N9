@@ -98,6 +98,10 @@ export function multipleModelSendBlock(input: {
   return null;
 }
 
+export function isProcessRoutedTurnStartResult(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "routed" in value && value.routed === true;
+}
+
 /** Why a message sent over pending approvals did not go out, or null to stop quietly. */
 export function approvalRedirectNotice(
   input: {
