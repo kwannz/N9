@@ -2,6 +2,7 @@
 // Installs fetch and the other runtime globals; release builds do it only on this import.
 import "nitro-ui-runtime";
 import { randomUUID, t4Platform } from "./native.ts";
+import { installResponse } from "./response.ts";
 import { markPerf, markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
 
 setStartupTraceSink(t4Platform());
@@ -37,6 +38,8 @@ if (globalThis.crypto === undefined) {
   (globalThis as { crypto: unknown }).crypto = { getRandomValues, randomUUID };
   if (globalThis.crypto === undefined) throw new Error("Could not install globalThis.crypto");
 }
+
+installResponse();
 
 type FormDataValue = string | Blob;
 

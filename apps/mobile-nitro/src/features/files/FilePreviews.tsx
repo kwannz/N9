@@ -8,8 +8,9 @@ import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { platformFetch } from "../../platform/globals.ts";
+import { environmentFetch } from "../../platform/e2ee.ts";
 import { openUrl } from "../../platform/native.ts";
+import { isPinnedUrl } from "../../platform/nativeUrls.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -76,16 +77,20 @@ export function ExternalFilePreview(props: {
       <ListMessage icon={props.icon} title={props.title} detail={props.detail} />
       {url === null ? null : (
         <View layout={{ flexDirection: "row", gap: 12 }}>
-          <Button
-            label={Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))}
-            icon="safari"
-            tone="primary"
-            onPress={() => openUrl(url)}
-          />
+          {isPinnedUrl(url) ? null : (
+            <Button
+              label={
+                Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))
+              }
+              icon="safari"
+              tone="primary"
+              onPress={() => openUrl(url)}
+            />
+          )}
           <Button
             label={m(msg("Share"))}
             icon="square.and.arrow.up"
-            onPress={() => shareUrl(url)}
+            onPress={() => void shareMediaUrl(url, undefined, m)}
           />
         </View>
       )}
@@ -256,15 +261,17 @@ export async function shareMediaUrl(
   media: UrlMediaInfo | undefined,
   resolve: MessageResolver,
 ): Promise<void> {
-  if (media === undefined) {
+  if (media === undefined && !isPinnedUrl(url)) {
     shareUrl(url);
     return;
   }
+  // A pinned link cannot leave the app, so the share sheet gets the file read through the tunnel.
+  media ??= { name: decodeURIComponent(new URL(url).pathname.split("/").pop() || "file") };
   const mimeType = inferMediaMimeType(media.name, url, media.mimeType);
   const fileName = fileNameWithExtension(media.name, mimeType);
   const controller = new AbortController();
   try {
-    const response = await platformFetch(url, { signal: controller.signal });
+    const response = await environmentFetch(url, { signal: controller.signal });
     if (!response.ok)
       throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
     const contentLength = Number(response.headers.get("content-length") ?? "0");
@@ -301,7 +308,7 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
   const isVideo = mimeType !== null && mimeType.toLowerCase().startsWith("video/");
   const saveItem =
-    libraryKind !== null && mimeType !== null && media !== undefined
+    libraryKind !== null && mimeType !== null && media !== undefined && !isPinnedUrl(url)
       ? [
           {
             id: "save-to-library",
@@ -314,6 +321,19 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
           },
         ]
       : [];
+  const openItem = isPinnedUrl(url)
+    ? []
+    : [
+        {
+          id: "open",
+          title:
+            Platform.OS === "android"
+              ? resolve(msg("Open in Browser"))
+              : resolve(msg("Open in Safari")),
+          icon: "safari",
+          onPress: () => openUrl(url),
+        },
+      ];
   return [
     ...saveItem,
     {
@@ -324,19 +344,12 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
           : resolve(msg("Save or share")),
       icon: "square.and.arrow.up",
       onPress: () => {
-        if (isVideo && media !== undefined) void shareMediaUrl(url, media, resolve);
-        else shareUrl(url);
+        if ((isVideo && media !== undefined) || isPinnedUrl(url)) {
+          void shareMediaUrl(url, media, resolve);
+        } else shareUrl(url);
       },
     },
-    {
-      id: "open",
-      title:
-        Platform.OS === "android"
-          ? resolve(msg("Open in Browser"))
-          : resolve(msg("Open in Safari")),
-      icon: "safari",
-      onPress: () => openUrl(url),
-    },
+    ...openItem,
   ];
 }
 

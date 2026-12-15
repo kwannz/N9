@@ -2,6 +2,8 @@ import { ImageGalleryView as NativeImageGalleryView } from "app-t4uikit";
 import { useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
+import { useTunneledImageUrls } from "./tunneledImageUrls.ts";
+
 interface NativeImageGalleryProps extends SharedViewProps {
   urls?: string[];
   initialIndex?: number;
@@ -41,11 +43,12 @@ export function ImageGalleryView(props: ImageGalleryViewProps) {
       view.setOnPageChange(undefined);
     };
   });
+  const urls = useTunneledImageUrls(props.urls);
   return (
     <NativeGalleryHost
       layout={props.layout}
       style={props.style}
-      urls={[...props.urls]}
+      urls={[...urls]}
       initialIndex={props.initialIndex ?? 0}
       ref={attach}
     />

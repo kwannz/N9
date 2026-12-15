@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Socket from "effect/socket/Socket";
 
-import { makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
+import { Connection, makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
 
 class FakeNativeSocket implements NativeSocket {
   readonly sent: Array<string | ArrayBuffer> = [];
@@ -203,4 +203,43 @@ it("still closes cleanly when native close throws", () => {
   socket.close(1000);
   assert.strictEqual(socket.readyState, 3);
   assert.strictEqual(closedCode, 1000);
+});
+
+it("counts queued bytes in bufferedAmount until each native send resolves", async () => {
+  const native = new FakeNativeSocket();
+  const pending: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+  native.send = () =>
+    new Promise<void>((resolve, reject) => {
+      pending.push({ resolve, reject });
+    });
+  const socket = new Connection(native);
+  native.emitOpen();
+
+  socket.send(new Uint8Array(3));
+  socket.send(new Uint8Array(5));
+  assert.strictEqual(socket.bufferedAmount, 8);
+  pending.shift()!.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(socket.bufferedAmount, 5);
+
+  socket.send(new Uint8Array(7));
+  assert.strictEqual(socket.bufferedAmount, 12);
+  pending.shift()!.reject(new Error("broken pipe"));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(socket.bufferedAmount, 0);
+  assert.strictEqual(socket.readyState, 3);
+});
+
+it("drops bufferedAmount to zero when closed with sends pending", () => {
+  const native = new FakeNativeSocket();
+  native.send = () => new Promise<void>(() => {});
+  const socket = new Connection(native);
+  native.emitOpen();
+  socket.send(new Uint8Array(4));
+  socket.send(new Uint8Array(6));
+  assert.strictEqual(socket.bufferedAmount, 10);
+  socket.close();
+  assert.strictEqual(socket.bufferedAmount, 0);
 });

@@ -1,6 +1,10 @@
+import { msg } from "gt-i18n";
 import { VideoPlayerView as NativeVideoPlayerView } from "app-t4uikit";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
+
+import { m } from "../i18n/messages.ts";
+import { isPinnedUrl } from "../platform/nativeUrls.ts";
 
 interface NativeVideoProps extends SharedViewProps {
   url?: string;
@@ -60,11 +64,15 @@ export function VideoPlayerView(props: VideoPlayerViewProps) {
       view.setOnError(undefined);
     };
   });
+  const pinned = isPinnedUrl(props.url);
+  useEffect(() => {
+    if (pinned) handlers.current.onError?.(m(msg("Not available over an encrypted connection.")));
+  }, [pinned]);
   return (
     <NativeVideoHost
       layout={props.layout}
       style={props.style}
-      url={props.url}
+      url={pinned ? "" : props.url}
       autoplay={props.autoplay ?? false}
       muted={props.muted ?? false}
       loop={props.loop ?? false}
