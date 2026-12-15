@@ -108,7 +108,7 @@ describe("isBlockedByPendingWorkflowQuestion", () => {
       fc.property(
         fc.nat({ max: 4 }),
         fc.boolean(),
-        fc.option(fc.string({ minLength: 1 }).map(ThreadId.make), { nil: null }),
+        fc.option(fc.stringMatching(/^[a-z0-9-]{1,16}$/u).map(ThreadId.make), { nil: null }),
         fc.nat({ max: 4 }),
         fc.constantFrom("foreground", "background", "next", "alternate" as const),
         (

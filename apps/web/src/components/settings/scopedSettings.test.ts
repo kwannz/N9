@@ -7,6 +7,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t4tools/contracts";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t4tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -890,6 +891,9 @@ describe("model selection patches at project scope", () => {
           sourceControlWriterModelSelection: saved,
           reviewGuideModelSelection: saved,
           textGenerationModelSelection: saved,
+          requirementsModelSelection: saved,
+          builderModelSelection: saved,
+          interrogateModelSelection: saved,
         },
       },
     },
@@ -902,12 +906,41 @@ describe("model selection patches at project scope", () => {
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+      requirementsModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+      builderModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
+      interrogateModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
     });
     expect(plan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+      requirementsModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+      builderModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
+      interrogateModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
     });
+  });
+
+  it("never keeps old options when switching any role model to a model without options", () => {
+    const roleKeys = [
+      "requirementsModelSelection",
+      "builderModelSelection",
+      "interrogateModelSelection",
+    ] as const;
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...roleKeys),
+        fc.constantFrom(codex, claude),
+        fc.stringMatching(/^[a-z0-9-]{1,24}$/u),
+        (key, instanceId, model) => {
+          const plan = planScopedSettingsPatch(checkout, [customized], {
+            [key]: { instanceId, model },
+          });
+          const override = plan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]?.[key];
+          expect(override).toEqual({ instanceId, model });
+          expect(override && "options" in override).toBe(false);
+        },
+      ),
+    );
   });
 });

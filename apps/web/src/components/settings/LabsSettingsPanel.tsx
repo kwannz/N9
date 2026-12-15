@@ -241,6 +241,7 @@ function ProcessModeDefaultRow() {
   const gt = useGT();
   return (
     <SettingsRow
+      serverScoped
       {...searchableSetting("process-mode-default")}
       settingKeys={["processModeDefault"]}
       description={gt`Start new threads with process mode on. Process mode lets a message route into a built-in process.`}
@@ -376,6 +377,7 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" |
   };
   return (
     <SettingsRow
+      serverScoped
       {...searchableSetting(searchId)}
       settingKeys={[settingKey]}
       description={description}
@@ -488,6 +490,7 @@ function ProcessRoleModelsRow() {
   const gt = useGT();
   return (
     <SettingsRow
+      serverScoped
       {...searchableSetting("process-role-models")}
       settingKeys={["roleModels"]}
       description={gt`One role per line, such as judgment: model or builder: model effort. Used for process judgment, implementation, and reviewer seats.`}
