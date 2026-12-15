@@ -22,7 +22,8 @@ import {
   decodeTunnelMessage,
   encodeTunnelMessage,
 } from "@t4tools/shared/remoteE2ee/tunnel";
-import type * as Cause from "effect/Cause";
+import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -54,8 +55,14 @@ const MAX_HELLO_BYTES = 16 * 1024;
 // Orca's inbound cap; a full channel frame sealed with either cipher stays under it.
 const MAX_INBOUND_MESSAGE_BYTES = 1024 * 1024;
 const SEND_HIGH_WATER_BYTES = 1024 * 1024;
-const CHANNEL_INBOX_CAPACITY = 16;
+// Client payloads a route has not taken yet. A channel past its share is aborted, never waited
+// on: one route that does not read must not stall the other channels of the connection.
+const CHANNEL_INBOX_BYTES = 4 * 1024 * 1024;
+const CONNECTION_INBOX_BYTES = 16 * 1024 * 1024;
+const QUEUED_MESSAGE_OVERHEAD_BYTES = 64;
 const NO_BYTES = new Uint8Array(0);
+// A bare host[:port]; anything else in Host could rewrite the routed path.
+const HOST_AUTHORITY = /^(?:\[[0-9a-f:.]+\]|[\w.-]+)(?::\d{1,5})?$/iu;
 
 // Proxies in front of the server set these on the outer connection; inside the tunnel the client could forge them.
 const TRANSPORT_HEADERS = [
@@ -79,9 +86,12 @@ const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
   "sec-websocket-version",
   "sec-websocket-extensions",
 ]);
-const STRIPPED_HEADERS: ReadonlySet<string> = new Set([...TRANSPORT_HEADERS, ...HOP_BY_HOP_HEADERS]);
+const STRIPPED_HEADERS: ReadonlySet<string> = new Set([
+  ...TRANSPORT_HEADERS,
+  ...HOP_BY_HOP_HEADERS,
+]);
 
-export const nodeAesGcm: AesGcmProvider = {
+const nodeAesGcm: AesGcmProvider = {
   seal: (key, iv, aad, plaintext) => {
     const cipher = NodeCrypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
     cipher.setAAD(aad);
@@ -117,7 +127,7 @@ const randomBytes = (length: number): Uint8Array => new Uint8Array(NodeCrypto.ra
 // Tunneled requests are recognized by their source object, which nothing outside this module can create.
 const tunneledSources = new WeakSet<object>();
 
-export const isE2eeTunneledRequest = (request: HttpServerRequest.HttpServerRequest): boolean =>
+const isE2eeTunneledRequest = (request: HttpServerRequest.HttpServerRequest): boolean =>
   tunneledSources.has(request.source);
 
 const closeError = (code: number, closeReason?: string) =>
@@ -128,7 +138,7 @@ const writeError = (cause: unknown) =>
 
 // The codes NodeHttpServer closes an upgraded socket with when its handler ends.
 const closeCodeFor = (exit: Exit.Exit<unknown, unknown>): number =>
-  Exit.isSuccess(exit) ? 1000 : Exit.hasInterruptsOnly(exit) ? 1001 : 1011;
+  Exit.isSuccess(exit) ? 1000 : Cause.hasInterruptsOnly(exit.cause) ? 1001 : 1011;
 
 const drained = (transport: NodeNet.Socket) =>
   Effect.callback<void>((resume) => {
@@ -143,6 +153,8 @@ const drained = (transport: NodeNet.Socket) =>
     transport.on("drain", done).on("close", done);
     return Effect.sync(stopWaiting);
   });
+
+const encodeReady = (ready: object): string => JSON.stringify(ready);
 
 function parseJson(text: string): unknown {
   try {
@@ -176,13 +188,18 @@ function makeTunneledRequest(
     const value = outer.request.headers[name];
     if (value !== undefined) headers.push([name, value]);
   }
-  const host =
-    headers.find(([name]) => name === "host")?.[1] ?? outer.request.headers.host ?? "localhost";
-  if (!headers.some(([name]) => name === "host")) headers.push(["host", host]);
+  const hosts = headers.filter(([name]) => name === "host");
+  if (hosts.length > 1) return undefined;
+  const host = hosts[0]?.[1] ?? outer.request.headers.host ?? "localhost";
+  if (!HOST_AUTHORITY.test(host)) return undefined;
+  if (hosts.length === 0) headers.push(["host", host]);
   if (open.t === "ws") headers.push(["connection", "Upgrade"], ["upgrade", "websocket"]);
   let source: Request;
   try {
-    source = new Request(`http://${host}${open.path}`, {
+    const url = new URL(`http://${host}${open.path}`);
+    const routed = new URL(`http://localhost${open.path}`);
+    if (url.pathname !== routed.pathname || url.search !== routed.search) return undefined;
+    source = new Request(url, {
       method: open.t === "http" ? open.method : "GET",
       headers,
       ...(body === undefined ? {} : { body, duplex: "half" }),
@@ -224,6 +241,17 @@ function withVirtualUpgrade(
   });
 }
 
+interface Inbox<A, E> {
+  readonly queue: Queue.Queue<A, E>;
+  /** False when the payload would overrun the channel's or the connection's budget. */
+  readonly offer: (item: A) => boolean;
+  readonly taken: (item: A) => A;
+  readonly takeAll: Effect.Effect<Arr.NonEmptyReadonlyArray<A>, E>;
+}
+
+const queuedBytes = (item: string | Uint8Array): number =>
+  (typeof item === "string" ? item.length * 3 : item.byteLength) + QUEUED_MESSAGE_OVERHEAD_BYTES;
+
 type SendPayload = (payload: Uint8Array) => Effect.Effect<void, Socket.SocketError>;
 
 /**
@@ -231,7 +259,7 @@ type SendPayload = (payload: Uint8Array) => Effect.Effect<void, Socket.SocketErr
  * one reader acquisition, and releasing it closes the socket with the handler's exit code.
  */
 function makeVirtualSocket(
-  inbox: Queue.Queue<string | Uint8Array, Socket.SocketError>,
+  inbox: Inbox<string | Uint8Array, Socket.SocketError>,
   send: SendPayload,
 ) {
   let acquired = false;
@@ -240,7 +268,7 @@ function makeVirtualSocket(
     Effect.suspend(() => {
       if (closed) return Effect.void;
       closed = true;
-      return Queue.fail(inbox, closeError(code, reason)).pipe(
+      return Queue.fail(inbox.queue, closeError(code, reason)).pipe(
         Effect.andThen(send(encodeTunnelMessage({ kind: "ws-close", code, reason }))),
         Effect.ignore,
       );
@@ -249,7 +277,9 @@ function makeVirtualSocket(
     Effect.suspend(() => {
       if (closed) return Effect.fail(writeError(new Error("The tunneled WebSocket is closed.")));
       const payload = encodeTunnelMessage(
-        typeof chunk === "string" ? { kind: "ws-text", text: chunk } : { kind: "ws-binary", data: chunk },
+        typeof chunk === "string"
+          ? { kind: "ws-text", text: chunk }
+          : { kind: "ws-binary", data: chunk },
       );
       if (payload.length - 1 > MAX_TUNNEL_CHUNK_BYTES) {
         return close(MESSAGE_TOO_BIG, "Message too big").pipe(
@@ -260,11 +290,11 @@ function makeVirtualSocket(
     });
   const socket = Socket.make({
     reader: Effect.gen(function* () {
-      if (acquired) return yield* Effect.fail(closeError(1006));
+      if (acquired) return yield* closeError(1006);
       acquired = true;
       yield* Effect.addFinalizer((exit) => close(closeCodeFor(exit), ""));
       return {
-        pull: Queue.takeAll(inbox),
+        pull: inbox.takeAll,
         upgrade: Socket.SocketUpgradeError.unsupported,
       } satisfies Socket.Reader;
     }),
@@ -312,9 +342,7 @@ const serveConnection = Effect.fnUntraced(function* (input: {
 
   const hello = yield* next.pipe(Effect.timeoutOption(HANDSHAKE_TIMEOUT));
   const accepted =
-    Option.isSome(hello) &&
-    typeof hello.value === "string" &&
-    hello.value.length <= MAX_HELLO_BYTES
+    Option.isSome(hello) && typeof hello.value === "string" && hello.value.length <= MAX_HELLO_BYTES
       ? acceptClientHello({
           hello: parseJson(hello.value),
           hostKeyPair: input.keyPair,
@@ -324,7 +352,7 @@ const serveConnection = Effect.fnUntraced(function* (input: {
         })
       : null;
   if (accepted === null) return yield* refuse;
-  yield* writer.write(JSON.stringify(accepted.ready));
+  yield* writer.write(encodeReady(accepted.ready));
   const session: E2eeSession = accepted.session;
 
   let open = true;
@@ -350,6 +378,39 @@ const serveConnection = Effect.fnUntraced(function* (input: {
   const channels = new Map<number, Channel>();
   const scope = yield* Effect.scope;
 
+  let connectionQueued = 0;
+  // Its unread bytes return to the connection when the channel's scope closes.
+  const makeInbox = Effect.fn("E2eeTunnel.makeInbox")(function* <
+    A extends string | Uint8Array,
+    E,
+  >() {
+    const queue = yield* Queue.unbounded<A, E>();
+    let queued = 0;
+    const release = (bytes: number) => {
+      queued -= bytes;
+      connectionQueued -= bytes;
+    };
+    yield* Effect.addFinalizer(() => Effect.sync(() => release(queued)));
+    const taken = (item: A): A => {
+      release(Math.min(queued, queuedBytes(item)));
+      return item;
+    };
+    return {
+      queue,
+      offer: (item) => {
+        const bytes = queuedBytes(item);
+        if (queued + bytes > CHANNEL_INBOX_BYTES) return false;
+        if (connectionQueued + bytes > CONNECTION_INBOX_BYTES) return false;
+        if (!Queue.offerUnsafe(queue, item)) return true;
+        queued += bytes;
+        connectionQueued += bytes;
+        return true;
+      },
+      taken,
+      takeAll: Effect.map(Queue.takeAll(queue), Arr.map(taken)),
+    } satisfies Inbox<A, E>;
+  });
+
   const dispatch = (
     request: HttpServerRequest.HttpServerRequest,
     respond: (
@@ -357,16 +418,17 @@ const serveConnection = Effect.fnUntraced(function* (input: {
       response: HttpServerResponse.HttpServerResponse,
     ) => Effect.Effect<unknown>,
   ) =>
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- see routerApp.
     HttpEffect.toHandled(input.app(), respond).pipe(
       Effect.provideService(HttpServerRequest.HttpServerRequest, request),
     );
 
-  const streamResponse = (
-    channel: number,
-    request: HttpServerRequest.HttpServerRequest,
-    response: HttpServerResponse.HttpServerResponse,
-  ) =>
-    Effect.gen(function* () {
+  const streamResponse = Effect.fn("E2eeTunnel.streamResponse")(
+    function* (
+      channel: number,
+      request: HttpServerRequest.HttpServerRequest,
+      response: HttpServerResponse.HttpServerResponse,
+    ) {
       const send = sendData(channel);
       const context = yield* Effect.context<never>();
       const web = (() => {
@@ -389,7 +451,10 @@ const serveConnection = Effect.fnUntraced(function* (input: {
         const body = web.body.getReader();
         yield* Effect.gen(function* () {
           for (;;) {
-            const read = yield* Effect.tryPromise(() => body.read());
+            const read = yield* Effect.tryPromise({
+              try: () => body.read(),
+              catch: (cause) => writeError(cause),
+            });
             if (read.done) return;
             for (let offset = 0; offset < read.value.length; offset += MAX_TUNNEL_CHUNK_BYTES) {
               const chunk = read.value.subarray(offset, offset + MAX_TUNNEL_CHUNK_BYTES);
@@ -402,93 +467,118 @@ const serveConnection = Effect.fnUntraced(function* (input: {
         );
       }
       yield* send(encodeTunnelMessage({ kind: "end" }));
-    }).pipe(Effect.ignore);
+    },
+    (effect) => Effect.ignore(effect),
+  );
 
-  const runHttp = (id: number, open_: Extract<TunnelOpen, { t: "http" }>, state: Channel) =>
-    Effect.gen(function* () {
-      const hasBody = open_.method !== "GET" && open_.method !== "HEAD";
-      const body = yield* Queue.bounded<Uint8Array, Cause.Done>(CHANNEL_INBOX_CAPACITY);
-      let ended = !hasBody;
-      state.inbound = (message) => {
-        if (ended) return message.kind === "body" || message.kind === "end" ? Effect.void : abort(id);
-        if (message.kind === "body") return Queue.offer(body, message.chunk).pipe(Effect.asVoid);
-        if (message.kind === "end") {
-          ended = true;
-          return Queue.end(body).pipe(Effect.asVoid);
-        }
-        return abort(id);
-      };
-      const context = yield* Effect.context<never>();
-      const request = makeTunneledRequest(
-        open_,
-        input.outer,
-        hasBody ? Stream.toReadableStreamWith(Stream.fromQueue(body), context) : undefined,
-      );
-      if (request === undefined) {
-        return yield* streamResponse(id, open_ as never, HttpServerResponse.empty({ status: 400 }));
+  const runHttp = Effect.fn("E2eeTunnel.runHttp")(function* (
+    id: number,
+    open_: Extract<TunnelOpen, { t: "http" }>,
+    state: Channel,
+  ) {
+    const hasBody = open_.method !== "GET" && open_.method !== "HEAD";
+    const body = yield* makeInbox<Uint8Array, Cause.Done>();
+    let ended = !hasBody;
+    state.inbound = (message) => {
+      if (ended) return message.kind === "body" || message.kind === "end" ? Effect.void : abort(id);
+      if (message.kind === "body") return body.offer(message.chunk) ? Effect.void : abort(id);
+      if (message.kind === "end") {
+        ended = true;
+        return Queue.end(body.queue).pipe(Effect.asVoid);
       }
-      yield* dispatch(request, (handled, response) => streamResponse(id, handled, response)).pipe(
-        Effect.ensuring(Queue.shutdown(body)),
+      return abort(id);
+    };
+    const context = yield* Effect.context<never>();
+    const request = makeTunneledRequest(
+      open_,
+      input.outer,
+      hasBody
+        ? Stream.toReadableStreamWith(
+            Stream.fromQueue(body.queue).pipe(Stream.map(body.taken)),
+            context,
+          )
+        : undefined,
+    );
+    if (request === undefined) {
+      return yield* streamResponse(
+        id,
+        HttpServerRequest.fromWeb(new Request("http://localhost/")),
+        HttpServerResponse.empty({ status: 400 }),
       );
-    });
+    }
+    yield* dispatch(request, (handled, response) => streamResponse(id, handled, response)).pipe(
+      Effect.ensuring(Queue.shutdown(body.queue)),
+    );
+  });
 
-  const runWs = (id: number, open_: Extract<TunnelOpen, { t: "ws" }>, state: Channel) =>
-    Effect.gen(function* () {
-      const inbox = yield* Queue.bounded<string | Uint8Array, Socket.SocketError>(
-        CHANNEL_INBOX_CAPACITY,
-      );
-      const virtual = makeVirtualSocket(inbox, sendData(id));
-      state.inbound = (message) => {
-        switch (message.kind) {
-          case "ws-text":
-            return Queue.offer(inbox, message.text).pipe(Effect.asVoid);
-          case "ws-binary":
-            return Queue.offer(inbox, message.data).pipe(Effect.asVoid);
-          case "ws-close":
-            return Queue.fail(inbox, closeError(message.code, message.reason)).pipe(Effect.asVoid);
-          default:
-            return abort(id);
-        }
-      };
-      let upgraded = false;
-      const request = makeTunneledRequest(open_, input.outer, undefined);
-      if (request === undefined) return yield* virtual.close(1006, "");
-      const upgrade = Effect.sync(() => {
-        upgraded = true;
-        return virtual.socket;
-      });
-      // A refused upgrade reads to clients as an abnormal close before open, as in a browser.
-      yield* dispatch(withVirtualUpgrade(request, upgrade), () =>
-        upgraded ? Effect.void : virtual.close(1006, ""),
-      ).pipe(Effect.ensuring(virtual.close(1006, "")));
+  const runWs = Effect.fn("E2eeTunnel.runWs")(function* (
+    id: number,
+    open_: Extract<TunnelOpen, { t: "ws" }>,
+    state: Channel,
+  ) {
+    const inbox = yield* makeInbox<string | Uint8Array, Socket.SocketError>();
+    const virtual = makeVirtualSocket(inbox, sendData(id));
+    state.inbound = (message) => {
+      switch (message.kind) {
+        case "ws-text":
+          return inbox.offer(message.text) ? Effect.void : abort(id);
+        case "ws-binary":
+          return inbox.offer(message.data) ? Effect.void : abort(id);
+        case "ws-close":
+          return Queue.fail(inbox.queue, closeError(message.code, message.reason)).pipe(
+            Effect.asVoid,
+          );
+        default:
+          return abort(id);
+      }
+    };
+    let upgraded = false;
+    const request = makeTunneledRequest(open_, input.outer, undefined);
+    if (request === undefined) return yield* virtual.close(1006, "");
+    const upgrade = Effect.sync(() => {
+      upgraded = true;
+      return virtual.socket;
     });
+    // A refused upgrade reads to clients as an abnormal close before open, as in a browser.
+    yield* dispatch(withVirtualUpgrade(request, upgrade), () =>
+      upgraded ? Effect.void : virtual.close(1006, ""),
+    ).pipe(Effect.ensuring(virtual.close(1006, "")));
+  });
 
   const abort = (id: number) =>
     Effect.sync(() => {
       channels.get(id)?.fiber?.interruptUnsafe();
     });
 
-  const openChannel = (id: number, tunnelOpen: TunnelOpen) =>
-    Effect.gen(function* () {
-      if (channels.size >= MAX_OPEN_BINARY_CHANNELS) {
-        return yield* sendFrame(BinaryChannelOpcode.Close, id, NO_BYTES).pipe(Effect.ignore);
-      }
-      const state: Channel = { inbound: () => Effect.void, fiber: undefined, closedByClient: false };
-      channels.set(id, state);
-      const run = tunnelOpen.t === "http" ? runHttp(id, tunnelOpen, state) : runWs(id, tunnelOpen, state);
-      state.fiber = yield* run.pipe(
-        Effect.ignoreCause,
-        Effect.ensuring(
-          Effect.suspend(() => {
-            if (channels.get(id) === state) channels.delete(id);
-            return state.closedByClient
-              ? Effect.void
-              : sendFrame(BinaryChannelOpcode.Close, id, NO_BYTES).pipe(Effect.ignore);
-          }),
-        ),
-        Effect.forkIn(scope, { startImmediately: true }),
-      );
-    });
+  const openChannel = Effect.fn("E2eeTunnel.openChannel")(function* (
+    id: number,
+    tunnelOpen: TunnelOpen,
+  ) {
+    if (channels.size >= MAX_OPEN_BINARY_CHANNELS) {
+      return yield* sendFrame(BinaryChannelOpcode.Close, id, NO_BYTES).pipe(Effect.ignore);
+    }
+    const state: Channel = {
+      inbound: () => Effect.void,
+      fiber: undefined,
+      closedByClient: false,
+    };
+    channels.set(id, state);
+    const run =
+      tunnelOpen.t === "http" ? runHttp(id, tunnelOpen, state) : runWs(id, tunnelOpen, state);
+    state.fiber = yield* run.pipe(
+      Effect.scoped,
+      Effect.ignoreCause,
+      Effect.ensuring(
+        Effect.suspend(() => {
+          if (channels.get(id) === state) channels.delete(id);
+          return state.closedByClient
+            ? Effect.void
+            : sendFrame(BinaryChannelOpcode.Close, id, NO_BYTES).pipe(Effect.ignore);
+        }),
+      ),
+      Effect.forkIn(scope, { startImmediately: true }),
+    );
+  });
 
   const receive = (message: string | Uint8Array): Effect.Effect<boolean> => {
     if (typeof message === "string" || message.byteLength > MAX_INBOUND_MESSAGE_BYTES) {
@@ -541,8 +631,8 @@ type Scope = import("effect/Scope").Scope;
 const UPGRADE_REQUIRED_PATHS = /^\/(?:ws|api|oauth)(?:[/?]|$)/u;
 
 /** Paths whose plaintext requests from other machines `requireE2ee` refuses. */
-export const requiresE2ee = (url: string): boolean =>
-  UPGRADE_REQUIRED_PATHS.test(url) && !url.startsWith(`${E2EE_SOCKET_PATH}`) && !/^\/ws\//u.test(url);
+const requiresE2ee = (url: string): boolean =>
+  UPGRADE_REQUIRED_PATHS.test(url) && !url.startsWith(E2EE_SOCKET_PATH) && !/^\/ws\//u.test(url);
 
 export const layer = HttpRouter.use((router) =>
   Effect.gen(function* () {
@@ -550,6 +640,7 @@ export const layer = HttpRouter.use((router) =>
     const config = yield* ServerConfig.ServerConfig;
     // Built on first use: every route and global middleware has registered by then.
     let app: ReturnType<HttpRouter.HttpRouter["asHttpEffect"]> | undefined;
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the router's error type is unknown by design; toHandled renders it.
     const routerApp = () => (app ??= router.asHttpEffect());
 
     if (config.requireE2ee) {
@@ -562,7 +653,8 @@ export const layer = HttpRouter.use((router) =>
                 HttpServerResponse.jsonUnsafe(
                   {
                     code: "e2ee_required",
-                    message: "This server only accepts end-to-end encrypted connections from other devices.",
+                    message:
+                      "This server only accepts end-to-end encrypted connections from other devices.",
                   },
                   { status: 426, headers: { upgrade: "orca-mobile-e2ee" } },
                 ),
@@ -593,7 +685,7 @@ export const layer = HttpRouter.use((router) =>
           outer: { request, transport },
           keyPair: identity.keyPair,
           app: routerApp,
-        }).pipe(Effect.scoped, Effect.catchTag("SocketError", () => Effect.void));
+        }).pipe(Effect.scoped, Effect.catchTags({ SocketError: () => Effect.void }));
         return HttpServerResponse.empty();
       }),
     );

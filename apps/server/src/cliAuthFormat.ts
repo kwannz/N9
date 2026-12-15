@@ -8,6 +8,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import type { IssuedBearerSession, IssuedPairingLink } from "./auth/EnvironmentAuth.ts";
+import { buildPairingUrl } from "./startupAccess.ts";
 
 const newline = "\n";
 
@@ -35,16 +36,13 @@ export function formatIssuedPairingCredential(
   options?: {
     readonly json?: boolean;
     readonly baseUrl?: string;
+    /** Pins the host's E2EE key in the pair URL. */
+    readonly e2eeHostKey?: string;
   },
 ): string {
   const pairUrl =
     options?.baseUrl != null && options.baseUrl.length > 0
-      ? (() => {
-          const url = new URL("/pair", options.baseUrl);
-          url.searchParams.delete("token");
-          url.hash = new URLSearchParams([["token", credential.credential]]).toString();
-          return url.toString();
-        })()
+      ? buildPairingUrl(options.baseUrl, credential.credential, options.e2eeHostKey)
       : undefined;
 
   if (options?.json) {

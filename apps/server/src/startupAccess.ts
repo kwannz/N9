@@ -235,10 +235,9 @@ export const buildPairingUrl = (
   const url = new URL(connectionString);
   url.pathname = "/pair";
   url.searchParams.delete("token");
-  url.hash = new URLSearchParams([
-    ["token", token],
-    ...(e2eeHostKey === undefined ? [] : [["e2ee", e2eeHostKey] as const]),
-  ]).toString();
+  const fragment = new URLSearchParams({ token });
+  if (e2eeHostKey !== undefined) fragment.set("e2ee", e2eeHostKey);
+  url.hash = fragment.toString();
   return url.toString();
 };
 
