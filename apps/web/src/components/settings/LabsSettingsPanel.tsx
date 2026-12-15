@@ -57,8 +57,6 @@ import {
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
-export { getRequirementsRoutingUnsupportedReason } from "./processModelRouting.logic";
-
 /** Features still settling in. */
 export function LabsSettingsPanel() {
   const gt = useGT();

@@ -177,7 +177,7 @@ const routeOptionsOf = (options?: RouteOptions | ProcessModeTier): RouteOptions 
   typeof options === "string" ? { tier: options } : (options ?? {});
 
 /** 显式命令优先；没有命令时返回 undefined，交给分类。 */
-export const routeExplicitCommand = (
+const routeExplicitCommand = (
   task: string,
   options?: RouteOptions | ProcessModeTier,
 ): RouteDecision | undefined => {
