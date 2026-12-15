@@ -603,10 +603,190 @@ describe("interrogate model selection and reviewer seats", () => {
             model: "deepseek-pro",
             options,
           },
-          { vendor: "anthropic", instanceId: "claude", model: "work-a" },
+          { vendor: "anthropic", instanceId: "claude", model: "work-b" },
         ]);
       }),
   );
+
+  effectIt.effect(
+    "never picks the author model as second seat when another instance or sibling has a non-author model",
+    () =>
+      Effect.gen(function* () {
+        const shell = (modelSelection: { readonly instanceId: string; readonly model: string }) =>
+          Effect.succeed({
+            projectId: "project-1",
+            runtimeMode: "approval-required",
+            branch: "fix/rate-limit",
+            worktreePath: null,
+            modelSelection,
+          });
+
+        const crossInstance = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () => shell({ instanceId: "claude", model: "work-a" }),
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              interrogateModelSelection: { instanceId: "pi", model: "deepseek" },
+              providerInstances: {
+                claude: { driver: "claudeAgent" },
+                pi: { driver: "pi" },
+                codex: { driver: "codex" },
+              },
+            }),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? {
+                      driver: "claudeAgent",
+                      auth: { endpoint: "https://api.anthropic.com" },
+                      models: [{ slug: "work-a" }],
+                    }
+                  : instanceId === "pi"
+                    ? {
+                        driver: "pi",
+                        auth: { endpoint: "https://api.deepseek.com" },
+                        models: [{ slug: "deepseek" }],
+                      }
+                    : instanceId === "codex"
+                      ? {
+                          driver: "codex",
+                          auth: { endpoint: "https://api.openai.com" },
+                          models: [{ slug: "gpt-5" }],
+                        }
+                      : null,
+              ),
+          }),
+        );
+        expect(reviewersOf(crossInstance)).toEqual([
+          { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          { vendor: "openai", instanceId: "codex", model: "gpt-5" },
+        ]);
+
+        const authorSibling = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () => shell({ instanceId: "claude", model: "work-a" }),
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              interrogateModelSelection: { instanceId: "pi", model: "deepseek" },
+              providerInstances: {
+                claude: { driver: "claudeAgent" },
+                pi: { driver: "pi" },
+              },
+            }),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? {
+                      driver: "claudeAgent",
+                      auth: { endpoint: "https://api.anthropic.com" },
+                      models: [{ slug: "work-a" }, { slug: "work-b" }],
+                    }
+                  : instanceId === "pi"
+                    ? {
+                        driver: "pi",
+                        auth: { endpoint: "https://api.deepseek.com" },
+                        models: [{ slug: "deepseek" }],
+                      }
+                    : null,
+              ),
+          }),
+        );
+        expect(reviewersOf(authorSibling)).toEqual([
+          { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+          { vendor: "anthropic", instanceId: "claude", model: "work-b" },
+        ]);
+      }),
+  );
+
+  it("∀ enabled model sets: with any non-author/non-first model, the second seat avoids both", async () => {
+    const sampleArb = fc.record({
+      claudeHasWorkB: fc.boolean(),
+      claudeHasWorkC: fc.boolean(),
+      piHasLite: fc.boolean(),
+      codexEnabled: fc.boolean(),
+      codexHasGpt5: fc.boolean(),
+    });
+    await fc.assert(
+      fc.asyncProperty(sampleArb, async (sample) => {
+        const claudeModels = [
+          "work-a",
+          ...(sample.claudeHasWorkB ? ["work-b"] : []),
+          ...(sample.claudeHasWorkC ? ["work-c"] : []),
+        ];
+        const piModels = ["deepseek", ...(sample.piHasLite ? ["deepseek-lite"] : [])];
+        const codexModels = sample.codexHasGpt5 ? ["gpt-5"] : [];
+        const providerInstances = {
+          claude: { driver: "claudeAgent" },
+          pi: { driver: "pi" },
+          ...(sample.codexEnabled ? { codex: { driver: "codex" } } : {}),
+        };
+        const alternatives = [
+          ...claudeModels.filter((model) => model !== "work-a"),
+          ...piModels.filter((model) => model !== "deepseek"),
+          ...(sample.codexEnabled ? codexModels : []),
+        ];
+        const enriched = await runEffect(
+          enrichProcessStart(
+            input(),
+            lookup({
+              threadShell: () =>
+                Effect.succeed({
+                  projectId: "project-1",
+                  runtimeMode: "approval-required",
+                  branch: "fix/rate-limit",
+                  worktreePath: null,
+                  modelSelection: { instanceId: "claude", model: "work-a" },
+                }),
+              settings: Effect.succeed({
+                roleModels: "",
+                workflowsEnabled: true,
+                interrogateModelSelection: { instanceId: "pi", model: "deepseek" },
+                providerInstances,
+              }),
+              providerSnapshot: (instanceId) =>
+                Effect.succeed(
+                  instanceId === "claude"
+                    ? {
+                        driver: "claudeAgent",
+                        auth: { endpoint: "https://api.anthropic.com" },
+                        models: claudeModels.map((slug) => ({ slug })),
+                      }
+                    : instanceId === "pi"
+                      ? {
+                          driver: "pi",
+                          auth: { endpoint: "https://api.deepseek.com" },
+                          models: piModels.map((slug) => ({ slug })),
+                        }
+                      : instanceId === "codex" && sample.codexEnabled
+                        ? {
+                            driver: "codex",
+                            auth: { endpoint: "https://api.openai.com" },
+                            models: codexModels.map((slug) => ({ slug })),
+                          }
+                        : null,
+                ),
+            }),
+          ),
+        );
+        const reviewers = reviewersOf(enriched);
+        expect(reviewers[0]).toMatchObject({ instanceId: "pi", model: "deepseek" });
+        expect(reviewers).toHaveLength(2);
+        if (alternatives.length > 0) {
+          const second = reviewers[1];
+          expect(second).toBeDefined();
+          const isAuthor = second?.instanceId === "claude" && second?.model === "work-a";
+          const isFirstSeat = second?.instanceId === "pi" && second?.model === "deepseek";
+          expect(isAuthor).toBe(false);
+          expect(isFirstSeat).toBe(false);
+        }
+      }),
+      { numRuns: 120, seed: 0x51a7_0516 },
+    );
+  });
 
   effectIt.effect(
     "returns the original selection first seat when interrogate is unconfigured or rejected",

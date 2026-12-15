@@ -539,62 +539,90 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
         ];
   // 8.3 要求每次评审至少两个新起的非作者席位；单驱动部署也要能凑出第二席，
   // 否则 interrogate 永远停在 INCONCLUSIVE。优先跨驱动，其次同驱动的其它实例，
-  // 最后退回同一实例的另一个模型（同型号时 D17 会标注未建立跨厂商多样性）。
+  // 最后退回同一实例的另一个模型（作者本人与第一席绝不作为“另一个”候选）。
   if (firstSeatSelection !== undefined) {
     const firstSeatDriver =
       firstSeatConfig?.driver ?? firstSeatSnapshot?.driver ?? firstSeatSelection.instanceId;
+    const authorConfig =
+      selection === undefined ? undefined : settings.providerInstances[selection.instanceId];
+    const authorDriver =
+      selection === undefined
+        ? undefined
+        : (authorConfig?.driver ?? snapshot?.driver ?? selection.instanceId);
+    const authorEndpoint = endpointOf(authorConfig, snapshot);
+    const isAuthor = (instanceId: string, slug: string): boolean =>
+      selection !== undefined && selection.instanceId === instanceId && selection.model === slug;
+    const isFirstSeat = (instanceId: string, slug: string): boolean =>
+      firstSeatSelection.instanceId === instanceId && firstSeatSelection.model === slug;
+    const isAlternativeModel = (instanceId: string, slug: string): boolean =>
+      !isAuthor(instanceId, slug) && !isFirstSeat(instanceId, slug);
     const others = instanceCandidates(settings).filter(
       (candidate) =>
         candidate.instanceId !== firstSeatSelection.instanceId && candidateEnabled(candidate),
     );
     const seats: Array<ProcessStartReviewerSeat> = [];
+    const pushSeat = (instanceId: string, model: string, endpoint: string | undefined): void => {
+      seats.push(reviewerSeat({ instanceId, model }, reviewerVendor(endpoint, model)));
+    };
+
     for (const candidate of others) {
       const driver = candidate.config?.driver ?? candidate.instanceId;
-      if (driver === firstSeatDriver) continue;
+      if (driver === firstSeatDriver || driver === authorDriver) continue;
       const other = yield* snapshotForCandidate(lookup, candidate);
       if (other === null) continue;
-      const modelCandidate = other.models[0];
-      if (modelCandidate === undefined) continue;
-      seats.push(
-        reviewerSeat(
-          { instanceId: candidate.instanceId, model: modelCandidate.slug },
-          reviewerVendor(endpointOf(candidate.config, other), modelCandidate.slug),
-        ),
+      const modelCandidate = other.models.find((model) =>
+        isAlternativeModel(candidate.instanceId, model.slug),
       );
+      if (modelCandidate === undefined) continue;
+      pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
       break;
+    }
+    if (seats.length === 0) {
+      for (const candidate of others) {
+        const driver = candidate.config?.driver ?? candidate.instanceId;
+        if (driver === firstSeatDriver) continue;
+        const other = yield* snapshotForCandidate(lookup, candidate);
+        if (other === null) continue;
+        const modelCandidate = other.models.find((model) =>
+          isAlternativeModel(candidate.instanceId, model.slug),
+        );
+        if (modelCandidate === undefined) continue;
+        pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
+        break;
+      }
     }
     if (seats.length === 0) {
       for (const candidate of others) {
         const other = yield* snapshotForCandidate(lookup, candidate);
         if (other === null) continue;
-        const modelCandidate =
-          other.models.find(
-            (model) => model.slug !== firstSeatSelection.model && model.slug !== selection?.model,
-          ) ??
-          other.models.find((model) => model.slug !== firstSeatSelection.model) ??
-          other.models[0];
-        if (modelCandidate === undefined) continue;
-        seats.push(
-          reviewerSeat(
-            { instanceId: candidate.instanceId, model: modelCandidate.slug },
-            reviewerVendor(endpointOf(candidate.config, other), modelCandidate.slug),
-          ),
+        const modelCandidate = other.models.find((model) =>
+          isAlternativeModel(candidate.instanceId, model.slug),
         );
+        if (modelCandidate === undefined) continue;
+        pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
         break;
       }
     }
     if (seats.length === 0) {
-      const sibling =
-        firstSeatSnapshot?.models.find(
-          (model) => model.slug !== firstSeatSelection.model && model.slug !== selection?.model,
-        ) ?? firstSeatSnapshot?.models.find((model) => model.slug !== firstSeatSelection.model);
-      const model = sibling?.slug ?? firstSeatSelection.model;
-      seats.push(
-        reviewerSeat(
-          { instanceId: firstSeatSelection.instanceId, model },
-          reviewerVendor(firstSeatEndpoint, model),
-        ),
+      const firstSeatSibling = firstSeatSnapshot?.models.find((model) =>
+        isAlternativeModel(firstSeatSelection.instanceId, model.slug),
       );
+      if (firstSeatSibling !== undefined) {
+        pushSeat(firstSeatSelection.instanceId, firstSeatSibling.slug, firstSeatEndpoint);
+      } else if (
+        selection !== undefined &&
+        selection.instanceId !== firstSeatSelection.instanceId
+      ) {
+        const authorSibling = snapshot?.models.find((model) =>
+          isAlternativeModel(selection.instanceId, model.slug),
+        );
+        if (authorSibling !== undefined) {
+          pushSeat(selection.instanceId, authorSibling.slug, authorEndpoint);
+        }
+      }
+    }
+    if (seats.length === 0) {
+      pushSeat(firstSeatSelection.instanceId, firstSeatSelection.model, firstSeatEndpoint);
     }
     reviewers.push(...seats);
   }
