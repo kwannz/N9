@@ -1,7 +1,7 @@
-// 职责：中转站预设表、CLI 中转环境变量（Base URL 与凭据）的无损读写、已发现模型过滤与模型集合代数。
+// 职责：中转站预设表、CLI 中转环境变量（含 Claude Code 多模型与 DeepSeek 档位）的无损读写、已发现模型过滤与模型代数。
 // 边界：设置面板的纯逻辑层，只依赖 @t4tools/contracts 的类型；禁止引入 React、DOM、RPC 或读写实例配置。
 // 不变量：apply 保留全部非中转环境变量及其顺序与属性，输出按 name 唯一且幂等；
-// read(apply(...)) 必须还原草稿意图，keepExistingSecret 为真时绝不丢弃已配置凭据。
+// read(apply(...)) 还原草稿意图，keepExistingSecret 为真时绝不丢弃已配置凭据。
 import {
   ProviderDriverKind,
   type CustomModelSetting,
@@ -12,6 +12,10 @@ import {
 } from "@t4tools/contracts";
 
 export type RelayStationProtocol = "openai-chat" | "openai-responses" | "anthropic";
+
+export type ThirdPartyRelayRuntime = "claudeAgent" | "t4";
+
+export const DEFAULT_THIRD_PARTY_RELAY_RUNTIME: ThirdPartyRelayRuntime = "claudeAgent";
 
 export type RelayStationPresetId =
   | "newapi-openai"
@@ -31,9 +35,38 @@ export interface RelayStationPreset {
   readonly defaultBaseUrl: string | null;
   /** 该预设启动的 CLI；三种协议全部由 T4 Harness 的 pi 驱动。 */
   readonly binaryPath: string;
+  /** Claude Code 仅支持 Anthropic Messages，Responses 专用预设不提供。 */
+  readonly supportsClaudeCode: boolean;
+  readonly claudeBaseUrl: string | null;
+  readonly claudeBaseUrlPlaceholder: string;
+  readonly claudeDefaultModels: ReadonlyArray<string>;
+  readonly claudeEffortLevel: string | null;
+  readonly claudeAutoCompactWindow: string | null;
+  readonly t4DefaultModels: ReadonlyArray<string>;
 }
 
+export const DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL = "max";
+export const DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW = "786432";
+export const DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
+  "deepseek-flash[1m]": 1_000_000,
+};
+
 export const RELAY_STATION_PRESETS = [
+  {
+    id: "deepseek",
+    displayName: "DeepSeek",
+    protocol: "openai-chat",
+    baseUrlPlaceholder: "https://api.deepseek.com",
+    defaultBaseUrl: "https://api.deepseek.com",
+    binaryPath: "pi",
+    supportsClaudeCode: true,
+    claudeBaseUrl: "https://api.deepseek.com/anthropic",
+    claudeBaseUrlPlaceholder: "https://api.deepseek.com/anthropic",
+    claudeDefaultModels: ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
+    claudeEffortLevel: DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL,
+    claudeAutoCompactWindow: DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW,
+    t4DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
+  },
   {
     id: "newapi-openai",
     displayName: "NewAPI / OneAPI",
@@ -41,22 +74,13 @@ export const RELAY_STATION_PRESETS = [
     baseUrlPlaceholder: "https://your-relay.example.com/v1",
     defaultBaseUrl: null,
     binaryPath: "pi",
-  },
-  {
-    id: "anthropic-relay",
-    displayName: "Anthropic",
-    protocol: "anthropic",
-    baseUrlPlaceholder: "https://your-relay.example.com",
-    defaultBaseUrl: null,
-    binaryPath: "pi",
-  },
-  {
-    id: "responses-relay",
-    displayName: "OpenAI Responses",
-    protocol: "openai-responses",
-    baseUrlPlaceholder: "https://your-relay.example.com/v1",
-    defaultBaseUrl: null,
-    binaryPath: "pi",
+    supportsClaudeCode: true,
+    claudeBaseUrl: null,
+    claudeBaseUrlPlaceholder: "https://your-relay.example.com",
+    claudeDefaultModels: [],
+    claudeEffortLevel: null,
+    claudeAutoCompactWindow: null,
+    t4DefaultModels: [],
   },
   {
     id: "openrouter",
@@ -65,14 +89,13 @@ export const RELAY_STATION_PRESETS = [
     baseUrlPlaceholder: "https://openrouter.ai/api/v1",
     defaultBaseUrl: "https://openrouter.ai/api/v1",
     binaryPath: "pi",
-  },
-  {
-    id: "deepseek",
-    displayName: "DeepSeek",
-    protocol: "openai-chat",
-    baseUrlPlaceholder: "https://api.deepseek.com",
-    defaultBaseUrl: "https://api.deepseek.com",
-    binaryPath: "pi",
+    supportsClaudeCode: true,
+    claudeBaseUrl: "https://openrouter.ai/api",
+    claudeBaseUrlPlaceholder: "https://openrouter.ai/api",
+    claudeDefaultModels: [],
+    claudeEffortLevel: null,
+    claudeAutoCompactWindow: null,
+    t4DefaultModels: [],
   },
   {
     id: "siliconflow",
@@ -81,12 +104,128 @@ export const RELAY_STATION_PRESETS = [
     baseUrlPlaceholder: "https://api.siliconflow.cn/v1",
     defaultBaseUrl: "https://api.siliconflow.cn/v1",
     binaryPath: "pi",
+    supportsClaudeCode: true,
+    claudeBaseUrl: "https://api.siliconflow.cn/anthropic",
+    claudeBaseUrlPlaceholder: "https://api.siliconflow.cn/anthropic",
+    claudeDefaultModels: [],
+    claudeEffortLevel: null,
+    claudeAutoCompactWindow: null,
+    t4DefaultModels: [],
+  },
+  {
+    id: "anthropic-relay",
+    displayName: "Anthropic",
+    protocol: "anthropic",
+    baseUrlPlaceholder: "https://your-relay.example.com",
+    defaultBaseUrl: null,
+    binaryPath: "pi",
+    supportsClaudeCode: true,
+    claudeBaseUrl: null,
+    claudeBaseUrlPlaceholder: "https://your-relay.example.com",
+    claudeDefaultModels: [],
+    claudeEffortLevel: null,
+    claudeAutoCompactWindow: null,
+    t4DefaultModels: [],
+  },
+  {
+    id: "responses-relay",
+    displayName: "OpenAI Responses",
+    protocol: "openai-responses",
+    baseUrlPlaceholder: "https://your-relay.example.com/v1",
+    defaultBaseUrl: null,
+    binaryPath: "pi",
+    supportsClaudeCode: false,
+    claudeBaseUrl: null,
+    claudeBaseUrlPlaceholder: "https://your-relay.example.com",
+    claudeDefaultModels: [],
+    claudeEffortLevel: null,
+    claudeAutoCompactWindow: null,
+    t4DefaultModels: [],
   },
 ] as const satisfies ReadonlyArray<RelayStationPreset>;
+
+export function relayPresetsForRuntime(
+  runtime: ThirdPartyRelayRuntime,
+): ReadonlyArray<RelayStationPreset> {
+  return runtime === "claudeAgent"
+    ? RELAY_STATION_PRESETS.filter((preset) => preset.supportsClaudeCode)
+    : RELAY_STATION_PRESETS;
+}
+
+export function relayPresetBaseUrl(
+  preset: RelayStationPreset,
+  runtime: ThirdPartyRelayRuntime,
+): string | null {
+  return runtime === "claudeAgent" ? preset.claudeBaseUrl : preset.defaultBaseUrl;
+}
+
+export function relayPresetBaseUrlPlaceholder(
+  preset: RelayStationPreset,
+  runtime: ThirdPartyRelayRuntime,
+): string {
+  return runtime === "claudeAgent" ? preset.claudeBaseUrlPlaceholder : preset.baseUrlPlaceholder;
+}
+
+export function relayPresetSelectedModels(
+  preset: RelayStationPreset,
+  runtime: ThirdPartyRelayRuntime,
+): ReadonlyArray<string> {
+  return runtime === "claudeAgent" ? preset.claudeDefaultModels : preset.t4DefaultModels;
+}
+
+export function relayPresetModelMetadata(
+  models: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredRelayModel> {
+  return uniqueModels(models).flatMap((id): DiscoveredRelayModel[] => {
+    if (!Object.hasOwn(DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS, id)) return [];
+    const contextWindow = DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS[id];
+    return contextWindow === undefined ? [] : [{ id, contextWindow }];
+  });
+}
+
+export const CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES = [
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL",
+  "CLAUDE_CODE_EFFORT_LEVEL",
+  "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+] as const;
 
 const CLAUDE_AGENT_DRIVER: ProviderDriverKind = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const T4_HARNESS_DRIVER: ProviderDriverKind = ProviderDriverKind.make("t4");
+const CLAUDE_MANAGED_ENVIRONMENT_NAME_SET: ReadonlySet<string> = new Set(
+  CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES,
+);
+const CLAUDE_MODEL_ENVIRONMENT_NAMES = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL",
+] as const;
+const CLAUDE_EFFORT_ENVIRONMENT_NAME = "CLAUDE_CODE_EFFORT_LEVEL";
+const CLAUDE_AUTO_COMPACT_ENVIRONMENT_NAME = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const FAST_CLAUDE_MODEL_PATTERN = /haiku|flash|mini|fast|lite|nano/i;
+
+/** DeepSeek 官方域名（含子域）视为 Anthropic 兼容端点，启用其默认推理档位与多模型映射。 */
+export function isDeepSeekClaudeRelayUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  const hostname = url.hostname.toLowerCase();
+  return hostname === "api.deepseek.com" || hostname.endsWith(".deepseek.com");
+}
 
 export function providerDriverDiscoveryProtocol(
   driverKind: ProviderDriverKind | null | undefined,
@@ -200,6 +339,10 @@ export interface CliRelaySettingsDraft {
   readonly apiKey: string;
   /** apiKey 留空时是否沿用已保存的凭据。 */
   readonly keepExistingSecret: boolean;
+  /** 多模型列表；省略时保留既有模型环境变量，空数组时移除它们。 */
+  readonly models?: ReadonlyArray<string> | undefined;
+  readonly effortLevel?: string | undefined;
+  readonly autoCompactWindow?: string | undefined;
 }
 
 export function readCliRelayEnvironment(
@@ -230,12 +373,139 @@ export function readCliRelayEnvironment(
   return { baseUrl, hasApiKey };
 }
 
+function resolveClaudeFastModel(
+  baseUrl: string,
+  models: ReadonlyArray<string>,
+  primaryModel: string,
+): string {
+  const lowerPrimary = primaryModel.toLowerCase();
+  const deepSeek = isDeepSeekClaudeRelayUrl(baseUrl) || lowerPrimary.startsWith("deepseek-flash");
+  if (deepSeek && (models.includes("deepseek-flash") || lowerPrimary === "deepseek-flash[1m]")) {
+    return "deepseek-flash";
+  }
+  const matching = models.filter((model) => FAST_CLAUDE_MODEL_PATTERN.test(model));
+  const preferred = matching.find((model) => !model.toLowerCase().includes("[1m]")) ?? matching[0];
+  return preferred ?? primaryModel;
+}
+
+const preservedClaudeValue = (
+  existing: ProviderInstanceEnvironmentVariable | undefined,
+  staleDefault: string,
+): ProviderInstanceEnvironmentVariable | undefined => {
+  if (existing === undefined) return undefined;
+  if (
+    typeof existing.value === "string" &&
+    existing.value.trim().length > 0 &&
+    existing.value.trim() === staleDefault
+  ) {
+    return undefined;
+  }
+  return existing;
+};
+
+function applyClaudeRelayEnvironment(
+  variables: EnvironmentVariables,
+  draft: CliRelaySettingsDraft,
+): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
+  const baseUrl = draft.baseUrl.trim();
+  const apiKey = draft.apiKey.trim();
+  const keepExistingSecret = draft.keepExistingSecret && apiKey.length === 0;
+  const others: ProviderInstanceEnvironmentVariable[] = [];
+  const keptSecrets: ProviderInstanceEnvironmentVariable[] = [];
+  const existingManaged = new Map<string, ProviderInstanceEnvironmentVariable>();
+
+  for (const variable of variables) {
+    if (CLAUDE_MANAGED_ENVIRONMENT_NAME_SET.has(variable.name)) {
+      if (!existingManaged.has(variable.name)) existingManaged.set(variable.name, variable);
+      if (
+        (variable.name === "ANTHROPIC_AUTH_TOKEN" || variable.name === "ANTHROPIC_API_KEY") &&
+        keepExistingSecret &&
+        holdsConfiguredValue(variable)
+      ) {
+        keptSecrets.push(variable);
+      }
+      continue;
+    }
+    others.push(variable);
+  }
+
+  const next = dedupeEnvironmentVariables(others);
+  if (baseUrl.length === 0) {
+    if (apiKey.length > 0) {
+      next.push({ name: "ANTHROPIC_AUTH_TOKEN", value: apiKey, sensitive: true });
+    } else if (keepExistingSecret) {
+      next.push(...dedupeEnvironmentVariables(keptSecrets));
+    }
+    return next;
+  }
+
+  next.push({ name: "ANTHROPIC_BASE_URL", value: baseUrl, sensitive: false });
+  if (apiKey.length > 0) {
+    // 写入 ANTHROPIC_AUTH_TOKEN 时丢掉 ANTHROPIC_API_KEY，否则 Claude Code 会在两个凭据间二选一。
+    next.push({ name: "ANTHROPIC_AUTH_TOKEN", value: apiKey, sensitive: true });
+  } else if (keepExistingSecret) {
+    next.push(...dedupeEnvironmentVariables(keptSecrets));
+  }
+  const models = draft.models === undefined ? undefined : uniqueModels(draft.models);
+  if (models === undefined) {
+    for (const name of CLAUDE_MODEL_ENVIRONMENT_NAMES) {
+      const existing = existingManaged.get(name);
+      if (existing !== undefined) next.push(existing);
+    }
+  } else if (models.length > 0) {
+    const primaryModel = models[0]!;
+    const fastModel = resolveClaudeFastModel(baseUrl, models, primaryModel);
+    next.push(
+      { name: "ANTHROPIC_MODEL", value: primaryModel, sensitive: false },
+      { name: "ANTHROPIC_DEFAULT_OPUS_MODEL", value: primaryModel, sensitive: false },
+      { name: "ANTHROPIC_DEFAULT_SONNET_MODEL", value: primaryModel, sensitive: false },
+      { name: "ANTHROPIC_DEFAULT_HAIKU_MODEL", value: fastModel, sensitive: false },
+      { name: "CLAUDE_CODE_SUBAGENT_MODEL", value: fastModel, sensitive: false },
+    );
+  }
+
+  const deepSeek = isDeepSeekClaudeRelayUrl(baseUrl);
+  const effortValue =
+    draft.effortLevel?.trim() || (deepSeek ? DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL : "");
+  if (effortValue.length > 0) {
+    next.push({ name: CLAUDE_EFFORT_ENVIRONMENT_NAME, value: effortValue, sensitive: false });
+  } else if (draft.effortLevel === undefined && !deepSeek) {
+    const existing = preservedClaudeValue(
+      existingManaged.get(CLAUDE_EFFORT_ENVIRONMENT_NAME),
+      DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL,
+    );
+    if (existing !== undefined) next.push(existing);
+  }
+
+  const compactWindowValue =
+    draft.autoCompactWindow?.trim() ||
+    (deepSeek ? DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW : "");
+  if (compactWindowValue.length > 0) {
+    next.push({
+      name: CLAUDE_AUTO_COMPACT_ENVIRONMENT_NAME,
+      value: compactWindowValue,
+      sensitive: false,
+    });
+  } else if (draft.autoCompactWindow === undefined && !deepSeek) {
+    const existing = preservedClaudeValue(
+      existingManaged.get(CLAUDE_AUTO_COMPACT_ENVIRONMENT_NAME),
+      DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW,
+    );
+    if (existing !== undefined) next.push(existing);
+  }
+
+  return next;
+}
+
 export function applyCliRelayEnvironment(
   driverKind: ProviderDriverKind | null | undefined,
   existingVariables: EnvironmentVariables | null | undefined,
   draft: CliRelaySettingsDraft,
 ): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
   const variables = existingVariables ?? [];
+  if (driverKind === CLAUDE_AGENT_DRIVER) {
+    return applyClaudeRelayEnvironment(variables, draft);
+  }
   const names = relayVariableNames(driverKind);
   if (names === null) return dedupeEnvironmentVariables(variables);
 

@@ -1,3 +1,6 @@
+// 职责：添加提供方向导的纯逻辑：驱动筛选、单屏第三方预设切换、模型/环境一步组装与导航校验。
+// 边界：只依赖 @t4tools/contracts 与 providerRelay.logic，禁止引入 React、DOM、RPC 或读写实例配置。
+// 不变量：预设切换幂等且不泄露旧官方端点；claudeAgent 预设只同步自动压缩窗口；空输入不污染实例结构。
 import {
   isManagedDriverAllowed,
   ProviderDriverKind,
@@ -12,7 +15,9 @@ import {
   RELAY_STATION_PRESETS,
   applyCliRelayEnvironment,
   mergeRelayCustomModels,
+  relayPresetBaseUrl,
   type RelayStationPreset,
+  type ThirdPartyRelayRuntime,
 } from "./providerRelay.logic";
 
 export type WizardNavigation =
@@ -31,6 +36,16 @@ const PRESET_DISPLAY_NAMES: ReadonlySet<string> = new Set(
 const PRESET_DEFAULT_BASE_URLS: ReadonlySet<string> = new Set(
   RELAY_STATION_PRESETS.flatMap((preset) =>
     preset.defaultBaseUrl !== null ? [preset.defaultBaseUrl] : [],
+  ),
+);
+const PRESET_CLAUDE_BASE_URLS: ReadonlySet<string> = new Set(
+  RELAY_STATION_PRESETS.flatMap((preset) =>
+    preset.claudeBaseUrl !== null ? [preset.claudeBaseUrl] : [],
+  ),
+);
+const PRESET_CLAUDE_AUTO_COMPACT_WINDOWS: ReadonlySet<string> = new Set(
+  RELAY_STATION_PRESETS.flatMap((preset) =>
+    preset.claudeAutoCompactWindow !== null ? [preset.claudeAutoCompactWindow] : [],
   ),
 );
 
@@ -217,16 +232,26 @@ export function resetRelaySelectionForPresetSwitch(
   };
 }
 
-/** 把中转站预设写入 t4 配置草稿，保留其他字段并清理无意义空地址或旧预设官方地址。 */
+/** 把中转站预设写入配置草稿：t4 写协议/端点，claudeAgent 只同步自动压缩窗口并清掉旧预设档位。 */
 export function applyRelayStationPreset(
   existingConfig: Readonly<Record<string, unknown>> | undefined,
   preset: RelayStationPreset,
+  runtime: ThirdPartyRelayRuntime = "t4",
 ): Record<string, unknown> {
-  const next: Record<string, unknown> = {
-    ...existingConfig,
-    binaryPath: preset.binaryPath,
-    protocol: preset.protocol,
-  };
+  const next: Record<string, unknown> = { ...existingConfig };
+  if (runtime === "claudeAgent") {
+    if (preset.claudeAutoCompactWindow !== null) {
+      next.autoCompactWindow = preset.claudeAutoCompactWindow;
+    } else if (
+      typeof next.autoCompactWindow === "string" &&
+      PRESET_CLAUDE_AUTO_COMPACT_WINDOWS.has(next.autoCompactWindow.trim())
+    ) {
+      delete next.autoCompactWindow;
+    }
+    return next;
+  }
+  next.binaryPath = preset.binaryPath;
+  next.protocol = preset.protocol;
   if (preset.defaultBaseUrl !== null) {
     next.baseUrl = preset.defaultBaseUrl;
   } else if (
@@ -236,6 +261,56 @@ export function applyRelayStationPreset(
     delete next.baseUrl;
   }
   return next;
+}
+
+export function relayRuntimeForDriver(driver: ProviderDriverKind): ThirdPartyRelayRuntime | null {
+  if (driver === CLAUDE_AGENT_DRIVER_KIND) return "claudeAgent";
+  if (driver === T4_HARNESS_DRIVER_KIND) return "t4";
+  return null;
+}
+
+/** 切换预设时预填官方端点；无固定端点的预设清掉上个预设写入的官方地址，保留用户自填地址。 */
+export function applyRelayPresetBaseUrl(
+  currentBaseUrl: string,
+  preset: RelayStationPreset,
+  runtime: ThirdPartyRelayRuntime,
+): string {
+  const presetUrl = relayPresetBaseUrl(preset, runtime);
+  if (presetUrl !== null) return presetUrl;
+  const trimmed = currentBaseUrl.trim();
+  const presetUrls = runtime === "claudeAgent" ? PRESET_CLAUDE_BASE_URLS : PRESET_DEFAULT_BASE_URLS;
+  return trimmed.length === 0 || presetUrls.has(trimmed) ? "" : currentBaseUrl;
+}
+
+/** 从 Base URL 主机名推导显示名，用于未手动命名时自动预填（如 DeepSeek / OpenRouter）。 */
+export function relayLabelFromBaseUrl(baseUrl: string): string | null {
+  const trimmed = baseUrl.trim();
+  if (trimmed.length === 0) return null;
+  let hostname: string;
+  try {
+    hostname = new URL(trimmed).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (hostname.length === 0) return null;
+  if (hostname === "deepseek.com" || hostname.endsWith(".deepseek.com")) return "DeepSeek";
+  if (hostname === "openrouter.ai" || hostname.endsWith(".openrouter.ai")) return "OpenRouter";
+  if (hostname === "siliconflow.cn" || hostname.endsWith(".siliconflow.cn")) return "SiliconFlow";
+  if (hostname === "anthropic.com" || hostname.endsWith(".anthropic.com")) return "Anthropic";
+  const withoutApiPrefix = hostname.replace(/^api\./u, "");
+  return withoutApiPrefix.length > 0 ? withoutApiPrefix : hostname;
+}
+
+export function suggestRelayLabelFromBaseUrl(
+  currentLabel: string,
+  defaultLabel: string,
+  baseUrl: string,
+): string {
+  const trimmed = currentLabel.trim();
+  if (trimmed.length > 0 && trimmed !== defaultLabel.trim() && !PRESET_DISPLAY_NAMES.has(trimmed)) {
+    return currentLabel;
+  }
+  return relayLabelFromBaseUrl(baseUrl) ?? currentLabel;
 }
 
 /** 只有在用户尚未自定义非默认名称时才把预设名建议为实例标签。 */
@@ -316,23 +391,43 @@ export function buildCreateProviderInstanceConfig(
   return hasConfig ? next : undefined;
 }
 
+export interface RelayEnvironmentDraftExtras {
+  readonly models?: ReadonlyArray<string> | undefined;
+  readonly effortLevel?: string | undefined;
+  readonly autoCompactWindow?: string | undefined;
+}
+
 /** 组装新建实例的 environment；CLI 中转草稿非空时通过 applyCliRelayEnvironment 无损注入。 */
 export function buildCreateProviderInstanceEnvironment(
   driver: ProviderDriverKind,
   existingEnvironment: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined,
   relayBaseUrl: string,
   relayApiKey: string,
+  relayModelsOrExtras?: ReadonlyArray<string> | RelayEnvironmentDraftExtras,
+  maybeExtras?: Omit<RelayEnvironmentDraftExtras, "models">,
 ): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
   const existing = existingEnvironment ?? [];
   const baseUrl = relayBaseUrl.trim();
   const apiKey = relayApiKey.trim();
   const isCliRelayDriver = driver === CLAUDE_AGENT_DRIVER_KIND || driver === CODEX_DRIVER_KIND;
-  if (!isCliRelayDriver || (baseUrl.length === 0 && apiKey.length === 0)) {
-    return existing;
-  }
+  if (!isCliRelayDriver) return existing;
+
+  const extras: RelayEnvironmentDraftExtras = Array.isArray(relayModelsOrExtras)
+    ? { models: relayModelsOrExtras, ...maybeExtras }
+    : { ...relayModelsOrExtras, ...maybeExtras };
+  const hasExtras =
+    extras.models !== undefined ||
+    extras.effortLevel !== undefined ||
+    extras.autoCompactWindow !== undefined;
+  if (baseUrl.length === 0 && apiKey.length === 0 && !hasExtras) return existing;
   return applyCliRelayEnvironment(driver, existing, {
     baseUrl,
     apiKey,
     keepExistingSecret: false,
+    ...(extras.models === undefined ? {} : { models: extras.models }),
+    ...(extras.effortLevel === undefined ? {} : { effortLevel: extras.effortLevel }),
+    ...(extras.autoCompactWindow === undefined
+      ? {}
+      : { autoCompactWindow: extras.autoCompactWindow }),
   });
 }
