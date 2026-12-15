@@ -87,6 +87,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // The /ws/e2ee tunnel is built but not yet mounted in the server routes.
+        "src/e2ee/E2eeTunnel.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],

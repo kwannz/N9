@@ -20,10 +20,15 @@ export class E2eeIdentity extends Context.Service<
   }
 >()("t4/e2ee/E2eeIdentity") {}
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const keyPair = keyPairFromSecretKey(yield* secrets.getOrCreateRandom(SECRET_NAME, 32));
   return E2eeIdentity.of({ keyPair, hostKeyParam: encodeHostKeyParam(keyPair.publicKey) });
 });
 
 export const layer = Layer.effect(E2eeIdentity, make);
+
+export const layerTest = Layer.sync(E2eeIdentity, () => {
+  const keyPair = keyPairFromSecretKey(new Uint8Array(32).fill(7));
+  return E2eeIdentity.of({ keyPair, hostKeyParam: encodeHostKeyParam(keyPair.publicKey) });
+});

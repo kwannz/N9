@@ -1,5 +1,4 @@
 {
-  "3e1c44a7f23b43bb": "Hittades på den här datorn",
   "58340a699c9ec941": "Sidochatt",
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
@@ -2907,6 +2906,7 @@
     ["connectionId"],
     " är inte tillgänglig."
   ],
+  "c3bc8d5317a3c1e0": "Värden kunde inte bevisa identiteten i sin parkopplingslänk. Parkoppla den här enheten igen.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2945,6 +2945,7 @@
     ["host"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
   ],
+  "1d6f9bffcbc4e512": "Krypteringsnyckeln i parkopplingslänken är ogiltig.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11255,6 +11256,8 @@
   "14172f88d51d8511": "Misslyckad",
   "2a61b633ec5035a5": "Inga agenter än",
   "a0aa9e78b9ca9e08": "No agents match this filter",
+  "acb2dde56f6e0bf1": "Dölj",
+  "74f2a3cac928b01b": "Visa alla",
   "46a1f59b084a6fbe": "Startar",
   "9d5919ee08628e3e": "Körs",
   "e5a415ec6e6134ad": "I kö",
@@ -13381,7 +13384,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Vem som helst",
-  "74f2a3cac928b01b": "Visa alla",
   "012b7628608bc604": "Inga matchande projekt.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Tilldelad",
@@ -13762,7 +13764,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Importera projekt och deras trådar",
-  "acb2dde56f6e0bf1": "Dölj",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -19144,6 +19145,7 @@
   "8c1ea46356f640a8": "Minska intervall för leverantörens hälsokontroll",
   "a36126c542953a4f": "Intervall för leverantörens hälsokontroll i sekunder",
   "0992fd545f355637": "Öka intervall för leverantörens hälsokontroll",
+  "3e1c44a7f23b43bb": "Hittades på den här datorn",
   "dafdcff7a36c60ef": "Grok Build-konto",
   "5c1087e4c251fd0e": "Använder CURSOR_API_KEY. Ta bort den från leverantörens miljö för att logga in via webbläsaren.",
   "8692642720160391": ["Återställ leverantörsinställningar för ", ["provider"], " till standard"],

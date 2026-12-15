@@ -156,7 +156,7 @@ function differentMachineError(label: string) {
 }
 
 /** The pinned host key a pairing carries, from the input or the link's fragment. */
-export function pairingHostE2eeKey(input: PairingConnectionInput): string | undefined {
+function pairingHostE2eeKey(input: PairingConnectionInput): string | undefined {
   if (input.hostE2eeKey !== undefined) return input.hostE2eeKey;
   if (input.pairingUrl === undefined) return undefined;
   try {

@@ -1,5 +1,4 @@
 {
-  "3e1c44a7f23b43bb": "在本机检测到",
   "58340a699c9ec941": "侧聊",
   "ee478f4526b4ca8f": "会话",
   "e059497cb4d3306a": [["machine"], " 上的会话"],
@@ -2531,6 +2530,7 @@
   "1a0b465bc6ae14a6": [["host"], " 在所有已保存的路由上均无响应。"],
   "f5ab5f07f6647836": ["连接配置 ", ["connectionId"], " 不可用。"],
   "1b71a62f4551088c": ["连接凭据 ", ["connectionId"], " 不可用。"],
+  "c3bc8d5317a3c1e0": "该主机未能证明其配对链接中的身份。请重新配对此设备。",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2552,6 +2552,7 @@
   "88971f868295f5c1": ["N9 on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "配对信息无效。",
   "f0d1a3ad1f6a872f": ["该地址指向另一台机器 ", ["host"], "。请将其添加为独立环境。"],
+  "1d6f9bffcbc4e512": "配对链接中的加密密钥无效。",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "请先连接到此环境，再进行直接配对。",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -10469,6 +10470,8 @@
   "14172f88d51d8511": "失败",
   "2a61b633ec5035a5": "还没有智能体",
   "a0aa9e78b9ca9e08": "No agents match this filter",
+  "acb2dde56f6e0bf1": "隐藏",
+  "74f2a3cac928b01b": "全部显示",
   "46a1f59b084a6fbe": "正在启动",
   "9d5919ee08628e3e": "运行中",
   "e5a415ec6e6134ad": "排队中",
@@ -12505,7 +12508,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "任何人",
-  "74f2a3cac928b01b": "全部显示",
   "012b7628608bc604": "没有匹配的项目。",
   "af7eb4f9c7f0f575": "筛选条件",
   "08247dd39b0c85ff": "受理人",
@@ -12872,7 +12874,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "导入项目及其会话",
-  "acb2dde56f6e0bf1": "隐藏",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -18025,6 +18026,7 @@
   "8c1ea46356f640a8": "减小提供方健康检查间隔",
   "a36126c542953a4f": "提供方健康检查间隔（秒）",
   "0992fd545f355637": "增大提供方健康检查间隔",
+  "3e1c44a7f23b43bb": "在本机检测到",
   "dafdcff7a36c60ef": "Grok Build 账户",
   "5c1087e4c251fd0e": "正在使用 CURSOR_API_KEY。若要用浏览器登录，请从此提供方的环境中移除该变量。",
   "8692642720160391": ["重置 ", ["provider"], " 提供方设置为默认值"],

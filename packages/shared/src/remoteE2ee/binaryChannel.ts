@@ -2,7 +2,7 @@
 // 边界：纯函数，只处理帧头，不关心加密、通道生命周期或载荷。
 // 不变量：0x6d | 版本 1 | opcode Data=1/Close=2 | 保留 0 | u32 LE 通道号 1..2^32-1；不合规帧返回 null。
 
-export const BINARY_CHANNEL_HEADER_BYTES = 8;
+const BINARY_CHANNEL_HEADER_BYTES = 8;
 export const MAX_OPEN_BINARY_CHANNELS = 256;
 
 const BINARY_CHANNEL_KIND = 0x6d;
@@ -17,7 +17,7 @@ export interface BinaryChannelFrame {
   readonly payload: Uint8Array;
 }
 
-export const isBinaryChannelNumber = (value: unknown): value is number =>
+const isBinaryChannelNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 0xffffffff;
 
 export function encodeBinaryChannelFrame(frame: BinaryChannelFrame): Uint8Array {

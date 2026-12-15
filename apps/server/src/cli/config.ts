@@ -222,7 +222,7 @@ export interface CliServerFlags {
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
-  readonly requireE2ee?: Option.Option<boolean>;
+  readonly requireE2ee: Option.Option<boolean>;
 }
 
 export interface CliAuthLocationFlags {
@@ -616,6 +616,7 @@ export const resolveCliAuthConfig = (
       tailscaleServeEnabled: Option.none(),
       tailscaleServePort: Option.none(),
       lan: Option.none(),
+      requireE2ee: Option.none(),
     },
     cliLogLevel,
     options,

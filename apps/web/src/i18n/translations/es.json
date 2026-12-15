@@ -1,5 +1,4 @@
 {
-  "3e1c44a7f23b43bb": "Encontrado en este equipo",
   "58340a699c9ec941": "Chat lateral",
   "ee478f4526b4ca8f": "Hilo",
   "e059497cb4d3306a": ["Hilo en ", ["machine"]],
@@ -2902,6 +2901,7 @@
   "1a0b465bc6ae14a6": [["host"], " no respondió en ninguna de las rutas guardadas."],
   "f5ab5f07f6647836": ["El perfil de conexión ", ["connectionId"], " no está disponible."],
   "1b71a62f4551088c": ["La credencial de conexión ", ["connectionId"], " no está disponible."],
+  "c3bc8d5317a3c1e0": "Este host no demostró la identidad de su enlace de emparejamiento. Vuelve a emparejar este dispositivo.",
   "8d1b3eb52287539d": [
     "This address now runs a different N9 install (",
     ["actual"],
@@ -2940,6 +2940,7 @@
     ["host"],
     ", otra máquina. Añádela como un entorno propio."
   ],
+  "1d6f9bffcbc4e512": "La clave de cifrado del enlace de emparejamiento no es válida.",
   "188e85e6030449d9": "Only an address N9 Connect found can be paired directly.",
   "3706b4712aa54731": "Conéctate a este entorno antes de emparejar directamente.",
   "8c063b04fdc7ccca": "Connect to this environment through N9 Connect before pairing directly.",
@@ -11290,6 +11291,8 @@
   "14172f88d51d8511": "Falló",
   "2a61b633ec5035a5": "Aún no hay agentes",
   "a0aa9e78b9ca9e08": "No agents match this filter",
+  "acb2dde56f6e0bf1": "Ocultar",
+  "74f2a3cac928b01b": "Mostrar todo",
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "En ejecución",
   "e5a415ec6e6134ad": "En cola",
@@ -13427,7 +13430,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Cualquiera",
-  "74f2a3cac928b01b": "Mostrar todo",
   "012b7628608bc604": "No hay proyectos que coincidan.",
   "af7eb4f9c7f0f575": "Filtros",
   "08247dd39b0c85ff": "Asignado",
@@ -13819,7 +13821,6 @@
     ]
   ],
   "c58ba8b3cb30b7ea": "Importar proyectos y sus hilos",
-  "acb2dde56f6e0bf1": "Ocultar",
   "cd12ee95288b3b73": [
     [
       "count",
@@ -19247,6 +19248,7 @@
   "8c1ea46356f640a8": "Reducir el intervalo de comprobación de estado de proveedores",
   "a36126c542953a4f": "Intervalo de comprobación de estado de proveedores en segundos",
   "0992fd545f355637": "Aumentar el intervalo de comprobación de estado de proveedores",
+  "3e1c44a7f23b43bb": "Encontrado en este equipo",
   "dafdcff7a36c60ef": "Cuenta de Grok Build",
   "5c1087e4c251fd0e": "Usando CURSOR_API_KEY. Quítala del entorno de este proveedor para iniciar sesión en el navegador.",
   "8692642720160391": [

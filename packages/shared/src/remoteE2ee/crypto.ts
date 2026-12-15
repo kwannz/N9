@@ -24,7 +24,7 @@ export interface AesGcmProvider {
   open(key: Uint8Array, iv: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Uint8Array | null;
 }
 
-export const nobleAesGcm: AesGcmProvider = {
+const nobleAesGcm: AesGcmProvider = {
   seal: (key, iv, aad, plaintext) => gcm(key, iv, aad).encrypt(plaintext),
   open: (key, iv, aad, sealed) => {
     try {

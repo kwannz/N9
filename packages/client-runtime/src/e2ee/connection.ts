@@ -101,7 +101,7 @@ const toBytes = (data: unknown): Uint8Array | null => {
 const asArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
-export function e2eeSocketUrl(httpBaseUrl: string): string {
+function e2eeSocketUrl(httpBaseUrl: string): string {
   const url = new URL(httpBaseUrl);
   return `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}${E2EE_SOCKET_PATH}`;
 }

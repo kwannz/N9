@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import * as E2eeIdentity from "./e2ee/E2eeIdentity.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import {
   acceptsPrivateNetworkConnection,
@@ -179,6 +180,7 @@ describe("headlessServeOutput", () => {
                   };
                 }),
             }),
+            E2eeIdentity.layerTest,
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
@@ -215,6 +217,7 @@ describe("headlessServeOutput", () => {
                   expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
                 }),
             }),
+            E2eeIdentity.layerTest,
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
@@ -260,6 +263,7 @@ describe("headlessServeOutput", () => {
                   expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
                 }),
             }),
+            E2eeIdentity.layerTest,
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),

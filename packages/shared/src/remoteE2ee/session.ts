@@ -26,7 +26,6 @@ import {
   deriveKeySchedule,
   deriveSharedKey,
   keyPairFromSecretKey,
-  nobleAesGcm,
   openFrame,
   sealFrame,
 } from "./crypto.ts";
@@ -245,4 +244,4 @@ export function acceptClientHello(args: {
   };
 }
 
-export { keyPairFromSecretKey, nobleAesGcm, type AesGcmProvider, type E2eeKeyPair };
+export { keyPairFromSecretKey, type AesGcmProvider, type E2eeKeyPair };

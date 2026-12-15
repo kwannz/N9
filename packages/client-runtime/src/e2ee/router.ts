@@ -47,7 +47,7 @@ export function makeE2eeTransport(
 }
 
 /** `http(s)` origin of an HTTP or WebSocket URL; null when it is neither. */
-export function e2eeOrigin(url: string | URL): string | null {
+function e2eeOrigin(url: string | URL): string | null {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === "ws:") parsed.protocol = "http:";
@@ -230,7 +230,7 @@ function failedConnection(error: Error, refused: boolean): E2eeConnection {
 }
 
 /** Process-wide, so every HTTP client and socket factory a runtime builds sees the same pins. */
-export const defaultE2eeRouter = new E2eeRouter();
+const defaultE2eeRouter = new E2eeRouter();
 
 export class CurrentE2eeRouter extends Context.Reference<E2eeRouter>(
   "@t4tools/client-runtime/e2ee/CurrentE2eeRouter",
