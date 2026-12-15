@@ -10,6 +10,7 @@ import {
 import { makeThreadProjectionFixture } from "./test-fixtures";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as fc from "fast-check";
 import {
   scopedProjectKey,
   scopedThreadKey,
@@ -1182,6 +1183,94 @@ describe("composerDraftStore draft promotion", () => {
         backgroundSubmissionPending: true,
       }),
     ).toBeNull();
+  });
+
+  it("navigates once a routed notice commits without starting a run", () => {
+    expect(
+      resolveDraftPromotionNavigationTarget({
+        serverThreadRef: threadRef,
+        serverThread: { latestRun: null, latestUserMessageAt: null, itemCount: 1 },
+        backgroundSubmissionPending: false,
+      }),
+    ).toBe(threadRef);
+    expect(
+      resolveDraftPromotionNavigationTarget({
+        serverThreadRef: threadRef,
+        serverThread: { latestRun: preparingRun, latestUserMessageAt: null, itemCount: 1 },
+        backgroundSubmissionPending: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveDraftPromotionNavigationTarget({
+        serverThreadRef: threadRef,
+        serverThread: { latestRun: null, latestUserMessageAt: null, itemCount: 1 },
+        backgroundSubmissionPending: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("honors promotion navigation rules for every shell state combination", () => {
+    const runArb: fc.Arbitrary<NonNullable<PromotionShell["latestRun"]>> = fc.record({
+      runId: fc.constant(RunId.make("run-promotion-arbitrary")),
+      status: fc.constantFrom(
+        "preparing",
+        "queued",
+        "starting",
+        "running",
+        "waiting",
+        "completed",
+        "interrupted",
+        "failed",
+        "cancelled",
+        "rolled_back",
+      ),
+      requestedAt: fc.option(fc.constant("2026-03-29T00:00:00.000Z"), { nil: null }),
+      startedAt: fc.option(fc.constant("2026-03-29T00:00:01.000Z"), { nil: null }),
+      completedAt: fc.option(fc.constant("2026-03-29T00:00:02.000Z"), { nil: null }),
+      assistantMessageId: fc.constant(null),
+    });
+    fc.assert(
+      fc.property(
+        fc.option(runArb, { nil: null }),
+        fc.option(fc.constant("2026-03-29T00:00:00.000Z"), { nil: null }),
+        fc.nat({ max: 8 }),
+        fc.boolean(),
+        (latestRun, latestUserMessageAt, itemCount, backgroundSubmissionPending) => {
+          const target = resolveDraftPromotionNavigationTarget({
+            serverThreadRef: threadRef,
+            serverThread: { latestRun, latestUserMessageAt, itemCount },
+            backgroundSubmissionPending,
+          });
+          if (backgroundSubmissionPending) {
+            expect(target).toBeNull();
+          }
+          if (
+            latestRun !== null &&
+            latestRun.startedAt === null &&
+            latestRun.status !== "failed" &&
+            latestRun.status !== "interrupted" &&
+            latestRun.status !== "cancelled" &&
+            latestUserMessageAt === null
+          ) {
+            expect(target).toBeNull();
+          }
+          if (latestRun === null && itemCount > 0 && !backgroundSubmissionPending) {
+            expect(target).toBe(threadRef);
+          }
+          const runStarted = latestRun?.startedAt != null;
+          const startupStopped =
+            latestRun?.status === "failed" ||
+            latestRun?.status === "interrupted" ||
+            latestRun?.status === "cancelled";
+          const messagePersisted = latestUserMessageAt != null;
+          const noticeCommittedWithoutRun = latestRun === null && itemCount > 0;
+          const expected =
+            !backgroundSubmissionPending &&
+            (runStarted || startupStopped || messagePersisted || noticeCommittedWithoutRun);
+          expect(target).toBe(expected ? threadRef : null);
+        },
+      ),
+    );
   });
 
   it("marks a draft promoting when its reserved thread arrives, then finalizes into it", async () => {

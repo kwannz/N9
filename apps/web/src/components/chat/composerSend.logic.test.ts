@@ -1,9 +1,14 @@
 import { EnvironmentId, ThreadId } from "@t4tools/contracts";
 import { scopeThreadRef } from "@t4tools/client-runtime/environment";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t4tools/shared/composerContextReferences";
-import { composerDraftContentChanged, multipleModelSendBlock } from "./composerSend.logic";
+import {
+  composerDraftContentChanged,
+  isProcessRoutedTurnStartResult,
+  multipleModelSendBlock,
+} from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
@@ -62,6 +67,43 @@ it("detects draft edits during upload preparation without treating upload metada
       images: [{ ...image, file: new File(["after"], "a.png", { type: "image/png" }) }],
     }),
   ).toBe(true);
+});
+
+describe("isProcessRoutedTurnStartResult", () => {
+  it("accepts only objects whose routed flag is true", () => {
+    expect(isProcessRoutedTurnStartResult({ routed: true })).toBe(true);
+    expect(isProcessRoutedTurnStartResult({ routed: true, sequence: 3 })).toBe(true);
+    expect(isProcessRoutedTurnStartResult(null)).toBe(false);
+    expect(isProcessRoutedTurnStartResult(undefined)).toBe(false);
+    expect(isProcessRoutedTurnStartResult("routed")).toBe(false);
+    expect(isProcessRoutedTurnStartResult(1)).toBe(false);
+    expect(isProcessRoutedTurnStartResult([])).toBe(false);
+    expect(isProcessRoutedTurnStartResult({ routed: false })).toBe(false);
+    expect(isProcessRoutedTurnStartResult({ routed: 1 })).toBe(false);
+    expect(isProcessRoutedTurnStartResult({ sequence: 3 })).toBe(false);
+  });
+
+  it("returns true exactly for objects carrying routed true across arbitrary values", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.anything(),
+          fc.record({
+            routed: fc.constantFrom(true, false, 1, "true", null, undefined),
+          }),
+          fc.record({ routed: fc.constant(true), extra: fc.anything() }),
+        ),
+        (value) => {
+          const expected =
+            typeof value === "object" &&
+            value !== null &&
+            "routed" in value &&
+            value.routed === true;
+          expect(isProcessRoutedTurnStartResult(value)).toBe(expected);
+        },
+      ),
+    );
+  });
 });
 
 describe("multipleModelSendBlock", () => {
