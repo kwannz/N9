@@ -18823,7 +18823,6 @@
   "e7bfb59665bf087a": "Leave the API key empty to keep the saved one.",
   "32fe8f15072fda2e": "Keep saved API key",
   "ca4fadb0f9c2acc1": "Clear saved API key",
-  "dc3a2eb989107c35": "Save endpoint",
   "63073a9884e1b852": "No endpoint URL is saved on this instance yet.",
   "f359b98e08101146": "Temporary API key",
   "f60668b2d2684b11": "Used only for this fetch and not saved. Leave empty to use the instance's saved API key.",

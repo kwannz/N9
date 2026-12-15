@@ -194,6 +194,8 @@ export const CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES = [
   "CLAUDE_CODE_SUBAGENT_MODEL",
   "CLAUDE_CODE_EFFORT_LEVEL",
   "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+  "API_TIMEOUT_MS",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
 ] as const;
 
 const CLAUDE_AGENT_DRIVER: ProviderDriverKind = ProviderDriverKind.make("claudeAgent");
@@ -211,6 +213,10 @@ const CLAUDE_MODEL_ENVIRONMENT_NAMES = [
 ] as const;
 const CLAUDE_EFFORT_ENVIRONMENT_NAME = "CLAUDE_CODE_EFFORT_LEVEL";
 const CLAUDE_AUTO_COMPACT_ENVIRONMENT_NAME = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const CLAUDE_TIMEOUT_ENVIRONMENT_NAME = "API_TIMEOUT_MS";
+const DEEPSEEK_CLAUDE_DEFAULT_TIMEOUT_MS = "600000";
+const CLAUDE_NONESSENTIAL_TRAFFIC_ENVIRONMENT_NAME = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+const RELAY_DEFAULT_DISABLE_NONESSENTIAL_TRAFFIC = "1";
 const FAST_CLAUDE_MODEL_PATTERN = /haiku|flash|mini|fast|lite|nano/i;
 
 /** DeepSeek 官方域名（含子域）视为 Anthropic 兼容端点，启用其默认推理档位与多模型映射。 */
@@ -429,6 +435,11 @@ function applyClaudeRelayEnvironment(
     others.push(variable);
   }
 
+  const existingTimeout = preservedClaudeValue(
+    existingManaged.get(CLAUDE_TIMEOUT_ENVIRONMENT_NAME),
+    DEEPSEEK_CLAUDE_DEFAULT_TIMEOUT_MS,
+  );
+  const existingTraffic = existingManaged.get(CLAUDE_NONESSENTIAL_TRAFFIC_ENVIRONMENT_NAME);
   const next = dedupeEnvironmentVariables(others);
   if (baseUrl.length === 0) {
     if (apiKey.length > 0) {
@@ -436,6 +447,13 @@ function applyClaudeRelayEnvironment(
     } else if (keepExistingSecret) {
       next.push(...dedupeEnvironmentVariables(keptSecrets));
     }
+    // 清除中转只丢托管默认值；用户自定义的超时与流量开关保留。
+    const customTraffic = preservedClaudeValue(
+      existingTraffic,
+      RELAY_DEFAULT_DISABLE_NONESSENTIAL_TRAFFIC,
+    );
+    if (existingTimeout !== undefined) next.push(existingTimeout);
+    if (customTraffic !== undefined) next.push(customTraffic);
     return next;
   }
 
@@ -493,6 +511,23 @@ function applyClaudeRelayEnvironment(
     );
     if (existing !== undefined) next.push(existing);
   }
+
+  if (existingTimeout !== undefined) {
+    next.push(existingTimeout);
+  } else if (deepSeek) {
+    next.push({
+      name: CLAUDE_TIMEOUT_ENVIRONMENT_NAME,
+      value: DEEPSEEK_CLAUDE_DEFAULT_TIMEOUT_MS,
+      sensitive: false,
+    });
+  }
+  next.push(
+    existingTraffic ?? {
+      name: CLAUDE_NONESSENTIAL_TRAFFIC_ENVIRONMENT_NAME,
+      value: RELAY_DEFAULT_DISABLE_NONESSENTIAL_TRAFFIC,
+      sensitive: false,
+    },
+  );
 
   return next;
 }

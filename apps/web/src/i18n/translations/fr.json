@@ -19113,7 +19113,6 @@
   "e7bfb59665bf087a": "Laissez la clé API vide pour conserver celle qui est enregistrée.",
   "32fe8f15072fda2e": "Conserver la clé API enregistrée",
   "ca4fadb0f9c2acc1": "Effacer la clé API enregistrée",
-  "dc3a2eb989107c35": "Enregistrer l’endpoint",
   "63073a9884e1b852": "Aucune URL de point de connexion n'est encore enregistrée sur cette instance.",
   "f359b98e08101146": "Clé API temporaire",
   "f60668b2d2684b11": "Utilisée uniquement pour cette récupération et non enregistrée. Laissez vide pour utiliser la clé API enregistrée de l'instance.",

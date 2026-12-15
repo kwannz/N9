@@ -1,6 +1,7 @@
 // 职责：提供方实例卡片：状态/身份/运行配置/环境变量/模型同步与第三方 API 快速保存。
 // 边界：只经 onUpdate/onUpdateEnvironment 写回实例；托管环境变量名与预设模型逻辑复用纯逻辑模块。
-// 不变量：Environment 区隐藏托管中转变量且编辑自定义变量时原样保留；端点保存与模型同步同时写入环境与 customModels。
+// 不变量：Environment 区隐藏托管中转变量且编辑自定义变量时原样保留；中转卡片唯一的保存按钮原子写入环境与 customModels；
+// 模型列表以服务端顺序为准，不得把服务端置顶的自定义模型挪到内置模型之后。
 import { Spinner } from "~/components/ui/spinner";
 
 import {
@@ -18,7 +19,6 @@ import {
   LockIcon,
   LockOpenIcon,
 } from "lucide-react";
-import * as Arr from "effect/Array";
 import { Fragment, useId, useState, type ReactElement, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
@@ -263,35 +263,47 @@ export function buildProviderRelaySyncInstanceUpdate(
   } as ProviderInstanceConfig;
 }
 
-function deriveProviderModelsForDisplay(input: {
+/** 服务端顺序为准：服务端置顶的自定义模型（含 isDefault）原位保留并合并本地名称/能力/窗口；
+ * 尚未进入快照的本地自定义模型补在前导自定义模型之后，否则追加到末尾。 */
+export function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
   readonly customModels: ReadonlyArray<CustomModelWithWindow>;
-}): ReadonlyArray<ServerProviderModel> {
-  const liveCustomModels = Arr.filter(input.liveModels ?? [], (model) => model.isCustom);
-  // 直连 slug 后写入，确保别名（如裸 deepseek-flash）不会覆盖同名的快照模型。
-  const liveCustomModelsBySlug = new Map([
-    ...Arr.flatMap(liveCustomModels, (model) =>
-      (model.aliases ?? []).map((alias) => [alias, model] as const),
-    ),
-    ...liveCustomModels.map((model) => [model.slug, model] as const),
-  ]);
-  const serverModels = input.liveModels?.filter((model) => !model.isCustom) ?? [];
-  const serverSlugs = new Set(serverModels.map((model) => model.slug));
-  const customModels = input.customModels.flatMap((entry) =>
-    serverSlugs.has(entry.slug)
+}): ReadonlyArray<ServerProviderModel & { readonly contextWindow?: number }> {
+  const liveModels = input.liveModels ?? [];
+  const customBySlug = new Map(input.customModels.map((entry) => [entry.slug, entry] as const));
+  const customByLowerSlug = new Map(
+    input.customModels.map((entry) => [entry.slug.toLowerCase(), entry] as const),
+  );
+  const shownSlugs = new Set<string>();
+  const merged = liveModels.map((model) => {
+    const entry = customBySlug.get(model.slug) ?? customByLowerSlug.get(model.slug.toLowerCase());
+    if (entry === undefined) return model;
+    shownSlugs.add(entry.slug);
+    if (!model.isCustom) return model;
+    return {
+      ...model,
+      name: entry.name,
+      capabilities: entry.capabilities ?? model.capabilities,
+      ...(entry.contextWindow === undefined ? {} : { contextWindow: entry.contextWindow }),
+    };
+  });
+  const pending = input.customModels.flatMap((entry) =>
+    shownSlugs.has(entry.slug)
       ? []
       : [
           {
             slug: entry.slug,
             name: entry.name,
             isCustom: true,
-            capabilities:
-              entry.capabilities ?? liveCustomModelsBySlug.get(entry.slug)?.capabilities ?? null,
+            capabilities: entry.capabilities,
             ...(entry.contextWindow === undefined ? {} : { contextWindow: entry.contextWindow }),
           },
         ],
   );
-  return [...serverModels, ...customModels];
+  if (liveModels[0]?.isCustom !== true) return [...merged, ...pending];
+  const firstBuiltIn = liveModels.findIndex((model) => !model.isCustom);
+  const insertAt = firstBuiltIn < 0 ? merged.length : firstBuiltIn;
+  return [...merged.slice(0, insertAt), ...pending, ...merged.slice(insertAt)];
 }
 
 function ProviderAuthEmail(props: { readonly email: string | undefined }) {
@@ -915,6 +927,9 @@ function useCustomModelSaves(
 
 const CODEX_RELAY_ENVIRONMENT_NAMES = ["OPENAI_BASE_URL", "OPENAI_API_KEY"] as const;
 
+const hostnameOf = (url: string): string | null =>
+  url.length > 0 && URL.canParse(url) ? new URL(url).hostname || null : null;
+
 function ProviderRelayModelSync(props: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
@@ -934,6 +949,8 @@ function ProviderRelayModelSync(props: {
   readonly disabled: boolean;
   readonly managedReason?: string | undefined;
   readonly usesSecretReference?: boolean | undefined;
+  /** 实例当前实际请求的端点（如来自 ~/.claude/settings.json），未保存 Base URL 时用于拉取模型。 */
+  readonly inheritedEndpoint?: string | undefined;
 }) {
   const gt = useGT();
   const canManageProviders = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
@@ -954,7 +971,6 @@ function ProviderRelayModelSync(props: {
   const [clearSavedCliKey, setClearSavedCliKey] = useState(false);
   const [seenCliBaseUrl, setSeenCliBaseUrl] = useState(storedCliRelay.baseUrl);
   const [seenCliHasApiKey, setSeenCliHasApiKey] = useState(storedCliRelay.hasApiKey);
-  const [savingCliEndpoint, setSavingCliEndpoint] = useState(false);
   const storedSlugs = props.customModels.map((entry) => entry.slug);
   const storedSlugsKey = JSON.stringify(storedSlugs);
   const [modelDraft, setModelDraft] = useState({
@@ -1021,7 +1037,9 @@ function ProviderRelayModelSync(props: {
   };
 
   const handleApplySelectedModels = async () => {
-    if (editingDisabled || applyingModels || !canManageProviders) return;
+    if (editingDisabled || applyingModels || cliBaseUrlError !== null || !canManageProviders) {
+      return;
+    }
     const effectiveSlugs = mergeCustomRelayModels(
       draftSlugs,
       parseManualRelayModelInput(manualDraft),
@@ -1043,7 +1061,7 @@ function ProviderRelayModelSync(props: {
       storedCliRelay.baseUrl.length > 0 ||
       storedCliRelay.hasApiKey;
     const nextEnvironment =
-      isCliRelay && cliBaseUrlError === null && hasRelayInput
+      isCliRelay && hasRelayInput
         ? applyCliRelayEnvironment(props.driverKind, props.environment, {
             baseUrl,
             apiKey,
@@ -1068,51 +1086,6 @@ function ProviderRelayModelSync(props: {
     }
   };
 
-  const handleSaveCliEndpoint = async () => {
-    if (
-      !isCliRelay ||
-      cliBaseUrlError !== null ||
-      editingDisabled ||
-      savingCliEndpoint ||
-      !canManageProviders
-    )
-      return;
-    const baseUrl = cliBaseUrlDraft.trim();
-    const apiKey = cliApiKeyDraft.trim();
-    const effectiveSlugs = mergeCustomRelayModels(
-      draftSlugs,
-      parseManualRelayModelInput(manualDraft),
-    );
-    const nextEnvironment = applyCliRelayEnvironment(props.driverKind, props.environment, {
-      baseUrl,
-      apiKey,
-      keepExistingSecret: storedCliRelay.hasApiKey && !clearSavedCliKey,
-      models: effectiveSlugs,
-    });
-    const nextModels = readCustomModelsWithWindow(
-      mergeRelayCustomModels({
-        existingCustomModels: props.customModels,
-        selectedSlugs: effectiveSlugs,
-        discoveredMetadataById: new Map(
-          discoveredModels.map((model) => [model.id, model] as const),
-        ),
-      }),
-    );
-    setSavingCliEndpoint(true);
-    const saved = await props.onSyncRelay({
-      customModels: nextModels,
-      environment: nextEnvironment,
-    });
-    setSavingCliEndpoint(false);
-    if (saved) {
-      setCliBaseUrlDraft(baseUrl);
-      setCliApiKeyDraft("");
-      setClearSavedCliKey(false);
-      setModelDraft({ key: storedSlugsKey, slugs: effectiveSlugs });
-      setManualDraft("");
-    }
-  };
-
   const handleNormalizedBaseUrl = (url: string) => {
     if (editingDisabled || !canManageProviders) return;
     if (isCliRelay) {
@@ -1128,7 +1101,14 @@ function ProviderRelayModelSync(props: {
     void props.onUpdateConfigKey("baseUrl", url);
   };
 
-  const discoveryBaseUrl = isCliRelay ? cliBaseUrlDraft : props.baseUrl;
+  const ownBaseUrl = (isCliRelay ? cliBaseUrlDraft : props.baseUrl).trim();
+  const inheritedEndpoint = props.inheritedEndpoint?.trim() ?? "";
+  // 仅在实例没有任何自有 Base URL 时借用继承端点拉取；归一化结果不写回，避免把继承配置静默固化为中转。
+  const usesInheritedEndpoint =
+    ownBaseUrl.length === 0 && (!isCliRelay || storedCliRelay.baseUrl.length === 0);
+  const borrowedEndpoint = usesInheritedEndpoint ? inheritedEndpoint : "";
+  const discoveryBaseUrl = borrowedEndpoint || ownBaseUrl;
+  const endpointHostname = hostnameOf(props.baseUrl.trim() || inheritedEndpoint);
   const discoveryApiKey = isCliRelay
     ? cliApiKeyDraft.trim().length > 0
       ? cliApiKeyDraft
@@ -1155,8 +1135,13 @@ function ProviderRelayModelSync(props: {
             />
           }
         >
-          <span>
+          <span className="flex min-w-0 items-center gap-2">
             <T>Third-party API & model sync</T>
+            {endpointHostname === null ? null : (
+              <code className="truncate rounded bg-muted px-1.5 py-0.5 text-2xs font-normal text-muted-foreground">
+                {endpointHostname}
+              </code>
+            )}
           </span>
           <ChevronDownIcon
             aria-hidden
@@ -1166,10 +1151,7 @@ function ProviderRelayModelSync(props: {
         <CollapsiblePanel>
           <div className="grid gap-3 border-t border-border/70 p-3">
             {isCliRelay ? (
-              <div className="grid gap-2 rounded-md border border-border/70 p-2.5">
-                <p className="text-xs font-medium text-foreground">
-                  <T>Custom relay endpoint (Base URL / API Key)</T>
-                </p>
+              <>
                 {props.driverKind === "claudeAgent" ? (
                   <div className="flex flex-wrap gap-1.5">
                     {relayPresetsForRuntime("claudeAgent").map((preset) => (
@@ -1197,9 +1179,10 @@ function ProviderRelayModelSync(props: {
                     disabled={editingDisabled}
                     onChange={(event) => setCliBaseUrlDraft(event.target.value)}
                     placeholder={
-                      props.protocol === "anthropic"
+                      borrowedEndpoint ||
+                      (props.protocol === "anthropic"
                         ? gt`https://api.deepseek.com/anthropic`
-                        : gt`https://api.example.com/v1`
+                        : gt`https://api.example.com/v1`)
                     }
                     spellCheck={false}
                     aria-invalid={cliBaseUrlError !== null || undefined}
@@ -1245,19 +1228,7 @@ function ProviderRelayModelSync(props: {
                     </div>
                   ) : null}
                 </div>
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={editingDisabled || savingCliEndpoint || cliBaseUrlError !== null}
-                    onClick={() => void handleSaveCliEndpoint()}
-                  >
-                    {savingCliEndpoint ? <Spinner /> : null}
-                    <T>Save endpoint</T>
-                  </Button>
-                </div>
-              </div>
+              </>
             ) : (
               <>
                 <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
@@ -1299,20 +1270,24 @@ function ProviderRelayModelSync(props: {
               onChangeSelectedModels={handleSelectedModelsChange}
               onDiscoveredModelsChange={handleDiscoveredModelsChange}
               onDraftInputChange={handleDraftInputChange}
-              onNormalizedBaseUrl={handleNormalizedBaseUrl}
+              onNormalizedBaseUrl={borrowedEndpoint ? undefined : handleNormalizedBaseUrl}
               disabled={editingDisabled}
             />
             <div className="flex justify-end">
               <Button
                 type="button"
                 size="xs"
-                disabled={editingDisabled || applyingModels}
+                disabled={editingDisabled || applyingModels || cliBaseUrlError !== null}
                 onClick={() => void handleApplySelectedModels()}
               >
                 {applyingModels ? <Spinner /> : null}
-                <T>
-                  Apply selected models (<Var>{effectiveDraftSlugs.length}</Var>)
-                </T>
+                {isCliRelay ? (
+                  <T>Save</T>
+                ) : (
+                  <T>
+                    Apply selected models (<Var>{effectiveDraftSlugs.length}</Var>)
+                  </T>
+                )}
               </Button>
             </div>
           </div>
@@ -2174,6 +2149,7 @@ export function ProviderInstanceCard({
                 onUpdateEnvironment={updateEnvironment}
                 disabled={readOnly || relayLocked}
                 managedReason={relayManagedReason}
+                inheritedEndpoint={liveProvider?.auth.endpoint}
               />
             ) : null}
             <ProviderModelsSection
