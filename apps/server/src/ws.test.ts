@@ -5369,6 +5369,7 @@ it.effect(
       };
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.succeed(false) }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
@@ -5398,7 +5399,8 @@ it.effect(
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
-          dispatch: () => Effect.succeed({ sequence: 7 } as never),
+          dispatch: () =>
+            Effect.succeed({ sequence: 7, storedEvents: [], replayed: false } as never),
           getThreadShell: (id) =>
             Effect.succeed({
               id,
@@ -5512,12 +5514,25 @@ it.effect(
 
       assert.deepEqual(
         yield* dispatch(generatorThreadId, CommandId.make("command-auto-route-generator")),
-        { sequence: 7 },
+        { sequence: 7, routed: true },
       );
       assert.deepEqual(
         yield* dispatch(providerThreadId, CommandId.make("command-auto-route-provider")),
-        { sequence: 7 },
+        { sequence: 7, routed: true },
       );
+      const ordinary = yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+        type: "message.dispatch",
+        commandId: CommandId.make("command-auto-route-ordinary"),
+        threadId: providerThreadId,
+        messageId: MessageId.make("message-auto-route-ordinary"),
+        text: "/help",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      assert.strictEqual(ordinary.sequence, 7);
+      assert.isUndefined(ordinary.routed);
 
       expect(starts.map((entry) => entry.workflow)).toEqual(["process-bug-fix", "process-feature"]);
       expect(generatorRequests).toHaveLength(1);
@@ -5747,7 +5762,7 @@ it.effect(
           yield* requirementsClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
             command(CommandId.make("command-auto-route-requirements")),
           ),
-          { sequence: 7 },
+          { sequence: 7, routed: true },
         );
         expect(requirementsStarts.map((entry) => entry.workflow)).toEqual(["process-bug-fix"]);
         expect(generatorRequests).toEqual([
@@ -5791,7 +5806,7 @@ it.effect(
           yield* fallbackClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
             command(CommandId.make("command-auto-route-requirements-fallback")),
           ),
-          { sequence: 7 },
+          { sequence: 7, routed: true },
         );
         expect(fallbackStarts.map((entry) => entry.workflow)).toEqual(["process-refactoring"]);
         expect(providerCalls).toHaveLength(0);
@@ -6101,6 +6116,7 @@ it.effect(
       assert.lengthOf(fixture.snapshotCalls, 1);
       assert.equal(fixture.snapshotCalls[0]?.threadId, result.threadId);
       assert.equal(result.sequence, 7);
+      assert.strictEqual(result.routed, true);
       assert.deepEqual(
         fixture.notices.map((notice) => notice.type),
         ["thread.notice"],
@@ -6160,7 +6176,7 @@ it.effect("launchThread in a Scratch project keeps the ordinary conversation pat
       isScratch: true,
     });
     const client = yield* makeLaunchRouteRpcClient(fixture.services);
-    yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+    const result = yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
       commandId: CommandId.make("launch:scratch"),
       projectId,
       title: "Fix the bug",
@@ -6170,6 +6186,7 @@ it.effect("launchThread in a Scratch project keeps the ordinary conversation pat
       workspaceStrategy: { type: "root" },
       initialMessage: { text: "Fix the bug", attachments: [] },
     });
+    assert.isUndefined(result.routed);
     assert.lengthOf(fixture.launches, 1);
     assert.equal(fixture.launches[0]?.initialMessage?.text, "Fix the bug");
     assert.lengthOf(fixture.strategyCalls, 1);
@@ -6391,7 +6408,7 @@ it.effect(
           creationSource: "web",
           dispatchMode: { type: "start_immediately" },
         }),
-        { sequence: 7 },
+        { sequence: 7, routed: true },
       );
       assert.deepEqual(starts, ["process-bug-fix"]);
       assert.lengthOf(piTextCalls, 0);
@@ -6573,7 +6590,7 @@ it.effect(
           creationSource: "web",
           dispatchMode: { type: "start_immediately" },
         }),
-        { sequence: 7 },
+        { sequence: 7, routed: true },
       );
       assert.deepEqual(starts, ["process-bug-fix"]);
       assert.deepEqual(

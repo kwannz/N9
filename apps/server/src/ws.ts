@@ -3363,7 +3363,11 @@ export const layerWsRpc = (
                       ? Effect.void
                       : recordClientCommandAnalytics(command),
                   ),
-                  Effect.map((result) => ({ sequence: result.sequence })),
+                  Effect.map((result) =>
+                    "routed" in result
+                      ? { sequence: result.sequence, routed: true as const }
+                      : { sequence: result.sequence },
+                  ),
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
                     const detail = userFacingDispatchErrorMessage(cause);
@@ -3849,6 +3853,7 @@ export const layerWsRpc = (
                               routed.sequence,
                               snapshot.snapshotSequence,
                             ),
+                            routed: true as const,
                             projection: projectThreadProjectionForWire(snapshot.projection),
                           };
                         }

@@ -4710,11 +4710,15 @@ export const OrchestrationV2ThreadLaunchResult = Schema.Struct({
   resumed: Schema.Boolean,
   /** The initial message's commit sequence. Older servers omit it. */
   sequence: Schema.optionalKey(NonNegativeInt),
+  /** A process workflow took over the initial message instead of a normal run. */
+  routed: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2ThreadLaunchResult = typeof OrchestrationV2ThreadLaunchResult.Type;
 
 export const OrchestrationV2DispatchCommandResult = Schema.Struct({
   sequence: NonNegativeInt,
+  /** A process workflow took over the message instead of dispatching a normal turn. */
+  routed: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2DispatchCommandResult = typeof OrchestrationV2DispatchCommandResult.Type;
 

@@ -52,6 +52,56 @@ export const ClarificationResultSchema: Schema.Codec<ClarificationResult> = Sche
   ClarificationReadySchema,
 ]);
 
+export const ClarificationAgentOutputSchema = Schema.Struct({
+  status: Schema.Literals(["ask", "ready"]),
+  question: Schema.optional(Schema.String),
+  recommendedChoice: Schema.optional(Schema.String),
+  otherChoices: Schema.optional(Schema.Array(Schema.String)),
+  rationale: Schema.optional(Schema.String),
+  slug: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  specMarkdown: Schema.optional(Schema.String),
+  proposedScripts: Schema.optional(Schema.Array(ProposedScriptSchema)),
+});
+export type ClarificationAgentOutput = typeof ClarificationAgentOutputSchema.Type;
+
+const hasText = (value: string | undefined): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+export const normalizeClarificationAgentOutput = (
+  raw: ClarificationAgentOutput,
+): ClarificationResult | { readonly invalidReason: string } => {
+  if (raw.status === "ask") {
+    const { question, recommendedChoice, rationale } = raw;
+    if (!hasText(question) || !hasText(recommendedChoice) || !hasText(rationale)) {
+      return {
+        invalidReason: "Clarification evaluation failed: incomplete ask output.",
+      };
+    }
+    return {
+      status: "ask",
+      question,
+      recommendedChoice,
+      otherChoices: raw.otherChoices ?? [],
+      rationale,
+    };
+  }
+  const { slug, title, specMarkdown } = raw;
+  if (!hasText(slug) || !hasText(title) || !hasText(specMarkdown)) {
+    return {
+      invalidReason: "Clarification evaluation failed: incomplete ready output.",
+    };
+  }
+  const proposedScripts = raw.proposedScripts ?? undefined;
+  return {
+    status: "ready",
+    slug,
+    title,
+    specMarkdown,
+    ...(proposedScripts === undefined ? {} : { proposedScripts }),
+  };
+};
+
 export const ApprovedSpecSchema: Schema.Codec<ApprovedSpec> = Schema.Struct({
   slug: Schema.String,
   title: Schema.String,
@@ -232,7 +282,7 @@ export const makeWorkflowClarifyExecutor = (input: {
           ? {
               thread: evalThread,
               brief,
-              returns: ClarificationResultSchema,
+              returns: ClarificationAgentOutputSchema,
             }
           : input.project !== undefined && model !== undefined
             ? {
@@ -244,20 +294,22 @@ export const makeWorkflowClarifyExecutor = (input: {
                   : {}),
                 ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
                 brief,
-                returns: ClarificationResultSchema,
+                returns: ClarificationAgentOutputSchema,
               }
             : {
                 thread: input.thread,
                 brief,
-                returns: ClarificationResultSchema,
+                returns: ClarificationAgentOutputSchema,
               };
       return agent.try(`clarify/evaluate/${evalInput.qaHistory.length}`, options).pipe(
         Effect.flatMap((outcome) => {
           if (outcome.outcome !== "done") {
             return stop(`Clarification evaluation failed: ${outcome.reason}`);
           }
+          const normalized = normalizeClarificationAgentOutput(outcome.value);
+          if ("invalidReason" in normalized) return stop(normalized.invalidReason);
           if (outcome.thread.threadId !== "") evalThread = outcome.thread;
-          return Effect.succeed(outcome.value);
+          return Effect.succeed(normalized);
         }),
       );
     },
