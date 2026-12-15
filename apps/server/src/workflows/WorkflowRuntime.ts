@@ -36,6 +36,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import { randomUuidV4 } from "@t4tools/provider-core/server/randomUuid";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1164,17 +1165,16 @@ const makeWorkflowProjectBridgeLayer = (
                     runOnWorktreeCreate: false,
                   });
                 }
-                return projectService.value
-                  .update({
-                    commandId: CommandId.make(
-                      `greenfield-sync-scripts:${input.projectId}:${input.scripts
-                        .map((script) => `${script.id}=${encodeURIComponent(script.command)}`)
-                        .join("&")}`,
-                    ),
+                return Effect.gen(function* () {
+                  const commandId = CommandId.make(
+                    `greenfield-sync-scripts:${yield* randomUuidV4}`,
+                  );
+                  yield* projectService.value.update({
+                    commandId,
                     projectId: ProjectId.make(input.projectId),
                     scripts: [...scripts.values()],
-                  })
-                  .pipe(Effect.asVoid);
+                  });
+                });
               }),
               Effect.ignore,
             );

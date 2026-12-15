@@ -1541,7 +1541,8 @@ const snapshotSupportsTextGeneration = (snapshot: ServerProvider, model: string)
   ) {
     return false;
   }
-  return modelSupportsTextGeneration(snapshot.models.find((candidate) => candidate.slug === model));
+  const listed = snapshot.models.find((candidate) => candidate.slug === model);
+  return listed === undefined || modelSupportsTextGeneration(listed);
 };
 
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
@@ -3843,6 +3844,11 @@ export const layerWsRpc = (
                             );
                           return {
                             ...launched,
+                            sequence: Math.max(
+                              launched.sequence ?? 0,
+                              routed.sequence,
+                              snapshot.snapshotSequence,
+                            ),
                             projection: projectThreadProjectionForWire(snapshot.projection),
                           };
                         }

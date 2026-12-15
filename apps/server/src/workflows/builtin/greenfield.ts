@@ -1049,7 +1049,12 @@ export const makeWorkflowGreenfieldExecutor = (
       { returns: Schema.Void },
       Effect.gen(function* () {
         const bridge = yield* Effect.serviceOption(WorkflowProjectBridge);
-        if (Option.isSome(bridge)) yield* bridge.value.postThreadNotice(input);
+        if (Option.isSome(bridge)) {
+          yield* bridge.value.postThreadNotice({
+            ...input,
+            stepKey: `${runId}:${input.stepKey}`,
+          });
+        }
       }),
     ),
   cleanup: (input) =>

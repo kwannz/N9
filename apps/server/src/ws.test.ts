@@ -6100,6 +6100,7 @@ it.effect(
       );
       assert.lengthOf(fixture.snapshotCalls, 1);
       assert.equal(fixture.snapshotCalls[0]?.threadId, result.threadId);
+      assert.equal(result.sequence, 7);
       assert.deepEqual(
         fixture.notices.map((notice) => notice.type),
         ["thread.notice"],
@@ -6401,6 +6402,183 @@ it.effect(
       });
       expect(codexTextCalls[0]?.prompt).toContain(
         'Put only the chosen process word in the "transcription" field.',
+      );
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect(
+  "auto-route classifies roleModels whose slug is not enumerated in the provider snapshot",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t4-auto-route-unlisted-",
+      });
+      yield* fileSystem.writeFileString(path.join(workspaceRoot, "package.json"), "{}");
+      const projectId = ProjectId.make("project:auto-route-unlisted");
+      const threadId = ThreadId.make("thread-auto-route-unlisted");
+      const instanceId = ProviderInstanceId.make("codex-ready");
+      const threadModel = { instanceId, model: "listed-model" };
+      const customRoleModel = "custom-unlisted-model";
+      const snapshot: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-11-01T00:00:00.000Z",
+        models: [
+          {
+            slug: "listed-model",
+            name: "Listed Model",
+            isCustom: true,
+            supportsTextGeneration: true,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+        supportsTextGeneration: true,
+      };
+      const starts: Array<string> = [];
+      const requests: Array<{
+        readonly modelSelection: {
+          readonly instanceId: ProviderInstanceId;
+          readonly model: string;
+        };
+      }> = [];
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([snapshot]),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+          latestApplicationSequence: Effect.succeed(7),
+        }),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(Workflows.Workflows)({
+          start: (workflow) => Effect.sync(() => (starts.push(workflow), { runId: "run-routed" })),
+          started: () => Effect.succeed(false),
+          about: () => Effect.succeed({ runs: [], questions: [] } as never),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          dispatch: () => Effect.succeed({ sequence: 7 } as never),
+          getThreadShell: () =>
+            Effect.succeed({
+              id: threadId,
+              projectId,
+              runtimeMode: "approval-required",
+              branch: null,
+              worktreePath: workspaceRoot,
+              modelSelection: threadModel,
+            } as never),
+          getProjectThreadRecords: () => Effect.succeed({ messages: [] } as never),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getShell: () => Effect.succeedNone,
+          getById: () =>
+            Effect.succeedSome({
+              id: projectId,
+              title: "Unlisted",
+              workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-11-01T00:00:00.000Z",
+              updatedAt: "2026-11-01T00:00:00.000Z",
+              deletedAt: null,
+            } as never),
+        }),
+        ServerSettings.layerTest({
+          workflowsEnabled: true,
+          processModeDefault: true,
+          roleModels: `judgment and prose: ${customRoleModel}`,
+          providerInstances: {
+            [instanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              config: {},
+            },
+          },
+        }),
+        Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          getInstance: (instance) =>
+            Effect.succeed(
+              instance === instanceId
+                ? ({
+                    instanceId,
+                    driverKind: ProviderDriverKind.make("codex"),
+                    snapshot: { getSnapshot: Effect.succeed(snapshot) },
+                    textGeneration: {
+                      generateTranscriptionPostProcessing: (input: {
+                        readonly modelSelection: {
+                          readonly instanceId: ProviderInstanceId;
+                          readonly model: string;
+                        };
+                      }) => {
+                        requests.push({ modelSelection: input.modelSelection });
+                        return Effect.succeed({ transcription: "bug-fix" });
+                      },
+                    },
+                  } as unknown as ProviderInstance)
+                : undefined,
+            ),
+        }),
+      );
+      const client = yield* RpcTest.makeClient(dispatchCommandRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("auto-route-unlisted-test"),
+              subject: "auto-route-unlisted-test",
+              method: "browser-session-cookie",
+              scopes: [AuthOrchestrationOperateScope],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+          ),
+        ),
+      );
+      assert.deepEqual(
+        yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "message.dispatch",
+          commandId: CommandId.make("command-auto-route-unlisted"),
+          threadId,
+          messageId: MessageId.make("message-auto-route-unlisted"),
+          text: "Fix the checkout loop",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        }),
+        { sequence: 7 },
+      );
+      assert.deepEqual(starts, ["process-bug-fix"]);
+      assert.deepEqual(
+        requests.map((entry) => entry.modelSelection),
+        [{ instanceId, model: customRoleModel }],
       );
     }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
