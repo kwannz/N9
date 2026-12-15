@@ -14195,5 +14195,17 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "512b0f35cc811e9b": "Indisponível em uma conexão criptografada.",
+  "3e5a207ad5b8ec26": "Este arquivo está em uma conexão criptografada, então o link dele não pode sair do app.",
+  "a2c5815b81a6bfb8": "Não foi possível compartilhar o link",
+  "dba9786c368f62c4": "O visualizador do navegador ainda não está disponível em uma conexão criptografada.",
+  "aa9512dad4ce927a": "A transmissão do dispositivo ainda não está disponível em uma conexão criptografada.",
+  "64cbe283fbec3f62": "Compartilhe com outro app para reproduzir.",
+  "926968a8a06677dc": ["Criptografado com a chave de ", ["origin"], ", não deste endereço."],
+  "c797e546fd1a85ed": "Criptografado de ponta a ponta com a chave do host escaneada.",
+  "c3bc8d5317a3c1e0": "Este host não comprovou a identidade do link de pareamento. Pareie este dispositivo novamente.",
+  "8f00fcf600341b1a": "A chave de criptografia salva desta conexão é inválida. Pareie este dispositivo novamente.",
+  "3aaf0f98a133a356": "Este app não consegue abrir conexões criptografadas com este host.",
+  "1d6f9bffcbc4e512": "A chave de criptografia do link de pareamento é inválida."
 }

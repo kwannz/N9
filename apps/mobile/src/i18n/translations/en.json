@@ -14002,5 +14002,17 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "512b0f35cc811e9b": "Not available over an encrypted connection.",
+  "3e5a207ad5b8ec26": "This file is on an encrypted connection, so its link cannot leave the app.",
+  "a2c5815b81a6bfb8": "Could not share link",
+  "dba9786c368f62c4": "The browser viewer is not available over an encrypted connection yet.",
+  "aa9512dad4ce927a": "The device stream is not available over an encrypted connection yet.",
+  "64cbe283fbec3f62": "Share it to another app to play it.",
+  "926968a8a06677dc": ["Encrypted with the key from ", ["origin"], ", not this address."],
+  "c797e546fd1a85ed": "End-to-end encrypted with the scanned host key.",
+  "c3bc8d5317a3c1e0": "This host did not prove the identity in its pairing link. Pair this device again.",
+  "8f00fcf600341b1a": "This connection's saved encryption key is invalid. Pair this device again.",
+  "3aaf0f98a133a356": "This app cannot open encrypted connections to this host.",
+  "1d6f9bffcbc4e512": "The pairing link's encryption key is invalid."
 }

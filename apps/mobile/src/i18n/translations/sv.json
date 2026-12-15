@@ -14070,5 +14070,17 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "512b0f35cc811e9b": "Inte tillgängligt över en krypterad anslutning.",
+  "3e5a207ad5b8ec26": "Den här filen finns på en krypterad anslutning, så länken kan inte lämna appen.",
+  "a2c5815b81a6bfb8": "Det gick inte att dela länken",
+  "dba9786c368f62c4": "Webbläsarvisaren är ännu inte tillgänglig över en krypterad anslutning.",
+  "aa9512dad4ce927a": "Enhetsströmmen är ännu inte tillgänglig över en krypterad anslutning.",
+  "64cbe283fbec3f62": "Dela den till en annan app för att spela upp den.",
+  "926968a8a06677dc": ["Krypterad med nyckeln från ", ["origin"], ", inte den här adressen."],
+  "c797e546fd1a85ed": "End-to-end-krypterad med den skannade värdnyckeln.",
+  "c3bc8d5317a3c1e0": "Den här värden bevisade inte identiteten i sin parkopplingslänk. Parkoppla den här enheten igen.",
+  "8f00fcf600341b1a": "Den sparade krypteringsnyckeln för den här anslutningen är ogiltig. Parkoppla den här enheten igen.",
+  "3aaf0f98a133a356": "Den här appen kan inte öppna krypterade anslutningar till den här värden.",
+  "1d6f9bffcbc4e512": "Parkopplingslänkens krypteringsnyckel är ogiltig."
 }

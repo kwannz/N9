@@ -8,9 +8,11 @@ import {
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
+  readHtmlRenderLinkRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t4tools/shared/htmlRender";
+import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
@@ -21,7 +23,8 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { SANDBOXED_HTML_OVERFLOW_MESSAGE, sandboxedHtmlDocument } from "../../lib/sandboxedHtml";
+import { useAssetUrlState, useRefreshAssetUrl, useTunneledHtml } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
@@ -51,7 +54,7 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
   );
 }
 
-const OVERFLOW_MESSAGE_TYPE = "t4-html-render-overflow";
+const OVERFLOW_MESSAGE_TYPE = SANDBOXED_HTML_OVERFLOW_MESSAGE;
 
 const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
 
@@ -110,7 +113,14 @@ export function HtmlRenderWebView(props: {
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
+  // An E2EE route's copy has no CSP header, so it renders inside a sandboxed frame.
+  const tunneled = useTunneledHtml(props.uri);
+  const source =
+    tunneled === null
+      ? { uri: props.uri + htmlRenderThemeFragment(initialTheme) }
+      : AsyncResult.isSuccess(tunneled)
+        ? { html: sandboxedHtmlDocument(tunneled.value, htmlRenderThemeMessage(initialTheme)) }
+        : null;
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -141,58 +151,75 @@ export function HtmlRenderWebView(props: {
             }
       }
     >
-      <WebView<object>
-        key={generation}
-        ref={webView}
-        source={source}
-        accessibilityLabel={props.title}
-        style={{ flex: 1, backgroundColor: "transparent" }}
-        allowsInlineMediaPlayback
-        contentInsetAdjustmentBehavior={props.nested ? "never" : "automatic"}
-        bounces={!props.nested}
-        showsVerticalScrollIndicator={!props.nested}
-        showsHorizontalScrollIndicator={!props.nested}
-        scrollEnabled={scrollable}
-        decelerationRate={webViewDecelerationRate}
-        // Android's patched WebView always keeps horizontal drags. Only pages
-        // with vertical overflow hold vertical drags until they reach an edge.
-        nestedScrollEnabled={props.nested && overflow.y}
-        overScrollMode={props.nested ? "never" : "always"}
-        onShouldStartLoadWithRequest={(request) =>
-          request.isTopFrame === false ||
-          withoutFragment(request.url) === withoutFragment(props.uri)
-        }
-        onOpenWindow={(event) => {
-          const url = event.nativeEvent.targetUrl;
-          if (/^https?:/i.test(url)) void openLink(url);
-        }}
-        onLoadEnd={() => {
-          setLoaded(true);
-          shownTheme.current = theme;
-          if (theme !== initialTheme) postTheme(webView.current, theme);
-        }}
-        onError={props.onLoadError}
-        onHttpError={props.onLoadError}
-        onContentProcessDidTerminate={restart}
-        onRenderProcessGone={restart}
-        injectedJavaScript={
-          props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-            : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-        }
-        onMessage={(event: WebViewMessageEvent) => {
-          const message = parseMessage(event.nativeEvent.data);
-          const image = imagePreviewSource(message);
-          if (image !== null) {
-            setPreview(image);
-            return;
+      {source === null ? null : (
+        <WebView<object>
+          key={generation}
+          ref={webView}
+          source={source}
+          accessibilityLabel={props.title}
+          style={{ flex: 1, backgroundColor: "transparent" }}
+          allowsInlineMediaPlayback
+          originWhitelist={tunneled === null ? undefined : ["*"]}
+          contentInsetAdjustmentBehavior={props.nested ? "never" : "automatic"}
+          bounces={!props.nested}
+          showsVerticalScrollIndicator={!props.nested}
+          showsHorizontalScrollIndicator={!props.nested}
+          scrollEnabled={scrollable}
+          decelerationRate={webViewDecelerationRate}
+          // Android's patched WebView always keeps horizontal drags. Only pages
+          // with vertical overflow hold vertical drags until they reach an edge.
+          nestedScrollEnabled={props.nested && overflow.y}
+          overScrollMode={props.nested ? "never" : "always"}
+          onShouldStartLoadWithRequest={(request) =>
+            request.isTopFrame === false ||
+            (tunneled === null
+              ? withoutFragment(request.url) === withoutFragment(props.uri)
+              : /^about:(?:blank|srcdoc)$/.test(request.url))
           }
-          const next = props.nested ? readOverflowMessage(message) : null;
-          if (next !== null) setOverflow(next);
-        }}
-      />
+          onOpenWindow={(event) => {
+            const url = event.nativeEvent.targetUrl;
+            if (/^https?:/i.test(url)) void openLink(url);
+          }}
+          onLoadEnd={() => {
+            setLoaded(true);
+            shownTheme.current = theme;
+            if (theme !== initialTheme) postTheme(webView.current, theme);
+          }}
+          onError={props.onLoadError}
+          onHttpError={props.onLoadError}
+          onContentProcessDidTerminate={restart}
+          onRenderProcessGone={restart}
+          injectedJavaScript={
+            props.nested && tunneled === null
+              ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+              : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+          }
+          onMessage={(event: WebViewMessageEvent) => {
+            const message = parseMessage(event.nativeEvent.data);
+            const image = imagePreviewSource(message);
+            if (image !== null) {
+              setPreview(image);
+              return;
+            }
+            const link = readHtmlRenderLinkRequest(message);
+            if (link !== undefined) {
+              void openLink(link.url);
+              return;
+            }
+            const next = props.nested ? readOverflowMessage(message) : null;
+            if (next !== null) setOverflow(next);
+          }}
+        />
+      )}
+      {tunneled !== null && AsyncResult.isFailure(tunneled) ? (
+        <View className="absolute inset-0 items-center justify-center">
+          <Text className="text-sm text-foreground-muted">
+            <T>Page unavailable</T>
+          </Text>
+        </View>
+      ) : null}
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
-      {loaded ? null : (
+      {loaded || (tunneled !== null && AsyncResult.isFailure(tunneled)) ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator />
         </View>

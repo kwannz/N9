@@ -52,6 +52,15 @@ class T4NativeControlsModule : Module() {
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T4DpopKeys.sign(key, input) }
 
+    // Synchronous: the E2EE tunnel seals every frame inline, and JSI calls cost microseconds.
+    Function("aesGcmSeal") { key: ByteArray, iv: ByteArray, aad: ByteArray, plaintext: ByteArray ->
+      T4AesGcm.seal(key, iv, aad, plaintext)
+    }
+
+    Function("aesGcmOpen") { key: ByteArray, iv: ByteArray, aad: ByteArray, sealed: ByteArray ->
+      T4AesGcm.open(key, iv, aad, sealed)
+    }
+
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }
       val activity = appContext.currentActivity ?: error("The app is not active.")

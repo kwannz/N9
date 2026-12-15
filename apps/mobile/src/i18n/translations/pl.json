@@ -15303,5 +15303,17 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "512b0f35cc811e9b": "Niedostępne przez szyfrowane połączenie.",
+  "3e5a207ad5b8ec26": "Ten plik jest dostępny przez szyfrowane połączenie, więc jego link nie może opuścić aplikacji.",
+  "a2c5815b81a6bfb8": "Nie udało się udostępnić linku",
+  "dba9786c368f62c4": "Podgląd przeglądarki nie jest jeszcze dostępny przez szyfrowane połączenie.",
+  "aa9512dad4ce927a": "Strumień urządzenia nie jest jeszcze dostępny przez szyfrowane połączenie.",
+  "64cbe283fbec3f62": "Udostępnij go innej aplikacji, aby go odtworzyć.",
+  "926968a8a06677dc": ["Zaszyfrowano kluczem z ", ["origin"], ", a nie z tego adresu."],
+  "c797e546fd1a85ed": "Szyfrowanie end-to-end zeskanowanym kluczem hosta.",
+  "c3bc8d5317a3c1e0": "Ten host nie potwierdził tożsamości z linku parowania. Sparuj to urządzenie ponownie.",
+  "8f00fcf600341b1a": "Zapisany klucz szyfrowania tego połączenia jest nieprawidłowy. Sparuj to urządzenie ponownie.",
+  "3aaf0f98a133a356": "Ta aplikacja nie może otwierać szyfrowanych połączeń z tym hostem.",
+  "1d6f9bffcbc4e512": "Klucz szyfrowania w linku parowania jest nieprawidłowy."
 }

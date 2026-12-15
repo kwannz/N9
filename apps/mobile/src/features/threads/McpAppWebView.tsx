@@ -39,7 +39,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
-import { useAssetUrlState } from "../../state/assets";
+import { useHostAssetUrlState, useTunneledMcpAppDocument } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { resolveThreadLink, useThreadShell } from "../../state/entities";
 import { mcpAppEnvironment } from "../../state/mcpApps";
@@ -155,7 +155,8 @@ export function ThreadMcpApp(props: {
     renderIntent: "mcp-app" as const,
     mcpAppDocumentId: documentIdentity.id,
   };
-  const asset = useAssetUrlState(props.environmentId, resource);
+  // Keeps the host URL: an E2EE route reads the document through the tunnel into `srcdoc`.
+  const asset = useHostAssetUrlState(props.environmentId, resource);
   if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     setAppDocument({ uri: asset.url, proof: asset.mcpAppDocumentProof });
   }
@@ -523,12 +524,21 @@ export function ThreadMcpApp(props: {
     };
   });
 
-  const source =
+  const tunneledDocument = useTunneledMcpAppDocument(appDocument?.uri ?? null);
+  const documentSource =
     appDocument === null
+      ? null
+      : tunneledDocument === null
+        ? { src: appDocument.uri }
+        : AsyncResult.isSuccess(tunneledDocument)
+          ? { srcdoc: tunneledDocument.value }
+          : null;
+  const source =
+    appDocument === null || documentSource === null
       ? null
       : {
           html: mcpAppRelayDocument(
-            appDocument.uri,
+            documentSource,
             mcpAppAllowAttribute(app.permissions),
             documentIdentity.relaySecret,
             appDocument.proof,
@@ -653,7 +663,9 @@ export function ThreadMcpApp(props: {
             userActive.current = false;
           }}
         />
-      ) : asset._tag === "Failure" || crashed ? (
+      ) : asset._tag === "Failure" ||
+        crashed ||
+        (tunneledDocument !== null && AsyncResult.isFailure(tunneledDocument)) ? (
         <View className="flex-1 items-center justify-center">
           <Text className="text-sm text-foreground-muted">
             <T>
@@ -662,7 +674,12 @@ export function ThreadMcpApp(props: {
           </Text>
         </View>
       ) : null}
-      {source !== null && !loaded && !crashed && !navigatedAway && !unsupported ? (
+      {appDocument !== null &&
+      !loaded &&
+      !crashed &&
+      !navigatedAway &&
+      !unsupported &&
+      !(tunneledDocument !== null && AsyncResult.isFailure(tunneledDocument)) ? (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator />
         </View>

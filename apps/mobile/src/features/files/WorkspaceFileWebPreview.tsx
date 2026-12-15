@@ -1,3 +1,4 @@
+import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -13,7 +14,9 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
+import { sandboxedHtmlDocument } from "../../lib/sandboxedHtml";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { useTunneledHtml } from "../../state/assets";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 
 export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
@@ -39,11 +42,23 @@ function DocumentWebPreview(props: { readonly uri: string }) {
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
+  // An E2EE route's copy has no CSP header, so it renders inside a sandboxed frame.
+  const tunneled = useTunneledHtml(props.uri);
 
   useHardwareBack(linkedPdf !== null, () => {
     setLinkedPdf(null);
     return true;
   });
+
+  if (tunneled !== null && !AsyncResult.isSuccess(tunneled)) {
+    return AsyncResult.isFailure(tunneled) ? (
+      <View className="flex-1 items-center justify-center bg-card px-6">
+        <Text className="text-sm text-foreground-muted">{gt`The file could not be rendered.`}</Text>
+      </View>
+    ) : (
+      <FilePreviewLoading message={gt`Preparing preview...`} background="card" />
+    );
+  }
 
   if (isPdfPreviewUri(props.uri)) {
     return (
@@ -69,7 +84,9 @@ function DocumentWebPreview(props: { readonly uri: string }) {
       ) : null}
       <View className="flex-1" style={linkedPdf ? { display: "none" } : undefined}>
         <WebView
-          source={{ uri: props.uri }}
+          source={
+            tunneled === null ? { uri: props.uri } : { html: sandboxedHtmlDocument(tunneled.value) }
+          }
           // react-native-webview defaults to "never", which starts the page under the header.
           contentInsetAdjustmentBehavior="automatic"
           decelerationRate={webViewDecelerationRate}

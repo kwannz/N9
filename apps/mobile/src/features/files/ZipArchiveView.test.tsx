@@ -264,3 +264,22 @@ it("opens an oversized ZIP chat attachment after the user confirms", async () =>
   );
   expect(add?.disabled).toBe(false);
 });
+
+it("checks the size of a tunneled copy before reading it into memory", async () => {
+  const screen = setup();
+  const { ARCHIVE_MAX_BYTES } = await import("@t4tools/client-runtime/zip/bounded-zip");
+  const { fetch } = await import("expo/fetch");
+  files.set("file:///tunneled.zip", new Uint8Array(ARCHIVE_MAX_BYTES + 1));
+  const refresh = vi.fn(async (_signal: AbortSignal) => "file:///tunneled.zip");
+  await screen.render({ ...screen.props, uri: "https://host.test/a.zip", isLocal: false, refresh });
+  await screen.settle(() =>
+    expect(screen.container.textContent).toContain("This file is too large to preview."),
+  );
+  expect(refresh.mock.calls[0]![0]).toBeInstanceOf(AbortSignal);
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  expect(
+    Array.from(screen.container.querySelectorAll("button")).some(
+      (button) => button.textContent === "Load anyway",
+    ),
+  ).toBe(true);
+});

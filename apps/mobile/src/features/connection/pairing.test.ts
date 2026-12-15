@@ -1,4 +1,7 @@
+import { ConnectionOnboarding } from "@t4tools/client-runtime/connection";
 import { resolveRemotePairingTarget } from "@t4tools/shared/remote";
+import { encodeHostKeyParam } from "@t4tools/shared/remoteE2ee/tunnel";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
@@ -51,5 +54,51 @@ describe("parsePairingUrl", () => {
       host: "https://desktop.tailnet.ts.net",
       code: "pairing-token",
     });
+  });
+});
+
+describe("host E2EE key", () => {
+  const key = "q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA";
+
+  it("reads the key from the fragment of a direct and a hosted link", () => {
+    expect(parsePairingUrl(`https://desktop.example.com/#token=abc&e2ee=${key}`)).toEqual({
+      host: "https://desktop.example.com",
+      code: "abc",
+      hostE2eeKey: key,
+    });
+    expect(
+      parsePairingUrl(
+        `https://app.t4.codes/pair?host=https%3A%2F%2Fdesktop.example.com%2F#token=abc&e2ee=${key}`,
+      ),
+    ).toEqual({ host: "https://desktop.example.com", code: "abc", hostE2eeKey: key });
+  });
+
+  it("leaves the key out when the link has none", () => {
+    expect(parsePairingUrl("https://desktop.example.com/#token=abc")).not.toHaveProperty(
+      "hostE2eeKey",
+    );
+    expect(buildPairingUrl("desktop.example.com", "abc")).toBe(
+      "https://desktop.example.com/#token=abc",
+    );
+  });
+
+  it("keeps the key through parse and build, where onboarding pins it", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("desktop.example.com", "192.168.1.100:3773", "http://10.0.0.2:3773"),
+        fc.stringMatching(/^[\w-]{1,40}$/),
+        fc.uint8Array({ minLength: 32, maxLength: 32 }),
+        (host, code, publicKey) => {
+          const hostE2eeKey = encodeHostKeyParam(publicKey);
+          const pairingUrl = buildPairingUrl(host, code, hostE2eeKey);
+          const parsed = parsePairingUrl(pairingUrl);
+          expect(parsed.code).toBe(code);
+          expect(parsed.hostE2eeKey).toBe(hostE2eeKey);
+          expect(buildPairingUrl(parsed.host, parsed.code, parsed.hostE2eeKey)).toBe(pairingUrl);
+          expect(ConnectionOnboarding.pairingHostE2eeKey({ pairingUrl })).toBe(hostE2eeKey);
+          expect(resolveRemotePairingTarget({ pairingUrl }).credential).toBe(code);
+        },
+      ),
+    );
   });
 });

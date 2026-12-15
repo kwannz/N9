@@ -5,6 +5,8 @@ import { msg } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
 const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
+/** The host's X25519 key (unpadded base64url) in the link fragment; it pins the route to E2EE. */
+const HOST_E2EE_KEY_PARAM = "e2ee";
 
 function isIpLiteral(host: string): boolean {
   try {
@@ -30,38 +32,57 @@ export class PairingQrPayloadEmptyError extends Schema.TaggedError<PairingQrPayl
   }
 }
 
-export function buildPairingUrl(host: string, code: string): string {
+export interface ParsedPairingUrl {
+  readonly host: string;
+  readonly code: string;
+  readonly hostE2eeKey?: string;
+}
+
+export function buildPairingUrl(host: string, code: string, hostE2eeKey?: string): string {
   const h = host.trim();
   const c = code.trim();
   if (!h) return "";
   if (!c) return h;
+  const key = hostE2eeKey?.trim();
+  const fragment = new URLSearchParams([
+    ["token", c],
+    ...(key ? [[HOST_E2EE_KEY_PARAM, key]] : []),
+  ]).toString();
 
   try {
     const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
     // The code goes to the address shown, so a query cannot name another destination.
     url.search = "";
-    url.hash = new URLSearchParams([["token", c]]).toString();
+    url.hash = fragment;
     return url.toString();
   } catch {
-    return `${h}#token=${c}`;
+    return `${h}#${fragment}`;
   }
 }
 
-export function parsePairingUrl(url: string): { host: string; code: string } {
+const withHostE2eeKey = (pairing: ParsedPairingUrl, hashParams: URLSearchParams) => {
+  const hostE2eeKey = hashParams.get(HOST_E2EE_KEY_PARAM)?.trim();
+  return hostE2eeKey ? { ...pairing, hostE2eeKey } : pairing;
+};
+
+export function parsePairingUrl(url: string): ParsedPairingUrl {
   const trimmed = url.trim();
   if (!trimmed) return { host: "", code: "" };
 
   try {
     const parsed = new URL(trimmed);
+    const hashParams = new URLSearchParams(parsed.hash.slice(1));
     const hostedPairingRequest = readHostedPairingRequest(parsed);
     if (hostedPairingRequest) {
-      return {
-        host: hostedPairingRequest.host.replace(/\/$/, ""),
-        code: hostedPairingRequest.token,
-      };
+      return withHostE2eeKey(
+        {
+          host: hostedPairingRequest.host.replace(/\/$/, ""),
+          code: hostedPairingRequest.token,
+        },
+        hashParams,
+      );
     }
 
-    const hashParams = new URLSearchParams(parsed.hash.slice(1));
     const hashToken = hashParams.get("token");
     const queryToken = parsed.searchParams.get("token");
     const code = hashToken || queryToken || "";
@@ -69,7 +90,7 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
     parsed.hash = "";
     parsed.search = "";
     parsed.pathname = "/";
-    return { host: parsed.toString().replace(/\/$/, ""), code };
+    return withHostE2eeKey({ host: parsed.toString().replace(/\/$/, ""), code }, hashParams);
   } catch {
     return { host: trimmed, code: "" };
   }

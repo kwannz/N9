@@ -4,7 +4,11 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 type ShouldStartLoad = (request: { url: string; isTopFrame?: boolean }) => boolean;
 
-const webView = vi.hoisted(() => ({ shouldStartLoad: null as ShouldStartLoad | null }));
+const webView = vi.hoisted(() => ({
+  shouldStartLoad: null as ShouldStartLoad | null,
+  source: null as unknown,
+}));
+const tunneled = vi.hoisted(() => ({ html: null as string | null }));
 const openURL = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("react-native", () => {
@@ -17,8 +21,12 @@ vi.mock("react-native", () => {
   };
 });
 vi.mock("react-native-webview", () => ({
-  WebView: (props: { readonly onShouldStartLoadWithRequest: ShouldStartLoad }) => {
+  WebView: (props: {
+    readonly onShouldStartLoadWithRequest: ShouldStartLoad;
+    readonly source: unknown;
+  }) => {
     webView.shouldStartLoad = props.onShouldStartLoadWithRequest;
+    webView.source = props.source;
     return null;
   },
 }));
@@ -36,6 +44,12 @@ vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 
 vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../lib/attachmentDownload", () => ({ downloadAttachmentForPreview: vi.fn() }));
 vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: () => null }));
+vi.mock("../../state/assets", async () => {
+  const { AsyncResult } = await import("effect/reactivity");
+  return {
+    useTunneledHtml: () => (tunneled.html === null ? null : AsyncResult.success(tunneled.html)),
+  };
+});
 
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 
@@ -59,4 +73,20 @@ it("hands top-frame links to other sites to the system browser", async () => {
   expect(shouldStartLoad({ url: sameServer, isTopFrame: true })).toBe(true);
   expect(shouldStartLoad({ url: `${documentUri}#bottom`, isTopFrame: true })).toBe(true);
   expect(openURL).not.toHaveBeenCalled();
+});
+
+it("renders an E2EE route's HTML copy only inside the sandboxed frame", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  onTestFinished(() => {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    tunneled.html = null;
+  });
+  tunneled.html = "<script>alert(document.domain)</script>";
+  act(() => root.render(<WorkspaceFileWebPreview uri="file:///cache/t4-e2ee-tunnel/1.txt" />));
+  const source = webView.source as { readonly uri?: string; readonly html?: string };
+  expect(source.uri).toBeUndefined();
+  expect(source.html).toContain('sandbox="allow-scripts allow-forms allow-popups allow-downloads"');
+  expect(source.html).toContain('srcdoc="<script>alert(document.domain)</script>"');
 });

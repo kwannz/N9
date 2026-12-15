@@ -14237,5 +14237,21 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "512b0f35cc811e9b": "Über eine verschlüsselte Verbindung nicht verfügbar.",
+  "3e5a207ad5b8ec26": "Diese Datei liegt auf einer verschlüsselten Verbindung, daher kann ihr Link die App nicht verlassen.",
+  "a2c5815b81a6bfb8": "Link konnte nicht geteilt werden",
+  "dba9786c368f62c4": "Der Browser-Viewer ist über eine verschlüsselte Verbindung noch nicht verfügbar.",
+  "aa9512dad4ce927a": "Der Gerätestream ist über eine verschlüsselte Verbindung noch nicht verfügbar.",
+  "64cbe283fbec3f62": "Teile sie mit einer anderen App, um sie abzuspielen.",
+  "926968a8a06677dc": [
+    "Verschlüsselt mit dem Schlüssel von ",
+    ["origin"],
+    ", nicht von dieser Adresse."
+  ],
+  "c797e546fd1a85ed": "Ende-zu-Ende-verschlüsselt mit dem gescannten Host-Schlüssel.",
+  "c3bc8d5317a3c1e0": "Dieser Host hat die Identität aus seinem Kopplungslink nicht nachgewiesen. Kopple dieses Gerät erneut.",
+  "8f00fcf600341b1a": "Der gespeicherte Verschlüsselungsschlüssel dieser Verbindung ist ungültig. Kopple dieses Gerät erneut.",
+  "3aaf0f98a133a356": "Diese App kann keine verschlüsselten Verbindungen zu diesem Host öffnen.",
+  "1d6f9bffcbc4e512": "Der Verschlüsselungsschlüssel des Kopplungslinks ist ungültig."
 }

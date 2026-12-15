@@ -14207,5 +14207,17 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "512b0f35cc811e9b": "No disponible a través de una conexión cifrada.",
+  "3e5a207ad5b8ec26": "Este archivo está en una conexión cifrada, por lo que su enlace no puede salir de la app.",
+  "a2c5815b81a6bfb8": "No se pudo compartir el enlace",
+  "dba9786c368f62c4": "El visor del navegador aún no está disponible a través de una conexión cifrada.",
+  "aa9512dad4ce927a": "La transmisión del dispositivo aún no está disponible a través de una conexión cifrada.",
+  "64cbe283fbec3f62": "Compártelo con otra app para reproducirlo.",
+  "926968a8a06677dc": ["Cifrado con la clave de ", ["origin"], ", no de esta dirección."],
+  "c797e546fd1a85ed": "Cifrado de extremo a extremo con la clave del host escaneada.",
+  "c3bc8d5317a3c1e0": "Este host no demostró la identidad de su enlace de emparejamiento. Vuelve a emparejar este dispositivo.",
+  "8f00fcf600341b1a": "La clave de cifrado guardada de esta conexión no es válida. Vuelve a emparejar este dispositivo.",
+  "3aaf0f98a133a356": "Esta app no puede abrir conexiones cifradas con este host.",
+  "1d6f9bffcbc4e512": "La clave de cifrado del enlace de emparejamiento no es válida."
 }
