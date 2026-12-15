@@ -68,6 +68,13 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+function lastClaudeInstanceEnvEntry(
+  instanceEnvironment: ProviderInstanceEnvironment | undefined,
+  name: string,
+) {
+  return instanceEnvironment?.findLast((entry) => entry.name.toUpperCase() === name);
+}
+
 /**
  * Base env for the Claude processes T4 runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T4 applies that override itself.
@@ -85,6 +92,21 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T4 itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
+  const authTokenEntry = lastClaudeInstanceEnvEntry(instanceEnvironment, "ANTHROPIC_AUTH_TOKEN");
+  const baseUrlEntry = lastClaudeInstanceEnvEntry(instanceEnvironment, "ANTHROPIC_BASE_URL");
+  if (
+    authTokenEntry !== undefined &&
+    (typeof authTokenEntry.value === "string"
+      ? authTokenEntry.value.trim().length > 0
+      : authTokenEntry.value !== undefined) &&
+    typeof baseUrlEntry?.value === "string" &&
+    customClaudeApiEndpointHost(baseUrlEntry.value) !== undefined &&
+    !instanceEnvironment?.some((entry) => entry.name.toUpperCase() === "ANTHROPIC_API_KEY")
+  ) {
+    for (const name of Object.keys(baseEnvironment)) {
+      if (name.toUpperCase() === "ANTHROPIC_API_KEY") delete baseEnvironment[name];
+    }
+  }
   const environment = yield* withVendorCliInstallPath(
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );

@@ -2655,16 +2655,6 @@ function canApplyClaudeSelectionLive(
   );
 }
 
-function claudeLiveSelectionFlagSettings(
-  selection: CompiledClaudeModelSelection,
-): ClaudeFlagSettings {
-  return {
-    ...(selection.effort === undefined ? {} : { effortLevel: selection.effort as EffortLevel }),
-    fastMode: selection.settings.fastMode ?? null,
-    ultracode: selection.settings.ultracode ?? null,
-  };
-}
-
 // A delegated child is its own SDK session, so Claude Code gives it the main-conversation cache
 // TTL. When the user sets Claude's subagentPromptCacheTtl, the child follows it like a native
 // subagent would. A resumed session's first request otherwise goes out before its MCP servers
@@ -2825,6 +2815,19 @@ const CLAUDE_CUSTOM_ENDPOINT_SUBAGENT_MODEL_ENV_VARS = [
   "CLAUDE_CODE_SUBAGENT_MODEL",
 ] as const;
 
+const CLAUDE_CUSTOM_ENDPOINT_MODEL_ENV_VARS = [
+  "ANTHROPIC_MODEL",
+  ...CLAUDE_CUSTOM_ENDPOINT_SUBAGENT_MODEL_ENV_VARS,
+] as const;
+
+const CLAUDE_CUSTOM_ENDPOINT_RUNTIME_ENV_VARS = [
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_CODE_EFFORT_LEVEL",
+  "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+] as const;
+
 function nonEmptyClaudeEnvValue(
   environment: Readonly<Record<string, string | undefined>> | undefined,
   name: string,
@@ -2833,26 +2836,98 @@ function nonEmptyClaudeEnvValue(
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
-function claudeCustomEndpointModelEnv(input: {
-  readonly compactSettings: ClaudeSdkSettings | undefined;
-  readonly environment: NodeJS.ProcessEnv | undefined;
+function claudeCustomEndpointEnv(input: {
+  readonly compactEnv: Readonly<Record<string, string | undefined>> | undefined;
+  readonly environment: Readonly<Record<string, string | undefined>> | undefined;
   readonly apiModelId: string;
+  readonly autoCompactWindow: string | undefined;
 }): Record<string, string> {
-  const compactEnv =
-    typeof input.compactSettings === "object" && input.compactSettings !== null
-      ? input.compactSettings.env
-      : undefined;
-  return {
-    ANTHROPIC_MODEL: input.apiModelId,
-    ...Object.fromEntries(
-      CLAUDE_CUSTOM_ENDPOINT_SUBAGENT_MODEL_ENV_VARS.map((name) => [
-        name,
-        nonEmptyClaudeEnvValue(compactEnv, name) ??
-          nonEmptyClaudeEnvValue(input.environment, name) ??
-          input.apiModelId,
-      ]),
-    ),
+  const value = (name: string) =>
+    nonEmptyClaudeEnvValue(input.compactEnv, name) ??
+    nonEmptyClaudeEnvValue(input.environment, name);
+  const env: Record<string, string> = {};
+  const set = (name: string, raw: string | undefined) => {
+    if (raw !== undefined) env[name] = raw;
   };
+  set("ANTHROPIC_BASE_URL", value("ANTHROPIC_BASE_URL"));
+  set("ANTHROPIC_AUTH_TOKEN", value("ANTHROPIC_AUTH_TOKEN"));
+  set("ANTHROPIC_API_KEY", value("ANTHROPIC_API_KEY"));
+  set("CLAUDE_CODE_EFFORT_LEVEL", value("CLAUDE_CODE_EFFORT_LEVEL"));
+  set(
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+    input.autoCompactWindow ?? value("CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+  );
+  if (input.apiModelId.trim().length > 0 && input.apiModelId !== "default") {
+    env.ANTHROPIC_MODEL = input.apiModelId;
+    for (const name of CLAUDE_CUSTOM_ENDPOINT_SUBAGENT_MODEL_ENV_VARS) {
+      env[name] = value(name) ?? input.apiModelId;
+    }
+  }
+  return env;
+}
+
+function mergeClaudeCustomEndpointEnv(
+  existingEnv: Readonly<Record<string, string>> | undefined,
+  endpointEnv: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const merged: Record<string, string> = { ...existingEnv };
+  for (const name of CLAUDE_CUSTOM_ENDPOINT_RUNTIME_ENV_VARS) {
+    if (!(name in endpointEnv)) delete merged[name];
+  }
+  return { ...merged, ...endpointEnv };
+}
+
+export function claudeLiveSelectionFlagSettings(
+  live: {
+    readonly options: Pick<ClaudeAgentSdkQueryOptions, "env" | "settings">;
+    readonly launchArgSettings: ClaudeSdkSettings | undefined;
+  },
+  selection: CompiledClaudeModelSelection,
+): ClaudeFlagSettings {
+  const base: ClaudeFlagSettings = {
+    ...(selection.effort === undefined ? {} : { effortLevel: selection.effort as EffortLevel }),
+    fastMode: selection.settings.fastMode ?? null,
+    ultracode: selection.settings.ultracode ?? null,
+  };
+  if (typeof live.options.settings === "string") return base;
+  const existingFlagEnv =
+    typeof live.options.settings === "object" && live.options.settings !== null
+      ? live.options.settings.env
+      : undefined;
+  const launchArgEnv = live.launchArgSettings?.env;
+  if (
+    customClaudeApiEndpointHost(
+      launchArgEnv?.ANTHROPIC_BASE_URL ??
+        live.options.env?.ANTHROPIC_BASE_URL ??
+        existingFlagEnv?.ANTHROPIC_BASE_URL,
+    ) === undefined
+  ) {
+    return base;
+  }
+  const nextEnv: Record<string, string> = {
+    ...launchArgEnv,
+    ...existingFlagEnv,
+  };
+  for (const name of CLAUDE_CUSTOM_ENDPOINT_MODEL_ENV_VARS) delete nextEnv[name];
+  if (selection.apiModelId.trim().length > 0 && selection.apiModelId !== "default") {
+    nextEnv.ANTHROPIC_MODEL = selection.apiModelId;
+    for (const name of CLAUDE_CUSTOM_ENDPOINT_SUBAGENT_MODEL_ENV_VARS) {
+      nextEnv[name] =
+        nonEmptyClaudeEnvValue(launchArgEnv, name) ??
+        nonEmptyClaudeEnvValue(live.options.env, name) ??
+        selection.apiModelId;
+    }
+    if (selection.pinnedAlias !== undefined) {
+      nextEnv[`ANTHROPIC_DEFAULT_${selection.pinnedAlias.toUpperCase()}_MODEL`] =
+        selection.pinnedAlias;
+    }
+  } else {
+    for (const name of CLAUDE_CUSTOM_ENDPOINT_MODEL_ENV_VARS) {
+      const explicit = launchArgEnv?.[name];
+      if (explicit !== undefined) nextEnv[name] = explicit;
+    }
+  }
+  return { ...base, env: nextEnv };
 }
 
 export function makeClaudeQueryOptions(input: {
@@ -2961,32 +3036,34 @@ export function makeClaudeQueryOptions(input: {
     typeof compactQuerySettings === "object" && compactQuerySettings !== null
       ? compactQuerySettings.env
       : undefined;
-  const customEndpointModelEnv =
-    typeof compactQuerySettings !== "string" &&
+  const customEndpointEnv =
+    typeof compactQuerySettings === "string" ||
     customClaudeApiEndpointHost(
       compactQueryEnv?.ANTHROPIC_BASE_URL ?? input.environment?.ANTHROPIC_BASE_URL,
-    ) !== undefined &&
-    compiledSelection.apiModelId.trim().length > 0 &&
-    compiledSelection.apiModelId !== "default"
-      ? claudeCustomEndpointModelEnv({
-          compactSettings: compactQuerySettings,
+    ) === undefined
+      ? undefined
+      : claudeCustomEndpointEnv({
+          compactEnv: compactQueryEnv,
           environment: input.environment,
           apiModelId: compiledSelection.apiModelId,
-        })
-      : undefined;
+          autoCompactWindow,
+        });
+  const mergedQueryEnv =
+    customEndpointEnv === undefined
+      ? compactQueryEnv
+      : mergeClaudeCustomEndpointEnv(compactQueryEnv, customEndpointEnv);
   // A settings file path cannot take extra keys, so it goes through unchanged.
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
       autoCompactWindow === undefined &&
-      customEndpointModelEnv === undefined) ||
+      customEndpointEnv === undefined) ||
     typeof compactQuerySettings === "string"
       ? compactQuerySettings
       : ({
           ...compactQuerySettings,
           env: {
-            ...compactQuerySettings?.env,
-            ...customEndpointModelEnv,
+            ...mergedQueryEnv,
             ...aliasOverrideEnv,
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined
@@ -15160,7 +15237,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : Effect.void
           ).pipe(
             Effect.andThen(
-              live.query.applyFlagSettings(claudeLiveSelectionFlagSettings(selection)),
+              live.query.applyFlagSettings(claudeLiveSelectionFlagSettings(live, selection)),
             ),
             Effect.tapError(() =>
               Effect.sync(() => {

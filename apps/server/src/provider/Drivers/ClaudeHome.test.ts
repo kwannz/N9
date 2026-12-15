@@ -1,5 +1,6 @@
 import * as NodeOS from "node:os";
 
+import type { ProviderInstanceEnvironment } from "@t4tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -225,6 +226,217 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           );
         });
       }),
+    );
+  });
+
+  describe("Claude process environment credential isolation", () => {
+    const instanceVariable = (
+      name: string,
+      value: string,
+    ): ProviderInstanceEnvironment[number] => ({
+      name,
+      value,
+      sensitive: false,
+    });
+    const mergeEnvironment = (
+      instanceEnvironment: ProviderInstanceEnvironment | undefined,
+      hostEnvironment: NodeJS.ProcessEnv,
+    ) =>
+      mergeClaudeProcessEnvironment(
+        { homePath: "", enabled: false },
+        instanceEnvironment,
+        hostEnvironment,
+      );
+
+    it.effect(
+      "drops inherited Anthropic API keys for a custom endpoint with an instance auth token",
+      () =>
+        Effect.gen(function* () {
+          const environment = yield* mergeEnvironment(
+            [
+              instanceVariable("ANTHROPIC_BASE_URL", "https://gateway.example.test/anthropic"),
+              instanceVariable("ANTHROPIC_AUTH_TOKEN", "instance-token"),
+            ],
+            {
+              ANTHROPIC_API_KEY: "host-key",
+              anthropic_api_key: "host-lower-key",
+              KEEP: "1",
+            },
+          );
+          expect(environment).toEqual({
+            ANTHROPIC_BASE_URL: "https://gateway.example.test/anthropic",
+            ANTHROPIC_AUTH_TOKEN: "instance-token",
+            CLAUDE_CODE_ENTRYPOINT: "t4-code",
+            KEEP: "1",
+          });
+        }),
+    );
+
+    it.effect(
+      "keeps inherited API keys for first-party, invalid, blank-token, or explicit-key instances",
+      () =>
+        Effect.gen(function* () {
+          const host = { ANTHROPIC_API_KEY: "host-key", KEEP: "1" };
+          for (const baseUrl of [
+            "https://api.anthropic.com/v1",
+            "not-a-url",
+            "",
+            "  https://api.anthropic.com  ",
+          ]) {
+            const environment = yield* mergeEnvironment(
+              [
+                instanceVariable("ANTHROPIC_BASE_URL", baseUrl),
+                instanceVariable("ANTHROPIC_AUTH_TOKEN", "instance-token"),
+              ],
+              host,
+            );
+            expect(environment.ANTHROPIC_API_KEY).toBe("host-key");
+          }
+          for (const tokenEntries of [
+            [] as ProviderInstanceEnvironment,
+            [instanceVariable("ANTHROPIC_AUTH_TOKEN", "   ")],
+            [
+              instanceVariable("ANTHROPIC_AUTH_TOKEN", "instance-token"),
+              instanceVariable("ANTHROPIC_AUTH_TOKEN", "  "),
+            ],
+          ]) {
+            const environment = yield* mergeEnvironment(
+              [
+                instanceVariable("ANTHROPIC_BASE_URL", "https://gateway.example.test/anthropic"),
+                ...tokenEntries,
+              ],
+              host,
+            );
+            expect(environment.ANTHROPIC_API_KEY).toBe("host-key");
+          }
+          const explicit = yield* mergeEnvironment(
+            [
+              instanceVariable("ANTHROPIC_BASE_URL", "https://gateway.example.test/anthropic"),
+              instanceVariable("ANTHROPIC_AUTH_TOKEN", "instance-token"),
+              instanceVariable("ANTHROPIC_API_KEY", "instance-key"),
+            ],
+            host,
+          );
+          expect(explicit.ANTHROPIC_API_KEY).toBe("instance-key");
+          const lastWins = yield* mergeEnvironment(
+            [
+              instanceVariable("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+              instanceVariable("ANTHROPIC_BASE_URL", "https://gateway.example.test/anthropic"),
+              instanceVariable("ANTHROPIC_AUTH_TOKEN", "  "),
+              instanceVariable("ANTHROPIC_AUTH_TOKEN", "instance-token"),
+            ],
+            host,
+          );
+          expect(lastWins.ANTHROPIC_API_KEY).toBeUndefined();
+        }),
+    );
+
+    it.effect(
+      "keeps endpoint credential isolation across arbitrary instance and host combinations",
+      () =>
+        Effect.gen(function* () {
+          const tokenArb = fc.option(fc.constantFrom("tok-a", "tok-b", "", "   "), {
+            nil: undefined,
+          });
+          const baseUrlArb = fc.option(
+            fc.constantFrom(
+              "https://api.deepseek.com/anthropic",
+              "https://gateway.example.test/anthropic",
+              "http://127.0.0.1:8080/v1",
+              "https://api.anthropic.com/v1",
+              "not-a-url",
+              "   ",
+            ),
+            { nil: undefined },
+          );
+          const apiKeyArb = fc.option(fc.constantFrom("instance-key", "", "   "), {
+            nil: undefined,
+          });
+          const hostKeyArb = fc.constantFrom("host-key", "host-other-key");
+          const buildEntries = (
+            token: string | undefined,
+            baseUrl: string | undefined,
+            apiKey: string | undefined,
+            duplicate: boolean,
+          ): ProviderInstanceEnvironment => {
+            const entries: Array<ProviderInstanceEnvironment[number]> = [];
+            if (duplicate) {
+              entries.push(
+                instanceVariable("ANTHROPIC_AUTH_TOKEN", "stale-token"),
+                instanceVariable("ANTHROPIC_BASE_URL", "https://api.anthropic.com/stale"),
+              );
+            }
+            if (token !== undefined) entries.push(instanceVariable("ANTHROPIC_AUTH_TOKEN", token));
+            if (baseUrl !== undefined) {
+              entries.push(instanceVariable("ANTHROPIC_BASE_URL", baseUrl));
+            }
+            if (apiKey !== undefined) entries.push(instanceVariable("ANTHROPIC_API_KEY", apiKey));
+            entries.push(instanceVariable("KEEP_INSTANCE", "1"));
+            return entries;
+          };
+          const customEndpoint = (baseUrl: string | undefined): boolean => {
+            if (baseUrl === undefined) return false;
+            const parsed = URL.parse(baseUrl.trim());
+            return (
+              parsed !== null &&
+              (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+              parsed.hostname !== "" &&
+              parsed.hostname !== "api.anthropic.com"
+            );
+          };
+          // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check 异步属性回调需要复用当前测试的服务上下文。
+          const runPromise = Effect.runPromiseWith(
+            yield* Effect.context<FileSystem.FileSystem | Path.Path>(),
+          );
+          yield* Effect.promise(() =>
+            fc.assert(
+              fc.asyncProperty(
+                tokenArb,
+                baseUrlArb,
+                apiKeyArb,
+                hostKeyArb,
+                fc.boolean(),
+                async (token, baseUrl, apiKey, hostKey, duplicate) => {
+                  const instance = buildEntries(token, baseUrl, apiKey, duplicate);
+                  const merged = await runPromise(
+                    mergeClaudeProcessEnvironment({ homePath: "", enabled: false }, instance, {
+                      ANTHROPIC_API_KEY: hostKey,
+                      anthropic_api_key: `lower-${hostKey}`,
+                      KEEP_HOST: "1",
+                    }),
+                  );
+                  const lastEntry = (name: string) =>
+                    instance.findLast((entry) => entry.name.toUpperCase() === name);
+                  const tokenEntry = lastEntry("ANTHROPIC_AUTH_TOKEN");
+                  const baseEntry = lastEntry("ANTHROPIC_BASE_URL");
+                  const apiKeyEntry = lastEntry("ANTHROPIC_API_KEY");
+                  const tokenValue =
+                    typeof tokenEntry?.value === "string" ? tokenEntry.value : undefined;
+                  const baseUrlValue =
+                    typeof baseEntry?.value === "string" ? baseEntry.value : undefined;
+                  const cleanup =
+                    tokenValue !== undefined &&
+                    tokenValue.trim().length > 0 &&
+                    customEndpoint(baseUrlValue) &&
+                    apiKeyEntry === undefined;
+                  if (cleanup) {
+                    expect(merged.ANTHROPIC_API_KEY).toBeUndefined();
+                    expect(merged.anthropic_api_key).toBeUndefined();
+                    expect(merged.ANTHROPIC_AUTH_TOKEN).toBe(tokenValue);
+                    expect(merged.ANTHROPIC_BASE_URL).toBe(baseUrlValue);
+                  } else if (apiKeyEntry === undefined) {
+                    expect(merged.ANTHROPIC_API_KEY).toBe(hostKey);
+                  } else {
+                    expect(merged.ANTHROPIC_API_KEY).toBe(apiKeyEntry.value);
+                  }
+                  expect(merged.KEEP_INSTANCE).toBe("1");
+                  expect(merged.KEEP_HOST).toBe("1");
+                },
+              ),
+              { numRuns: 250 },
+            ),
+          );
+        }),
     );
   });
 });
