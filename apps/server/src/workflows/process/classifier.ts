@@ -56,6 +56,20 @@ export interface ProcessClassifierTarget {
   readonly source: ProcessClassifierTargetSource;
 }
 
+const DEFAULT_UNCONFIGURED_INSTANCE_IDS = ["codex", "claudeAgent"] as const;
+
+const fallbackInstanceCandidates = (
+  settings: ProcessClassifierTargetSettings,
+): ReadonlyArray<string> => {
+  const configured = Object.keys(settings.providerInstances);
+  const defaults = DEFAULT_UNCONFIGURED_INSTANCE_IDS.filter(
+    (instanceId) =>
+      !Object.hasOwn(settings.providerInstances, instanceId) &&
+      isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(instanceId)),
+  );
+  return [...configured, ...defaults];
+};
+
 export type ProcessClassifierTargetSettings = Pick<
   ServerSettings,
   "roleModels" | "providerInstances"
@@ -214,7 +228,7 @@ export const resolveProcessClassifierTarget = (
     if (preferred !== undefined && enabledInstance(settings, preferred)) {
       return { instanceId: preferred, model: judgment, source: "roleModels" };
     }
-    const fallbackInstance = Object.keys(settings.providerInstances).find((instanceId) =>
+    const fallbackInstance = fallbackInstanceCandidates(settings).find((instanceId) =>
       enabledInstance(settings, instanceId),
     );
     if (fallbackInstance !== undefined) {

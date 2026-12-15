@@ -328,11 +328,65 @@ describe("resolveProcessClassifierTarget", () => {
           roleModels: "judgment and prose: judge-a",
           providerInstances: {
             disabled: { driver: "codex", enabled: false },
+            codex: { driver: "codex", enabled: false },
+            claudeAgent: { driver: "claudeAgent", enabled: false },
           },
         }),
         { instanceId: "harness", model: "thread-model" },
       ),
     ).toEqual({ instanceId: "harness", model: "thread-model", source: "thread" });
+  });
+
+  it("scans unconfigured default instances after configured instances for roleModels fallback", () => {
+    expect(
+      resolveProcessClassifierTarget(
+        targetSettings({
+          roleModels: "judgment and prose: judge-a",
+          providerInstances: {
+            disabled: { driver: "codex", enabled: false },
+          },
+        }),
+      ),
+    ).toEqual({ instanceId: "codex", model: "judge-a", source: "roleModels" });
+
+    expect(
+      resolveProcessClassifierTarget(
+        targetSettings({
+          roleModels: "judgment and prose: judge-a",
+          providerInstances: {
+            disabled: { driver: "codex", enabled: false },
+            codex: { driver: "codex", enabled: false },
+          },
+        }),
+      ),
+    ).toEqual({ instanceId: "claudeAgent", model: "judge-a", source: "roleModels" });
+
+    expect(
+      resolveProcessClassifierTarget(
+        targetSettings({
+          roleModels: "judgment and prose: judge-a",
+          providerInstances: {
+            configured: { driver: T4_HARNESS_DRIVER_KIND, enabled: true },
+          },
+        }),
+      ),
+    ).toEqual({ instanceId: "configured", model: "judge-a", source: "roleModels" });
+
+    expect(
+      resolveProcessClassifierTarget(
+        targetSettings({
+          roleModels: "judgment and prose: judge-a",
+          providerInstances: {
+            codex: { driver: "codex", enabled: false },
+            claudeAgent: {
+              driver: "claudeAgent",
+              enabled: true,
+              config: { enabled: false },
+            },
+          },
+        }),
+      ),
+    ).toBeUndefined();
   });
 
   it("treats unconfigured default codex and claudeAgent instances as enabled", () => {
@@ -421,6 +475,85 @@ describe("resolveProcessClassifierTarget", () => {
     expect(
       resolveProcessClassifierTarget(targetSettings({ providerInstances: {} })),
     ).toBeUndefined();
+  });
+
+  it("∀ instance configs: roleModels fallback picks configured instances before default codex/claudeAgent", () => {
+    const entryArb = fc.record({
+      present: fc.boolean(),
+      enabled: fc.option(fc.boolean(), { nil: undefined }),
+      nestedEnabled: fc.option(fc.boolean(), { nil: undefined }),
+    });
+    const sampleArb = fc.record({
+      configured: entryArb,
+      codex: entryArb,
+      claudeAgent: entryArb,
+    });
+    const buildEntry = (
+      instanceId: string,
+      entry: {
+        present: boolean;
+        enabled?: boolean | undefined;
+        nestedEnabled?: boolean | undefined;
+      },
+    ) =>
+      entry.present
+        ? {
+            [instanceId]: {
+              driver: instanceId === "codex" ? "codex" : instanceId,
+              ...(entry.enabled === undefined ? {} : { enabled: entry.enabled }),
+              ...(entry.nestedEnabled === undefined
+                ? {}
+                : { config: { enabled: entry.nestedEnabled } }),
+            },
+          }
+        : {};
+    const effectiveEnabled = (
+      instanceId: "configured" | "codex" | "claudeAgent",
+      entry: {
+        present: boolean;
+        enabled?: boolean | undefined;
+        nestedEnabled?: boolean | undefined;
+      },
+    ): boolean => {
+      if (entry.present) return entry.enabled !== false && entry.nestedEnabled !== false;
+      return instanceId === "codex" || instanceId === "claudeAgent";
+    };
+    fc.assert(
+      fc.property(sampleArb, (sample) => {
+        const providerInstances = {
+          ...buildEntry("configured", sample.configured),
+          ...buildEntry("codex", sample.codex),
+          ...buildEntry("claudeAgent", sample.claudeAgent),
+        };
+        const candidates = [
+          ...(sample.configured.present ? [["configured", sample.configured] as const] : []),
+          ...(sample.codex.present ? [["codex", sample.codex] as const] : []),
+          ...(sample.claudeAgent.present ? [["claudeAgent", sample.claudeAgent] as const] : []),
+          ...(!sample.codex.present ? [["codex", sample.codex] as const] : []),
+          ...(!sample.claudeAgent.present ? [["claudeAgent", sample.claudeAgent] as const] : []),
+        ];
+        const expectedInstance = candidates.find(([instanceId, entry]) =>
+          effectiveEnabled(instanceId, entry),
+        )?.[0];
+        const expected =
+          expectedInstance === undefined
+            ? undefined
+            : {
+                instanceId: expectedInstance,
+                model: "judge-a",
+                source: "roleModels" as const,
+              };
+        expect(
+          resolveProcessClassifierTarget(
+            targetSettings({
+              roleModels: "judgment and prose: judge-a",
+              providerInstances,
+            }),
+          ),
+        ).toEqual(expected);
+      }),
+      { numRuns: 120, seed: 0x51a7_0511 },
+    );
   });
 
   it("∀ requirement selections: an absent default codex/claudeAgent is enabled and any disabled config is refused", () => {

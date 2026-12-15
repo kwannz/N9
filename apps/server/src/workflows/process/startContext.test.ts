@@ -15,6 +15,7 @@ import {
   reviewerVendor,
 } from "./startGuards.ts";
 import {
+  supportsDedicatedPlanMode,
   withProcessStartFields,
   withServerReviewers,
   withServerUltracode,
@@ -218,6 +219,204 @@ describe("process start context", () => {
   it("does not stamp a blank workspaceRoot", () => {
     const blank = withProcessStartFields(input(), shell, { scripts, workspaceRoot: "   " });
     expect(blank.payload).not.toHaveProperty("workspaceRoot");
+  });
+});
+
+describe("stronger model fallback ladder", () => {
+  const selectionShell = { ...shell, modelSelection: { instanceId: "claude", model: "work-a" } };
+  const options = [{ id: "effort", value: "high" }];
+
+  it("prefers an admitted builder different from the initiating selection", () => {
+    const enriched = withProcessStartFields(
+      input(),
+      selectionShell,
+      { scripts },
+      {
+        roleModels: "",
+        builderModel: {
+          instanceId: "claude",
+          model: "work-b",
+          options,
+          supportsPlanMode: true,
+        },
+        clarifierModel: { instanceId: "pi", model: "deepseek" },
+      },
+    );
+    expect(enriched.payload).toMatchObject({
+      strongerModel: { instanceId: "claude", model: "work-b", options },
+    });
+    expect(
+      (enriched.payload as unknown as { strongerModel: unknown }).strongerModel,
+    ).not.toHaveProperty("supportsPlanMode");
+  });
+
+  it("falls back to the clarifier when the builder equals the initiating selection", () => {
+    const enriched = withProcessStartFields(
+      input(),
+      selectionShell,
+      { scripts },
+      {
+        roleModels: "bug-fix: work-a",
+        builderModel: { instanceId: "claude", model: "work-a", options },
+        clarifierModel: {
+          instanceId: "pi",
+          model: "deepseek",
+          options,
+          supportsPlanMode: false,
+        },
+      },
+    );
+    expect(enriched.payload).toMatchObject({
+      strongerModel: { instanceId: "pi", model: "deepseek", options },
+    });
+    expect(
+      (enriched.payload as unknown as { strongerModel: unknown }).strongerModel,
+    ).not.toHaveProperty("supportsPlanMode");
+  });
+
+  it("keeps an explicit role-table stronger model ahead of builder/clarifier fallbacks", () => {
+    const enriched = withProcessStartFields(
+      input(),
+      selectionShell,
+      { scripts },
+      {
+        roleModels: "bug-fix: work-a, work-c high",
+        builderModel: { instanceId: "pi", model: "deepseek" },
+        clarifierModel: { instanceId: "claude", model: "work-b" },
+      },
+    );
+    expect(enriched.payload).toMatchObject({
+      strongerModel: { instanceId: "claude", model: "work-c" },
+    });
+  });
+
+  it("leaves no stronger model when candidates match the selection or selection is absent", () => {
+    const same = withProcessStartFields(
+      input(),
+      selectionShell,
+      { scripts },
+      {
+        roleModels: "",
+        builderModel: { instanceId: "claude", model: "work-a" },
+        clarifierModel: { instanceId: "claude", model: "work-a" },
+      },
+    );
+    expect(same.payload).not.toHaveProperty("strongerModel");
+
+    const noSelection = withProcessStartFields(
+      input(),
+      shell,
+      { scripts },
+      {
+        roleModels: "",
+        builderModel: { instanceId: "pi", model: "deepseek" },
+        clarifierModel: { instanceId: "claude", model: "work-b" },
+      },
+    );
+    expect(noSelection.payload).not.toHaveProperty("strongerModel");
+  });
+
+  it("∀ builder/clarifier pairs: picks the first different admitted model and keeps its options", () => {
+    const selection = { instanceId: "claude", model: "work-a" };
+    const candidateArb = fc.record({
+      instanceId: fc.constantFrom("claude", "pi", "codex"),
+      model: fc.constantFrom("work-a", "work-b", "deepseek"),
+      hasOptions: fc.boolean(),
+      supportsPlanMode: fc.boolean(),
+    });
+    fc.assert(
+      fc.property(
+        candidateArb,
+        candidateArb,
+        fc.boolean(),
+        (builderSample, clarifierSample, hasBuilder) => {
+          const toCandidate = (sample: typeof builderSample) => ({
+            instanceId: sample.instanceId,
+            model: sample.model,
+            ...(sample.hasOptions ? { options } : {}),
+            supportsPlanMode: sample.supportsPlanMode,
+          });
+          const builder = hasBuilder ? toCandidate(builderSample) : undefined;
+          const clarifier = toCandidate(clarifierSample);
+          const enriched = withProcessStartFields(
+            input(),
+            { ...shell, modelSelection: selection },
+            { scripts },
+            {
+              roleModels: "",
+              ...(builder === undefined ? {} : { builderModel: builder }),
+              clarifierModel: clarifier,
+            },
+          );
+          const different = (candidate: { instanceId: string; model: string }) =>
+            candidate.instanceId !== selection.instanceId || candidate.model !== selection.model;
+          const expectedCandidate =
+            builder !== undefined && different(builder)
+              ? builder
+              : different(clarifier)
+                ? clarifier
+                : undefined;
+          if (expectedCandidate === undefined) {
+            expect(enriched.payload).not.toHaveProperty("strongerModel");
+          } else {
+            const stronger = (
+              enriched.payload as {
+                strongerModel?: {
+                  instanceId: string;
+                  model: string;
+                  options?: unknown;
+                  supportsPlanMode?: boolean;
+                };
+              }
+            ).strongerModel;
+            expect(stronger?.instanceId).toBe(expectedCandidate.instanceId);
+            expect(stronger?.model).toBe(expectedCandidate.model);
+            expect(stronger?.options).toEqual(expectedCandidate.options);
+            expect(stronger).not.toHaveProperty("supportsPlanMode");
+          }
+        },
+      ),
+      { numRuns: 120, seed: 0x51a7_0512 },
+    );
+  });
+});
+
+describe("dedicated plan mode capability", () => {
+  it("disables dedicated plan mode for drivers without a toggle or an explicit off toggle", () => {
+    for (const driver of ["pi", "t4", "muse", "kiro", "fx"]) {
+      expect(supportsDedicatedPlanMode(driver)).toBe(false);
+      expect(supportsDedicatedPlanMode(driver, true)).toBe(false);
+    }
+    expect(supportsDedicatedPlanMode("claudeAgent")).toBe(true);
+    expect(supportsDedicatedPlanMode("codex", true)).toBe(true);
+    expect(supportsDedicatedPlanMode("codex", false)).toBe(false);
+    expect(supportsDedicatedPlanMode(undefined, false)).toBe(false);
+    expect(supportsDedicatedPlanMode(undefined)).toBe(true);
+  });
+
+  it("∀ drivers and toggle states: only supported drivers with enabled interaction toggle qualify", () => {
+    const driverArb = fc.constantFrom(
+      "claudeAgent",
+      "codex",
+      "cursor",
+      "pi",
+      "t4",
+      "muse",
+      "kiro",
+      "fx",
+      "custom",
+      undefined,
+    );
+    const toggleArb = fc.constantFrom(true, false, undefined);
+    fc.assert(
+      fc.property(driverArb, toggleArb, (driver, toggle) => {
+        const expected =
+          toggle !== false &&
+          (driver === undefined || !["pi", "t4", "muse", "kiro", "fx"].includes(driver));
+        expect(supportsDedicatedPlanMode(driver, toggle)).toBe(expected);
+      }),
+      { numRuns: 80, seed: 0x51a7_0513 },
+    );
   });
 });
 

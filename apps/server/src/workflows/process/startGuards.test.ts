@@ -3,10 +3,12 @@
 // 核心不变量：候选实例缺失/禁用/不可用/C 档时安全回退到线程模型；服务端写入字段永远覆盖客户端值。
 
 import { it as effectIt } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId } from "@t4tools/contracts";
+import { ProjectId, ProviderInstanceId, ThreadId } from "@t4tools/contracts";
 import { T4_HARNESS_DRIVER_KIND } from "@t4tools/provider-t4/settings";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -15,7 +17,14 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { enrichProcessStart, lookupFromServices, type ProcessStartLookup } from "./startGuards.ts";
+import {
+  admissionLayer,
+  enrichProcessStart,
+  lookupFromServices,
+  makeProcessStartAdmission,
+  ProcessStartAdmission,
+  type ProcessStartLookup,
+} from "./startGuards.ts";
 
 // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each admission sample is a pure injected effect.
 const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
@@ -86,6 +95,18 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
   conformanceTier: () => Effect.undefined,
   ...overrides,
 });
+
+const reviewersOf = (enriched: { readonly payload: unknown }) => {
+  const payload = enriched.payload as {
+    readonly reviewers?: ReadonlyArray<{
+      readonly vendor: string;
+      readonly instanceId: string;
+      readonly model: string;
+      readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+    }>;
+  };
+  return payload.reviewers ?? [];
+};
 
 describe("process start model admission", () => {
   effectIt.effect("stamps configured admitted clarifier/builder models and workspaceRoot", () =>
@@ -451,5 +472,800 @@ describe("lookupFromServices", () => {
         modelSelection: { instanceId: "claude", model: "work-a" },
       });
     }),
+  );
+});
+
+describe("clarifier plan mode capability", () => {
+  effectIt.effect(
+    "stamps supportsPlanMode from driver and interaction toggle while preserving options",
+    () =>
+      Effect.gen(function* () {
+        const scenarios: ReadonlyArray<{
+          readonly driver: string;
+          readonly expected: boolean;
+          readonly show?: boolean;
+          readonly presentation?: { readonly showInteractionModeToggle: boolean };
+        }> = [
+          { driver: "claudeAgent", expected: true, show: true },
+          { driver: "codex", expected: true },
+          { driver: "pi", expected: false, show: true },
+          { driver: "t4", expected: false, show: true },
+          { driver: "muse", expected: false, show: true },
+          { driver: "kiro", expected: false, show: true },
+          { driver: "fx", expected: false, show: true },
+          { driver: "claudeAgent", expected: false, show: false },
+          {
+            driver: "claudeAgent",
+            expected: false,
+            show: true,
+            presentation: { showInteractionModeToggle: false },
+          },
+        ];
+        for (const scenario of scenarios) {
+          const options = [{ id: "effort", value: "high" }];
+          const enriched = yield* enrichProcessStart(
+            input(),
+            lookup({
+              threadShell: () =>
+                Effect.succeed({
+                  projectId: "project-1",
+                  runtimeMode: "approval-required",
+                  branch: "fix/rate-limit",
+                  worktreePath: null,
+                  modelSelection: { instanceId: "target", model: "work-a" },
+                }),
+              settings: Effect.succeed({
+                roleModels: "",
+                workflowsEnabled: true,
+                requirementsModelSelection: {
+                  instanceId: "target",
+                  model: "work-b",
+                  options,
+                },
+                providerInstances: { target: { driver: scenario.driver } },
+              }),
+              providerSnapshot: () =>
+                Effect.succeed({
+                  driver: scenario.driver,
+                  ...(scenario.show === undefined
+                    ? {}
+                    : { showInteractionModeToggle: scenario.show }),
+                  ...("presentation" in scenario ? { presentation: scenario.presentation } : {}),
+                  models: [{ slug: "work-a" }, { slug: "work-b" }],
+                }),
+            }),
+          );
+          expect(enriched.payload).toMatchObject({
+            clarifierModel: {
+              instanceId: "target",
+              model: "work-b",
+              options,
+              supportsPlanMode: scenario.expected,
+            },
+          });
+        }
+      }),
+  );
+});
+
+describe("interrogate model selection and reviewer seats", () => {
+  effectIt.effect(
+    "uses interrogateModelSelection as first reviewer seat with options and a second seat",
+    () =>
+      Effect.gen(function* () {
+        const options = [{ id: "effort", value: "high" }];
+        const enriched = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "claude", model: "work-a" },
+              }),
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              interrogateModelSelection: {
+                instanceId: "pi",
+                model: "deepseek-pro",
+                options,
+              },
+              providerInstances: {
+                claude: { driver: "claudeAgent" },
+                pi: { driver: "pi" },
+              },
+            }),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? {
+                      driver: "claudeAgent",
+                      auth: { endpoint: "https://api.anthropic.com" },
+                      models: [{ slug: "work-a" }, { slug: "work-b" }],
+                    }
+                  : instanceId === "pi"
+                    ? {
+                        driver: "pi",
+                        auth: { endpoint: "https://api.deepseek.com" },
+                        models: [{ slug: "deepseek-pro" }],
+                      }
+                    : null,
+              ),
+          }),
+        );
+        expect(reviewersOf(enriched)).toEqual([
+          {
+            vendor: "deepseek",
+            instanceId: "pi",
+            model: "deepseek-pro",
+            options,
+          },
+          { vendor: "anthropic", instanceId: "claude", model: "work-a" },
+        ]);
+      }),
+  );
+
+  effectIt.effect(
+    "returns the original selection first seat when interrogate is unconfigured or rejected",
+    () =>
+      Effect.gen(function* () {
+        const snapshotFor = (instanceId: string) =>
+          Effect.succeed(
+            instanceId === "claude"
+              ? {
+                  driver: "claudeAgent",
+                  auth: { endpoint: "https://api.anthropic.com" },
+                  models: [{ slug: "work-a" }, { slug: "work-b" }],
+                }
+              : null,
+          );
+        const scenarios: ReadonlyArray<{
+          readonly interrogateModelSelection?: {
+            readonly instanceId: string;
+            readonly model: string;
+          } | null;
+          readonly extraInstances?: Readonly<
+            Record<string, { readonly driver: string; readonly enabled: boolean }>
+          >;
+        }> = [
+          { interrogateModelSelection: null },
+          {},
+          {
+            interrogateModelSelection: { instanceId: "disabled", model: "blocked" },
+            extraInstances: { disabled: { driver: "pi", enabled: false } },
+          },
+        ];
+        for (const scenario of scenarios) {
+          const options = [{ id: "effort", value: "high" }];
+          const enriched = yield* enrichProcessStart(
+            input(),
+            lookup({
+              threadShell: () =>
+                Effect.succeed({
+                  projectId: "project-1",
+                  runtimeMode: "approval-required",
+                  branch: "fix/rate-limit",
+                  worktreePath: null,
+                  modelSelection: {
+                    instanceId: "claude",
+                    model: "work-a",
+                    options,
+                  },
+                }),
+              settings: Effect.succeed({
+                roleModels: "",
+                workflowsEnabled: true,
+                ...(scenario.interrogateModelSelection === undefined
+                  ? {}
+                  : { interrogateModelSelection: scenario.interrogateModelSelection }),
+                providerInstances: {
+                  claude: { driver: "claudeAgent" },
+                  ...scenario.extraInstances,
+                },
+              }),
+              providerSnapshot: snapshotFor,
+            }),
+          );
+          expect(reviewersOf(enriched)).toEqual([
+            {
+              vendor: "anthropic",
+              instanceId: "claude",
+              model: "work-a",
+              options,
+            },
+            { vendor: "anthropic", instanceId: "claude", model: "work-b" },
+          ]);
+        }
+
+        let tierModel: string | undefined;
+        const rejectedByTier = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "claude", model: "work-a" },
+              }),
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              interrogateModelSelection: { instanceId: "harness", model: "deepseek-pro" },
+              providerInstances: {
+                claude: { driver: "claudeAgent" },
+                harness: {
+                  driver: T4_HARNESS_DRIVER_KIND,
+                  config: { baseUrl: "http://x", protocol: "openai" },
+                },
+              },
+            }),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? {
+                      driver: "claudeAgent",
+                      auth: { endpoint: "https://api.anthropic.com" },
+                      models: [{ slug: "work-a" }, { slug: "work-b" }],
+                    }
+                  : instanceId === "harness"
+                    ? {
+                        driver: T4_HARNESS_DRIVER_KIND,
+                        models: [{ slug: "deepseek-pro" }],
+                      }
+                    : null,
+              ),
+            conformanceTier: (question) => {
+              tierModel = question.model;
+              return Effect.succeed("C");
+            },
+          }),
+        );
+        expect(tierModel).toBe("deepseek-pro");
+        expect(reviewersOf(rejectedByTier)[0]).toEqual({
+          vendor: "anthropic",
+          instanceId: "claude",
+          model: "work-a",
+        });
+        expect(reviewersOf(rejectedByTier)).toHaveLength(2);
+      }),
+  );
+
+  effectIt.effect(
+    "picks a distinct same-instance sibling when interrogate shares the author instance",
+    () =>
+      Effect.gen(function* () {
+        const enriched = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "claude", model: "work-a" },
+              }),
+            settings: Effect.succeed({
+              roleModels: "",
+              workflowsEnabled: true,
+              interrogateModelSelection: { instanceId: "claude", model: "work-b" },
+              providerInstances: {
+                claude: { driver: "claudeAgent" },
+              },
+            }),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? {
+                      driver: "claudeAgent",
+                      auth: { endpoint: "https://api.anthropic.com" },
+                      models: [{ slug: "work-a" }, { slug: "work-b" }, { slug: "work-c" }],
+                    }
+                  : null,
+              ),
+          }),
+        );
+        expect(reviewersOf(enriched)).toEqual([
+          { vendor: "anthropic", instanceId: "claude", model: "work-b" },
+          { vendor: "anthropic", instanceId: "claude", model: "work-c" },
+        ]);
+      }),
+  );
+});
+
+describe("unconfigured default instance scanning", () => {
+  effectIt.effect(
+    "resolves stronger models from unconfigured default instances and rejects fake snapshots",
+    () =>
+      Effect.gen(function* () {
+        const baseSettings = {
+          roleModels: "bug-fix: work-a, gpt-5 high",
+          workflowsEnabled: true,
+          providerInstances: { claude: { driver: "claudeAgent" } },
+        };
+        const snapshotFor = (instanceId: string) =>
+          Effect.succeed(
+            instanceId === "claude"
+              ? {
+                  driver: "claudeAgent",
+                  auth: { endpoint: "https://api.anthropic.com" },
+                  models: [{ slug: "work-a" }],
+                }
+              : instanceId === "codex"
+                ? {
+                    driver: "codex",
+                    auth: { endpoint: "https://api.openai.com" },
+                    models: [{ slug: "gpt-5" }],
+                  }
+                : null,
+          );
+        const enriched = yield* enrichProcessStart(
+          input(),
+          lookup({
+            settings: Effect.succeed(baseSettings),
+            providerSnapshot: snapshotFor,
+          }),
+        );
+        expect(enriched.payload).toMatchObject({
+          strongerModel: { instanceId: "codex", model: "gpt-5" },
+        });
+
+        const mismatch = yield* enrichProcessStart(
+          input(),
+          lookup({
+            settings: Effect.succeed(baseSettings),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? { driver: "claudeAgent", models: [{ slug: "work-a" }] }
+                  : instanceId === "codex"
+                    ? { driver: "pi", models: [{ slug: "gpt-5" }] }
+                    : null,
+              ),
+          }),
+        );
+        expect(mismatch.payload).not.toHaveProperty("strongerModel");
+
+        const nestedDisabled = yield* enrichProcessStart(
+          input(),
+          lookup({
+            settings: Effect.succeed({
+              ...baseSettings,
+              providerInstances: {
+                claude: { driver: "claudeAgent" },
+                codex: { driver: "codex", config: { enabled: false } },
+              },
+            }),
+            providerSnapshot: snapshotFor,
+          }),
+        );
+        expect(nestedDisabled.payload).not.toHaveProperty("strongerModel");
+      }),
+  );
+
+  effectIt.effect(
+    "fills the second reviewer seat from real unconfigured defaults and skips mismatches",
+    () =>
+      Effect.gen(function* () {
+        const baseSettings = {
+          roleModels: "",
+          workflowsEnabled: true,
+          providerInstances: {
+            claude: { driver: "claudeAgent" },
+            other: { driver: "pi", config: { enabled: false } },
+          },
+        };
+        const withDefault = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "claude", model: "work-a" },
+              }),
+            settings: Effect.succeed(baseSettings),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? {
+                      driver: "claudeAgent",
+                      auth: { endpoint: "https://api.anthropic.com" },
+                      models: [{ slug: "work-a" }, { slug: "work-b" }],
+                    }
+                  : instanceId === "codex"
+                    ? {
+                        driver: "codex",
+                        auth: { endpoint: "https://api.openai.com" },
+                        models: [{ slug: "gpt-5" }],
+                      }
+                    : instanceId === "other"
+                      ? {
+                          driver: "pi",
+                          auth: { endpoint: "https://api.deepseek.com" },
+                          models: [{ slug: "deepseek" }],
+                        }
+                      : null,
+              ),
+          }),
+        );
+        expect(reviewersOf(withDefault)).toEqual([
+          { vendor: "anthropic", instanceId: "claude", model: "work-a" },
+          { vendor: "openai", instanceId: "codex", model: "gpt-5" },
+        ]);
+
+        const mismatch = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "claude", model: "work-a" },
+              }),
+            settings: Effect.succeed(baseSettings),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? {
+                      driver: "claudeAgent",
+                      auth: { endpoint: "https://api.anthropic.com" },
+                      models: [{ slug: "work-a" }, { slug: "work-b" }],
+                    }
+                  : instanceId === "codex"
+                    ? {
+                        driver: "pi",
+                        auth: { endpoint: "https://api.openai.com" },
+                        models: [{ slug: "gpt-5" }],
+                      }
+                    : null,
+              ),
+          }),
+        );
+        expect(reviewersOf(mismatch)).toEqual([
+          { vendor: "anthropic", instanceId: "claude", model: "work-a" },
+          { vendor: "anthropic", instanceId: "claude", model: "work-b" },
+        ]);
+      }),
+  );
+});
+
+describe("default stronger model fallback ladder", () => {
+  effectIt.effect(
+    "falls back to admitted builder or clarifier with options and strips plan capability",
+    () =>
+      Effect.gen(function* () {
+        const snapshotFor = (instanceId: string) =>
+          Effect.succeed(
+            instanceId === "claude"
+              ? {
+                  driver: "claudeAgent",
+                  auth: { endpoint: "https://api.anthropic.com" },
+                  models: [{ slug: "work-a" }, { slug: "work-b" }],
+                }
+              : instanceId === "pi"
+                ? {
+                    driver: "pi",
+                    auth: { endpoint: "https://api.deepseek.com" },
+                    models: [{ slug: "deepseek" }],
+                  }
+                : null,
+          );
+        const baseSettings = {
+          roleModels: "",
+          workflowsEnabled: true,
+          providerInstances: {
+            claude: { driver: "claudeAgent" },
+            pi: { driver: "pi" },
+          },
+        };
+        const options = [{ id: "effort", value: "high" }];
+        const builder = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "claude", model: "work-a" },
+              }),
+            settings: Effect.succeed({
+              ...baseSettings,
+              builderModelSelection: { instanceId: "pi", model: "deepseek", options },
+            }),
+            providerSnapshot: snapshotFor,
+          }),
+        );
+        expect(builder.payload).toMatchObject({
+          strongerModel: { instanceId: "pi", model: "deepseek", options },
+        });
+        expect(
+          (builder.payload as unknown as { strongerModel: unknown }).strongerModel,
+        ).not.toHaveProperty("supportsPlanMode");
+
+        const clarifier = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "claude", model: "work-a" },
+              }),
+            settings: Effect.succeed({
+              ...baseSettings,
+              requirementsModelSelection: { instanceId: "pi", model: "deepseek", options },
+              builderModelSelection: { instanceId: "claude", model: "work-a" },
+            }),
+            providerSnapshot: snapshotFor,
+          }),
+        );
+        expect(clarifier.payload).toMatchObject({
+          clarifierModel: {
+            instanceId: "pi",
+            model: "deepseek",
+            options,
+            supportsPlanMode: false,
+          },
+          strongerModel: { instanceId: "pi", model: "deepseek", options },
+        });
+        expect(
+          (clarifier.payload as unknown as { strongerModel: unknown }).strongerModel,
+        ).not.toHaveProperty("supportsPlanMode");
+
+        const explicitInvalid = yield* enrichProcessStart(
+          input(),
+          lookup({
+            threadShell: () =>
+              Effect.succeed({
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "fix/rate-limit",
+                worktreePath: null,
+                modelSelection: { instanceId: "claude", model: "work-a" },
+              }),
+            settings: Effect.succeed({
+              ...baseSettings,
+              roleModels: "bug-fix: work-a, missing-model high",
+              builderModelSelection: { instanceId: "pi", model: "deepseek", options },
+            }),
+            providerSnapshot: snapshotFor,
+          }),
+        );
+        expect(explicitInvalid.payload).not.toHaveProperty("strongerModel");
+      }),
+  );
+});
+
+describe("process start admission lock", () => {
+  effectIt.effect(
+    "serializes same-thread critical sections while different threads stay parallel",
+    () =>
+      Effect.gen(function* () {
+        const admission = yield* makeProcessStartAdmission();
+        let active = 0;
+        let maxActive = 0;
+        const order: Array<string> = [];
+        const sameThread = (index: number) =>
+          admission.withThreadLock(
+            ThreadId.make("thread-1"),
+            Effect.gen(function* () {
+              active += 1;
+              maxActive = Math.max(maxActive, active);
+              order.push(`enter-${index}`);
+              yield* Effect.yieldNow;
+              yield* Effect.yieldNow;
+              order.push(`exit-${index}`);
+              active -= 1;
+            }),
+          );
+        yield* Effect.all(
+          Array.from({ length: 8 }, (_, index) => sameThread(index)),
+          { concurrency: "unbounded" },
+        );
+        expect(maxActive).toBe(1);
+        expect(order).toHaveLength(16);
+
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const holder = yield* admission
+          .withThreadLock(
+            ThreadId.make("thread-a"),
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as("a"),
+            ),
+          )
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(entered);
+        expect(
+          yield* admission.withThreadLock(ThreadId.make("thread-b"), Effect.succeed("b")),
+        ).toBe("b");
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* Fiber.join(holder)).toBe("a");
+      }),
+  );
+
+  effectIt.effect("releases the lock after failures and interruption and provides via layer", () =>
+    Effect.gen(function* () {
+      const admission = yield* makeProcessStartAdmission();
+      const failure = yield* Effect.flip(
+        admission.withThreadLock(ThreadId.make("thread-fail"), Effect.fail("boom")),
+      );
+      expect(failure).toBe("boom");
+      expect(
+        yield* admission.withThreadLock(ThreadId.make("thread-fail"), Effect.succeed(42)),
+      ).toBe(42);
+
+      const entered = yield* Deferred.make<void>();
+      const holder = yield* admission
+        .withThreadLock(
+          ThreadId.make("thread-interrupt"),
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(entered);
+      const waiter = yield* admission
+        .withThreadLock(ThreadId.make("thread-interrupt"), Effect.succeed("next"))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(holder);
+      expect(yield* Fiber.join(waiter)).toBe("next");
+
+      const viaLayer = yield* Effect.gen(function* () {
+        const service = yield* ProcessStartAdmission;
+        return yield* service.withThreadLock(ThreadId.make("thread-layer"), Effect.succeed("ok"));
+      }).pipe(Effect.provide(admissionLayer));
+      expect(viaLayer).toBe("ok");
+    }),
+  );
+
+  it("∀ concurrent mixed-thread workloads: each thread never overlaps and failures release", async () => {
+    const opArb = fc.record({
+      thread: fc.constantFrom("a", "b", "c"),
+      fail: fc.boolean(),
+    });
+    await fc.assert(
+      fc.asyncProperty(fc.array(opArb, { maxLength: 24 }), async (ops) => {
+        const admission = await runEffect(makeProcessStartAdmission());
+        const active = new Map<string, number>();
+        const maxActive = new Map<string, number>();
+        const effects = ops.map((op, index) =>
+          admission
+            .withThreadLock(
+              ThreadId.make(`thread-${op.thread}`),
+              Effect.gen(function* () {
+                active.set(op.thread, (active.get(op.thread) ?? 0) + 1);
+                maxActive.set(
+                  op.thread,
+                  Math.max(maxActive.get(op.thread) ?? 0, active.get(op.thread) ?? 0),
+                );
+                yield* Effect.yieldNow;
+                active.set(op.thread, (active.get(op.thread) ?? 1) - 1);
+                if (op.fail) return yield* Effect.fail(`fail-${index}`);
+                return index;
+              }),
+            )
+            .pipe(Effect.result),
+        );
+        const results = await runEffect(Effect.all(effects, { concurrency: "unbounded" }));
+        for (const count of maxActive.values()) expect(count).toBe(1);
+        expect(results).toHaveLength(ops.length);
+        const successes = results.filter((result) => result._tag === "Success").length;
+        expect(successes).toBe(ops.filter((op) => !op.fail).length);
+      }),
+      { numRuns: 40, seed: 0x51a7_0514 },
+    );
+  });
+});
+
+describe("project-scoped process settings", () => {
+  effectIt.effect(
+    "resolves project overrides and maps interrogate selection and provider presentation",
+    () =>
+      Effect.gen(function* () {
+        const globalRequirements = { instanceId: "claude", model: "global-req" };
+        const globalBuilder = { instanceId: "claude", model: "global-build" };
+        const globalInterrogate = { instanceId: "claude", model: "global-interrogate" };
+        const layer = Layer.mergeAll(
+          Layer.succeed(
+            ThreadManagement.ThreadManagementService,
+            ThreadManagement.ThreadManagementService.of({
+              getThreadShell: () => Effect.die("unused in this test"),
+              getProjectThreadRecords: () => Effect.die("unused in this test"),
+            } as never),
+          ),
+          Layer.succeed(
+            ProjectService.ProjectService,
+            ProjectService.ProjectService.of({
+              getShell: () => Effect.die("unused in this test"),
+            } as never),
+          ),
+          Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+              getInstance: (instanceId: string) =>
+                Effect.succeed(
+                  instanceId === "claudeAgent"
+                    ? {
+                        snapshot: {
+                          getSnapshot: Effect.succeed({
+                            models: [{ slug: "work-a" }],
+                            driver: "claudeAgent",
+                            auth: null,
+                            showInteractionModeToggle: false,
+                          }),
+                        },
+                      }
+                    : undefined,
+                ),
+            } as never),
+          ),
+          Layer.succeed(
+            ServerSettings.ServerSettingsService,
+            ServerSettings.ServerSettingsService.of({
+              getSettings: Effect.succeed({
+                roleModels: "bug-fix: work-a, work-b",
+                workflowsEnabled: true,
+                providerInstances: {},
+                requirementsModelSelection: globalRequirements,
+                builderModelSelection: globalBuilder,
+                interrogateModelSelection: globalInterrogate,
+                projectSettingsOverrides: {
+                  "project-1": {
+                    roleModels: "bug-fix: work-a, work-c",
+                    requirementsModelSelection: { instanceId: "pi", model: "project-req" },
+                    builderModelSelection: { instanceId: "pi", model: "project-build" },
+                    interrogateModelSelection: { instanceId: "pi", model: "project-interrogate" },
+                  },
+                },
+              }),
+            } as never),
+          ),
+          Layer.succeed(
+            ServerConfig.ServerConfig,
+            ServerConfig.ServerConfig.of({ providerStatusCacheDir: "/tmp/t4-cache" } as never),
+          ),
+        );
+        const resolved = yield* lookupFromServices().pipe(Effect.provide(layer));
+        expect(yield* resolved.settings).toMatchObject({
+          roleModels: "bug-fix: work-a, work-b",
+          requirementsModelSelection: globalRequirements,
+          builderModelSelection: globalBuilder,
+          interrogateModelSelection: globalInterrogate,
+        });
+        const settingsForProject = resolved.settingsForProject;
+        expect(settingsForProject).toBeDefined();
+        if (settingsForProject === undefined)
+          return yield* Effect.die("settingsForProject missing");
+        expect(yield* settingsForProject("project-1")).toMatchObject({
+          roleModels: "bug-fix: work-a, work-c",
+          requirementsModelSelection: { instanceId: "pi", model: "project-req" },
+          builderModelSelection: { instanceId: "pi", model: "project-build" },
+          interrogateModelSelection: { instanceId: "pi", model: "project-interrogate" },
+        });
+        expect(yield* settingsForProject("project-2")).toMatchObject({
+          roleModels: "bug-fix: work-a, work-b",
+          interrogateModelSelection: globalInterrogate,
+        });
+        expect(yield* resolved.providerSnapshot("claudeAgent")).toMatchObject({
+          driver: "claudeAgent",
+          showInteractionModeToggle: false,
+          presentation: { showInteractionModeToggle: false },
+        });
+      }),
   );
 });

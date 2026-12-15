@@ -15,9 +15,13 @@ import {
   CUSTOM_CLARIFY_CHOICE,
   type ClarificationResult,
   type ClarifySpecExecutor,
+  formatSpecConfirmationMarkdown,
   runClarifySpec,
   sanitizeSpecSlug,
 } from "./clarifySpec.ts";
+
+// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async property loop; the clarify state machine is pure injected effects.
+const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 type ConfirmChoice = "approve" | "revise" | "cancel";
 
@@ -220,7 +224,7 @@ describe("clarify spec state machine", () => {
       expect(calls.confirms.map((call) => call.name)).toEqual(["confirm/spec/1", "confirm/spec/2"]);
       expect(calls.confirms[0]?.input).toMatchObject({
         title: "Billing spec",
-        specMarkdown: "# Billing",
+        specMarkdown: "# Billing\n\n## Proposed Verification Scripts\n\n- `test`: `pnpm test`",
         slug: " Billing / Spec! ",
       });
       expect(calls.confirms[0]?.input.choices.map((choice) => choice.value)).toEqual([
@@ -499,6 +503,75 @@ describe("clarify spec state machine", () => {
       expect(calls.saves).toEqual([]);
     }),
   );
+});
+
+describe("formatSpecConfirmationMarkdown", () => {
+  it("appends the proposed scripts section deterministically and trims trailing whitespace", () => {
+    expect(formatSpecConfirmationMarkdown("# Spec  \n\n", [])).toBe(
+      "# Spec\n\n## Proposed Verification Scripts\n\n_None_",
+    );
+    expect(
+      formatSpecConfirmationMarkdown("# Spec", [
+        { id: "test", command: "pnpm test" },
+        { id: "lint", command: "pnpm lint" },
+      ]),
+    ).toBe(
+      "# Spec\n\n## Proposed Verification Scripts\n\n- `test`: `pnpm test`\n- `lint`: `pnpm lint`",
+    );
+  });
+
+  it("shows scripts in confirmation while writing and storing the clean spec", () => {
+    const clean = "# Billing\n\nClean body.  \n";
+    const scripts = [{ id: "test", command: "pnpm test" }];
+    const formatted = formatSpecConfirmationMarkdown(clean, scripts);
+    expect(formatted).toContain("## Proposed Verification Scripts");
+    expect(formatted).toContain("- `test`: `pnpm test`");
+    expect(formatted).not.toBe(clean);
+    expect(formatted.startsWith(clean.trimEnd())).toBe(true);
+  });
+
+  it("∀ specs and scripts: every script is listed once and the clean spec is preserved in writes", async () => {
+    const scriptArb = fc.record({
+      id: fc.stringMatching(/^[a-z][a-z0-9-]{0,12}$/u),
+      command: fc.string({ minLength: 1, maxLength: 40 }).filter((value) => !value.includes("`")),
+    });
+    await fc.assert(
+      fc.asyncProperty(
+        fc.string({ maxLength: 120 }),
+        fc.uniqueArray(scriptArb, { selector: (script) => script.id, maxLength: 6 }),
+        async (specMarkdown, proposedScripts) => {
+          const confirmation = formatSpecConfirmationMarkdown(specMarkdown, proposedScripts);
+          expect(confirmation.startsWith(specMarkdown.trimEnd())).toBe(true);
+          expect(confirmation).toContain("## Proposed Verification Scripts");
+          if (proposedScripts.length === 0) {
+            expect(confirmation.endsWith("_None_")).toBe(true);
+          } else {
+            for (const script of proposedScripts) {
+              expect(confirmation).toContain(`- \`${script.id}\`: \`${script.command}\``);
+            }
+          }
+          const { executor, calls } = scriptExecutor({
+            evaluations: [
+              {
+                status: "ready",
+                slug: "property-spec",
+                title: "Property spec",
+                specMarkdown,
+                proposedScripts,
+              },
+            ],
+            confirmAnswers: [Option.some({ choice: "approve" })],
+          });
+          const approved = await runEffect(runClarifySpec({ task: "Build it" }, executor));
+          expect(calls.confirms[0]?.input.specMarkdown).toBe(confirmation);
+          expect(calls.writes[0]?.specMarkdown).toBe(specMarkdown);
+          expect(calls.saves[0]?.specMarkdown).toBe(specMarkdown);
+          expect(approved.specMarkdown).toBe(specMarkdown);
+        },
+      ),
+      { numRuns: 60, seed: 0x51a7_0510 },
+    );
+  });
 });
 
 describe("sanitizeSpecSlug", () => {
