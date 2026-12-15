@@ -8,6 +8,7 @@ import {
 import * as Base64 from "effect/encoding/Base64";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { routedFetch } from "./e2ee/router.ts";
 
 export const PROJECT_FAVICON_THUMBNAIL_SIZE = 96;
 export const PROJECT_FAVICON_MAX_DATA_URL_LENGTH = 32 * 1024;
@@ -97,7 +98,7 @@ export function createProjectFaviconImageLoader(input: {
     signal: AbortSignal,
   ) => Promise<string>;
 }) {
-  const fetchImpl = input.fetch ?? globalThis.fetch;
+  const fetchImpl = input.fetch ?? routedFetch;
   return async (url: string, signal: AbortSignal): Promise<string | null> => {
     const response = await fetchImpl(url, { signal });
     if (!response.ok) throw new Error(`Project icon request failed with ${response.status}.`);

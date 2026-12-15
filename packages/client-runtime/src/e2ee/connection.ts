@@ -24,7 +24,7 @@ import {
   encodeTunnelMessage,
 } from "@t4tools/shared/remoteE2ee/tunnel";
 
-// oxlint-disable effecttsgo/global-timers -- Platform fetch and socket callbacks run outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Platform fetch and socket callbacks run outside an Effect runtime.
 
 /** The host answered, but not with the key its pairing link pinned. Re-pairing is the only fix. */
 export class E2eeHandshakeRefusedError extends Schema.TaggedError<E2eeHandshakeRefusedError>()(
@@ -83,11 +83,19 @@ interface Link {
   /** Resolves once the socket's send buffer drains below the high-water mark. */
   drain(): Promise<void>;
   fail(error: Error): void;
+  /** A local socket gave up on this link; a link silent that long is presumed dead. */
+  noteLocalClose(): void;
 }
 
 const HANDSHAKE_TIMEOUT_MS = 15_000;
 const SEND_HIGH_WATER_BYTES = 4 * 1024 * 1024;
 const DRAIN_POLL_MS = 16;
+// An idle RPC socket hears a Pong every ~5 s and gives up after 15 s of silence (PING_TIMEOUT), so
+// a link silent this long when a socket closes is half-open and the next attempt dials fresh.
+const SILENT_LINK_MS = 10_000;
+// The link is shared and has no flow control, so a response body nobody reads cannot be left
+// to buffer without limit.
+const MAX_UNREAD_BODY_BYTES = 16 * 1024 * 1024;
 const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
 
 const toBytes = (data: unknown): Uint8Array | null => {
@@ -101,7 +109,7 @@ const toBytes = (data: unknown): Uint8Array | null => {
 const asArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
-export function e2eeSocketUrl(httpBaseUrl: string): string {
+function e2eeSocketUrl(httpBaseUrl: string): string {
   const url = new URL(httpBaseUrl);
   return `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}${E2EE_SOCKET_PATH}`;
 }
@@ -126,6 +134,7 @@ function openLink(input: {
   // A rejected handshake must not surface as an unhandled rejection when nobody waits.
   ready.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastInboundAt = Date.now();
 
   const fail = (error: Error) => {
     if (failure !== null) return;
@@ -159,6 +168,7 @@ function openLink(input: {
 
   const onMessage = (event: Socket.WebSocketEvent) => {
     if (failure !== null) return;
+    lastInboundAt = Date.now();
     if (session === null) {
       if (typeof event.data !== "string") return fail(transportError("binary frame before ready"));
       let ready: unknown;
@@ -210,7 +220,7 @@ function openLink(input: {
   const handshake = createClientHandshake({
     pinnedHostPublicKey: input.hostKey,
     randomBytes: transport.randomBytes,
-    ciphers: transport.aesGcm ? ["aes-256-gcm", "xsalsa20-poly1305"] : ["xsalsa20-poly1305"],
+    ciphers: ["aes-256-gcm", "xsalsa20-poly1305"],
     ...(transport.aesGcm ? { aesGcm: transport.aesGcm } : {}),
   });
 
@@ -284,6 +294,11 @@ function openLink(input: {
       });
     },
     fail,
+    noteLocalClose() {
+      if (session !== null && Date.now() - lastInboundAt > SILENT_LINK_MS) {
+        fail(transportError("the encrypted link went silent"));
+      }
+    },
   };
 }
 
@@ -367,6 +382,11 @@ const messageBytes = (data: string | Uint8Array): number =>
       ? data.length
       : new TextEncoder().encode(data).byteLength;
 
+const unreadBodyStrategy: QueuingStrategy<Uint8Array> = {
+  highWaterMark: 0,
+  size: (chunk) => chunk.byteLength,
+};
+
 const STATE = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 } as const;
 type SocketEventType = "open" | "message" | "error" | "close";
 type Listener = (event: Socket.WebSocketEvent) => void;
@@ -377,6 +397,7 @@ class VirtualWebSocket implements Socket.WebSocketLike {
   #listeners = new Map<SocketEventType, Map<Listener, boolean>>();
   #send: ((message: TunnelMessage) => void) | null = null;
   #release: (() => void) | null = null;
+  #onLocalClose: (() => void) | null = null;
 
   addEventListener(
     type: SocketEventType,
@@ -404,10 +425,11 @@ class VirtualWebSocket implements Socket.WebSocketLike {
     }
   }
 
-  attach(send: (message: TunnelMessage) => void, release: () => void) {
+  attach(send: (message: TunnelMessage) => void, release: () => void, onLocalClose: () => void) {
     if (this.readyState !== STATE.CONNECTING) return release();
     this.#send = send;
     this.#release = release;
+    this.#onLocalClose = onLocalClose;
     this.readyState = STATE.OPEN;
     this.#dispatch({ type: "open" });
   }
@@ -444,6 +466,7 @@ class VirtualWebSocket implements Socket.WebSocketLike {
     const releaseChannel = this.#release;
     this.#send = null;
     this.#release = null;
+    this.#onLocalClose = null;
     if (release) releaseChannel?.();
     this.#dispatch({ type: "close", code, reason });
   }
@@ -478,8 +501,24 @@ class VirtualWebSocket implements Socket.WebSocketLike {
         // The link failed; the channel is gone either way.
       }
     }
+    const onLocalClose = this.#onLocalClose;
     this.#finish(code, reason, true);
+    onLocalClose?.();
   }
+}
+
+/** A stand-in for a pinned origin that cannot be reached encrypted: every request fails with `error`. */
+export function failedE2eeConnection(error: Error, handshakeRefused: boolean): E2eeConnection {
+  return {
+    fetch: () => Promise.reject(error),
+    openWebSocket: () => {
+      const socket = new VirtualWebSocket();
+      queueMicrotask(() => socket.abort(error.message));
+      return socket;
+    },
+    handshakeRefused,
+    close: () => undefined,
+  };
 }
 
 export function makeE2eeConnection(input: {
@@ -545,16 +584,19 @@ export function makeE2eeConnection(input: {
             try {
               const body = NULL_BODY_STATUSES.has(status)
                 ? null
-                : new ReadableStream<Uint8Array>({
-                    start: (c) => {
-                      controller = c;
+                : new ReadableStream<Uint8Array>(
+                    {
+                      start: (c) => {
+                        controller = c;
+                      },
+                      cancel: () => {
+                        state = "done";
+                        opened.release(channel);
+                        source.cancel();
+                      },
                     },
-                    cancel: () => {
-                      state = "done";
-                      opened.release(channel);
-                      source.cancel();
-                    },
-                  });
+                    unreadBodyStrategy,
+                  );
               const responseHeaders = new Headers();
               for (const [name, value] of headers) responseHeaders.append(name, value);
               const response = new Response(body, { status, headers: responseHeaders });
@@ -567,8 +609,14 @@ export function makeE2eeConnection(input: {
             }
             return;
           }
-          if (state === "body" && message.kind === "body")
-            return controller?.enqueue(message.chunk);
+          if (state === "body" && message.kind === "body") {
+            controller?.enqueue(message.chunk);
+            if ((controller?.desiredSize ?? 0) < -MAX_UNREAD_BODY_BYTES) {
+              opened.release(channel);
+              finish(new E2eeTransportError({ origin, reason: "response body not consumed" }));
+            }
+            return;
+          }
           if (state === "body" && message.kind === "end") {
             state = "done";
             signal?.removeEventListener("abort", onAbort);
@@ -651,6 +699,7 @@ export function makeE2eeConnection(input: {
         socket.attach(
           (message) => opened.send(channel, message),
           () => opened.release(channel),
+          () => opened.noteLocalClose(),
         );
       },
       (error: unknown) => socket.abort(error instanceof Error ? error.message : String(error)),

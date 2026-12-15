@@ -1,8 +1,8 @@
-// oxlint-disable effecttsgo/global-fetch -- This browser transport runs without an Effect runtime, like the live stream.
 import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import * as Schema from "effect/Schema";
 import { extractPng } from "@t4tools/shared/png";
+import { routedFetch } from "../e2ee/router.ts";
 import { withDeviceHubQuery } from "./hubAccess.ts";
 import type { DeviceStreamTarget } from "./stream.ts";
 
@@ -25,7 +25,7 @@ export async function captureDeviceScreenshot(target: DeviceStreamTarget, signal
     `${target.access.httpBase}/vendor/${vendor}/api/screenshot?device=${encodeURIComponent(target.deviceId)}`,
     target.access,
   );
-  const response = await fetch(url, {
+  const response = await routedFetch(url, {
     method: "POST",
     credentials: target.access.credentials ? "include" : "omit",
     signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),

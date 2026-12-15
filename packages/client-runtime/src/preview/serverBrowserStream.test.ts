@@ -3,6 +3,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t4tools/contracts";
 
 import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import { E2EE_SOCKET_PATH, encodeHostKeyParam } from "@t4tools/shared/remoteE2ee/tunnel";
+import { defaultE2eeRouter, makeE2eeTransport } from "../e2ee/router.ts";
+
+/** Pins `origin` on the runtime's router behind a tunnel that records its dials and never answers. */
+function pinSilentTunnel(origin: string) {
+  const dials: Array<string> = [];
+  defaultE2eeRouter.configure(
+    makeE2eeTransport((url) => {
+      dials.push(url);
+      return {
+        readyState: 0,
+        addEventListener() {},
+        removeEventListener() {},
+        close() {},
+        send() {},
+      };
+    }, {}),
+  );
+  const release = defaultE2eeRouter.lease(origin, encodeHostKeyParam(new Uint8Array(32).fill(1)));
+  return { dials, release };
+}
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -262,5 +283,26 @@ describe("preview stream downloads", () => {
       sizeBytes: 3,
       url: "http://preview.test/api/preview-stream/download?threadId=thread&tabId=tab&id=d1&wsTicket=ticket",
     });
+  });
+});
+
+describe("pinned preview hosts", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens the stream through the tunnel, never the global WebSocket", () => {
+    const plain = vi.fn();
+    vi.stubGlobal("WebSocket", plain);
+    const { dials, release } = pinSilentTunnel("http://preview.test");
+    const client = createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onControl: vi.fn(),
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    expect(dials).toEqual([`ws://preview.test${E2EE_SOCKET_PATH}`]);
+    expect(plain).not.toHaveBeenCalled();
+    client.stop();
+    release();
   });
 });

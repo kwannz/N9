@@ -10,6 +10,27 @@ import {
   type ProjectFaviconEntry,
   type ProjectFaviconStorage,
 } from "./projectFaviconCache.ts";
+import { E2EE_SOCKET_PATH, encodeHostKeyParam } from "@t4tools/shared/remoteE2ee/tunnel";
+import { defaultE2eeRouter, makeE2eeTransport } from "./e2ee/router.ts";
+
+/** Pins `origin` on the runtime's router behind a tunnel that records its dials and never answers. */
+function pinSilentTunnel(origin: string) {
+  const dials: Array<string> = [];
+  defaultE2eeRouter.configure(
+    makeE2eeTransport((url) => {
+      dials.push(url);
+      return {
+        readyState: 0,
+        addEventListener() {},
+        removeEventListener() {},
+        close() {},
+        send() {},
+      };
+    }, {}),
+  );
+  const release = defaultE2eeRouter.lease(origin, encodeHostKeyParam(new Uint8Array(32).fill(1)));
+  return { dials, release };
+}
 
 const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
 const url = "https://remote.test/api/assets/token-a/vabc-icon.svg";
@@ -133,5 +154,24 @@ describe("persistent project favicon cache", () => {
     await cache.flush();
     expect(cache.peek(target)).toBeNull();
     expect(records.size).toBe(0);
+  });
+});
+
+describe("pinned favicon hosts", () => {
+  it("loads through the tunnel, never the global fetch", async () => {
+    const plain = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", plain);
+    const { dials, release } = pinSilentTunnel("https://remote.test");
+    try {
+      const load = createProjectFaviconImageLoader({ downscale: async () => image });
+      const loading = load(url, signal()).catch((error: unknown) => error);
+      await vi.waitFor(() => expect(dials).toEqual([`wss://remote.test${E2EE_SOCKET_PATH}`]));
+      release();
+      expect(await loading).toBeInstanceOf(Error);
+      expect(plain).not.toHaveBeenCalled();
+    } finally {
+      release();
+      vi.unstubAllGlobals();
+    }
   });
 });

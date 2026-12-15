@@ -28,6 +28,7 @@ it("delivers borrowed decoded frames, reports presentation failure, and discards
   vi.stubGlobal(
     "WebSocket",
     class {
+      addEventListener() {}
       close() {}
     },
   );

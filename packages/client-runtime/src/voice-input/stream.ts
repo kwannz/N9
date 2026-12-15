@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- imperative WebSocket callbacks own and clear their response deadline.
 import { msg } from "gt-i18n";
+import { openRoutedWebSocket } from "../e2ee/router.ts";
 import { translatableError } from "../errors/translatable.ts";
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
@@ -9,6 +10,7 @@ import {
   type SpeechTranscriptionOptions,
 } from "@t4tools/contracts";
 import * as Schema from "effect/Schema";
+import type * as Socket from "effect/socket/Socket";
 import { encodeSpeechPcm16 } from "@t4tools/shared/speech";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
@@ -25,10 +27,10 @@ export function openSpeechStream(input: {
   readonly canSend: () => boolean;
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (error: Error) => void;
-  readonly createSocket?: (url: string) => WebSocket;
+  readonly createSocket?: (url: string) => Socket.WebSocketLike;
 }) {
   input.signal.throwIfAborted();
-  const socket = (input.createSocket ?? ((url) => new WebSocket(url)))(input.url);
+  const socket = (input.createSocket ?? openRoutedWebSocket)(input.url);
   let resolveFinal!: (text: string) => void;
   let rejectFinal!: (error: Error) => void;
   const final = new Promise<string>((resolve, reject) => {
