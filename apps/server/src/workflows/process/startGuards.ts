@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   providerInstanceConfigEnabledFlag,
+  type ServerSettings as ServerSettingsData,
   ThreadId,
 } from "@t4tools/contracts";
 import {
@@ -17,11 +18,14 @@ import {
   t4HarnessEndpointIdentity,
 } from "@t4tools/provider-t4/server";
 import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@t4tools/provider-t4/settings";
+import { resolveProjectSettings } from "@t4tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -33,10 +37,13 @@ import { dynamicWorkflowModelKey } from "../../mcp/toolkits/dynamicWorkflow/admi
 import { admitProcessModel, type ProcessModeTier } from "./router.ts";
 import { UNKNOWN_VENDOR } from "./gates.ts";
 import {
+  fallbackStrongerModel,
   type ProcessStartInput,
   type ProcessStartModelSelection,
   type ProcessStartProject,
   type ProcessStartShell,
+  strongerModelFromRoleModels,
+  supportsDedicatedPlanMode,
   withProcessStartFields,
   withResolvedStrongerModel,
   withServerReviewers,
@@ -68,11 +75,15 @@ export interface ProcessStartSettings {
   readonly providerInstances: Readonly<Record<string, ProcessStartInstance>>;
   readonly requirementsModelSelection?: ProcessStartModelSelection | null;
   readonly builderModelSelection?: ProcessStartModelSelection | null;
+  readonly interrogateModelSelection?: ProcessStartModelSelection | null;
 }
 
 export interface ProcessStartProvider {
   /** 驱动类型只用于挑席与准入，不再当作厂商名（D17）。 */
   readonly driver?: string;
+  /** 兼容不同驱动快照形态的交互模式开关声明。 */
+  readonly showInteractionModeToggle?: boolean;
+  readonly presentation?: { readonly showInteractionModeToggle?: boolean } | null;
   readonly models: ReadonlyArray<{
     readonly slug: string;
     readonly capabilities?: ModelCapabilities | null;
@@ -86,6 +97,7 @@ export interface ProcessStartLookup {
   readonly threadShell: (threadId: string) => Effect.Effect<ProcessStartShell | null>;
   readonly projectShell: (projectId: string) => Effect.Effect<ProcessStartProject | null>;
   readonly settings: Effect.Effect<ProcessStartSettings | null>;
+  readonly settingsForProject?: (projectId: string) => Effect.Effect<ProcessStartSettings | null>;
   readonly latestUserTask: (
     projectId: string,
     threadId: string,
@@ -181,25 +193,67 @@ const endpointOf = (
   return baseUrl === "" ? undefined : baseUrl;
 };
 
-/**
- * 本席永远存在：未写入 settings.providerInstances 的内置默认实例也要补回来，
- * 否则单驱动/单厂商部署只有一席，interrogate 永远到不了人工或通过。
- */
-const reviewersFor = (
-  selection: ProcessStartModelSelection | undefined,
+type ProcessStartReviewerSeat = ProcessStartModelSelection & { readonly vendor: string };
+
+interface ProcessStartInstanceCandidate {
+  readonly instanceId: string;
+  readonly config: ProcessStartInstance | undefined;
+  readonly unconfiguredDefault: boolean;
+}
+
+const DEFAULT_UNCONFIGURED_INSTANCE_IDS = ["codex", "claudeAgent"] as const;
+
+const instanceCandidates = (
   settings: ProcessStartSettings,
-  snapshot: ProcessStartProvider | null,
-): Array<{ vendor: string; instanceId: string; model: string }> => {
-  if (selection === undefined) return [];
-  const own = settings.providerInstances[selection.instanceId];
-  return [
-    {
-      vendor: reviewerVendor(endpointOf(own, snapshot), selection.model),
-      instanceId: selection.instanceId,
-      model: selection.model,
-    },
-  ];
-};
+): ReadonlyArray<ProcessStartInstanceCandidate> => [
+  ...Object.entries(settings.providerInstances).map(
+    ([instanceId, config]): ProcessStartInstanceCandidate => ({
+      instanceId,
+      config,
+      unconfiguredDefault: false,
+    }),
+  ),
+  ...DEFAULT_UNCONFIGURED_INSTANCE_IDS.filter(
+    (instanceId) =>
+      !Object.hasOwn(settings.providerInstances, instanceId) &&
+      isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(instanceId)),
+  ).map((instanceId): ProcessStartInstanceCandidate => ({
+    instanceId,
+    config: undefined,
+    unconfiguredDefault: true,
+  })),
+];
+
+const candidateEnabled = (candidate: ProcessStartInstanceCandidate): boolean =>
+  candidate.config === undefined
+    ? candidate.unconfiguredDefault
+    : candidate.config.enabled !== false &&
+      providerInstanceConfigEnabledFlag(candidate.config.config) !== false;
+
+const snapshotForCandidate = Effect.fn("process.snapshotForCandidate")(function* (
+  lookup: ProcessStartLookup,
+  candidate: ProcessStartInstanceCandidate,
+  ownInstanceId?: string,
+  ownSnapshot?: ProcessStartProvider | null,
+): Effect.fn.Return<ProcessStartProvider | null> {
+  const snapshot =
+    candidate.instanceId === ownInstanceId && ownSnapshot !== undefined
+      ? ownSnapshot
+      : yield* lookup.providerSnapshot(candidate.instanceId);
+  if (snapshot === null) return null;
+  if (candidate.unconfiguredDefault && snapshot.driver !== candidate.instanceId) return null;
+  return snapshot;
+});
+
+const reviewerSeat = (
+  selection: ProcessStartModelSelection,
+  vendor: string,
+): ProcessStartReviewerSeat => ({
+  vendor,
+  instanceId: selection.instanceId,
+  model: selection.model,
+  ...(selection.options === undefined ? {} : { options: selection.options }),
+});
 
 /**
  * 一次（实例，模型）的准入档位。缓存以配置里的裸 slug 为键，线程拿的是 provider 可见的
@@ -252,24 +306,13 @@ const resolveProcessStartModel = Effect.fnUntraced(function* (
       ? fallbackSnapshot
       : yield* lookup.providerSnapshot(candidate.instanceId);
   if (snapshot === null) return fallback;
+  if (config === undefined && snapshot.driver !== candidate.instanceId) return fallback;
   if (config?.driver === T4_HARNESS_DRIVER_KIND) {
     const tier = yield* conformanceTierOf(lookup, candidate.instanceId, config, candidate.model);
     if (!admitProcessModel(tier).admitted) return fallback;
   }
   return candidate;
 });
-
-const stampedStrongerModel = (payload: unknown): ProcessStartModelSelection | undefined => {
-  const value = (payload as { readonly strongerModel?: unknown } | null)?.strongerModel;
-  if (typeof value !== "object" || value === null) return undefined;
-  const { instanceId, model } = value as {
-    readonly instanceId?: unknown;
-    readonly model?: unknown;
-  };
-  return typeof instanceId === "string" && typeof model === "string"
-    ? { instanceId, model }
-    : undefined;
-};
 
 /**
  * 把升级模型落到真正广告它的启用实例上（自己所在实例优先）。找不到就返回 undefined：
@@ -283,18 +326,27 @@ const escalationTarget = Effect.fnUntraced(function* (
   lookup: ProcessStartLookup,
 ) {
   const wanted = dynamicWorkflowModelKey(model);
-  const instances = Object.entries(settings.providerInstances)
-    .filter(([, config]) => config.enabled !== false)
+  const candidates = instanceCandidates(settings)
+    .filter(candidateEnabled)
     .toSorted(
-      ([left], [right]) => Number(right === ownInstanceId) - Number(left === ownInstanceId),
+      (left, right) =>
+        Number(right.instanceId === ownInstanceId) - Number(left.instanceId === ownInstanceId),
     );
-  for (const [instanceId] of instances) {
-    const snapshot =
-      instanceId === ownInstanceId ? ownSnapshot : yield* lookup.providerSnapshot(instanceId);
-    const advertised = snapshot?.models.find(
-      (candidate) => candidate.slug === model || dynamicWorkflowModelKey(candidate.slug) === wanted,
+  for (const candidate of candidates) {
+    const snapshot = yield* snapshotForCandidate(lookup, candidate, ownInstanceId, ownSnapshot);
+    if (snapshot === null) continue;
+    const advertised = snapshot.models.find(
+      (modelCandidate) =>
+        modelCandidate.slug === model || dynamicWorkflowModelKey(modelCandidate.slug) === wanted,
     );
-    if (advertised !== undefined) return { instanceId, model: advertised.slug };
+    if (advertised !== undefined) {
+      return {
+        instanceId: candidate.instanceId,
+        model: advertised.slug,
+        config: candidate.config,
+        unconfiguredDefault: candidate.unconfiguredDefault,
+      };
+    }
   }
   return undefined;
 });
@@ -338,7 +390,10 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
       reason: `A process workflow must start from an existing thread; thread ${threadId} was not found or could not be read.`,
     });
   }
-  const settings = yield* lookup.settings;
+  const settings =
+    lookup.settingsForProject !== undefined
+      ? yield* lookup.settingsForProject(shell.projectId)
+      : yield* lookup.settings;
   // 设置读不到时实例、评审者与准入都无从判断，跳过准入就是 fail-open：流程必须不启动。
   if (settings === null) {
     return yield* new ProcessStartRefused({
@@ -354,7 +409,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   const selection = shell.modelSelection;
   const snapshot =
     selection === undefined ? null : yield* lookup.providerSnapshot(selection.instanceId);
-  const clarifierModel = yield* resolveProcessStartModel(
+  const resolvedClarifierModel = yield* resolveProcessStartModel(
     settings.requirementsModelSelection,
     selection,
     settings,
@@ -362,6 +417,29 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     selection?.instanceId,
     snapshot,
   );
+  const clarifierSnapshot =
+    resolvedClarifierModel === undefined
+      ? null
+      : resolvedClarifierModel.instanceId === selection?.instanceId
+        ? snapshot
+        : yield* lookup.providerSnapshot(resolvedClarifierModel.instanceId);
+  const clarifierConfig =
+    resolvedClarifierModel === undefined
+      ? undefined
+      : settings.providerInstances[resolvedClarifierModel.instanceId];
+  const clarifierModel =
+    resolvedClarifierModel === undefined
+      ? undefined
+      : {
+          ...resolvedClarifierModel,
+          supportsPlanMode: supportsDedicatedPlanMode(
+            clarifierConfig?.driver ??
+              clarifierSnapshot?.driver ??
+              resolvedClarifierModel.instanceId,
+            clarifierSnapshot?.presentation?.showInteractionModeToggle ??
+              clarifierSnapshot?.showInteractionModeToggle,
+          ),
+        };
   const builderModel = yield* resolveProcessStartModel(
     settings.builderModelSelection,
     selection,
@@ -370,6 +448,24 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     selection?.instanceId,
     snapshot,
   );
+  const interrogateModel = yield* resolveProcessStartModel(
+    settings.interrogateModelSelection,
+    undefined,
+    settings,
+    lookup,
+    selection?.instanceId,
+    snapshot,
+  );
+  const interrogateConfig =
+    interrogateModel === undefined
+      ? undefined
+      : settings.providerInstances[interrogateModel.instanceId];
+  const interrogateSnapshot =
+    interrogateModel === undefined
+      ? null
+      : interrogateModel.instanceId === selection?.instanceId
+        ? snapshot
+        : yield* lookup.providerSnapshot(interrogateModel.instanceId);
   let enriched = withProcessStartFields(input, shell, project, {
     ...(task === undefined ? {} : { task }),
     roleModels: settings.roleModels,
@@ -390,79 +486,143 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   enriched = withServerUltracode(enriched, profile.kind === "active");
 
   // 升级阶梯也只把通过准入的模型送进流程：C 档或不属于任何启用实例的模型不盖章，转人工。
-  const stamped = stampedStrongerModel(enriched.payload);
-  if (stamped !== undefined) {
+  const roleStronger = strongerModelFromRoleModels(input.workflow, selection, settings.roleModels);
+  if (roleStronger !== undefined) {
     const target = yield* escalationTarget(
-      stamped.model,
+      roleStronger.model,
       selection?.instanceId ?? "",
       snapshot,
       settings,
       lookup,
     );
-    const targetConfig =
-      target === undefined ? undefined : settings.providerInstances[target.instanceId];
     let admitted: ProcessStartModelSelection | undefined;
-    if (target !== undefined && targetConfig !== undefined) {
-      if (targetConfig.driver !== T4_HARNESS_DRIVER_KIND) {
-        admitted = target;
-      } else {
+    if (target !== undefined) {
+      if (target.config !== undefined && target.config.driver === T4_HARNESS_DRIVER_KIND) {
         const tier = yield* conformanceTierOf(
           lookup,
           target.instanceId,
-          targetConfig,
+          target.config,
           target.model,
         );
-        if (admitProcessModel(tier).admitted) admitted = target;
+        if (admitProcessModel(tier).admitted) {
+          admitted = { instanceId: target.instanceId, model: target.model };
+        }
+      } else {
+        admitted = { instanceId: target.instanceId, model: target.model };
       }
     }
     enriched = withResolvedStrongerModel(enriched, admitted);
+  } else {
+    enriched = withResolvedStrongerModel(
+      enriched,
+      fallbackStrongerModel(selection, builderModel, clarifierModel),
+    );
   }
 
-  const reviewers = reviewersFor(selection, settings, snapshot);
+  const firstSeatSelection = interrogateModel ?? selection;
+  const firstSeatConfig =
+    interrogateModel !== undefined
+      ? interrogateConfig
+      : selection === undefined
+        ? undefined
+        : settings.providerInstances[selection.instanceId];
+  const firstSeatSnapshot = interrogateModel !== undefined ? interrogateSnapshot : snapshot;
+  const firstSeatEndpoint = endpointOf(firstSeatConfig, firstSeatSnapshot);
+  const reviewers: Array<ProcessStartReviewerSeat> =
+    firstSeatSelection === undefined
+      ? []
+      : [
+          reviewerSeat(
+            firstSeatSelection,
+            reviewerVendor(firstSeatEndpoint, firstSeatSelection.model),
+          ),
+        ];
   // 8.3 要求每次评审至少两个新起的非作者席位；单驱动部署也要能凑出第二席，
   // 否则 interrogate 永远停在 INCONCLUSIVE。优先跨驱动，其次同驱动的其它实例，
-  // 最后退回同一实例的另一个模型（同型号时 D17 会标注未建立跨厂商多样性）。
-  if (selection !== undefined) {
-    const own = settings.providerInstances[selection.instanceId];
-    const ownDriver = own?.driver ?? snapshot?.driver;
-    const ownEndpoint = endpointOf(own, snapshot);
-    const others = Object.entries(settings.providerInstances).filter(
-      ([instanceId, config]) => instanceId !== selection.instanceId && config.enabled !== false,
+  // 最后退回同一实例的另一个模型（作者本人与第一席绝不作为“另一个”候选）。
+  if (firstSeatSelection !== undefined) {
+    const firstSeatDriver =
+      firstSeatConfig?.driver ?? firstSeatSnapshot?.driver ?? firstSeatSelection.instanceId;
+    const authorConfig =
+      selection === undefined ? undefined : settings.providerInstances[selection.instanceId];
+    const authorDriver =
+      selection === undefined
+        ? undefined
+        : (authorConfig?.driver ?? snapshot?.driver ?? selection.instanceId);
+    const authorEndpoint = endpointOf(authorConfig, snapshot);
+    const isAuthor = (instanceId: string, slug: string): boolean =>
+      selection !== undefined && selection.instanceId === instanceId && selection.model === slug;
+    const isFirstSeat = (instanceId: string, slug: string): boolean =>
+      firstSeatSelection.instanceId === instanceId && firstSeatSelection.model === slug;
+    const isAlternativeModel = (instanceId: string, slug: string): boolean =>
+      !isAuthor(instanceId, slug) && !isFirstSeat(instanceId, slug);
+    const others = instanceCandidates(settings).filter(
+      (candidate) =>
+        candidate.instanceId !== firstSeatSelection.instanceId && candidateEnabled(candidate),
     );
-    const seats: typeof reviewers = [];
-    for (const [instanceId, config] of others) {
-      if (config.driver === ownDriver) continue;
-      const other = yield* lookup.providerSnapshot(instanceId);
-      const candidate = other?.models[0];
-      if (candidate === undefined) continue;
-      seats.push({
-        vendor: reviewerVendor(endpointOf(config, other), candidate.slug),
-        instanceId,
-        model: candidate.slug,
-      });
+    const seats: Array<ProcessStartReviewerSeat> = [];
+    const pushSeat = (instanceId: string, model: string, endpoint: string | undefined): void => {
+      seats.push(reviewerSeat({ instanceId, model }, reviewerVendor(endpoint, model)));
+    };
+
+    for (const candidate of others) {
+      const driver = candidate.config?.driver ?? candidate.instanceId;
+      if (driver === firstSeatDriver || driver === authorDriver) continue;
+      const other = yield* snapshotForCandidate(lookup, candidate);
+      if (other === null) continue;
+      const modelCandidate = other.models.find((model) =>
+        isAlternativeModel(candidate.instanceId, model.slug),
+      );
+      if (modelCandidate === undefined) continue;
+      pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
       break;
     }
     if (seats.length === 0) {
-      for (const [instanceId, config] of others) {
-        const other = yield* lookup.providerSnapshot(instanceId);
-        const candidate =
-          other?.models.find((model) => model.slug !== selection.model) ?? other?.models[0];
-        if (candidate === undefined) continue;
-        seats.push({
-          vendor: reviewerVendor(endpointOf(config, other), candidate.slug),
-          instanceId,
-          model: candidate.slug,
-        });
+      for (const candidate of others) {
+        const driver = candidate.config?.driver ?? candidate.instanceId;
+        if (driver === firstSeatDriver) continue;
+        const other = yield* snapshotForCandidate(lookup, candidate);
+        if (other === null) continue;
+        const modelCandidate = other.models.find((model) =>
+          isAlternativeModel(candidate.instanceId, model.slug),
+        );
+        if (modelCandidate === undefined) continue;
+        pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
         break;
       }
     }
     if (seats.length === 0) {
-      const sibling = snapshot?.models.find((model) => model.slug !== selection.model);
-      seats.push({
-        vendor: reviewerVendor(ownEndpoint, sibling?.slug ?? selection.model),
-        instanceId: selection.instanceId,
-        model: sibling?.slug ?? selection.model,
-      });
+      for (const candidate of others) {
+        const other = yield* snapshotForCandidate(lookup, candidate);
+        if (other === null) continue;
+        const modelCandidate = other.models.find((model) =>
+          isAlternativeModel(candidate.instanceId, model.slug),
+        );
+        if (modelCandidate === undefined) continue;
+        pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
+        break;
+      }
+    }
+    if (seats.length === 0) {
+      const firstSeatSibling = firstSeatSnapshot?.models.find((model) =>
+        isAlternativeModel(firstSeatSelection.instanceId, model.slug),
+      );
+      if (firstSeatSibling !== undefined) {
+        pushSeat(firstSeatSelection.instanceId, firstSeatSibling.slug, firstSeatEndpoint);
+      } else if (
+        selection !== undefined &&
+        selection.instanceId !== firstSeatSelection.instanceId
+      ) {
+        const authorSibling = snapshot?.models.find((model) =>
+          isAlternativeModel(selection.instanceId, model.slug),
+        );
+        if (authorSibling !== undefined) {
+          pushSeat(selection.instanceId, authorSibling.slug, authorEndpoint);
+        }
+      }
+    }
+    if (seats.length === 0) {
+      pushSeat(firstSeatSelection.instanceId, firstSeatSelection.model, firstSeatEndpoint);
     }
     reviewers.push(...seats);
   }
@@ -489,6 +649,99 @@ export class ProcessStartGuards extends Context.Service<
     ) => Effect.Effect<I, ProcessStartRefused>;
   }
 >()("t4/workflows/process/startGuards/ProcessStartGuards") {}
+
+export class ProcessStartAdmission extends Context.Service<
+  ProcessStartAdmission,
+  {
+    readonly withThreadLock: <A, E, R>(
+      threadId: ThreadId,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
+  }
+>()("t4/workflows/process/startGuards/ProcessStartAdmission") {}
+
+interface ThreadLockEntry {
+  readonly semaphore: Semaphore.Semaphore;
+  readonly users: number;
+}
+
+export const makeProcessStartAdmission = Effect.fn("process.makeProcessStartAdmission")(
+  function* (): Effect.fn.Return<ProcessStartAdmission["Service"]> {
+    const locks = yield* SynchronizedRef.make(new Map<string, ThreadLockEntry>());
+    const acquire = (threadId: string) =>
+      SynchronizedRef.modify(locks, (current) => {
+        const existing = current.get(threadId);
+        const semaphore = existing?.semaphore ?? Semaphore.makeUnsafe(1);
+        const next = new Map(current);
+        next.set(threadId, { semaphore, users: (existing?.users ?? 0) + 1 });
+        return [semaphore, next] as const;
+      });
+    const release = (threadId: string) =>
+      SynchronizedRef.update(locks, (current) => {
+        const existing = current.get(threadId);
+        if (existing === undefined) return current;
+        const next = new Map(current);
+        if (existing.users <= 1) {
+          next.delete(threadId);
+        } else {
+          next.set(threadId, { semaphore: existing.semaphore, users: existing.users - 1 });
+        }
+        return next;
+      });
+    return ProcessStartAdmission.of({
+      withThreadLock: Effect.fn("ProcessStartAdmission.withThreadLock")(function* <A, E, R>(
+        threadId: ThreadId,
+        effect: Effect.Effect<A, E, R>,
+      ): Effect.fn.Return<A, E, R> {
+        const key = String(threadId);
+        return yield* Effect.acquireUseRelease(
+          acquire(key),
+          (semaphore) => semaphore.withPermit(effect),
+          () => release(key),
+        );
+      }),
+    });
+  },
+);
+
+export const admissionLayer: Layer.Layer<ProcessStartAdmission> = Layer.effect(
+  ProcessStartAdmission,
+  makeProcessStartAdmission(),
+);
+
+const processStartSettingsOf = (settings: ServerSettingsData): ProcessStartSettings => ({
+  roleModels: settings.roleModels ?? "",
+  workflowsEnabled: settings.workflowsEnabled === true,
+  providerInstances: (settings.providerInstances ?? {}) as Readonly<
+    Record<string, ProcessStartInstance>
+  >,
+  requirementsModelSelection: settings.requirementsModelSelection ?? null,
+  builderModelSelection: settings.builderModelSelection ?? null,
+  interrogateModelSelection: settings.interrogateModelSelection ?? null,
+});
+
+/** Tests and partial fixtures may omit fields unrelated to project override resolution. */
+const projectResolvableSettings = (settings: ServerSettingsData): ServerSettingsData => {
+  const providerInstances = settings.providerInstances ?? {};
+  const fallbackInstanceId = ProviderInstanceId.make(Object.keys(providerInstances)[0] ?? "codex");
+  return {
+    ...settings,
+    roleModels: settings.roleModels ?? "",
+    workflowsEnabled: settings.workflowsEnabled === true,
+    providerInstances,
+    projectSettingsOverrides: settings.projectSettingsOverrides ?? {},
+    projectSettingsFolded: settings.projectSettingsFolded ?? true,
+    textGenerators: settings.textGenerators ?? {},
+    textGenerationModelSelection: settings.textGenerationModelSelection ?? {
+      instanceId: fallbackInstanceId,
+      model: "default",
+    },
+    mcpServers: settings.mcpServers ?? {},
+    disabledSkills: settings.disabledSkills ?? [],
+    providerModelPreferences: settings.providerModelPreferences ?? {},
+    defaultModelSelection: settings.defaultModelSelection ?? null,
+  } as ServerSettingsData;
+};
 
 /** 真实查找：线程/项目/设置/实例快照来自服务，conformance 缓存从配置目录读。 */
 export const lookupFromServices = Effect.fnUntraced(function* () {
@@ -540,19 +793,21 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
         null,
       ),
     settings: quietly(
-      serverSettings.getSettings.pipe(
-        Effect.map((settings) => ({
-          roleModels: settings.roleModels,
-          workflowsEnabled: settings.workflowsEnabled,
-          providerInstances: settings.providerInstances as Readonly<
-            Record<string, ProcessStartInstance>
-          >,
-          requirementsModelSelection: settings.requirementsModelSelection,
-          builderModelSelection: settings.builderModelSelection,
-        })),
-      ),
+      serverSettings.getSettings.pipe(Effect.map((settings) => processStartSettingsOf(settings))),
       null,
     ),
+    settingsForProject: (projectId) =>
+      quietly(
+        serverSettings.getSettings.pipe(
+          Effect.map((settings) =>
+            processStartSettingsOf(
+              resolveProjectSettings(projectResolvableSettings(settings), ProjectId.make(projectId))
+                .settings,
+            ),
+          ),
+        ),
+        null,
+      ),
     latestUserTask: (projectId, threadId) =>
       quietly(
         threadManagement
@@ -580,6 +835,14 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
                     models: snapshot.models,
                     driver: snapshot.driver,
                     auth: snapshot.auth,
+                    ...(snapshot.showInteractionModeToggle === undefined
+                      ? {}
+                      : {
+                          showInteractionModeToggle: snapshot.showInteractionModeToggle,
+                          presentation: {
+                            showInteractionModeToggle: snapshot.showInteractionModeToggle,
+                          },
+                        }),
                   })),
                 ),
           ),

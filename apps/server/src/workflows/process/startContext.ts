@@ -10,7 +10,24 @@ export interface ProcessStartModelSelection {
   readonly model: string;
   /** 模型自身的选项（如 reasoning effort）；Ultracode 画像据此判断。 */
   readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+  readonly supportsPlanMode?: boolean;
 }
+
+const NO_DEDICATED_PLAN_MODE_DRIVERS: ReadonlySet<string> = new Set([
+  "pi",
+  "t4",
+  "muse",
+  "kiro",
+  "fx",
+]);
+
+export const supportsDedicatedPlanMode = (
+  driver: string | undefined,
+  showInteractionModeToggle?: boolean,
+): boolean => {
+  if (showInteractionModeToggle === false) return false;
+  return driver === undefined || !NO_DEDICATED_PLAN_MODE_DRIVERS.has(driver);
+};
 
 export interface ProcessStartShell {
   readonly projectId: string;
@@ -61,6 +78,41 @@ const strongerModelStamp = (
   return model === currentModel ? undefined : { instanceId, model };
 };
 
+export const strongerModelFromRoleModels = (
+  workflow: string,
+  selection: ProcessStartModelSelection | undefined,
+  roleModels: string | undefined,
+): ProcessStartModelSelection | undefined => {
+  if (selection === undefined) return undefined;
+  return strongerModelStamp(
+    roleModels,
+    processRoleFor(workflow),
+    selection.model,
+    selection.instanceId,
+  );
+};
+
+/** 角色表未给出更强模型时按 builder、clarifier 找与发起模型不同的已准入兜底。 */
+export const fallbackStrongerModel = (
+  selection: ProcessStartModelSelection | undefined,
+  builderModel: ProcessStartModelSelection | undefined,
+  clarifierModel: ProcessStartModelSelection | undefined,
+): ProcessStartModelSelection | undefined => {
+  if (selection === undefined) return undefined;
+  for (const candidate of [builderModel, clarifierModel]) {
+    if (candidate === undefined) continue;
+    if (candidate.instanceId === selection.instanceId && candidate.model === selection.model) {
+      continue;
+    }
+    return {
+      instanceId: candidate.instanceId,
+      model: candidate.model,
+      ...(candidate.options === undefined ? {} : { options: candidate.options }),
+    };
+  }
+  return undefined;
+};
+
 export interface ProcessStartContext {
   /** 发起流程的用户任务；服务端从线程最新用户消息读出。 */
   readonly task?: string;
@@ -102,12 +154,8 @@ export const withProcessStartFields = <I extends ProcessStartInput>(
   const strongerModel =
     selection === undefined
       ? undefined
-      : strongerModelStamp(
-          context.roleModels,
-          processRoleFor(input.workflow),
-          selection.model,
-          selection.instanceId,
-        );
+      : (strongerModelFromRoleModels(input.workflow, selection, context.roleModels) ??
+        fallbackStrongerModel(selection, context.builderModel, context.clarifierModel));
   // 升级线程进入流程线程自己的检出；没有 worktree 时用它的分支。
   const workspace =
     shell.worktreePath !== null && shell.worktreePath !== undefined

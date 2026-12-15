@@ -129,6 +129,17 @@ const clarifyChoices = (result: ClarificationQuestion): ReadonlyArray<AskChoice<
   return choices;
 };
 
+export const formatSpecConfirmationMarkdown = (
+  specMarkdown: string,
+  proposedScripts: ReadonlyArray<ProposedScript>,
+): string => {
+  const scripts =
+    proposedScripts.length === 0
+      ? "_None_"
+      : proposedScripts.map((script) => `- \`${script.id}\`: \`${script.command}\``).join("\n");
+  return `${specMarkdown.trimEnd()}\n\n## Proposed Verification Scripts\n\n${scripts}`;
+};
+
 const confirmChoices: ReadonlyArray<AskChoice<"approve" | "revise" | "cancel">> = [
   { value: "approve", description: "Approve and write this spec." },
   {
@@ -192,7 +203,10 @@ export const runClarifySpec = Effect.fn("process.clarifySpec")(function* <R>(
     confirmCount += 1;
     const confirmation = yield* executor.confirmSpec(`confirm/spec/${confirmCount}`, {
       title: result.title,
-      specMarkdown: result.specMarkdown,
+      specMarkdown: formatSpecConfirmationMarkdown(
+        result.specMarkdown,
+        result.proposedScripts ?? [],
+      ),
       slug: result.slug,
       choices: confirmChoices,
     });

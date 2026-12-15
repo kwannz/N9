@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   FORCED_PROCESS_ROUTES,
+  PROCESS_COMMANDS,
   PROCESS_ROUTES,
   ROUTE_SYSTEM,
   ROUTE_SYSTEM_FORCED,
@@ -44,6 +45,34 @@ describe("explicit commands", () => {
   it("does not treat a path as a command", () => {
     expect(parseProcessCommand("/bug-fixes are interesting")).toBeUndefined();
     expect(parseProcessCommand("look at /bug-fix")).toBeUndefined();
+  });
+
+  it("parses every registered explicit command and requires a boundary", () => {
+    for (const { command, route } of PROCESS_COMMANDS) {
+      expect(parseProcessCommand(`${command} fix it`)).toEqual({
+        route,
+        command,
+        task: "fix it",
+      });
+      expect(parseProcessCommand(`  ${command}  `)?.task).toBe("");
+      expect(parseProcessCommand(`${command}suffix`)).toBeUndefined();
+    }
+  });
+
+  it("∀ explicit commands and tasks: parsing preserves route and trims the task", () => {
+    const commandArb = fc.constantFrom(...PROCESS_COMMANDS);
+    const taskArb = fc.string({ maxLength: 80 });
+    fc.assert(
+      fc.property(commandArb, taskArb, (entry, rawTask) => {
+        const parsed = parseProcessCommand(`${entry.command} ${rawTask}`);
+        expect(parsed).toEqual({
+          route: entry.route,
+          command: entry.command,
+          task: rawTask.trim(),
+        });
+      }),
+      { numRuns: 100, seed: 0x51a7_0515 },
+    );
   });
 
   it("wins over classification", () => {
