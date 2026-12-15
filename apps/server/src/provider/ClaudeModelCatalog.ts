@@ -175,6 +175,94 @@ export function prioritizeClaudeCustomModels(
   });
 }
 
+const CLAUDE_ENDPOINT_MODEL_ENV_VARS = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL",
+] as const;
+const CLAUDE_CODE_MODEL_POINTERS: ReadonlySet<string> = new Set([
+  "opus",
+  "sonnet",
+  "haiku",
+  "fable",
+  "opusplan",
+  "best",
+  "default",
+]);
+
+/** One env layer Claude Code reads, such as the process env or a settings file's `env`. */
+export type ClaudeEnvSource = Readonly<Record<string, unknown>> | undefined;
+
+/** The first non-empty `name` across env layers given highest precedence first. */
+export function claudeEnvValue(
+  sources: ReadonlyArray<ClaudeEnvSource>,
+  name: string,
+): string | undefined {
+  for (const source of sources) {
+    const value = source?.[name];
+    if (typeof value === "string" && value.trim().length > 0) return value.trim();
+  }
+  return undefined;
+}
+
+/**
+ * Models a custom endpoint names through Claude Code's model env vars, sources highest precedence
+ * first. Claude Code's own aliases and bundled catalog slugs are not endpoint models.
+ */
+export function claudeEndpointEnvironmentModels(
+  sources: ReadonlyArray<ClaudeEnvSource>,
+): ReadonlyArray<CustomModelSetting> {
+  const catalogIds = new Set(
+    BUNDLED_CLAUDE_MODEL_CATALOG.models
+      .flatMap(({ model }) => [model.slug, ...(model.aliases ?? [])])
+      .map((id) => id.toLowerCase()),
+  );
+  const seen = new Set<string>();
+  const models: Array<CustomModelSetting> = [];
+  for (const source of sources) {
+    for (const name of CLAUDE_ENDPOINT_MODEL_ENV_VARS) {
+      const slug = claudeEnvValue([source], name);
+      if (!slug) continue;
+      const key = slug.toLowerCase();
+      if (
+        seen.has(key) ||
+        CLAUDE_CODE_MODEL_POINTERS.has(stripClaudeContextWindowSuffix(key)) ||
+        catalogIds.has(key)
+      ) {
+        continue;
+      }
+      seen.add(key);
+      models.push(key.endsWith(CLAUDE_1M_SUFFIX) ? { slug, contextWindow: 1_000_000 } : slug);
+    }
+  }
+  return models;
+}
+
+// These hosts serve only their own models, so a bundled Claude slug there fails with HTTP 400.
+const NON_CLAUDE_ENDPOINT_DOMAINS = ["deepseek.com", "siliconflow.cn"] as const;
+
+/** On an endpoint that serves no Claude models, drops bundled catalog rows once it lists its own. */
+export function withoutUnservedClaudeCatalogModels(
+  models: ReadonlyArray<ServerProviderModel>,
+  catalog: ClaudeModelCatalog,
+  endpointHost: string | undefined,
+): ReadonlyArray<ServerProviderModel> {
+  const host = endpointHost?.toLowerCase();
+  if (
+    host === undefined ||
+    !NON_CLAUDE_ENDPOINT_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))
+  ) {
+    return models;
+  }
+  const catalogSlugs = new Set(
+    catalog.models.filter(({ model }) => !model.isCustom).map(({ model }) => model.slug),
+  );
+  const served = models.filter((model) => model.isCustom || !catalogSlugs.has(model.slug));
+  return served.length === 0 ? models : served;
+}
+
 /** Resolve the fallback on each read so its new-model badges can expire. */
 export function resolveClaudeModelCatalog(
   catalog: ModelCatalog.ProviderCatalog | undefined,
@@ -284,12 +372,13 @@ export function claudeReportedModels(
       .flatMap(({ model }) => [model.slug, ...(model.aliases ?? [])])
       .map((id) => stripClaudeContextWindowSuffix(id).toLowerCase()),
   );
-  const customIds = new Set(
-    readCustomModelEntries(customModels).map((entry) =>
-      stripClaudeContextWindowSuffix(entry.slug).toLowerCase(),
-    ),
+  const customSlugs = new Set(
+    readCustomModelEntries(customModels).map((entry) => entry.slug.toLowerCase()),
   );
+  const customIds = new Set([...customSlugs].map(stripClaudeContextWindowSuffix));
   const known = new Set([...catalogIds, ...customIds]);
+  // `[1m]` names a distinct runnable model, so routed rows dedupe by exact slug.
+  const knownRouted = new Set(customSlugs);
   let hasNonCatalogModels = false;
   const models: Array<ServerProviderModel> = [];
   for (const info of reported) {
@@ -317,19 +406,26 @@ export function claudeReportedModels(
       !catalogIds.has(resolvedId) &&
       !catalogIds.has(stripClaudeBackendDecoration(resolvedId)) &&
       !catalogIds.has(resolvedId.replace(/-\d{8}$/, ""))
-        ? stripClaudeContextWindowSuffix(info.resolvedModel ?? "")
+        ? (info.resolvedModel ?? "").trim()
         : undefined;
-    const rowIds = routedModel ? [resolvedId] : ids;
-    if (rowIds.some((id) => known.has(id))) continue;
-    for (const id of rowIds) known.add(id);
+    if (routedModel) {
+      const key = routedModel.toLowerCase();
+      if (knownRouted.has(key)) continue;
+      knownRouted.add(key);
+      known.add(key);
+    } else {
+      if (knownRouted.has(slug.toLowerCase()) || ids.some((id) => known.has(id))) continue;
+      for (const id of ids) known.add(id);
+      knownRouted.add(slug.toLowerCase());
+    }
     const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
     models.push({
       slug: routedModel ?? slug,
       name: routedModel ?? (info.displayName.trim() || slug),
       isCustom: false,
-      capabilities: {
-        optionDescriptors: efforts.length
-          ? [
+      capabilities: efforts.length
+        ? {
+            optionDescriptors: [
               {
                 id: "effort",
                 label: "Reasoning",
@@ -340,9 +436,9 @@ export function claudeReportedModels(
                   ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
                 ],
               },
-            ]
-          : [],
-      },
+            ],
+          }
+        : withClaudeDefaultEffortCapabilities(null),
     });
   }
   return { models, hasNonCatalogModels };

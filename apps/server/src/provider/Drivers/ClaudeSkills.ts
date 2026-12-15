@@ -794,6 +794,11 @@ const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(funct
 
 const SettingsEnv = Schema.Struct({
   ANTHROPIC_BASE_URL: Schema.optional(Schema.String),
+  ANTHROPIC_MODEL: Schema.optional(Schema.String),
+  ANTHROPIC_DEFAULT_OPUS_MODEL: Schema.optional(Schema.String),
+  ANTHROPIC_DEFAULT_SONNET_MODEL: Schema.optional(Schema.String),
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: Schema.optional(Schema.String),
+  CLAUDE_CODE_SUBAGENT_MODEL: Schema.optional(Schema.String),
   CLAUDE_CODE_ENTRYPOINT: Schema.optional(Schema.String),
   CLAUDE_CODE_PLUGIN_DIRS: Schema.optional(Schema.String),
   // Unquoted JSON values must not fail the decode and drop ANTHROPIC_BASE_URL with them.

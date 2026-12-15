@@ -12,6 +12,7 @@ import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
+  claudeEndpointEnvironmentModels,
   claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
   getClaudeCatalogModelCapabilities,
@@ -28,6 +29,7 @@ import {
   scopeClaudeUpgradeMessageToChannel,
   withClaudeCodeModelRoutes,
   withClaudeDefaultEffortCapabilities,
+  withoutUnservedClaudeCatalogModels,
   withUltracodeToggle,
 } from "./ClaudeModelCatalog.ts";
 
@@ -797,6 +799,193 @@ describe("Claude custom endpoint model ordering", () => {
           );
         },
       ),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("Claude endpoint models named in env", () => {
+  const catalogSlugs = BUNDLED_CLAUDE_MODEL_CATALOG.models.map(({ model }) => model.slug);
+  const pointers = ["opus", "sonnet[1m]", "HAIKU", "fable", "opusplan", "best", "default"];
+  const endpointSlugs = ["deepseek-flash[1m]", "deepseek-flash", "DeepSeek-Flash", "qwen3[1M]"];
+  const slugOf = (model: CustomModelSetting) => (typeof model === "string" ? model : model.slug);
+
+  it("collects the DeepSeek models Claude settings route to, keeping [1m] as a 1M window", () => {
+    const models = claudeEndpointEnvironmentModels([
+      {
+        ANTHROPIC_MODEL: " deepseek-flash[1m] ",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "opus",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+      },
+      { ANTHROPIC_MODEL: "deepseek-v4-pro", CLAUDE_CODE_SUBAGENT_MODEL: catalogSlugs[0] },
+    ]);
+    assert.deepStrictEqual(models, [
+      { slug: "deepseek-flash[1m]", contextWindow: 1_000_000 },
+      "deepseek-flash",
+      "deepseek-v4-pro",
+    ]);
+    const catalog = scopeClaudeModelCatalog(BUNDLED_CLAUDE_MODEL_CATALOG, models);
+    const select = (model: string): ModelSelection => ({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model,
+    });
+    assert.strictEqual(
+      resolveClaudeCatalogContextWindowTokens(catalog, select("deepseek-flash[1m]")),
+      1_000_000,
+    );
+    assert.strictEqual(
+      resolveClaudeCatalogContextWindowTokens(catalog, select("deepseek-flash")),
+      undefined,
+    );
+  });
+
+  it("keeps the first spelling of each endpoint model and skips aliases and catalog slugs", () => {
+    const valueArb = fc.option(
+      fc.constantFrom("", "   ", ...pointers, ...endpointSlugs, catalogSlugs[0]!),
+      { nil: undefined },
+    );
+    const sourceArb = fc.option(
+      fc.record({
+        ANTHROPIC_MODEL: valueArb,
+        ANTHROPIC_DEFAULT_OPUS_MODEL: valueArb,
+        ANTHROPIC_DEFAULT_SONNET_MODEL: valueArb,
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: valueArb,
+        CLAUDE_CODE_SUBAGENT_MODEL: valueArb,
+        UNRELATED_MODEL: valueArb,
+      }),
+      { nil: undefined },
+    );
+    fc.assert(
+      fc.property(fc.array(sourceArb, { maxLength: 3 }), (sources) => {
+        const models = claudeEndpointEnvironmentModels(sources);
+        const expected: Array<string> = [];
+        for (const source of sources) {
+          for (const value of [
+            source?.ANTHROPIC_MODEL,
+            source?.ANTHROPIC_DEFAULT_OPUS_MODEL,
+            source?.ANTHROPIC_DEFAULT_SONNET_MODEL,
+            source?.ANTHROPIC_DEFAULT_HAIKU_MODEL,
+            source?.CLAUDE_CODE_SUBAGENT_MODEL,
+          ]) {
+            const slug = value?.trim();
+            if (
+              slug &&
+              endpointSlugs.includes(slug) &&
+              !expected.some((seen) => seen.toLowerCase() === slug.toLowerCase())
+            ) {
+              expected.push(slug);
+            }
+          }
+        }
+        assert.deepStrictEqual(models.map(slugOf), expected);
+        for (const model of models) {
+          const is1m = slugOf(model).toLowerCase().endsWith("[1m]");
+          assert.strictEqual(
+            typeof model === "string" ? undefined : model.contextWindow,
+            is1m ? 1_000_000 : undefined,
+          );
+        }
+      }),
+      { numRuns: 250 },
+    );
+  });
+
+  it("keeps [1m] on models Claude Code routes its family aliases to", () => {
+    const reported = [
+      { value: "default", resolvedModel: "deepseek-flash[1m]", displayName: "Default" },
+      { value: "opus", resolvedModel: "deepseek-flash[1m]", displayName: "Opus" },
+      { value: "sonnet[1m]", resolvedModel: "deepseek-flash[1m]", displayName: "Sonnet 1M" },
+      { value: "haiku", resolvedModel: "deepseek-flash", displayName: "Haiku" },
+    ].map((model) => ({ ...model, description: "" }));
+    const { models } = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported);
+    assert.deepStrictEqual(
+      models.map((model) => [model.slug, model.name, model.isCustom]),
+      [
+        ["deepseek-flash[1m]", "deepseek-flash[1m]", false],
+        ["deepseek-flash", "deepseek-flash", false],
+      ],
+    );
+    assert.deepStrictEqual(models[0]?.capabilities, withClaudeDefaultEffortCapabilities(null));
+    assert.deepStrictEqual(
+      claudeReportedModels(
+        BUNDLED_CLAUDE_MODEL_CATALOG,
+        ["deepseek-flash[1m]"],
+        reported,
+      ).models.map((model) => model.slug),
+      ["deepseek-flash"],
+    );
+  });
+
+  it("lists each routed endpoint model once by exact slug, catalog routes never", () => {
+    const resolvedArb = fc.constantFrom(...endpointSlugs, "deepseek-v4-pro", catalogSlugs[0]!);
+    const aliasArb = fc.constantFrom("opus", "sonnet", "haiku", "fable", "opus[1m]", "sonnet[1m]");
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(aliasArb, resolvedArb), { maxLength: 8 }),
+        fc.subarray(["deepseek-flash", "qwen3[1M]"]),
+        (routes, customModels) => {
+          const reported = routes.map(([value, resolvedModel]) => ({
+            value,
+            resolvedModel,
+            displayName: value,
+            description: "",
+          }));
+          const slugs = claudeReportedModels(
+            BUNDLED_CLAUDE_MODEL_CATALOG,
+            customModels,
+            reported,
+          ).models.map((model) => model.slug);
+          const expected: Array<string> = [];
+          for (const [, resolved] of routes) {
+            const key = resolved.toLowerCase();
+            if (
+              catalogSlugs.includes(resolved) ||
+              customModels.some((slug) => slug.toLowerCase() === key) ||
+              expected.some((slug) => slug.toLowerCase() === key)
+            ) {
+              continue;
+            }
+            expected.push(resolved);
+          }
+          assert.deepStrictEqual(slugs, expected);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("drops bundled Claude rows only on endpoints that serve none once they list their own", () => {
+    const model = (slug: string, isCustom = false) => ({
+      slug,
+      name: slug,
+      isCustom,
+      capabilities: null,
+    });
+    const rowArb = fc.oneof(
+      fc.constantFrom(...catalogSlugs).map((slug) => model(slug)),
+      fc.constantFrom(...endpointSlugs).map((slug) => model(slug)),
+      fc.constantFrom(...endpointSlugs, catalogSlugs[0]!).map((slug) => model(slug, true)),
+    );
+    const hostArb = fc.constantFrom(
+      [undefined, false],
+      ["api.deepseek.com", true],
+      ["API.DeepSeek.com", true],
+      ["eu.api.deepseek.com", true],
+      ["api.siliconflow.cn", true],
+      ["openrouter.ai", false],
+      ["deepseek.com.evil.test", false],
+      ["notdeepseek.com", false],
+    );
+    fc.assert(
+      fc.property(fc.array(rowArb, { maxLength: 10 }), hostArb, (models, [host, pure]) => {
+        const scoped = withoutUnservedClaudeCatalogModels(
+          models,
+          BUNDLED_CLAUDE_MODEL_CATALOG,
+          host,
+        );
+        const served = models.filter((row) => row.isCustom || !catalogSlugs.includes(row.slug));
+        assert.deepStrictEqual(scoped, pure && served.length > 0 ? served : models);
+      }),
       { numRuns: 250 },
     );
   });
