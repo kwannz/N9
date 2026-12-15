@@ -1,9 +1,12 @@
+// 职责：添加提供方对话框，含单屏第三方 API 快速配置（内嵌 Claude Code / T4 Harness）与首方账号向导。
+// 边界：只编排本地表单状态并调用 useSettings 变更；环境变量与模型合并全部委托给纯逻辑模块。
+// 不变量：首方 Codex/Claude/ACP 流程保持三步向导；快速配置只保留 Base URL、API Key、多模型与折叠高级项。
 import { thrownErrorMessage } from "@t4tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
@@ -57,6 +60,7 @@ import {
   ADD_PROVIDER_WIZARD_STEPS,
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
+  applyRelayPresetBaseUrl,
   applyRelayStationPreset,
   buildCreateProviderInstanceConfig,
   buildCreateProviderInstanceEnvironment,
@@ -66,19 +70,27 @@ import {
   resetRelaySelectionForPresetSwitch,
   resolveWizardNavigation,
   shouldEnableT4HarnessOnCreate,
+  suggestRelayLabelFromBaseUrl,
   suggestRelayPresetInstanceLabel,
   updateProviderIdentityDraft,
   type ProviderIdentityDraft,
   type WizardNavigation,
 } from "./AddProviderInstanceDialog.logic";
 import {
+  DEFAULT_THIRD_PARTY_RELAY_RUNTIME,
   RELAY_STATION_PRESETS,
   cliRelayBaseUrlError,
   mergeCustomRelayModels,
   mergeRelayCustomModels,
   parseManualRelayModelInput,
   providerDriverDiscoveryProtocol,
+  relayPresetBaseUrlPlaceholder,
+  relayPresetModelMetadata,
+  relayPresetSelectedModels,
+  relayPresetsForRuntime,
   type RelayStationPreset,
+  type RelayStationPresetId,
+  type ThirdPartyRelayRuntime,
 } from "./providerRelay.logic";
 import {
   CliRelayBaseUrlErrorMessage,
@@ -96,6 +108,7 @@ import { useSecretSources } from "./SecretSourceInput";
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+const CLAUDE_AGENT_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
 const T4_HARNESS_DRIVER_KIND = ProviderDriverKind.make("t4");
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
@@ -226,7 +239,11 @@ function CliRelayEndpointSection(props: {
                 size="sm"
                 value={props.baseUrl}
                 onChange={(event) => props.onChangeBaseUrl(event.target.value)}
-                placeholder={gt`https://api.example.com/v1`}
+                placeholder={
+                  props.protocol === "anthropic"
+                    ? gt`https://api.deepseek.com/anthropic`
+                    : gt`https://api.example.com/v1`
+                }
                 spellCheck={false}
                 aria-invalid={baseUrlError !== null || undefined}
               />
@@ -334,6 +351,11 @@ export function AddProviderInstanceDialog({
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
+  const [quickThirdPartyOpen, setQuickThirdPartyOpen] = useState(false);
+  const [quickRelayPresetId, setQuickRelayPresetId] = useState<RelayStationPresetId | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const quickBaseUrlId = useId();
+  const quickApiKeyId = useId();
 
   // Reserve Codex/Claude default ids because they run before configuration; other unconfigured slots are
   // available.
@@ -397,6 +419,20 @@ export function AddProviderInstanceDialog({
     ? cliRelayBaseUrlError(cliRelayDraft.baseUrl)
     : null;
   const t4PresetPlaceholder = relayPlaceholderByDriver[driver] ?? null;
+  const claudeAgentAllowed = isManagedDriverAllowed(managedPolicy, CLAUDE_AGENT_DRIVER_KIND);
+  const t4HarnessAllowed = isManagedDriverAllowed(managedPolicy, T4_HARNESS_DRIVER_KIND);
+  const quickRuntime: ThirdPartyRelayRuntime =
+    driver === T4_HARNESS_DRIVER_KIND ? "t4" : "claudeAgent";
+  const quickPreset =
+    quickRelayPresetId === null
+      ? undefined
+      : RELAY_STATION_PRESETS.find((preset) => preset.id === quickRelayPresetId);
+  const quickBaseUrl = quickRuntime === "claudeAgent" ? cliRelayDraft.baseUrl : t4BaseUrl;
+  const quickApiKeyDraft =
+    quickRuntime === "claudeAgent" ? cliRelayDraft.apiKey : (t4ApiKeyDraft ?? "");
+  const quickBaseUrlIssue = quickThirdPartyOpen ? cliRelayBaseUrlError(quickBaseUrl) : null;
+  const quickDiscoveryProtocol: ProviderRelayDiscoveryProtocol =
+    quickRuntime === "claudeAgent" ? "anthropic" : t4DiscoveryProtocol;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -426,12 +462,39 @@ export function AddProviderInstanceDialog({
       return next;
     });
   };
+  const openQuickThirdPartySetup = (
+    preferredRuntime: ThirdPartyRelayRuntime = DEFAULT_THIRD_PARTY_RELAY_RUNTIME,
+  ) => {
+    const preferredAllowed =
+      preferredRuntime === "claudeAgent" ? claudeAgentAllowed : t4HarnessAllowed;
+    const runtime: ThirdPartyRelayRuntime | null = preferredAllowed
+      ? preferredRuntime
+      : preferredRuntime === "claudeAgent"
+        ? t4HarnessAllowed
+          ? "t4"
+          : null
+        : claudeAgentAllowed
+          ? "claudeAgent"
+          : null;
+    if (runtime === null) return;
+    const targetDriver =
+      runtime === "claudeAgent" ? CLAUDE_AGENT_DRIVER_KIND : T4_HARNESS_DRIVER_KIND;
+    setDriver(targetDriver);
+    setIsManualAcpConfiguration(false);
+    setHasAttemptedSubmit(false);
+    setQuickThirdPartyOpen(true);
+    setQuickRelayPresetId(null);
+    setAdvancedOpen(false);
+  };
   const selectDriver = (value: string) => {
     const next = ProviderDriverKind.make(value);
     if (!isManagedDriverAllowed(managedPolicy, next)) return;
     setDriver(next);
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
+    if (next === T4_HARNESS_DRIVER_KIND) {
+      openQuickThirdPartySetup("t4");
+    }
   };
   const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
     setIdentityByDriver((existing) => ({
@@ -495,6 +558,105 @@ export function AddProviderInstanceDialog({
     if (suggestedLabel !== label) {
       setIdentityDraft({ label: suggestedLabel });
     }
+  };
+  const applyQuickPreset = (
+    preset: RelayStationPreset,
+    runtime: ThirdPartyRelayRuntime,
+    currentLabelOverride?: string,
+  ) => {
+    const targetDriver =
+      runtime === "claudeAgent" ? CLAUDE_AGENT_DRIVER_KIND : T4_HARNESS_DRIVER_KIND;
+    const targetOption = providerClients.get(targetDriver) ?? DEFAULT_DRIVER_OPTION;
+    setQuickRelayPresetId(preset.id);
+    setConfigByDriver((existing) => ({
+      ...existing,
+      [targetDriver]: applyRelayStationPreset(existing[targetDriver], preset, runtime),
+    }));
+    if (runtime === "claudeAgent") {
+      setCliRelayByDriver((existing) => {
+        const current = existing[targetDriver] ?? EMPTY_CLI_RELAY_DRAFT;
+        return {
+          ...existing,
+          [targetDriver]: {
+            baseUrl: applyRelayPresetBaseUrl(current.baseUrl, preset, runtime),
+            apiKey: current.apiKey,
+          },
+        };
+      });
+    }
+    const presetModels = relayPresetSelectedModels(preset, runtime);
+    setSelectedModelsByDriver((existing) => ({ ...existing, [targetDriver]: presetModels }));
+    setDiscoveredModelsByDriver((existing) => ({
+      ...existing,
+      [targetDriver]: relayPresetModelMetadata(presetModels),
+    }));
+    setRelayDraftByDriver((existing) => ({ ...existing, [targetDriver]: "" }));
+    setRelayDiscoveryEpochByDriver((existing) => ({
+      ...existing,
+      [targetDriver]: (existing[targetDriver] ?? 0) + 1,
+    }));
+    setIdentityByDriver((existing) => {
+      const base = existing[targetDriver] ?? {
+        label: targetOption.label,
+        accentColor: "",
+        instanceIdOverride: null,
+      };
+      const baseLabel = currentLabelOverride ?? base.label;
+      const suggested = suggestRelayPresetInstanceLabel(baseLabel, targetOption.label, preset);
+      return { ...existing, [targetDriver]: { ...base, label: suggested } };
+    });
+  };
+  const handleQuickRuntimeChange = (runtime: ThirdPartyRelayRuntime) => {
+    if (runtime === "claudeAgent" ? !claudeAgentAllowed : !t4HarnessAllowed) return;
+    const targetDriver =
+      runtime === "claudeAgent" ? CLAUDE_AGENT_DRIVER_KIND : T4_HARNESS_DRIVER_KIND;
+    if (targetDriver === driver) return;
+    const previousOption = driverOption;
+    const previousLabel = label;
+    const targetOption = providerClients.get(targetDriver) ?? DEFAULT_DRIVER_OPTION;
+    setDriver(targetDriver);
+    setHasAttemptedSubmit(false);
+    if (quickPreset !== undefined && (runtime === "t4" || quickPreset.supportsClaudeCode)) {
+      const targetExisting = identityByDriver[targetDriver];
+      const carriedLabel =
+        targetExisting?.label ??
+        (previousLabel.trim().length > 0 && previousLabel !== previousOption.label
+          ? previousLabel
+          : targetOption.label);
+      applyQuickPreset(quickPreset, runtime, carriedLabel);
+      return;
+    }
+    if (quickPreset !== undefined) setQuickRelayPresetId(null);
+    setIdentityByDriver((existing) => {
+      if (existing[targetDriver] !== undefined) return existing;
+      const carriedLabel =
+        previousLabel.trim().length > 0 && previousLabel !== previousOption.label
+          ? previousLabel
+          : targetOption.label;
+      return updateProviderIdentityDraft(existing, targetDriver, { label: carriedLabel });
+    });
+  };
+  const handleQuickBaseUrlChange = (value: string) => {
+    if (quickRuntime === "claudeAgent") {
+      updateCliRelayDraft({ baseUrl: value });
+    } else {
+      updateConfigForDriver(T4_HARNESS_DRIVER_KIND, (current) => ({ ...current, baseUrl: value }));
+    }
+    const suggested = suggestRelayLabelFromBaseUrl(label, driverOption.label, value);
+    if (suggested !== label) setIdentityDraft({ label: suggested });
+  };
+  const handleQuickApiKeyChange = (value: string) => {
+    if (quickRuntime === "claudeAgent") {
+      updateCliRelayDraft({ apiKey: value });
+    } else {
+      updateConfigForDriver(T4_HARNESS_DRIVER_KIND, (current) => ({ ...current, apiKey: value }));
+    }
+  };
+  const closeQuickThirdPartySetup = () => {
+    setQuickThirdPartyOpen(false);
+    setQuickRelayPresetId(null);
+    setAdvancedOpen(false);
+    setHasAttemptedSubmit(false);
   };
   const handleT4NormalizedBaseUrl = (url: string) => {
     updateConfigForDriver(T4_HARNESS_DRIVER_KIND, (current) => ({ ...current, baseUrl: url }));
@@ -611,6 +773,7 @@ export function AddProviderInstanceDialog({
       hasNoAvailableDrivers ||
       !isManagedDriverAllowed(managedPolicy, driver) ||
       cliRelayBaseUrlIssue !== null ||
+      quickBaseUrlIssue !== null ||
       instanceIdError !== null ||
       (isAcpRegistry && acpSelectionError !== null)
     )
@@ -632,11 +795,23 @@ export function AddProviderInstanceDialog({
       configByDriver[driver],
       mergedCustomModels,
     );
+    const configAutoCompactWindow =
+      typeof config?.autoCompactWindow === "string" && config.autoCompactWindow.trim().length > 0
+        ? config.autoCompactWindow
+        : undefined;
     const environment = buildCreateProviderInstanceEnvironment(
       driver,
       isLocalAcp ? localEnvironment : undefined,
       cliRelayDraft.baseUrl,
       cliRelayDraft.apiKey,
+      driver === CLAUDE_AGENT_DRIVER_KIND
+        ? {
+            models: effectiveSelectedModels,
+            ...(configAutoCompactWindow === undefined
+              ? {}
+              : { autoCompactWindow: configAutoCompactWindow }),
+          }
+        : undefined,
     );
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
@@ -719,14 +894,14 @@ export function AddProviderInstanceDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <WizardPopup size="wide">
         <WizardHeader
-          title={gt`Add provider`}
+          title={quickThirdPartyOpen ? gt`Third-party API / custom models` : gt`Add provider`}
           description={
             <T>
               Add an account or configure a provider on <Var>{environmentLabel}</Var>.
             </T>
           }
         >
-          {isAcpRegistry ? (
+          {quickThirdPartyOpen ? null : isAcpRegistry ? (
             <AddProviderInstanceWizardSteps
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
@@ -760,6 +935,267 @@ export function AddProviderInstanceDialog({
             instanceId={createdInstanceId}
             onFinish={() => onOpenChange(false)}
           />
+        ) : quickThirdPartyOpen ? (
+          <>
+            <WizardPanel>
+              <div className="grid gap-4">
+                <div className="grid gap-2">
+                  <p className="text-xs font-medium text-foreground">
+                    <T>Quick presets</T>
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {relayPresetsForRuntime(quickRuntime).map((preset) => (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        size="xs"
+                        variant={quickRelayPresetId === preset.id ? "default" : "outline"}
+                        disabled={isSaving}
+                        onClick={() => applyQuickPreset(preset, quickRuntime)}
+                      >
+                        {preset.displayName}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid gap-1.5">
+                  <p className="text-xs font-medium text-foreground">
+                    <T>Provider engine</T>
+                  </p>
+                  <div
+                    role="group"
+                    aria-label={gt`Provider engine`}
+                    className="grid grid-cols-2 gap-1 rounded-lg bg-muted/40 p-1"
+                  >
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={quickRuntime === "claudeAgent" ? "default" : "ghost"}
+                      disabled={!claudeAgentAllowed || isSaving}
+                      onClick={() => handleQuickRuntimeChange("claudeAgent")}
+                    >
+                      <T>Claude Code (recommended)</T>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={quickRuntime === "t4" ? "default" : "ghost"}
+                      disabled={!t4HarnessAllowed || isSaving}
+                      onClick={() => handleQuickRuntimeChange("t4")}
+                    >
+                      <T>T4 Harness</T>
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid gap-1">
+                  <label htmlFor={quickBaseUrlId} className="text-xs font-medium text-foreground">
+                    <T>Base URL</T>
+                  </label>
+                  <Input
+                    id={quickBaseUrlId}
+                    size="sm"
+                    value={quickBaseUrl}
+                    onChange={(event) => handleQuickBaseUrlChange(event.target.value)}
+                    placeholder={
+                      quickPreset !== undefined
+                        ? relayPresetBaseUrlPlaceholder(quickPreset, quickRuntime)
+                        : quickRuntime === "claudeAgent"
+                          ? gt`https://api.deepseek.com/anthropic`
+                          : gt`https://api.deepseek.com`
+                    }
+                    spellCheck={false}
+                    aria-invalid={quickBaseUrlIssue !== null || undefined}
+                  />
+                  {quickBaseUrlIssue === null ? null : (
+                    <CliRelayBaseUrlErrorMessage error={quickBaseUrlIssue} />
+                  )}
+                </div>
+
+                <div className="grid gap-1">
+                  <label htmlFor={quickApiKeyId} className="text-xs font-medium text-foreground">
+                    <T>API key</T>
+                  </label>
+                  <SecretInput
+                    id={quickApiKeyId}
+                    size="sm"
+                    value={quickApiKeyDraft}
+                    onChange={(event) => handleQuickApiKeyChange(event.target.value)}
+                    placeholder={gt`Optional`}
+                  />
+                </div>
+
+                <div className="grid gap-2 rounded-lg border border-border/70 p-3">
+                  <p className="text-xs font-medium text-foreground">
+                    <T>Models</T>
+                  </p>
+                  <RelayModelDiscoverySection
+                    key={`quick-relay-${quickRuntime}-${quickRelayPresetId ?? "custom"}-${relayDiscoveryEpochByDriver[driver] ?? 0}`}
+                    environmentId={environmentId}
+                    protocol={quickDiscoveryProtocol}
+                    baseUrl={quickBaseUrl}
+                    apiKey={quickApiKeyDraft.trim().length > 0 ? quickApiKeyDraft : undefined}
+                    usesSecretReference={quickRuntime === "t4" && t4UsesSecretReference}
+                    selectedModels={selectedModels}
+                    onChangeSelectedModels={updateSelectedModels}
+                    onDiscoveredModelsChange={updateDiscoveredModels}
+                    onDraftInputChange={updateRelayDraft}
+                    onNormalizedBaseUrl={
+                      quickRuntime === "claudeAgent"
+                        ? handleCliNormalizedBaseUrl
+                        : handleT4NormalizedBaseUrl
+                    }
+                  />
+                </div>
+
+                <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+                  <CollapsibleTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost-muted"
+                        size="sm"
+                        className="w-full justify-between"
+                      />
+                    }
+                  >
+                    <span>
+                      <T>Advanced</T>
+                    </span>
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn("size-3.5 transition-transform", advancedOpen && "rotate-180")}
+                    />
+                  </CollapsibleTrigger>
+                  <CollapsiblePanel>
+                    <div className="grid gap-3 border-t border-border/70 pt-3">
+                      <SettingsGroup variant="plain">
+                        <SettingsRow
+                          title={
+                            <label htmlFor="add-provider-label">
+                              {gt({ context: "noun, display name" })`Label`}
+                            </label>
+                          }
+                          description={
+                            <span id="add-provider-label-description">
+                              <T>Shown in the provider list.</T>
+                            </span>
+                          }
+                          control={
+                            <Input
+                              id="add-provider-label"
+                              aria-describedby="add-provider-label-description"
+                              size="sm"
+                              className="w-full @min-[32rem]/settings-row:w-56"
+                              placeholder={gt`e.g. Work`}
+                              value={label}
+                              onChange={(event) => setIdentityDraft({ label: event.target.value })}
+                              onKeyDown={handleIdentityKeyDown}
+                            />
+                          }
+                        />
+                        <SettingsRow
+                          title={
+                            <label htmlFor="add-provider-instance-id">
+                              <T>Instance ID</T>
+                            </label>
+                          }
+                          description={
+                            <span id="add-provider-instance-id-description">
+                              <T>Letters, digits, '-', or '_'.</T>
+                            </span>
+                          }
+                          status={
+                            showInstanceIdError ? (
+                              <span
+                                id="add-provider-instance-id-error"
+                                role="alert"
+                                className="text-destructive"
+                              >
+                                {instanceIdError}
+                              </span>
+                            ) : undefined
+                          }
+                          control={
+                            <Input
+                              id="add-provider-instance-id"
+                              aria-describedby={
+                                showInstanceIdError
+                                  ? "add-provider-instance-id-description add-provider-instance-id-error"
+                                  : "add-provider-instance-id-description"
+                              }
+                              size="sm"
+                              className="w-full @min-[32rem]/settings-row:w-56"
+                              placeholder={`${driver}_work`}
+                              value={instanceId}
+                              onChange={(event) => {
+                                setIdentityDraft({ instanceIdOverride: event.target.value });
+                              }}
+                              onKeyDown={handleIdentityKeyDown}
+                              aria-invalid={showInstanceIdError}
+                            />
+                          }
+                        />
+                        <SettingsRow
+                          title={gt`Accent color`}
+                          description={gt`Optional marker shown in the picker.`}
+                          control={
+                            <ProviderAccentColorPicker
+                              displayName={label || driverOption.label}
+                              value={accentColor || undefined}
+                              onCommit={(value) => setIdentityDraft({ accentColor: value })}
+                              layout="inline"
+                            />
+                          }
+                        />
+                      </SettingsGroup>
+                      <SettingsGroup variant="plain">
+                        <ProviderSettingsForm
+                          definition={driverOption}
+                          value={configDraft}
+                          idPrefix={`add-provider-${driver}-quick`}
+                          variant="settings"
+                          onChange={setConfigDraft}
+                          managed={
+                            driverLocks && {
+                              keys: driverLocks.configKeys,
+                              reason: driverLocks.reason,
+                            }
+                          }
+                          environmentId={environmentId}
+                        />
+                      </SettingsGroup>
+                    </div>
+                  </CollapsiblePanel>
+                </Collapsible>
+              </div>
+            </WizardPanel>
+
+            <WizardFooter>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isSaving}
+                onClick={closeQuickThirdPartySetup}
+              >
+                {gt`Back`}
+              </Button>
+              <Button
+                size="sm"
+                disabled={
+                  isSaving ||
+                  !canManageProviders ||
+                  hasNoAvailableDrivers ||
+                  cliRelayBaseUrlIssue !== null ||
+                  quickBaseUrlIssue !== null
+                }
+                onClick={() => void handleSave()}
+              >
+                {isSaving ? gt`Adding...` : gt`Add instance`}
+              </Button>
+            </WizardFooter>
+          </>
         ) : (
           <>
             <WizardPanel className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}>
@@ -772,6 +1208,26 @@ export function AddProviderInstanceDialog({
                 </ManagedNotice>
               ) : (
                 <>
+                  {wizardStep === 0 ? (
+                    <div className="mb-4">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm-multiline"
+                        className="w-full justify-between"
+                        disabled={isSaving}
+                        onClick={() => openQuickThirdPartySetup("claudeAgent")}
+                      >
+                        <span className="min-w-0 truncate">
+                          <T>
+                            Third-party API / custom models (DeepSeek · NewAPI · OpenRouter ·
+                            embedded Claude Code)
+                          </T>
+                        </span>
+                        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
                     <div
                       id="add-instance-driver-label"
@@ -787,6 +1243,17 @@ export function AddProviderInstanceDialog({
                       aria-labelledby="add-instance-driver-label"
                     />
                     <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                    {driver === "claudeAgent" ? (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        className="w-fit"
+                        disabled={isSaving}
+                        onClick={() => openQuickThirdPartySetup("claudeAgent")}
+                      >
+                        <T>Set up third-party API (embedded Claude Code)</T>
+                      </Button>
+                    ) : null}
                     {offerChatGptAccount &&
                     driver === "codex" &&
                     !driverLocks?.configKeys.has("setupMode") ? (

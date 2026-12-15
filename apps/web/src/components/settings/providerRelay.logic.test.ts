@@ -1,4 +1,4 @@
-// 职责：验证中转站预设、CLI 中转环境变量的无损合并与回显、已发现模型过滤与模型集合代数的纯逻辑不变量。
+// 职责：验证中转站预设（含 Claude Code 多模型）、CLI 中转环境变量无损合并与回显、模型集合代数的纯逻辑不变量。
 // 边界：只测纯函数，不触网、不依赖 React、Provider 进程或 Provider 实例配置。
 // 不变量：合并不丢非中转变量且幂等，read 与 apply 回环一致，模型操作去重保序。
 import {
@@ -13,16 +13,24 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES,
+  RELAY_STATION_PRESETS,
   applyCliRelayEnvironment,
   clearDiscoveredRelayModels,
   cliRelayBaseUrlError,
   filterDiscoveredRelayModels,
+  isDeepSeekClaudeRelayUrl,
   mergeCustomRelayModels,
   mergeRelayCustomModels,
   parseManualRelayModelInput,
   providerDriverDiscoveryProtocol,
   readCliRelayEnvironment,
   relayMissingCredentialGuidance,
+  relayPresetBaseUrl,
+  relayPresetBaseUrlPlaceholder,
+  relayPresetModelMetadata,
+  relayPresetSelectedModels,
+  relayPresetsForRuntime,
   selectAllDiscoveredRelayModels,
   toggleDiscoveredRelayModel,
   type CliRelaySettingsDraft,
@@ -478,6 +486,514 @@ describe("applyCliRelayEnvironment invariants", () => {
       );
     },
   );
+});
+
+describe("relay station presets for Claude Code and T4 Harness", () => {
+  const presetById = (id: string) => {
+    const preset = RELAY_STATION_PRESETS.find((candidate) => candidate.id === id);
+    expect(preset).toBeDefined();
+    return preset!;
+  };
+
+  it("exposes the DeepSeek embedded Claude Code profile while keeping T4 defaults backward-compatible", () => {
+    const deepseek = presetById("deepseek");
+    expect(deepseek).toMatchObject({
+      displayName: "DeepSeek",
+      protocol: "openai-chat",
+      baseUrlPlaceholder: "https://api.deepseek.com",
+      defaultBaseUrl: "https://api.deepseek.com",
+      binaryPath: "pi",
+      supportsClaudeCode: true,
+      claudeBaseUrl: "https://api.deepseek.com/anthropic",
+      claudeBaseUrlPlaceholder: "https://api.deepseek.com/anthropic",
+      claudeDefaultModels: ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
+      claudeEffortLevel: "max",
+      claudeAutoCompactWindow: "786432",
+      t4DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
+    });
+  });
+
+  it("keeps every preset's Anthropic endpoint, placeholder and T4 endpoint accurate", () => {
+    expect(presetById("newapi-openai")).toMatchObject({
+      supportsClaudeCode: true,
+      claudeBaseUrl: null,
+      claudeBaseUrlPlaceholder: "https://your-relay.example.com",
+      protocol: "openai-chat",
+      baseUrlPlaceholder: "https://your-relay.example.com/v1",
+      defaultBaseUrl: null,
+    });
+    expect(presetById("openrouter")).toMatchObject({
+      supportsClaudeCode: true,
+      claudeBaseUrl: "https://openrouter.ai/api",
+      claudeBaseUrlPlaceholder: "https://openrouter.ai/api",
+      defaultBaseUrl: "https://openrouter.ai/api/v1",
+    });
+    expect(presetById("siliconflow")).toMatchObject({
+      supportsClaudeCode: true,
+      claudeBaseUrl: "https://api.siliconflow.cn/anthropic",
+      claudeBaseUrlPlaceholder: "https://api.siliconflow.cn/anthropic",
+      defaultBaseUrl: "https://api.siliconflow.cn/v1",
+    });
+    expect(presetById("anthropic-relay")).toMatchObject({
+      supportsClaudeCode: true,
+      claudeBaseUrl: null,
+      claudeBaseUrlPlaceholder: "https://your-relay.example.com",
+      protocol: "anthropic",
+    });
+    expect(presetById("responses-relay")).toMatchObject({
+      supportsClaudeCode: false,
+      protocol: "openai-responses",
+      baseUrlPlaceholder: "https://your-relay.example.com/v1",
+    });
+  });
+
+  it("filters Responses-only presets out of Claude Code while keeping all presets for T4 Harness", () => {
+    const claudePresets = relayPresetsForRuntime("claudeAgent");
+    expect(claudePresets.length).toBeGreaterThan(0);
+    expect(claudePresets.every((preset) => preset.supportsClaudeCode)).toBe(true);
+    expect(claudePresets.some((preset) => preset.id === "responses-relay")).toBe(false);
+    expect(relayPresetsForRuntime("t4")).toStrictEqual([...RELAY_STATION_PRESETS]);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("claudeAgent", "t4" as const),
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        (runtime, preset) => {
+          const offered = relayPresetsForRuntime(runtime).includes(preset);
+          expect(offered).toBe(runtime === "t4" || preset.supportsClaudeCode);
+          const models = relayPresetSelectedModels(preset, runtime);
+          expect(new Set(models).size).toBe(models.length);
+          const baseUrl = relayPresetBaseUrl(preset, runtime);
+          expect(baseUrl).toBe(
+            runtime === "claudeAgent" ? preset.claudeBaseUrl : preset.defaultBaseUrl,
+          );
+          expect(relayPresetBaseUrlPlaceholder(preset, runtime).length).toBeGreaterThan(0);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("marks deepseek-flash[1m] with a 1M context window and leaves other models plain", () => {
+    const deepseek = presetById("deepseek");
+    const claudeModels = relayPresetSelectedModels(deepseek, "claudeAgent");
+    expect(relayPresetModelMetadata(claudeModels)).toStrictEqual([
+      { id: "deepseek-flash[1m]", contextWindow: 1_000_000 },
+    ]);
+    expect(relayPresetModelMetadata([" deepseek-flash[1m] ", "deepseek-flash"])).toStrictEqual([
+      { id: "deepseek-flash[1m]", contextWindow: 1_000_000 },
+    ]);
+    expect(relayPresetModelMetadata(relayPresetSelectedModels(deepseek, "t4"))).toStrictEqual([]);
+  });
+});
+
+describe("isDeepSeekClaudeRelayUrl", () => {
+  it("matches api.deepseek.com and its subdomains only", () => {
+    expect(isDeepSeekClaudeRelayUrl("https://api.deepseek.com/anthropic")).toBe(true);
+    expect(isDeepSeekClaudeRelayUrl("  https://API.DeepSeek.com  ")).toBe(true);
+    expect(isDeepSeekClaudeRelayUrl("https://gateway.deepseek.com/anthropic")).toBe(true);
+    expect(isDeepSeekClaudeRelayUrl("https://deepseek.com")).toBe(false);
+    expect(isDeepSeekClaudeRelayUrl("https://notdeepseek.com")).toBe(false);
+    expect(isDeepSeekClaudeRelayUrl("https://api.deepseek.com.evil.example")).toBe(false);
+    expect(isDeepSeekClaudeRelayUrl("")).toBe(false);
+    expect(isDeepSeekClaudeRelayUrl("not a url")).toBe(false);
+  });
+
+  it("∀ agrees with URL hostname rules for generated hosts", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("api.deepseek.com", "edge.deepseek.com", "deepseek.com", "api.example.com"),
+        fc.constantFrom("https", "http"),
+        (host, scheme) => {
+          const expected = host === "api.deepseek.com" || host.endsWith(".deepseek.com");
+          expect(isDeepSeekClaudeRelayUrl(`${scheme}://${host}/anthropic`)).toBe(expected);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+});
+
+describe("applyCliRelayEnvironment Claude Code multi-model profile", () => {
+  const deepSeekModels = ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"];
+  const modelEnvNames = [
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+  ] as const;
+
+  it("writes the exact 9-variable DeepSeek Anthropic profile and strips old relay vars", () => {
+    const proxy = variable("HTTP_PROXY", "http://proxy.local:8080", false);
+    const applied = applyCliRelayEnvironment(
+      CLAUDE,
+      [
+        proxy,
+        variable("ANTHROPIC_BASE_URL", "https://old.example.com", false),
+        variable("ANTHROPIC_MODEL", "old-model", false),
+        variable("CLAUDE_CODE_EFFORT_LEVEL", "low", false),
+        variable("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000", false),
+      ],
+      {
+        baseUrl: " https://api.deepseek.com/anthropic ",
+        apiKey: " sk-deepseek ",
+        keepExistingSecret: false,
+        models: deepSeekModels,
+      },
+    );
+
+    expect(applied).toStrictEqual([
+      proxy,
+      { name: "ANTHROPIC_BASE_URL", value: "https://api.deepseek.com/anthropic", sensitive: false },
+      { name: "ANTHROPIC_AUTH_TOKEN", value: "sk-deepseek", sensitive: true },
+      { name: "ANTHROPIC_MODEL", value: "deepseek-flash[1m]", sensitive: false },
+      { name: "ANTHROPIC_DEFAULT_OPUS_MODEL", value: "deepseek-flash[1m]", sensitive: false },
+      { name: "ANTHROPIC_DEFAULT_SONNET_MODEL", value: "deepseek-flash[1m]", sensitive: false },
+      { name: "ANTHROPIC_DEFAULT_HAIKU_MODEL", value: "deepseek-flash", sensitive: false },
+      { name: "CLAUDE_CODE_SUBAGENT_MODEL", value: "deepseek-flash", sensitive: false },
+      { name: "CLAUDE_CODE_EFFORT_LEVEL", value: "max", sensitive: false },
+      { name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", value: "786432", sensitive: false },
+    ]);
+  });
+
+  it("routes primary to the first model and fast to haiku/flash/mini preferring non-[1m]", () => {
+    const envByModels = (baseUrl: string, models: ReadonlyArray<string>) => {
+      const applied = applyCliRelayEnvironment(CLAUDE, [], {
+        baseUrl,
+        apiKey: "sk-key",
+        keepExistingSecret: false,
+        models,
+      });
+      const valueOf = (name: string) => applied.find((entry) => entry.name === name)?.value;
+      return {
+        primary: valueOf("ANTHROPIC_MODEL"),
+        opus: valueOf("ANTHROPIC_DEFAULT_OPUS_MODEL"),
+        sonnet: valueOf("ANTHROPIC_DEFAULT_SONNET_MODEL"),
+        haiku: valueOf("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
+        subagent: valueOf("CLAUDE_CODE_SUBAGENT_MODEL"),
+      };
+    };
+
+    expect(
+      envByModels("https://relay.example.com", ["vendor-opus", "vendor-mini", "vendor-flash"]),
+    ).toEqual({
+      primary: "vendor-opus",
+      opus: "vendor-opus",
+      sonnet: "vendor-opus",
+      haiku: "vendor-mini",
+      subagent: "vendor-mini",
+    });
+    expect(
+      envByModels("https://relay.example.com", ["alpha[1m]", "alpha-flash[1m]", "beta-mini"]),
+    ).toEqual({
+      primary: "alpha[1m]",
+      opus: "alpha[1m]",
+      sonnet: "alpha[1m]",
+      haiku: "beta-mini",
+      subagent: "beta-mini",
+    });
+    expect(envByModels("https://relay.example.com", ["solo-pro"])).toEqual({
+      primary: "solo-pro",
+      opus: "solo-pro",
+      sonnet: "solo-pro",
+      haiku: "solo-pro",
+      subagent: "solo-pro",
+    });
+    expect(
+      envByModels("https://api.deepseek.com/anthropic", ["deepseek-flash[1m]", "deepseek-v4-pro"]),
+    ).toEqual({
+      primary: "deepseek-flash[1m]",
+      opus: "deepseek-flash[1m]",
+      sonnet: "deepseek-flash[1m]",
+      haiku: "deepseek-flash",
+      subagent: "deepseek-flash",
+    });
+    expect(
+      envByModels("https://api.deepseek.com/anthropic", ["deepseek-v4-pro", "deepseek-flash"]),
+    ).toEqual({
+      primary: "deepseek-v4-pro",
+      opus: "deepseek-v4-pro",
+      sonnet: "deepseek-v4-pro",
+      haiku: "deepseek-flash",
+      subagent: "deepseek-flash",
+    });
+  });
+
+  it("preserves legacy model variables when models is omitted and removes them for an empty list", () => {
+    const existing = [
+      variable("HTTP_PROXY", "http://proxy.local:8080", false),
+      variable("ANTHROPIC_MODEL", "claude-opus-custom", false),
+      variable("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-custom", false),
+      variable("ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-custom", false),
+      variable("ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-custom", false),
+      variable("CLAUDE_CODE_SUBAGENT_MODEL", "claude-haiku-custom", false),
+    ];
+    const legacy = applyCliRelayEnvironment(CLAUDE, existing, {
+      baseUrl: "https://relay.example.com",
+      apiKey: "sk-new",
+      keepExistingSecret: false,
+    });
+    expect(legacy.slice(0, 1)).toStrictEqual([existing[0]]);
+    expect(
+      legacy.filter((entry) =>
+        modelEnvNames.includes(entry.name as (typeof modelEnvNames)[number]),
+      ),
+    ).toStrictEqual(existing.slice(1));
+
+    const cleared = applyCliRelayEnvironment(CLAUDE, existing, {
+      baseUrl: "https://relay.example.com",
+      apiKey: "sk-new",
+      keepExistingSecret: false,
+      models: [],
+    });
+    expect(
+      cleared.some((entry) => modelEnvNames.includes(entry.name as (typeof modelEnvNames)[number])),
+    ).toBe(false);
+
+    const blank = applyCliRelayEnvironment(CLAUDE, existing, {
+      baseUrl: "https://relay.example.com",
+      apiKey: "sk-new",
+      keepExistingSecret: false,
+      models: [" ", "\t"],
+    });
+    expect(
+      blank.some((entry) => modelEnvNames.includes(entry.name as (typeof modelEnvNames)[number])),
+    ).toBe(false);
+
+    const deduped = applyCliRelayEnvironment(CLAUDE, [], {
+      baseUrl: "https://relay.example.com",
+      apiKey: "",
+      keepExistingSecret: false,
+      models: [" m1 ", "", "m1", "m2"],
+    });
+    expect(deduped.find((entry) => entry.name === "ANTHROPIC_MODEL")?.value).toBe("m1");
+    expect(deduped.find((entry) => entry.name === "ANTHROPIC_DEFAULT_HAIKU_MODEL")?.value).toBe(
+      "m1",
+    );
+  });
+
+  it("strips all managed variables when the Base URL is cleared while preserving non-relay vars", () => {
+    const proxy = variable("HTTP_PROXY", "http://proxy.local:8080", false);
+    const custom = variable("MY_FLAG", "1", false);
+    const managed = CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES.map((name, index) =>
+      variable(name, `value-${index}`, name.includes("TOKEN") || name.includes("API_KEY")),
+    );
+    const existing = [proxy, ...managed, custom];
+
+    const cleared = applyCliRelayEnvironment(CLAUDE, existing, {
+      baseUrl: "   ",
+      apiKey: "",
+      keepExistingSecret: false,
+      models: deepSeekModels,
+    });
+    expect(cleared).toStrictEqual([proxy, custom]);
+
+    const kept = applyCliRelayEnvironment(CLAUDE, existing, {
+      baseUrl: "",
+      apiKey: "",
+      keepExistingSecret: true,
+    });
+    expect(kept.slice(0, 2)).toStrictEqual([proxy, custom]);
+    expect(
+      kept.some(
+        (entry) => entry.name === "ANTHROPIC_API_KEY" || entry.name === "ANTHROPIC_AUTH_TOKEN",
+      ),
+    ).toBe(true);
+    expect(
+      kept.some(
+        (entry) =>
+          entry.name === "ANTHROPIC_MODEL" ||
+          entry.name === "CLAUDE_CODE_EFFORT_LEVEL" ||
+          entry.name === "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+      ),
+    ).toBe(false);
+
+    const keyOnly = applyCliRelayEnvironment(CLAUDE, existing, {
+      baseUrl: "",
+      apiKey: " sk-only ",
+      keepExistingSecret: false,
+    });
+    expect(keyOnly).toStrictEqual([
+      proxy,
+      custom,
+      { name: "ANTHROPIC_AUTH_TOKEN", value: "sk-only", sensitive: true },
+    ]);
+  });
+
+  it("handles explicit effort/compact overrides and cleans stale DeepSeek values when leaving DeepSeek", () => {
+    const explicit = applyCliRelayEnvironment(CLAUDE, [], {
+      baseUrl: "https://api.deepseek.com/anthropic",
+      apiKey: "sk",
+      keepExistingSecret: false,
+      effortLevel: " high ",
+      autoCompactWindow: " 300000 ",
+    });
+    expect(explicit.find((entry) => entry.name === "CLAUDE_CODE_EFFORT_LEVEL")?.value).toBe("high");
+    expect(explicit.find((entry) => entry.name === "CLAUDE_CODE_AUTO_COMPACT_WINDOW")?.value).toBe(
+      "300000",
+    );
+
+    const stale = [
+      variable("CLAUDE_CODE_EFFORT_LEVEL", "max", false),
+      variable("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "786432", false),
+    ];
+    const switched = applyCliRelayEnvironment(CLAUDE, stale, {
+      baseUrl: "https://openrouter.ai/api",
+      apiKey: "sk",
+      keepExistingSecret: false,
+    });
+    expect(
+      switched.some(
+        (entry) =>
+          entry.name === "CLAUDE_CODE_EFFORT_LEVEL" ||
+          entry.name === "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+      ),
+    ).toBe(false);
+
+    const custom = [
+      variable("CLAUDE_CODE_EFFORT_LEVEL", "high", false),
+      variable("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000", false),
+    ];
+    const preserved = applyCliRelayEnvironment(CLAUDE, custom, {
+      baseUrl: "https://openrouter.ai/api",
+      apiKey: "sk",
+      keepExistingSecret: false,
+    });
+    expect(preserved.filter((entry) => entry.name === "CLAUDE_CODE_EFFORT_LEVEL")).toStrictEqual([
+      custom[0],
+    ]);
+    expect(
+      preserved.filter((entry) => entry.name === "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+    ).toStrictEqual([custom[1]]);
+
+    const clearedExplicit = applyCliRelayEnvironment(CLAUDE, custom, {
+      baseUrl: "https://openrouter.ai/api",
+      apiKey: "sk",
+      keepExistingSecret: false,
+      effortLevel: "",
+      autoCompactWindow: "   ",
+    });
+    expect(
+      clearedExplicit.some(
+        (entry) =>
+          entry.name === "CLAUDE_CODE_EFFORT_LEVEL" ||
+          entry.name === "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+      ),
+    ).toBe(false);
+  });
+
+  it("∀ model lists maps primary/fast deterministically and stays idempotent", () => {
+    const modelArbitrary = fc.oneof(
+      fc.stringMatching(/^[A-Za-z][A-Za-z0-9._-]{0,11}$/),
+      fc.constantFrom(
+        "deepseek-flash[1m]",
+        "deepseek-flash",
+        "vendor-flash[1m]",
+        "vendor-haiku",
+        "vendor-mini",
+        "",
+        "  ",
+      ),
+    );
+    fc.assert(
+      fc.property(
+        fc.constantFrom("https://api.deepseek.com/anthropic", "https://relay.example.com"),
+        fc.array(modelArbitrary, { maxLength: 8 }),
+        (baseUrl, rawModels) => {
+          const models = normalizeModels(rawModels);
+          const draft: CliRelaySettingsDraft = {
+            baseUrl,
+            apiKey: "sk-key",
+            keepExistingSecret: false,
+            models: rawModels,
+          };
+          const applied = applyCliRelayEnvironment(CLAUDE, [], draft);
+          expect(applyCliRelayEnvironment(CLAUDE, applied, draft)).toStrictEqual(applied);
+          expect(new Set(applied.map((entry) => entry.name)).size).toBe(applied.length);
+
+          const valueOf = (name: string) => applied.find((entry) => entry.name === name)?.value;
+          if (models.length === 0) {
+            for (const name of modelEnvNames) expect(valueOf(name)).toBeUndefined();
+            return;
+          }
+
+          const primary = models[0]!;
+          const lowerPrimary = primary.toLowerCase();
+          const deepSeek =
+            isDeepSeekClaudeRelayUrl(baseUrl) || lowerPrimary.startsWith("deepseek-flash");
+          const deepSeekFlash =
+            deepSeek &&
+            (models.includes("deepseek-flash") || lowerPrimary === "deepseek-flash[1m]");
+          const matching = models.filter((model) => /haiku|flash|mini|fast|lite|nano/i.test(model));
+          const preferred =
+            matching.find((model) => !model.toLowerCase().includes("[1m]")) ?? matching[0];
+          const fast = deepSeekFlash ? "deepseek-flash" : (preferred ?? primary);
+
+          expect(valueOf("ANTHROPIC_MODEL")).toBe(primary);
+          expect(valueOf("ANTHROPIC_DEFAULT_OPUS_MODEL")).toBe(primary);
+          expect(valueOf("ANTHROPIC_DEFAULT_SONNET_MODEL")).toBe(primary);
+          expect(valueOf("ANTHROPIC_DEFAULT_HAIKU_MODEL")).toBe(fast);
+          expect(valueOf("CLAUDE_CODE_SUBAGENT_MODEL")).toBe(fast);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ drafts preserve non-relay order, unique names and clear every managed variable", () => {
+    const arbitraryClaudeVariables = fc
+      .array(arbitraryVariable, { maxLength: 6 })
+      .map((entries) => entries.filter((entry) => entry.name !== "ANTHROPIC_BASE_URL"));
+    const managedArbitrary = fc.constantFrom(...CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES);
+    const managedSet = new Set<string>(CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES);
+
+    fc.assert(
+      fc.property(
+        arbitraryClaudeVariables,
+        fc.array(managedArbitrary, { maxLength: 4 }),
+        arbitraryDraft,
+        fc.array(fc.constantFrom(...deepSeekModels, "m", ""), { maxLength: 4 }),
+        (existing, managedNames, draft, models) => {
+          const input = [
+            ...existing,
+            ...managedNames.map((name, index) =>
+              variable(name, `managed-${index}`, name.includes("TOKEN")),
+            ),
+          ];
+          const applied = applyCliRelayEnvironment(CLAUDE, input, { ...draft, models });
+          const expectedOthers = uniqueByName(input.filter((entry) => !managedSet.has(entry.name)));
+          expect(applied.slice(0, expectedOthers.length)).toStrictEqual([...expectedOthers]);
+          expect(new Set(applied.map((entry) => entry.name)).size).toBe(applied.length);
+          expect(applyCliRelayEnvironment(CLAUDE, applied, { ...draft, models })).toStrictEqual(
+            applied,
+          );
+
+          if (draft.baseUrl.trim().length === 0) {
+            expect(
+              applied
+                .slice(expectedOthers.length)
+                .every(
+                  (entry) =>
+                    entry.name === "ANTHROPIC_AUTH_TOKEN" || entry.name === "ANTHROPIC_API_KEY",
+                ),
+            ).toBe(true);
+            expect(
+              applied.some(
+                (entry) =>
+                  managedSet.has(entry.name) &&
+                  entry.name !== "ANTHROPIC_AUTH_TOKEN" &&
+                  entry.name !== "ANTHROPIC_API_KEY",
+              ),
+            ).toBe(false);
+          } else {
+            expect(applied.some((entry) => entry.name === "ANTHROPIC_BASE_URL")).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
 });
 
 describe("parseManualRelayModelInput", () => {

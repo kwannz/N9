@@ -1,3 +1,6 @@
+// 职责：提供方实例卡片：状态/身份/运行配置/环境变量/模型同步与第三方 API 快速保存。
+// 边界：只经 onUpdate/onUpdateEnvironment 写回实例；托管环境变量名与预设模型逻辑复用纯逻辑模块。
+// 不变量：Environment 区隐藏托管中转变量且编辑自定义变量时原样保留；端点保存与模型同步同时写入环境与 customModels。
 import { Spinner } from "~/components/ui/spinner";
 
 import {
@@ -53,6 +56,7 @@ import {
   RelayModelDiscoverySection,
 } from "./RelayModelDiscoverySection";
 import {
+  CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES,
   applyCliRelayEnvironment,
   cliRelayBaseUrlError,
   mergeCustomRelayModels,
@@ -60,7 +64,12 @@ import {
   parseManualRelayModelInput,
   providerDriverDiscoveryProtocol,
   readCliRelayEnvironment,
+  relayPresetModelMetadata,
+  relayPresetSelectedModels,
+  relayPresetsForRuntime,
+  type RelayStationPreset,
 } from "./providerRelay.logic";
+import { applyRelayPresetBaseUrl } from "./AddProviderInstanceDialog.logic";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
@@ -862,11 +871,6 @@ function useCustomModelSaves(
   return [current, update] as const;
 }
 
-const CLAUDE_RELAY_ENVIRONMENT_NAMES = [
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_API_KEY",
-] as const;
 const CODEX_RELAY_ENVIRONMENT_NAMES = ["OPENAI_BASE_URL", "OPENAI_API_KEY"] as const;
 
 function ProviderRelayModelSync(props: {
@@ -896,7 +900,9 @@ function ProviderRelayModelSync(props: {
     ? readCliRelayEnvironment(props.driverKind, props.environment)
     : { baseUrl: "", hasApiKey: false };
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(
+    props.driverKind === "t4" || (isCliRelay && storedCliRelay.baseUrl.length > 0),
+  );
   const [temporaryApiKey, setTemporaryApiKey] = useState("");
   const [cliBaseUrlDraft, setCliBaseUrlDraft] = useState(storedCliRelay.baseUrl);
   const [cliApiKeyDraft, setCliApiKeyDraft] = useState("");
@@ -946,7 +952,19 @@ function ProviderRelayModelSync(props: {
       key: storedSlugsKey,
       slugs: mergeCustomRelayModels([], nextSlugs),
     });
-    if (discovered !== undefined) setDiscoveredModels(discovered);
+    if (discovered !== undefined && discovered.length > 0) setDiscoveredModels(discovered);
+  };
+
+  const handleApplyClaudePreset = (preset: RelayStationPreset) => {
+    if (editingDisabled || !canManageProviders) return;
+    setCliBaseUrlDraft(applyRelayPresetBaseUrl(cliBaseUrlDraft, preset, "claudeAgent"));
+    const presetModels = relayPresetSelectedModels(preset, "claudeAgent");
+    setModelDraft({
+      key: storedSlugsKey,
+      slugs: mergeCustomRelayModels([], presetModels),
+    });
+    setDiscoveredModels(relayPresetModelMetadata(presetModels));
+    setManualDraft("");
   };
 
   const handleDiscoveredModelsChange = (models: ReadonlyArray<DiscoveredRelayModel>) => {
@@ -972,12 +990,40 @@ function ProviderRelayModelSync(props: {
         ),
       }),
     );
+    const baseUrl = cliBaseUrlDraft.trim();
+    const apiKey = cliApiKeyDraft.trim();
+    const hasRelayInput =
+      baseUrl.length > 0 ||
+      apiKey.length > 0 ||
+      storedCliRelay.baseUrl.length > 0 ||
+      storedCliRelay.hasApiKey;
+    const nextEnvironment =
+      isCliRelay && cliBaseUrlError === null && hasRelayInput
+        ? applyCliRelayEnvironment(props.driverKind, props.environment, {
+            baseUrl,
+            apiKey,
+            keepExistingSecret: storedCliRelay.hasApiKey && !clearSavedCliKey,
+            models: effectiveSlugs,
+          })
+        : null;
     setApplyingModels(true);
     const saved = await props.onUpdateCustomModels(nextModels);
+    if (saved && nextEnvironment !== null) {
+      const environmentSaved = await props.onUpdateEnvironment(nextEnvironment);
+      if (!environmentSaved) {
+        setApplyingModels(false);
+        return;
+      }
+    }
     setApplyingModels(false);
     if (saved) {
       setModelDraft({ key: storedSlugsKey, slugs: effectiveSlugs });
       setManualDraft("");
+      if (nextEnvironment !== null) {
+        setCliBaseUrlDraft(baseUrl);
+        setCliApiKeyDraft("");
+        setClearSavedCliKey(false);
+      }
     }
   };
 
@@ -992,18 +1038,41 @@ function ProviderRelayModelSync(props: {
       return;
     const baseUrl = cliBaseUrlDraft.trim();
     const apiKey = cliApiKeyDraft.trim();
+    const effectiveSlugs = mergeCustomRelayModels(
+      draftSlugs,
+      parseManualRelayModelInput(manualDraft),
+    );
     const nextEnvironment = applyCliRelayEnvironment(props.driverKind, props.environment, {
       baseUrl,
       apiKey,
       keepExistingSecret: storedCliRelay.hasApiKey && !clearSavedCliKey,
+      models: effectiveSlugs,
     });
+    const nextModels = readCustomModelsWithWindow(
+      mergeRelayCustomModels({
+        existingCustomModels: props.customModels,
+        selectedSlugs: effectiveSlugs,
+        discoveredMetadataById: new Map(
+          discoveredModels.map((model) => [model.id, model] as const),
+        ),
+      }),
+    );
     setSavingCliEndpoint(true);
     const saved = await props.onUpdateEnvironment(nextEnvironment);
+    if (saved) {
+      const modelsSaved = await props.onUpdateCustomModels(nextModels);
+      if (!modelsSaved) {
+        setSavingCliEndpoint(false);
+        return;
+      }
+    }
     setSavingCliEndpoint(false);
     if (saved) {
       setCliBaseUrlDraft(baseUrl);
       setCliApiKeyDraft("");
       setClearSavedCliKey(false);
+      setModelDraft({ key: storedSlugsKey, slugs: effectiveSlugs });
+      setManualDraft("");
     }
   };
 
@@ -1050,7 +1119,7 @@ function ProviderRelayModelSync(props: {
           }
         >
           <span>
-            <T>Sync from /v1/models</T>
+            <T>Third-party API & model sync</T>
           </span>
           <ChevronDownIcon
             aria-hidden
@@ -1064,6 +1133,22 @@ function ProviderRelayModelSync(props: {
                 <p className="text-xs font-medium text-foreground">
                   <T>Custom relay endpoint (Base URL / API Key)</T>
                 </p>
+                {props.driverKind === "claudeAgent" ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {relayPresetsForRuntime("claudeAgent").map((preset) => (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={editingDisabled}
+                        onClick={() => handleApplyClaudePreset(preset)}
+                      >
+                        {preset.displayName}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="grid gap-1">
                   <label htmlFor={cliBaseUrlId} className="text-xs font-medium text-foreground">
                     <T>Base URL</T>
@@ -1074,7 +1159,11 @@ function ProviderRelayModelSync(props: {
                     value={cliBaseUrlDraft}
                     disabled={editingDisabled}
                     onChange={(event) => setCliBaseUrlDraft(event.target.value)}
-                    placeholder={gt`https://api.example.com/v1`}
+                    placeholder={
+                      props.protocol === "anthropic"
+                        ? gt`https://api.deepseek.com/anthropic`
+                        : gt`https://api.example.com/v1`
+                    }
                     spellCheck={false}
                     aria-invalid={cliBaseUrlError !== null || undefined}
                   />
@@ -1356,7 +1445,7 @@ export function ProviderInstanceCard({
       : readCliRelayEnvironment(driverKind, instance.environment).baseUrl;
   const relayEnvironmentNames =
     driverKind === "claudeAgent"
-      ? CLAUDE_RELAY_ENVIRONMENT_NAMES
+      ? CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES
       : driverKind === "codex"
         ? CODEX_RELAY_ENVIRONMENT_NAMES
         : [];
@@ -1437,15 +1526,19 @@ export function ProviderInstanceCard({
   };
   const environmentFields = driverOption?.environmentFields ?? [];
   const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
+  const genericEnvironmentNames = new Set<string>([
+    ...environmentFieldNames,
+    ...relayEnvironmentNames,
+  ]);
   const genericEnvironment = providerEnvironmentWithoutNames(
     instance.environment,
-    environmentFieldNames,
+    genericEnvironmentNames,
   );
   const updateGenericEnvironment = (
     environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
   ) => {
     const dedicatedEnvironment = (instance.environment ?? []).filter((variable) =>
-      environmentFieldNames.has(variable.name),
+      genericEnvironmentNames.has(variable.name),
     );
     updateEnvironment([...dedicatedEnvironment, ...environment]);
   };
