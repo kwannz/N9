@@ -30,7 +30,7 @@ export interface SiteConfig {
   installScripts: boolean;
 }
 
-// 以下均为占位值，上线前替换。`.example` 是 RFC 2606 保留域名，不会解析到任何真实站点。
+// 以下均为上线前要替换的占位值。`.example` 是 RFC 2606 保留域名，不会解析到任何真实站点。
 export const SITE = {
   origin: "https://n9.example",
   name: "N9",
