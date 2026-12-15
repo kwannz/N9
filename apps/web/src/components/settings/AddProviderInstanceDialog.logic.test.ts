@@ -1,6 +1,6 @@
 // 职责：用示例与 fast-check 属性测试固化创建向导（可见性、预设、配置与环境组装）的纯逻辑不变量。
 // 边界：只测 AddProviderInstanceDialog.logic 与 providerRelay.logic 的纯函数，不挂载 React、不触网。
-// 不变量：t4 首屏不因 Labs 开关隐藏；预设与模型归一化幂等；空中转输入不污染实例结构。
+// 不变量：t4 首屏不因 Labs 开关隐藏；预设与模型归一化幂等；claudeAgent 预设不改写 autoCompactWindow；空中转输入不污染实例结构。
 import {
   ProviderDriverKind,
   type CustomModelSetting,
@@ -406,7 +406,7 @@ describe("quick third-party preset switching across claudeAgent and t4", () => {
     ),
   );
 
-  it("applies claudeAgent presets as auto-compact config and leaves T4 protocol/endpoint to t4 runtime", () => {
+  it("keeps claudeAgent config untouched and leaves T4 protocol/endpoint to t4 runtime", () => {
     const deepseek = presetById("deepseek");
     const claudeConfig = applyRelayStationPreset(
       { launchArgs: "--chrome", autoCompactWindow: "300000" },
@@ -415,14 +415,14 @@ describe("quick third-party preset switching across claudeAgent and t4", () => {
     );
     expect(claudeConfig).toEqual({
       launchArgs: "--chrome",
-      autoCompactWindow: "786432",
+      autoCompactWindow: "300000",
     });
     const switchedAway = applyRelayStationPreset(
       claudeConfig,
       presetById("openrouter"),
       "claudeAgent",
     );
-    expect(switchedAway).toEqual({ launchArgs: "--chrome" });
+    expect(switchedAway).toEqual({ launchArgs: "--chrome", autoCompactWindow: "300000" });
     expect(
       applyRelayStationPreset(
         { autoCompactWindow: "300000" },
@@ -430,6 +430,7 @@ describe("quick third-party preset switching across claudeAgent and t4", () => {
         "claudeAgent",
       ),
     ).toEqual({ autoCompactWindow: "300000" });
+    expect(applyRelayStationPreset({}, deepseek, "claudeAgent")).toEqual({});
 
     expect(applyRelayStationPreset({}, deepseek, "t4")).toEqual({
       binaryPath: "pi",
@@ -509,14 +510,137 @@ describe("quick third-party preset switching across claudeAgent and t4", () => {
             expect(configAfter.binaryPath).toBe("pi");
             expect(configAfter.protocol).toBe(secondPreset.protocol);
             if (secondUrl !== null) expect(configAfter.baseUrl).toBe(secondUrl);
-          } else if (secondPreset.claudeAutoCompactWindow !== null) {
-            expect(configAfter.autoCompactWindow).toBe(secondPreset.claudeAutoCompactWindow);
           } else {
+            expect(configAfter).toEqual({});
             expect(Object.hasOwn(configAfter, "autoCompactWindow")).toBe(false);
           }
           if (!presetUrls.has(customUrl)) {
             expect(applyRelayPresetBaseUrl(customUrl, secondPreset, runtime)).not.toBe("");
           }
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ existingConfig and preset, claudeAgent preset never writes or mutates autoCompactWindow", () => {
+    fc.assert(
+      fc.property(
+        fc.dictionary(
+          fc.constantFrom(
+            "autoCompactWindow",
+            "launchArgs",
+            "protocol",
+            "baseUrl",
+            "binaryPath",
+            "customModels",
+            "apiKey",
+          ),
+          fc.oneof(
+            fc.string({ maxLength: 16 }),
+            fc.constantFrom("786432", "300000", " 786432 "),
+            fc.boolean(),
+            fc.constant(null),
+          ),
+        ),
+        fc.constantFrom(...RELAY_STATION_PRESETS),
+        (existingConfig, preset) => {
+          const snapshot = { ...existingConfig };
+          const next = applyRelayStationPreset(existingConfig, preset, "claudeAgent");
+
+          expect(existingConfig).toEqual(snapshot);
+          expect(next).toEqual(snapshot);
+          expect(next).not.toBe(existingConfig);
+          if (Object.hasOwn(snapshot, "autoCompactWindow")) {
+            expect(next.autoCompactWindow).toBe(snapshot.autoCompactWindow);
+          } else {
+            expect(Object.hasOwn(next, "autoCompactWindow")).toBe(false);
+          }
+          expect(applyRelayStationPreset(next, preset, "claudeAgent")).toEqual(next);
+        },
+      ),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ explicit user autoCompactWindow, buildCreateProviderInstanceEnvironment still writes it", () => {
+    const arbitraryBaseUrl = fc.constantFrom(
+      "https://api.deepseek.com/anthropic",
+      "https://relay.example.com/anthropic",
+    );
+    const arbitraryWindow = fc.stringMatching(/^[1-9][0-9]{2,6}$/);
+    const arbitraryApiKey = fc.constantFrom("", "sk-live");
+
+    fc.assert(
+      fc.property(arbitraryBaseUrl, arbitraryWindow, arbitraryApiKey, (baseUrl, window, apiKey) => {
+        const environment = buildCreateProviderInstanceEnvironment(
+          claudeAgent,
+          undefined,
+          baseUrl,
+          apiKey,
+          { autoCompactWindow: ` ${window} ` },
+        );
+        expect(
+          environment.find((variable) => variable.name === "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+        ).toEqual({
+          name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+          value: window,
+          sensitive: false,
+        });
+      }),
+      { numRuns: 250 },
+    );
+  });
+
+  it("∀ non-DeepSeek switch clears the DeepSeek default compact window", () => {
+    const arbitraryNonDeepSeekUrl = fc.constantFrom(
+      "https://relay.example.com/anthropic",
+      "https://openrouter.ai/api",
+      "https://api.deepseek.com.evil.example/anthropic",
+    );
+    const arbitraryApiKey = fc.constantFrom("", "sk-live");
+    const arbitraryModels: fc.Arbitrary<ReadonlyArray<string> | undefined> = fc.oneof(
+      fc.constant(undefined),
+      fc.array(fc.constantFrom("deepseek-flash", "deepseek-flash[1m]"), { maxLength: 3 }),
+    );
+
+    fc.assert(
+      fc.property(
+        arbitraryNonDeepSeekUrl,
+        arbitraryApiKey,
+        arbitraryModels,
+        (relayUrl, apiKey, models) => {
+          const deepseekEnvironment = buildCreateProviderInstanceEnvironment(
+            claudeAgent,
+            [{ name: "HTTP_PROXY", value: "http://proxy.local:8080", sensitive: false }],
+            "https://api.deepseek.com/anthropic",
+            apiKey,
+            models === undefined ? undefined : { models },
+          );
+          expect(deepseekEnvironment).toContainEqual({
+            name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+            value: "786432",
+            sensitive: false,
+          });
+
+          const switched = applyCliRelayEnvironment(claudeAgent, deepseekEnvironment, {
+            baseUrl: relayUrl,
+            apiKey: "",
+            keepExistingSecret: true,
+          });
+          expect(
+            switched.some((variable) => variable.name === "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+          ).toBe(false);
+          expect(
+            switched.some(
+              (variable) => variable.name === "ANTHROPIC_BASE_URL" && variable.value === relayUrl,
+            ),
+          ).toBe(true);
+          expect(switched).toContainEqual({
+            name: "HTTP_PROXY",
+            value: "http://proxy.local:8080",
+            sensitive: false,
+          });
         },
       ),
       { numRuns: 250 },

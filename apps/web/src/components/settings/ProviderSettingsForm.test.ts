@@ -1,3 +1,6 @@
+// 职责：用示例与 fast-check 属性测试固化设置表单字段派生、配置写入与命令参数草稿的不变量。
+// 边界：只测 ProviderSettingsForm 的纯函数，不挂载 React、不触网。
+// 不变量：字段按 schema 顺序稳定派生，excludeKeys 仅按 key 过滤且保留其余字段与顺序。
 import { describe, expect, it } from "vite-plus/test";
 import {
   makeProviderSettingsSchema,
@@ -6,6 +9,7 @@ import {
   TrimmedString,
 } from "@t4tools/contracts";
 import * as Schema from "effect/Schema";
+import * as fc from "fast-check";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { providerClients } from "./providerDriverMeta";
@@ -15,6 +19,7 @@ import {
   reconcileRowsDraft,
   seedRowsDraft,
   toCommandArgumentRows,
+  type ProviderSettingsFieldModel,
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
@@ -185,5 +190,70 @@ describe("T4 Harness package field text", () => {
     ]) {
       expect(translated.has(expected)).toBe(true);
     }
+  });
+});
+
+const snapSettingsFields = (fields: ReadonlyArray<ProviderSettingsFieldModel>) =>
+  fields.map(({ accepts: _accepts, ...field }) => field);
+
+const knownFieldKeys = Array.from(
+  new Set(
+    providerClients.definitions.flatMap((definition) =>
+      Object.keys(definition.settingsSchema.fields),
+    ),
+  ),
+);
+
+const optionalOf = <T>(arbitrary: fc.Arbitrary<T>): fc.Arbitrary<T | undefined> =>
+  fc.oneof(arbitrary, fc.constant(undefined));
+
+describe("deriveProviderSettingsFields excludeKeys", () => {
+  it("limits the quick T4 Harness Advanced form to protocol and binaryPath", () => {
+    const t4 = providerClients.get(ProviderDriverKind.make("t4"));
+    expect(t4).toBeDefined();
+    expect(
+      deriveProviderSettingsFields(t4!, undefined, m, new Set(["baseUrl", "apiKey"])).map(
+        (field) => field.key,
+      ),
+    ).toEqual(["protocol", "binaryPath"]);
+  });
+
+  it("∀ definition, config and excludeKeys yields the ordered filtered subsequence", () => {
+    const arbitraryConfig = fc.dictionary(
+      fc.constantFrom("source", "commandPath", "authMethod", "baseUrl", "protocol"),
+      fc.oneof(fc.string({ maxLength: 16 }), fc.boolean(), fc.constant(null)),
+    );
+    const arbitraryExcludedKeys = fc.array(fc.constantFrom(...knownFieldKeys, "unknown"), {
+      maxLength: 8,
+    });
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...providerClients.definitions),
+        optionalOf(arbitraryConfig),
+        arbitraryExcludedKeys,
+        (definition, value, excludedList) => {
+          const excludeKeys = new Set(excludedList);
+          const all = deriveProviderSettingsFields(definition, value, m);
+          const filtered = deriveProviderSettingsFields(definition, value, m, excludeKeys);
+          const expected = all.filter((field) => !excludeKeys.has(field.key));
+
+          expect(snapSettingsFields(filtered)).toEqual(snapSettingsFields(expected));
+          expect(filtered.every((field) => !excludeKeys.has(field.key))).toBe(true);
+          expect(
+            filtered.every(
+              (field, index) => typeof field.accepts === typeof expected[index]?.accepts,
+            ),
+          ).toBe(true);
+          expect(
+            snapSettingsFields(deriveProviderSettingsFields(definition, value, m, new Set())),
+          ).toEqual(snapSettingsFields(all));
+          expect(
+            snapSettingsFields(deriveProviderSettingsFields(definition, value, m, undefined)),
+          ).toEqual(snapSettingsFields(all));
+        },
+      ),
+      { numRuns: 250 },
+    );
   });
 });

@@ -235,6 +235,34 @@ function nextConfigBlobWithValue(
   return base;
 }
 
+export function buildProviderRelaySyncInstanceUpdate(
+  instance: ProviderInstanceConfig,
+  patch: {
+    readonly customModels?: ReadonlyArray<CustomModelWithWindow>;
+    readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentVariable> | null;
+  },
+): ProviderInstanceConfig {
+  const { config: existingConfig, environment: existingEnvironment, ...rest } = instance;
+  const nextConfig =
+    patch.customModels === undefined
+      ? existingConfig
+      : nextConfigBlobWithValue(
+          existingConfig,
+          "customModels",
+          patch.customModels.map(toCustomModelSettingWithWindow),
+        );
+  let nextEnvironment = existingEnvironment;
+  if (patch.environment !== undefined && patch.environment !== null) {
+    const cleaned = patch.environment.filter((variable) => variable.name.trim().length > 0);
+    nextEnvironment = cleaned.length > 0 ? cleaned : undefined;
+  }
+  return {
+    ...rest,
+    ...(nextConfig === undefined ? {} : { config: nextConfig }),
+    ...(nextEnvironment === undefined ? {} : { environment: nextEnvironment }),
+  } as ProviderInstanceConfig;
+}
+
 function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
   readonly customModels: ReadonlyArray<CustomModelWithWindow>;
@@ -850,7 +878,10 @@ const NO_CUSTOM_MODELS: ReadonlyArray<CustomModelWithWindow> = [];
  */
 function useCustomModelSaves(
   stored: ReadonlyArray<CustomModelWithWindow>,
-  save: (next: ReadonlyArray<CustomModelWithWindow>) => Promise<boolean>,
+  save: (
+    next: ReadonlyArray<CustomModelWithWindow>,
+    environment?: ReadonlyArray<ProviderInstanceEnvironmentVariable> | null,
+  ) => Promise<boolean>,
 ) {
   const [saves, setSaves] = useState<ReadonlyArray<CustomModelSave>>([]);
   const storedKey = customModelsKey(stored);
@@ -861,14 +892,25 @@ function useCustomModelSaves(
     setSaves((list) => pendingCustomModelSaves(list, storedKey));
   }
   const current = saves.at(-1)?.models ?? stored;
-  const update = useStableCallback(async (next: ReadonlyArray<CustomModelWithWindow>) => {
-    const sent: CustomModelSave = { models: next, key: customModelsKey(next) };
-    setSaves((list) => [...list, sent]);
-    const saved = await save(next);
-    setSaves((list) => settleCustomModelSave(list, sent, saved));
-    return saved;
-  });
-  return [current, update] as const;
+  const saveRelaySync = useStableCallback(
+    async (patch: {
+      readonly customModels: ReadonlyArray<CustomModelWithWindow>;
+      readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentVariable> | null;
+    }) => {
+      const sent: CustomModelSave = {
+        models: patch.customModels,
+        key: customModelsKey(patch.customModels),
+      };
+      setSaves((list) => [...list, sent]);
+      const saved = await save(patch.customModels, patch.environment);
+      setSaves((list) => settleCustomModelSave(list, sent, saved));
+      return saved;
+    },
+  );
+  const update = useStableCallback((next: ReadonlyArray<CustomModelWithWindow>) =>
+    saveRelaySync({ customModels: next }),
+  );
+  return [current, update, saveRelaySync] as const;
 }
 
 const CODEX_RELAY_ENVIRONMENT_NAMES = ["OPENAI_BASE_URL", "OPENAI_API_KEY"] as const;
@@ -881,7 +923,10 @@ function ProviderRelayModelSync(props: {
   readonly baseUrl: string;
   readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined;
   readonly customModels: ReadonlyArray<CustomModelWithWindow>;
-  readonly onUpdateCustomModels: (next: ReadonlyArray<CustomModelWithWindow>) => Promise<boolean>;
+  readonly onSyncRelay: (patch: {
+    readonly customModels: ReadonlyArray<CustomModelWithWindow>;
+    readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentVariable> | null;
+  }) => Promise<boolean>;
   readonly onUpdateConfigKey: (key: string, value: unknown) => Promise<boolean>;
   readonly onUpdateEnvironment: (
     environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
@@ -1007,14 +1052,10 @@ function ProviderRelayModelSync(props: {
           })
         : null;
     setApplyingModels(true);
-    const saved = await props.onUpdateCustomModels(nextModels);
-    if (saved && nextEnvironment !== null) {
-      const environmentSaved = await props.onUpdateEnvironment(nextEnvironment);
-      if (!environmentSaved) {
-        setApplyingModels(false);
-        return;
-      }
-    }
+    const saved = await props.onSyncRelay({
+      customModels: nextModels,
+      environment: nextEnvironment,
+    });
     setApplyingModels(false);
     if (saved) {
       setModelDraft({ key: storedSlugsKey, slugs: effectiveSlugs });
@@ -1058,14 +1099,10 @@ function ProviderRelayModelSync(props: {
       }),
     );
     setSavingCliEndpoint(true);
-    const saved = await props.onUpdateEnvironment(nextEnvironment);
-    if (saved) {
-      const modelsSaved = await props.onUpdateCustomModels(nextModels);
-      if (!modelsSaved) {
-        setSavingCliEndpoint(false);
-        return;
-      }
-    }
+    const saved = await props.onSyncRelay({
+      customModels: nextModels,
+      environment: nextEnvironment,
+    });
     setSavingCliEndpoint(false);
     if (saved) {
       setCliBaseUrlDraft(baseUrl);
@@ -1417,19 +1454,31 @@ export function ProviderInstanceCard({
     instance.config !== null && typeof instance.config === "object"
       ? (instance.config as Record<string, unknown>).customModels
       : undefined;
-  const [customModels, updateCustomModels] = useCustomModelSaves(
+  const [pendingUpdates, setPendingUpdates] = useState(0);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const commitUpdate = (next: ProviderInstanceConfig) => {
+    setSaveFailed(false);
+    setPendingUpdates((count) => count + 1);
+    const settle = (saved: boolean) => {
+      setPendingUpdates((count) => Math.max(0, count - 1));
+      if (!saved) setSaveFailed(true);
+      return saved;
+    };
+    return Promise.resolve()
+      .then(() => onUpdate(next))
+      .then(settle, () => settle(false));
+  };
+  const [customModels, updateCustomModels, saveCustomModelsRelaySync] = useCustomModelSaves(
     instance.driver === "antigravity"
       ? NO_CUSTOM_MODELS
       : readCustomModelsWithWindow(storedCustomModels),
-    (next) => {
-      const nextConfig = nextConfigBlobWithValue(
-        instance.config,
-        "customModels",
-        next.map(toCustomModelSettingWithWindow),
-      );
-      const { config: _omit, ...rest } = instance;
-      return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
-    },
+    (next, environment) =>
+      commitUpdate(
+        buildProviderRelaySyncInstanceUpdate(instance, {
+          customModels: next,
+          ...(environment === undefined ? {} : { environment }),
+        }),
+      ),
   );
   const modelsForDisplay = deriveProviderModelsForDisplay({
     liveModels: liveProvider?.models,
@@ -1457,20 +1506,6 @@ export function ProviderInstanceCard({
     (driverKind === "t4" && instanceLocks?.configKeys.has("baseUrl") === true) ||
     relayEnvironmentLocked;
   const relayManagedReason = relayLocked ? instanceLocks?.reason : undefined;
-  const [pendingUpdates, setPendingUpdates] = useState(0);
-  const [saveFailed, setSaveFailed] = useState(false);
-  const commitUpdate = (next: ProviderInstanceConfig) => {
-    setSaveFailed(false);
-    setPendingUpdates((count) => count + 1);
-    const settle = (saved: boolean) => {
-      setPendingUpdates((count) => Math.max(0, count - 1));
-      if (!saved) setSaveFailed(true);
-      return saved;
-    };
-    return Promise.resolve()
-      .then(() => onUpdate(next))
-      .then(settle, () => settle(false));
-  };
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
     const { displayName: _omit, ...rest } = instance;
@@ -1515,15 +1550,8 @@ export function ProviderInstanceCard({
     );
   };
 
-  const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => {
-    const cleaned = environment.filter((variable) => variable.name.trim().length > 0);
-    const { environment: _omit, ...rest } = instance;
-    return commitUpdate(
-      cleaned.length > 0
-        ? ({ ...rest, environment: cleaned } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
-  };
+  const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
+    commitUpdate(buildProviderRelaySyncInstanceUpdate(instance, { environment }));
   const environmentFields = driverOption?.environmentFields ?? [];
   const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
   const genericEnvironmentNames = new Set<string>([
@@ -2139,7 +2167,7 @@ export function ProviderInstanceCard({
                   )
                 }
                 customModels={customModels}
-                onUpdateCustomModels={updateCustomModels}
+                onSyncRelay={saveCustomModelsRelaySync}
                 onUpdateConfigKey={(key, value) =>
                   updateConfig(nextConfigBlobWithValue(instance.config, key, value))
                 }

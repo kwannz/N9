@@ -1,3 +1,6 @@
+// 职责：按驱动 settingsSchema 派生并渲染提供方设置表单字段，处理密钥引用与命令参数草稿。
+// 边界：只依赖 contracts 表单注解、provider-core 定义与本地 UI 基础组件，不读写实例或发请求。
+// 不变量：字段顺序由 schema 注解稳定决定；excludeKeys 仅按 key 过滤且不影响其余字段的派生结果。
 import { useState, type ReactNode } from "react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -337,6 +340,7 @@ export function deriveProviderSettingsFields(
   definition: SettingsFormDefinition,
   value?: unknown,
   resolve: MessageResolver = m,
+  excludeKeys?: ReadonlySet<string>,
 ): ReadonlyArray<ProviderSettingsFieldModel> {
   const resolveFallbackLabel = (key: string): string => {
     const titleized = titleizeFieldKey(key);
@@ -360,6 +364,7 @@ export function deriveProviderSettingsFields(
       );
     })
     .flatMap(({ key }) => {
+      if (excludeKeys?.has(key)) return [];
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
       if (formAnnotation.hidden) return [];
@@ -632,6 +637,7 @@ interface ProviderSettingsFormProps {
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
   readonly environmentId?: EnvironmentId | undefined;
+  readonly excludeKeys?: ReadonlySet<string> | undefined;
 }
 
 function SecretSettingsControl({
@@ -1022,9 +1028,10 @@ export function ProviderSettingsForm({
   onChange,
   managed,
   environmentId,
+  excludeKeys,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
-  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
+  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve, excludeKeys);
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";

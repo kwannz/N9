@@ -45,9 +45,9 @@ export interface RelayStationPreset {
   readonly t4DefaultModels: ReadonlyArray<string>;
 }
 
-export const DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL = "max";
-export const DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW = "786432";
-export const DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
+const DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL = "max";
+const DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW = "786432";
+const DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   "deepseek-flash[1m]": 1_000_000,
 };
 
