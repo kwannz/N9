@@ -4,7 +4,7 @@ Run N9 as a background user service on Linux, macOS, or Windows so your host sta
 
 ## Manage the service
 
-Install the `t4` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
+Install the `n9` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
 | Task                                    | Command                                                   |
 | --------------------------------------- | --------------------------------------------------------- |

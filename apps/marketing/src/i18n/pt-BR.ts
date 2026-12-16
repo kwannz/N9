@@ -96,7 +96,7 @@ export const ptBR: Messages = {
       {
         title: "Abra um projeto e inicie uma thread",
         body: "Escolha uma pasta, um agente e um modelo, e descreva a tarefa.",
-        code: "t4 .",
+        code: "n9 .",
       },
     ],
     faqTeaserTitle: "Perguntas frequentes",
@@ -199,7 +199,7 @@ export const ptBR: Messages = {
           },
           {
             q: "Posso usar o N9 de outra máquina?",
-            a: "Sim. Rode `t4 up` na máquina onde seus agentes rodam e conecte pela sua rede local ou pelo Tailscale.",
+            a: "Sim. Rode `n9 up` na máquina onde seus agentes rodam e conecte pela sua rede local ou pelo Tailscale.",
           },
           {
             q: "Os worktrees estão enchendo meu disco. Como limpo?",

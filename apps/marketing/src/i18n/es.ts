@@ -93,7 +93,7 @@ export const es: Messages = {
       {
         title: "Abre un proyecto y empieza un hilo",
         body: "Elige una carpeta, un agente y un modelo, y describe la tarea.",
-        code: "t4 .",
+        code: "n9 .",
       },
     ],
     faqTeaserTitle: "Preguntas frecuentes",
@@ -196,7 +196,7 @@ export const es: Messages = {
           },
           {
             q: "¿Puedo usar N9 desde otra máquina?",
-            a: "Sí. Ejecuta `t4 up` en la máquina donde corren tus agentes y conéctate por tu red local o Tailscale.",
+            a: "Sí. Ejecuta `n9 up` en la máquina donde corren tus agentes y conéctate por tu red local o Tailscale.",
           },
           {
             q: "Los worktrees me están llenando el disco. ¿Cómo los limpio?",

@@ -91,7 +91,7 @@ export const zh: Messages = {
       {
         title: "打开项目，开一个线程",
         body: "选一个文件夹，挑好智能体和模型，然后把任务描述清楚。",
-        code: "t4 .",
+        code: "n9 .",
       },
     ],
     faqTeaserTitle: "大家常问",
@@ -193,7 +193,7 @@ export const zh: Messages = {
           },
           {
             q: "能从另一台机器使用 N9 吗？",
-            a: "能。在运行智能体的那台机器上执行 `t4 up`，再通过局域网或 Tailscale 连接。",
+            a: "能。在运行智能体的那台机器上执行 `n9 up`，再通过局域网或 Tailscale 连接。",
           },
           {
             q: "Worktree 把磁盘占满了，怎么清理？",

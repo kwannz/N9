@@ -1,6 +1,6 @@
-# CLI reference (`t4`)
+# CLI reference (`n9`)
 
-The `t4` command runs and manages N9 servers, background services, remote access, threads, workflows, and diagnostics. Run `n9 --help` or `t4 <command> --help` for full flags.
+The `n9` command runs and manages N9 servers, background services, remote access, threads, workflows, and diagnostics. Run `n9 --help` or `n9 <command> --help` for full flags. Installs from before the rename also answer to `t4`, which still works.
 
 See [Install N9](./install.md#command-line) for installation (`curl -fsSL https://t4.codes/install.sh | sh`, `irm https://t4.codes/install.ps1 | iex`, or `npx t4@latest`).
 
@@ -8,7 +8,7 @@ See [Install N9](./install.md#command-line) for installation (`curl -fsSL https:
 
 | Command                  | Description                                                                                                                      |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `t4 [path]` / `n9 start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
+| `n9 [path]` / `n9 start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
 | `n9 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
 | `n9 app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                 |
 | `n9 up`                  | Interactive setup for remote access (N9 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
@@ -21,8 +21,8 @@ See [Install N9](./install.md#command-line) for installation (`curl -fsSL https:
 | Command               | Description                                                                                                                                         |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `n9 service`          | Manage the background service (`install`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Background service](./background-service.md). |
-| `n9 update [version]` | Update `t4` and the service (`--channel nightly`, `--allow-downgrade`, `--yes`).                                                                    |
-| `n9 install`          | Install this version as the `t4` command. To install the background service, run `n9 service install`.                                              |
+| `n9 update [version]` | Update `n9` and the service (`--channel nightly`, `--allow-downgrade`, `--yes`).                                                                    |
+| `n9 install`          | Install this version as the `n9` command. To install the background service, run `n9 service install`.                                              |
 | `n9 uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.n9/userdata` and `service.env`).                                        |
 
 ## Threads, projects, and workflows

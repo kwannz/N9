@@ -11,7 +11,7 @@ Use a workflow for multi-stage work that must not be lost or repeated (triage �
 
 ## Quick start
 
-Workflows are a Labs feature, off by default. If `t4 workflow` says workflows are off, ask the user to turn them on in Settings → Labs → Workflows; do not edit their settings yourself.
+Workflows are a Labs feature, off by default. If `n9 workflow` says workflows are off, ask the user to turn them on in Settings → Labs → Workflows; do not edit their settings yourself.
 
 Put a `.ts` file in `~/.t4/workflows/` (the `workflows` folder of N9 home, or the path in `T4CODE_WORKFLOWS`). Once workflows are on, the server watches the folder and reloads files automatically—nothing to restart. A file name with a space or other unusual character (`fix issue.ts`) is skipped with a warning in the server log: use letters, digits, `-`, `_` and `.`. Files run with Node's type stripping, so only erasable TypeScript works: no `enum`, `namespace` or parameter properties.
 
@@ -141,8 +141,8 @@ Call these directly in the workflow body with `yield*`. Every named primitive st
 | `sleep(name, duration)`                                        | Durable sleep across restarts (e.g. `"1 hour"`, `"2 days"`).                                                                                                                                                                                                                                        | `void`                                                                                                             |
 | `invoke(name, workflow, payload, { key? })`                    | Runs another workflow as a child run and waits for it to end. Past 5 nested runs it starts nothing and comes back as `failed` data.                                                                                                                                                                 | `{ outcome: "completed", value }` or `{ outcome: "failed" \| "stopped" \| "skipped" \| "cancelled", reason }`      |
 | `title(text)`                                                  | Sets the run's display title in lists (cut to 200 characters). Takes no step name.                                                                                                                                                                                                                  | `void`                                                                                                             |
-| `tags(["pr", "backlog"])`                                      | Tags the run, replacing earlier tags, for `t4 workflow list --tag` and `runs({ tag })`. Takes no step name.                                                                                                                                                                                         | `void`                                                                                                             |
-| `subject(issue)`                                               | Names the one thing the run is about, replacing an earlier subject: an `Issue` or `PullRequest` row (with its `projectId` and `host`), `{ threadId }`, or a web address; not a project. Lists link it; `runs({ subject })` and `t4 workflow list --subject` find the run by it. Takes no step name. | `void`                                                                                                             |
+| `tags(["pr", "backlog"])`                                      | Tags the run, replacing earlier tags, for `n9 workflow list --tag` and `runs({ tag })`. Takes no step name.                                                                                                                                                                                         | `void`                                                                                                             |
+| `subject(issue)`                                               | Names the one thing the run is about, replacing an earlier subject: an `Issue` or `PullRequest` row (with its `projectId` and `host`), `{ threadId }`, or a web address; not a project. Lists link it; `runs({ subject })` and `n9 workflow list --subject` find the run by it. Takes no step name. | `void`                                                                                                             |
 | `stop(reason)`                                                 | Ends the run on purpose as `stopped` (not a failure). Body only: inside a `step` it fails the step and pauses the run, and so does `skip`.                                                                                                                                                          | `never`                                                                                                            |
 | `skip(reason)`                                                 | Ends the run as `skipped`, which run lists leave out unless asked (`runs()` includes them).                                                                                                                                                                                                         | `never`                                                                                                            |
 
@@ -165,14 +165,14 @@ Call these directly in the workflow body with `yield*`. Every named primitive st
 | `runtimeMode`     | New thread | `"full-access" \| "auto" \| "auto-accept-edits" \| "approval-required"` (waits on thread approvals). Project default if omitted.                    |
 | `interactionMode` | New thread | `"default" \| "plan"`.                                                                                                                              |
 | `title`           | New thread | Thread title. Defaults to `<workflow>: <step>`.                                                                                                     |
-| `environment`     | New thread | Linked environment id (`t4 environment list`). Folder paths not yet registered there are registered automatically.                                  |
+| `environment`     | New thread | Linked environment id (`n9 environment list`). Folder paths not yet registered there are registered automatically.                                  |
 | `issue`           | Local only | `Issue` or `{ project, url }`. Links the thread to that issue (not applied in linked environments).                                                 |
 | `timeout`         | All        | Time limit for each attempt (e.g. `"2 hours"`); an automatic retry or a resume starts a new one. Past it, the turn is stopped and the step fails.   |
 | `quiet`           | All        | Idle grace period (e.g. `"45 minutes"`) for agents that wait across turns before submitting `returns`.                                              |
 
 - **Worktrees:** Use a `worktree` workspace whenever two agents can edit the same repo at once (concurrent runs or parallel `agent` calls).
 - **Waiting across turns (`quiet`):** If an agent watches PR checks or background work and ends its turn while waiting to be woken, set `quiet: "45 minutes"` and tell it in `brief` to end waiting turns without submitting. The step prompts for the result only after the thread has been idle for `quiet`. Without `quiet`, it prompts as soon as a turn ends without output. Always set a `timeout` alongside `quiet`.
-- **Retries and pauses:** If a turn dies (crashes or is cut off), `agent` automatically tries once more (on a fresh thread, or the same thread if continuing `thread`). An agent that finishes its turn without valid `returns` is asked to correct it twice in the same thread, and then gives up without starting the job again. A timeout or manual stop does not auto-retry. A run paused by an agent that ran and gave up or timed out waits for a person—`resumeAfter` does not auto-resume it (`t4 workflow resume` starts a fresh attempt). An agent that could not be started at all (no project at that folder, linked environment unreachable) pauses like a failed `step` and resumes on its own; `agent.try` returns that failure as data instead.
+- **Retries and pauses:** If a turn dies (crashes or is cut off), `agent` automatically tries once more (on a fresh thread, or the same thread if continuing `thread`). An agent that finishes its turn without valid `returns` is asked to correct it twice in the same thread, and then gives up without starting the job again. A timeout or manual stop does not auto-retry. A run paused by an agent that ran and gave up or timed out waits for a person—`resumeAfter` does not auto-resume it (`n9 workflow resume` starts a fresh attempt). An agent that could not be started at all (no project at that folder, linked environment unreachable) pauses like a failed `step` and resumes on its own; `agent.try` returns that failure as data instead.
 - **Branch and usage:** An agent step's result carries `branch`, the branch of its thread's checkout (handy for merging its work), and `usage`, what its provider turns reported: `{ turns, inputTokens?, cachedInputTokens?, cacheCreationTokens?, outputTokens?, reasoningTokens? }`. A count no provider turn reported is absent, never `0`; both fields are absent when the server could not read them (for example, a thread in a linked environment).
 - **Fallback with `agent.try`:**
 
@@ -186,7 +186,7 @@ Effect.fn(function* () {
 });
 ```
 
-- **Linked environments:** The run stays on this server; only the thread runs remotely, bounded by the link's paired access. For a machine per run, create and link it in a `step` (`t4 auth pairing create --json` on the remote, `t4 environment link <url> --pairing-code <code> --access <access>` here), return its id, and delete it in `onEnd`.
+- **Linked environments:** The run stays on this server; only the thread runs remotely, bounded by the link's paired access. For a machine per run, create and link it in a `step` (`n9 auth pairing create --json` on the remote, `n9 environment link <url> --pairing-code <code> --access <access>` here), return its id, and delete it in `onEnd`.
 
 ## Other workflows
 
@@ -289,7 +289,7 @@ Effect.fn(function* () {
 
 - **Shared gate pattern (`signalAll`):** Because `signalAll` keeps nothing for late arrivals, check the switch in a `step`, then while it is on call `wait` with `{ channel: "main-green", timeout: "10 minutes", returns: Schema.Null }` and re-check in a loop. Number step names per iteration (`switch/1`, `released/1`, `switch/2`, `released/2`). Whoever clears the switch calls `signalAll({ channel: "main-green" }, null)`.
 - **Transactions:** Use `entry.update` or `store.transaction` whenever a write depends on a read, or when a step might fail after writing.
-- **CLI access:** Inspect or flip keys with `t4 workflow store list [prefix]`, `store set <key> '<json>'`, and `store delete <key>`.
+- **CLI access:** Inspect or flip keys with `n9 workflow store list [prefix]`, `store set <key> '<json>'`, and `store delete <key>`.
 
 ## Issues and pull requests
 
@@ -382,13 +382,13 @@ A workflow's `payload` schema must match what its `triggers` emit.
 | ------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `every("1 hour")`                                | `Tick`           | `{ scheduledAt }`. Minimum 1 minute. The first run comes one interval after the file loads, not at load. Downtime collapses into one run, not one per missed interval.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `daily("09:00", { weekdays?: [1, 2, 3, 4, 5] })` | `Tick`           | Server local time; `0` is Sunday. Missed by more than 10 minutes is skipped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `webhook("name", { key? })`                      | `WebhookRequest` | `{ method, headers, query, body }` (lowercase header names, text `query`/`body`). Set `payload: WebhookRequest`, taken from `T4`; never write its shape out yourself. Read the workflow definition for trigger names. Use `t4 workflow hooks` to get paths for sender setup. Each path includes its hook’s secret. A retry that repeats a delivery header (`X-GitHub-Delivery`, `Idempotency-Key`, `webhook-id`, and the Gitea, GitLab and Linear ones) starts no second run; for other senders, `key: (r) => …` names the run from the request. Bodies over 1 MiB are refused. |
+| `webhook("name", { key? })`                      | `WebhookRequest` | `{ method, headers, query, body }` (lowercase header names, text `query`/`body`). Set `payload: WebhookRequest`, taken from `T4`; never write its shape out yourself. Read the workflow definition for trigger names. Use `n9 workflow hooks` to get paths for sender setup. Each path includes its hook’s secret. A retry that repeats a delivery header (`X-GitHub-Delivery`, `Idempotency-Key`, `webhook-id`, and the Gitea, GitLab and Linear ones) starts no second run; for other senders, `key: (r) => …` names the run from the request. Bodies over 1 MiB are refused. |
 | `issues.opened({ project, labels?, query? })`    | `Issue`          | Polls ~once a minute. Only issues opened after the workflow first loaded. Issue must carry all `labels`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `pullRequests.opened({ project, query? })`       | `PullRequest`    | Polls ~once a minute. Only pull requests opened after the workflow first loaded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 Filter unwanted deliveries in the body with `skip("not a push to main")` so they stay out of run lists. Verify webhook signatures inside a `step`.
 
-Start any workflow manually with `t4 workflow start <name> --input '<json>' --key <key>`. A `key` identifies one run of that workflow across all versions.
+Start any workflow manually with `n9 workflow start <name> --input '<json>' --key <key>`. A `key` identifies one run of that workflow across all versions.
 
 ## Rules you must not break
 
@@ -404,18 +404,18 @@ Start any workflow manually with `t4 workflow start <name> --input '<json>' --ke
 If an edited file fails to load, its last good version keeps running and the server logs `A workflow definitions file was not loaded` with the reason. A change that defines the same `(name, version)` twice or removes a version with unfinished runs is rejected. The Workflows page shows these errors, and its Definitions view validates files on save.
 
 ```sh
-t4 workflow start <name> --input '<json>' --key <key>
-t4 workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
-t4 workflow show <run> [--json]
-t4 workflow resume <run>
-t4 workflow cancel <run> [--reason '<why>']
-t4 workflow questions [--kind <kind>]
-t4 workflow signal '{"choice":"upgrade"}' --run <run> --wait approve-upgrade
-t4 workflow signal '<json>' --workflow <name> --channel <channel>
-t4 workflow hooks
-t4 workflow store list [prefix]
-t4 workflow store set <key> '<json>'
-t4 workflow store delete <key>
+n9 workflow start <name> --input '<json>' --key <key>
+n9 workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
+n9 workflow show <run> [--json]
+n9 workflow resume <run>
+n9 workflow cancel <run> [--reason '<why>']
+n9 workflow questions [--kind <kind>]
+n9 workflow signal '{"choice":"upgrade"}' --run <run> --wait approve-upgrade
+n9 workflow signal '<json>' --workflow <name> --channel <channel>
+n9 workflow hooks
+n9 workflow store list [prefix]
+n9 workflow store set <key> '<json>'
+n9 workflow store delete <key>
 ```
 
 - **Run states:** `running`, `waiting` (agent, signal, question, PR wait, or sleep), `paused` (step failed), `completed`, `stopped`, `skipped`, `cancelled`.

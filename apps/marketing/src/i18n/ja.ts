@@ -96,7 +96,7 @@ export const ja: Messages = {
       {
         title: "プロジェクトを開いてスレッドを開始",
         body: "フォルダを選び、エージェントとモデルを選んで、タスクを書くだけ。",
-        code: "t4 .",
+        code: "n9 .",
       },
     ],
     faqTeaserTitle: "よくある質問",
@@ -199,7 +199,7 @@ export const ja: Messages = {
           },
           {
             q: "別のマシンから N9 を使えますか？",
-            a: "はい。エージェントを動かすマシンで `t4 up` を実行し、LAN または Tailscale 経由で接続してください。",
+            a: "はい。エージェントを動かすマシンで `n9 up` を実行し、LAN または Tailscale 経由で接続してください。",
           },
           {
             q: "worktree がディスクを圧迫しています。どう片付ければいいですか？",

@@ -11,7 +11,7 @@ Models reached through an N9 Harness instance also need to pass the C11 authorin
 From a terminal against a running N9 server:
 
 ```sh
-t4 dynamic-workflow start --script ./audit.js --thread <thread-id>
+n9 dynamic-workflow start --script ./audit.js --thread <thread-id>
 ```
 
 `--script` must point at a `.js` file inside the thread's project workspace or N9's data folder. N9 resolves the real path and refuses a symbolic link that leads anywhere else. The script is copied into N9's data folder; the run reports that copy's path so you can audit exactly what ran.

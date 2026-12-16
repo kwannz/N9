@@ -93,7 +93,7 @@ export const en = {
       {
         title: "Open a project, start a thread",
         body: "Pick a folder, choose an agent and model, and describe the task.",
-        code: "t4 .",
+        code: "n9 .",
       },
     ],
     faqTeaserTitle: "Common questions",
@@ -196,7 +196,7 @@ export const en = {
           },
           {
             q: "Can I use N9 from another machine?",
-            a: "Yes. Run `t4 up` on the machine that runs your agents and connect over your LAN or Tailscale.",
+            a: "Yes. Run `n9 up` on the machine that runs your agents and connect over your LAN or Tailscale.",
           },
           {
             q: "Worktrees are filling my disk. How do I clean them up?",

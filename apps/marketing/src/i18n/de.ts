@@ -96,7 +96,7 @@ export const de: Messages = {
       {
         title: "Projekt öffnen, Thread starten",
         body: "Wähle einen Ordner, einen Agenten und ein Modell, und beschreibe die Aufgabe.",
-        code: "t4 .",
+        code: "n9 .",
       },
     ],
     faqTeaserTitle: "Häufige Fragen",
@@ -199,7 +199,7 @@ export const de: Messages = {
           },
           {
             q: "Kann ich N9 von einem anderen Rechner aus nutzen?",
-            a: "Ja. Führe `t4 up` auf dem Rechner aus, auf dem deine Agenten laufen, und verbinde dich über dein LAN oder Tailscale.",
+            a: "Ja. Führe `n9 up` auf dem Rechner aus, auf dem deine Agenten laufen, und verbinde dich über dein LAN oder Tailscale.",
           },
           {
             q: "Worktrees füllen meine Festplatte. Wie räume ich sie auf?",

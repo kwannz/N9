@@ -6,7 +6,7 @@
 
 This checkout is a personal fork, not an official release. It carries no license files or
 third-party notices, no product analytics or telemetry, no N9 Connect relay, and no update
-checks. The CLI remains `t4` and existing profiles stay in `~/.t4`.
+checks. The CLI is `n9` (`t4` still works), and an existing `~/.t4` profile keeps being used.
 
 N9 runs the coding agents on your machine and gives them one fast interface. It works with
 Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any
@@ -43,8 +43,8 @@ pnpm install
 pnpm run dev
 ```
 
-That starts the local server and opens the web app. The `t4` binary built from this checkout is
-the CLI.
+That starts the local server and opens the web app. The binary built from this checkout (`t4`)
+is the CLI; the launchers that install it answer to `n9` as well.
 
 ### Sign in to an agent
 

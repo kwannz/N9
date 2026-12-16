@@ -93,7 +93,7 @@ export const ko: Messages = {
       {
         title: "프로젝트를 열고 스레드 시작",
         body: "폴더를 고르고, 에이전트와 모델을 선택한 뒤, 작업을 설명하세요.",
-        code: "t4 .",
+        code: "n9 .",
       },
     ],
     faqTeaserTitle: "자주 묻는 질문",
@@ -196,7 +196,7 @@ export const ko: Messages = {
           },
           {
             q: "다른 컴퓨터에서 N9를 쓸 수 있나요?",
-            a: "네. 에이전트를 실행하는 컴퓨터에서 `t4 up`을 실행하고 LAN이나 Tailscale로 연결하세요.",
+            a: "네. 에이전트를 실행하는 컴퓨터에서 `n9 up`을 실행하고 LAN이나 Tailscale로 연결하세요.",
           },
           {
             q: "worktree가 디스크를 채우고 있어요. 어떻게 정리하나요?",

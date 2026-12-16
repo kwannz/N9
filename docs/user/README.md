@@ -43,7 +43,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 
 ### Getting started
 
-- [Install N9](./install.md) — Desktop app, `t4` CLI, mobile app, WSL, and provider setup.
+- [Install N9](./install.md) — Desktop app, `n9` CLI, mobile app, WSL, and provider setup.
 - [Welcome page](./welcome-page.md) — First-run setup and importing existing Claude, Codex, and Pi sessions.
 - [FAQ](./faq.md) — Common questions on pricing, subscriptions, privacy, limits, and troubleshooting.
 - [Threads from older N9 versions](./thread-migration.md) — V1 → V2 database migration and recovery backups.
@@ -117,7 +117,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 - [Updating N9](./updating.md) — Updating desktop, servers, providers, Stable/Nightly tracks, and restart continuation.
 - [Usage and limits](./usage.md) — Token/cost tracking, custom model pricing, pooled subscription quotas, CLIProxyAPI hubs, and HTTP quota sources.
 - [Maintenance, power, and diagnostics](./diagnostics.md) — Background activity profiles, keep awake, Diagnostics UI, and `n9 trace`.
-- [CLI reference (`t4`)](./cli.md) — Complete overview of `t4` subcommands.
+- [CLI reference (`n9`)](./cli.md) — Complete overview of `n9` subcommands.
 - [Data and telemetry](./telemetry.md) — This build sends nothing; diagnostics stay local.
 - [Triage an issue](./triage.md) — Letting an agent investigate an N9 bug and draft an issue.
 - [Managed policy](./managed-policy.md) — Machine-wide enterprise configuration via JSON, macOS profiles, and Windows GPO/registry.

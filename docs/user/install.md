@@ -11,7 +11,7 @@ You need at least one installed, authenticated coding agent (provider) before st
 
 ## Command line
 
-Install the `t4` command to `~/.local/bin`:
+Install the `n9` command to `~/.local/bin` (the older `t4` name keeps working):
 
 ```bash
 # macOS / Linux
@@ -23,11 +23,11 @@ curl -fsSL https://t4.codes/install.sh | sh
 irm https://t4.codes/install.ps1 | iex
 ```
 
-Set `T4CODE_CHANNEL=nightly` for nightly builds or `T4CODE_VERSION=<ver>` to pin a version. To try once without installing, run `npx t4@latest` (requires Node.js; always runs the latest stable release).
+Set `N9_CHANNEL=nightly` for nightly builds or `N9_VERSION=<ver>` to pin a version. To try once without installing, run `npx t4@latest` (requires Node.js; always runs the latest stable release).
 
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `t4` (or `t4 ./my-project`)                                             |
+| Start server and open web app | `n9` (or `n9 ./my-project`)                                             |
 | Start server without browser  | `n9 serve`                                                              |
 | Set up remote access          | `n9 up` ([Remote access](./remote-access.md))                           |
 | Run in the background         | `n9 service install` ([Background service](./background-service.md))    |
@@ -35,11 +35,11 @@ Set `T4CODE_CHANNEL=nightly` for nightly builds or `T4CODE_VERSION=<ver>` to pin
 | Reclaim database space        | `n9 doctor` ([Details](./background-service.md#reclaim-database-space)) |
 | Uninstall                     | `n9 uninstall`                                                          |
 
-If `t4` reports a server is already running, connect with `n9 pair` or pass a separate `--base-dir`. Run `n9 --help` for all commands.
+If `n9` reports a server is already running, connect with `n9 pair` or pass a separate `--base-dir`. Run `n9 --help` for all commands.
 
 ### Intel Macs
 
-There is no standalone `t4` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/pingdotgg/t4code/blob/main/docs/operations/00_development.md#first-checkout)):
+There is no standalone `n9` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/pingdotgg/t4code/blob/main/docs/operations/00_development.md#first-checkout)):
 
 ```bash
 git clone https://github.com/pingdotgg/t4code
@@ -64,9 +64,9 @@ If you haven't added the Extras bucket, run `scoop bucket add extras` before ins
 - **Linux AppImage**: `chmod +x ./T4-Code-*.AppImage && ./T4-Code-*.AppImage` (x86_64 and ARM64). `.deb` self-updates with a password prompt; update AUR packages via your AUR helper (`yay -Syu`).
 - **NixOS / Home Manager**: Add `pkgs.t4code` to `environment.systemPackages` or `home.packages` (`t4code-desktop` launches the app; `t4` is included). Update via Nix rather than the in-app updater.
 
-### The `t4` command
+### The `n9` command
 
-The desktop app bundles `t4` and sets it up on first launch (manage anytime under **Settings → About → t4 command**). Use **Add to PATH** if needed, then open a new terminal.
+The desktop app bundles `n9` and sets it up on first launch (manage anytime under **Settings → About → n9 command**). Use **Add to PATH** if needed, then open a new terminal.
 
 - **Open a folder in the running desktop app**: Run `n9 app` (or `n9 app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
 

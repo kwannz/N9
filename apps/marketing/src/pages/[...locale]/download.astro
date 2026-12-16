@@ -179,8 +179,8 @@ const imageProps = {
           <>
             <code class="cli-line cli-line--stable">curl -fsSL {SITE.origin}/install.sh | sh</code>
             <code class="cli-line cli-line--stable">irm {SITE.origin}/install.ps1 | iex</code>
-            <code class="cli-line cli-line--nightly">curl -fsSL {SITE.origin}/install.sh | T4CODE_CHANNEL=nightly sh</code>
-            <code class="cli-line cli-line--nightly">$env:T4CODE_CHANNEL="nightly"; irm {SITE.origin}/install.ps1 | iex</code>
+            <code class="cli-line cli-line--nightly">curl -fsSL {SITE.origin}/install.sh | N9_CHANNEL=nightly sh</code>
+            <code class="cli-line cli-line--nightly">$env:N9_CHANNEL="nightly"; irm {SITE.origin}/install.ps1 | iex</code>
           </>
         )}
         {SITE.channels.npmPackage && (
