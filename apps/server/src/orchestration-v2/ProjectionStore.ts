@@ -6350,12 +6350,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ELSE 0 END
               `;
             case "subagent-results":
+              // The predicate must match migration 079's partial index verbatim or SQLite scans every thread.
               return sql`
                 SELECT child.thread_id FROM orchestration_v2_projection_threads AS child
                 WHERE CASE WHEN json_valid(child.payload_json) THEN
                   json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                  AND (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.lineage.parentThreadId') END) IS NOT NULL
-                  AND (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.forkedFrom.type') END) = 'node'
+                  AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+                  AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
                   ELSE 0 END
                   AND (EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS requested
@@ -6376,7 +6377,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_context_transfers
                     WHERE source_thread_id = child.thread_id
-                      AND target_thread_id = (CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.lineage.parentThreadId') END)
+                      AND target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
                       AND type = 'subagent_result'
                   )))
               `;
