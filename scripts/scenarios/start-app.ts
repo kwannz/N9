@@ -69,6 +69,9 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
     path.join(home, "userdata/settings.json"),
     yield* encodeSettings({
       defaultModelSelection: REPLAY,
+      // Process mode classifies each typed message with a text model scenarios do not have, so
+      // a message would only get a classification-failed notice. A process scenario turns it on.
+      processModeDefault: false,
       providerInstances: Object.fromEntries(
         REAL_PROVIDERS.map((driver) => [
           driver,

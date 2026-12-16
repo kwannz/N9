@@ -32,7 +32,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "ACP sign-in errors keep whole characters when shortened",
   WEB,
-  async ({ t4, app, screen }) => {
+  async ({ t4, app, browser, screen }) => {
     const instanceId = ProviderInstanceId.make("demo-sign-in-agent");
     const project = await t4.project("demo", { "sign-in-agent.mjs": ACP });
     await runPromise(
@@ -61,7 +61,11 @@ test(
 
     try {
       await t4.open(`/settings/providers?instanceId=${instanceId}`);
-      await screen.getByRole("button", "Sign in", { exact: true }).tap();
+      // The NOEXP account card above the provider list has its own "Sign in".
+      await browser
+        .locator("[data-provider-detail]")
+        .getByRole("button", "Sign in", { exact: true })
+        .tap();
       const failure = screen.getByText(
         /^The ACP agent could not complete sign-in\. Could not reach the demo sign-in server\./,
       );
