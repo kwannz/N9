@@ -193,7 +193,7 @@ export default {
         session: "t4-scenarios",
       }),
       app: {
-        bundleId: "com.t4tools.t4code.dev",
+        bundleId: "com.n9tools.n9.dev",
         // Metro starts after the server listens, so it answering means both are up.
         readyUrl: `http://127.0.0.1:${MOBILE.metroPort}/status`,
         command: {

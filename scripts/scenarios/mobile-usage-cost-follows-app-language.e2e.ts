@@ -61,11 +61,11 @@ test("Mobile Usage formats costs in German", IOS, async ({ t4, app, screen, devi
   await app.clearState().catch(() => {});
   await t4.open();
   await screen.getByText("demo", { exact: false }).first().waitFor({ timeout: 120_000 });
-  await device.openLink("t4code-dev://settings/language", { app: "com.t4tools.t4code.dev" });
+  await device.openLink("t4code-dev://settings/language", { app: "com.n9tools.n9.dev" });
   await device.alert("accept").catch(() => {});
   await screen.getByLabel("Deutsch", { exact: true }).tap();
   await screen.getByText("Sprache", { exact: true }).first().waitFor();
-  await device.openLink("t4code-dev://settings/usage?tab=usage", { app: "com.t4tools.t4code.dev" });
+  await device.openLink("t4code-dev://settings/usage?tab=usage", { app: "com.n9tools.n9.dev" });
   await device.alert("accept").catch(() => {});
   const cost = screen.getByText(/^(?:\$0\.02|0,02\s?\$)\*$/);
   await cost.waitFor();

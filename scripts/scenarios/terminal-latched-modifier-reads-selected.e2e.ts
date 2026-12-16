@@ -17,7 +17,7 @@ test(
       environmentId(`http://${MOBILE.host}:${MOBILE.serverPort}`),
     );
     await device.openLink(`t4code-dev://threads/${environment}/${threadId}/terminal`, {
-      app: "com.t4tools.t4code.dev",
+      app: "com.n9tools.n9.dev",
     });
     await device.alert("accept").catch(() => {});
 
