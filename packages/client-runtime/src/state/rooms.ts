@@ -102,6 +102,30 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSettled: (target, registry) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),
+    addFolder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:add-folder",
+      tag: WS_METHODS.roomsAddFolder,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    removeFolder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:remove-folder",
+      tag: WS_METHODS.roomsRemoveFolder,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    summon: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:summon",
+      tag: WS_METHODS.roomsSummon,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: (target, registry, result) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, result.room.room.id)),
+    }),
     removeMember: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:remove-member",
       tag: WS_METHODS.roomsRemoveMember,
@@ -145,6 +169,40 @@ export function createRoomEnvironmentAtoms<R, E>(
   };
 }
 
+/**
+ * The bots a composer message summons: the text must open with `@Name` of a known bot (case- and
+ * Unicode-normalization-insensitive, longest name wins). Returns null for ordinary messages, so a
+ * thread only talks to bots when the person clearly addressed one.
+ */
+export function leadingBotSummon<Bot extends { readonly name: string }>(
+  text: string,
+  bots: ReadonlyArray<Bot>,
+): Bot | null {
+  const trimmed = text.trimStart().normalize("NFC");
+  if (!trimmed.startsWith("@")) return null;
+  const rest = trimmed.slice(1).toLowerCase();
+  let best: Bot | null = null;
+  for (const bot of bots) {
+    const name = bot.name.normalize("NFC").toLowerCase();
+    if (!rest.startsWith(name)) continue;
+    const next = rest.charAt(name.length);
+    if (next !== "" && !/\s/u.test(next)) continue;
+    if (best === null || name.length > best.name.length) best = bot;
+  }
+  return best;
+}
+
+/** Every thread a member owns: its current thread plus one per folder it has worked in. */
+export function roomMemberThreadIds(
+  member: Pick<RoomMember, "threadId"> & { readonly threads?: RoomMember["threads"] },
+): ReadonlyArray<RoomMember["threadId"]> {
+  const ids = [member.threadId];
+  for (const thread of member.threads ?? []) {
+    if (!ids.includes(thread.threadId)) ids.push(thread.threadId);
+  }
+  return ids;
+}
+
 /** One member's thread as the shell snapshot shows it; the room row only needs these fields. */
 export interface RoomMemberThreadState {
   readonly memberId: string;
@@ -175,7 +233,9 @@ export type RoomTimelineSignatureState = Pick<
 type RoomSnapshot = Pick<OrchestrationV2ShellSnapshot, "threads" | "archivedThreads"> & {
   readonly state?: RoomTimelineSignatureState | null;
 };
-type RoomMemberRef = Pick<RoomMember, "memberId" | "threadId">;
+type RoomMemberRef = Pick<RoomMember, "memberId" | "threadId"> & {
+  readonly threads?: RoomMember["threads"];
+};
 
 const memberThreadState = (
   thread: OrchestrationV2ShellSnapshot["threads"][number],
@@ -229,7 +289,11 @@ export function roomTimelineSignature(
           state.stopReason ?? "",
           state.handoffCount,
         ].join(":");
+  // A member working in several folders owns several threads; activity in any of them counts.
   const memberSignature = members
+    .flatMap((member) =>
+      roomMemberThreadIds(member).map((threadId) => ({ memberId: member.memberId, threadId })),
+    )
     .map((member) => {
       const thread = threads.get(member.threadId);
       const threadState = thread === undefined ? null : memberThreadState(thread, member);

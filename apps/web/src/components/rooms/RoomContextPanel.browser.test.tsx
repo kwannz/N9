@@ -100,6 +100,7 @@ const host: RoomMember = {
   botId: null,
   threadId: hostThreadId,
   name: "You",
+  threads: [],
   joinedAt: "2026-01-01T00:00:00.000Z",
 };
 const bot: RoomMember = {
@@ -109,6 +110,7 @@ const bot: RoomMember = {
   botId: BotId.make("bot-red"),
   threadId: botThreadId,
   name: "red",
+  threads: [],
   joinedAt: "2026-01-01T00:00:00.000Z",
 };
 const message: RoomTimelineItem = {

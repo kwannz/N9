@@ -53,7 +53,14 @@ const insertMember = (
       ${input.roomId}, ${input.memberId}, 'bot', ${input.botId}, ${input.threadId},
       'red', ${now}
     )
-  `;
+  `.pipe(
+    Effect.andThen(
+      sql`
+        INSERT INTO room_member_threads (room_id, member_id, project_id, thread_id, created_at)
+        VALUES (${input.roomId}, ${input.memberId}, 'project', ${input.threadId}, ${now})
+      `,
+    ),
+  );
 
 const roomContext = (roomId: string) => ({
   version: 1,

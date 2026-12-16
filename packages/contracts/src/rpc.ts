@@ -18,6 +18,7 @@ import {
   RoomCreateBotInput,
   RoomCreateInput,
   RoomError,
+  RoomFolderInput,
   RoomGetInput,
   RoomId,
   RoomListBotsResult,
@@ -30,6 +31,8 @@ import {
   RoomResumeInput,
   RoomStopInput,
   RoomSummary,
+  RoomSummonInput,
+  RoomSummonResult,
   RoomTimeline,
   RoomTimelineInput,
   RoomUpdateBotInput,
@@ -860,6 +863,9 @@ export const WS_METHODS = {
   roomsCreate: "rooms.create",
   roomsAddMember: "rooms.addMember",
   roomsRemoveMember: "rooms.removeMember",
+  roomsAddFolder: "rooms.addFolder",
+  roomsRemoveFolder: "rooms.removeFolder",
+  roomsSummon: "rooms.summon",
   roomsPostMessage: "rooms.postMessage",
   roomsStop: "rooms.stop",
   roomsResume: "rooms.resume",
@@ -1863,6 +1869,24 @@ const WsRoomsAddMemberRpc = Rpc.make(WS_METHODS.roomsAddMember, {
 const WsRoomsRemoveMemberRpc = Rpc.make(WS_METHODS.roomsRemoveMember, {
   payload: RoomRemoveMemberInput,
   success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsAddFolderRpc = Rpc.make(WS_METHODS.roomsAddFolder, {
+  payload: RoomFolderInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsRemoveFolderRpc = Rpc.make(WS_METHODS.roomsRemoveFolder, {
+  payload: RoomFolderInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsSummonRpc = Rpc.make(WS_METHODS.roomsSummon, {
+  payload: RoomSummonInput,
+  success: RoomSummonResult,
   error: RoomError,
 });
 
@@ -3236,6 +3260,9 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsCreateRpc,
   WsRoomsAddMemberRpc,
   WsRoomsRemoveMemberRpc,
+  WsRoomsAddFolderRpc,
+  WsRoomsRemoveFolderRpc,
+  WsRoomsSummonRpc,
   WsRoomsPostMessageRpc,
   WsRoomsStopRpc,
   WsRoomsResumeRpc,

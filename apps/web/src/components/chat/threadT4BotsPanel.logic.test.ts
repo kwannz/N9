@@ -348,6 +348,7 @@ const makeRoom = (input: {
   id: roomId,
   name: "Test room",
   projectId: ProjectId.make("project-test"),
+  folders: [],
   hostThreadId: ThreadId.make(input.hostThreadId),
   replyPolicy: "mentions",
   handoffLimit: input.handoffLimit,
@@ -368,6 +369,7 @@ const makeMember = (input: {
   botId: input.kind === "bot" ? BotId.make(`bot-${input.index}`) : null,
   threadId: ThreadId.make(input.threadId),
   name: input.kind === "bot" ? `bot-${input.index}` : "Host",
+  threads: [],
   joinedAt,
 });
 

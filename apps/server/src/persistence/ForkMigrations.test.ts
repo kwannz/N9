@@ -12,6 +12,7 @@ import * as fc from "fast-check";
 
 import F009_OrchHotPathIndexes from "./ForkMigrations/F009_OrchHotPathIndexes.ts";
 import F010_RoomTimelineSourceMessageId from "./ForkMigrations/F010_RoomTimelineSourceMessageId.ts";
+import F011_RoomFoldersAdminBots from "./ForkMigrations/F011_RoomFoldersAdminBots.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -60,6 +61,7 @@ describe("fork migrations", () => {
         [8, "F008_RoomTimelineIndex"],
         [9, "F009_OrchHotPathIndexes"],
         [10, "F010_RoomTimelineSourceMessageId"],
+        [11, "F011_RoomFoldersAdminBots"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -211,6 +213,7 @@ describe("fork migrations", () => {
         [8, "F008_RoomTimelineIndex"],
         [9, "F009_OrchHotPathIndexes"],
         [10, "F010_RoomTimelineSourceMessageId"],
+        [11, "F011_RoomFoldersAdminBots"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -291,6 +294,7 @@ describe("fork migrations", () => {
         [8, "F008_RoomTimelineIndex"],
         [9, "F009_OrchHotPathIndexes"],
         [10, "F010_RoomTimelineSourceMessageId"],
+        [11, "F011_RoomFoldersAdminBots"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -331,6 +335,58 @@ describe("fork migrations", () => {
       yield* F009_OrchHotPathIndexes;
       yield* F009_OrchHotPathIndexes;
       assert.deepStrictEqual(yield* indexNames, expected.toSorted());
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("F011 backfills each old room as a single-folder room with non-admin bots", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      // 以 F011 之前的形状写入：rooms 不带 folders_json、bots 不带 admin、成员线程表没有对应行。
+      yield* sql`
+        INSERT INTO bots (
+          bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, created_at, updated_at
+        ) VALUES (
+          'bot:red', 'red', 'red', '', '{}', 'full-access',
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* sql`
+        INSERT INTO rooms (
+          room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
+          epoch, paused, created_at, updated_at
+        ) VALUES (
+          'room:1', 'daily', 'project:1', 'thread:host', 'all', 10,
+          0, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* sql`
+        INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
+        VALUES
+          ('room:1', 'human:thread:host', 'human', NULL, 'thread:host', 'You', '2026-01-01T00:00:00.000Z'),
+          ('room:1', 'bot:red', 'bot', 'bot:red', 'thread:member', 'red', '2026-01-01T00:00:01.000Z')
+      `;
+      yield* F011_RoomFoldersAdminBots;
+      yield* F011_RoomFoldersAdminBots;
+
+      const [bot] = yield* sql<{ readonly admin: number }>`SELECT admin FROM bots`;
+      assert.strictEqual(bot?.admin, 0);
+      const [room] = yield* sql<{ readonly folders_json: string }>`SELECT folders_json FROM rooms`;
+      assert.deepStrictEqual(JSON.parse(room!.folders_json), ["project:1"]);
+      const threads = yield* sql<{
+        readonly member_id: string;
+        readonly project_id: string;
+        readonly thread_id: string;
+      }>`
+        SELECT member_id, project_id, thread_id FROM room_member_threads ORDER BY member_id
+      `;
+      assert.deepStrictEqual(
+        threads.map((row) => [row.member_id, row.project_id, row.thread_id]),
+        [
+          ["bot:red", "project:1", "thread:member"],
+          ["human:thread:host", "project:1", "thread:host"],
+        ],
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
@@ -378,6 +434,10 @@ describe("fork migrations", () => {
       yield* sql`
         INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
         VALUES ('room:1', 'bot:red', 'bot', 'bot:red', 'thread:member', 'red', '2026-01-01T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO room_member_threads (room_id, member_id, project_id, thread_id, created_at)
+        VALUES ('room:1', 'bot:red', 'project:1', 'thread:member', '2026-01-01T00:00:00.000Z')
       `;
       const columns = yield* sql<{ readonly name: string }>`
         SELECT name FROM pragma_table_info('room_timeline_messages')
@@ -481,6 +541,10 @@ describe("fork migrations", () => {
         VALUES ('room:corrupt', 'bot:red', 'bot', 'bot:red', 'thread:corrupt', 'red', '2026-01-01T00:00:00.000Z')
       `;
       yield* sql`
+        INSERT INTO room_member_threads (room_id, member_id, project_id, thread_id, created_at)
+        VALUES ('room:corrupt', 'bot:red', 'project:1', 'thread:corrupt', '2026-01-01T00:00:00.000Z')
+      `;
+      yield* sql`
         INSERT INTO orchestration_v2_projection_messages (
           message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
         ) VALUES (
@@ -533,6 +597,10 @@ describe("fork migrations", () => {
       yield* sql`
         INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
         VALUES ('room:1', 'bot:red', 'bot', 'bot:red', 'thread:member', 'red', '2026-01-01T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO room_member_threads (room_id, member_id, project_id, thread_id, created_at)
+        VALUES ('room:1', 'bot:red', 'project:1', 'thread:member', '2026-01-01T00:00:00.000Z')
       `;
       const sources = ["source:a", "source:b", "source:c", "source:d", "source:e", "source:f"];
       for (let sequence = 1; sequence <= 16; sequence += 1) {

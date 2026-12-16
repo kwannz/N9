@@ -5,7 +5,15 @@ import * as fc from "fast-check";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { RoomAddMemberInput, RoomBot, RoomTimeline, RoomTimelineInput } from "./room.ts";
+import {
+  RoomAddMemberInput,
+  RoomBot,
+  RoomSummary,
+  RoomTimeline,
+  RoomTimelineInput,
+  botMayUseFolder,
+  roomFolderIds,
+} from "./room.ts";
 
 const decodeTimelineInput = Schema.decodeUnknownSync(RoomTimelineInput);
 const encodeTimelineInput = Schema.encodeSync(RoomTimelineInput);
@@ -152,6 +160,7 @@ describe("RoomBot and RoomAddMemberInput compatibility", () => {
     expect(decoded.sourceDir).toBeUndefined();
     expect(decoded.agentHint).toBeUndefined();
     expect(decoded.avatar).toBeUndefined();
+    expect(decoded.admin).toBe(false);
     const encoded = encodeBot(decoded);
     expect(Object.hasOwn(encoded, "sourceDir")).toBe(false);
     expect(Object.hasOwn(encoded, "agentHint")).toBe(false);
@@ -199,5 +208,38 @@ describe("RoomBot and RoomAddMemberInput compatibility", () => {
     const encoded = encodeAddMember(decoded);
     expect(Object.hasOwn(encoded, "threadId")).toBe(false);
     expect(encoded.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5.3-codex" });
+  });
+});
+
+describe("multi-folder rooms and admin bots", () => {
+  const decodeSummary = Schema.decodeUnknownSync(RoomSummary);
+  const oldMember = {
+    roomId: "room-1",
+    memberId: "bot:bot-1",
+    kind: "bot",
+    botId: "bot-1",
+    threadId: "thread-2",
+    name: "规划师",
+    joinedAt: "2026-01-01T00:00:00.000Z",
+  } as const;
+
+  it("reads a summary from a server that predates folders as a single-folder room", () => {
+    const decoded = decodeSummary({ room, members: [oldMember], state });
+    expect(decoded.room.folders).toEqual([]);
+    expect(roomFolderIds(decoded.room)).toEqual(["project-1"]);
+    expect(decoded.members[0]?.threads).toEqual([]);
+  });
+
+  it("puts the home folder first and lets only admins leave the room's folders", () => {
+    const decoded = decodeSummary({
+      room: { ...room, folders: ["project-2", "project-1"] },
+      members: [],
+      state,
+    });
+    expect(roomFolderIds(decoded.room)).toEqual(["project-1", "project-2"]);
+    const elsewhere = "project-3" as (typeof decoded.room.folders)[number];
+    expect(botMayUseFolder({ admin: false }, decoded.room, decoded.room.folders[0]!)).toBe(true);
+    expect(botMayUseFolder({ admin: false }, decoded.room, elsewhere)).toBe(false);
+    expect(botMayUseFolder({ admin: true }, decoded.room, elsewhere)).toBe(true);
   });
 });

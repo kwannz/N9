@@ -2,6 +2,7 @@
 // 边界：纯 Schema 与纯函数，不依赖数据库、Effect 服务或客户端运行时；服务端与客户端共用同一套字段。
 // 不变量：房间时间线不单独落表，由成员线程里带房间标记的消息合流；人类发言以发言编号去重；Bot 名称环境内唯一；
 //         增量游标只按条目 order 非负前进。
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -27,6 +28,9 @@ export type RoomId = typeof RoomId.Type;
 export const RoomMemberId = entityId("RoomMemberId");
 export type RoomMemberId = typeof RoomMemberId.Type;
 
+/** Handoff cap a room gets when no one chose one, e.g. a room created by summoning a bot. */
+export const ROOM_DEFAULT_HANDOFF_LIMIT = 8;
+
 /** `mentions`: only bots named with @answer; `all`: every bot member answers each human utterance. */
 export const RoomReplyPolicy = Schema.Literals(["mentions", "all"]);
 export type RoomReplyPolicy = typeof RoomReplyPolicy.Type;
@@ -48,6 +52,11 @@ export const RoomBot = Schema.Struct({
   defaultModel: ModelSelection,
   /** The broadest runtime mode a thread this bot starts may use. */
   runtimeModeLimit: RuntimeMode,
+  /**
+   * An admin bot may work in any project folder of the environment; any other bot only in the
+   * folders of the room it acts in. Set by a person only, never by bot.json.
+   */
+  admin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   /** Folder slug under the N9 bots root, when this bot is backed by files on disk. */
@@ -62,7 +71,13 @@ export type RoomBot = typeof RoomBot.Type;
 export const Room = Schema.Struct({
   id: RoomId,
   name: TrimmedNonEmptyString,
+  /** The home folder: the host thread lives here and it can never leave `folders`. */
   projectId: ProjectId,
+  /**
+   * Every project folder the room manages, home first. Non-admin bots may only work in these.
+   * Older servers omit it; read it through `roomFolderIds`.
+   */
+  folders: Schema.Array(ProjectId).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** The human thread the room speaks through, kept as its canonical human member. */
   hostThreadId: ThreadId,
   replyPolicy: RoomReplyPolicy,
@@ -75,12 +90,38 @@ export const Room = Schema.Struct({
 });
 export type Room = typeof Room.Type;
 
+/** The room's folders, home first, tolerating servers that predate multi-folder rooms. */
+export function roomFolderIds(room: Pick<Room, "projectId" | "folders">): ReadonlyArray<ProjectId> {
+  return room.folders.includes(room.projectId)
+    ? [room.projectId, ...room.folders.filter((folder) => folder !== room.projectId)]
+    : [room.projectId, ...room.folders];
+}
+
+/** Whether a bot may work in a folder of this room: admins anywhere, others only in the room's folders. */
+export function botMayUseFolder(
+  bot: Pick<RoomBot, "admin">,
+  room: Pick<Room, "projectId" | "folders">,
+  projectId: ProjectId,
+): boolean {
+  return bot.admin || roomFolderIds(room).includes(projectId);
+}
+
+/** One working thread a member owns in one folder; created on first use and reused after. */
+export const RoomMemberThread = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+});
+export type RoomMemberThread = typeof RoomMemberThread.Type;
+
 export const RoomMember = Schema.Struct({
   roomId: RoomId,
   memberId: RoomMemberId,
   kind: RoomMemberKind,
   botId: Schema.NullOr(BotId),
+  /** The member's current thread: deliveries that name no folder land here. */
   threadId: ThreadId,
+  /** Every thread the member owns, one per folder it has worked in (includes `threadId`). */
+  threads: Schema.Array(RoomMemberThread).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   name: TrimmedNonEmptyString,
   joinedAt: IsoDateTime,
 });
@@ -134,6 +175,8 @@ export const RoomPendingDelivery = Schema.Struct({
   sourceKey: TrimmedNonEmptyString,
   sourceMessageId: MessageId,
   targetMemberId: RoomMemberId,
+  /** The folder the target works in for this delivery; absent means the target's current thread. */
+  projectId: Schema.optional(ProjectId),
   kind: RoomDeliveryKind,
   text: Schema.String,
   /** 移交单的结构化副本；摘要与置顶直接读字段，不解析正文。 */
@@ -461,6 +504,8 @@ export const RoomCreateBotInput = Schema.Struct({
   persona: Schema.String,
   defaultModel: ModelSelection,
   runtimeModeLimit: RuntimeMode,
+  /** Defaults to false. */
+  admin: Schema.optional(Schema.Boolean),
 });
 export type RoomCreateBotInput = typeof RoomCreateBotInput.Type;
 
@@ -470,6 +515,7 @@ export const RoomUpdateBotInput = Schema.Struct({
   persona: Schema.optional(Schema.String),
   defaultModel: Schema.optional(ModelSelection),
   runtimeModeLimit: Schema.optional(RuntimeMode),
+  admin: Schema.optional(Schema.Boolean),
 });
 export type RoomUpdateBotInput = typeof RoomUpdateBotInput.Type;
 
@@ -478,9 +524,15 @@ export type RoomListBotsResult = typeof RoomListBotsResult.Type;
 
 export const RoomCreateInput = Schema.Struct({
   name: TrimmedNonEmptyString,
+  /** The home folder. */
   projectId: ProjectId,
-  /** The human thread the room speaks through; it is the room's canonical human member. */
-  hostThreadId: ThreadId,
+  /** More folders the room manages besides its home; duplicates and the home are ignored. */
+  folders: Schema.optional(Schema.Array(ProjectId)),
+  /**
+   * The human thread the room speaks through; it is the room's canonical human member and must
+   * live in `projectId`. Omit it for a standalone room: the server creates the host thread.
+   */
+  hostThreadId: Schema.optional(ThreadId),
   replyPolicy: RoomReplyPolicy,
   handoffLimit: NonNegativeInt,
   /** Human display name in the room; defaults to the host thread's title. */
@@ -496,6 +548,24 @@ export const RoomAddMemberInput = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
 });
 export type RoomAddMemberInput = typeof RoomAddMemberInput.Type;
+
+export const RoomFolderInput = Schema.Struct({
+  roomId: RoomId,
+  projectId: ProjectId,
+});
+export type RoomFolderInput = typeof RoomFolderInput.Type;
+
+/**
+ * Speak to bots from an ordinary thread. Every bot the text @mentions joins the thread's room
+ * (created on first use, hosted by this thread), then the text is posted there.
+ */
+export const RoomSummonInput = Schema.Struct({
+  threadId: ThreadId,
+  text: Schema.String.check(Schema.isMinLength(1)),
+  /** Retrying with the same id returns the first result instead of speaking twice. */
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomSummonInput = typeof RoomSummonInput.Type;
 
 export const RoomRemoveMemberInput = Schema.Struct({
   roomId: RoomId,
@@ -519,6 +589,12 @@ export const RoomPostMessageResult = Schema.Struct({
   paused: Schema.Boolean,
 });
 export type RoomPostMessageResult = typeof RoomPostMessageResult.Type;
+
+export const RoomSummonResult = Schema.Struct({
+  room: RoomSummary,
+  post: RoomPostMessageResult,
+});
+export type RoomSummonResult = typeof RoomSummonResult.Type;
 
 export const RoomStopInput = Schema.Struct({ roomId: RoomId });
 export type RoomStopInput = typeof RoomStopInput.Type;
@@ -564,6 +640,11 @@ export const RoomAskInput = Schema.Struct({
   /** Target bot member's name. */
   target: TrimmedNonEmptyString,
   question: Schema.String.check(Schema.isMinLength(1)),
+  /**
+   * Folder (project id or name) the target works in for this request; omit for the target's
+   * current folder. Naming yourself as target with a different folder moves your work there.
+   */
+  folder: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomAskInput = typeof RoomAskInput.Type;
 
@@ -573,6 +654,11 @@ export const RoomTellInput = Schema.Struct({
   /** Target bot member's name. */
   target: TrimmedNonEmptyString,
   handoff: RoomTellHandoff,
+  /**
+   * Folder (project id or name) the target works in for this request; omit for the target's
+   * current folder. Naming yourself as target with a different folder moves your work there.
+   */
+  folder: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomTellInput = typeof RoomTellInput.Type;
 
@@ -585,6 +671,8 @@ export const RoomErrorCode = Schema.Literals([
   "stale",
   "limit",
   "mode_ceiling",
+  /** The bot named a folder it may not work in; the message lists the folders it may use. */
+  "folder_not_allowed",
   "internal",
 ]);
 export type RoomErrorCode = typeof RoomErrorCode.Type;

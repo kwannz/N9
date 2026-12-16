@@ -15,6 +15,7 @@ import {
   type RoomContextOverview,
   type RoomCreateBotInput,
   type RoomCreateInput,
+  type RoomFolderInput,
   type RoomListBotsResult,
   type RoomMember,
   type RoomMessageAuthor,
@@ -28,7 +29,11 @@ import {
   type RoomTimeline,
   type RoomToolResult,
   type RoomUpdateBotInput,
+  type RoomSummonInput,
+  type RoomSummonResult,
   ModelSelection,
+  ProjectId,
+  RoomMemberThread,
   type RuntimeMode,
   isRuntimeModeAbove,
 } from "@n9tools/contracts";
@@ -159,6 +164,7 @@ interface BotRow {
   readonly persona: string;
   readonly default_model_json: string;
   readonly runtime_mode_limit: string;
+  readonly admin: number;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -168,6 +174,7 @@ interface RoomRow {
   readonly name: string;
   readonly project_id: string;
   readonly host_thread_id: string;
+  readonly folders_json: string;
   readonly reply_policy: string;
   readonly handoff_limit: number;
   readonly epoch: number;
@@ -182,6 +189,7 @@ interface MemberRow {
   readonly kind: string;
   readonly bot_id: string | null;
   readonly thread_id: string;
+  readonly threads_json: string | null;
   readonly name: string;
   readonly bot_name: string | null;
   readonly joined_at: string;
@@ -296,6 +304,25 @@ function json(value: unknown): string {
   return JSON.stringify(value);
 }
 
+const projectIdArray = Schema.decodeUnknownOption(Schema.Array(ProjectId)) as UnknownDecoder<
+  ReadonlyArray<ProjectId>
+>;
+const memberThreadArray = Schema.decodeUnknownOption(
+  Schema.Array(RoomMemberThread),
+) as UnknownDecoder<ReadonlyArray<RoomMemberThread>>;
+
+/** The home folder always leads, even if a hand-edited row dropped it. */
+function decodeFolders(raw: string, home: string): ReadonlyArray<ProjectId> {
+  const homeId = ProjectId.make(home);
+  const stored = Option.getOrElse(projectIdArray(parseJson(raw)), () => []);
+  return [homeId, ...stored.filter((folder) => folder !== homeId)];
+}
+
+function decodeMemberThreads(raw: string | null): ReadonlyArray<RoomMemberThread> {
+  if (raw === null) return [];
+  return Option.getOrElse(memberThreadArray(parseJson(raw)), () => []);
+}
+
 function parseJson(raw: string): unknown {
   try {
     return JSON.parse(raw);
@@ -358,6 +385,11 @@ export interface RoomServiceShape {
   readonly listRooms: () => Effect.Effect<ReadonlyArray<RoomSummary>, RoomError>;
   readonly getRoom: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
   readonly addMember: (input: RoomAddMemberInput) => Effect.Effect<RoomSummary, RoomError>;
+  /** Lets the room's non-admin bots work in one more project folder. */
+  readonly addFolder: (input: RoomFolderInput) => Effect.Effect<RoomSummary, RoomError>;
+  /** The home folder stays; a folder with queued work is refused until the room drains. */
+  readonly removeFolder: (input: RoomFolderInput) => Effect.Effect<RoomSummary, RoomError>;
+  readonly summon: (input: RoomSummonInput) => Effect.Effect<RoomSummonResult, RoomError>;
   readonly removeMember: (
     input: import("@n9tools/contracts").RoomRemoveMemberInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
@@ -569,6 +601,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         persona: row.persona,
         defaultModel: decodeModelSelection(row.default_model_json),
         runtimeModeLimit: row.runtime_mode_limit as RuntimeMode,
+        admin: row.admin !== 0,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       },
@@ -590,7 +623,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const roomOfRow = (row: RoomRow): RoomSummary["room"] => ({
     id: RoomId.make(row.room_id),
     name: row.name,
-    projectId: row.project_id as RoomSummary["room"]["projectId"],
+    projectId: ProjectId.make(row.project_id),
+    folders: decodeFolders(row.folders_json, row.project_id),
     hostThreadId: ThreadId.make(row.host_thread_id),
     replyPolicy: row.reply_policy as RoomSummary["room"]["replyPolicy"],
     handoffLimit: row.handoff_limit,
@@ -625,7 +659,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const readMembers = (roomId: string) =>
     sql<MemberRow>`
       SELECT m.*, b.name AS bot_name,
-             json_extract(pt.payload_json, '$.runtimeMode') AS thread_runtime_mode
+             json_extract(pt.payload_json, '$.runtimeMode') AS thread_runtime_mode,
+             (
+               SELECT json_group_array(json_object('projectId', t.project_id, 'threadId', t.thread_id))
+               FROM room_member_threads t
+               WHERE t.room_id = m.room_id AND t.member_id = m.member_id
+             ) AS threads_json
       FROM room_members m
       LEFT JOIN bots b ON b.bot_id = m.bot_id
       LEFT JOIN orchestration_v2_projection_threads pt ON pt.thread_id = m.thread_id
@@ -639,6 +678,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     kind: row.kind as RoomMember["kind"],
     botId: row.bot_id === null ? null : BotId.make(row.bot_id),
     threadId: ThreadId.make(row.thread_id),
+    threads: decodeMemberThreads(row.threads_json),
     name: row.bot_name ?? row.name,
     joinedAt: row.joined_at,
   });
@@ -2050,12 +2090,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const now = yield* nowIso;
         const botId = BotId.make(`bot:${yield* random.uuidV4()}`);
+        const admin = input.admin ?? false;
         yield* sql`
           INSERT INTO bots (
-            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, created_at, updated_at
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
           ) VALUES (
             ${botId}, ${name}, ${name.toLowerCase()}, ${input.persona},
-            ${json(input.defaultModel)}, ${input.runtimeModeLimit}, ${now}, ${now}
+            ${json(input.defaultModel)}, ${input.runtimeModeLimit}, ${admin ? 1 : 0}, ${now}, ${now}
           )
         `.pipe(Effect.mapError(toRoomError("create a bot")));
         if (botsRootDir !== null) {
@@ -2075,6 +2116,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             persona: input.persona,
             defaultModel: input.defaultModel,
             runtimeModeLimit: input.runtimeModeLimit,
+            admin,
             createdAt: now,
             updatedAt: now,
           } satisfies RoomBot,
@@ -2113,6 +2155,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const persona = input.persona ?? current.persona;
         const defaultModel = input.defaultModel ?? current.defaultModel;
         const runtimeModeLimit = input.runtimeModeLimit ?? current.runtimeModeLimit;
+        const admin = input.admin ?? current.admin;
         yield* sql`
           UPDATE bots SET
             name = ${name},
@@ -2120,6 +2163,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             persona = ${persona},
             default_model_json = ${json(defaultModel)},
             runtime_mode_limit = ${runtimeModeLimit},
+            admin = ${admin ? 1 : 0},
             updated_at = ${now}
           WHERE bot_id = ${input.botId}
         `.pipe(Effect.mapError(toRoomError("update a bot")));
@@ -2147,6 +2191,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             persona,
             defaultModel,
             runtimeModeLimit,
+            admin,
             updatedAt: now,
           } satisfies RoomBot,
           t4Files,
@@ -2154,8 +2199,80 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
+  const insertMemberThread = (row: {
+    readonly roomId: string;
+    readonly memberId: string;
+    readonly projectId: string;
+    readonly threadId: string;
+    readonly createdAt: string;
+  }) =>
+    sql`
+      INSERT INTO room_member_threads (room_id, member_id, project_id, thread_id, created_at)
+      VALUES (${row.roomId}, ${row.memberId}, ${row.projectId}, ${row.threadId}, ${row.createdAt})
+    `.pipe(Effect.mapError(toRoomError("record a member thread")));
+
+  const projectExists = (projectId: ProjectId) =>
+    sql<{ readonly project_id: string }>`
+      SELECT project_id FROM projection_projects
+      WHERE project_id = ${projectId} AND deleted_at IS NULL
+      LIMIT 1
+    `.pipe(
+      Effect.mapError(toRoomError("read a project")),
+      Effect.map((rows) => rows.length > 0),
+    );
+
+  const writeFolders = (roomId: RoomId, folders: ReadonlyArray<ProjectId>, now: string) =>
+    sql`
+      UPDATE rooms SET folders_json = ${json(folders)}, updated_at = ${now} WHERE room_id = ${roomId}
+    `.pipe(Effect.mapError(toRoomError("update a room's folders")));
+
+  const addFolder = (input: RoomFolderInput) =>
+    lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.folders.includes(input.projectId)) return summaryOf(loaded);
+        if (!(yield* projectExists(input.projectId))) {
+          return yield* fail("not_found", "That project folder was not found.");
+        }
+        yield* writeFolders(input.roomId, [...loaded.room.folders, input.projectId], yield* nowIso);
+        return yield* getRoom(input.roomId);
+      }),
+    );
+
+  const removeFolder = (input: RoomFolderInput) =>
+    lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(input.roomId);
+        if (input.projectId === loaded.room.projectId) {
+          return yield* fail("invalid_request", "A room's home folder cannot be removed.");
+        }
+        if (!loaded.room.folders.includes(input.projectId)) return summaryOf(loaded);
+        if (loaded.state.pending.some((entry) => entry.projectId === input.projectId)) {
+          return yield* fail(
+            "conflict",
+            "Work is still queued for that folder. Stop the room or wait for it to finish first.",
+          );
+        }
+        yield* writeFolders(
+          input.roomId,
+          loaded.room.folders.filter((folder) => folder !== input.projectId),
+          yield* nowIso,
+        );
+        return yield* getRoom(input.roomId);
+      }),
+    );
+
+  const summon = (_input: RoomSummonInput) =>
+    fail("invalid_request", "Summoning bots from a thread is not supported yet.");
+
   const createRoom = Effect.fn("RoomService.createRoom")(function* (input: RoomCreateInput) {
-    const hostShell = yield* threadShell(input.hostThreadId);
+    if (input.hostThreadId === undefined) {
+      return yield* fail("invalid_request", "Standalone rooms are not supported yet.");
+    }
+    const hostThreadId = input.hostThreadId;
+    const hostShell = yield* threadShell(hostThreadId);
     if (hostShell === null || hostShell.projectId !== input.projectId) {
       return yield* fail("not_found", "The room's host thread was not found in that project.");
     }
@@ -2166,26 +2283,34 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (name.length === 0) return yield* fail("invalid_request", "A room needs a name.");
     const now = yield* nowIso;
     const roomId = RoomId.make(`room:${yield* random.uuidV4()}`);
-    const memberId = RoomMemberId.make(`human:${input.hostThreadId}`);
+    const memberId = RoomMemberId.make(`human:${hostThreadId}`);
     const state = emptyRoomRouteState(roomId, input.handoffLimit);
+    const folders = [...new Set([input.projectId, ...(input.folders ?? [])])];
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
           yield* sql`
               INSERT INTO rooms (
-                room_id, name, project_id, host_thread_id, reply_policy, handoff_limit, epoch, paused, created_at, updated_at
+                room_id, name, project_id, folders_json, host_thread_id, reply_policy, handoff_limit, epoch, paused, created_at, updated_at
               ) VALUES (
-                ${roomId}, ${name}, ${input.projectId}, ${input.hostThreadId}, ${input.replyPolicy},
+                ${roomId}, ${name}, ${input.projectId}, ${json(folders)}, ${hostThreadId}, ${input.replyPolicy},
                 ${input.handoffLimit}, 0, 0, ${now}, ${now}
               )
             `.pipe(Effect.mapError(toRoomError("create a room")));
           yield* sql`
               INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
               VALUES (
-                ${roomId}, ${memberId}, 'human', NULL, ${input.hostThreadId},
+                ${roomId}, ${memberId}, 'human', NULL, ${hostThreadId},
                 ${input.hostName ?? hostShell.title}, ${now}
               )
             `.pipe(Effect.mapError(toRoomError("add the room's host")));
+          yield* insertMemberThread({
+            roomId,
+            memberId,
+            projectId: input.projectId,
+            threadId: hostThreadId,
+            createdAt: now,
+          });
           yield* insertRouteState(state, now);
         }),
       )
@@ -2220,7 +2345,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (roomRows.length === 0) return [];
     const roomIds = roomRows.map((row) => row.room_id);
     const memberRows = yield* sql<MemberRow>`
-        SELECT m.*, b.name AS bot_name, NULL AS thread_runtime_mode
+        SELECT m.*, b.name AS bot_name, NULL AS thread_runtime_mode,
+             (
+               SELECT json_group_array(json_object('projectId', t.project_id, 'threadId', t.thread_id))
+               FROM room_member_threads t
+               WHERE t.room_id = m.room_id AND t.member_id = m.member_id
+             ) AS threads_json
         FROM room_members m
         LEFT JOIN bots b ON b.bot_id = m.bot_id
         WHERE m.room_id IN ${sql.in(roomIds)}
@@ -2329,6 +2459,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
           VALUES (${input.roomId}, ${memberId}, 'bot', ${bot.id}, ${threadId}, ${bot.name}, ${now})
         `.pipe(
+          Effect.andThen(
+            insertMemberThread({
+              roomId: input.roomId,
+              memberId,
+              projectId: loaded.room.projectId,
+              threadId,
+              createdAt: now,
+            }),
+          ),
           Effect.mapError(toRoomError("add a room member")),
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
@@ -2362,18 +2501,25 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           return yield* fail("invalid_request", "The room's host cannot be removed.");
         }
         const now = yield* nowIso;
+        const memberThreadIds = [
+          ...new Set([member.threadId, ...member.threads.map((thread) => thread.threadId)]),
+        ];
         yield* sql`
           DELETE FROM room_members WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
         `.pipe(Effect.mapError(toRoomError("remove a room member")));
+        yield* sql`
+          DELETE FROM room_member_threads
+          WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
+        `.pipe(Effect.mapError(toRoomError("remove a room member's threads")));
         // The timeline index is derived; drop this thread's rows so a removed member cannot keep
         // appearing in reads or keep answering through a stale run owner.
         yield* sql`
           DELETE FROM room_timeline_messages
-          WHERE room_id = ${input.roomId} AND thread_id = ${member.threadId}
+          WHERE room_id = ${input.roomId} AND thread_id IN ${sql.in(memberThreadIds)}
         `.pipe(Effect.mapError(toRoomError("remove a room member's timeline rows")));
         yield* sql`
           DELETE FROM room_timeline_run_owners
-          WHERE room_id = ${input.roomId} AND thread_id = ${member.threadId}
+          WHERE room_id = ${input.roomId} AND thread_id IN ${sql.in(memberThreadIds)}
         `.pipe(Effect.mapError(toRoomError("remove a room member's run owners")));
         const removedBotId = member.botId;
         const nextState: RoomRouteState = {
@@ -3195,6 +3341,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     getRoom,
     addMember,
     removeMember,
+    addFolder,
+    removeFolder,
+    summon,
     postHumanMessage,
     stop,
     resume,

@@ -12,6 +12,7 @@ import type {
 } from "@n9tools/contracts";
 
 import {
+  leadingBotSummon,
   mergeRoomTimelineIncrement,
   roomMemberThreadState,
   roomTimelineAfterSequence,
@@ -56,6 +57,7 @@ const member = (index: number): RoomMember =>
     botId: `bot-${index}`,
     threadId: `thread-${index}`,
     name: `member ${index}`,
+    threads: [],
     joinedAt: "2026-01-01T00:00:00.000Z",
   }) as unknown as RoomMember;
 
@@ -702,5 +704,37 @@ describe("room timeline increment merge", () => {
       }),
       { numRuns: 250 },
     );
+  });
+});
+
+describe("bot summons and multi-folder members", () => {
+  const bots = [{ name: "Red" }, { name: "Red-Team" }, { name: "审查员" }];
+
+  it("summons only when the message opens with a known bot's name", () => {
+    expect(leadingBotSummon("@red fix the build", bots)?.name).toBe("Red");
+    expect(leadingBotSummon("  @Red-Team look", bots)?.name).toBe("Red-Team");
+    expect(leadingBotSummon("@审查员", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@redder hi", bots)).toBeNull();
+    expect(leadingBotSummon("ask @red later", bots)).toBeNull();
+    expect(leadingBotSummon("@src/index.ts explain", bots)).toBeNull();
+  });
+
+  it("moves the signature when any of a member's folder threads changes", () => {
+    const multi = {
+      ...member(0),
+      threads: [
+        { projectId: "project-a", threadId: "thread-0" },
+        { projectId: "project-b", threadId: "thread-9" },
+      ],
+    } as unknown as RoomMember;
+    const before = roomTimelineSignature(
+      snapshot([thread("thread-0"), thread("thread-9", { itemCount: 1 })]),
+      [multi],
+    );
+    const after = roomTimelineSignature(
+      snapshot([thread("thread-0"), thread("thread-9", { itemCount: 2 })]),
+      [multi],
+    );
+    expect(after).not.toBe(before);
   });
 });
