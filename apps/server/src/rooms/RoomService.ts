@@ -1790,8 +1790,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   /**
    * Decides which of the target's folder threads a delivery lands in. A folder the bot may no
-   * longer use (admin revoked, folder removed while queued) falls back to home when the sender
-   * named none, and drops the delivery when the sender named it explicitly.
+   * longer use (admin revoked, folder removed or its project deleted while queued) falls back to
+   * home when the sender named none, and drops the delivery when the sender named it explicitly.
    */
   const placeDelivery = Effect.fn("RoomService.placeDelivery")(function* (
     loaded: LoadedRoom,
@@ -1804,7 +1804,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ? null
         : Option.getOrNull(yield* loadBot(member.botId).pipe(Effect.option));
     let folder = entry.projectId ?? current;
-    if (bot !== null && !botMayUseFolder(bot, loaded.room, folder)) {
+    const usable =
+      folder === loaded.room.projectId ||
+      ((bot === null || botMayUseFolder(bot, loaded.room, folder)) &&
+        (yield* readProjects([folder])).length > 0);
+    if (!usable) {
       if (entry.projectId !== undefined) return { kind: "drop" } satisfies DeliveryPlacement;
       folder = loaded.room.projectId;
     }

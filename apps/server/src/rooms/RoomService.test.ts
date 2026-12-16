@@ -3915,6 +3915,58 @@ describe("multi-folder rooms and admin bots", () => {
   );
 
   it.effect(
+    "drops work queued for a folder whose project was deleted and keeps the queue moving",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const { roomId } = yield* seed(harness.rooms, 10);
+            yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
+            yield* Ref.set(harness.busy, new Set([blueThread]));
+            const told = yield* harness.rooms.tell({
+              room: "daily",
+              target: "blue",
+              handoff: urlHandoff,
+              folder: "Docs",
+              threadId: redThread,
+            });
+            assert.strictEqual(told.status, "queued");
+            const asked = yield* harness.rooms.ask({
+              room: "daily",
+              target: "blue",
+              question: "status?",
+              threadId: redThread,
+            });
+            assert.strictEqual(asked.status, "queued");
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+            UPDATE projection_projects SET deleted_at = '2026-12-14T00:00:00.000Z'
+            WHERE project_id = ${docsProject}
+          `;
+
+            yield* Ref.set(harness.busy, new Set());
+            yield* harness.rooms.observeMemberMessage({
+              type: "run_terminal",
+              threadId: blueThread,
+            });
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+            const dispatched = yield* Ref.get(harness.dispatched);
+            assert.lengthOf(dispatched, 1);
+            assert.strictEqual(dispatched[0]?.threadId, blueThread);
+            assert.include(dispatched[0]?.text ?? "", "status?");
+            const room = yield* harness.rooms.getRoom(roomId);
+            assert.lengthOf(room.state.pending, 0);
+            const ledger = yield* harness.rooms.workLedger(roomId);
+            assert.isFalse(ledger.items.some((item) => item.kind === "received_handoff"));
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect(
     "moves a bot to another folder when it tells itself, and refuses other self-calls",
     () =>
       Effect.gen(function* () {
