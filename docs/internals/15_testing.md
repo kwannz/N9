@@ -55,6 +55,7 @@ vp run scenarios:prove scripts/scenarios/<name>.e2e.ts --base main --upload-comm
 ```
 
 - One test per file (`WEB` from `./t4.ts` or `IOS` from `./t4-mobile.ts`). Seed projects and threads via `t4.project` / `t4.thread` before calling `t4.open(...)` so the app does not land on first-run setup.
+- Scenarios start in English, not the app's default Simplified Chinese; a scenario about another language picks it in Settings.
 - In web scenarios, navigate directly with `t4.open(thread)` or `t4.open("/settings/...")` unless the scenario exercises sidebar navigation.
 - Put `expect` assertions only on the behavior the bug breaks, and take `app.screenshot("label")` where the bug shows so `scenarios:prove` pairs base and head captures. Never call `agent.act` or `agent.assert` (no model is configured).
 - The app starts with a minimal env (`PATH`, `HOME`, temp dir); pass extra env vars via `T4_SCENARIO_INHERIT_ENV='VAR,PREFIX_*'`. Run one scenario run at a time per checkout.

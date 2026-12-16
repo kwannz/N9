@@ -74,9 +74,12 @@ export const test = base.extend<{ t4: MobileT3 }>({
         );
         // The first load bundles the app; the pairing link only works once it is on screen.
         if (paired) return;
-        await expect(screen.getByRole("button", "Add environment")).toBeVisible({
+        // The app starts in Simplified Chinese; scenarios read English copy.
+        await expect(screen.getByRole("button", /^(Add environment|添加环境)$/)).toBeVisible({
           timeout: 240_000,
         });
+        await openLink(`${SCHEME}://settings/language`);
+        await screen.getByRole("radio", "English").check({ timeout: 60_000 });
         const query = new URLSearchParams({
           pairingUrl: await runPromise(pairingUrl),
           autoConnect: "1",
