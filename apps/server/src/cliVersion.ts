@@ -2,6 +2,8 @@
 // binMain reads `.default` off a dynamic `import("../package.json")`, breaking the whole bundle.
 import packageJson from "../package.json" with { type: "json" };
 
+import { CLI_NAME } from "./cliName.ts";
+
 /** Prints what Effect's `Command.run` prints for `--version`, without loading Effect's CLI. */
 export function printCliVersion(): void {
   const { NO_COLOR, FORCE_COLOR, TERM } = process.env;
@@ -12,6 +14,8 @@ export function printCliVersion(): void {
       process.stdout.isTTY === true);
   const { version } = packageJson;
   process.stdout.write(
-    color ? `\x1b[1mN9\x1b[0m \x1b[2mv\x1b[0m\x1b[1m${version}\x1b[0m\n` : `t4 v${version}\n`,
+    color
+      ? `\x1b[1m${CLI_NAME}\x1b[0m \x1b[2mv\x1b[0m\x1b[1m${version}\x1b[0m\n`
+      : `${CLI_NAME} v${version}\n`,
   );
 }
