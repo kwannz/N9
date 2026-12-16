@@ -40,7 +40,11 @@ export interface AutoRouteThread {
 }
 
 export type AutoRouteOutcome =
-  | { readonly kind: "dispatch" }
+  | {
+      readonly kind: "dispatch";
+      /** Run once the ordinary turn was accepted, so a fallback notice never claims a failed send. */
+      readonly afterDispatch?: Effect.Effect<void>;
+    }
   | {
       readonly kind: "started";
       readonly route: ProcessRoute;
@@ -326,10 +330,12 @@ const dispatchWithNotice = <E>(
   title: string,
   text: string,
 ) =>
-  postProcessNotice(deps, command, title, text, fallbackNoticeCommandId(command.commandId)).pipe(
-    Effect.ignore,
-    Effect.as({ kind: "dispatch" } as const),
-  );
+  Effect.succeed({
+    kind: "dispatch",
+    afterDispatch: Effect.suspend(() =>
+      postProcessNotice(deps, command, title, text, fallbackNoticeCommandId(command.commandId)),
+    ).pipe(Effect.ignore),
+  } as const);
 
 const hasHandledReceipt = Effect.fn("process.hasHandledReceipt")(function* <E>(
   command: MessageDispatch,

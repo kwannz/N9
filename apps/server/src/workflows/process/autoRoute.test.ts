@@ -17,6 +17,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type AutoRouteDeps,
+  type AutoRouteOutcome,
   type AutoRouteSettings,
   type AutoRouteThread,
   type PostNoticeInput,
@@ -29,6 +30,10 @@ import {
 } from "./autoRoute.ts";
 import { ProcessClassifierError } from "./classifier.ts";
 import { PROCESS_COMMANDS, type ProcessRoute } from "./router.ts";
+
+// A fallback notice waits until the ordinary turn is accepted, so it never claims a failed send.
+const sendFallback = (outcome: AutoRouteOutcome) =>
+  outcome.kind === "dispatch" ? (outcome.afterDispatch ?? Effect.void) : Effect.void;
 
 const settings = (overrides: Partial<AutoRouteSettings> = {}): AutoRouteSettings => ({
   processModeDefault: true,
@@ -593,7 +598,9 @@ describe("automatic process routing", () => {
     Effect.gen(function* () {
       const { deps, calls } = harness({ noClassifier: true });
       const outcome = yield* autoRouteMessage(message(), deps);
-      expect(outcome).toEqual({ kind: "dispatch" });
+      expect(outcome.kind).toBe("dispatch");
+      expect(calls.notices).toHaveLength(0);
+      yield* sendFallback(outcome);
       expect(calls.classify).toBe(0);
       expect(calls.starts).toHaveLength(0);
       expect(calls.notices).toHaveLength(1);
@@ -607,7 +614,9 @@ describe("automatic process routing", () => {
     Effect.gen(function* () {
       const { deps, calls } = harness({ answers: [new Error("endpoint down"), "bug-fix"] });
       const outcome = yield* autoRouteMessage(message(), deps);
-      expect(outcome).toEqual({ kind: "dispatch" });
+      expect(outcome.kind).toBe("dispatch");
+      expect(calls.notices).toHaveLength(0);
+      yield* sendFallback(outcome);
       expect(calls.classify).toBe(1);
       expect(calls.starts).toHaveLength(0);
       expect(calls.notices).toHaveLength(1);
@@ -622,7 +631,9 @@ describe("automatic process routing", () => {
       for (const avoidDirect of [false, true]) {
         const { deps, calls } = harness({ avoidDirect, answers: ["direct", "direct"] });
         const outcome = yield* autoRouteMessage(message(), deps);
-        expect(outcome).toEqual({ kind: "dispatch" });
+        expect(outcome.kind).toBe("dispatch");
+        expect(calls.notices).toHaveLength(0);
+        yield* sendFallback(outcome);
         expect(calls.classify).toBe(2);
         expect(calls.classifyOptions).toEqual([{ disallowDirect: true }, { disallowDirect: true }]);
         expect(calls.starts).toHaveLength(0);
@@ -640,7 +651,9 @@ describe("automatic process routing", () => {
     Effect.gen(function* () {
       const { deps, calls } = harness({ answers: ["maybe feature?", "someday"] });
       const outcome = yield* autoRouteMessage(message(), deps);
-      expect(outcome).toEqual({ kind: "dispatch" });
+      expect(outcome.kind).toBe("dispatch");
+      expect(calls.notices).toHaveLength(0);
+      yield* sendFallback(outcome);
       expect(calls.classify).toBe(2);
       expect(calls.starts).toHaveLength(0);
       expect(calls.notices).toHaveLength(1);
@@ -676,7 +689,9 @@ describe("automatic process routing", () => {
         answers: ["bug-fix"],
       });
       const outcome = yield* autoRouteMessage(message(), deps);
-      expect(outcome).toEqual({ kind: "dispatch" });
+      expect(outcome.kind).toBe("dispatch");
+      expect(calls.notices).toHaveLength(0);
+      yield* sendFallback(outcome);
       expect(calls.starts).toHaveLength(1);
       expect(calls.notices).toHaveLength(1);
       expect(calls.notices[0]?.commandId).toBe("process-fallback-notice:command-1");
@@ -729,7 +744,9 @@ describe("automatic process routing", () => {
           thread: thread({ workspaceState: "empty" }),
         });
         const outcome = yield* autoRouteMessage(message({ text: "Build it" }), deps);
-        expect(outcome).toEqual({ kind: "dispatch" });
+        expect(outcome.kind).toBe("dispatch");
+        expect(calls.notices).toHaveLength(0);
+        yield* sendFallback(outcome);
         expect(calls.notices).toHaveLength(1);
         expect(calls.notices[0]?.commandId).toBe("process-fallback-notice:command-1");
         expect(calls.notices[0]?.text).toContain("workspace blocked");
@@ -867,6 +884,10 @@ describe("automatic process routing", () => {
         );
         expect(outcome.kind).toBe(expectedKind);
         expect(calls.starts).toHaveLength(expectedRoute === undefined ? 0 : 1);
+        if (outcome.kind === "dispatch") {
+          expect(calls.notices).toHaveLength(0);
+          await runEffect(sendFallback(outcome));
+        }
         expect(calls.notices).toHaveLength(candidate ? 1 : 0);
         if (expectedRoute !== undefined) {
           expect(calls.starts[0]).toEqual({
@@ -888,7 +909,7 @@ describe("automatic process routing", () => {
             title: `Started process-${expectedRoute}`,
           });
         } else {
-          expect(outcome).toEqual({ kind: "dispatch" });
+          expect(outcome.kind).toBe("dispatch");
           if (candidate) {
             expect(calls.notices[0]).toMatchObject({
               commandId: "process-fallback-notice:command-1",

@@ -3365,7 +3365,10 @@ export const layerWsRpc = (
                                 currentSession.scopes.includes(AuthProvidersManageScope),
                             },
                           )
-                    ).pipe(Effect.provide(intakeContext));
+                    ).pipe(
+                      Effect.provide(intakeContext),
+                      Effect.tap(() => routed.afterDispatch ?? Effect.void),
+                    );
                   }),
                 )
                 .pipe(
@@ -3839,6 +3842,7 @@ export const layerWsRpc = (
                                   }),
                               ),
                             );
+                            yield* routed.afterDispatch ?? Effect.void;
                             return { ...launched, sequence: dispatched.sequence };
                           }
                           const snapshot = yield* threadManagement
