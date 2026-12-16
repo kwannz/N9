@@ -334,9 +334,12 @@ const matchFolder = (rows: ReadonlyArray<ProjectRow>, raw: string): ReadonlyArra
 
 const folderLabel = (row: ProjectRow): string => `${row.title} (${row.project_id})`;
 
+/** A dropped delivery was never received, so the ask or handoff it opened closes with it. */
 const withoutPendingEntry = (state: RoomRouteState, deliveryId: string): RoomRouteState => ({
   ...state,
   pending: state.pending.filter((entry) => entry.deliveryId !== deliveryId),
+  openAsks: state.openAsks.filter((ask) => ask.askId !== deliveryId),
+  openTells: state.openTells.filter((tell) => tell.tellId !== deliveryId),
 });
 
 interface LoadedRoom {
@@ -2061,7 +2064,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const pendingEntry = entry;
           const placement = yield* placeDelivery(loaded, publicMember, pendingEntry);
           if (placement.kind === "drop") {
-            // Like a removed member's entries: no wake-up; the sender's open handoff stays open.
             state = withoutPendingEntry(state, pendingEntry.deliveryId);
             progressed = true;
             entry = nextPendingForMember(state, routeMember.memberId);
@@ -2460,6 +2462,38 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
+  /**
+   * Revoking admin would strand work queued for this bot in folders outside a room's folders, so
+   * it is refused like removing a folder with work queued there. Older epochs never deliver.
+   */
+  const assertNoWorkOutsideRoomFolders = Effect.fn("RoomService.assertNoWorkOutsideRoomFolders")(
+    function* (bot: RoomBot) {
+      const memberships = yield* sql<{ readonly room_id: string; readonly member_id: string }>`
+        SELECT room_id, member_id FROM room_members WHERE bot_id = ${bot.id}
+      `.pipe(Effect.mapError(toRoomError("read a bot's rooms")));
+      for (const membership of memberships) {
+        const roomRow = yield* readRoomRow(membership.room_id);
+        const routeRow = yield* readRouteRow(membership.room_id);
+        if (roomRow === undefined || routeRow === undefined) continue;
+        const room = roomOfRow(roomRow);
+        const state = routeStateOfRow(routeRow);
+        const stranded = state.pending.some(
+          (entry) =>
+            entry.epoch === state.epoch &&
+            entry.targetMemberId === membership.member_id &&
+            entry.projectId !== undefined &&
+            !botMayUseFolder({ admin: false }, room, entry.projectId),
+        );
+        if (stranded) {
+          return yield* fail(
+            "conflict",
+            `${bot.name} still has work queued outside ${room.name}'s folders. Stop the room or wait for it to finish first.`,
+          );
+        }
+      }
+    },
+  );
+
   const updateBot = (input: RoomUpdateBotInput) =>
     lockBots(
       Effect.gen(function* () {
@@ -2491,6 +2525,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const defaultModel = input.defaultModel ?? current.defaultModel;
         const runtimeModeLimit = input.runtimeModeLimit ?? current.runtimeModeLimit;
         const admin = input.admin ?? current.admin;
+        if (current.admin && !admin) yield* assertNoWorkOutsideRoomFolders(current);
         yield* sql`
           UPDATE bots SET
             name = ${name},

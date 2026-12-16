@@ -3869,6 +3869,51 @@ describe("multi-folder rooms and admin bots", () => {
     }),
   );
 
+  it.effect("refuses to revoke admin while work is queued for it outside the room's folders", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const { roomId, blue } = yield* seed(harness.rooms, 10);
+          yield* harness.rooms.updateBot({ botId: blue.id, admin: true });
+          yield* Ref.set(harness.busy, new Set([blueThread]));
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "docs?",
+            folder: "Docs",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "queued");
+          const refused = yield* harness.rooms
+            .updateBot({ botId: blue.id, admin: false })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "conflict");
+
+          yield* Ref.set(harness.busy, new Set());
+          yield* harness.rooms.observeMemberMessage({ type: "run_terminal", threadId: blueThread });
+          const creates = yield* Ref.get(harness.threadCreates);
+          assert.strictEqual(creates.at(-1)?.projectId, docsProject);
+          assert.include((yield* Ref.get(harness.dispatched)).at(-1)?.text ?? "", "docs?");
+
+          yield* Ref.set(harness.busy, new Set([creates.at(-1)!.threadId]));
+          yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "more docs?",
+            folder: "Docs",
+            threadId: redThread,
+          });
+          yield* harness.rooms.stop(roomId);
+          const revoked = yield* harness.rooms.updateBot({ botId: blue.id, admin: false });
+          assert.isFalse(revoked.admin);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
   it.effect(
     "moves a bot to another folder when it tells itself, and refuses other self-calls",
     () =>

@@ -31,7 +31,7 @@ A room manages one or more project folders.
 
 ## Admin bots
 
-By default a bot may only work in the folders of the room it is in. Turn on **Admin: may work in any folder** for a bot to let it work in every project folder of this environment, whichever room it is in. Admin bots carry an **Admin** badge. Turn the switch off to take the permission back; work it already queued for a folder it may no longer use is dropped.
+By default a bot may only work in the folders of the room it is in. Turn on **Admin: may work in any folder** for a bot to let it work in every project folder of this environment, whichever room it is in. Admin bots carry an **Admin** badge. Turn the switch off to take the permission back. That is refused while work for the bot is still queued in a folder outside its room's folders: stop the room or wait for the bot to finish first.
 
 Only a person sets admin, from the bot's settings. A bot's files on disk (`bot.json`) cannot make it an admin.
 
