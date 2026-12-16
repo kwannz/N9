@@ -16,7 +16,7 @@ import {
   type ThreadId,
 } from "@n9tools/contracts";
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
-import { roomMemberThreadState } from "@n9tools/client-runtime/state/rooms";
+import { roomMemberThreadIds, roomMemberThreadState } from "@n9tools/client-runtime/state/rooms";
 
 export interface BotModelChoice {
   readonly key: string;
@@ -178,7 +178,9 @@ export function selectPreferredBotModel(
 
 export interface HostRoomCandidate {
   readonly room: Pick<Room, "id" | "hostThreadId">;
-  readonly members?: ReadonlyArray<Pick<RoomMember, "threadId">> | undefined;
+  readonly members?:
+    | ReadonlyArray<Pick<RoomMember, "threadId"> & { readonly threads?: RoomMember["threads"] }>
+    | undefined;
 }
 
 const preferredRoomIdByThreadKey = new Map<string, string>();
@@ -221,7 +223,7 @@ export function pickHostThreadRoom<T extends HostRoomCandidate>(
     const host = rooms.find((summary) => summary.room.hostThreadId === threadId);
     if (host !== undefined) return host;
     const member = rooms.find((summary) =>
-      summary.members?.some((candidate) => candidate.threadId === threadId),
+      summary.members?.some((candidate) => roomMemberThreadIds(candidate).includes(threadId)),
     );
     if (member !== undefined) return member;
   }
@@ -237,7 +239,11 @@ export interface RoomBotActivitySummary {
 }
 
 export interface RoomBotActivityRoom {
-  readonly members: ReadonlyArray<Pick<RoomMember, "memberId" | "threadId" | "kind">>;
+  readonly members: ReadonlyArray<
+    Pick<RoomMember, "memberId" | "threadId" | "kind"> & {
+      readonly threads?: RoomMember["threads"];
+    }
+  >;
   readonly state: {
     readonly epoch: number;
     readonly pending: ReadonlyArray<
@@ -295,13 +301,21 @@ export function summarizeRoomBotActivity(
       const shellsById = new Map(threadSource.map((shell) => [shell.id, shell]));
       for (const member of members) {
         if (member.kind !== "bot") continue;
-        const shell = shellsById.get(member.threadId);
-        if (shell !== undefined && threadShellIsActive(shell)) activeBots += 1;
+        // A bot working in several folders is one busy bot, whichever of its threads runs.
+        const busy = roomMemberThreadIds(member).some((threadId) => {
+          const shell = shellsById.get(threadId);
+          return shell !== undefined && threadShellIsActive(shell);
+        });
+        if (busy) activeBots += 1;
       }
     } else {
       for (const member of members) {
         if (member.kind !== "bot") continue;
-        if (roomMemberThreadState(threadSource, member)?.active === true) activeBots += 1;
+        const busy = roomMemberThreadIds(member).some(
+          (threadId) =>
+            roomMemberThreadState(threadSource, { ...member, threadId })?.active === true,
+        );
+        if (busy) activeBots += 1;
       }
     }
   }

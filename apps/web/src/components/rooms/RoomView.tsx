@@ -1,16 +1,18 @@
 // 职责：一个房间的完整视图：成员名册与线程状态、合流时间线、待审批提议、上下文面板与停止/恢复；并跳转到成员线程或消息。
 // 边界：只消费 rooms 的读模型与 stop/resume/acceptPending/removeMember 命令；上下文面板自带读写命令。
 // 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略。
-import type {
-  EnvironmentId,
-  MessageId,
-  RoomId,
-  RoomMember,
-  RoomMemberId,
-  RoomTimeline,
-  RoomTimelineItem,
-  ScopedThreadRef,
-  ThreadId,
+import {
+  roomFolderIds,
+  type EnvironmentId,
+  type MessageId,
+  type ProjectId,
+  type RoomId,
+  type RoomMember,
+  type RoomMemberId,
+  type RoomTimeline,
+  type RoomTimelineItem,
+  type ScopedThreadRef,
+  type ThreadId,
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -26,6 +28,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
   BotIcon,
+  FolderIcon,
   PanelRightIcon,
   PlayIcon,
   PlusIcon,
@@ -43,13 +46,16 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { CoyoteUndoBanner } from "../CoyoteUndoBanner";
 import { ImpactFrame } from "../ImpactFrame";
 import { RelativeTime } from "../RelativeTime";
 import { fetchTimelineIncrement, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useDismissedRoomProposals } from "./roomDismissedProposals";
+import { BotAdminBadge } from "./BotAdminBadge";
 import { RoomContextPanel } from "./RoomContextPanel";
+import { roomMemberCurrentFolder } from "./roomContext.logic";
 import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
 import {
   failOptimisticRoomMessage,
@@ -111,6 +117,9 @@ export function RoomView(props: {
     }),
   );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const botsQuery = useEnvironmentQuery(
+    roomEnvironment.bots({ environmentId: props.environmentId, input: {} }),
+  );
   const stop = useAtomCommand(roomEnvironment.stop, { reportFailure: false });
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
@@ -330,6 +339,13 @@ export function RoomView(props: {
 
   const threadTitle = (threadId: string) =>
     snapshot?.threads.find((thread) => thread.id === threadId)?.title ?? null;
+  const folderName = (projectId: ProjectId) =>
+    snapshot?.projects.find((project) => project.id === projectId)?.title ??
+    m(msg("Unavailable folder"));
+  const folderCount = roomFolderIds(room).length;
+  const adminBotIds = new Set(
+    (botsQuery.data?.bots ?? []).flatMap((bot) => (bot.admin ? [bot.id] : [])),
+  );
   const memberName = (memberId: string) =>
     members.find((member) => member.memberId === memberId)?.name ?? memberId;
   const openThread = (threadId: string) => {
@@ -445,6 +461,18 @@ export function RoomView(props: {
           </h1>
           <Button
             size="compact"
+            variant="outline"
+            aria-label={gt`Folders`}
+            onClick={() => setContextOpen(true)}
+          >
+            <FolderIcon aria-hidden />
+            <span className={props.compact ? "sr-only" : undefined}>
+              <T>Folders</T>
+            </span>
+            <span className="text-muted-foreground tabular-nums">{folderCount}</span>
+          </Button>
+          <Button
+            size="compact"
             variant={contextOpen ? "secondary" : "outline"}
             aria-expanded={contextOpen}
             onClick={() => setContextOpen((open) => !open)}
@@ -509,6 +537,17 @@ export function RoomView(props: {
             <li key={member.memberId}>
               <MemberChip
                 member={member}
+                admin={member.botId !== null && adminBotIds.has(member.botId)}
+                currentFolder={
+                  folderCount > 1 && member.kind === "bot"
+                    ? folderName(roomMemberCurrentFolder(member, room))
+                    : null
+                }
+                folderThreads={member.threads.map((thread) => ({
+                  threadId: thread.threadId,
+                  folder: folderName(thread.projectId),
+                }))}
+                onOpenFolderThread={openThread}
                 threadTitle={threadTitle(member.threadId)}
                 threadState={roomMemberThreadState(snapshot, member)}
                 currentHost={
@@ -635,6 +674,7 @@ export function RoomView(props: {
                 <RoomContextPanel
                   environmentId={props.environmentId}
                   roomId={props.roomId}
+                  room={room}
                   members={visibleMembers}
                   items={items}
                   canEdit={canOperate}
@@ -649,6 +689,7 @@ export function RoomView(props: {
             <RoomContextPanel
               environmentId={props.environmentId}
               roomId={props.roomId}
+              room={room}
               members={visibleMembers}
               items={items}
               canEdit={canOperate}
@@ -665,6 +706,11 @@ export function RoomView(props: {
 
 function MemberChip(props: {
   readonly member: RoomMember;
+  readonly admin: boolean;
+  /** The folder the bot works in now; null when the room has a single folder. */
+  readonly currentFolder: string | null;
+  readonly folderThreads: ReadonlyArray<{ readonly threadId: ThreadId; readonly folder: string }>;
+  readonly onOpenFolderThread: (threadId: ThreadId) => void;
   readonly threadTitle: string | null;
   readonly threadState: RoomMemberThreadState | null;
   readonly currentHost?: boolean;
@@ -672,6 +718,7 @@ function MemberChip(props: {
   readonly onRemove: (() => void) | null;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const label = (
     <>
       {props.member.kind === "bot" ? (
@@ -680,6 +727,16 @@ function MemberChip(props: {
         <UserIcon className="size-3 shrink-0" aria-hidden />
       )}
       <span className="truncate font-medium">{props.member.name}</span>
+      {props.admin ? <BotAdminBadge /> : null}
+      {props.currentFolder === null ? null : (
+        <span className="inline-flex max-w-32 shrink-0 items-center gap-0.5 text-muted-foreground">
+          <FolderIcon className="size-3 shrink-0" aria-hidden />
+          <span className="truncate" aria-hidden>
+            {props.currentFolder}
+          </span>
+          <span className="sr-only">{m(msg`Works in ${{ folder: props.currentFolder }}`)}</span>
+        </span>
+      )}
       {props.threadState === null ? null : (
         <span
           role="img"
@@ -728,14 +785,36 @@ function MemberChip(props: {
       >
         {label}
       </button>
-      <button
-        type="button"
-        className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-        aria-label={gt`Open member thread`}
-        onClick={props.onOpenThread}
-      >
-        <ArrowUpRightIcon className="size-3" aria-hidden />
-      </button>
+      {props.folderThreads.length > 1 ? (
+        <Menu>
+          <MenuTrigger
+            className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+            aria-label={gt`Open member thread`}
+          >
+            <ArrowUpRightIcon className="size-3" aria-hidden />
+          </MenuTrigger>
+          <MenuPopup align="start" side="bottom">
+            {props.folderThreads.map((thread) => (
+              <MenuItem
+                key={thread.threadId}
+                onClick={() => props.onOpenFolderThread(thread.threadId)}
+              >
+                <FolderIcon className="size-3.5" aria-hidden />
+                {m(msg`Open thread in ${{ folder: thread.folder }}`)}
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      ) : (
+        <button
+          type="button"
+          className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+          aria-label={gt`Open member thread`}
+          onClick={props.onOpenThread}
+        >
+          <ArrowUpRightIcon className="size-3" aria-hidden />
+        </button>
+      )}
       {props.onRemove === null ? null : (
         <button
           type="button"

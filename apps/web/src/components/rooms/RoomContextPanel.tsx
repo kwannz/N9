@@ -3,11 +3,13 @@
 // 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作必须经 canEdit 门控。
 import type {
   EnvironmentId,
+  Room,
   RoomBot,
   RoomId,
   RoomMember,
   RoomTimelineItem,
 } from "@n9tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -16,6 +18,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOwnerWindow, isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { RelativeTime } from "../RelativeTime";
+import { BotAdminBadge } from "./BotAdminBadge";
 import { BotNotesEditor } from "./BotNotesEditor";
 import {
   filterMemberRotations,
@@ -31,6 +34,7 @@ import {
 } from "./roomContext.logic";
 import { roomContextEnvironment } from "./roomContextAtoms";
 import { RoomHandoffSummaryCapsule } from "./RoomHandoffCapsule";
+import { RoomFoldersSection } from "./RoomFoldersSection";
 import { RoomPinsEditor } from "./RoomPinsEditor";
 import { RoomWorkLedgerSection } from "./RoomWorkLedgerSection";
 import { roomTimelineTailKey } from "./roomTimeline.logic";
@@ -38,6 +42,7 @@ import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 
 const SECTION_ORDER: ReadonlyArray<SummarySection> = [
@@ -57,6 +62,7 @@ const panelStatus = (input: {
 export function RoomContextPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
+  readonly room: Pick<Room, "id" | "projectId" | "folders">;
   readonly members: ReadonlyArray<RoomMember>;
   readonly items: ReadonlyArray<RoomTimelineItem>;
   readonly canEdit: boolean;
@@ -222,6 +228,7 @@ export function RoomContextPanel(props: {
             : null}
         </p>
       )}
+      <RoomFoldersSection environmentId={props.environmentId} room={props.room} />
       <SummaryPanel
         parsed={visible}
         status={status}
@@ -303,6 +310,8 @@ function BotPersonaEditor(props: {
   const [rotateBusy, setRotateBusy] = useState(false);
   const [rotateError, setRotateError] = useState<string | null>(null);
   const updateBot = useAtomCommand(roomEnvironment.updateBot, { reportFailure: false });
+  const canUpdateBot = useAtomValue(roomEnvironment.updateBot.permissionAtom(props.environmentId));
+  const [adminBusy, setAdminBusy] = useState(false);
   const rotateMemberSession = useAtomCommand(roomContextEnvironment.rotateMemberSession, {
     reportFailure: false,
   });
@@ -338,8 +347,33 @@ function BotPersonaEditor(props: {
     }
     setDraft(null);
   };
+  const setAdmin = async (admin: boolean) => {
+    if (botId === null || !canUpdateBot || adminBusy) return;
+    setAdminBusy(true);
+    setError(null);
+    const result = await updateBot({ environmentId: props.environmentId, input: { botId, admin } });
+    setAdminBusy(false);
+    setError(roomCommandFailure(result));
+  };
   return (
     <section className="flex flex-col gap-1.5">
+      {props.bot === null ? null : (
+        <label className="flex items-center justify-between gap-2 text-xs">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-medium">{props.member.name}</span>
+            {props.bot.admin ? <BotAdminBadge /> : null}
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+            <T>Admin: may work in any folder</T>
+            <Switch
+              size="sm"
+              checked={props.bot.admin}
+              disabled={!canUpdateBot || adminBusy}
+              onCheckedChange={(checked) => void setAdmin(checked)}
+            />
+          </span>
+        </label>
+      )}
       <div className="flex items-center justify-between gap-2">
         <p className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
           <T>SOUL.md · Persona</T>

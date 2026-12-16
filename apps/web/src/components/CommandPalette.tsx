@@ -2257,6 +2257,24 @@ function OpenCommandPaletteDialog(props: {
   if (roomsLabsEnabled) {
     actionItems.push({
       kind: "action",
+      value: "action:new-room",
+      searchTerms: ["new room", "room", "group chat", "bots", "t4 bots", "create"],
+      title: gt`New room`,
+      icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/rooms",
+          search: {
+            new: "1",
+            ...(activeThread == null
+              ? {}
+              : { env: activeThread.environmentId, project: activeThread.projectId }),
+          },
+        });
+      },
+    });
+    actionItems.push({
+      kind: "action",
       value: "action:rooms",
       searchTerms: ["t4 bots", "bots", "rooms", "room", "group chat", "collaboration", "handoff"],
       title: gt`N9 Bots`,

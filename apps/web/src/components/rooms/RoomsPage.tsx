@@ -1,7 +1,11 @@
 // 职责：房间页：环境与房间列表、建群入口，以及选中房间的完整视图。
 // 边界：环境用 `env` 查询参数钉住；房间选择写回 `room`；所有数据来自 client-runtime 的 rooms state。
 // 不变量：切换环境会清掉另一个环境的房间选择；Labs 关闭时入口不出现，但直链给出开启提示。
-import { EnvironmentId, type EnvironmentId as EnvironmentIdType } from "@n9tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  type EnvironmentId as EnvironmentIdType,
+} from "@n9tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -27,6 +31,10 @@ import { Button } from "../ui/button";
 export interface RoomsSearch {
   readonly env?: string | undefined;
   readonly room?: string | undefined;
+  /** Set to open the new-room dialog, e.g. from the command palette. */
+  readonly new?: string | undefined;
+  /** The home folder the new-room dialog offers first. */
+  readonly project?: string | undefined;
 }
 
 export function RoomsPage() {
@@ -37,7 +45,8 @@ export function RoomsPage() {
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const [creatingRoom, setCreatingRoom] = useState(false);
+  const [creatingRoomState, setCreatingRoom] = useState(false);
+  const creatingRoom = creatingRoomState || search.new !== undefined;
   const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
 
   const connected = environments.filter((environment) =>
@@ -264,7 +273,16 @@ export function RoomsPage() {
         <CreateRoomDialog
           environmentId={environmentId}
           open={creatingRoom}
-          onOpenChange={setCreatingRoom}
+          defaultProjectId={search.project === undefined ? null : ProjectId.make(search.project)}
+          onOpenChange={(open) => {
+            setCreatingRoom(open);
+            if (!open && search.new !== undefined) {
+              go({
+                env: environmentId,
+                ...(search.room === undefined ? {} : { room: search.room }),
+              });
+            }
+          }}
           onCreated={(roomId) => {
             setCreatingRoom(false);
             pickRoom(roomId);

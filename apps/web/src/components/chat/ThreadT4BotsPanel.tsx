@@ -2,7 +2,14 @@
 // 边界：只消费 roomEnvironment 的读模型与 create/addMember 命令；宿主线程固定为当前右侧面板所属 threadRef。
 // 不变量：无房间或点击新建时展示从 t4-bots/ 同步的 Bot 引导卡；创建时先 create 再逐个 addMember（省略 threadId，由服务端自动创建专属线程）。
 import { scopedThreadKey } from "@n9tools/client-runtime/environment";
-import type { RoomId, RoomSummary, ScopedThreadRef } from "@n9tools/contracts";
+import { roomMemberThreadIds } from "@n9tools/client-runtime/state/rooms";
+import {
+  ROOM_DEFAULT_HANDOFF_LIMIT,
+  roomFolderIds,
+  type RoomId,
+  type RoomSummary,
+  type ScopedThreadRef,
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -16,6 +23,7 @@ import { serverEnvironment } from "../../state/server";
 import { useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AddMemberDialog } from "../rooms/AddMemberDialog";
+import { BotAdminBadge } from "../rooms/BotAdminBadge";
 import { RoomView } from "../rooms/RoomView";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { roomEnvironment } from "../rooms/roomAtoms";
@@ -33,8 +41,6 @@ import {
   rememberPreferredRoom,
   selectPreferredBotModel,
 } from "./threadT4BotsPanel.logic";
-
-const DEFAULT_HANDOFF_LIMIT = 8;
 
 export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const threadKey = scopedThreadKey(threadRef);
@@ -95,9 +101,9 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const availableRooms = fallbackRoom === null ? allRooms : [fallbackRoom, ...allRooms];
   const projectRooms = availableRooms.filter(
     (summary) =>
-      (projectId !== null && summary.room.projectId === projectId) ||
+      (projectId !== null && roomFolderIds(summary.room).includes(projectId)) ||
       summary.room.hostThreadId === threadRef.threadId ||
-      summary.members.some((member) => member.threadId === threadRef.threadId),
+      summary.members.some((member) => roomMemberThreadIds(member).includes(threadRef.threadId)),
   );
   const hostRoom = pickHostThreadRoom(projectRooms, threadRef, preferredRoomIdForThread(threadKey));
   const selectedRoom =
@@ -130,7 +136,9 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   useEffect(() => {
     rememberDisplayedRoomMembers(
       threadKey,
-      activeRoom === null ? null : activeRoom.members.map((member) => member.threadId),
+      activeRoom === null
+        ? null
+        : activeRoom.members.flatMap((member) => roomMemberThreadIds(member)),
     );
     return () => rememberDisplayedRoomMembers(threadKey, null);
   }, [threadKey, activeRoom]);
@@ -174,7 +182,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
         projectId: shell.projectId,
         hostThreadId: threadRef.threadId,
         replyPolicy: "mentions",
-        handoffLimit: DEFAULT_HANDOFF_LIMIT,
+        handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
         hostName: shell.title,
       },
     });
@@ -383,6 +391,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
                             className="size-3.5 shrink-0 text-muted-foreground"
                           />
                           <span className="truncate font-medium text-sm">{bot.name}</span>
+                          {bot.admin ? <BotAdminBadge /> : null}
                           {bot.agentHint === undefined ? null : (
                             <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
                               {bot.agentHint}
