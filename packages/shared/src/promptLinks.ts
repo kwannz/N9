@@ -219,10 +219,7 @@ export function buildNewThreadLink(input: {
   readonly model?: string | null;
   readonly origin?: string;
 }): string {
-  const base = parseUrl(input.origin ?? DEFAULT_HOSTED_APP_URL);
-  // Desktop serves its page from `t4code://app`, which no recipient can open: use the app's link.
-  const web = base?.protocol === "https:" || base?.protocol === "http:";
-  const url = new URL("/new", web ? base : "https://app.invalid");
+  const url = new URL("/new", "https://app.invalid");
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
     const { host, path, url: repositoryUrl } = input.repository;
@@ -230,7 +227,23 @@ export function buildNewThreadLink(input: {
   }
   if (input.provider) url.searchParams.set("provider", input.provider);
   if (input.provider && input.model) url.searchParams.set("model", input.model);
-  return web ? url.toString() : promptLinkDeepLink(`${url.pathname}${url.search}`, "n9");
+  return shareableAppLink(`${url.pathname}${url.search}`, input.origin);
+}
+
+/**
+ * A link anyone can open to `webPath` on `origin` (the hosted app by default). Desktop serves its
+ * page from `t4code://app`, which no recipient can open, so a non-web origin gets the `n9://` app
+ * link to `appPath` instead: the app's in-app path, which differs from the web path for threads.
+ */
+export function shareableAppLink(
+  webPath: string,
+  origin: string = DEFAULT_HOSTED_APP_URL,
+  appPath: string = webPath,
+): string {
+  const base = parseUrl(origin);
+  return base?.protocol === "https:" || base?.protocol === "http:"
+    ? new URL(webPath, base).toString()
+    : promptLinkDeepLink(appPath, "n9");
 }
 
 const APP_SCHEME = /^(?:n9|t4code)(?:-[a-z]+)?:$/;

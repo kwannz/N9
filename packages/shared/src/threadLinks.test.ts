@@ -17,6 +17,7 @@ import {
   threadLinkRefs,
 } from "./threadLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
+import { promptLinkAppPath } from "./promptLinks.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
 
 const ref = (environmentId: string, threadId = "chat-1") => ({
@@ -300,6 +301,15 @@ describe("hosted thread links", () => {
     expect(hostedThreadLink(thread, "https://preview.t4.codes/")).toMatch(
       /^https:\/\/preview\.t4\.codes\/threads\//,
     );
+    // Desktop's own origin opens nowhere else, so its links are the app link N9 routes.
+    for (const origin of ["t4code://app", "null"]) {
+      const appLink = hostedThreadLink(thread, origin);
+      expect(appLink).toBe("n9://threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
+      expect(promptLinkAppPath(appLink)).toBe("/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
+      expect(parseThreadLinkHref(appLink)).toEqual({ ...thread, hosted: true });
+      expect(threadLinkRefs(`See [it](${appLink})`, local)).toEqual([thread]);
+      expect(threadLinkRefs(`See ${appLink}.`, local)).toEqual([thread]);
+    }
 
     const literal = ref("local", "task%3A1");
     const literalUrl = hostedThreadLink(literal);
