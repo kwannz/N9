@@ -3,7 +3,7 @@
 // 不变量：导出 hook/函数与旧实现同语义、同类型；恢复外部路径的既有导出集合。
 import { useAtomValue } from "@effect/atom-react";
 import { createOlderSettledShelfHooks } from "@n9tools/client-runtime/react/older-settled-shelf";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { olderSettledThreads, threadFamilies } from "./threads";
@@ -13,5 +13,5 @@ export const { useOlderSettledShelf, useOlderSettledShelfGrowth, readUnloadedThr
     registry: appAtomRegistry,
     olderSettledThreads,
     threadFamilies,
-    react: { useAtomValue, useEffect, useState },
+    react: { useAtomValue, useEffect, useMemo, useState },
   });

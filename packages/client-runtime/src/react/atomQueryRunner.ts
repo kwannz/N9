@@ -11,6 +11,7 @@ import {
 
 export interface AtomQueryRunnerHookBindings {
   readonly useRegistry: () => AtomRegistry.AtomRegistry;
+  readonly useMemo: <T>(factory: () => T, deps: readonly unknown[]) => T;
 }
 
 export function createAtomQueryRunnerHook(bindings: AtomQueryRunnerHookBindings) {
@@ -24,15 +25,18 @@ export function createAtomQueryRunnerHook(bindings: AtomQueryRunnerHookBindings)
     const reportDefect = typeof options === "string" ? true : (options?.reportDefect ?? true);
     const refresh = typeof options === "string" ? false : (options?.refresh ?? false);
 
-    return (target, call) => {
-      const atom = family(target);
-      return executeAtomQuery(registry, atom, {
-        label: explicitLabel ?? atom.label?.[0] ?? "atom query",
-        reportFailure,
-        reportDefect,
-        refresh,
-        ...call,
-      });
-    };
+    return bindings.useMemo(
+      () => (target, call) => {
+        const atom = family(target);
+        return executeAtomQuery(registry, atom, {
+          label: explicitLabel ?? atom.label?.[0] ?? "atom query",
+          reportFailure,
+          reportDefect,
+          refresh,
+          ...call,
+        });
+      },
+      [registry, family, explicitLabel, reportFailure, reportDefect, refresh],
+    );
   };
 }

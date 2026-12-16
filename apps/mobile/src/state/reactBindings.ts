@@ -4,11 +4,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import { createAtomCommandHook } from "@n9tools/client-runtime/react/atom-command";
 import { createAtomQueryRunnerHook } from "@n9tools/client-runtime/react/atom-query-runner";
-import { useContext } from "react";
+import { useContext, useMemo } from "react";
 
 function useRegistry() {
   return useContext(RegistryContext);
 }
 
-export const useAtomCommand = createAtomCommandHook({ useRegistry });
-export const useAtomQueryRunner = createAtomQueryRunnerHook({ useRegistry });
+export const useAtomCommand = createAtomCommandHook({ useRegistry, useMemo });
+export const useAtomQueryRunner = createAtomQueryRunnerHook({ useRegistry, useMemo });
