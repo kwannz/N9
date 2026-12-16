@@ -11,6 +11,14 @@ There are two ways in, and neither needs an existing thread.
 
 To send a bot away, remove it from the room. **Stop** pauses the whole room until you reply.
 
+## Archive and delete
+
+**Archive** puts a room away when its work is done. The room stops, moves into the collapsed **Archived** section at the bottom of the room list, and becomes read-only: you can still read its timeline and open its threads, but nobody can post, add members or folders, or accept proposals until you restore it.
+
+- **Restore** brings an archived room back to the list. It stays stopped until you choose **Resume** or reply.
+- Summoning a bot with `@` from the room's own thread restores and resumes the room automatically.
+- **Delete**, available on an archived room, removes the room and its timeline for good. Your thread and the bots' threads are kept as ordinary threads.
+
 ## Folders
 
 A room manages one or more project folders.

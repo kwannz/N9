@@ -22,6 +22,8 @@ export function RoomComposer(props: {
   readonly roomId: RoomId;
   readonly members: ReadonlyArray<RoomMember>;
   readonly paused: boolean;
+  /** 已归档房间拒绝发言；调用方同时把 canPost 置为 false。 */
+  readonly archived: boolean;
   /** 只读客户端看得到输入框但不能发送；服务端仍是最终裁决者。 */
   readonly canPost: boolean;
   /** 点击发送时先本地乐观上屏；返回的本地 id 用于失败回滚。 */
@@ -171,7 +173,11 @@ export function RoomComposer(props: {
           {error}
         </p>
       ) : null}
-      {props.paused ? (
+      {props.archived ? (
+        <p className="text-xs text-muted-foreground">
+          <T>This room is archived. Restore it to post again.</T>
+        </p>
+      ) : props.paused ? (
         <p className="text-xs text-muted-foreground">
           <T>This room is stopped. Replying resumes it.</T>
         </p>

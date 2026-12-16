@@ -1,6 +1,7 @@
-// 职责：一个房间的完整视图：成员名册与线程状态、合流时间线、待审批提议、上下文面板与停止/恢复；并跳转到成员线程或消息。
-// 边界：只消费 rooms 的读模型与 stop/resume/acceptPending/removeMember 命令；上下文面板自带读写命令。
-// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略。
+// 职责：一个房间的完整视图：成员名册与线程状态、合流时间线、待审批提议、上下文面板、停止/恢复与归档/还原/删除；并跳转到成员线程或消息。
+// 边界：只消费 rooms 的读模型与 stop/resume/archive/unarchive/delete/acceptPending/removeMember 命令；上下文面板自带读写命令。
+// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略；
+//         已归档房间只读，只能还原或删除。
 import {
   roomFolderIds,
   type EnvironmentId,
@@ -26,6 +27,8 @@ import type { AsyncResult } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   ArrowUpRightIcon,
   BotIcon,
   FolderIcon,
@@ -38,6 +41,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
@@ -100,6 +104,8 @@ export function RoomView(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
   readonly onAddMember: () => void;
+  /** Called once the room is deleted, so the host can move off it. */
+  readonly onDeleted: () => void;
   readonly compact?: boolean;
   readonly hostPanelRef?: ScopedThreadRef;
 }) {
@@ -122,6 +128,9 @@ export function RoomView(props: {
   );
   const stop = useAtomCommand(roomEnvironment.stop, { reportFailure: false });
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
+  const archive = useAtomCommand(roomEnvironment.archive, { reportFailure: false });
+  const unarchive = useAtomCommand(roomEnvironment.unarchive, { reportFailure: false });
+  const deleteRoom = useAtomCommand(roomEnvironment.delete, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
   const removeMember = useAtomCommand(roomEnvironment.removeMember, { reportFailure: false });
   const fetchIncrement = useAtomCommand(fetchTimelineIncrement, { reportFailure: false });
@@ -337,6 +346,21 @@ export function RoomView(props: {
     );
   }
 
+  const archived = room.archivedAt !== null;
+  // The server refuses every room write while archived; only Restore and Delete stay available.
+  const canChange = canOperate && !archived;
+  const deleteNow = async () => {
+    const confirmed = await (requestConfirmDialog(
+      gt`Delete ${{ name: room.name }}? Its timeline is removed for good. Member threads stay as ordinary threads.`,
+      { variant: "destructive" },
+      view,
+    ) ?? Promise.resolve(false));
+    if (!confirmed) return;
+    const deleted = await run(() =>
+      deleteRoom({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
+    );
+    if (deleted) props.onDeleted();
+  };
   const threadTitle = (threadId: string) =>
     snapshot?.threads.find((thread) => thread.id === threadId)?.title ?? null;
   const folderName = (projectId: ProjectId) =>
@@ -480,38 +504,93 @@ export function RoomView(props: {
             <PanelRightIcon aria-hidden />
             <T>Context</T>
           </Button>
-          <Button
-            size="compact"
-            variant="outline"
-            disabled={!canOperate}
-            onClick={props.onAddMember}
-          >
-            <PlusIcon aria-hidden />
-            <T>Add member</T>
-          </Button>
-          {state.paused ? (
-            <Button
-              size="compact"
-              disabled={!canOperate}
-              onClick={() =>
-                void run(() =>
-                  resume({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
-                )
-              }
-            >
-              <PlayIcon aria-hidden />
-              <T>Resume</T>
-            </Button>
+          {archived ? (
+            <>
+              <Button
+                size="compact"
+                disabled={!canOperate}
+                onClick={() =>
+                  void run(() =>
+                    unarchive({
+                      environmentId: props.environmentId,
+                      input: { roomId: props.roomId },
+                    }),
+                  )
+                }
+              >
+                <ArchiveRestoreIcon aria-hidden />
+                <T context="verb, bring an archived room back">Restore</T>
+              </Button>
+              <Button
+                size="compact"
+                variant="destructive-outline"
+                disabled={!canOperate}
+                onClick={() => void deleteNow()}
+              >
+                <Trash2Icon aria-hidden />
+                <T>Delete</T>
+              </Button>
+            </>
           ) : (
-            <Button
-              size="compact"
-              variant="outline"
-              disabled={!canOperate || stopPending}
-              onClick={() => coyote.arm({ kind: "stop", roomId: props.roomId })}
-            >
-              <SquareIcon aria-hidden />
-              <T>Stop</T>
-            </Button>
+            <>
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={!canOperate}
+                onClick={props.onAddMember}
+              >
+                <PlusIcon aria-hidden />
+                <T>Add member</T>
+              </Button>
+              {state.paused ? (
+                <Button
+                  size="compact"
+                  disabled={!canOperate}
+                  onClick={() =>
+                    void run(() =>
+                      resume({
+                        environmentId: props.environmentId,
+                        input: { roomId: props.roomId },
+                      }),
+                    )
+                  }
+                >
+                  <PlayIcon aria-hidden />
+                  <T>Resume</T>
+                </Button>
+              ) : (
+                <Button
+                  size="compact"
+                  variant="outline"
+                  disabled={!canOperate || stopPending}
+                  onClick={() => coyote.arm({ kind: "stop", roomId: props.roomId })}
+                >
+                  <SquareIcon aria-hidden />
+                  <T>Stop</T>
+                </Button>
+              )}
+              <Button
+                size="compact"
+                variant="outline"
+                aria-label={gt`Archive room`}
+                disabled={!canOperate}
+                onClick={() => {
+                  // Archiving stops the room itself; a pending stop would only race it.
+                  if (stopPending) coyote.undo();
+                  void run(() =>
+                    archive({
+                      environmentId: props.environmentId,
+                      input: { roomId: props.roomId },
+                    }),
+                  );
+                }}
+              >
+                <ArchiveIcon aria-hidden />
+                <span className={props.compact ? "sr-only" : undefined}>
+                  <T>Archive</T>
+                </span>
+              </Button>
+            </>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -526,7 +605,15 @@ export function RoomView(props: {
             {m(msg`Handoffs ${{ count: state.handoffCount }} of ${{ limit: state.handoffLimit }}`)}
           </span>
           <span>
-            {stopPending ? <T>Stopping…</T> : state.paused ? <T>Stopped</T> : <T>Active</T>}
+            {archived ? (
+              <T>Archived</T>
+            ) : stopPending ? (
+              <T>Stopping…</T>
+            ) : state.paused ? (
+              <T>Stopped</T>
+            ) : (
+              <T>Active</T>
+            )}
           </span>
         </div>
         <ul
@@ -557,7 +644,7 @@ export function RoomView(props: {
                 }
                 onOpenThread={() => openThread(member.threadId)}
                 onRemove={
-                  member.kind === "bot" && canOperate
+                  member.kind === "bot" && canChange
                     ? () =>
                         coyote.arm({
                           kind: "removeMember",
@@ -625,7 +712,7 @@ export function RoomView(props: {
                   }
                   memberName={memberName}
                   canAccept={
-                    canOperate && (item.type !== "proposal" || item.delivery.epoch === state.epoch)
+                    canChange && (item.type !== "proposal" || item.delivery.epoch === state.epoch)
                   }
                   onOpenThread={openThread}
                   onAccept={(deliveryId) => void accept(deliveryId)}
@@ -655,7 +742,8 @@ export function RoomView(props: {
             roomId={props.roomId}
             members={visibleMembers}
             paused={state.paused}
-            canPost={canOperate}
+            archived={archived}
+            canPost={canChange}
             onPostStart={startPost}
             onPostFailed={failPost}
             onPostSettled={settlePost}
@@ -677,7 +765,7 @@ export function RoomView(props: {
                   room={room}
                   members={visibleMembers}
                   items={items}
-                  canEdit={canOperate}
+                  canEdit={canChange}
                   compact
                   onClose={() => setContextOpen(false)}
                   onJumpToTimeline={jumpToMessage}
@@ -692,7 +780,7 @@ export function RoomView(props: {
               room={room}
               members={visibleMembers}
               items={items}
-              canEdit={canOperate}
+              canEdit={canChange}
               onClose={() => setContextOpen(false)}
               onJumpToTimeline={jumpToMessage}
               onOpenThread={openThread}
