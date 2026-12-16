@@ -373,7 +373,6 @@ export function RoomView(props: {
   };
   const startPost = (text: string): string => {
     const host = members.find((member) => member.kind === "human");
-    // oxlint-disable-next-line react/purity -- oxc#27309 flags clock reads in event handlers; optimistic posts need a unique local id.
     const localId = `post-${optimisticPosts.length}-${Date.now()}`;
     let afterOrder = -Infinity;
     let afterUtteranceNumber = -Infinity;

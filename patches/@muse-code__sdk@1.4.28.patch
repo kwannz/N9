@@ -1,11 +1,11 @@
 diff --git a/dist/src/connection/spawn.d.ts b/dist/src/connection/spawn.d.ts
-index b67e690eae07748e6aee2c8ee59bbfef13b2eea8..95f008e86f8362f92526fba56179952da9fb2b2e 100644
+index 8367320..6abd3d1 100644
 --- a/dist/src/connection/spawn.d.ts
 +++ b/dist/src/connection/spawn.d.ts
-@@ -20,6 +20,10 @@ export interface SpawnMspConnectionOptions {
-     readonly onStderr?: (chunk: string) => void;
-     /** See {@link MuseServeChildOptions.shutdownTimeoutMs}. */
-     readonly shutdownTimeoutMs?: number;
+@@ -42,6 +42,10 @@ export interface SpawnMspConnectionOptions {
+      * up to `shutdownTimeoutMs` plus the 2 s SIGTERM grace.
+      */
+     readonly signal?: AbortSignal;
 +    /** Raw process exit, before inherited stdio drains and `exited` settles. */
 +    readonly onProcessExit?: (exit: ProcessExit) => void;
 +    /** The host's pid, as soon as it is spawned. */
@@ -13,7 +13,7 @@ index b67e690eae07748e6aee2c8ee59bbfef13b2eea8..95f008e86f8362f92526fba56179952d
  }
  /**
   * How the host process ended: its exit code, or the signal that ended it.
-@@ -74,6 +78,10 @@ export interface MuseServeChildOptions {
+@@ -96,6 +100,10 @@ export interface MuseServeChildOptions {
       * `0..2147483647`; anything else throws `RangeError` at spawn.
       */
      readonly shutdownTimeoutMs?: number;
@@ -22,13 +22,13 @@ index b67e690eae07748e6aee2c8ee59bbfef13b2eea8..95f008e86f8362f92526fba56179952d
 +    /** The host's pid, as soon as it is spawned. */
 +    readonly onProcessSpawn?: (pid: number) => void;
      /**
-      * Deterministic-test seam; production always uses `child_process.spawn`.
-      * A stub here observes the exact options the call site passes, so a
+      * Replaces `child_process.spawn`, e.g. with an in-memory fake host. It is
+      * called once as `spawnFn(museBin, args, options)` with the exact options
 diff --git a/dist/src/connection/spawn.js b/dist/src/connection/spawn.js
-index 28aeb6246ba937c5321f1393dc120eface0707f3..b95f2c53c41f2ced64790f33efeecfce762313ea 100644
+index fa9f5e0..313cb9a 100644
 --- a/dist/src/connection/spawn.js
 +++ b/dist/src/connection/spawn.js
-@@ -390,7 +390,12 @@ export class MuseServeChild {
+@@ -461,7 +461,12 @@ export class MuseServeChild {
              detached: ownsProcessGroup,
          });
          const spawnChild = options.spawnFn ?? spawn;
@@ -42,8 +42,8 @@ index 28aeb6246ba937c5321f1393dc120eface0707f3..b95f2c53c41f2ced64790f33efeecfce
      }
      get stderrTail() {
          return this.#tail.lines();
-@@ -414,6 +419,8 @@ export class MspHandshake {
-     constructor(options) {
+@@ -491,6 +496,8 @@ export class MspHandshake {
+             throw abortError(options.signal.reason);
          this.child = MuseServeChild.spawn({
              museBin: options.command,
 +            ...(options.onProcessExit === undefined ? {} : { onProcessExit: options.onProcessExit }),

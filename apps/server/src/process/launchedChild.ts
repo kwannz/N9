@@ -32,7 +32,7 @@ export const spawnNative: Spawn = (command, args, options) =>
 const SIGNAL_EXIT = /receipt of signal: '(SIG[A-Z0-9]+)'/;
 
 /** A ChildProcess whose streams exist at once and connect when the command starts. */
-class LaunchedChild extends NodeEvents.EventEmitter {
+class LaunchedChild extends NodeEvents.EventEmitter<NodeChildProcess.ChildProcessEventMap> {
   pid: number | undefined;
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;

@@ -696,7 +696,8 @@ export function IssueDetailPanel({
               {detail.scope}
             </span>
             <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
+              // oxlint-disable-next-line shadcn/require-static-classes -- the color follows a status known only at runtime.
+              className={cn("shrink-0", currentState.toneClassName)}
               aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
               render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
               onClick={(event) => {

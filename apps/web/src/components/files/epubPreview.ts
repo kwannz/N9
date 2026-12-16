@@ -1,4 +1,4 @@
-import { sha1 } from "@noble/hashes/legacy";
+import { sha1 } from "@noble/hashes/legacy.js";
 import { GENERIC_MIME_TYPES } from "@n9tools/shared/image";
 import { graphemeCutIndex } from "@n9tools/shared/String";
 import { parseUrl } from "@n9tools/shared/url";

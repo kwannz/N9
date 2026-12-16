@@ -1,8 +1,8 @@
 diff --git a/lib/Vitest.js b/lib/Vitest.js
-index 48cce71..ae67044 100644
+index c60fba7..1830c2c 100644
 --- a/lib/Vitest.js
 +++ b/lib/Vitest.js
-@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
+@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
  import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
  import * as Scope from "effect/Scope";

@@ -24265,5 +24265,12 @@
   "c3bc8d5317a3c1e0": "Cet hôte n’a pas prouvé l’identité indiquée dans son lien d’appairage. Appairez à nouveau cet appareil.",
   "8f00fcf600341b1a": "La clé de chiffrement enregistrée pour cette connexion n’est pas valide. Appairez à nouveau cet appareil.",
   "3aaf0f98a133a356": "Cette app ne peut pas ouvrir de connexions chiffrées vers cet hôte.",
-  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d’appairage n’est pas valide."
+  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d’appairage n’est pas valide.",
+  "12dffb4c542f0e4e": "Modèle et utilisation de l’API",
+  "4bdf0aedb6ffaa73": [["count"], " en entrée"],
+  "c34e4bc7ca372af2": [["count"], " en sortie"],
+  "7022622d8e52b81f": "Tokens que la conversation occupe dans la fenêtre de contexte du modèle.",
+  "d909e6fa48a76946": "Dernier tour",
+  "d245c1a9f5b17880": "Tokens, durée et coût signalés par le fournisseur pour le dernier tour.",
+  "7cd12f333f374c49": "Le fournisseur signale l’utilisation après le premier tour."
 }

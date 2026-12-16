@@ -98,6 +98,7 @@ function FileQuoteCard(props: {
         onPointerEnter={preloadUserMessageReviewCommentCard}
         onFocus={preloadUserMessageReviewCommentCard}
         render={
+          // oxlint-disable-next-line shadcn/require-static-classes -- the card class is shared with the card's other renderings.
           <button type="button" className={cn(citationCardClassName, "w-full cursor-pointer")} />
         }
       >

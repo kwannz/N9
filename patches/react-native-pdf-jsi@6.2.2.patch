@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/org/wonday/pdf/viewer/LruByteCache.kt b/android/src/main/java/org/wonday/pdf/viewer/LruByteCache.kt
-index c85bc1347643a681086461cdb61772aa3aace39e..5884311ec5d7b5655bd6c00e9f4b48b43f081733 100644
+index c85bc13..5884311 100644
 --- a/android/src/main/java/org/wonday/pdf/viewer/LruByteCache.kt
 +++ b/android/src/main/java/org/wonday/pdf/viewer/LruByteCache.kt
 @@ -23,6 +23,12 @@ class LruByteCache<K, V>(
@@ -38,7 +38,7 @@ index c85bc1347643a681086461cdb61772aa3aace39e..5884311ec5d7b5655bd6c00e9f4b48b4
              size -= sizeOf(value)
              onEvict(key, value)
 diff --git a/android/src/main/java/org/wonday/pdf/viewer/PdfViewerView.kt b/android/src/main/java/org/wonday/pdf/viewer/PdfViewerView.kt
-index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..0734562c2dc1b00f1b764613e3f3c5b44811b1fe 100644
+index e1f9635..25e2d11 100644
 --- a/android/src/main/java/org/wonday/pdf/viewer/PdfViewerView.kt
 +++ b/android/src/main/java/org/wonday/pdf/viewer/PdfViewerView.kt
 @@ -21,6 +21,7 @@ import org.json.JSONArray
@@ -82,7 +82,7 @@ index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..0734562c2dc1b00f1b764613e3f3c5b4
          drawIndicators(canvas, current)
  
          if (scroller.computeScrollOffset()) {
-@@ -694,6 +699,7 @@ class PdfViewerView(context: Context) : View(context) {
+@@ -695,6 +700,7 @@ class PdfViewerView(context: Context) : View(context) {
          when (event.actionMasked) {
              MotionEvent.ACTION_DOWN -> {
                  touching = true
@@ -90,7 +90,7 @@ index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..0734562c2dc1b00f1b764613e3f3c5b4
                  if (scrollEnabled) parent?.requestDisallowInterceptTouchEvent(true)
              }
              MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touching = false
-@@ -804,7 +810,11 @@ class PdfViewerView(context: Context) : View(context) {
+@@ -806,7 +812,11 @@ class PdfViewerView(context: Context) : View(context) {
              val pointX = (x - rect.left) / scale
              val pointY = (y - rect.top) / scale
              val docPage = pageBase + index
@@ -103,7 +103,7 @@ index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..0734562c2dc1b00f1b764613e3f3c5b4
              when {
                  hit?.uri != null -> emit(JSONObject().put("type", "link").put("url", hit.uri))
                  hit != null && hit.page >= 0 -> goToPage(hit.page, true)
-@@ -818,7 +828,11 @@ class PdfViewerView(context: Context) : View(context) {
+@@ -820,7 +830,11 @@ class PdfViewerView(context: Context) : View(context) {
      }
  
      private class PageLinkHit(val x: Float, val y: Float, val width: Float, val height: Float, val page: Int, val uri: String?) {
