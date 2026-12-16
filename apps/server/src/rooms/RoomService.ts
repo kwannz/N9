@@ -875,6 +875,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           `
     ).pipe(Effect.mapError(toRoomError("read project folders")));
 
+  /** Reads the deletion tombstone, so a home row the projection has not written yet stays live. */
+  const homeDeleted = (room: LoadedRoom["room"]) =>
+    sql<{ readonly project_id: string }>`
+      SELECT project_id FROM projection_projects
+      WHERE project_id = ${room.projectId} AND deleted_at IS NOT NULL
+      LIMIT 1
+    `.pipe(
+      Effect.mapError(toRoomError("read a room's home folder")),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   /** The room's live folders as project rows, home first. */
   const readRoomFolders = Effect.fn("RoomService.readRoomFolders")(function* (
     room: LoadedRoom["room"],
@@ -1811,6 +1822,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (!usable) {
       if (entry.projectId !== undefined) return { kind: "drop" } satisfies DeliveryPlacement;
       folder = loaded.room.projectId;
+    }
+    if (folder === loaded.room.projectId && (yield* homeDeleted(loaded.room))) {
+      return { kind: "drop" } satisfies DeliveryPlacement;
     }
     const row = member.threads.find((thread) => thread.projectId === folder);
     const knownThreadId = row?.threadId ?? (folder === current ? member.threadId : undefined);
@@ -3134,6 +3148,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             queued: [],
             paused: loaded.state.paused,
           } satisfies RoomPostMessageResult;
+        }
+        if (yield* homeDeleted(loaded.room)) {
+          return yield* fail(
+            "invalid_request",
+            "This room's home folder was deleted. Archive or delete the room.",
+          );
         }
         const createdAt = yield* nowIso;
         const mentioned = parseRoomMentions(

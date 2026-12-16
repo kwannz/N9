@@ -3966,6 +3966,45 @@ describe("multi-folder rooms and admin bots", () => {
       }),
   );
 
+  it.effect("drops queued work and refuses new messages once the home project is deleted", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const { roomId } = yield* seed(harness.rooms, 10);
+          yield* Ref.set(harness.busy, new Set([blueThread]));
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "status?",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "queued");
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            UPDATE projection_projects SET deleted_at = '2026-12-14T00:00:00.000Z'
+            WHERE project_id = ${projectId}
+          `;
+
+          yield* Ref.set(harness.busy, new Set());
+          yield* harness.rooms.observeMemberMessage({ type: "run_terminal", threadId: blueThread });
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.pending, 0);
+          assert.lengthOf(room.state.openAsks, 0);
+          const refused = yield* harness.rooms
+            .postHumanMessage({ roomId, text: "@blue still there?" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "invalid_request");
+          assert.include(refused.message, "home folder was deleted");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
   it.effect(
     "moves a bot to another folder when it tells itself, and refuses other self-calls",
     () =>
