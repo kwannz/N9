@@ -67,3 +67,9 @@ export const roomBotsLookup = createEnvironmentRpcCommand(connectionAtomRuntime,
   label: "environment-data:rooms:bots-lookup",
   tag: WS_METHODS.roomsListBots,
 });
+
+/** The environment's rooms, read once: a bot's own thread sends `@Name …` as a turn, not a summon. */
+export const roomListLookup = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:rooms:list-lookup",
+  tag: WS_METHODS.roomsList,
+});

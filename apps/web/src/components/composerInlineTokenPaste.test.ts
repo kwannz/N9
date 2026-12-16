@@ -41,6 +41,19 @@ describe("importPastedComposerText", () => {
     expect(imported.map((fragment) => fragment.records)).toEqual([target.fragment!.records]);
   });
 
+  it.each(["t4code://app", "null"])(
+    "copies a thread from origin %j as the app link, which pastes back as its chip",
+    (origin) => {
+      const target = threadChipCopyTarget(thread, "Fix the login flow", origin);
+      expect(target.value).toBe("n9://threads/env-1/thread-1");
+      const text = importPastedComposerText(
+        clipboard({ "text/plain": `See ${target.value}` }),
+        importAll([]),
+      );
+      expect(text).toBe(`See ${chip("Thread")}`);
+    },
+  );
+
   it("makes a chip of a v2 link pasted without N9's clipboard format", () => {
     const text = importPastedComposerText(
       clipboard({ "text/plain": "[Login](t4-thread://v2/env-1/thread-1)" }),

@@ -31,8 +31,8 @@ export interface RoomUndoController {
   /** The action the bar is holding; null once committed or undone. */
   readonly action: RoomUndoAction | null;
   readonly arm: (action: RoomUndoAction) => void;
-  /** Restores the local view and sends nothing; the timer is dropped. */
-  readonly undo: () => void;
+  /** Restores the local view and sends nothing; the timer is dropped. Returns what it dropped. */
+  readonly undo: () => RoomUndoAction | null;
 }
 
 export function useRoomUndo(props: {
@@ -131,10 +131,12 @@ export function useRoomUndo(props: {
 
   const undo = () => {
     // Undoing sends nothing: the RPC is only ever written by the elapsed grace period.
-    if (held.current === null) return;
+    const current = held.current;
+    if (current === null) return null;
     held.current = null;
     clearTimer();
     setState(null);
+    return current.status === "armed" ? current.action : null;
   };
 
   return {

@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { defaultE2eeRouter } from "@n9tools/client-runtime/e2ee";
 import deviceStreamScript from "@n9tools/mobile-device-stream";
 import {
   useEffectEvent,
@@ -70,6 +71,22 @@ export function DeviceStreamWebView({
       reconnectingControls: gt`Reconnecting device controls...`,
     },
   } satisfies DeviceStreamConfiguration);
+  // The stream page reaches the host from its own fetch and WebSocket, in the clear.
+  if (
+    defaultE2eeRouter.isPinned(props.access.httpBase) ||
+    defaultE2eeRouter.isPinned(props.access.wsBase)
+  ) {
+    return (
+      <View
+        className="flex-1 items-center justify-center px-6"
+        style={{ backgroundColor: props.colors.background }}
+      >
+        <AppText className="text-center text-sm text-foreground-muted">
+          {gt`The device stream is not available over an encrypted connection yet.`}
+        </AppText>
+      </View>
+    );
+  }
   return (
     <DeviceStreamDocumentView
       key={`${attempt}:${configuration}`}

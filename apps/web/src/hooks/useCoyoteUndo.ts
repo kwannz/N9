@@ -19,6 +19,8 @@ export interface CoyoteUndoControls<Action> {
   readonly arm: (action: Action) => void;
   /** Take the action back; returns it so the caller can restore its optimistic preview. */
   readonly undo: () => Action | null;
+  /** Arms an action `undo` took back again, unless another action is already waiting. */
+  readonly restore: (action: Action) => void;
 }
 
 export function useCoyoteUndo<Action>(
@@ -70,6 +72,10 @@ export function useCoyoteUndo<Action>(
 
   const undo = (): Action | null => apply({ kind: "undo" });
 
+  const restore = (action: Action) => {
+    if (stateRef.current.status !== "armed") arm(action);
+  };
+
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- commits the pending removal or stop when the view goes away
   useEffect(
     () => () => {
@@ -86,5 +92,5 @@ export function useCoyoteUndo<Action>(
     [view],
   );
 
-  return { state, arm, undo };
+  return { state, arm, undo, restore };
 }
