@@ -197,7 +197,11 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       });
       yield* fs.makeDirectory(path.dirname(oldLauncher), { recursive: true });
       yield* fs.makeDirectory(path.dirname(oldLink), { recursive: true });
-      yield* fs.writeFileString(path.join(migratedHome, ".t4", "cli-command-first-launch"), "");
+      yield* fs.makeDirectory(path.join(migratedHome, ".t4", "userdata"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(migratedHome, ".t4", "userdata", "cli-command-first-launch"),
+        "",
+      );
       yield* writeOldBuild;
       const migrated = yield* commandIn({ home: migratedHome, env });
       expect((yield* migrated.state).installedPath).toBe(oldLink);
@@ -271,6 +275,38 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* Effect.flip(command.install)).message).toContain("Could not set up");
       yield* command.uninstall;
       expect(yield* fs.readFileString(launcher)).toBe("their n9\n");
+    }),
+  );
+
+  it.effect("never takes over another N9 home's link on launch", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const appA = yield* commandIn({ home, baseDir: path.join(home, ".a"), env });
+      const appB = yield* commandIn({ home, baseDir: path.join(home, ".b"), env });
+      const n9 = path.join(home, ".local", "bin", "n9");
+      const t4 = path.join(home, ".local", "bin", "t4");
+      // Both apps installed, app B last, so it owns both links; then n9 is pointed back at app A.
+      yield* appA.install;
+      yield* appB.install;
+      expect(yield* fs.readLink(t4)).toBe(path.join(home, ".b", "bin", "n9"));
+      yield* fs.remove(n9);
+      yield* fs.symlink(path.join(home, ".a", "bin", "n9"), n9);
+      // App A ran before, so its launches only migrate links.
+      yield* fs.writeFileString(path.join(home, ".a", "userdata", "cli-command-first-launch"), "");
+
+      yield* appA.installOnFirstLaunch;
+      expect(yield* fs.readLink(t4)).toBe(path.join(home, ".b", "bin", "n9"));
+      // A link into app B's home alone is not app A's to move either.
+      yield* fs.remove(n9);
+      yield* appA.installOnFirstLaunch;
+      expect(yield* fs.exists(n9)).toBe(false);
+      expect(yield* fs.readLink(t4)).toBe(path.join(home, ".b", "bin", "n9"));
+      // An explicit Install in app A may take it over.
+      yield* appA.install;
+      expect(yield* fs.readLink(t4)).toBe(path.join(home, ".a", "bin", "n9"));
     }),
   );
 

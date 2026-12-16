@@ -209,6 +209,10 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => false),
       );
     }
+    return yield* swapLink(link);
+  });
+  /** Replaces the link at `link` with one to the launcher in one rename. */
+  const swapLink = Effect.fn("DesktopCliCommand.swapLink")(function* (link: string) {
     const staging = `${link}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
     return yield* fs.symlink(launcher, staging).pipe(
       Effect.andThen(
@@ -219,6 +223,25 @@ export const make = Effect.gen(function* () {
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
+  });
+  /**
+   * The per-launch migration: in a folder where `n9` or `t4` already leads into this app's home,
+   * point both at the launcher, creating a missing one. A link into another N9 home is left to
+   * an explicit Install.
+   */
+  const syncOwnLinks = Effect.fn("DesktopCliCommand.syncOwnLinks")(function* (directory: string) {
+    const links = ["n9", "t4"].map((name) => path.join(directory, name));
+    const ours = yield* Effect.forEach(links, leadsHere);
+    if (!ours.some(Boolean)) return;
+    for (const [index, link] of links.entries()) {
+      const target = yield* fs.readLink(link).pipe(Effect.option);
+      if (Option.getOrUndefined(target) === launcher) continue;
+      if (ours[index]) {
+        yield* swapLink(link);
+      } else if (Option.isNone(target) && !(yield* exists(link))) {
+        yield* fs.symlink(launcher, link).pipe(Effect.ignore);
+      }
+    }
   });
   /** `t4` beside `n9`, for scripts from before the rename; another program's `t4` stays. */
   const linkLegacy = (directory: string) =>
@@ -470,10 +493,12 @@ export const make = Effect.gen(function* () {
   const installOnFirstLaunch: DesktopCliCommand["Service"]["installOnFirstLaunch"] = Effect.gen(
     function* () {
       if (!environment.isPackaged) return;
-      // A link to this app from before `n9` becomes an `n9` link with `t4` beside it.
-      const linked = windows ? Option.none<string>() : yield* installedAt;
-      if (Option.isSome(linked) && (yield* leadsHere(linked.value))) {
-        yield* install.pipe(Effect.ignore);
+      // Links to this app from before `n9` become an `n9` link with `t4` beside it.
+      if (!windows) {
+        yield* ensureLauncher.pipe(Effect.ignore);
+        for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
+          yield* syncOwnLinks(directory).pipe(Effect.ignore);
+        }
       }
       if (yield* exists(firstLaunchMarker)) return;
       // Mark first so a failed or removed install is never retried behind the user's back.
