@@ -206,6 +206,7 @@ it.effect("firstSteer uses the partial messageId index and ignores malformed JSO
       .map((row) => row.detail)
       .join("\n");
     assert.include(plan, "orchestration_v2_effect_outbox_first_steer_idx");
+    assert.include(plan, "<expr>=?");
     assert.notInclude(plan, "SCAN");
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
