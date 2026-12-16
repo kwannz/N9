@@ -8,6 +8,7 @@ import type {
   PullRequestListEntry,
   PullRequestReviewPosition,
   PullRequestSummary,
+  RoomId,
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
@@ -354,8 +355,11 @@ export type SettingsRoutes = {
   ClientStorage: undefined;
   Diagnostics: undefined;
   Labs: undefined;
-  /** Rooms: the bot-room list and one room's merged timeline (read-only plus speaking). */
-  Rooms: undefined;
+  /**
+   * Rooms: the bot-room list and one room's merged timeline (read-only plus speaking). A room
+   * id opens that room, e.g. after a thread summoned bots into it.
+   */
+  Rooms: { readonly environmentId?: EnvironmentId; readonly roomId?: RoomId } | undefined;
   Archive: undefined;
   /** apps/mobile's ConnectOnboarding: the account's environments, after an N9 Connect sign-in. */
   ConnectOnboarding: undefined;

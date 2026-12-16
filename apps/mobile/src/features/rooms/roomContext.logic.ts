@@ -3,7 +3,15 @@
  * 边界：只做再导出与账本分组适配，不复制摘要解析、出处解析或成员过滤规则。
  * 核心不变量：摘要与指针规则只在 client-runtime 一处维护；分组按成员顺序且仅含当前成员的未完成项。
  */
-import type { RoomMember, RoomWorkItem, RoomWorkLedger } from "@n9tools/contracts";
+import {
+  roomFolderIds,
+  type OrchestrationProjectShell,
+  type ProjectId,
+  type Room,
+  type RoomMember,
+  type RoomWorkItem,
+  type RoomWorkLedger,
+} from "@n9tools/contracts";
 import { groupWorkLedger as groupRuntimeWorkLedger } from "@n9tools/client-runtime/state/room-context";
 
 export {
@@ -32,4 +40,49 @@ export function groupWorkLedger(
     name: group.name,
     items: [...group.owe, ...group.waiting, ...group.handoffs],
   }));
+}
+
+export interface RoomFolderRow {
+  readonly projectId: ProjectId;
+  /** Null when the project is gone from this environment's shell. */
+  readonly title: string | null;
+  readonly home: boolean;
+}
+
+type ProjectRef = Pick<OrchestrationProjectShell, "id" | "title">;
+
+/** The room's folders, home first, titled from the shell's projects. */
+export function roomFolderRows(
+  room: Pick<Room, "projectId" | "folders">,
+  projects: ReadonlyArray<ProjectRef>,
+): ReadonlyArray<RoomFolderRow> {
+  return roomFolderIds(room).map((projectId) => ({
+    projectId,
+    title: projects.find((project) => project.id === projectId)?.title ?? null,
+    home: projectId === room.projectId,
+  }));
+}
+
+/** Projects a room could still add: live, unarchived, and not already one of its folders. */
+export function addableRoomFolders<
+  Project extends ProjectRef & { readonly archivedAt?: string | null },
+>(
+  room: Pick<Room, "projectId" | "folders">,
+  projects: ReadonlyArray<Project>,
+): ReadonlyArray<Project> {
+  const folders = roomFolderIds(room);
+  return projects.filter(
+    (project) => !folders.includes(project.id) && (project.archivedAt ?? null) === null,
+  );
+}
+
+/** The folder a member's current thread works in; members from older servers work at home. */
+export function memberCurrentFolder(
+  member: Pick<RoomMember, "threadId" | "threads">,
+  room: Pick<Room, "projectId">,
+): ProjectId {
+  return (
+    member.threads.find((thread) => thread.threadId === member.threadId)?.projectId ??
+    room.projectId
+  );
 }
