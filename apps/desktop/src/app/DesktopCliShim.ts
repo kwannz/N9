@@ -10,6 +10,7 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 // AppImage mounts change each run; the launcher must mount the image itself.
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
+// Kept word for word: every build, older ones included, recognizes its own launchers by it.
 export const MARKER = "Written by T4: runs the desktop app's bundled t4 CLI.";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
@@ -160,7 +161,15 @@ export const renderCliShim = (input: {
   ].join("\n");
 };
 
+/** The launcher `n9` runs. Older builds wrote it as `t4`, which now forwards to it. */
 export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
+  environment.path.join(
+    environment.baseDir,
+    "bin",
+    environment.platform === "win32" ? "n9.cmd" : "n9",
+  );
+
+export const legacyLauncherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
   environment.path.join(
     environment.baseDir,
     "bin",
@@ -190,7 +199,7 @@ export const install = Effect.gen(function* () {
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
     if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
-      yield* logWarning("leaving a t4 launcher the app did not write", { shimPath });
+      yield* logWarning("leaving an n9 launcher the app did not write", { shimPath });
       return Option.none<string>();
     }
     if (Option.getOrUndefined(existing) !== content) {
@@ -199,24 +208,32 @@ export const install = Effect.gen(function* () {
       const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
       yield* fs.writeFileString(staging, content, { mode: 0o755 });
       yield* fs.rename(staging, shimPath);
-      yield* logInfo("installed t4 launcher", { shimPath });
+      yield* logInfo("installed n9 launcher", { shimPath });
     }
+    // `t4` forwards to `n9`, so links and scripts made by older builds keep working. Only a file
+    // an app wrote (it carries the marker) or a link is replaced.
+    const legacy = legacyLauncherPath(environment);
+    const legacyLink = yield* fs.readLink(legacy).pipe(Effect.option);
+    const legacyContent = yield* fs.readFileString(legacy).pipe(Effect.option);
+    const legacyExists = yield* fs.exists(legacy).pipe(Effect.orElseSucceed(() => true));
+    const replaceable =
+      (!legacyExists && Option.isNone(legacyLink)) ||
+      Option.isSome(legacyLink) ||
+      (Option.isSome(legacyContent) && legacyContent.value.includes(MARKER));
     if (windows) {
-      // Windows puts this folder on PATH, so `n9`, the command's new name, needs its own shim.
-      const alias = path.join(path.dirname(shimPath), "n9.cmd");
-      const aliasContent = `@echo off\r\nrem ${MARKER}\r\n"%~dp0t4.cmd" %*\r\n`;
-      const current = yield* fs.readFileString(alias).pipe(Effect.option);
-      if (
-        Option.isNone(current) ||
-        (current.value !== aliasContent && current.value.includes(MARKER))
-      ) {
-        yield* fs.writeFileString(alias, aliasContent);
+      const forward = `@echo off\r\nrem ${MARKER}\r\n"%~dp0n9.cmd" %*\r\n`;
+      if (replaceable && Option.getOrUndefined(legacyContent) !== forward) {
+        yield* fs.writeFileString(legacy, forward);
       }
+    } else if (replaceable && Option.getOrUndefined(legacyLink) !== "n9") {
+      const staging = `${legacy}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+      yield* fs.symlink("n9", staging);
+      yield* fs.rename(staging, legacy);
     }
     return Option.some(shimPath);
   }).pipe(
     Effect.catchCause((cause) =>
-      logWarning("could not install t4 launcher", { shimPath, cause: Cause.pretty(cause) }).pipe(
+      logWarning("could not install n9 launcher", { shimPath, cause: Cause.pretty(cause) }).pipe(
         Effect.as(Option.none<string>()),
       ),
     ),

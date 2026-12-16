@@ -108,14 +108,17 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
 };
 
 it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
-  it.effect("links the launcher onto PATH and removes only that link", () =>
+  it.effect("links n9 and t4 onto PATH and removes only those links", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const command = yield* commandIn({ home, env });
-      const link = path.join(home, ".local", "bin", "t4");
+      const link = path.join(home, ".local", "bin", "n9");
+      const legacyLink = path.join(home, ".local", "bin", "t4");
+      const launcher = path.join(home, ".t4", "bin", "n9");
+      const legacyLauncher = path.join(home, ".t4", "bin", "t4");
 
       expect(yield* command.state).toEqual({
         supported: true,
@@ -127,11 +130,12 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* command.state).installedPath).toBe(link);
       const installed = yield* command.install;
       expect(installed.installedPath).toBe(link);
-      expect(installed.launcherPath).toBe(path.join(home, ".t4", "bin", "t4"));
+      expect(installed.launcherPath).toBe(launcher);
       expect(installed.pathSetup).toEqual({ file: "~/.zshrc", added: false });
-      expect(yield* fs.readLink(link)).toBe(path.join(home, ".t4", "bin", "t4"));
-      const alias = path.join(home, ".local", "bin", "n9");
-      expect(yield* fs.readLink(alias)).toBe(path.join(home, ".t4", "bin", "t4"));
+      expect(yield* fs.readLink(link)).toBe(launcher);
+      expect(yield* fs.readLink(legacyLink)).toBe(launcher);
+      // Links made by older builds lead to the launcher's old name, which forwards to it.
+      expect(yield* fs.readLink(legacyLauncher)).toBe("n9");
       expect((yield* command.install).installedPath).toBe(link);
 
       // Add to PATH appends one line, once, and keeps a final line with no newline intact.
@@ -150,8 +154,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
 
       expect((yield* command.uninstall).installedPath).toBeNull();
       expect(yield* fs.exists(link)).toBe(false);
-      expect(yield* fs.exists(alias)).toBe(false);
-      expect(yield* fs.exists(path.join(home, ".t4", "bin", "t4"))).toBe(true);
+      expect(yield* fs.exists(legacyLink)).toBe(false);
+      expect(yield* fs.exists(launcher)).toBe(true);
       // Removed stays removed: first launch never installs again.
       yield* command.installOnFirstLaunch;
       expect(yield* fs.exists(link)).toBe(false);
@@ -162,10 +166,10 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* later.install;
       yield* later.uninstall;
       yield* later.installOnFirstLaunch;
-      expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "t4"))).toBe(false);
+      expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "n9"))).toBe(false);
 
-      // An app that ran before left its settings or launcher. Its user may have removed t4 or
-      // chosen another, so first launch leaves it to Settings, where Install still works.
+      // An app that ran before left its settings or launcher. Its user may have removed the command
+      // or chosen another, so first launch leaves it to Settings, where Install still works.
       for (const left of ["userdata/desktop-settings.json", "bin/t4"]) {
         const upgradedHome = yield* fs.makeTempDirectoryScoped();
         const leftFile = path.join(upgradedHome, ".t4", left);
@@ -173,52 +177,100 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         yield* fs.writeFileString(leftFile, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
         const upgraded = yield* commandIn({ home: upgradedHome, env });
         yield* upgraded.installOnFirstLaunch;
-        const upgradedLink = path.join(upgradedHome, ".local", "bin", "t4");
+        const upgradedLink = path.join(upgradedHome, ".local", "bin", "n9");
         expect(yield* fs.exists(upgradedLink)).toBe(false);
         expect((yield* upgraded.install).installedPath).toBe(upgradedLink);
       }
+
+      // An install by a build from before `n9`: its `t4` launcher and a `t4` link to it. The next
+      // launch makes `n9` the launcher and links both names to it.
+      const migratedHome = yield* fs.makeTempDirectoryScoped();
+      const oldLauncher = path.join(migratedHome, ".t4", "bin", "t4");
+      const oldLink = path.join(migratedHome, ".local", "bin", "t4");
+      const newLauncher = path.join(migratedHome, ".t4", "bin", "n9");
+      const newLink = path.join(migratedHome, ".local", "bin", "n9");
+      const writeOldBuild = Effect.gen(function* () {
+        yield* fs.remove(oldLauncher, { force: true });
+        yield* fs.writeFileString(oldLauncher, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
+        yield* fs.remove(oldLink, { force: true });
+        yield* fs.symlink(oldLauncher, oldLink);
+      });
+      yield* fs.makeDirectory(path.dirname(oldLauncher), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(oldLink), { recursive: true });
+      yield* fs.writeFileString(path.join(migratedHome, ".t4", "cli-command-first-launch"), "");
+      yield* writeOldBuild;
+      const migrated = yield* commandIn({ home: migratedHome, env });
+      expect((yield* migrated.state).installedPath).toBe(oldLink);
+      const expectMigrated = Effect.gen(function* () {
+        expect(yield* fs.readLink(newLink)).toBe(newLauncher);
+        expect(yield* fs.readLink(oldLink)).toBe(newLauncher);
+        expect(yield* fs.readLink(oldLauncher)).toBe("n9");
+        expect(yield* fs.readFileString(newLauncher)).toContain(DesktopCliShim.MARKER);
+        expect((yield* migrated.state).installedPath).toBe(newLink);
+      });
+      yield* migrated.installOnFirstLaunch;
+      yield* expectMigrated;
+      // An older build run again rewrites its `t4` launcher and link; `n9` keeps working, and
+      // the next launch of this build puts both back.
+      yield* writeOldBuild;
+      expect(yield* fs.readLink(newLink)).toBe(newLauncher);
+      yield* migrated.installOnFirstLaunch;
+      yield* expectMigrated;
+      yield* migrated.uninstall;
+      expect(yield* fs.exists(newLink)).toBe(false);
+      expect(yield* fs.readLink(oldLink).pipe(Effect.isSuccess)).toBe(false);
     }),
   );
 
-  it.effect("never replaces or removes a t4 it did not create", () =>
+  it.effect("never replaces or removes an n9 or t4 it did not create", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const command = yield* commandIn({ home, env });
-      const theirs = path.join(home, ".local", "bin", "t4");
+      const theirs = path.join(home, ".local", "bin", "n9");
+      const theirT4 = path.join(home, ".local", "bin", "t4");
       yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
-      yield* fs.writeFileString(theirs, "npm's t4\n");
+      yield* fs.writeFileString(theirs, "their n9\n");
+      yield* fs.writeFileString(theirT4, "npm's t4\n");
       yield* fs.makeDirectory(path.join(home, "bin"), { recursive: true });
-      yield* fs.symlink(path.join(home, "gone"), path.join(home, "bin", "t4"));
+      yield* fs.symlink(path.join(home, "gone"), path.join(home, "bin", "n9"));
 
       const error = yield* Effect.flip(command.install);
-      expect(error.message).toContain("Another t4 command is already in");
+      expect(error.message).toContain("Another n9 command is already in");
       yield* command.uninstall;
-      expect(yield* fs.readFileString(theirs)).toBe("npm's t4\n");
-      expect(yield* fs.readLink(path.join(home, "bin", "t4"))).toBe(path.join(home, "gone"));
+      expect(yield* fs.readFileString(theirs)).toBe("their n9\n");
+      expect(yield* fs.readFileString(theirT4)).toBe("npm's t4\n");
+      expect(yield* fs.readLink(path.join(home, "bin", "n9"))).toBe(path.join(home, "gone"));
 
-      // A fresh install beside someone else's t4 (even off PATH or a dangling link) adds no second
-      // t4 in ~/bin.
+      // Someone else's t4 alone is left alone, and n9 is installed beside it.
+      yield* fs.remove(theirs);
+      expect((yield* command.install).installedPath).toBe(theirs);
+      expect(yield* fs.readFileString(theirT4)).toBe("npm's t4\n");
+      yield* command.uninstall;
+      expect(yield* fs.readFileString(theirT4)).toBe("npm's t4\n");
+
+      // A fresh install beside someone else's n9 (even off PATH or a dangling link) adds no second
+      // n9 in ~/bin.
       for (const dangling of [false, true]) {
         const besideHome = yield* fs.makeTempDirectoryScoped();
-        const other = path.join(besideHome, ".local", "bin", "t4");
+        const other = path.join(besideHome, ".local", "bin", "n9");
         yield* fs.makeDirectory(path.dirname(other), { recursive: true });
         yield* dangling
           ? fs.symlink(path.join(besideHome, "gone"), other)
-          : fs.writeFileString(other, "npm's t4\n");
+          : fs.writeFileString(other, "their n9\n");
         yield* (yield* commandIn({ home: besideHome })).installOnFirstLaunch;
-        expect(yield* fs.exists(path.join(besideHome, "bin", "t4"))).toBe(false);
+        expect(yield* fs.exists(path.join(besideHome, "bin", "n9"))).toBe(false);
       }
 
-      const launcher = path.join(home, ".t4", "bin", "t4");
-      yield* fs.writeFileString(launcher, "npm's t4\n");
+      const launcher = path.join(home, ".t4", "bin", "n9");
+      yield* fs.writeFileString(launcher, "their n9\n");
       env.PATH = path.dirname(launcher);
       expect(yield* command.state).toMatchObject({ onPath: false, shadowedBy: launcher });
       expect((yield* Effect.flip(command.install)).message).toContain("Could not set up");
       yield* command.uninstall;
-      expect(yield* fs.readFileString(launcher)).toBe("npm's t4\n");
+      expect(yield* fs.readFileString(launcher)).toBe("their n9\n");
     }),
   );
 
@@ -238,9 +290,13 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       registry.failReads = false;
       const launcherDir = DesktopCliShim.launcherPath(
         environmentFor(yield* Path.Path, { home, baseDir: `${home}/.t4`, platform: "win32" }),
-      ).replace(/[\\/]t4\.cmd$/, "");
+      ).replace(/[\\/]n9\.cmd$/, "");
       yield* command.install;
       expect(registry.path).toBe(`${userPath};${launcherDir}`);
+      // t4.cmd beside it calls n9.cmd, for scripts from before the rename.
+      const legacyShim = yield* fs.readFileString(`${launcherDir}/t4.cmd`);
+      expect(legacyShim).toContain('"%~dp0n9.cmd" %*');
+      expect(legacyShim).toContain(DesktopCliShim.MARKER);
       yield* command.uninstall;
       expect(registry.path).toBe(userPath);
 
