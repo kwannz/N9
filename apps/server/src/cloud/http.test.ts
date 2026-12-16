@@ -132,14 +132,19 @@ const linkProofClient = Effect.gen(function* () {
     payload: unknown,
     headers?: Record<string, string>,
     origin = NON_LOOPBACK_ORIGIN,
+    remoteAddress?: string,
   ) =>
     Effect.promise(() =>
       handler(
-        new Request(`${origin}${path}`, {
-          method: "POST",
-          headers: { "content-type": "application/json", ...headers },
-          body: JSON.stringify(payload),
-        }),
+        Object.assign(
+          new Request(`${origin}${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...headers },
+            body: JSON.stringify(payload),
+          }),
+          // Stands in for the TCP peer a Node server request carries.
+          remoteAddress === undefined ? {} : { remoteAddress },
+        ),
       ),
     );
   const exchange = Effect.fnUntraced(function* (credential: string, scope?: string) {
@@ -314,11 +319,20 @@ describe("link proof over a non-loopback transport", () => {
   it.effect("requires relay configuration permission for credential-free open access", () =>
     Effect.gen(function* () {
       const { post } = yield* linkProofClient;
+      // This server listens on 0.0.0.0, so a loopback Host alone is not a local caller.
+      const unknownPeer = yield* post(
+        "/api/connect/link-proof",
+        proofRequest,
+        { host: "127.0.0.1:3773" },
+        "http://127.0.0.1:3773",
+      );
+      expect(unknownPeer.status).toBe(401);
       const response = yield* post(
         "/api/connect/link-proof",
         proofRequest,
         { host: "127.0.0.1:3773" },
         "http://127.0.0.1:3773",
+        "127.0.0.1",
       );
       expect(response.status).toBe(403);
       expect(yield* responseJson(response)).toMatchObject({
