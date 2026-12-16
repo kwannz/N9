@@ -23997,5 +23997,12 @@
   "c3bc8d5317a3c1e0": "Den här värden bevisade inte identiteten i sin parkopplingslänk. Parkoppla den här enheten igen.",
   "8f00fcf600341b1a": "Den sparade krypteringsnyckeln för den här anslutningen är ogiltig. Parkoppla den här enheten igen.",
   "3aaf0f98a133a356": "Den här appen kan inte öppna krypterade anslutningar till den här värden.",
-  "1d6f9bffcbc4e512": "Parkopplingslänkens krypteringsnyckel är ogiltig."
+  "1d6f9bffcbc4e512": "Parkopplingslänkens krypteringsnyckel är ogiltig.",
+  "12dffb4c542f0e4e": "Modell och API-användning",
+  "4bdf0aedb6ffaa73": [["count"], " in"],
+  "c34e4bc7ca372af2": [["count"], " ut"],
+  "7022622d8e52b81f": "Token som konversationen upptar i modellens kontextfönster.",
+  "d909e6fa48a76946": "Senaste turen",
+  "d245c1a9f5b17880": "Token, tid och kostnad som leverantören rapporterade för den senaste turen.",
+  "7cd12f333f374c49": "Leverantören rapporterar användningen efter första turen."
 }

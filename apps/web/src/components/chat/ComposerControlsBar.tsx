@@ -6,6 +6,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import { ComposerModelInfo } from "./ComposerModelInfo";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -333,6 +334,15 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+
+      <ComposerModelInfo
+        environmentId={environmentId}
+        instanceId={selectedInstanceId}
+        model={selectedModel}
+        instanceEntries={providerInstanceEntries}
+        contextWindow={contextWindow}
+        size={controlSize}
+      />
 
       {showScent ? (
         <div
