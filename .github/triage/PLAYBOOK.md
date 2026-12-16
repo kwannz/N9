@@ -23,7 +23,7 @@ the server process is currently running, and the exact paths for state, logs, an
 the database.
 
 Its triage CLI version (called "Installed version" in older context files) is only
-the version of the `t4` that ran `t4 triage`. It is often not the build the bug
+the version of the `n9` that ran `n9 triage`. It is often not the build the bug
 happened on: `npx t4 triage` runs whatever `t4` npm resolves, while the user may
 run the desktop app, the background service, or a nightly. The server process line
 gives the local server's version when the server recorded one.
@@ -65,7 +65,7 @@ Diagnosis grounded in source beats guessing.
 First establish the shape of the install, because the same symptom points at
 different code depending on it:
 
-- How is N9 running on this machine: `npx t4 serve` in a terminal, the
+- How is N9 running on this machine: `n9 serve` in a terminal, the
   background service, or the desktop app?
 - Which surface is the user connecting from: the local web app, the desktop app
   against a local server, the desktop app against a remote server, or the mobile

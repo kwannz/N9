@@ -21,9 +21,13 @@ for (const name of Object.keys(process.env)) {
   delete process.env[name];
 }
 
-// The package is still named t4; its `n9` bin is the new command name.
+// The package is still named t4; its `n9` bin is the new command name. `npx t4` can only run the
+// `t4` bin, so runners (npx, pnpm dlx, bunx) get no notice.
+const entry = (process.argv[1] ?? "").replaceAll("\\", "/");
 if (
-  path.basename(process.argv[1] ?? "").replace(/\.(?:cmd|mjs)$/i, "") === "t4" &&
+  path.basename(entry).replace(/\.(?:cmd|mjs)$/i, "") === "t4" &&
+  process.env.npm_command !== "exec" &&
+  !/\/_npx\/|\/dlx\/|\/\.bun\/install\/cache\/|\/bunx-/.test(entry) &&
   process.stderr.isTTY &&
   !/^(?:__|acp-mcp-|-)/.test(process.argv[2] ?? "")
 ) {
@@ -175,7 +179,7 @@ function publish(staging, dir) {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     throw new Error(
-      `another t4 is installing ${version}. If none is running, delete ${lock} and try again.`,
+      `another N9 is installing ${version}. If none is running, delete ${lock} and try again.`,
       { cause: error },
     );
   }
@@ -271,7 +275,7 @@ function executableError(key, detail) {
 }
 
 function fail(error) {
-  process.stderr.write(`t4: ${error.message}\n`);
+  process.stderr.write(`n9: ${error.message}\n`);
   process.exit(1);
 }
 

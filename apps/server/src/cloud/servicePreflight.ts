@@ -111,7 +111,7 @@ export function runServicePreflight(input: {
       // A stale `t4` earlier on PATH (an old npm/nvm global) makes `n9 service install`
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
-        `The installed service launcher speaks protocol ${launcherProtocol}, but t4@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
+        `The installed service launcher speaks protocol ${launcherProtocol}, but N9 ${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
         `On the server machine, install this exact CLI: \`curl -fsSL https://t4.codes/install.sh | T4CODE_VERSION=${version} sh\`.`,
         `Check that \`n9 --version\` prints ${version} and that \`which -a t4\` lists no older t4 (such as an npm or nvm install) first, then run \`~/.local/bin/t4 service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `n9 service update` only repairs the service with whichever CLI runs it.",
@@ -124,7 +124,7 @@ export function runServicePreflight(input: {
     return {
       status: "blocked",
       version,
-      reason: `Could not read this database to confirm t4@${version} supports it.`,
+      reason: `Could not read this database to confirm N9 ${version} supports it.`,
     };
   }
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };

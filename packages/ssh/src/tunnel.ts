@@ -497,7 +497,7 @@ if [ -n "$T4_NODE_SCRIPT_PATH" ]; then
 fi
 T4_ARCHIVE_VERSION=@@T4_ARCHIVE_VERSION@@
 if [ -z "$T4_ARCHIVE_VERSION" ]; then
-  printf 'No t4 release version was provided for the remote runtime.\\n' >&2
+  printf 'No N9 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
 T4_SYSTEM_EXECUTABLE="$(command -v t4 2>/dev/null || true)"
@@ -508,7 +508,7 @@ if [ -n "$T4_SYSTEM_EXECUTABLE" ] && T4_SYSTEM_VERSION="$("$T4_SYSTEM_EXECUTABLE
   exec "$T4_SYSTEM_EXECUTABLE" "$@"
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
-# Unpacked into the pinned-runtime layout so \`t4 service install\` reuses it.
+# Unpacked into the pinned-runtime layout so \`n9 service install\` reuses it.
 T4_RELEASE_BASE_URL=@@T4_RELEASE_BASE_URL@@
 T4_RELEASE_BASE_URL_SHOWN=@@T4_RELEASE_BASE_URL_SHOWN@@
 T4_RUNTIME_DIR="$HOME/.t4/runtime/versions/$T4_ARCHIVE_VERSION"
@@ -542,7 +542,7 @@ if ! t4_runtime_ready; then
       fi
     fi
     if [ "$T4_LOCK_WAITED" -ge @@T4_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then
-      printf 'Another t4 %s installation has held %s for too long.\\n' "$T4_ARCHIVE_VERSION" "$T4_LOCK" >&2
+      printf 'Another N9 %s installation has held %s for too long.\\n' "$T4_ARCHIVE_VERSION" "$T4_LOCK" >&2
       exit 1
     fi
     sleep 1
@@ -561,7 +561,7 @@ if ! t4_runtime_ready; then
       case "$(uname -m)" in x86_64|amd64) T4_PLATFORM_KEY="win32-x64" ;; esac ;;
   esac
   if [ -z "\${T4_PLATFORM_KEY:-}" ]; then
-    printf 'Remote host %s has no t4 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1
+    printf 'Remote host %s has no N9 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1
   fi
   if [ "$T4_PLATFORM_KEY" = "win32-x64" ]; then
     T4_ARCHIVE="t4-$T4_ARCHIVE_VERSION-$T4_PLATFORM_KEY.zip"
@@ -624,7 +624,7 @@ if ! t4_runtime_ready; then
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
   if ! "$T4_STAGING/$T4_EXE_NAME" --version >/dev/null 2>&1; then
-    printf 'The t4 %s executable does not run on this host.\\n' "$T4_ARCHIVE_VERSION" >&2; exit 1
+    printf 'The N9 %s executable does not run on this host.\\n' "$T4_ARCHIVE_VERSION" >&2; exit 1
   fi
   printf '%s\\n' "$T4_ARCHIVE_VERSION" > "$T4_STAGING/.install-complete"
   rm -rf "$T4_RUNTIME_DIR"
@@ -1270,7 +1270,7 @@ export class SshInvalidArchiveVersionError extends Schema.TaggedError<SshInvalid
   { archiveVersion: Schema.String },
 ) {
   override get message(): string {
-    return `'${this.archiveVersion}' is not an exact t4 version and cannot name a runtime directory.`;
+    return `'${this.archiveVersion}' is not an exact N9 version and cannot name a runtime directory.`;
   }
 }
 
@@ -1294,7 +1294,7 @@ export class SshMissingRunnerError extends Schema.TaggedError<SshMissingRunnerEr
   {},
 ) {
   override get message(): string {
-    return "A remote t4 runner needs an archive version or a node script path.";
+    return "A remote N9 runner needs an archive version or a node script path.";
   }
 }
 

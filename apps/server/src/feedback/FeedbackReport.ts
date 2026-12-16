@@ -12,7 +12,7 @@ export const FEEDBACK_TRACE_TURNS = 5;
 
 const reportFields = {
   kind: AgentFeedbackKind,
-  subject: Schema.String.annotate({ description: "N9 tool name, `t4` command, or `general`." }),
+  subject: Schema.String.annotate({ description: "N9 tool name, `n9` command, or `general`." }),
   expected: FeedbackText,
   actual: FeedbackText,
   workaround: FeedbackText.annotate({ description: "What you did instead, or empty." }),
@@ -81,7 +81,7 @@ export type FeedbackSource = "mcp" | "cli";
 
 // Requested reports count when their card is shown, unprompted ones when stored.
 export const MAX_REPORTS_PER_TURN = 3;
-// Reports from no turn, such as `t4 feedback`, have no turn to count in.
+// Reports from no turn, such as `n9 feedback`, have no turn to count in.
 export const MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR = 10;
 
 // One machine sends a problem (a subject and the failed call it follows) once in this long, so a
@@ -124,10 +124,10 @@ export class FeedbackStorageError extends Schema.TaggedError<FeedbackStorageErro
   }
 }
 
-/** The MCP client label `t4 feedback` signs in with, so its reports count as `cli`. */
+/** The MCP client label `n9 feedback` signs in with, so its reports count as `cli`. */
 export const FEEDBACK_CLI_CLIENT_LABEL = "t4 feedback cli";
 
-/** Listed `t4` command paths a report may name. */
+/** Listed `n9` command paths a report may name. */
 const T4_CLI_COMMANDS: ReadonlyArray<string> = [
   "n9",
   "n9 help",
@@ -241,7 +241,7 @@ export const resolveT4ToolName = (name: string, toolNames: ReadonlyArray<string>
 };
 
 /**
- * The stored subject: an N9 tool, a `t4` command, or `general` for anything else. An agent names
+ * The stored subject: an N9 tool, an `n9` command, or `general` for anything else. An agent names
  * what it had trouble with, such as a bundled CLI; refusing that loses the report, and storing it
  * would send its free text.
  */

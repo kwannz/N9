@@ -722,7 +722,7 @@ export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootSer
   },
 ) {
   override get message(): string {
-    return `Refusing to replace t4@${this.installedVersion} with older t4@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
+    return `Refusing to replace N9 ${this.installedVersion} with older N9 ${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
   }
 }
 

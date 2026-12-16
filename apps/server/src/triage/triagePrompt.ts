@@ -27,7 +27,7 @@ the server process is currently running, and the exact paths for state, logs, an
 the database.
 
 Its triage CLI version (called "Installed version" in older context files) is only
-the version of the \`t4\` that ran \`t4 triage\`. It is often not the build the bug
+the version of the \`n9\` that ran \`n9 triage\`. It is often not the build the bug
 happened on: \`npx t4 triage\` runs whatever \`t4\` npm resolves, while the user may
 run the desktop app, the background service, or a nightly. The server process line
 gives the local server's version when the server recorded one.
@@ -69,7 +69,7 @@ Diagnosis grounded in source beats guessing.
 First establish the shape of the install, because the same symptom points at
 different code depending on it:
 
-- How is N9 running on this machine: \`npx t4 serve\` in a terminal, the
+- How is N9 running on this machine: \`n9 serve\` in a terminal, the
   background service, or the desktop app?
 - Which surface is the user connecting from: the local web app, the desktop app
   against a local server, the desktop app against a remote server, or the mobile
@@ -166,7 +166,7 @@ user's environment and evidence instead of filing a new issue. A confirmed
 duplicate with fresh evidence is more useful than a second thread.
 `;
 
-/** Where the session started: the `t4 triage` CLI, or "Triage an issue" in a client. */
+/** Where the session started: the `n9 triage` CLI, or "Triage an issue" in a client. */
 export type TriageEntry =
   | { readonly kind: "cli"; readonly cliVersion: string; readonly launchedAs: string }
   | { readonly kind: "app"; readonly client: string };
@@ -187,7 +187,7 @@ export const buildTriageSeedPrompt = (input: {
   readonly contextFilePath: string;
   readonly entry: TriageEntry;
 }) => `An N9 user is having a problem with their install and started this \
-session ${input.entry.kind === "cli" ? "with `t4 triage`" : "from the N9 app"}.
+session ${input.entry.kind === "cli" ? "with `n9 triage`" : "from the N9 app"}.
 
 Machine facts (versions, OS, paths, server liveness) are in the triage context file:
 
@@ -241,8 +241,8 @@ export interface TriageContextInput {
 const entryLines = (entry: TriageEntry) =>
   entry.kind === "cli"
     ? {
-        generatedBy: "`t4 triage`",
-        before: `- Triage CLI version: ${entry.cliVersion} (the \`t4\` that ran this command; the bug may have happened on another build)`,
+        generatedBy: "`n9 triage`",
+        before: `- Triage CLI version: ${entry.cliVersion} (the \`n9\` that ran this command; the bug may have happened on another build)`,
         after: `- CLI launched as: ${entry.launchedAs}`,
       }
     : {

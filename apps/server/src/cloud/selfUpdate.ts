@@ -124,7 +124,7 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
       references,
     });
     if (removed.length > 0) {
-      yield* Effect.logInfo("Removed unused t4 runtimes.", { versions: removed });
+      yield* Effect.logInfo("Removed unused N9 runtimes.", { versions: removed });
     }
     return removed;
   },
@@ -143,10 +143,10 @@ export function trackSwitchBlockReason(input: {
   if (!crossesReleaseTrack(input.serverVersion, input.targetVersion)) return null;
   const databaseMigration = input.databaseMigration();
   if (input.targetDatabaseMigration === undefined || databaseMigration === undefined) {
-    return `Cannot confirm this database works with t4@${input.targetVersion}. Switch tracks from Settings → About → Update track, which checks it first.`;
+    return `Cannot confirm this database works with N9 ${input.targetVersion}. Switch tracks from Settings → About → Update track, which checks it first.`;
   }
   return input.targetDatabaseMigration < databaseMigration
-    ? `This database has changes t4@${input.targetVersion} does not support yet; it stays on this release.`
+    ? `This database has changes N9 ${input.targetVersion} does not support yet; it stays on this release.`
     : null;
 }
 
@@ -238,7 +238,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
     const targetVersion = input.targetVersion.trim();
     if (!isExactServiceVersion(targetVersion)) {
-      return yield* failWith(`'${targetVersion}' is not an exact t4 version.`);
+      return yield* failWith(`'${targetVersion}' is not an exact N9 version.`);
     }
     if (compareExactServiceVersions(targetVersion, packageJson.version) <= 0) {
       return yield* failWith("Remote updates must select a newer server version.");
@@ -276,7 +276,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
           }
           if (mirror !== undefined && isUnpublishedRelease(error)) {
             return failWith(
-              `${mirror.organization}'s update mirror has no t4@${targetVersion} for this machine.`,
+              `${mirror.organization}'s update mirror has no N9 ${targetVersion} for this machine.`,
               error,
             );
           }
@@ -287,7 +287,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
             .filter((part) => part !== undefined)
             .join(" ");
           return failWith(
-            `Could not prepare t4@${targetVersion} while ${error.step}${downloadFailure ? ` (${downloadFailure})` : ""}.`,
+            `Could not prepare N9 ${targetVersion} while ${error.step}${downloadFailure ? ` (${downloadFailure})` : ""}.`,
             error,
           );
         }),

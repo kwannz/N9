@@ -164,7 +164,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
       !service.supported
         ? "unavailable"
         : service.installed
-          ? `installed · t4@${service.installedVersion ?? packageJson.version}`
+          ? `installed · N9 ${service.installedVersion ?? packageJson.version}`
           : "not installed",
     ],
     ...(setup.connect === null
@@ -391,7 +391,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     yield* printServeCommand("Background service unavailable.");
   } else {
     if (newer) {
-      yield* Console.log(`Keeping installed service version t4@${installedVersion}.`);
+      yield* Console.log(`Keeping installed service version N9 ${installedVersion}.`);
     }
     if (update && !interactive) {
       yield* Console.log("Updating N9. Running agent turns will stop.");

@@ -1,5 +1,5 @@
 /**
- * 职责：`t4 dynamic-workflow` 的 start/stop/resume/show/list 命令，经运行中服务器的 WS RPC 操作动态 workflow。
+ * 职责：`n9 dynamic-workflow` 的 start/stop/resume/show/list 命令，经运行中服务器的 WS RPC 操作动态 workflow。
  * 边界：不直接打开数据库或启动服务；没有服务器时明确报错。审批卡仍由线程呈现，CLI 可用 --approve 代答。
  * 不变量：CLI 只使用编排读写作用域；所有运行状态以服务器的 RPC 返回为准，不在本地缓存。
  */
@@ -130,7 +130,7 @@ const withServerAuth = Effect.fn("cli.dynamicWorkflow.withServerAuth")(function*
       environmentAuth.issueSession({
         scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
         subject: "cli",
-        label: "t4 dynamic workflow cli",
+        label: "n9 dynamic workflow cli",
         ttl: Duration.minutes(2),
       }),
       (issued) => environmentAuth.revokeSession(issued.sessionId).pipe(Effect.ignore),

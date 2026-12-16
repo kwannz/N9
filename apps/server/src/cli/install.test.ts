@@ -59,6 +59,8 @@ it.layer(NodeServices.layer)("n9 install", (it) => {
       yield* fs.symlink(older, link);
       const installed = yield* provide(installCli());
       assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+      assert.equal(yield* fs.readLink(path.join(path.dirname(link), "n9")), "t4");
+      assert.equal(installed.command, "n9");
       assert.isFalse(installed.onPath);
       assert.include(installed.pathCommand, "$HOME/bin");
 
@@ -69,11 +71,12 @@ it.layer(NodeServices.layer)("n9 install", (it) => {
       yield* fs.symlink(path.join(alias, "runtime/versions", VERSION, "t4"), link);
       const onPath = yield* provide(installCli(), { PATH: `/usr/bin:${path.join(root, "bin")}/` });
       assert.isTrue(onPath.onPath);
-      // Another t4 earlier on PATH still runs first, so `t4` would not run this one.
+      // Another n9 and t4 earlier on PATH still run first, so neither would run this one.
       const binDir = path.join(root, "bin");
       const otherBin = path.join(root, "other-bin");
       yield* fs.makeDirectory(otherBin);
       yield* fs.writeFileString(path.join(otherBin, "t4"), "", { mode: 0o755 });
+      yield* fs.writeFileString(path.join(otherBin, "n9"), "", { mode: 0o755 });
       const installIn = (cwd: string, PATH: string) =>
         provide(installCli().pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd)), {
           PATH,

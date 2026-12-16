@@ -233,7 +233,7 @@ export const uninstallCommand = Command.make("uninstall", {
   ),
 }).pipe(
   Command.withDescription(
-    "Remove t4 from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.",
+    "Remove N9 from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -268,10 +268,10 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
   if (!plan.service && plan.launchers.length === 0 && plan.runtimeDir === undefined) {
-    yield* Console.log(`Nothing to remove: t4 is not installed for ${input.baseDir}.`);
+    yield* Console.log(`Nothing to remove: N9 is not installed for ${input.baseDir}.`);
     if (!(yield* HostProcess.IsExecutable)) {
       yield* Console.log(
-        "  This t4 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t4`, or delete the checkout).",
+        "  This N9 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t4`, or delete the checkout).",
       );
     }
     yield* logLeftService(plan);
@@ -296,7 +296,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       });
     }
     const confirmed = yield* Prompt.run(
-      Prompt.Confirm({ message: "Remove t4 from this machine?", initial: false }),
+      Prompt.Confirm({ message: "Remove N9 from this machine?", initial: false }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     if (!confirmed) {
       yield* Console.log("Left as is.");
@@ -338,7 +338,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       yield* awaitDetachedSpawn(() => spawnWindowsRemoval(environment, runtimeDir)).pipe(
         Effect.mapError(notScheduled),
       );
-      yield* Console.log(`${runtimeDir} will be removed once t4 exits.`);
+      yield* Console.log(`${runtimeDir} will be removed once N9 exits.`);
     } else {
       yield* fs
         .remove(plan.runtimeDir, { recursive: true, force: true })
@@ -352,6 +352,6 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     }
   }
   yield* Console.log("");
-  yield* Console.log("t4 is uninstalled. Thanks for trying N9.");
+  yield* Console.log("N9 is uninstalled. Thanks for trying it.");
   yield* logLeftService(plan);
 });

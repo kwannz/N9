@@ -374,7 +374,7 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
   if (platformKey === undefined) {
     return yield* new PinnedRuntimeInstallError({
-      step: `selecting a t4 release archive for ${input.platform}-${input.arch}`,
+      step: `selecting an N9 release archive for ${input.platform}-${input.arch}`,
     });
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
@@ -383,7 +383,7 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
     input,
     feedBaseUrl,
     fileName,
-    "downloading the t4 release archive",
+    "downloading the N9 release archive",
     true,
     input.onProgress,
   );
@@ -391,11 +391,11 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   const digest = yield* Effect.tryPromise({
     try: () => crypto.subtle.digest("SHA-256", archive),
     catch: (cause) =>
-      new PinnedRuntimeInstallError({ step: "verifying the t4 release archive", cause }),
+      new PinnedRuntimeInstallError({ step: "verifying the N9 release archive", cause }),
   });
   if (Hex.encode(new Uint8Array(digest)) !== expected) {
     return yield* new PinnedRuntimeInstallError({
-      step: "verifying the t4 release archive checksum",
+      step: "verifying the N9 release archive checksum",
     });
   }
   return archive;
@@ -412,11 +412,11 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
     .writeFile(archivePath, archive)
     .pipe(
       Effect.mapError(
-        (cause) => new PinnedRuntimeInstallError({ step: "writing the t4 release archive", cause }),
+        (cause) => new PinnedRuntimeInstallError({ step: "writing the N9 release archive", cause }),
       ),
     );
   input.onProgress?.({ stage: "extract" });
-  const extractStep = "extracting the t4 release archive";
+  const extractStep = "extracting the N9 release archive";
   // Strip the archive's stem directory so the executable lands at <versionDir>/t4.
   yield* input.runner
     .run({
@@ -451,14 +451,14 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
     input,
     feedBaseUrl,
     CLI_RELEASE_CHECKSUMS_FILE,
-    "downloading the t4 release checksums",
+    "downloading the N9 release checksums",
     false,
   );
   const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
   const expected = checksums.get(fileName);
   if (expected === undefined) {
     return yield* new PinnedRuntimeInstallError({
-      step: `finding ${fileName} in the t4 release checksums`,
+      step: `finding ${fileName} in the N9 release checksums`,
     });
   }
   return { fileName, expected };
@@ -468,7 +468,7 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
 export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInstallError =>
   isPinnedRuntimeInstallError(error) &&
   (error.step.startsWith("finding ") ||
-    (error.step.startsWith("downloading the t4 release") &&
+    (error.step.startsWith("downloading the N9 release") &&
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.response?.status === 404));
 
@@ -484,7 +484,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         : resolveTrustedReleaseFeedUrl(rawFeedBaseUrl);
   if (feedBaseUrl === undefined) {
     return yield* new PinnedRuntimeInstallError({
-      step: "validating the t4 release feed URL",
+      step: "validating the N9 release feed URL",
       downloadHost: URL.parse(rawFeedBaseUrl ?? "")?.host,
     });
   }
@@ -506,7 +506,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
       const platformKey = cliArchivePlatformKey(input.platform, input.arch);
       if (platformKey === undefined) {
         return yield* new PinnedRuntimeInstallError({
-          step: `selecting a t4 release archive for ${input.platform}-${input.arch}`,
+          step: `selecting an N9 release archive for ${input.platform}-${input.arch}`,
         });
       }
       yield* publishedArchive(input, feedBaseUrl, platformKey);
@@ -1081,7 +1081,7 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
       Effect.andThen(fs.rename(versionDir, target)),
       Effect.andThen(Effect.sync(() => pruned.add(target))),
       Effect.catch((cause) =>
-        Effect.logWarning("Could not remove an unused t4 runtime.", { version, cause }),
+        Effect.logWarning("Could not remove an unused N9 runtime.", { version, cause }),
       ),
     );
   }
@@ -1116,7 +1116,7 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
         }),
       ),
       Effect.catch((cause) =>
-        Effect.logWarning("Could not remove an unused t4 runtime.", { target, cause }),
+        Effect.logWarning("Could not remove an unused N9 runtime.", { target, cause }),
       ),
     );
   }

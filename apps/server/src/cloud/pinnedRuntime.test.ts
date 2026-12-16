@@ -408,7 +408,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         validate: () => Effect.die("must not validate an unverified archive"),
       }).pipe(Effect.flip);
       assert.instanceOf(error, PinnedRuntimeInstallError);
-      assert.equal(error.step, "verifying the t4 release archive checksum");
+      assert.equal(error.step, "verifying the N9 release archive checksum");
       assert.deepEqual(commands, []);
       assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
     }),
@@ -526,7 +526,7 @@ it.layer(NodeServices.layer)("pinned runtime feed trust", (it) => {
         validate: () => Effect.void,
       }).pipe(Effect.flip);
       assert.instanceOf(error, PinnedRuntimeInstallError);
-      assert.equal(error.step, "validating the t4 release feed URL");
+      assert.equal(error.step, "validating the N9 release feed URL");
       assert.equal(error.downloadHost, "evil.example");
       assert.deepEqual(requested, []);
       assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime", "versions")));

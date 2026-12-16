@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-/** The launcher install.sh, `t4 install`, and `t4 update` write; exec by absolute path. */
+/** The launcher install.sh, `n9 install`, and `n9 update` write; exec by absolute path. */
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
 
@@ -118,7 +118,7 @@ async function installOver(input: {
   return { code: result.status, output: `${result.stdout}${result.stderr}`, target };
 }
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t4 command", () => {
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 command", () => {
   it("replaces only this home's own launchers and prints a PATH command", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-install-link-"));
     try {
@@ -196,7 +196,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t4 
         env: { HOME: root, PATH: `${binDir}/:/usr/bin:/bin` },
       });
       expect(slashed.code, slashed.output).toBe(0);
-      expect(slashed.output).toContain("Run t4 to use N9 here");
+      expect(slashed.output).toContain("Run n9 to use N9 here");
 
       // A relative folder is made absolute, so the PATH command never follows the working directory.
       const relative = await installOver({
@@ -233,7 +233,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t4 
   });
 });
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t4 command", () => {
+describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 n9 command", () => {
   it("replaces only its own t4.cmd, also in non-ASCII and bracketed paths", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-install-ps1-"));
     try {
@@ -274,10 +274,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t4
       const again = await installOver({ script: "install.ps1", home, binDir });
       expect(again.code, again.output).toBe(0);
 
-      // Another t4 first on PATH still runs, so the installer names this one in full.
+      // Another t4 and n9 first on PATH still run, so the installer names this one in full.
       const otherBin = NodePath.join(root, "other");
       await NodeFSP.mkdir(otherBin);
       await NodeFSP.writeFile(NodePath.join(otherBin, "t4.cmd"), "@echo off\r\n");
+      await NodeFSP.writeFile(NodePath.join(otherBin, "n9.cmd"), "@echo off\r\n");
       // Windows spells it Path; a second PATH key would be ambiguous.
       const pathKey =
         Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";

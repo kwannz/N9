@@ -1,4 +1,4 @@
-// 职责：t4 CLI 自更新命令：解析受信 Generic Feed 版本、下载校验、服务预检与 launcher 切换。
+// 职责：n9 CLI 自更新命令：解析受信 Generic Feed 版本、下载校验、服务预检与 launcher 切换。
 // 边界：受信 Feed 与本地 service/launcher；不改 RPC 契约，不发送 GitHub PAT 或接受任意镜像 URL。
 // 不变量：受信/HTTPS/重定向/降级校验全部 fail-closed；未显式 --allow-downgrade 时拒绝更旧版本。
 import * as HostProcess from "@n9tools/shared/HostProcess";
@@ -57,6 +57,8 @@ import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpda
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { CLI_NAME } from "../cliName.ts";
+import { ensureCliAlias } from "./install.ts";
 import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
@@ -98,7 +100,7 @@ const buildAuthenticatedUpdateCommand = (input: {
   readonly allowDowngrade?: boolean;
   readonly assumeYes?: boolean;
 }): string => {
-  const parts = ["t4", "update"];
+  const parts = [CLI_NAME, "update"];
   if (input.requestedVersion !== undefined) {
     parts.push(input.requestedVersion);
   } else if (input.channel !== undefined) {
@@ -137,21 +139,21 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
         if (githubToken !== undefined && (status === 401 || status === 403)) {
           return new CliUpdateError({
             reason:
-              "GitHub rejected the provided token while listing t4 releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+              "GitHub rejected the provided token while listing N9 releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
             cause: error,
           });
         }
-        return new CliUpdateError({ reason: "Could not list t4 releases.", cause: error });
+        return new CliUpdateError({ reason: "Could not list N9 releases.", cause: error });
       }),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
-        orElse: () => Effect.fail(new CliUpdateError({ reason: "Timed out listing t4 releases." })),
+        orElse: () => Effect.fail(new CliUpdateError({ reason: "Timed out listing N9 releases." })),
       }),
     );
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
         (cause) =>
-          new CliUpdateError({ reason: "The t4 release index had an unexpected shape.", cause }),
+          new CliUpdateError({ reason: "The N9 release index had an unexpected shape.", cause }),
       ),
     );
     const version = newestCliReleaseVersion(releases, channel, {
@@ -305,7 +307,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
         (cause) =>
-          new CliUpdateError({ reason: `Could not record the t4 launcher at ${launcher}.`, cause }),
+          new CliUpdateError({ reason: `Could not record the launcher at ${launcher}.`, cause }),
       ),
     );
 
@@ -334,7 +336,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
         Effect.mapError(
           (cause) =>
             new CliUpdateError({
-              reason: `Could not rewrite the t4 launcher at ${shimPath}.`,
+              reason: `Could not rewrite the launcher at ${shimPath}.`,
               cause,
             }),
         ),
@@ -356,7 +358,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       Effect.mapError(
         (cause) =>
           new CliUpdateError({
-            reason: `Could not repoint the t4 launcher at ${launcher}.`,
+            reason: `Could not repoint the launcher at ${launcher}.`,
             cause,
           }),
       ),
@@ -419,7 +421,7 @@ const updateFlags = {
   ...projectLocationFlags,
   channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
     Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this t4 was published on.",
+      "Release channel to follow. Defaults to the channel this N9 was published on.",
     ),
     Flag.optional,
   ),
@@ -454,7 +456,7 @@ export const updateCommand = Command.make("update", {
   version: versionArgument,
 }).pipe(
   Command.withDescription(
-    "Download a newer t4 and switch this machine to it, including the background service when one is installed.",
+    "Download a newer N9 and switch this machine to it, including the background service when one is installed.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -559,7 +561,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
   if (input.requestedVersion !== undefined && !isExactServiceVersion(input.requestedVersion)) {
     return yield* new CliUpdateError({
-      reason: `'${input.requestedVersion}' is not an exact t4 version.`,
+      reason: `'${input.requestedVersion}' is not an exact N9 version.`,
     });
   }
   if (!feed.ok) {
@@ -580,7 +582,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (targetChannel === "preview" && currentChannel !== "preview") {
     yield* Console.log(
       [
-        `t4@${targetVersion} is a preview build.`,
+        `N9 ${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
         `  will have to switch back to ${currentChannel} yourself with \`n9 update --channel ${currentChannel} --allow-downgrade\`.`,
@@ -624,14 +626,14 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (executableCurrent && serviceCurrent) {
     yield* Console.log(
       serviceVersion !== undefined
-        ? `t4 and its background service are already on ${targetVersion} (${targetChannel}).`
-        : `t4 is already on ${targetVersion} (${targetChannel}).`,
+        ? `N9 and its background service are already on ${targetVersion} (${targetChannel}).`
+        : `N9 is already on ${targetVersion} (${targetChannel}).`,
     );
     return;
   }
   if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
     return yield* new CliUpdateError({
-      reason: `t4@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
+      reason: `N9 ${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
     });
   }
 
@@ -704,7 +706,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
                 ? error
                 : new PinnedRuntimePreflightBlockedError({
                     version: targetVersion,
-                    reason: `t4@${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so t4 did not switch to it.`,
+                    reason: `N9 ${targetVersion} could not confirm it supports this database (its check exited with code ${error.exitCode}), so N9 did not switch to it.`,
                   }),
             ),
         }),
@@ -719,13 +721,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       if (mirror !== undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason: `${mirror.organization}'s update mirror has no t4@${targetVersion} for this machine.`,
+            reason: `${mirror.organization}'s update mirror has no N9 ${targetVersion} for this machine.`,
           }),
         );
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t4@${targetVersion} in the trusted update feed.`,
+          reason: `No release archive was found for N9 ${targetVersion} in the trusted update feed.`,
         }),
       );
     }),
@@ -761,7 +763,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       Effect.mapError(
         (error) =>
           new CliUpdateError({
-            reason: `t4@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
+            reason: `N9 ${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
           }),
       ),
     );
@@ -782,7 +784,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   progress.success(`Installed N9 ${targetVersion}`);
   if (Option.isSome(repointed)) {
-    yield* Console.log("  Run t4 to get started.\n");
+    const command = (yield* ensureCliAlias(repointed.value)) ? CLI_NAME : "t4";
+    yield* Console.log(`  Run ${command} to get started.\n`);
   } else {
     // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
     const entry =

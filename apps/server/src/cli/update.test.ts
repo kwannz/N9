@@ -662,7 +662,7 @@ it.layer(NodeServices.layer)("n9 update checks the database before switching", (
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
       failure:
-        "t4@0.1.8 could not confirm it supports this database (its check exited with code 1), so t4 did not switch to it.",
+        "N9 0.1.8 could not confirm it supports this database (its check exited with code 1), so N9 did not switch to it.",
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.

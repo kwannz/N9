@@ -9,7 +9,7 @@
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
 #   N9_HOME              N9 home directory (default: ~\.n9, or an existing pre-rename
 #                        ~\.t4, used in place while ~\.n9 is absent)
-#   N9_INSTALL_BIN_DIR   where t4.cmd and its n9.cmd alias go (default: ~\.local\bin)
+#   N9_INSTALL_BIN_DIR   where n9.cmd and its legacy t4.cmd go (default: ~\.local\bin)
 #   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
 #                        (default: https://t4.codes/t4; loopback allowed for local tests)
 #
@@ -44,7 +44,7 @@ $binDir = if ($env:T4CODE_INSTALL_BIN_DIR) { $env:T4CODE_INSTALL_BIN_DIR } else 
 $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
 
 function Fail([string] $message) {
-  Write-Error "t4 install: $message"
+  Write-Error "n9 install: $message"
   exit 1
 }
 if (-not (Test-TrustedFeedUrl $baseUrl)) {
@@ -199,7 +199,7 @@ if (-not $version) {
   $version = $tag.Substring(1)
 }
 if ($version -match '-preview\.') {
-  Write-Warning "t4 $version is a preview build. Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, and are never offered as updates. Set T4CODE_CHANNEL=stable (the default) for a supported build."
+  Write-Warning "N9 $version is a preview build. Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, and are never offered as updates. Set T4CODE_CHANNEL=stable (the default) for a supported build."
   if ($channel -ne "preview" -and -not $env:T4CODE_VERSION) {
     Fail "refusing a preview build that was not explicitly requested"
   }
@@ -226,7 +226,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
-        Fail "t4 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g t4@$version'"
+        Fail "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g t4@$version'"
       }
       throw
     }
@@ -262,7 +262,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
   }
 }
 
-Step "Setting up the t4 command..."
+Step "Setting up the n9 command..."
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 $shim = Join-Path $binDir "t4.cmd"
 # Replace only a shim that runs a version in this home; never the desktop app's or another t4.
@@ -285,10 +285,16 @@ if (Test-Path -LiteralPath $shim) {
 # UTF-8 without a BOM: cmd.exe reads the shim as-is, and ASCII would corrupt
 # non-ASCII characters in the user's home path.
 [System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 't4.exe')`" %*", (New-Object System.Text.UTF8Encoding $false))
-# `n9` is the new name: an alias that runs the t4.cmd beside it, never replacing another file.
+# Users run `n9`: a shim that runs the t4.cmd beside it, which every released `update` and cleanup
+# repoints and keeps. It never replaces another file; `t4` is the fallback then.
 $n9Shim = Join-Path $binDir "n9.cmd"
+$n9Content = "@echo off`r`n`"%~dp0t4.cmd`" %*"
 if (-not (Test-Path -LiteralPath $n9Shim)) {
-  [System.IO.File]::WriteAllText($n9Shim, "@echo off`r`n`"%~dp0t4.cmd`" %*", (New-Object System.Text.UTF8Encoding $false))
+  [System.IO.File]::WriteAllText($n9Shim, $n9Content, (New-Object System.Text.UTF8Encoding $false))
+}
+$command = "t4"
+if ((Test-Path -LiteralPath $n9Shim) -and [System.IO.File]::ReadAllText($n9Shim, [System.Text.Encoding]::UTF8) -eq $n9Content) {
+  $command = "n9"
 }
 # Pruning keeps what this shim points at; a background service cannot see $binDir otherwise.
 $launchers = Join-Path $t4Home "runtime\launchers"
@@ -304,16 +310,19 @@ if ($binDir.Contains(";")) {
 } else {
   # Either side may end in a separator. Trim only here: a drive root keeps its `\` for Join-Path.
   $added = ($env:PATH -split ";" | ForEach-Object { $_.TrimEnd('\', '/') }) -notcontains $binDir.TrimEnd('\', '/')
-  # `irm | iex` runs in the user's own session, so t4 works in this window right away.
+  # `irm | iex` runs in the user's own session, so n9 works in this window right away.
   # Last, so it never shadows another t4.
   if ($added) { $env:Path = "$env:Path;$binDir" }
+  # Another n9 earlier on PATH leaves `t4` as the name that runs this install.
+  $firstN9 = Get-Command n9 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($firstN9 -and [System.IO.Path]::GetFullPath($firstN9.Source) -ne [System.IO.Path]::GetFullPath($n9Shim)) { $command = "t4" }
   # A t4 earlier on PATH runs instead, so name this one in full.
   $first = Get-Command t4 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($first -and [System.IO.Path]::GetFullPath($first.Source) -ne [System.IO.Path]::GetFullPath($shimPath)) {
+  if ($command -eq "t4" -and $first -and [System.IO.Path]::GetFullPath($first.Source) -ne [System.IO.Path]::GetFullPath($shimPath)) {
     Write-Host "  Another t4 at $($first.Source) runs first, so run ${bold}& '$($shim.Replace("'", "''"))'$reset to use this one.`n"
   } elseif ($added) {
-    Write-Host "  Run ${bold}t4$reset to get started. For new windows, add $binDir to your PATH.`n"
+    Write-Host "  Run ${bold}$command$reset to get started. For new windows, add $binDir to your PATH.`n"
   } else {
-    Write-Host "  Run ${bold}t4$reset to use N9 here, or ${bold}t4 up$reset to use it from your other devices.`n"
+    Write-Host "  Run ${bold}$command$reset to use N9 here, or ${bold}$command up$reset to use it from your other devices.`n"
   }
 }

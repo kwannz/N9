@@ -10,7 +10,7 @@
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
 #   N9_HOME              N9 home directory (default: ~/.n9, or an existing pre-rename
 #                        ~/.t4, used in place while ~/.n9 is absent)
-#   N9_INSTALL_BIN_DIR   where the `t4` command and its `n9` alias go (default: ~/.local/bin)
+#   N9_INSTALL_BIN_DIR   where the `n9` command and its legacy `t4` name go (default: ~/.local/bin)
 #   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
 #                        (default: https://t4.codes/t4; loopback allowed for local tests)
 #
@@ -57,7 +57,7 @@ while [ "${bin_dir%/}" != "$bin_dir" ] && [ "$bin_dir" != / ]; do bin_dir="${bin
 case "$bin_dir" in /*) ;; *) bin_dir="$PWD/$bin_dir" ;; esac
 
 fail() {
-  printf '\nt4 install: %s\n' "$1" >&2
+  printf '\nn9 install: %s\n' "$1" >&2
   exit 1
 }
 trusted_feed_url "$base_url" || fail "T4CODE_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
@@ -247,7 +247,7 @@ fi
 case "$version" in
   *-preview.*)
     printf '%s\n' \
-      "t4 ${version} is a preview build." \
+      "N9 ${version} is a preview build." \
       "  Preview builds are cut by maintainers from unreleased branches to exercise the release" \
       "  pipeline. They can be broken, receive no fixes, and are never offered as updates." \
       "  Set T4CODE_CHANNEL=stable (the default) for a supported build." >&2
@@ -278,12 +278,12 @@ else
   fetch_status=0
   fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
   if [ "$fetch_status" -eq 44 ]; then
-    fail "t4 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g t4@${version}\`"
+    fail "N9 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g t4@${version}\`"
   elif [ "$fetch_status" -ne 0 ]; then
     fail "could not download the release checksums"
   fi
   expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
-  [ -n "$expected" ] || fail "t4 ${version} has no release archive for ${platform}-${arch}"
+  [ -n "$expected" ] || fail "N9 ${version} has no release archive for ${platform}-${arch}"
   download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
 
   step "Verifying the download..."
@@ -303,10 +303,10 @@ else
   trap - EXIT
 fi
 
-step "Setting up the t4 command..."
+step "Setting up the n9 command..."
 mkdir -p "$bin_dir"
 # Exec by absolute path: through a symlink, argv0 is the link, and the Cursor SDK looks for its
-# helpers beside it. t4 update and t4 install write the same script.
+# helpers beside it. n9 update and n9 install write the same script.
 nl='
 '
 launcher_head="#!/bin/sh${nl}exec '"
@@ -379,10 +379,13 @@ else
 fi
 rm -f "$launcher_tmp"
 trap - EXIT
-# `n9` is the new name: an alias of the `t4` launcher, never replacing anything that is not ours.
+# Users run `n9`: a link to the `t4` launcher, which every released `update` and cleanup repoints
+# and keeps. It never replaces anything that is not ours; `t4` is the fallback then.
 if [ ! -e "${bin_dir}/n9" ] && [ ! -L "${bin_dir}/n9" ]; then
   ln -s t4 "${bin_dir}/n9" 2>/dev/null || true
 fi
+command_name=t4
+[ "$(readlink "${bin_dir}/n9" 2>/dev/null || true)" != t4 ] || command_name=n9
 # Pruning keeps what this launcher points at; a background service cannot see bin_dir otherwise.
 launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/t4"
 launchers="${t4_home}/runtime/launchers"
@@ -397,7 +400,7 @@ read_from() {
     /*) case "$1" in *[!A-Za-z0-9_./-]*) ;; *) printf '%s' "$1" ;; esac ;;
   esac
 }
-# A command to paste for zsh, Linux bash, or fish, like `t4 install` prints. macOS bash reads only
+# A command to paste for zsh, Linux bash, or fish, like `n9 install` prints. macOS bash reads only
 # one of several startup files, so no single file is safe to change there.
 path_command=
 path_rest="$bin_dir"
@@ -425,17 +428,21 @@ fi
 # A PATH entry with a trailing slash gives `dir//t4`.
 first_t4="$(command -v t4 2>/dev/null | tr -s / || true)"
 case "$first_t4" in "" | "${bin_dir}/t4") first_t4= ;; esac
-if [ -n "$first_t4" ]; then
+# Likewise another n9, which leaves `t4` as the name that runs this install.
+first_n9="$(command -v n9 2>/dev/null | tr -s / || true)"
+case "$first_n9" in "" | "${bin_dir}/n9") ;; *) command_name=t4 ;; esac
+# With our n9 first, another t4 changes nothing for it.
+if [ -n "$first_t4" ] && [ "$command_name" = t4 ]; then
   shown="$(printf '%sx' "${bin_dir}/t4" | sed "s/'/'\\\\''/g")"
   printf "  Another t4 at %s runs first, so run %s'%s'%s to use this one.\\n\\n" "$first_t4" "$bold" "${shown%x}" "$reset"
 else
   case ":${PATH}:" in
-    *":${bin_dir}:"* | *":${bin_dir}/:"*) printf '  Run %st4%s to use N9 here.\n\n' "$bold" "$reset" ;;
+    *":${bin_dir}:"* | *":${bin_dir}/:"*) printf '  Run %s%s%s to use N9 here.\n\n' "$bold" "$command_name" "$reset" ;;
     *)
       if [ -n "$path_command" ]; then
-        printf '  %s is not on your PATH yet. Add it with:\n\n    %s\n\n  Then open a new terminal and run %st4%s.\n\n' "$bin_dir" "$path_command" "$bold" "$reset"
+        printf '  %s is not on your PATH yet. Add it with:\n\n    %s\n\n  Then open a new terminal and run %s%s%s.\n\n' "$bin_dir" "$path_command" "$bold" "$command_name" "$reset"
       else
-        printf '  Add %s to your PATH, then run %st4%s.\n\n' "$bin_dir" "$bold" "$reset"
+        printf '  Add %s to your PATH, then run %s%s%s.\n\n' "$bin_dir" "$bold" "$command_name" "$reset"
       fi
       ;;
   esac

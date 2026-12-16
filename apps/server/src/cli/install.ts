@@ -49,7 +49,38 @@ const standaloneRuntime = Effect.gen(function* () {
   return Option.some({ executable, versionsDir, runtimeDir });
 });
 
-/** Installs this runtime as the `t4` command the way the install scripts do, replacing only our own launcher. */
+/**
+ * `n9` is the command's new name: an alias beside a `t4` launcher, never replacing another file.
+ * True when the alias there runs that launcher.
+ */
+export const ensureCliAlias = Effect.fn("cli.install.ensureAlias")(function* (launcher: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const name = path.basename(launcher);
+  const windows = name.toLowerCase() === "t4.cmd";
+  if (!windows && name !== "t4") return false;
+  const alias = path.join(path.dirname(launcher), windows ? `${CLI_NAME}.cmd` : CLI_NAME);
+  const shim = `@echo off\r\n"%~dp0${name}" %*`;
+  const taken =
+    (yield* fs.exists(alias).pipe(Effect.orElseSucceed(() => true))) ||
+    Option.isSome(yield* fs.readLink(alias).pipe(Effect.option));
+  if (!taken) {
+    yield* (
+      windows ? fs.writeFileString(alias, shim, { flag: "wx" }) : fs.symlink(name, alias)
+    ).pipe(Effect.ignore);
+  }
+  return yield* (
+    windows
+      ? fs.readFileString(alias).pipe(Effect.map((content) => content === shim))
+      : fs.readLink(alias).pipe(Effect.map((target) => target === name))
+  ).pipe(Effect.orElseSucceed(() => false));
+});
+
+/**
+ * Installs this runtime as the `n9` command the way the install scripts do, replacing only our own
+ * launcher. The launcher file stays `t4`, which every released `update` and cleanup repoints and
+ * keeps; `n9` is a link to it.
+ */
 export const installCli = Effect.fn("cli.install.install")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -61,7 +92,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   if (Option.isNone(runtime)) {
     return yield* new CliInstallError({
       reason:
-        "Only the standalone t4 can install itself. Build it from this checkout, or use Settings in the desktop app.",
+        "Only the standalone n9 can install itself. Build it from this checkout, or use Settings in the desktop app.",
     });
   }
   const { executable, versionsDir, runtimeDir } = runtime.value;
@@ -146,18 +177,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     );
   }
 
-  // `n9` is the command's new name: an alias of the launcher above, never replacing another file.
-  const alias = path.join(binDir, windows ? `${CLI_NAME}.cmd` : CLI_NAME);
-  const aliasTaken =
-    (yield* fs.exists(alias).pipe(Effect.orElseSucceed(() => true))) ||
-    Option.isSome(yield* fs.readLink(alias).pipe(Effect.option));
-  if (!aliasTaken) {
-    yield* (
-      windows
-        ? fs.writeFileString(alias, `@echo off\r\n"%~dp0${name}" %*`, { flag: "wx" })
-        : fs.symlink(name, alias)
-    ).pipe(Effect.ignore);
-  }
+  const aliasIsOurs = yield* ensureCliAlias(link);
 
   // Pruning keeps what recorded launchers point at; a background service cannot see binDir otherwise.
   const recorded = path.join(
@@ -181,16 +201,20 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const same = (entry: string) => entry !== "" && normalize(entry) === normalize(binDir);
   const rawPath = environment.PATH ?? environment.Path ?? "";
   const entries = rawPath === "" ? [] : rawPath.split(windows ? ";" : ":");
-  let cwd = yield* Effect.catchDefect(HostProcess.WorkingDirectory, () => Effect.undefined);
-  // A t4 earlier on PATH runs instead, and an added folder goes last. Runner caches (npx's own
-  // .bin) are not installs.
-  const firstOther = Effect.gen(function* () {
+  const workingDirectory = yield* Effect.catchDefect(
+    HostProcess.WorkingDirectory,
+    () => Effect.undefined,
+  );
+  // A command of that name earlier on PATH runs instead, and an added folder goes last. Runner
+  // caches (npx's own .bin) are not installs.
+  const firstOther = Effect.fn("cli.install.firstOther")(function* (command: string) {
+    let cwd = workingDirectory;
     for (const entry of entries) {
       const absolute = path.isAbsolute(entry);
       if ((windows || absolute) && same(entry)) return null;
       const dir = absolute ? entry : windows || !cwd ? undefined : path.resolve(cwd, entry);
       if (dir === undefined || detectCliRunner(`${dir}/`) !== null) continue;
-      for (const name of windows ? ["t4.cmd", "t4.exe"] : ["t4"]) {
+      for (const name of windows ? [`${command}.cmd`, `${command}.exe`] : [command]) {
         const candidate = path.join(dir, name);
         if (!(yield* resolveCommandPath(candidate, { env: environment }))) continue;
         if (windows) return candidate;
@@ -202,10 +226,14 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     }
     return undefined;
   });
-  // null: this launcher runs first; a path: another t4 does; undefined: no t4 on PATH.
-  const found = yield* firstOther;
+  // Users run `n9` unless another `n9` would run instead; `t4` always reaches this launcher.
+  const n9 = aliasIsOurs ? yield* firstOther(CLI_NAME) : "";
+  const command = typeof n9 === "string" ? "t4" : CLI_NAME;
+  // null: this launcher runs first; a path: another command of that name does; undefined: none on PATH.
+  const found = typeof n9 === "string" ? yield* firstOther("t4") : n9;
   return {
     link,
+    command,
     onPath: found === null,
     shadowedBy: found ?? undefined,
     pathCommand:
@@ -232,7 +260,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
 const reportInstalled = Effect.fn("cli.install.report")(function* (
   installed: Effect.Success<ReturnType<typeof installCli>>,
 ) {
-  yield* Console.log(`Installed t4 ${packageJson.version} at ${installed.link}.`);
+  yield* Console.log(`Installed N9 ${packageJson.version} at ${installed.link}.`);
   if (installed.shadowedBy !== undefined) {
     const platform = yield* HostProcess.Platform;
     // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
@@ -242,24 +270,25 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
       `Another t4 at ${installed.shadowedBy} runs first, so run ${launcher} to use this one.`,
     );
   }
-  if (installed.onPath) return yield* Console.log("Run `t4` to get started.");
+  const run = `\`${installed.command}\``;
+  if (installed.onPath) return yield* Console.log(`Run ${run} to get started.`);
   if (installed.pathCommand === undefined) {
-    return yield* Console.log(`Add ${installed.binDir} to your PATH, then run \`t4\`.`);
+    return yield* Console.log(`Add ${installed.binDir} to your PATH, then run ${run}.`);
   }
   if ((yield* HostProcess.Platform) === "win32") {
     yield* Console.log(
       `${installed.binDir} is not on your PATH yet. In this PowerShell window, run:`,
     );
     yield* Console.log(`  ${installed.pathCommand}`);
-    return yield* Console.log("Then run `t4`. For new windows, add the folder to your PATH.");
+    return yield* Console.log(`Then run ${run}. For new windows, add the folder to your PATH.`);
   }
   yield* Console.log(`${installed.binDir} is not on your PATH yet. Add it with:`);
   yield* Console.log(`  ${installed.pathCommand}`);
-  yield* Console.log("Then open a new terminal and run `t4`.");
+  yield* Console.log(`Then open a new terminal and run ${run}.`);
 });
 
 export const installCommand = Command.make("install").pipe(
-  Command.withDescription("Install this version as the `t4` command."),
+  Command.withDescription("Install this version as the `n9` command (`t4` stays as an alias)."),
   Command.withHandler(() => installCli().pipe(Effect.flatMap(reportInstalled))),
 );
 
@@ -393,7 +422,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   const answer = yield* input.confirm.pipe(Effect.timeoutOption(PROMPT_TIMEOUT));
   if (Option.isNone(answer)) {
     yield* saveDecline;
-    yield* Console.log(`\nNo answer, so t4 was not installed. ${installHint}\n`);
+    yield* Console.log(`\nNo answer, so n9 was not installed. ${installHint}\n`);
     return true;
   }
   if (answer.value === undefined) return false;
@@ -405,7 +434,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   yield* installCli().pipe(
     Effect.flatMap(reportInstalled),
     Effect.catch((error) =>
-      Effect.andThen(saveDecline, Console.error(`Could not install t4: ${error.message}`)),
+      Effect.andThen(saveDecline, Console.error(`Could not install n9: ${error.message}`)),
     ),
   );
   yield* Console.log("");
@@ -414,7 +443,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
 
 export const confirmCliInstall = Prompt.run(
   Prompt.Confirm({
-    message: "Install the t4 command? Then you can run `t4` directly.",
+    message: "Install the n9 command? Then you can run `n9` directly.",
     initial: true,
   }),
 ).pipe(Effect.catchTags({ QuitError: () => Effect.void }));

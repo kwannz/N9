@@ -113,7 +113,7 @@ const withDescriptorServer = <A, E, R>(
     (server) => Effect.sync(() => server.close()),
   );
 
-describe("t4 pair", () => {
+describe("n9 pair", () => {
   it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
     withDescriptorServer(
       (origin) =>
@@ -309,7 +309,7 @@ describe("t4 pair", () => {
           readonly scopes: ReadonlyArray<string>;
         }>;
         assert.equal(credentials.length, 1);
-        assert.equal(credentials[0]?.label, "t4 pair");
+        assert.equal(credentials[0]?.label, "n9 pair");
         assert.deepEqual(credentials[0]?.scopes, AuthStandardClientScopes);
 
         // Phones pin this key, so it must survive across runs.

@@ -160,9 +160,9 @@ export function formatServiceChange(
   result: Extract<ServiceReconcileResult, { readonly changed: true }>,
 ): string {
   if (result.plan.handedOff === true) {
-    return `Service update to t4@${packageJson.version} queued. This session will disconnect.\nLog: ${result.plan.logPath}`;
+    return `Service update to N9 ${packageJson.version} queued. This session will disconnect.\nLog: ${result.plan.logPath}`;
   }
-  return `Service ${result.previouslyInstalled ? "updated" : "installed"} · t4@${packageJson.version}\nLog: ${result.plan.logPath}`;
+  return `Service ${result.previouslyInstalled ? "updated" : "installed"} · N9 ${packageJson.version}\nLog: ${result.plan.logPath}`;
 }
 
 const MEMORY_CONTROLLER_DISABLED =
@@ -213,7 +213,7 @@ function formatServiceStatus(
   ) {
     return [
       "N9 service",
-      `  Status: installed · t4@${installedVersion} (newer than this t4@${cliVersion} CLI)`,
+      `  Status: installed · N9 ${installedVersion} (newer than this N9 ${cliVersion} CLI)`,
       `  Unit: ${status.unitPath}`,
       `  Logs: ${status.logPath}`,
       ...formatProtection(protection),
@@ -223,7 +223,7 @@ function formatServiceStatus(
   }
   return [
     "N9 service",
-    `  Status: ${status.current ? `installed · t4@${installedVersion}` : "needs an update or repair"}`,
+    `  Status: ${status.current ? `installed · N9 ${installedVersion}` : "needs an update or repair"}`,
     `  Unit: ${status.unitPath}`,
     `  Logs: ${status.logPath}`,
     ...formatProtection(protection),
@@ -260,7 +260,7 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
           yield* Console.log(
-            `N9 service is already installed with t4@${packageJson.version} (${yield* resolveEntryPath}).`,
+            `N9 service is already installed with N9 ${packageJson.version} (${yield* resolveEntryPath}).`,
           );
           return;
         }
@@ -287,7 +287,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
           yield* Console.log(
-            `N9 service is already using t4@${packageJson.version} (${yield* resolveEntryPath}).`,
+            `N9 service is already using N9 ${packageJson.version} (${yield* resolveEntryPath}).`,
           );
           return;
         }
@@ -309,7 +309,7 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
         const status = yield* service.status;
         const outcome = yield* service.restart;
         const onVersion =
-          status.installedVersion === undefined ? "" : ` on t4@${status.installedVersion}`;
+          status.installedVersion === undefined ? "" : ` on N9 ${status.installedVersion}`;
         yield* Console.log(
           outcome === "restarted"
             ? `Restarted the N9 service${onVersion}.`
