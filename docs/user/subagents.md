@@ -13,7 +13,7 @@ N9 supports running parallel agents—either spawned natively by a provider or d
 
 ## Choose the subagent model
 
-By default a delegated subagent runs on its parent thread's model. To send delegated work to another model, for example a cheaper one, pick it with the **Subagents** control next to the model picker in the composer, or in **Settings → Threads → Subagent model** (projects can override it). The control's **×** goes back to the parent's model.
+By default a delegated subagent runs on its parent thread's model. To send delegated work to another model, for example a cheaper one, pick it with the **Subagents** control next to the model picker in the composer (on mobile, under **Options** in the model sheet), or in **Settings → Threads → Subagent model** (projects can override it). The control's **×** goes back to the parent's model.
 
 The agent can still name a model in `delegate_task`, and process role models still apply; the subagent model only fills in when neither does. If the chosen model is unavailable, the subagent runs on the parent's model. Provider-native subagents keep the provider's own choice.
 

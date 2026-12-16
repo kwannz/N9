@@ -3,15 +3,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
+import { resolveSubagentModel, subagentModelPatch } from "@n9tools/client-runtime/subagent-model";
 import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
-  ServerSettingsPatch,
 } from "@n9tools/contracts";
 import { pickModelSelection } from "@n9tools/shared/model";
-import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import { useGT } from "gt-react";
 import { BotIcon, XIcon } from "lucide-react";
 
@@ -48,10 +47,7 @@ export function ComposerSubagentModelPicker(props: {
   );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   if (settings === null) return null;
-  const resolved = resolveProjectSettings(settings, props.projectId);
-  const stored = resolved.settings.subagentModelSelection;
-  const fromProject =
-    props.projectId !== null && resolved.sources.subagentModelSelection === "project";
+  const stored = resolveSubagentModel(settings, props.projectId).selection;
   const active = stored ?? props.threadSelection;
   const entry = props.instanceEntries.find(
     (candidate) => candidate.instanceId === active.instanceId,
@@ -65,19 +61,7 @@ export function ComposerSubagentModelPicker(props: {
     stored === null ? gt`Subagents: same model` : gt`Subagents: ${{ model: modelName }}`;
 
   const write = (next: ModelSelection | null) => {
-    const projectId = props.projectId;
-    const patch: ServerSettingsPatch =
-      fromProject && projectId !== null
-        ? {
-            // Replaces only this project's override set.
-            projectSettingsOverrides: {
-              [projectId]: {
-                ...settings.projectSettingsOverrides[projectId],
-                subagentModelSelection: next,
-              },
-            },
-          }
-        : { subagentModelSelection: next };
+    const patch = subagentModelPatch(settings, props.projectId, next);
     void updateSettings({ environmentId: props.environmentId, input: { patch } }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);

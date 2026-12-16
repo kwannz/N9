@@ -12,7 +12,8 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@n9tools/contracts";
-import { getProviderOptionCurrentValue } from "@n9tools/shared/model";
+import { getProviderOptionCurrentValue, pickModelSelection } from "@n9tools/shared/model";
+import { resolveSubagentModel, subagentModelPatch } from "@n9tools/client-runtime/subagent-model";
 import { themeColorWithAlpha } from "@n9tools/shared/mobileTheme";
 import {
   modelFavoriteChanges,
@@ -232,7 +233,11 @@ type PickerActions = {
   readonly toggleFavorite: (option: ModelOption) => void;
   readonly setOption: (id: string, value: string | boolean) => void;
   readonly setRuntimeMode: (mode: RuntimeMode) => void;
+  /** `SUBAGENT_SAME_MODEL`, or a model option's key. */
+  readonly setSubagentModel: (id: string) => void;
 };
+
+const SUBAGENT_SAME_MODEL = "subagent:same-model";
 
 /** The mounted sheet's actions, for its native checkmark. */
 let sheetActions: RefObject<PickerActions> | undefined;
@@ -244,6 +249,16 @@ type OptionsState = {
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
   readonly currentModelLabel: string | null;
   readonly showModelSubtitle: boolean;
+  /** The subagent model row; null while the environment's settings are unknown. */
+  readonly subagent: {
+    readonly label: string;
+    readonly items: ReadonlyArray<{
+      readonly id: string;
+      readonly title: string;
+      readonly on: boolean;
+      readonly group: string;
+    }>;
+  } | null;
 };
 
 const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null);
@@ -428,6 +443,7 @@ function OptionMenuRow(props: {
     readonly id: string;
     readonly title: string;
     readonly on: boolean;
+    readonly group?: string;
   }>;
   readonly onSelect: (id: string) => void;
 }) {
@@ -462,7 +478,7 @@ function OptionMenuRow(props: {
       <Icon name="chevron.up.chevron.down" size={12} color={theme.tertiary} />
       <MenuOverlay
         accessibilityTitle={props.label}
-        items={props.items.map((item) => ({ ...item, group: "" }))}
+        items={props.items.map((item) => ({ ...item, group: item.group ?? "" }))}
         onSelect={props.onSelect}
       />
     </View>
@@ -552,6 +568,19 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
         ),
       });
     }
+  }
+  if (state.subagent !== null) {
+    rows.push({
+      key: "subagent",
+      node: (
+        <OptionMenuRow
+          label={m(msg("Subagents"))}
+          value={state.subagent.label}
+          items={state.subagent.items}
+          onSelect={(id) => actions?.current.setSubagentModel(id)}
+        />
+      ),
+    });
   }
   rows.push({
     key: "runtime",
@@ -679,6 +708,35 @@ function ModelPickerContent() {
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
+  const projectId = draftTarget ? draftTarget.projectId : threadPicks.projectId;
+  const subagentSelection = config?.settings
+    ? resolveSubagentModel(config.settings, projectId).selection
+    : null;
+  const subagentOption =
+    subagentSelection === null ? null : findModelOption(config, options, subagentSelection);
+  const sameModelLabel = m(msg("Same model"));
+  const subagent: OptionsState["subagent"] = config?.settings
+    ? {
+        label:
+          subagentSelection === null
+            ? sameModelLabel
+            : (subagentOption?.shortName ?? subagentSelection.model),
+        items: [
+          {
+            id: SUBAGENT_SAME_MODEL,
+            title: sameModelLabel,
+            on: subagentSelection === null,
+            group: "",
+          },
+          ...options.map((option) => ({
+            id: option.key,
+            title: option.label,
+            on: option.key === subagentOption?.key,
+            group: option.providerLabel,
+          })),
+        ],
+      }
+    : null;
   const providers = config?.providers ?? [];
   // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
@@ -749,6 +807,7 @@ function ModelPickerContent() {
     toggleFavorite: () => {},
     setOption: () => {},
     setRuntimeMode: () => {},
+    setSubagentModel: () => {},
   });
   useLayoutEffect(() => {
     sheetActions = actionsRef;
@@ -814,6 +873,28 @@ function ModelPickerContent() {
         }
         selectThreadModel(target, nextSelection);
       },
+      setSubagentModel: (id) => {
+        const settings = config?.settings;
+        if (target === null || !settings) return;
+        const option = options.find((candidate) => candidate.key === id);
+        if (id !== SUBAGENT_SAME_MODEL && option === undefined) return;
+        void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+          environmentId: target.environmentId,
+          input: {
+            patch: subagentModelPatch(
+              settings,
+              projectId,
+              option === undefined
+                ? null
+                : pickModelSelection(
+                    subagentSelection,
+                    option.selection.instanceId,
+                    option.selection.model,
+                  ),
+            ),
+          },
+        });
+      },
       setRuntimeMode: (mode) => {
         if (target === null) return;
         if (isDraftTarget(target)) {
@@ -871,6 +952,7 @@ function ModelPickerContent() {
     currentInVisibleRail ? "1" : "0",
     runtimeMode,
     runtimeModes.map((choice) => choice.mode).join(","),
+    subagent?.label ?? "",
     descriptors
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
@@ -885,6 +967,7 @@ function ModelPickerContent() {
     runtimeModes,
     currentModelLabel: current?.shortName ?? selection?.model ?? null,
     showModelSubtitle: !currentInVisibleRail,
+    subagent,
   };
 
   const railItems = [

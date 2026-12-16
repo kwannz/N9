@@ -29,7 +29,9 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  pickModelSelection,
 } from "@n9tools/shared/model";
+import { resolveSubagentModel, subagentModelPatch } from "@n9tools/client-runtime/subagent-model";
 import {
   useNavigation,
   useRoute,
@@ -293,7 +295,8 @@ function SwitchRow(props: {
 
 type ThreadSettingsSubmenuPage =
   | { readonly kind: "descriptor"; readonly id: string }
-  | { readonly kind: "runtime" };
+  | { readonly kind: "runtime" }
+  | { readonly kind: "subagent" };
 
 type ThreadSettingsSessionProps = {
   readonly environmentId: EnvironmentId | null;
@@ -323,6 +326,9 @@ export type ExistingThreadSettingsRouteParams = {
 
 type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
+  /** The model delegated subagents use when the agent names none; null follows the thread. */
+  readonly subagentModel: ModelSelection | null;
+  readonly setSubagentModel: ((next: ModelSelection | null) => void) | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly favoriteKeys: ReadonlySet<string>;
@@ -403,6 +409,22 @@ function ThreadSettingsSessionProvider(
     favorites: legacyFavorites,
   }).favorites;
   const saveSettings = useAtomCommand(serverEnvironment.updateSettings, "model favorites update");
+  const saveSubagentModel = useAtomCommand(
+    serverEnvironment.updateSettings,
+    "subagent model update",
+  );
+  const subagentModel = settings ? resolveSubagentModel(settings, props.projectId).selection : null;
+  const setSubagentModel = (next: ModelSelection | null) => {
+    const environmentId = props.environmentId;
+    const currentSettings = environmentId
+      ? registry.get(environmentServerConfigsAtom).get(environmentId)?.settings
+      : undefined;
+    if (!environmentId || !currentSettings) return;
+    void saveSubagentModel({
+      environmentId,
+      input: { patch: subagentModelPatch(currentSettings, props.projectId, next) },
+    });
+  };
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- writes the one-time legacy model favorites migration to server settings once per connection
   useEffect(() => {
     if (
@@ -686,6 +708,8 @@ function ThreadSettingsSessionProvider(
 
   const value = {
     environmentId,
+    subagentModel,
+    setSubagentModel: environmentId && settings ? setSubagentModel : null,
     providerInstanceId: props.providerInstanceId,
     providerGroups,
     manageHidden,
@@ -1074,6 +1098,24 @@ function buildThreadSettingsCatalogItems(
   ];
 }
 
+function subagentModelOptions(session: ThreadSettingsSessionValue) {
+  return session.providerGroups.flatMap((group) =>
+    group.models.filter((option) => !option.isHidden && !option.isUnavailable),
+  );
+}
+
+function subagentModelLabel(session: ThreadSettingsSessionValue, sameModel: string) {
+  const selection = session.subagentModel;
+  if (selection === null) return sameModel;
+  return (
+    subagentModelOptions(session).find(
+      (option) =>
+        option.selection.instanceId === selection.instanceId &&
+        (option.slug === selection.model || option.selection.model === selection.model),
+    )?.label ?? selection.model
+  );
+}
+
 function ThreadSettingsOptionsItem(props: {
   readonly animationsReady: boolean;
   readonly bottomInset: number;
@@ -1143,6 +1185,15 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
+        {session.setSubagentModel ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <DisclosureRow
+              label={gt`Subagents`}
+              value={subagentModelLabel(session, gt`Same model`)}
+              onPress={() => props.onOpenSubmenu({ kind: "subagent" })}
+            />
+          </Animated.View>
+        ) : null}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
             isLast
@@ -1336,57 +1387,94 @@ function ThreadSettingsChoiceContent(props: {
         )
       : undefined;
 
+  const subagentModel = session.subagentModel;
+  const setSubagentModel = session.setSubagentModel;
   const submenuContent =
-    props.submenu.kind === "runtime"
+    props.submenu.kind === "subagent" && setSubagentModel
       ? {
-          rows: session.runtimeModeChoices.map((choice) => ({
-            id: choice.mode,
-            label: m(choice.label),
-            description: choice.disabledReason ?? m(choice.description),
-            disabled: choice.disabledReason !== undefined,
-            selected: choice.mode === session.runtimeMode,
-            onPress: () => {
-              void Haptics.selectionAsync();
-              session.onUpdateRuntimeMode(choice.mode);
-              props.onSelected();
-            },
-          })),
-        }
-      : activeDescriptor?.type === "select"
-        ? {
-            rows: selectableChoices(activeDescriptor).map((choice) => ({
-              id: choice.id,
-              label: choice.label,
-              description: choice.description,
+          rows: [
+            {
+              id: "same-model",
+              label: gt`Same model`,
+              description: gt`Subagents use this thread's model.`,
               disabled: false,
-              selected:
-                choice.id ===
-                (session.promptTraits.ultrathinkPromptControlled &&
-                activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                  ? "ultrathink"
-                  : getProviderOptionCurrentValue(
-                      activeDescriptor,
-                      session.displayedModelSelection,
-                      session.reportedModelSelection,
-                    )),
+              selected: subagentModel === null,
               onPress: () => {
                 void Haptics.selectionAsync();
-                if (
-                  session.promptTraits.ultrathinkInBodyText &&
-                  activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                ) {
-                  Dialog.alert(
-                    gt`Reasoning controlled by prompt`,
-                    gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
-                  );
-                  return;
-                }
-                session.applyOptionChange(activeDescriptor.id, choice.id);
+                setSubagentModel(null);
+                props.onSelected();
+              },
+            },
+            ...subagentModelOptions(session).map((option) => ({
+              id: option.key,
+              label: option.label,
+              description: option.providerLabel,
+              disabled: false,
+              selected:
+                subagentModel !== null &&
+                option.selection.instanceId === subagentModel.instanceId &&
+                (option.slug === subagentModel.model ||
+                  option.selection.model === subagentModel.model),
+              onPress: () => {
+                void Haptics.selectionAsync();
+                setSubagentModel(
+                  pickModelSelection(subagentModel, option.selection.instanceId, option.slug),
+                );
+                props.onSelected();
+              },
+            })),
+          ],
+        }
+      : props.submenu.kind === "runtime"
+        ? {
+            rows: session.runtimeModeChoices.map((choice) => ({
+              id: choice.mode,
+              label: m(choice.label),
+              description: choice.disabledReason ?? m(choice.description),
+              disabled: choice.disabledReason !== undefined,
+              selected: choice.mode === session.runtimeMode,
+              onPress: () => {
+                void Haptics.selectionAsync();
+                session.onUpdateRuntimeMode(choice.mode);
                 props.onSelected();
               },
             })),
           }
-        : null;
+        : activeDescriptor?.type === "select"
+          ? {
+              rows: selectableChoices(activeDescriptor).map((choice) => ({
+                id: choice.id,
+                label: choice.label,
+                description: choice.description,
+                disabled: false,
+                selected:
+                  choice.id ===
+                  (session.promptTraits.ultrathinkPromptControlled &&
+                  activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                    ? "ultrathink"
+                    : getProviderOptionCurrentValue(
+                        activeDescriptor,
+                        session.displayedModelSelection,
+                        session.reportedModelSelection,
+                      )),
+                onPress: () => {
+                  void Haptics.selectionAsync();
+                  if (
+                    session.promptTraits.ultrathinkInBodyText &&
+                    activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                  ) {
+                    Dialog.alert(
+                      gt`Reasoning controlled by prompt`,
+                      gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+                    );
+                    return;
+                  }
+                  session.applyOptionChange(activeDescriptor.id, choice.id);
+                  props.onSelected();
+                },
+              })),
+            }
+          : null;
 
   if (!submenuContent) {
     return <View className="flex-1 bg-sheet" />;
@@ -1538,9 +1626,11 @@ function ThreadSettingsModelsScreen() {
             const title =
               submenu.kind === "runtime"
                 ? gt({ context: "agent permission mode setting" })`Runtime`
-                : (session.displayedDescriptors.find(
-                    (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
-                  )?.label ?? gt`Option`);
+                : submenu.kind === "subagent"
+                  ? gt`Subagent model`
+                  : (session.displayedDescriptors.find(
+                      (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
+                    )?.label ?? gt`Option`);
             navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
           }}
         />
