@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 // Holds pasted-image compression open in the page, so a scenario can act while an image is
-// still preparing, then tells it when every image decode, encode and read has settled.
+// still preparing, then tells it when every image decode, encode and read has settled. The app
+// prepares images in a worker when it can, so worker tasks are held and tracked here too.
 import { expect } from "e2e";
 import type { Browser } from "@e2e-dev/web";
 
@@ -58,6 +59,28 @@ export const holdImageCompression = (browser: Browser) =>
         hold.compressionDecodes++;
         return bitmap;
       })) as typeof createImageBitmap;
+
+    // Mirrors the `{ id, task }` requests and `{ id, ... }` replies of imageCompression.worker.ts.
+    const postMessage = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (
+      this: Worker,
+      message: { id?: number; task?: { kind?: string } },
+      options?: Transferable[] | StructuredSerializeOptions,
+    ) {
+      const send = () => Reflect.apply(postMessage, this, [message, options]);
+      const kind = message?.task?.kind;
+      if (!["encode", "fit", "thumbnail", "decode"].includes(kind ?? "")) return send();
+      hold.inFlight++;
+      const settled = (event: MessageEvent<{ id?: number }>) => {
+        if (event.data?.id !== message.id) return;
+        this.removeEventListener("message", settled);
+        if (kind === "fit") hold.compressionDecodes++;
+        hold.inFlight--;
+      };
+      this.addEventListener("message", settled);
+      if (kind === "fit" && !hold.released) hold.held.push(send);
+      else send();
+    };
 
     const convertToBlob = OffscreenCanvas.prototype.convertToBlob;
     OffscreenCanvas.prototype.convertToBlob = function (options) {
