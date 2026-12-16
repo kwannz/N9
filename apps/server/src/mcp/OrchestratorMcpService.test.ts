@@ -20,6 +20,7 @@ import {
   ScheduledTaskId,
   ProjectId,
   ProviderDriverKind,
+  type ModelSelection,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
@@ -4316,6 +4317,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         readonly model?: string;
         readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
       };
+      readonly subagentModelSelection?: ModelSelection | undefined;
     }) =>
       Effect.gen(function* () {
         const commands: Array<unknown> = [];
@@ -4377,6 +4379,9 @@ describe("OrchestratorMcpService provider resolution", () => {
           ServerSettings.layerTest({
             workflowsEnabled: options.workflowsEnabled ?? true,
             ...(options.roleModels === undefined ? {} : { roleModels: options.roleModels }),
+            ...(options.subagentModelSelection === undefined
+              ? {}
+              : { subagentModelSelection: options.subagentModelSelection }),
           }),
           providerRegistryLayer(options.providers),
           adapterRegistryLayer(options.providers.map((provider) => provider.instanceId)),
@@ -4568,6 +4573,41 @@ describe("OrchestratorMcpService provider resolution", () => {
           "Act as the review sub-agent for this task.\n\nTrace the flaky reconnect test.",
         );
         assert.equal(request.modelSelection.model, "gpt-5.4");
+      }),
+    );
+
+    it.effect("runs a child that names no model on the user's subagent model", () =>
+      Effect.gen(function* () {
+        const altInstanceId = ProviderInstanceId.make("codex-alt");
+        const providers = [
+          providerWithModels(codexInstanceId, ["gpt-5.4"]),
+          providerWithModels(altInstanceId, ["gpt-5.5"]),
+        ];
+        const subagentModelSelection = { instanceId: altInstanceId, model: "gpt-5.5" };
+        const chosen = yield* runDelegation({
+          processMode: false,
+          providers,
+          subagentModelSelection,
+        });
+        assert.equal(chosen.request.modelSelection.instanceId, altInstanceId);
+        assert.equal(chosen.request.modelSelection.model, "gpt-5.5");
+
+        const named = yield* runDelegation({
+          processMode: false,
+          providers,
+          subagentModelSelection,
+          target: { model: "gpt-5.4" },
+        });
+        assert.equal(named.request.modelSelection.model, "gpt-5.4");
+
+        const unavailable = yield* runDelegation({
+          processMode: false,
+          providers,
+          subagentModelSelection,
+          enabled: (instanceId) => instanceId !== altInstanceId,
+        });
+        assert.equal(unavailable.request.modelSelection.instanceId, codexInstanceId);
+        assert.equal(unavailable.request.modelSelection.model, "gpt-5.4");
       }),
     );
 

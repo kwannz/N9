@@ -365,6 +365,13 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "subagent-model",
+    title: msg("Subagent model"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("subagent sub agent delegate delegated task child model bot")],
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",

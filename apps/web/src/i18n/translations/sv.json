@@ -2912,7 +2912,9 @@
     ["connectionId"],
     " är inte tillgänglig."
   ],
-  "c3bc8d5317a3c1e0": "Värden kunde inte styrka identiteten i parkopplingslänken. Parkoppla enheten igen.",
+  "c3bc8d5317a3c1e0": "Den här värden bevisade inte identiteten i sin parkopplingslänk. Parkoppla den här enheten igen.",
+  "8f00fcf600341b1a": "Den sparade krypteringsnyckeln för den här anslutningen är ogiltig. Parkoppla den här enheten igen.",
+  "3aaf0f98a133a356": "Den här appen kan inte öppna krypterade anslutningar till den här värden.",
   "8d1b3eb52287539d": [
     "Den här adressen kör nu en annan N9-installation (",
     ["actual"],
@@ -10033,6 +10035,12 @@
     },
     " med en prompt i inmatningsfältet för att lägga undan den."
   ],
+  "6f353a6b4168f624": "Subagenter: samma modell",
+  "4bdf4bb0c9d62571": ["Subagenter: ", ["model"]],
+  "3fd88d4f8ddb00c1": "Subagentmodellen sparades inte",
+  "f2e4a1da5fab160e": ["Subagentmodell: ", ["model"]],
+  "4263ebcb44f99a0d": "samma modell som den här tråden",
+  "b2dadebf81a0c770": "Subagenter använder den här trådens modell",
   "07937f191225f79b": [
     [
       "count",
@@ -18298,18 +18306,22 @@
   "a06b6607f09a34c3": "Den här modellen stöder inte engångsdirigering av text.",
   "4259844b2741fb97": "Modell för kravförtydligande, följdfrågor och arkitekturgranskning. Av använder trådens standardmodell.",
   "d7779aa8a17a8f37": "Modell för 0→1-stommar och kodimplementering. Av använder trådens standardmodell.",
+  "7880865af584eda8": "Modell för subagenter som en agent delegerar utan att ange modell. Av använder den överordnade trådens modell.",
   "c0ef979065504e5f": "Modell för adversariell granskning och verifiering. Av använder trådens modell eller väljer granskare över drivrutiner automatiskt.",
   "8fa210d721fbffad": "Modell för krav och arkitektur",
   "f5db1c749063703f": "Modell för 0→1 och kodimplementering",
+  "6c4d93c360dd9af7": "Subagentmodell",
   "423b1dd09c1ae34a": "Modell för adversariell granskning och verifiering",
   "5ad2243c5d06de5e": "Anslut en miljö för att välja dess modell för krav och arkitektur.",
   "c984cdfaf5a4cbb7": "Anslut en miljö för att välja dess modell för 0→1 och kodimplementering.",
+  "1da6f4444677ff7e": "Anslut en miljö för att välja dess subagentmodell.",
   "33423347d287a4c2": "Anslut en miljö för att välja dess modell för adversariell granskning och verifiering.",
   "6b4bc429f4bedf0f": "Kravmodellen sparades inte",
   "76327b64000c4709": "Byggarmodellen sparades inte",
   "ece9083a9083a59e": "Modell för adversariell granskning sparades inte",
   "2f63cc10901c2201": "Återställ kravmodellen till standard",
   "79dc63622d282938": "Återställ modellen för 0→1 och kodimplementering till standard",
+  "f954f85af8578244": "Återställ subagentmodellen till standard",
   "3961f7582919a379": "Återställ modellen för adversariell granskning till standard",
   "bb45f1f3e73b1a88": "Blandat",
   "5d76ccb970cd8313": "En roll per rad, till exempel judgment: model eller builder: model effort. Används för processbedömning, implementering och granskarplatser.",
@@ -22164,6 +22176,7 @@
   "cb8537abe04821da": "namn ikon emoji bild utcheckning ta bort radera",
   "467875da50db85b7": "ny tråd projekt leverantör resonemang ansträngning reasoning effort",
   "7faaa0f1c83fec5b": "reserv agent leverantör slut på användning nya trådar fallback",
+  "e83aa8e7b5c9eee2": "subagent delegera delegerad uppgift barn modell bot",
   "6d8e3d01a4c7a48f": "ny tråd standard körläge övervakad godkännanden godkänn ändringar automatiskt full åtkomst",
   "07b88f0e514ec75b": "Färgschema",
   "814fc53dfb629524": "utseende ljust mörkt system läge",
@@ -23993,9 +24006,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "c3bc8d5317a3c1e0": "Den här värden bevisade inte identiteten i sin parkopplingslänk. Parkoppla den här enheten igen.",
-  "8f00fcf600341b1a": "Den sparade krypteringsnyckeln för den här anslutningen är ogiltig. Parkoppla den här enheten igen.",
-  "3aaf0f98a133a356": "Den här appen kan inte öppna krypterade anslutningar till den här värden.",
-  "1d6f9bffcbc4e512": "Parkopplingslänkens krypteringsnyckel är ogiltig."
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

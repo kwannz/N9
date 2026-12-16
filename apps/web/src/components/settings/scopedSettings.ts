@@ -377,7 +377,8 @@ export function planScopedSettingsPatch(
                     key === "textGenerationModelSelection" ||
                     key === "requirementsModelSelection" ||
                     key === "builderModelSelection" ||
-                    key === "interrogateModelSelection") &&
+                    key === "interrogateModelSelection" ||
+                    key === "subagentModelSelection") &&
                   (value.instanceId !== undefined || value.model !== undefined)
                 ) {
                   next[key] = { instanceId: base.instanceId, model: base.model, ...value };
