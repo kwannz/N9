@@ -868,6 +868,32 @@ export const WINDOWS_FORWARDING_SHIM = '@echo off\r\n"%~dp0n9.cmd" %*';
 const WINDOWS_LEGACY_ALIAS_SHIM = '@echo off\r\n"%~dp0t4.cmd" %*';
 
 /**
+ * The launcher a forwarding slot runs: `n9` for a `t4` that links or calls it (and `t4` for the
+ * `n9.cmd` alias older releases wrote), else the slot itself. Lookups that find only the
+ * forwarding name, such as a recorded `t4`, follow it to the file that names a version.
+ */
+export const forwardedCliLauncher = Effect.fn("cloud.pinned_runtime.forwarded_launcher")(function* (
+  slot: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  if (platform === "win32") {
+    const contents = yield* fs.readFileString(slot).pipe(Effect.option);
+    if (Option.isNone(contents)) return slot;
+    if (contents.value === WINDOWS_FORWARDING_SHIM) return path.join(path.dirname(slot), "n9.cmd");
+    if (contents.value === WINDOWS_LEGACY_ALIAS_SHIM) {
+      return path.join(path.dirname(slot), "t4.cmd");
+    }
+    return slot;
+  }
+  const link = yield* fs.readLink(slot).pipe(Effect.option);
+  return Option.isSome(link) && (link.value === "n9" || link.value === "t4")
+    ? path.join(path.dirname(slot), link.value)
+    : slot;
+});
+
+/**
  * What occupies a launcher slot: nothing, a launcher of this home (`ours`), one of the two names
  * forwarding to the other (`forward`), or something that belongs to someone else.
  */
@@ -1013,7 +1039,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
   for (const launcher of [...recorded, ...found]) {
     const resolved =
       platform === "win32"
-        ? yield* fs.readFileString(launcher).pipe(
+        ? yield* fs.readFileString(yield* forwardedCliLauncher(launcher)).pipe(
             Effect.map(windowsShimTarget),
             // The shim may name the N9 home through a junction; process lists name the real path.
             Effect.flatMap((shimTarget) =>

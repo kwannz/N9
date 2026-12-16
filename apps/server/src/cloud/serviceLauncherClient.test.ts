@@ -5,7 +5,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -24,6 +26,8 @@ import {
 import {
   generatedWindowsShimTarget,
   posixLauncherScript,
+  prunePinnedRuntimes,
+  readPosixLauncherTarget,
   WINDOWS_FORWARDING_SHIM,
 } from "./pinnedRuntime.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
@@ -355,6 +359,103 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       );
       assert.equal(yield* fs.readFileString(shim), WINDOWS_FORWARDING_SHIM);
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  // Only `t4` was recorded before the migration; after it, only the `n9` launcher names a version.
+  const unrelatedProcesses = ProcessRunner.ProcessRunner.of({
+    run: () =>
+      Effect.succeed({
+        stdout: "p1\nftxt\nn/usr/bin/true\nC:\\Windows\\explorer.exe\n",
+        stderr: "",
+        code: ChildProcessSpawner.ExitCode(0),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      }),
+  });
+  const installVersion = (versionsDir: string, version: string, executable: string) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = path.join(versionsDir, version);
+      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.writeFileString(path.join(directory, executable), "");
+      yield* fs.writeFileString(path.join(directory, ".install-complete"), `${version}\n`);
+      yield* fs.utimes(path.join(directory, ".install-complete"), 0, 0);
+    });
+
+  it.effect("keeps and moves n9.cmd over two self-updates when only t4.cmd was recorded", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* TestClock.setTime(Duration.toMillis(Duration.days(1)));
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const baseDir = path.join(root, "home");
+      const versionsDir = path.join(baseDir, "runtime", "versions");
+      const exe = (version: string) => path.join(versionsDir, version, "t4.exe");
+      // A custom bin dir the service cannot see, with the alias releases before the migration wrote.
+      const t4 = path.join(root, "custom bin", "t4.cmd");
+      const n9 = path.join(root, "custom bin", "n9.cmd");
+      for (const version of ["1.0.0", "2.0.0"])
+        yield* installVersion(versionsDir, version, "t4.exe");
+      yield* fs.makeDirectory(path.dirname(t4), { recursive: true });
+      yield* fs.writeFileString(t4, `@echo off\r\n"${exe("1.0.0")}" %*`);
+      yield* fs.writeFileString(n9, '@echo off\r\n"%~dp0t4.cmd" %*');
+      yield* fs.writeFileString(path.join(baseDir, "runtime", "launchers"), `${t4}\r\n`);
+      const update = (targetVersion: string) =>
+        ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion }).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+      const n9Target = Effect.map(fs.readFileString(n9), generatedWindowsShimTarget);
+
+      yield* update("2.0.0");
+      assert.equal(yield* n9Target, exe("2.0.0"));
+      assert.equal(yield* fs.readFileString(t4), WINDOWS_FORWARDING_SHIM);
+
+      const removed = yield* prunePinnedRuntimes({ baseDir, keep: [] }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, unrelatedProcesses),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.HomeDirectory, root),
+      );
+      assert.deepStrictEqual(removed, ["1.0.0"]);
+
+      yield* installVersion(versionsDir, "3.0.0", "t4.exe");
+      yield* update("3.0.0");
+      assert.equal(yield* n9Target, exe("3.0.0"));
+      assert.equal(yield* fs.readFileString(t4), WINDOWS_FORWARDING_SHIM);
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect("moves n9 again on a second self-update when only t4 was recorded", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t4-update-" }));
+      const baseDir = path.join(root, ".t4");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t4");
+      const t4 = path.join(root, "custom/bin/t4");
+      const n9 = path.join(root, "custom/bin/n9");
+      for (const file of [exe("1.0.0"), exe("2.0.0"), exe("3.0.0")]) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "");
+      }
+      yield* fs.makeDirectory(path.dirname(t4), { recursive: true });
+      yield* fs.writeFileString(t4, posixLauncherScript(exe("1.0.0")), { mode: 0o755 });
+      yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${t4}\n`);
+      const update = (targetVersion: string) =>
+        ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion }).pipe(
+          Effect.provideService(HostProcess.Environment, { HOME: root, PATH: "/usr/bin" }),
+        );
+
+      yield* update("2.0.0");
+      assert.equal(yield* readPosixLauncherTarget(n9), exe("2.0.0"));
+      assert.equal(yield* fs.readLink(t4), "n9");
+      yield* update("3.0.0");
+      assert.equal(yield* readPosixLauncherTarget(n9), exe("3.0.0"));
+      assert.equal(yield* fs.readLink(t4), "n9");
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("leaves unowned install files and PATH symlinks untouched after self-update", () =>

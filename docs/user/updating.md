@@ -15,6 +15,7 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 In the desktop app, change **Settings → About → Update track** to switch connected machines together.
 
 - Moving a background service to an older Stable release requires running `n9 update --channel stable --allow-downgrade` on that host.
+- On Windows, after a downgrade to a release from before the `n9` command, that release cannot repoint the `n9` and `t4` commands when it updates. Rerun the install script, or `n9 update` from a current release, to repoint them.
 - A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
 
 ## Continue threads after restarts

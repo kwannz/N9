@@ -17,12 +17,14 @@ import { boundServiceLog, SERVICE_LOG_CHECK_INTERVAL_MS } from "../serviceLaunch
 import { bootServiceUnitPath } from "./bootService.ts";
 import {
   CLI_LAUNCHER_NAMES,
+  forwardedCliLauncher,
   generatedWindowsShimTarget,
   isVersionExecutable,
   launcherOwnsVersionsDir,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
+  recordPinnedRuntimeLauncher,
   syncCliLaunchers,
 } from "./pinnedRuntime.ts";
 import {
@@ -163,6 +165,18 @@ export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_clie
   },
 );
 
+/** Records both launcher names in `directory` in runtime/launchers. */
+const recordBoth = Effect.fn("cloud.service_launcher_client.record_launchers")(function* (
+  baseDir: string,
+  directory: string,
+  names: ReadonlyArray<string>,
+) {
+  const path = yield* Path.Path;
+  for (const name of names) {
+    yield* recordPinnedRuntimeLauncher({ baseDir, launcher: path.join(directory, name) });
+  }
+});
+
 const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_windows_shims")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;
@@ -204,7 +218,9 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
         .filter((shim) => path.isAbsolute(shim))
         .map((shim) => path.resolve(shim)),
     );
-    for (const shim of candidates) {
+    for (const found of candidates) {
+      // A recorded `t4.cmd` that only calls `n9.cmd` stands for it.
+      const shim = yield* forwardedCliLauncher(found);
       yield* Effect.gen(function* () {
         const contents = yield* fs.readFileString(shim).pipe(Effect.option);
         if (Option.isNone(contents)) return;
@@ -220,7 +236,9 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
           )
         )
           return;
-        // Also moves `t4.cmd` to forward to `n9.cmd`, as `n9 update` does.
+        // Also moves `t4.cmd` to forward to `n9.cmd`, as `n9 update` does. Both are recorded
+        // first, so prune keeps whatever version `n9.cmd` runs even when nothing else finds it.
+        yield* recordBoth(input.baseDir, path.dirname(shim), CLI_LAUNCHER_NAMES.win32);
         yield* syncCliLaunchers({
           directory: path.dirname(shim),
           executable: target.entryPath,
@@ -306,7 +324,9 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
       }
     }
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform);
-    for (const launchedAs of candidates) {
+    for (const found of candidates) {
+      // A `t4` that only links to `n9` stands for it.
+      const launchedAs = yield* forwardedCliLauncher(found);
       yield* Effect.scoped(
         Effect.gen(function* () {
           const linkTarget = yield* fs.readLink(launchedAs).pipe(
@@ -333,7 +353,9 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
             )
           )
             return;
-          // Also turns `t4` into a link to `n9`, as `n9 update` does.
+          // Also turns `t4` into a link to `n9`, as `n9 update` does. Both are recorded first,
+          // so the next update and prune find `n9` even when only `t4` was recorded before.
+          yield* recordBoth(input.baseDir, path.dirname(launchedAs), CLI_LAUNCHER_NAMES.posix);
           yield* syncCliLaunchers({
             directory: path.dirname(launchedAs),
             executable: target.entryPath,
