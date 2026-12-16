@@ -62,6 +62,7 @@ describe("fork migrations", () => {
         [9, "F009_OrchHotPathIndexes"],
         [10, "F010_RoomTimelineSourceMessageId"],
         [11, "F011_RoomFoldersAdminBots"],
+        [12, "F012_RoomArchive"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -214,6 +215,7 @@ describe("fork migrations", () => {
         [9, "F009_OrchHotPathIndexes"],
         [10, "F010_RoomTimelineSourceMessageId"],
         [11, "F011_RoomFoldersAdminBots"],
+        [12, "F012_RoomArchive"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -295,6 +297,7 @@ describe("fork migrations", () => {
         [9, "F009_OrchHotPathIndexes"],
         [10, "F010_RoomTimelineSourceMessageId"],
         [11, "F011_RoomFoldersAdminBots"],
+        [12, "F012_RoomArchive"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

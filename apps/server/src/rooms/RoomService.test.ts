@@ -4042,4 +4042,57 @@ describe("rooms without a host thread first", () => {
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
+
+  it.effect("archives, restores on summon, unarchives stopped and deletes a room", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* harness.rooms.createBot({
+            name: "red",
+            persona: "reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const first = yield* harness.rooms.summon({ threadId: hostThread, text: "@red hi" });
+          const roomId = first.room.room.id;
+
+          const archived = yield* harness.rooms.archive(roomId);
+          assert.isNotNull(archived.room.archivedAt);
+          assert.isTrue(archived.room.paused);
+          const post = yield* harness.rooms
+            .postHumanMessage({ roomId, text: "@red still there?" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(post), "invalid_request");
+          assert.strictEqual(
+            errorCode(yield* harness.rooms.resume(roomId).pipe(Effect.flip)),
+            "invalid_request",
+          );
+
+          // Addressing the bot again from the host thread brings the same room back, running.
+          const again = yield* harness.rooms.summon({ threadId: hostThread, text: "@red again" });
+          assert.strictEqual(again.room.room.id, roomId);
+          assert.isNull(again.room.room.archivedAt);
+          assert.isFalse(again.room.room.paused);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 2);
+
+          yield* harness.rooms.archive(roomId);
+          const restored = yield* harness.rooms.unarchive(roomId);
+          assert.isNull(restored.room.archivedAt);
+          assert.isTrue(restored.room.paused);
+
+          assert.deepStrictEqual(yield* harness.rooms.deleteRoom(roomId), { roomId });
+          assert.lengthOf(yield* harness.rooms.listRooms(), 0);
+          assert.strictEqual(
+            errorCode(yield* harness.rooms.getRoom(roomId).pipe(Effect.flip)),
+            "not_found",
+          );
+          // The member threads survive as ordinary threads, so summoning builds a fresh room.
+          const fresh = yield* harness.rooms.summon({ threadId: hostThread, text: "@red back" });
+          assert.notStrictEqual(fresh.room.room.id, roomId);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
 });

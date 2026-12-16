@@ -158,6 +158,33 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSettled: (target, registry) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),
+    archive: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:archive",
+      tag: WS_METHODS.roomsArchive,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    unarchive: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:unarchive",
+      tag: WS_METHODS.roomsUnarchive,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    // A deleted room has nothing left to read, so only the list refreshes.
+    delete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:delete",
+      tag: WS_METHODS.roomsDelete,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() =>
+          registry.refresh(list({ environmentId: target.environmentId, input: {} })),
+        ),
+    }),
     acceptPending: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:accept-pending",
       tag: WS_METHODS.roomsAcceptPending,

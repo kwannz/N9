@@ -85,6 +85,8 @@ export const Room = Schema.Struct({
   /** Bumped on stop and resume; deliveries carrying an older epoch are stale. */
   epoch: NonNegativeInt,
   paused: Schema.Boolean,
+  /** Set while the room is archived: stopped, out of the default list, restorable. */
+  archivedAt: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -601,6 +603,17 @@ export type RoomStopInput = typeof RoomStopInput.Type;
 
 export const RoomResumeInput = Schema.Struct({ roomId: RoomId });
 export type RoomResumeInput = typeof RoomResumeInput.Type;
+
+/** Archive and unarchive: archiving stops the room; unarchiving restores it to the list stopped. */
+export const RoomArchiveInput = Schema.Struct({ roomId: RoomId });
+export type RoomArchiveInput = typeof RoomArchiveInput.Type;
+
+/** Deletes the room and its routing state; member and host threads stay as ordinary threads. */
+export const RoomDeleteInput = Schema.Struct({ roomId: RoomId });
+export type RoomDeleteInput = typeof RoomDeleteInput.Type;
+
+export const RoomDeleteResult = Schema.Struct({ roomId: RoomId });
+export type RoomDeleteResult = typeof RoomDeleteResult.Type;
 
 export const RoomAcceptPendingInput = Schema.Struct({
   roomId: RoomId,

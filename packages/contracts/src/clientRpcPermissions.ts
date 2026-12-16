@@ -75,6 +75,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roomsSummon]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsPostMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsStop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsArchive]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsUnarchive]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsAcceptPending]: AuthOrchestrationOperateScope,
   // Pins and notes shape what every bot member reads next; reading them is not guarded here.

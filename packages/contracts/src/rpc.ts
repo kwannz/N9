@@ -30,6 +30,9 @@ import {
   RoomRemoveMemberInput,
   RoomResumeInput,
   RoomStopInput,
+  RoomArchiveInput,
+  RoomDeleteInput,
+  RoomDeleteResult,
   RoomSummary,
   RoomSummonInput,
   RoomSummonResult,
@@ -869,6 +872,9 @@ export const WS_METHODS = {
   roomsPostMessage: "rooms.postMessage",
   roomsStop: "rooms.stop",
   roomsResume: "rooms.resume",
+  roomsArchive: "rooms.archive",
+  roomsUnarchive: "rooms.unarchive",
+  roomsDelete: "rooms.delete",
   roomsAcceptPending: "rooms.acceptPending",
   roomsTimeline: "rooms.timeline",
   roomsContext: "rooms.context",
@@ -1899,6 +1905,24 @@ const WsRoomsPostMessageRpc = Rpc.make(WS_METHODS.roomsPostMessage, {
 const WsRoomsStopRpc = Rpc.make(WS_METHODS.roomsStop, {
   payload: RoomStopInput,
   success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsArchiveRpc = Rpc.make(WS_METHODS.roomsArchive, {
+  payload: RoomArchiveInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsUnarchiveRpc = Rpc.make(WS_METHODS.roomsUnarchive, {
+  payload: RoomArchiveInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsDeleteRpc = Rpc.make(WS_METHODS.roomsDelete, {
+  payload: RoomDeleteInput,
+  success: RoomDeleteResult,
   error: RoomError,
 });
 
@@ -3266,6 +3290,9 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsPostMessageRpc,
   WsRoomsStopRpc,
   WsRoomsResumeRpc,
+  WsRoomsArchiveRpc,
+  WsRoomsUnarchiveRpc,
+  WsRoomsDeleteRpc,
   WsRoomsAcceptPendingRpc,
   WsRoomsTimelineRpc,
   WsRoomsContextRpc,

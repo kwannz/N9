@@ -193,6 +193,7 @@ interface RoomRow {
   readonly handoff_limit: number;
   readonly epoch: number;
   readonly paused: number;
+  readonly archived_at: string | null;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -462,6 +463,9 @@ export interface RoomServiceShape {
   ) => Effect.Effect<RoomPostMessageResult, RoomError>;
   readonly stop: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
   readonly resume: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
+  readonly archive: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
+  readonly unarchive: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
+  readonly deleteRoom: (roomId: RoomId) => Effect.Effect<{ readonly roomId: RoomId }, RoomError>;
   readonly acceptPending: (
     input: import("@n9tools/contracts").RoomAcceptPendingInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
@@ -623,6 +627,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return outcome !== "missing";
   });
 
+  const archivedFailure = fail("invalid_request", "The room is archived. Restore it first.");
   const lockRoom = <A, E, R>(roomId: string, effect: Effect.Effect<A, E, R>) =>
     locks.withLock(`room:${roomId}`, effect);
   const lockBots = <A, E, R>(effect: Effect.Effect<A, E, R>) => locks.withLock("bots", effect);
@@ -696,6 +701,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     handoffLimit: row.handoff_limit,
     epoch: row.epoch,
     paused: row.paused !== 0,
+    archivedAt: row.archived_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
@@ -2206,6 +2212,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
         // Any of the member's folder threads speaks for it, not only its current one.
         const author = loaded.routeMembers.find(
           (member) => member.memberId === membership.member_id,
@@ -2559,6 +2566,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       input.roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
         if (loaded.room.folders.includes(input.projectId)) return summaryOf(loaded);
         if (!(yield* projectExists(input.projectId))) {
           return yield* fail("not_found", "That project folder was not found.");
@@ -2646,7 +2654,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           ORDER BY created_at DESC, room_id DESC
           LIMIT 1
         `.pipe(Effect.mapError(toRoomError("find the thread's room")));
-        const existing = hosted === undefined ? null : yield* loadRoom(RoomId.make(hosted.room_id));
+        let existing = hosted === undefined ? null : yield* loadRoom(RoomId.make(hosted.room_id));
+        // Addressing a bot in the thread asks for the room back: restore and resume it.
+        if (existing !== null && existing.room.archivedAt !== null) {
+          yield* unarchive(existing.room.id);
+          yield* resume(existing.room.id);
+          existing = yield* loadRoom(existing.room.id);
+        }
         if (
           summoned.length === 0 &&
           (existing === null || !existing.members.some((member) => member.kind === "bot"))
@@ -2888,6 +2902,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       input.roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
         const bot = yield* loadBot(input.botId);
         const memberId = RoomMemberId.make(`bot:${bot.id}`);
         if (loaded.members.some((member) => member.memberId === memberId)) {
@@ -3067,6 +3082,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       input.roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
         const receipt =
           input.commandId !== undefined &&
           Object.hasOwn(loaded.state.commandReceipts, input.commandId)
@@ -3133,6 +3149,57 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
+  const archive = Effect.fn("RoomService.archive")(function* (roomId: RoomId) {
+    const stopped = yield* stop(roomId);
+    if (stopped.room.archivedAt !== null) return stopped;
+    yield* sql`
+        UPDATE rooms SET archived_at = ${yield* nowIso} WHERE room_id = ${roomId}
+      `.pipe(Effect.mapError(toRoomError("archive a room")));
+    return yield* getRoom(roomId);
+  });
+
+  // A restored room stays stopped; the person resumes it when they want bots to act again.
+  const unarchive = (roomId: RoomId) =>
+    lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        yield* loadRoom(roomId);
+        yield* sql`UPDATE rooms SET archived_at = NULL WHERE room_id = ${roomId}`.pipe(
+          Effect.mapError(toRoomError("restore a room")),
+        );
+        return yield* getRoom(roomId);
+      }),
+    );
+
+  // Threads are the work's history, so they stay; only the room and its derived state go.
+  const deleteRoom = (roomId: RoomId) =>
+    lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        yield* loadRoom(roomId);
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              for (const table of [
+                "room_timeline_run_owners",
+                "room_timeline_messages",
+                "room_summaries",
+                "room_pins",
+                "room_member_sessions",
+                "room_member_threads",
+                "room_members",
+                "room_route_state",
+                "rooms",
+              ]) {
+                yield* sql`DELETE FROM ${sql(table)} WHERE room_id = ${roomId}`;
+              }
+            }),
+          )
+          .pipe(Effect.mapError(toRoomError("delete a room")));
+        return { roomId };
+      }),
+    );
+
   const stop = (roomId: RoomId) =>
     lockRoom(
       roomId,
@@ -3158,6 +3225,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
         const now = yield* nowIso;
         const next = resumeRoom(loaded.state);
         // Resume changes the stored summary's status line even when no new message arrived.
@@ -3172,6 +3240,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       input.roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
         const proposal = loaded.state.pending.find(
           (entry) => entry.deliveryId === input.deliveryId && entry.status === "proposal",
         );
@@ -3840,6 +3909,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     postHumanMessage,
     stop,
     resume,
+    archive,
+    unarchive,
+    deleteRoom,
     acceptPending,
     timeline,
     ask,
