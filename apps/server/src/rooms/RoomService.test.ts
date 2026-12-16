@@ -3869,6 +3869,142 @@ describe("multi-folder rooms and admin bots", () => {
     }),
   );
 
+  it.effect("refuses to revoke admin while work is queued for it outside the room's folders", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const { roomId, blue } = yield* seed(harness.rooms, 10);
+          yield* harness.rooms.updateBot({ botId: blue.id, admin: true });
+          yield* Ref.set(harness.busy, new Set([blueThread]));
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "docs?",
+            folder: "Docs",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "queued");
+          const refused = yield* harness.rooms
+            .updateBot({ botId: blue.id, admin: false })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "conflict");
+
+          yield* Ref.set(harness.busy, new Set());
+          yield* harness.rooms.observeMemberMessage({ type: "run_terminal", threadId: blueThread });
+          const creates = yield* Ref.get(harness.threadCreates);
+          assert.strictEqual(creates.at(-1)?.projectId, docsProject);
+          assert.include((yield* Ref.get(harness.dispatched)).at(-1)?.text ?? "", "docs?");
+
+          yield* Ref.set(harness.busy, new Set([creates.at(-1)!.threadId]));
+          yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "more docs?",
+            folder: "Docs",
+            threadId: redThread,
+          });
+          yield* harness.rooms.stop(roomId);
+          const revoked = yield* harness.rooms.updateBot({ botId: blue.id, admin: false });
+          assert.isFalse(revoked.admin);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "drops work queued for a folder whose project was deleted and keeps the queue moving",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const { roomId } = yield* seed(harness.rooms, 10);
+            yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
+            yield* Ref.set(harness.busy, new Set([blueThread]));
+            const told = yield* harness.rooms.tell({
+              room: "daily",
+              target: "blue",
+              handoff: urlHandoff,
+              folder: "Docs",
+              threadId: redThread,
+            });
+            assert.strictEqual(told.status, "queued");
+            const asked = yield* harness.rooms.ask({
+              room: "daily",
+              target: "blue",
+              question: "status?",
+              threadId: redThread,
+            });
+            assert.strictEqual(asked.status, "queued");
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+            UPDATE projection_projects SET deleted_at = '2026-12-14T00:00:00.000Z'
+            WHERE project_id = ${docsProject}
+          `;
+
+            yield* Ref.set(harness.busy, new Set());
+            yield* harness.rooms.observeMemberMessage({
+              type: "run_terminal",
+              threadId: blueThread,
+            });
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+            const dispatched = yield* Ref.get(harness.dispatched);
+            assert.lengthOf(dispatched, 1);
+            assert.strictEqual(dispatched[0]?.threadId, blueThread);
+            assert.include(dispatched[0]?.text ?? "", "status?");
+            const room = yield* harness.rooms.getRoom(roomId);
+            assert.lengthOf(room.state.pending, 0);
+            const ledger = yield* harness.rooms.workLedger(roomId);
+            assert.isFalse(ledger.items.some((item) => item.kind === "received_handoff"));
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("drops queued work and refuses new messages once the home project is deleted", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const { roomId } = yield* seed(harness.rooms, 10);
+          yield* Ref.set(harness.busy, new Set([blueThread]));
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "status?",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "queued");
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            UPDATE projection_projects SET deleted_at = '2026-12-14T00:00:00.000Z'
+            WHERE project_id = ${projectId}
+          `;
+
+          yield* Ref.set(harness.busy, new Set());
+          yield* harness.rooms.observeMemberMessage({ type: "run_terminal", threadId: blueThread });
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.lengthOf(room.state.pending, 0);
+          assert.lengthOf(room.state.openAsks, 0);
+          const refused = yield* harness.rooms
+            .postHumanMessage({ roomId, text: "@blue still there?" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "invalid_request");
+          assert.include(refused.message, "home folder was deleted");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
   it.effect(
     "moves a bot to another folder when it tells itself, and refuses other self-calls",
     () =>

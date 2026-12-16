@@ -334,9 +334,12 @@ const matchFolder = (rows: ReadonlyArray<ProjectRow>, raw: string): ReadonlyArra
 
 const folderLabel = (row: ProjectRow): string => `${row.title} (${row.project_id})`;
 
+/** A dropped delivery was never received, so the ask or handoff it opened closes with it. */
 const withoutPendingEntry = (state: RoomRouteState, deliveryId: string): RoomRouteState => ({
   ...state,
   pending: state.pending.filter((entry) => entry.deliveryId !== deliveryId),
+  openAsks: state.openAsks.filter((ask) => ask.askId !== deliveryId),
+  openTells: state.openTells.filter((tell) => tell.tellId !== deliveryId),
 });
 
 interface LoadedRoom {
@@ -871,6 +874,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             WHERE deleted_at IS NULL AND project_id IN ${sql.in([...ids])}
           `
     ).pipe(Effect.mapError(toRoomError("read project folders")));
+
+  /** Reads the deletion tombstone, so a home row the projection has not written yet stays live. */
+  const homeDeleted = (room: LoadedRoom["room"]) =>
+    sql<{ readonly project_id: string }>`
+      SELECT project_id FROM projection_projects
+      WHERE project_id = ${room.projectId} AND deleted_at IS NOT NULL
+      LIMIT 1
+    `.pipe(
+      Effect.mapError(toRoomError("read a room's home folder")),
+      Effect.map((rows) => rows.length > 0),
+    );
 
   /** The room's live folders as project rows, home first. */
   const readRoomFolders = Effect.fn("RoomService.readRoomFolders")(function* (
@@ -1787,8 +1801,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   /**
    * Decides which of the target's folder threads a delivery lands in. A folder the bot may no
-   * longer use (admin revoked, folder removed while queued) falls back to home when the sender
-   * named none, and drops the delivery when the sender named it explicitly.
+   * longer use (admin revoked, folder removed or its project deleted while queued) falls back to
+   * home when the sender named none, and drops the delivery when the sender named it explicitly.
    */
   const placeDelivery = Effect.fn("RoomService.placeDelivery")(function* (
     loaded: LoadedRoom,
@@ -1801,9 +1815,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ? null
         : Option.getOrNull(yield* loadBot(member.botId).pipe(Effect.option));
     let folder = entry.projectId ?? current;
-    if (bot !== null && !botMayUseFolder(bot, loaded.room, folder)) {
+    const usable =
+      folder === loaded.room.projectId ||
+      ((bot === null || botMayUseFolder(bot, loaded.room, folder)) &&
+        (yield* readProjects([folder])).length > 0);
+    if (!usable) {
       if (entry.projectId !== undefined) return { kind: "drop" } satisfies DeliveryPlacement;
       folder = loaded.room.projectId;
+    }
+    if (folder === loaded.room.projectId && (yield* homeDeleted(loaded.room))) {
+      return { kind: "drop" } satisfies DeliveryPlacement;
     }
     const row = member.threads.find((thread) => thread.projectId === folder);
     const knownThreadId = row?.threadId ?? (folder === current ? member.threadId : undefined);
@@ -2061,7 +2082,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const pendingEntry = entry;
           const placement = yield* placeDelivery(loaded, publicMember, pendingEntry);
           if (placement.kind === "drop") {
-            // Like a removed member's entries: no wake-up; the sender's open handoff stays open.
             state = withoutPendingEntry(state, pendingEntry.deliveryId);
             progressed = true;
             entry = nextPendingForMember(state, routeMember.memberId);
@@ -2460,6 +2480,38 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
+  /**
+   * Revoking admin would strand work queued for this bot in folders outside a room's folders, so
+   * it is refused like removing a folder with work queued there. Older epochs never deliver.
+   */
+  const assertNoWorkOutsideRoomFolders = Effect.fn("RoomService.assertNoWorkOutsideRoomFolders")(
+    function* (bot: RoomBot) {
+      const memberships = yield* sql<{ readonly room_id: string; readonly member_id: string }>`
+        SELECT room_id, member_id FROM room_members WHERE bot_id = ${bot.id}
+      `.pipe(Effect.mapError(toRoomError("read a bot's rooms")));
+      for (const membership of memberships) {
+        const roomRow = yield* readRoomRow(membership.room_id);
+        const routeRow = yield* readRouteRow(membership.room_id);
+        if (roomRow === undefined || routeRow === undefined) continue;
+        const room = roomOfRow(roomRow);
+        const state = routeStateOfRow(routeRow);
+        const stranded = state.pending.some(
+          (entry) =>
+            entry.epoch === state.epoch &&
+            entry.targetMemberId === membership.member_id &&
+            entry.projectId !== undefined &&
+            !botMayUseFolder({ admin: false }, room, entry.projectId),
+        );
+        if (stranded) {
+          return yield* fail(
+            "conflict",
+            `${bot.name} still has work queued outside ${room.name}'s folders. Stop the room or wait for it to finish first.`,
+          );
+        }
+      }
+    },
+  );
+
   const updateBot = (input: RoomUpdateBotInput) =>
     lockBots(
       Effect.gen(function* () {
@@ -2491,6 +2543,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const defaultModel = input.defaultModel ?? current.defaultModel;
         const runtimeModeLimit = input.runtimeModeLimit ?? current.runtimeModeLimit;
         const admin = input.admin ?? current.admin;
+        if (current.admin && !admin) yield* assertNoWorkOutsideRoomFolders(current);
         yield* sql`
           UPDATE bots SET
             name = ${name},
@@ -3095,6 +3148,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             queued: [],
             paused: loaded.state.paused,
           } satisfies RoomPostMessageResult;
+        }
+        if (yield* homeDeleted(loaded.room)) {
+          return yield* fail(
+            "invalid_request",
+            "This room's home folder was deleted. Archive or delete the room.",
+          );
         }
         const createdAt = yield* nowIso;
         const mentioned = parseRoomMentions(
