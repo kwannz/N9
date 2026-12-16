@@ -167,7 +167,7 @@ describe("question answer paths", () => {
     [
       "table cells with several paragraphs",
       String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
-      "Stock\nItem\tQty\t\nApples green\t4\t\nAfter",
+      "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
     ],
   ] as const)("extracts RTF text: %s", ([name, source, expected]) =>
     Effect.gen(function* () {
