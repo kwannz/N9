@@ -444,7 +444,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     });
     worker.on("error", (cause) =>
       stop(
-        `${label} failed: ${NodeUtil.types.isNativeError(cause) ? cause.message : String(cause)}`,
+        `${label} failed: ${Predicate.hasProperty(cause, "message") ? String(cause.message) : String(cause)}`,
       ),
     );
     worker.on("exit", (code) => stop(`${label} exited with code ${code}`));
@@ -771,7 +771,7 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     if (message?.type === "failed") stop(String(message.message));
   });
   worker.on("error", (cause) =>
-    stop(NodeUtil.types.isNativeError(cause) ? cause.message : String(cause)),
+    stop(Predicate.hasProperty(cause, "message") ? String(cause.message) : String(cause)),
   );
   worker.on("exit", (code) => stop(`exited with code ${code}`));
   // Attaching the "message" listener starts and re-refs the worker port, so unref after listeners are registered.
