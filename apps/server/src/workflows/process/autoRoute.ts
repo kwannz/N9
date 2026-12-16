@@ -1,7 +1,7 @@
 // 职责：普通人类聊天消息的自动路由与显式流程命令拦截：先处理 8 条显式命令，否则一次分类；
 // 合法流程走服务端富化启动并回执通知，空工作区确定性路由 greenfield，禁止静默 direct 逃逸。
 // 边界：只做决策与编排；分类器、启动管线与消息落库由调用方注入（生产见 ws.ts）。
-// 不变量：同一 commandId 不重复分类或启动；非法分类绝不猜流程；分类器缺失/失败时带通知降级为普通回合，不吞输入。
+// 不变量：同一 commandId 不重复分类或启动；非法分类绝不猜流程；自动路由走不通时带通知降级为普通回合，不吞输入。
 
 import {
   CommandId,
@@ -255,10 +255,11 @@ export const makeInitialLaunchDispatchCommand = (
 });
 
 /** 两次非法分类后给用户的短消息；只列可执行的流程命令。 */
-const askHumanNotice = (): string =>
+const unroutedNoticeText = (reason: string): string =>
   [
-    "Process mode could not route this message to a process.",
-    `Pick a process by sending the task again with one of: ${PROCESS_COMMANDS.map((entry) => entry.command).join(", ")}.`,
+    "Process mode could not route this message to a process, so it was sent as an ordinary message.",
+    reason,
+    `To start a process, send the task again with one of: ${PROCESS_COMMANDS.map((entry) => entry.command).join(", ")}.`,
   ].join(" ");
 
 const noticeCommandId = (commandId: CommandId): CommandId =>
@@ -299,10 +300,10 @@ const classifierUnavailableNoticeText = (): string =>
 const classifierFailedNoticeText = (): string =>
   "Process mode could not classify this message because the classification request failed, so it was sent as an ordinary message. To start a process, send an explicit process command such as `/greenfield`.";
 
-const refusedNoticeText = (reason: string, withGuidance: boolean): string =>
-  withGuidance
-    ? `Process could not start: ${reason} Send an explicit process command such as \`/greenfield\`, or turn off Process mode in the thread header.`
-    : `Process could not start: ${reason}`;
+const refusedNoticeText = (reason: string): string => `Process could not start: ${reason}`;
+
+const refusedFallbackNoticeText = (reason: string): string =>
+  `Process could not start: ${reason} The message was sent as an ordinary message.`;
 
 const postProcessNotice = <E>(
   deps: AutoRouteDeps<E>,
@@ -317,6 +318,18 @@ const postProcessNotice = <E>(
     title,
     text,
   });
+
+/** 自动路由走不通时的出口：发通知但照常投递，用户输入不能丢；通知失败不挡投递。 */
+const dispatchWithNotice = <E>(
+  deps: AutoRouteDeps<E>,
+  command: MessageDispatch,
+  title: string,
+  text: string,
+) =>
+  postProcessNotice(deps, command, title, text, fallbackNoticeCommandId(command.commandId)).pipe(
+    Effect.ignore,
+    Effect.as({ kind: "dispatch" } as const),
+  );
 
 const hasHandledReceipt = Effect.fn("process.hasHandledReceipt")(function* <E>(
   command: MessageDispatch,
@@ -341,7 +354,7 @@ const startAndReport = Effect.fn("process.startAndReport")(function* <E>(
   route: ProcessRoute,
   workflow: string,
   task: string,
-  withRefusalGuidance: boolean,
+  onRefused: "ask" | "dispatch",
 ): Effect.fn.Return<AutoRouteOutcome, E> {
   const started = yield* deps.startProcess({
     workflow,
@@ -350,11 +363,19 @@ const startAndReport = Effect.fn("process.startAndReport")(function* <E>(
     idempotencyKey: processKey(command.commandId),
   });
   if (started.kind === "refused") {
+    if (onRefused === "dispatch") {
+      return yield* dispatchWithNotice(
+        deps,
+        command,
+        "Process could not start",
+        refusedFallbackNoticeText(started.reason),
+      );
+    }
     const notice = yield* postProcessNotice(
       deps,
       command,
       "Process could not start",
-      refusedNoticeText(started.reason, withRefusalGuidance),
+      refusedNoticeText(started.reason),
     );
     return { kind: "asked", sequence: notice.sequence } as const;
   }
@@ -414,13 +435,13 @@ const routeExplicit = Effect.fn("process.routeExplicit")(function* <E>(
   const workflow = playbookNameFor(explicit.route);
   if (workflow === undefined) return { kind: "dispatch" } as const;
   const task = appendProcessContext(explicit.task, command.context);
-  return yield* startAndReport(command, deps, explicit.route, workflow, task, false);
+  return yield* startAndReport(command, deps, explicit.route, workflow, task, "ask");
 });
 
 /**
  * 自动路由入口。显式流程命令绕过流程模式/Scratch/分类器直接启动；普通消息在流程模式下
- * 禁止静默 direct：空工作区直接 greenfield，非法分类/准入拒绝发通知并停下问人；
- * 分类不可用或失败则发通知后按普通回合投递，用户输入不能丢。
+ * 禁止静默 direct：空工作区直接 greenfield；分类不可用/失败、两次非法或 direct 答案、
+ * 准入拒绝都发通知后按普通回合投递，用户输入不能丢。
  */
 export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* <E>(
   command: OrchestrationV2Command,
@@ -467,18 +488,21 @@ export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* 
 
   const task = appendProcessContext(command.text.trim(), command.context);
   if (thread.workspaceState === "empty") {
-    return yield* startAndReport(command, deps, "greenfield", "process-greenfield", task, true);
-  }
-
-  const dispatchWithNotice = (title: string, text: string) =>
-    postProcessNotice(deps, command, title, text, fallbackNoticeCommandId(command.commandId)).pipe(
-      Effect.ignore,
-      Effect.as({ kind: "dispatch" } as const),
+    return yield* startAndReport(
+      command,
+      deps,
+      "greenfield",
+      "process-greenfield",
+      task,
+      "dispatch",
     );
+  }
 
   const classifier = yield* deps.classifier(command.threadId);
   if (classifier === null) {
     return yield* dispatchWithNotice(
+      deps,
+      command,
       "Process mode needs a text classifier",
       classifierUnavailableNoticeText(),
     );
@@ -504,18 +528,22 @@ export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* 
     if (decision.route === "direct") continue;
     const workflow = playbookNameFor(decision.route);
     if (workflow === undefined) continue;
-    return yield* startAndReport(command, deps, decision.route, workflow, task, true);
+    return yield* startAndReport(command, deps, decision.route, workflow, task, "dispatch");
   }
   if (providerFailed) {
-    return yield* dispatchWithNotice("Process classification failed", classifierFailedNoticeText());
+    return yield* dispatchWithNotice(
+      deps,
+      command,
+      "Process classification failed",
+      classifierFailedNoticeText(),
+    );
   }
 
-  // 两次都拿到答案但都不在枚举内：不猜、不发原文，问人。
-  const notice = yield* postProcessNotice(
+  // 两次都是 direct 或不在枚举内：不猜流程，按普通回合投递并说明。
+  return yield* dispatchWithNotice(
     deps,
     command,
     "Process mode could not route this message",
-    `${askHumanNotice()} ${routeAskHuman(task, options).reason}`,
+    unroutedNoticeText(routeAskHuman(task, options).reason),
   );
-  return { kind: "asked", sequence: notice.sequence } as const;
 });

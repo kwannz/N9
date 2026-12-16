@@ -617,17 +617,18 @@ describe("automatic process routing", () => {
     }),
   );
 
-  effectIt.effect("rejects direct twice and asks the person instead of dispatching", () =>
+  effectIt.effect("delivers the message with a notice after two direct answers", () =>
     Effect.gen(function* () {
       for (const avoidDirect of [false, true]) {
         const { deps, calls } = harness({ avoidDirect, answers: ["direct", "direct"] });
         const outcome = yield* autoRouteMessage(message(), deps);
-        expect(outcome).toMatchObject({ kind: "asked", sequence: 9 });
+        expect(outcome).toEqual({ kind: "dispatch" });
         expect(calls.classify).toBe(2);
         expect(calls.classifyOptions).toEqual([{ disallowDirect: true }, { disallowDirect: true }]);
         expect(calls.starts).toHaveLength(0);
         expect(calls.notices).toHaveLength(1);
-        expect(calls.notices[0]?.commandId).toBe("process-notice:command-1");
+        expect(calls.notices[0]?.commandId).toBe("process-fallback-notice:command-1");
+        expect(calls.notices[0]?.text).toContain("sent as an ordinary message");
         expect(calls.notices[0]?.text).toContain("/bug-fix");
         expect(calls.notices[0]?.text).toContain("/feature");
         expect(calls.notices[0]?.text).toContain("Direct routing is not allowed");
@@ -635,14 +636,16 @@ describe("automatic process routing", () => {
     }),
   );
 
-  effectIt.effect("asks the person after two invalid answers and starts nothing", () =>
+  effectIt.effect("delivers the message with a notice after two invalid answers", () =>
     Effect.gen(function* () {
       const { deps, calls } = harness({ answers: ["maybe feature?", "someday"] });
       const outcome = yield* autoRouteMessage(message(), deps);
-      expect(outcome).toMatchObject({ kind: "asked", sequence: 9 });
+      expect(outcome).toEqual({ kind: "dispatch" });
       expect(calls.classify).toBe(2);
       expect(calls.starts).toHaveLength(0);
       expect(calls.notices).toHaveLength(1);
+      expect(calls.notices[0]?.commandId).toBe("process-fallback-notice:command-1");
+      expect(calls.notices[0]?.text).toContain("sent as an ordinary message");
       expect(calls.notices[0]?.text).toContain("/bug-fix");
       expect(calls.notices[0]?.text).toContain("/feature");
     }),
@@ -665,7 +668,7 @@ describe("automatic process routing", () => {
     }),
   );
 
-  effectIt.effect("asks with a refusal notice when process start is refused", () =>
+  effectIt.effect("delivers the message with a notice when process start is refused", () =>
     Effect.gen(function* () {
       const { deps, calls } = harness({
         startRefused: true,
@@ -673,12 +676,12 @@ describe("automatic process routing", () => {
         answers: ["bug-fix"],
       });
       const outcome = yield* autoRouteMessage(message(), deps);
-      expect(outcome).toEqual({ kind: "asked", sequence: 9 });
+      expect(outcome).toEqual({ kind: "dispatch" });
       expect(calls.starts).toHaveLength(1);
       expect(calls.notices).toHaveLength(1);
-      expect(calls.notices[0]?.commandId).toBe("process-notice:command-1");
+      expect(calls.notices[0]?.commandId).toBe("process-fallback-notice:command-1");
       expect(calls.notices[0]?.text).toContain("not admitted");
-      expect(calls.notices[0]?.text).toContain("/greenfield");
+      expect(calls.notices[0]?.text).toContain("sent as an ordinary message");
     }),
   );
 
@@ -717,7 +720,7 @@ describe("automatic process routing", () => {
   );
 
   effectIt.effect(
-    "posts a refusal notice when the empty-workspace greenfield start is refused",
+    "delivers the message with a notice when the empty-workspace greenfield start is refused",
     () =>
       Effect.gen(function* () {
         const { deps, calls } = harness({
@@ -726,11 +729,11 @@ describe("automatic process routing", () => {
           thread: thread({ workspaceState: "empty" }),
         });
         const outcome = yield* autoRouteMessage(message({ text: "Build it" }), deps);
-        expect(outcome).toEqual({ kind: "asked", sequence: 9 });
+        expect(outcome).toEqual({ kind: "dispatch" });
         expect(calls.notices).toHaveLength(1);
-        expect(calls.notices[0]?.commandId).toBe("process-notice:command-1");
+        expect(calls.notices[0]?.commandId).toBe("process-fallback-notice:command-1");
         expect(calls.notices[0]?.text).toContain("workspace blocked");
-        expect(calls.notices[0]?.text).toContain("Process mode");
+        expect(calls.notices[0]?.text).toContain("sent as an ordinary message");
       }),
   );
 
@@ -804,7 +807,7 @@ describe("automatic process routing", () => {
     }),
   );
 
-  it("∀ tasks and two classifier answers: invalid or direct answers never start a workflow", async () => {
+  it("∀ tasks and two classifier answers: invalid or direct answers never start a workflow and never drop the message", async () => {
     const answer = fc.constantFrom(
       "bug-fix",
       "feature",
@@ -834,7 +837,7 @@ describe("automatic process routing", () => {
         const outcome = await runEffect(autoRouteMessage(message({ text: sample.task }), deps));
         const trimmed = sample.task.trim();
         const candidate = trimmed !== "" && !trimmed.startsWith("/");
-        let expectedKind: "dispatch" | "started" | "asked";
+        let expectedKind: "dispatch" | "started";
         let expectedClassify = 0;
         let expectedRoute: string | undefined;
         if (!candidate) {
@@ -852,10 +855,10 @@ describe("automatic process routing", () => {
               : undefined;
           expectedClassify = validRoutes.has(first) ? 1 : 2;
           if (route === undefined) {
-            expectedKind = "asked";
+            expectedKind = "dispatch";
           } else {
             expectedRoute = route;
-            expectedKind = sample.startRefused ? "asked" : "started";
+            expectedKind = sample.startRefused ? "dispatch" : "started";
           }
         }
         expect(calls.classify).toBe(expectedClassify);
@@ -864,9 +867,7 @@ describe("automatic process routing", () => {
         );
         expect(outcome.kind).toBe(expectedKind);
         expect(calls.starts).toHaveLength(expectedRoute === undefined ? 0 : 1);
-        expect(calls.notices).toHaveLength(
-          expectedKind === "dispatch" && !(candidate && sample.providerFailsFirst) ? 0 : 1,
-        );
+        expect(calls.notices).toHaveLength(candidate ? 1 : 0);
         if (expectedRoute !== undefined) {
           expect(calls.starts[0]).toEqual({
             workflow: `process-${expectedRoute}`,
@@ -886,14 +887,14 @@ describe("automatic process routing", () => {
             commandId: "process-kickoff:command-1",
             title: `Started process-${expectedRoute}`,
           });
-        } else if (expectedKind === "asked") {
-          expect(calls.notices[0]).toMatchObject({
-            commandId: "process-notice:command-1",
-            threadId: "thread-1",
-          });
-          expect(outcome).toEqual({ kind: "asked", sequence: 9 });
         } else {
           expect(outcome).toEqual({ kind: "dispatch" });
+          if (candidate) {
+            expect(calls.notices[0]).toMatchObject({
+              commandId: "process-fallback-notice:command-1",
+              threadId: "thread-1",
+            });
+          }
         }
       }),
       { numRuns: 60, seed: 0x51a7_0503 },
