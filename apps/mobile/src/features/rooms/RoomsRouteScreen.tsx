@@ -398,7 +398,11 @@ function RoomTimelineScreen(props: {
     roomContextEnvironment.removePin.permissionAtom(props.environmentId),
   );
   const undo = useRoomUndo({ environmentId: props.environmentId, roomId });
-  const lifecycle = useRoomLifecycle({ environmentId: props.environmentId, onError: setError });
+  const lifecycle = useRoomLifecycle({
+    environmentId: props.environmentId,
+    onError: setError,
+    discardPending: undo.undo,
+  });
   const focused = useIsFocused();
 
   const tailCurrent = tail !== null && tail.roomId === roomId;

@@ -15,15 +15,19 @@ import { roomEnvironment } from "./roomAtoms.ts";
 export function useRoomLifecycle(props: {
   readonly environmentId: EnvironmentId;
   readonly onError: (message: string | null) => void;
+  /** Drops the room's pending undoable actions; archive and delete supersede them. */
+  readonly discardPending?: () => void;
 }) {
   const m = useMessages();
   const canManage = useAtomValue(roomEnvironment.archive.permissionAtom(props.environmentId));
 
   const run = async (
     send: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
+    supersedesPending = false,
   ): Promise<boolean> => {
     if (!canManage) return false;
     props.onError(null);
+    if (supersedesPending) props.discardPending?.();
     const result = await send();
     if (result._tag !== "Failure") return true;
     props.onError(
@@ -37,7 +41,7 @@ export function useRoomLifecycle(props: {
   return {
     canManage,
     archive: (roomId: RoomId) =>
-      run(() => runAtomCommand(appAtomRegistry, roomEnvironment.archive, target(roomId))),
+      run(() => runAtomCommand(appAtomRegistry, roomEnvironment.archive, target(roomId)), true),
     restore: (roomId: RoomId) =>
       run(() => runAtomCommand(appAtomRegistry, roomEnvironment.unarchive, target(roomId))),
     confirmDelete: async (
@@ -53,7 +57,10 @@ export function useRoomLifecycle(props: {
       });
       if (
         confirmed &&
-        (await run(() => runAtomCommand(appAtomRegistry, roomEnvironment.delete, target(room.id))))
+        (await run(
+          () => runAtomCommand(appAtomRegistry, roomEnvironment.delete, target(room.id)),
+          true,
+        ))
       )
         onDeleted?.();
     },

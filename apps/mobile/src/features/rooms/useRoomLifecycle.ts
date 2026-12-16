@@ -13,6 +13,8 @@ import { roomEnvironment } from "./roomAtoms";
 export function useRoomLifecycle(props: {
   readonly environmentId: EnvironmentId;
   readonly onError: (message: string | null) => void;
+  /** Drops the room's pending undoable actions; archive and delete supersede them. */
+  readonly discardPending?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -34,6 +36,7 @@ export function useRoomLifecycle(props: {
   ): Promise<boolean> => {
     if (!canManage) return false;
     props.onError(null);
+    if (command !== unarchive) props.discardPending?.();
     return settled(await command({ environmentId: props.environmentId, input: { roomId } }));
   };
 

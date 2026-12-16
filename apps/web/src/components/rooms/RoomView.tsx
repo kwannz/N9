@@ -575,8 +575,8 @@ export function RoomView(props: {
                 aria-label={gt`Archive room`}
                 disabled={!canOperate}
                 onClick={() => {
-                  // Archiving stops the room itself; a pending stop would only race it.
-                  if (stopPending) coyote.undo();
+                  // Archiving stops the room itself, and an archived room refuses member changes.
+                  if (pendingAction !== null) coyote.undo();
                   void run(() =>
                     archive({
                       environmentId: props.environmentId,

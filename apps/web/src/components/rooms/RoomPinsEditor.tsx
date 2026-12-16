@@ -53,11 +53,13 @@ export function RoomPinsEditor(props: {
     const failure = roomCommandFailure(result);
     if (failure !== null) setError(failure);
   };
+  // Losing edit rights mid-grace (the room was archived) drops the removal instead of sending it.
   const coyote = useCoyoteUndo<RoomPinCoyoteAction>((action) => {
-    void removePinNow(action);
+    if (props.canEdit) void removePinNow(action);
   });
   const armedRemoval = coyote.state.status === "armed" ? coyote.state.action : null;
-  const pendingRemoval = armedRemoval?.roomId === props.roomId ? armedRemoval : null;
+  const pendingRemoval =
+    props.canEdit && armedRemoval?.roomId === props.roomId ? armedRemoval : null;
   const loaded = props.status === "ready" && props.board !== null;
   const limits = props.board?.limits ?? null;
   const deliveredPins = props.board?.pins ?? [];
