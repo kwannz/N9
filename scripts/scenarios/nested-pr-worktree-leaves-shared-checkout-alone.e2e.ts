@@ -73,7 +73,7 @@ test(
     await browser.addInitScript(() => {
       localStorage.setItem(
         "t4code:client-settings:v1",
-        JSON.stringify({ sidebarProjectGroupingMode: "separate" }),
+        JSON.stringify({ language: "en", sidebarProjectGroupingMode: "separate" }),
       );
     });
     await t4.open("/");

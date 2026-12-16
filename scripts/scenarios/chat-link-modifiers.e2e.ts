@@ -13,7 +13,7 @@ test(
     await browser.addInitScript(() => {
       localStorage.setItem(
         "t4code:client-settings:v1",
-        JSON.stringify({ browserLinkTarget: "app" }),
+        JSON.stringify({ language: "en", browserLinkTarget: "app" }),
       );
     });
     const project = await t4.project("demo");
