@@ -10,13 +10,14 @@ import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { confirmAlert } from "../../ui/uikit.ts";
 import { roomEnvironment } from "./roomAtoms.ts";
+import type { RoomUndoController } from "./useRoomUndo.ts";
 
 /** Archive, restore and delete for one environment's rooms; failures go to `onError`. */
 export function useRoomLifecycle(props: {
   readonly environmentId: EnvironmentId;
   readonly onError: (message: string | null) => void;
-  /** Drops the room's pending undoable actions; archive and delete supersede them. */
-  readonly discardPending?: () => void;
+  /** The room's pending undoable action: archive and delete supersede it unless they fail. */
+  readonly pending?: Pick<RoomUndoController, "undo" | "arm">;
 }) {
   const m = useMessages();
   const canManage = useAtomValue(roomEnvironment.archive.permissionAtom(props.environmentId));
@@ -27,9 +28,11 @@ export function useRoomLifecycle(props: {
   ): Promise<boolean> => {
     if (!canManage) return false;
     props.onError(null);
-    if (supersedesPending) props.discardPending?.();
+    const dropped = supersedesPending ? (props.pending?.undo() ?? null) : null;
     const result = await send();
     if (result._tag !== "Failure") return true;
+    // The room stays, so the dropped action is still wanted; `arm` keeps a newer one instead.
+    if (dropped !== null) props.pending?.arm(dropped);
     props.onError(
       errorDisplayMessage(Cause.squash(result.cause), m) ?? m(msg("The room request failed.")),
     );

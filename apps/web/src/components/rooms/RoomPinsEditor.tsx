@@ -33,8 +33,13 @@ export function RoomPinsEditor(props: {
   /** The human member's name, used only by the optimistic row until the server answers. */
   readonly authorName: string;
   readonly canEdit: boolean;
-  /** Lets the room drop a pending removal the moment it is archived, before canEdit catches up. */
-  readonly discardPendingRemoval?: RefObject<((roomId: RoomId) => void) | null> | undefined;
+  /**
+   * Lets the room drop a pending removal the moment it is archived, before canEdit catches up.
+   * Returns a callback that puts it back if the archive fails.
+   */
+  readonly discardPendingRemoval?:
+    | RefObject<((roomId: RoomId) => (() => void) | null) | null>
+    | undefined;
 }) {
   const m = useMessages();
   const [draft, setDraft] = useState("");
@@ -63,7 +68,9 @@ export function RoomPinsEditor(props: {
   const pendingRemoval =
     props.canEdit && armedRemoval?.roomId === props.roomId ? armedRemoval : null;
   useImperativeHandle(props.discardPendingRemoval, () => (roomId: RoomId) => {
-    if (coyote.state.status === "armed" && coyote.state.action?.roomId === roomId) coyote.undo();
+    if (coyote.state.status !== "armed" || coyote.state.action?.roomId !== roomId) return null;
+    const dropped = coyote.undo();
+    return dropped === null ? null : () => coyote.restore(dropped);
   });
   const loaded = props.status === "ready" && props.board !== null;
   const limits = props.board?.limits ?? null;

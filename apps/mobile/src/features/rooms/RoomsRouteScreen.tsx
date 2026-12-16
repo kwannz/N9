@@ -401,7 +401,7 @@ function RoomTimelineScreen(props: {
   const lifecycle = useRoomLifecycle({
     environmentId: props.environmentId,
     onError: setError,
-    discardPending: undo.undo,
+    pending: undo,
   });
   const focused = useIsFocused();
 

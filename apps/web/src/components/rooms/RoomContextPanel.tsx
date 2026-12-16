@@ -66,7 +66,7 @@ export function RoomContextPanel(props: {
   readonly members: ReadonlyArray<RoomMember>;
   readonly items: ReadonlyArray<RoomTimelineItem>;
   readonly canEdit: boolean;
-  readonly discardPendingPinRemoval?: RefObject<((roomId: RoomId) => void) | null>;
+  readonly discardPendingPinRemoval?: RefObject<((roomId: RoomId) => (() => void) | null) | null>;
   readonly compact?: boolean;
   readonly onClose: () => void;
   readonly onJumpToTimeline: (messageId: string) => void;

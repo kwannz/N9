@@ -8,13 +8,14 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { roomEnvironment } from "./roomAtoms";
+import type { RoomUndoController } from "./useRoomUndo";
 
 /** Archive, restore and delete for one environment's rooms; failures go to `onError`. */
 export function useRoomLifecycle(props: {
   readonly environmentId: EnvironmentId;
   readonly onError: (message: string | null) => void;
-  /** Drops the room's pending undoable actions; archive and delete supersede them. */
-  readonly discardPending?: () => void;
+  /** The room's pending undoable action: archive and delete supersede it unless they fail. */
+  readonly pending?: Pick<RoomUndoController, "undo" | "arm">;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -36,8 +37,13 @@ export function useRoomLifecycle(props: {
   ): Promise<boolean> => {
     if (!canManage) return false;
     props.onError(null);
-    if (command !== unarchive) props.discardPending?.();
-    return settled(await command({ environmentId: props.environmentId, input: { roomId } }));
+    const dropped = command === unarchive ? null : (props.pending?.undo() ?? null);
+    const succeeded = settled(
+      await command({ environmentId: props.environmentId, input: { roomId } }),
+    );
+    // The room stays, so the dropped action is still wanted; `arm` keeps a newer one instead.
+    if (!succeeded && dropped !== null) props.pending?.arm(dropped);
+    return succeeded;
   };
 
   return {

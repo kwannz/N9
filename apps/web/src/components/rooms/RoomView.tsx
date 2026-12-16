@@ -303,7 +303,7 @@ export function RoomView(props: {
     if (target.kind === "stop") void stopNow(target.roomId);
     else void removeMemberNow(target.roomId, target.memberId);
   });
-  const discardPendingPinRemoval = useRef<((roomId: RoomId) => void) | null>(null);
+  const discardPendingPinRemoval = useRef<((roomId: RoomId) => (() => void) | null) | null>(null);
   const armedAction = coyote.state.status === "armed" ? coyote.state.action : null;
   const pendingAction = armedAction?.roomId === props.roomId ? armedAction : null;
   const pendingMemberId = pendingAction?.kind === "removeMember" ? pendingAction.memberId : null;
@@ -577,14 +577,19 @@ export function RoomView(props: {
                 disabled={!canOperate}
                 onClick={() => {
                   // Archiving stops the room itself, and an archived room refuses member and pin changes.
-                  if (pendingAction !== null) coyote.undo();
-                  discardPendingPinRemoval.current?.(props.roomId);
+                  const dropped = pendingAction !== null ? coyote.undo() : null;
+                  const restorePin = discardPendingPinRemoval.current?.(props.roomId) ?? null;
                   void run(() =>
                     archive({
                       environmentId: props.environmentId,
                       input: { roomId: props.roomId },
                     }),
-                  );
+                  ).then((archived) => {
+                    // The room stays open, so the dropped actions are still wanted.
+                    if (archived) return;
+                    if (dropped !== null) coyote.restore(dropped);
+                    restorePin?.();
+                  });
                 }}
               >
                 <ArchiveIcon aria-hidden />
