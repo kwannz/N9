@@ -24160,5 +24160,16 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "c3bc8d5317a3c1e0": "Este host no demostró la identidad de su enlace de emparejamiento. Vuelve a emparejar este dispositivo.",
+  "8f00fcf600341b1a": "La clave de cifrado guardada de esta conexión no es válida. Vuelve a emparejar este dispositivo.",
+  "3aaf0f98a133a356": "Esta app no puede abrir conexiones cifradas con este host.",
+  "1d6f9bffcbc4e512": "La clave de cifrado del enlace de emparejamiento no es válida.",
+  "12dffb4c542f0e4e": "Modelo y uso de la API",
+  "4bdf0aedb6ffaa73": [["count"], " de entrada"],
+  "c34e4bc7ca372af2": [["count"], " de salida"],
+  "7022622d8e52b81f": "Tokens que la conversación ocupa en la ventana de contexto del modelo.",
+  "d909e6fa48a76946": "Último turno",
+  "d245c1a9f5b17880": "Tokens, tiempo y coste que el proveedor informó del último turno.",
+  "7cd12f333f374c49": "El proveedor informa del uso después del primer turno."
 }

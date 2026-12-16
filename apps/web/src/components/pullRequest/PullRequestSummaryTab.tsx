@@ -1014,7 +1014,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                             className={cn(
                               "relative rounded-full hover:z-10",
                               entry.outcome
-                                ? pullRequestReviewOutcomeRingClassName(entry.outcome, entry.stale)
+                                ? // oxlint-disable-next-line shadcn/require-static-classes -- the color follows a status known only at runtime.
+                                  pullRequestReviewOutcomeRingClassName(entry.outcome, entry.stale)
                                 : undefined,
                             )}
                           />

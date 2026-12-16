@@ -110,8 +110,6 @@ describe("OpenCode2Client message history", () => {
         type: "compaction",
         status,
         summary: "Fixture compaction",
-        recent:
-          "metadata" in fields && "recent" in fields.metadata ? previous.id : (fields.recent ?? ""),
       });
     }),
   );

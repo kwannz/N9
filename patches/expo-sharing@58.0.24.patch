@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/expo/modules/sharing/SharingReactActivityLifecycleListener.kt b/android/src/main/java/expo/modules/sharing/SharingReactActivityLifecycleListener.kt
-index 905790a6bd0cd3325ddaab7189fcf333157c1921..5bdb6656ef949d04cf2ab6761d4ec8b6f78751c7 100644
+index 905790a..5bdb665 100644
 --- a/android/src/main/java/expo/modules/sharing/SharingReactActivityLifecycleListener.kt
 +++ b/android/src/main/java/expo/modules/sharing/SharingReactActivityLifecycleListener.kt
 @@ -19,6 +19,12 @@ class SharingReactActivityLifecycleListener(activityContext: Context) :
@@ -16,7 +16,7 @@ index 905790a6bd0cd3325ddaab7189fcf333157c1921..5bdb6656ef949d04cf2ab6761d4ec8b6
        SharingSingleton.intent = Intent(activity.intent)
  
 diff --git a/android/src/main/java/expo/modules/sharing/SharingRecords.kt b/android/src/main/java/expo/modules/sharing/SharingRecords.kt
-index 1113a0adbb951081dea5214a711fe1dbb5a3e814..e89529a43258ae3bd6ec730c19453aed5e5efac4 100644
+index 1113a0a..e89529a 100644
 --- a/android/src/main/java/expo/modules/sharing/SharingRecords.kt
 +++ b/android/src/main/java/expo/modules/sharing/SharingRecords.kt
 @@ -51,7 +51,8 @@ enum class ContentType(val value: String) : Enumerable {
@@ -30,7 +30,7 @@ index 1113a0adbb951081dea5214a711fe1dbb5a3e814..e89529a43258ae3bd6ec730c19453aed
  
  @OptimizedRecord
 diff --git a/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt b/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
-index 3381c5fd207ebb4cd8e0301aac59d307939ff162..88984c7237751e3a859aa425a3dfe55ec6f7897e 100644
+index 3381c5f..88984c7 100644
 --- a/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
 +++ b/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
 @@ -3,6 +3,7 @@ package expo.modules.sharing
@@ -110,7 +110,7 @@ index 3381c5fd207ebb4cd8e0301aac59d307939ff162..88984c7237751e3a859aa425a3dfe55e
      }
    }
 diff --git a/build/Sharing.types.d.ts b/build/Sharing.types.d.ts
-index 213447a18257338804e5adc911d8e035d5c10f23..ec6495189c7b14c00501ba8676899392dbe004b0 100644
+index 213447a..ec64951 100644
 --- a/build/Sharing.types.d.ts
 +++ b/build/Sharing.types.d.ts
 @@ -100,6 +100,11 @@ export type SharePayload = {
@@ -126,7 +126,7 @@ index 213447a18257338804e5adc911d8e035d5c10f23..ec6495189c7b14c00501ba8676899392
  export type BaseResolvedSharePayload = SharePayload & {
      /**
 diff --git a/plugin/build/ios/xcode/addPbxGroup.js b/plugin/build/ios/xcode/addPbxGroup.js
-index 0867938bdc6df7aeba560cb84dc9c9156c842d95..6ff5be15de702c79cc932def1af68e4c801db48e 100644
+index 0867938..6ff5be1 100644
 --- a/plugin/build/ios/xcode/addPbxGroup.js
 +++ b/plugin/build/ios/xcode/addPbxGroup.js
 @@ -29,9 +29,23 @@ function addPbxGroup(xcodeProject, targetName, shareExtensionFiles, platformProj
@@ -156,7 +156,7 @@ index 0867938bdc6df7aeba560cb84dc9c9156c842d95..6ff5be15de702c79cc932def1af68e4c
      if (mainGroupUuid && sharedGroupUuid) {
          // @ts-expect-error: TODO(@kitten): This used to be untyped, and is failing now
 diff --git a/plugin/src/ios/xcode/addPbxGroup.ts b/plugin/src/ios/xcode/addPbxGroup.ts
-index 943c263c0cf58be595bfc9745c91827da81befec..3a99a1822beb25fea3835123b9a4ad7ac3b4f8d5 100644
+index 943c263..3a99a18 100644
 --- a/plugin/src/ios/xcode/addPbxGroup.ts
 +++ b/plugin/src/ios/xcode/addPbxGroup.ts
 @@ -19,14 +19,29 @@ export function addPbxGroup(
@@ -192,7 +192,7 @@ index 943c263c0cf58be595bfc9745c91827da81befec..3a99a1822beb25fea3835123b9a4ad7a
  
    if (mainGroupUuid && sharedGroupUuid) {
 diff --git a/src/Sharing.types.ts b/src/Sharing.types.ts
-index 1393ffaf5857bc2972f6138a1909b5ce294e4a8f..6a346f7bc6ef22aef0946d2da705ea629dec431d 100644
+index 1393ffa..6a346f7 100644
 --- a/src/Sharing.types.ts
 +++ b/src/Sharing.types.ts
 @@ -108,6 +108,12 @@ export type SharePayload = {

@@ -26,82 +26,83 @@ allowBuilds:
   objc-js: false
   # Ships CPU prebuilds; its postinstall downloads CUDA providers on linux x64.
   onnxruntime-node: false
+  # Its postinstall only prints a banner.
+  react-native-pdf-jsi: false
   "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t4.21-cc403e25.tgz": true
   sharp: true
   utf-8-validate: false
   workerd: false
 
 catalog:
-  "@alchemy.run/axiom": 2.0.0-beta.85
-  "@alchemy.run/cloudflare": 2.0.0-beta.85
-  "@alchemy.run/drizzle": 2.0.0-beta.85
-  "@alchemy.run/planetscale": 2.0.0-beta.85
-  "@alchemy.run/test": 2.0.0-beta.85
-  "@clerk/backend": 3.36.0
-  "@clerk/clerk-js": 6.50.1
-  "@clerk/electron": 0.1.25
+  "@alchemy.run/axiom": 2.0.0-beta.88
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/drizzle": 2.0.0-beta.88
+  "@alchemy.run/planetscale": 2.0.0-beta.88
+  "@alchemy.run/test": 2.0.0-beta.88
+  "@clerk/backend": 3.39.0
+  "@clerk/clerk-js": 6.50.4
+  "@clerk/electron": 0.1.28
   "@clerk/electron-passkeys": 0.0.3
-  "@clerk/expo": 4.18.1
-  "@clerk/react": 6.20.1
+  "@clerk/expo": 4.18.8
+  "@clerk/react": 6.22.1
   "@clerk/shared": 4.53.0
   # Must match the version alchemy depends on: the relay overrides its
   # Cloudflare retry policy through this package's Retry service.
-  "@distilled.cloud/cloudflare": 1.0.0-rc.18
-  "@effect/atom-react": 4.2.0
-  "@effect/graphql-generator": 4.2.0
-  "@effect/openapi-generator": 4.2.0
+  "@distilled.cloud/cloudflare": 1.0.0-rc.23
+  "@effect/atom-react": 4.2.1
+  "@effect/graphql-generator": 4.2.1
+  "@effect/openapi-generator": 4.2.1
   "@effect/platform-bun": 4.2.0
-  "@effect/platform-node": 4.2.0
-  "@effect/platform-node-shared": 4.2.0
-  "@effect/sql-pg": 4.2.0
-  "@effect/sql-sqlite-do": 4.2.0
-  "@effect/vitest": 4.2.0
+  "@effect/platform-node": 4.2.1
+  "@effect/platform-node-shared": 4.2.1
+  "@effect/sql-pg": 4.2.1
+  "@effect/sql-sqlite-do": 4.2.1
+  "@effect/vitest": 4.2.1
   "@electron-webauthn/macos": 1.3.1
-  "@formatjs/intl-displaynames": 6.8.13
-  "@formatjs/intl-getcanonicallocales": 2.5.6
-  "@formatjs/intl-locale": 4.2.13
-  "@formatjs/intl-pluralrules": 5.4.6
-  "@legendapp/list": 3.9.0
-  "@noble/curves": 1.9.1
-  "@noble/hashes": 1.8.0
+  "@formatjs/intl-displaynames": 8.0.6
+  "@formatjs/intl-getcanonicallocales": 4.0.1
+  "@formatjs/intl-locale": 5.6.0
+  "@formatjs/intl-pluralrules": 7.2.1
+  "@legendapp/list": 3.9.4
+  "@noble/curves": 2.5.0
+  "@noble/hashes": 2.5.0
   "@pierre/diffs": 1.7.0-beta.4
   "@pierre/highlights": 0.5.0
-  "@pierre/trees": 1.0.0
+  "@pierre/trees": 1.3.0
   "@tailwindcss/node": 4.3.3
   "@tailwindcss/oxide": 4.3.3
-  "@tailwindcss/vite": 4.3.3
-  "@types/node": 24.12.4
-  "@types/plist": 3.0.5
-  "@types/react": ~19.3.0
+  "@tailwindcss/vite": 4.3.5
+  "@types/node": 26.6.12
+  "@types/react": ~19.3.4
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
-  alchemy: 2.0.0-beta.85
-  effect: 4.2.0
-  electron-webauthn: 1.3.1
-  jose: 6.2.2
+  alchemy: 2.0.0-beta.88
+  effect: 4.2.1
+  electron-webauthn: 1.4.0
+  jose: 6.3.1
   jsonc-parser: 3.3.1
   lightningcss: 1.33.0
   objc-js: 1.5.0
-  pele: ^1.8.0
+  pele: ^1.13.0
   # The relay deploy runs Alchemy migrations, whose Postgres executor needs the raw pg driver.
   pg: 8.23.1
-  plist: 3.1.1
-  react: 19.3.0
-  react-dom: 19.3.0
-  tailwindcss: 4.3.3
-  tldts: 7.4.2
-  undici: 8.12.4
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
-  vite-plus: 1.9.0
+  plist: 5.2.1
+  react: 19.3.1
+  react-dom: 19.3.1
+  tailwindcss: 4.3.5
+  tldts: 7.6.8
+  undici: 8.14.1
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  vite-plus: 1.10.0
   ws: 8.22.0
-  yaml: ^2.9.0
+  yaml: ^2.9.1
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
-  mdast-util-directive: 3.1.0
+  mdast-util-directive: 3.2.1
   micromark-extension-directive: 4.0.0
   micromark-util-character: 2.1.1
   micromark-util-decode-string: 2.0.1
-  micromark-util-types: 2.0.2
+  micromark-util-types: 2.0.3
   rehype-raw: 7.0.0
   rehype-sanitize: 6.0.0
   remark-breaks: 4.0.0
@@ -116,41 +117,45 @@ overrides:
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2
-  "@react-native/normalize-colors": 0.88.1
-  "@exodus/bytes": 1.15.1
+  "@react-native/normalize-colors": 0.88.2
+  "@exodus/bytes": 1.16.0
   mdast-util-math: 3.0.0
   micromark-extension-llm-math: 3.1.0
   micromark: 4.0.2
-  mdast-util-to-hast: 13.2.1
+  mdast-util-to-hast: 13.2.2
   alchemy: "catalog:"
   expo-audio: 58.0.12
-  expo-network: 58.0.5
-  "@clerk/expo-native-components": 1.0.0
+  expo-network: 58.0.6
+  "@clerk/expo-native-components": 1.1.3
   "@cursor/sdk": 1.5.5
-  expo-sharing: 58.0.23
-  expo-widgets: 58.0.29
+  expo-sharing: 58.0.24
+  expo-widgets: 58.0.33
   "@ff-labs/fff-node": 0.11.0
-  "@legendapp/list": 3.9.0
+  "@legendapp/list": 3.9.4
   "@pierre/diffs": 1.7.0-beta.4
   "@react-native-menu/menu": 2.0.0
   "@react-navigation/native-stack": 7.21.0
   dbus-next: 0.10.2
-  node-pty: 1.2.0-beta.15
+  node-pty: 1.2.0-beta.19
   "@vitest/browser": 5.1.2
-  react-native-gesture-handler: 3.5.0
-  react-native-reanimated: 4.8.0
-  react-native-worklets: 0.14.0
-  react-native-keyboard-controller: 1.23.0
-  # 6.1.1 cannot build Android: it downloads PDFium from a release asset that was never published.
-  react-native-pdf-jsi: 6.1.0
+  react-native-gesture-handler: 3.5.1
+  react-native-reanimated: 4.8.1
+  react-native-worklets: 0.14.1
+  react-native-keyboard-controller: 1.25.1
+  react-native-pdf-jsi: 6.2.2
   react-native-webview: 14.0.1
-  react-native-svg: 15.16.1
-  app-builder-lib: 26.16.1
-  electron-updater: 6.8.9
-  "@opencode-ai/sdk": 1.15.13
-  expo-modules-core: 58.1.0
+  react-native-svg: 15.16.2
+  app-builder-lib: 26.18.0
+  electron-updater: 6.8.11
+  "@opencode-ai/sdk": 1.19.6
+  # Tiptap 3.35 clears a list shortcut ("+ ", "1. ") on the Backspace that should undo it.
+  "@tiptap/extension-bubble-menu": 3.31.3
+  "@tiptap/extension-floating-menu": 3.31.3
+  # Router core 1.172 drops search params on same-route navigations and redirects settings links.
+  "@tanstack/router-core": 1.171.8
+  expo-modules-core: 58.2.2
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
-  "@exodus/bytes>@noble/hashes": "1.8.0"
+  "@exodus/bytes>@noble/hashes": "catalog:"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
   # Move this with @react-navigation/native: an older core than it requires crashes
   # every native stack at launch.
@@ -210,7 +215,7 @@ overrides:
   node-abi: 4.33.0
   # react-native-worklets peers on any version, so a fresh resolve takes the newest
   # one; React Native's CLI plugin wants exactly its own. Move with react-native.
-  "@react-native/metro-config": 0.88.1
+  "@react-native/metro-config": 0.88.2
   # The desktop app installs these without a lockfile when it packages them, so
   # pin the native passkey code that runs in its main process.
   "electron-webauthn>@electron-webauthn/macos": "catalog:"
@@ -224,6 +229,8 @@ overrides:
   "ws@^8": "catalog:"
   vite: "catalog:"
   vite-plus: "catalog:"
+  # Vite+ peers on it, so two versions would load two test runners.
+  "@volar/typescript": 2.4.33
   yaml: "catalog:"
   # @vercel/routing-utils pins exactly 6.1.0, which has a ReDoS advisory (GHSA-9wv6-86v2-598j).
   "@vercel/routing-utils>path-to-regexp": 6.3.0
@@ -245,25 +252,25 @@ packageExtensions:
 patchedDependencies:
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
   # give the React Native program Node's globals.
-  "@exodus/bytes@1.15.1": patches/@exodus__bytes@1.15.1.patch
+  "@exodus/bytes@1.16.0": patches/@exodus__bytes@1.16.0.patch
   react-native-image-viewing@0.2.2: patches/react-native-image-viewing@0.2.2.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
-  "@legendapp/list@3.9.0": patches/@legendapp__list@3.9.0.patch
+  "@legendapp/list@3.9.4": patches/@legendapp__list@3.9.4.patch
   micromark-extension-gfm-table@2.1.1: patches/micromark-extension-gfm-table@2.1.1.patch
   micromark@4.0.2: patches/micromark@4.0.2.patch
-  mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
+  mdast-util-to-hast@13.2.2: patches/mdast-util-to-hast@13.2.2.patch
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
-  expo-network@58.0.5: patches/expo-network@58.0.5.patch
-  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch
-  "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
-  "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
-  expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
-  expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
+  expo-network@58.0.6: patches/expo-network@58.0.6.patch
+  "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch
+  "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
+  "@effect/vitest@4.2.1": patches/@effect__vitest@4.2.1.patch
+  expo-sharing@58.0.24: patches/expo-sharing@58.0.24.patch
+  expo-widgets@58.0.33: patches/expo-widgets@58.0.33.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
-  "@expo/ui@58.0.29": patches/@expo__ui@58.0.29.patch
+  "@expo/ui@58.1.2": patches/@expo__ui@58.1.2.patch
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
@@ -272,52 +279,50 @@ patchedDependencies:
   "@react-native-menu/menu@2.0.0": patches/@react-native-menu__menu@2.0.0.patch
   "@react-navigation/native-stack@7.21.0": patches/@react-navigation%2Fnative-stack@7.21.0.patch
   dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
-  node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
-  react-native-gesture-handler@3.5.0: patches/react-native-gesture-handler@3.5.0.patch
+  node-pty@1.2.0-beta.19: patches/node-pty@1.2.0-beta.19.patch
+  react-native-gesture-handler@3.5.1: patches/react-native-gesture-handler@3.5.1.patch
   # Screens v5 stack, split and tab screens leave at once, like legacy screens. Exiting animations
   # inside one otherwise hold its removal for a later mount, after its stack has moved on.
-  react-native-reanimated@4.8.0: patches/react-native-reanimated@4.8.0.patch
+  react-native-reanimated@4.8.1: patches/react-native-reanimated@4.8.1.patch
   # iOS: the frame queue's display link stays running through a few idle frames, so mappers fed by
   # scroll events no longer toggle it every vsync and halve ProMotion scrolling to 30 Hz.
-  react-native-worklets@0.14.0: patches/react-native-worklets@0.14.0.patch
-  react-native-keyboard-controller@1.23.0: patches/react-native-keyboard-controller@1.23.0.patch
+  react-native-worklets@0.14.1: patches/react-native-worklets@0.14.1.patch
+  react-native-keyboard-controller@1.25.1: patches/react-native-keyboard-controller@1.25.1.patch
   # Android: a nested WebView hands a vertical drag to its scrolling parent at the page's edge.
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out
   # before that frame is drawn, instead of a frame later.
-  expo-modules-core@58.1.0: patches/expo-modules-core@58.1.0.patch
+  expo-modules-core@58.2.2: patches/expo-modules-core@58.2.2.patch
   # Observe the owned host exit independently of descendants retaining its stdio.
-  "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
-  app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
+  "@muse-code/sdk@1.4.28": patches/@muse-code__sdk@1.4.28.patch
+  app-builder-lib@26.18.0: patches/app-builder-lib@26.18.0.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
-  "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
+  "@effect/platform-node-shared@4.2.1": patches/@effect__platform-node-shared@4.2.1.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
-  electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
+  electron-updater@6.8.11: patches/electron-updater@6.8.11.patch
   # Preserve resume for runs saved before 1.5.4. Report startup phases and keep background
   # shells alive for the host. Refresh model lists on a miss and clone marketplace caches sparsely.
   "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
-  # A failed Artifacts.cached effect hangs every later caller: https://github.com/alchemy-run/alchemy/issues/2981
-  alchemy@2.0.0-beta.85: patches/alchemy@2.0.0-beta.85.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
-  react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
+  react-native-svg@15.16.2: patches/react-native-svg@15.16.2.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
-  react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
+  react-native-pdf-jsi@6.2.2: patches/react-native-pdf-jsi@6.2.2.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
-  effect@4.2.0: patches/effect@4.2.0.patch
+  effect@4.2.1: patches/effect@4.2.1.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
   # https://github.com/vitest-dev/vitest/issues/10166
   "@vitest/browser@5.1.2": patches/@vitest__browser@5.1.2.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
-  "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
+  "@zip.js/zip.js@2.27.0": patches/@zip.js__zip.js@2.27.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
-  "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
+  "@react-native/normalize-colors@0.88.2": patches/@react-native__normalize-colors@0.88.2.patch
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
-  "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
+  "@opencode-ai/sdk@1.19.6": patches/@opencode-ai__sdk@1.19.6.patch
   # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
   nitro-ui-cli@0.4.0: patches/nitro-ui-cli@0.4.0.patch
   nitro-ui-renderer@0.4.0: patches/nitro-ui-renderer@0.4.0.patch
@@ -326,7 +331,7 @@ patchedDependencies:
   nitro-ui-dev@0.4.0: patches/nitro-ui-dev@0.4.0.patch
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
-  knip@6.53.0: patches/knip@6.53.0.patch
+  knip@6.56.0: patches/knip@6.56.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -364,7 +369,7 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
-  - "@legendapp/list@3.9.0"
+  - "@legendapp/list@3.9.4"
   - "@effect/tsgo-darwin-arm64@0.76.2"
   - "@effect/tsgo-darwin-x64@0.76.2"
   - "@effect/tsgo-linux-arm64@0.76.2"
@@ -386,13 +391,13 @@ minimumReleaseAgeExclude:
   - "@effect/graphql-generator@4.2.0"
   - "@effect/openapi-generator@4.2.0"
   - "@effect/platform-bun@4.2.0"
-  - "@effect/platform-node-shared@4.2.0"
+  - "@effect/platform-node-shared@4.2.1"
   - "@effect/platform-node@4.2.0"
   - "@effect/sql-pg@4.2.0"
   - "@effect/sql-sqlite-do@4.2.0"
-  - "@effect/vitest@4.2.0"
-  - effect@4.2.0
-  - "@voidzero-dev/vite-plus-core@8.4.0"
+  - "@effect/vitest@4.2.1"
+  - effect@4.2.1
+  - "@voidzero-dev/vite-plus-core@8.4.2000"
   - "@voidzero-dev/vite-plus-darwin-arm64@1.9.0"
   - "@voidzero-dev/vite-plus-darwin-x64@1.9.0"
   - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.9.0"
@@ -405,7 +410,7 @@ minimumReleaseAgeExclude:
   - "@clerk/backend@3.36.0"
   - "@clerk/clerk-js@6.50.1"
   - "@clerk/electron@0.1.25"
-  - "@clerk/expo-native-components@1.0.0"
+  - "@clerk/expo-native-components@1.1.3"
   - "@clerk/expo@4.18.1"
   - "@clerk/react@6.20.1"
   - "@clerk/shared@4.53.0"
@@ -441,5 +446,5 @@ minimumReleaseAgeExclude:
   - nitro-ui-navigation@0.4.0
   - nitro-ui-renderer@0.4.0
   - nitro-ui-runtime@0.4.0
-  - knip@6.53.0
+  - knip@6.56.0
   - agent-device@0.22.0

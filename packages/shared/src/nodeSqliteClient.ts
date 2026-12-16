@@ -442,7 +442,11 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         request.resume(reply);
       }
     });
-    worker.on("error", (cause) => stop(`${label} failed: ${cause.message}`));
+    worker.on("error", (cause) =>
+      stop(
+        `${label} failed: ${Predicate.hasProperty(cause, "message") ? String(cause.message) : String(cause)}`,
+      ),
+    );
     worker.on("exit", (code) => stop(`${label} exited with code ${code}`));
 
     const request = (input: WorkerRequest) =>
@@ -766,7 +770,9 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   worker.on("message", (message: { readonly type?: unknown; readonly message?: unknown }) => {
     if (message?.type === "failed") stop(String(message.message));
   });
-  worker.on("error", (cause) => stop(cause.message));
+  worker.on("error", (cause) =>
+    stop(Predicate.hasProperty(cause, "message") ? String(cause.message) : String(cause)),
+  );
   worker.on("exit", (code) => stop(`exited with code ${code}`));
   // Attaching the "message" listener starts and re-refs the worker port, so unref after listeners are registered.
   worker.unref();

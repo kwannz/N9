@@ -820,7 +820,8 @@ function ReviewVerdictEvent({
                     "font-medium lowercase",
                     stale
                       ? "text-muted-foreground opacity-70"
-                      : pullRequestReviewOutcomeToneClassName(outcome),
+                      : // oxlint-disable-next-line shadcn/require-static-classes -- the color follows a status known only at runtime.
+                        pullRequestReviewOutcomeToneClassName(outcome),
                   )}
                 />
               }

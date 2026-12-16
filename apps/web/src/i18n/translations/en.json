@@ -23856,5 +23856,16 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "c3bc8d5317a3c1e0": "This host did not prove the identity in its pairing link. Pair this device again.",
+  "8f00fcf600341b1a": "This connection's saved encryption key is invalid. Pair this device again.",
+  "3aaf0f98a133a356": "This app cannot open encrypted connections to this host.",
+  "1d6f9bffcbc4e512": "The pairing link's encryption key is invalid.",
+  "12dffb4c542f0e4e": "Model and API usage",
+  "4bdf0aedb6ffaa73": [["count"], " in"],
+  "c34e4bc7ca372af2": [["count"], " out"],
+  "7022622d8e52b81f": "Tokens the conversation holds in the model's context window.",
+  "d909e6fa48a76946": "Last turn",
+  "d245c1a9f5b17880": "Tokens, time and cost the provider reported for the latest turn.",
+  "7cd12f333f374c49": "The provider reports usage after the first turn."
 }

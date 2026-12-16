@@ -19,7 +19,7 @@
     "@n9tools/contracts": "workspace:*",
     "@n9tools/shared": "workspace:*",
     "@n9tools/source-control-core": "workspace:*",
-    "diff": "8.0.3",
+    "diff": "9.0.0",
     "effect": "catalog:"
   },
   "devDependencies": {
