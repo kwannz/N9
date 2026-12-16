@@ -17227,10 +17227,10 @@
     ". Ouvrez un nouveau terminal pour l’utiliser."
   ],
   "0f4950bf5da43e32": ["Installé dans ", ["path"], ", qui n’est pas encore dans votre PATH."],
-  "9b8e3653ca6d6ccc": [
+  "c8c03cfc86c579ef": [
     "Installé dans ",
     ["path"],
-    ", qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `t4`."
+    ", qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `n9`."
   ],
   "3f95c3606d4aa154": "Supprimer",
   "b6d03a2a4305f3e2": "Installer",

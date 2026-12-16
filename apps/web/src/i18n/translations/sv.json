@@ -17053,10 +17053,10 @@
     ". Öppna en ny terminal för att använda den."
   ],
   "0f4950bf5da43e32": ["Installerad i ", ["path"], ", som inte finns i din PATH än."],
-  "9b8e3653ca6d6ccc": [
+  "c8c03cfc86c579ef": [
     "Installerad i ",
     ["path"],
-    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t4`."
+    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `n9`."
   ],
   "3f95c3606d4aa154": "Ta bort",
   "b6d03a2a4305f3e2": "Installera",

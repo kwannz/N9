@@ -17204,10 +17204,10 @@
     " zu PATH hinzugefügt. Öffne ein neues Terminal, um es zu verwenden."
   ],
   "0f4950bf5da43e32": ["Installiert unter ", ["path"], ", das noch nicht in deinem PATH ist."],
-  "9b8e3653ca6d6ccc": [
+  "c8c03cfc86c579ef": [
     "Installiert unter ",
     ["path"],
-    ", das noch nicht in deinem PATH ist. Füge seinen Ordner zu deinem PATH hinzu, um `t4` auszuführen."
+    ", das noch nicht in deinem PATH ist. Füge seinen Ordner zu deinem PATH hinzu, um `n9` auszuführen."
   ],
   "3f95c3606d4aa154": "Entfernen",
   "b6d03a2a4305f3e2": "Installieren",

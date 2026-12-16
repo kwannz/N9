@@ -17175,10 +17175,10 @@
     ". Abra um novo terminal para usá-lo."
   ],
   "0f4950bf5da43e32": ["Instalado em ", ["path"], ", que ainda não está no seu PATH."],
-  "9b8e3653ca6d6ccc": [
+  "c8c03cfc86c579ef": [
     "Instalado em ",
     ["path"],
-    ", que ainda não está no seu PATH. Adicione a pasta ao PATH para executar `t4`."
+    ", que ainda não está no seu PATH. Adicione a pasta ao PATH para executar `n9`."
   ],
   "3f95c3606d4aa154": "Remover",
   "b6d03a2a4305f3e2": "Instalar",

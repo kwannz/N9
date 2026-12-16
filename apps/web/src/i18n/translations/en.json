@@ -16937,10 +16937,10 @@
     ". Open a new terminal to use it."
   ],
   "0f4950bf5da43e32": ["Installed at ", ["path"], ", which is not on your PATH yet."],
-  "9b8e3653ca6d6ccc": [
+  "c8c03cfc86c579ef": [
     "Installed at ",
     ["path"],
-    ", which is not on your PATH yet. Add its folder to your PATH to run `t4`."
+    ", which is not on your PATH yet. Add its folder to your PATH to run `n9`."
   ],
   "3f95c3606d4aa154": "Remove",
   "b6d03a2a4305f3e2": "Install",
