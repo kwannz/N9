@@ -28,6 +28,7 @@ import { RoomView } from "../rooms/RoomView";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { roomEnvironment } from "../rooms/roomAtoms";
 import { roomCommandFailure } from "../rooms/roomCommandResult";
+import { splitArchivedRooms } from "../rooms/roomList.logic";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
@@ -99,12 +100,16 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
       ? createdRoom.summary
       : null;
   const availableRooms = fallbackRoom === null ? allRooms : [fallbackRoom, ...allRooms];
-  const projectRooms = availableRooms.filter(
-    (summary) =>
-      (projectId !== null && roomFolderIds(summary.room).includes(projectId)) ||
-      summary.room.hostThreadId === threadRef.threadId ||
-      summary.members.some((member) => roomMemberThreadIds(member).includes(threadRef.threadId)),
+  const threadRooms = splitArchivedRooms(
+    availableRooms.filter(
+      (summary) =>
+        (projectId !== null && roomFolderIds(summary.room).includes(projectId)) ||
+        summary.room.hostThreadId === threadRef.threadId ||
+        summary.members.some((member) => roomMemberThreadIds(member).includes(threadRef.threadId)),
+    ),
   );
+  // Active rooms first, so an archived room is only picked when the thread has nothing live.
+  const projectRooms = [...threadRooms.active, ...threadRooms.archived];
   const hostRoom = pickHostThreadRoom(projectRooms, threadRef, preferredRoomIdForThread(threadKey));
   const selectedRoom =
     selectedRoomId === null
@@ -266,7 +271,9 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               <SelectPopup>
                 {projectRooms.map((summary) => (
                   <SelectItem key={summary.room.id} value={summary.room.id}>
-                    {summary.room.name}
+                    {summary.room.archivedAt === null
+                      ? summary.room.name
+                      : messages(msg`${{ name: summary.room.name }} (archived)`)}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -511,6 +518,12 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
             compact
             hostPanelRef={threadRef}
             onAddMember={() => setAddingMember(true)}
+            onDeleted={() => {
+              setAddingMember(false);
+              // The just-created fallback would otherwise bring the deleted room back.
+              setCreatedRoom(null);
+              updateSelection({ roomId: null });
+            }}
           />
           <AddMemberDialog
             key={`add-member:${activeRoom.room.id}`}

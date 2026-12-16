@@ -1,4 +1,4 @@
-// 职责：房间页：环境与房间列表、建群入口，以及选中房间的完整视图。
+// 职责：房间页：环境与房间列表（已归档的折叠在下方）、建群入口，以及选中房间的完整视图。
 // 边界：环境用 `env` 查询参数钉住；房间选择写回 `room`；所有数据来自 client-runtime 的 rooms state。
 // 不变量：切换环境会清掉另一个环境的房间选择；Labs 关闭时入口不出现，但直链给出开启提示。
 import {
@@ -18,6 +18,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { SidebarInset } from "../ui/sidebar";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -26,6 +27,7 @@ import { CreateRoomDialog } from "./CreateRoomDialog";
 import { RoomView } from "./RoomView";
 import { roomEnvironment } from "./roomAtoms";
 import { useRoomsLabsEnabled } from "./roomLabs";
+import { splitArchivedRooms } from "./roomList.logic";
 import { Button } from "../ui/button";
 
 export interface RoomsSearch {
@@ -48,6 +50,7 @@ export function RoomsPage() {
   const [creatingRoomState, setCreatingRoom] = useState(false);
   const creatingRoom = creatingRoomState || search.new !== undefined;
   const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
+  const [archivedOpen, setArchivedOpen] = useState(false);
 
   const connected = environments.filter((environment) =>
     connectedIds.includes(environment.environmentId),
@@ -72,10 +75,34 @@ export function RoomsPage() {
     environmentId === null ? null : roomEnvironment.list({ environmentId, input: {} }),
   );
   const rooms = listQuery.data?.rooms ?? [];
+  const { active: activeRooms, archived: archivedRooms } = splitArchivedRooms(rooms);
   const selectedRoom =
     search.room === undefined
       ? null
       : (rooms.find((summary) => summary.room.id === search.room) ?? null);
+  const showArchived = archivedOpen || selectedRoom?.room.archivedAt != null;
+  const roomRow = (summary: (typeof rooms)[number]) => (
+    <button
+      key={summary.room.id}
+      type="button"
+      className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent data-[selected=true]:bg-accent"
+      data-selected={summary.room.id === search.room ? "true" : undefined}
+      onClick={() => pickRoom(summary.room.id)}
+    >
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate font-medium text-sm">{summary.room.name}</span>
+        {summary.room.archivedAt === null && summary.state.paused ? (
+          <span className="shrink-0 rounded-full bg-muted px-1.5 text-3xs text-muted-foreground">
+            <T>Stopped</T>
+          </span>
+        ) : null}
+      </span>
+      <span className="truncate text-muted-foreground text-xs">
+        {summary.members.length} ·{" "}
+        {summary.room.replyPolicy === "mentions" ? <T>mentions</T> : <T>all</T>}
+      </span>
+    </button>
+  );
   const addingMemberRoom =
     addingMemberTo === null
       ? null
@@ -177,28 +204,26 @@ export function RoomsPage() {
                   )}
                 </p>
               ) : (
-                rooms.map((summary) => (
-                  <button
-                    key={summary.room.id}
-                    type="button"
-                    className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent data-[selected=true]:bg-accent"
-                    data-selected={summary.room.id === search.room ? "true" : undefined}
-                    onClick={() => pickRoom(summary.room.id)}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate font-medium text-sm">{summary.room.name}</span>
-                      {summary.state.paused ? (
-                        <span className="shrink-0 rounded-full bg-muted px-1.5 text-3xs text-muted-foreground">
-                          <T>Stopped</T>
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="truncate text-muted-foreground text-xs">
-                      {summary.members.length} ·{" "}
-                      {summary.room.replyPolicy === "mentions" ? <T>mentions</T> : <T>all</T>}
-                    </span>
-                  </button>
-                ))
+                <>
+                  {activeRooms.map(roomRow)}
+                  {archivedRooms.length === 0 ? null : (
+                    <div className="mt-2 flex flex-col gap-1">
+                      <CollapsibleSectionHeader
+                        variant="panel"
+                        expanded={showArchived}
+                        accessory={
+                          <span className="text-muted-foreground tabular-nums">
+                            {archivedRooms.length}
+                          </span>
+                        }
+                        onClick={() => setArchivedOpen(!showArchived)}
+                      >
+                        <T context="list section of archived rooms">Archived</T>
+                      </CollapsibleSectionHeader>
+                      {showArchived ? archivedRooms.map(roomRow) : null}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </aside>
@@ -208,6 +233,7 @@ export function RoomsPage() {
               environmentId={environmentId}
               roomId={selectedRoom.room.id}
               onAddMember={() => setAddingMemberTo(selectedRoom.room.id)}
+              onDeleted={() => go({ env: environmentId })}
             />
           ) : (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
