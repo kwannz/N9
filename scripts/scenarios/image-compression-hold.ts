@@ -71,13 +71,24 @@ export const holdImageCompression = (browser: Browser) =>
       const kind = message?.task?.kind;
       if (!["encode", "fit", "thumbnail", "decode"].includes(kind ?? "")) return send();
       hold.inFlight++;
-      const settled = (event: MessageEvent<{ id?: number }>) => {
-        if (event.data?.id !== message.id) return;
+      const finish = () => {
         this.removeEventListener("message", settled);
-        if (kind === "fit") hold.compressionDecodes++;
+        this.removeEventListener("error", failed);
         hold.inFlight--;
       };
+      const settled = (event: MessageEvent<{ id?: number }>) => {
+        if (event.data?.id !== message.id) return;
+        if (kind === "fit") hold.compressionDecodes++;
+        finish();
+      };
+      // A failed worker gets no more replies: the app settles its tasks and works on the main thread.
+      const failed = () => {
+        const waiting = hold.held.indexOf(send);
+        if (waiting !== -1) hold.held.splice(waiting, 1);
+        finish();
+      };
       this.addEventListener("message", settled);
+      this.addEventListener("error", failed);
       if (kind === "fit" && !hold.released) hold.held.push(send);
       else send();
     };
