@@ -17,13 +17,17 @@ const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", 
 const respond = (id, result) => send({ id, result });
 const update = (update) => send({ method: "session/update", params: { sessionId, update } });
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   if (id === undefined) continue;
   if (method === "initialize") {
     respond(id, { protocolVersion: 2, info: { name: "compaction-agent", version: "1.0.0" } });
   } else if (method === "session/new") {
     respond(id, { sessionId });
   } else if (method === "session/prompt") {
+    // ACP v2: accept the prompt, report it as the accepted user message, then work until idle.
+    respond(id, {});
+    update({ sessionUpdate: "user_message", messageId: "prompt-1", content: params.prompt });
+    update({ sessionUpdate: "state_update", state: "running" });
     update({ sessionUpdate: "compaction_update", compactionId: "compact-1", status: "in_progress" });
     update({
       sessionUpdate: "compaction_summary_chunk",
@@ -34,7 +38,6 @@ for await (const line of createInterface({ input: process.stdin })) {
     update({ sessionUpdate: "compaction_update", compactionId: "compact-1", status: "failed", summary: null });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: ${JSON.stringify(REPLY)} } });
     update({ sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" });
-    respond(id, {});
   } else {
     send({ id, error: { code: -32601, message: "Method not found" } });
   }
