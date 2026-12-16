@@ -11,7 +11,7 @@ import type {
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useMessages } from "gt-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -66,6 +66,7 @@ export function RoomContextPanel(props: {
   readonly members: ReadonlyArray<RoomMember>;
   readonly items: ReadonlyArray<RoomTimelineItem>;
   readonly canEdit: boolean;
+  readonly discardPendingPinRemoval?: RefObject<((roomId: RoomId) => void) | null>;
   readonly compact?: boolean;
   readonly onClose: () => void;
   readonly onJumpToTimeline: (messageId: string) => void;
@@ -247,6 +248,7 @@ export function RoomContextPanel(props: {
         status={status}
         authorName={hostName}
         canEdit={props.canEdit}
+        discardPendingRemoval={props.discardPendingPinRemoval}
       />
       <RoomWorkLedgerSection
         ledger={overview?.ledger ?? null}

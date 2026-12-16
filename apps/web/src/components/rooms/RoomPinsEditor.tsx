@@ -4,7 +4,7 @@
 //         乐观置顶落库前不提供删除（它的 optimistic:* pinId 服务端不认）；提交失败保留草稿并显示原因。
 import type { EnvironmentId, RoomId, RoomPin, RoomPinBoard } from "@n9tools/contracts";
 import { msg, T, useMessages, Var } from "gt-react";
-import { useState } from "react";
+import { useImperativeHandle, useState, type RefObject } from "react";
 
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -33,6 +33,8 @@ export function RoomPinsEditor(props: {
   /** The human member's name, used only by the optimistic row until the server answers. */
   readonly authorName: string;
   readonly canEdit: boolean;
+  /** Lets the room drop a pending removal the moment it is archived, before canEdit catches up. */
+  readonly discardPendingRemoval?: RefObject<((roomId: RoomId) => void) | null> | undefined;
 }) {
   const m = useMessages();
   const [draft, setDraft] = useState("");
@@ -60,6 +62,9 @@ export function RoomPinsEditor(props: {
   const armedRemoval = coyote.state.status === "armed" ? coyote.state.action : null;
   const pendingRemoval =
     props.canEdit && armedRemoval?.roomId === props.roomId ? armedRemoval : null;
+  useImperativeHandle(props.discardPendingRemoval, () => (roomId: RoomId) => {
+    if (coyote.state.status === "armed" && coyote.state.action?.roomId === roomId) coyote.undo();
+  });
   const loaded = props.status === "ready" && props.board !== null;
   const limits = props.board?.limits ?? null;
   const deliveredPins = props.board?.pins ?? [];

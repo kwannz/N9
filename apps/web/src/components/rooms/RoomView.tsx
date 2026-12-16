@@ -303,6 +303,7 @@ export function RoomView(props: {
     if (target.kind === "stop") void stopNow(target.roomId);
     else void removeMemberNow(target.roomId, target.memberId);
   });
+  const discardPendingPinRemoval = useRef<((roomId: RoomId) => void) | null>(null);
   const armedAction = coyote.state.status === "armed" ? coyote.state.action : null;
   const pendingAction = armedAction?.roomId === props.roomId ? armedAction : null;
   const pendingMemberId = pendingAction?.kind === "removeMember" ? pendingAction.memberId : null;
@@ -575,8 +576,9 @@ export function RoomView(props: {
                 aria-label={gt`Archive room`}
                 disabled={!canOperate}
                 onClick={() => {
-                  // Archiving stops the room itself, and an archived room refuses member changes.
+                  // Archiving stops the room itself, and an archived room refuses member and pin changes.
                   if (pendingAction !== null) coyote.undo();
+                  discardPendingPinRemoval.current?.(props.roomId);
                   void run(() =>
                     archive({
                       environmentId: props.environmentId,
@@ -766,6 +768,7 @@ export function RoomView(props: {
                   members={visibleMembers}
                   items={items}
                   canEdit={canChange}
+                  discardPendingPinRemoval={discardPendingPinRemoval}
                   compact
                   onClose={() => setContextOpen(false)}
                   onJumpToTimeline={jumpToMessage}
@@ -781,6 +784,7 @@ export function RoomView(props: {
               members={visibleMembers}
               items={items}
               canEdit={canChange}
+              discardPendingPinRemoval={discardPendingPinRemoval}
               onClose={() => setContextOpen(false)}
               onJumpToTimeline={jumpToMessage}
               onOpenThread={openThread}
