@@ -559,8 +559,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           WHERE thread_id = ${threadId}
             AND effect_type = 'provider-turn.steer'
             AND json_valid(payload_json)
-            AND (CASE WHEN json_valid(payload_json)
-              THEN json_extract(payload_json, '$.messageId') END) = ${messageId}
+            -- Matches fork migration F009's expression index verbatim so SQLite can seek it.
+            AND json_extract(payload_json, '$.messageId') = ${messageId}
           ORDER BY rowid ASC
           LIMIT 1
         `.pipe(
