@@ -13,6 +13,7 @@ import {
 } from "@n9tools/client-runtime/state/rooms";
 import {
   MessageId,
+  roomFolderIds,
   type EnvironmentId,
   type RoomId,
   type RoomSummary,
@@ -20,7 +21,7 @@ import {
   type RoomTimeline,
   type RoomTimelineItem,
 } from "@n9tools/contracts";
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused, type StaticScreenProps } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -30,6 +31,7 @@ import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
@@ -38,8 +40,11 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { NewRoomForm } from "./NewRoomForm";
 import { RoomContextReadOnly } from "./RoomContextReadOnly";
+import { RoomFolders } from "./RoomFolders";
 import { roomContextEnvironment, roomEnvironment, roomTimelineIncrement } from "./roomAtoms";
+import { memberCurrentFolder, roomFolderRows } from "./roomContext.logic";
 import {
   handoffFoldSummary,
   handoffLines,
@@ -76,7 +81,12 @@ function queryUpdatedAt<E>(result: AsyncResult.AsyncResult<RoomTimeline, E>): nu
   return 0;
 }
 
-export function RoomsRouteScreen() {
+/** Opened plainly from Settings, or on one room after a thread summoned bots into it. */
+export function RoomsRouteScreen({
+  route,
+}: StaticScreenProps<
+  { readonly environmentId?: EnvironmentId; readonly roomId?: RoomId } | undefined
+>) {
   const { environments, isReady } = useEnvironments();
   const connected = environments.filter(
     (environment) =>
@@ -84,7 +94,9 @@ export function RoomsRouteScreen() {
   );
   const insets = useSafeAreaInsets();
   const m = useMessages();
-  const [askedEnvironmentId, setAskedEnvironmentId] = useState<EnvironmentId | null>(null);
+  const [askedEnvironmentId, setAskedEnvironmentId] = useState<EnvironmentId | null>(
+    route.params?.environmentId ?? null,
+  );
   const active =
     connected.find((environment) => environment.environmentId === askedEnvironmentId) ??
     connected[0] ??
@@ -102,8 +114,11 @@ export function RoomsRouteScreen() {
   }
   return (
     <RoomBrowser
-      key={active.environmentId}
+      key={`${active.environmentId}:${route.params?.roomId ?? ""}`}
       environmentId={active.environmentId}
+      initialRoomId={
+        route.params?.environmentId === active.environmentId ? (route.params.roomId ?? null) : null
+      }
       environments={connected.map((environment) => ({
         environmentId: environment.environmentId,
         label: environment.label,
@@ -116,6 +131,7 @@ export function RoomsRouteScreen() {
 
 function RoomBrowser(props: {
   readonly environmentId: EnvironmentId;
+  readonly initialRoomId: RoomId | null;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -124,7 +140,10 @@ function RoomBrowser(props: {
   readonly bottomInset: number;
 }) {
   const m = useMessages();
-  const [roomId, setRoomId] = useState<RoomId | null>(null);
+  const [roomId, setRoomId] = useState<RoomId | null>(props.initialRoomId);
+  const [creating, setCreating] = useState(false);
+  const [createdNotice, setCreatedNotice] = useState<string | null>(null);
+  const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
   const listAtom = roomEnvironment.list({ environmentId: props.environmentId, input: {} });
   const listResult = useAtomValue(listAtom);
   const rooms = AsyncResult.getOrElse(listResult, () => null)?.rooms ?? [];
@@ -145,8 +164,10 @@ function RoomBrowser(props: {
       <RoomTimelineScreen
         environmentId={props.environmentId}
         summary={selected}
+        initialError={createdNotice}
         onBack={() => {
           setRoomId(null);
+          setCreatedNotice(null);
           refreshList();
         }}
         bottomInset={props.bottomInset}
@@ -184,6 +205,31 @@ function RoomBrowser(props: {
             );
           })}
         </View>
+      ) : null}
+      {creating ? (
+        <NewRoomForm
+          environmentId={props.environmentId}
+          onCancel={() => setCreating(false)}
+          onCreated={(createdRoomId, failedBots) => {
+            setCreating(false);
+            setCreatedNotice(
+              failedBots.length === 0
+                ? null
+                : m(msg`Could not add ${{ name: failedBots.join(", ") }}`),
+            );
+            setRoomId(createdRoomId);
+          }}
+        />
+      ) : canCreate ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setCreating(true)}
+          className="mx-5 my-3 self-start rounded-full bg-primary px-4 py-2 active:opacity-80"
+        >
+          <Text className="font-t4-medium text-sm text-primary-foreground">
+            {m(msg("New room"))}
+          </Text>
+        </Pressable>
       ) : null}
       {rooms.length === 0 ? (
         <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
@@ -230,6 +276,8 @@ function RoomRow(props: { readonly summary: RoomSummary; readonly onPress: () =>
 function RoomTimelineScreen(props: {
   readonly environmentId: EnvironmentId;
   readonly summary: RoomSummary;
+  /** Shown on arrival, e.g. bots that failed to join a room just created. */
+  readonly initialError: string | null;
   readonly onBack: () => void;
   readonly bottomInset: number;
 }) {
@@ -242,7 +290,7 @@ function RoomTimelineScreen(props: {
   const [pendingMessages, setPendingMessages] = useState<ReadonlyArray<RoomOptimisticMessage>>([]);
   const [tail, setTail] = useState<RoomTimelineTail | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(props.initialError);
 
   const timelineAtom = roomEnvironment.timeline({
     environmentId: props.environmentId,
@@ -256,6 +304,11 @@ function RoomTimelineScreen(props: {
     roomContextEnvironment.context({ environmentId: props.environmentId, input: { roomId } }),
   );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const bots =
+    AsyncResult.getOrElse(
+      useAtomValue(roomEnvironment.bots({ environmentId: props.environmentId, input: {} })),
+      () => null,
+    )?.bots ?? [];
   const postMessage = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
@@ -460,6 +513,13 @@ function RoomTimelineScreen(props: {
     });
   };
 
+  const folderRows = roomFolderRows(room, snapshot?.projects ?? []);
+  const multiFolder = roomFolderIds(room).length > 1;
+  const folderTitle = (projectId: string) =>
+    folderRows.find((row) => row.projectId === projectId)?.title ??
+    snapshot?.projects.find((project) => project.id === projectId)?.title ??
+    m(msg("Unavailable folder"));
+
   const pendingRemoveMemberId = undo.action?.kind === "removeMember" ? undo.action.id : null;
   const pendingRemovePinIds =
     undo.action?.kind === "removePin" ? new Set([undo.action.id]) : new Set<string>();
@@ -498,14 +558,39 @@ function RoomTimelineScreen(props: {
                   member.memberId === pendingRemoveMemberId && "opacity-40",
                 )}
               >
-                <Pressable
-                  accessibilityRole="link"
-                  accessibilityLabel={gt`Open ${{ name: member.name }}'s thread`}
-                  onPress={() => openThread(member.threadId)}
-                  className="active:opacity-60"
-                >
-                  <Text className="text-xs font-t4-medium text-foreground">{member.name}</Text>
-                </Pressable>
+                {member.threads.length > 1 ? (
+                  <Menu
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Open ${{ name: member.name }}'s thread`}
+                    actions={member.threads.map((thread) => ({
+                      id: thread.threadId,
+                      title: m(msg`Open thread in ${{ folder: folderTitle(thread.projectId) }}`),
+                      state: thread.threadId === member.threadId ? "on" : "off",
+                    }))}
+                    onPressAction={({ nativeEvent }) => openThread(nativeEvent.event)}
+                  >
+                    <Text className="text-xs font-t4-medium text-foreground">{member.name}</Text>
+                  </Menu>
+                ) : (
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel={gt`Open ${{ name: member.name }}'s thread`}
+                    onPress={() => openThread(member.threadId)}
+                    className="active:opacity-60"
+                  >
+                    <Text className="text-xs font-t4-medium text-foreground">{member.name}</Text>
+                  </Pressable>
+                )}
+                {member.kind === "bot" &&
+                bots.some((bot) => bot.id === member.botId && bot.admin) ? (
+                  <Text className="text-xs text-foreground-muted">{m(msg("Admin"))}</Text>
+                ) : null}
+                {multiFolder && member.kind === "bot" ? (
+                  <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                    {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
+                  </Text>
+                ) : null}
                 {member.kind === "bot" && canOperate ? (
                   <Pressable
                     accessibilityRole="button"
@@ -567,6 +652,7 @@ function RoomTimelineScreen(props: {
             </Pressable>
           </View>
         )}
+        <RoomFolders environmentId={props.environmentId} room={room} onResult={report} />
         <RoomContextReadOnly
           overview={contextQuery.data}
           members={members}

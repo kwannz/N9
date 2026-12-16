@@ -244,6 +244,14 @@ export function useThreadComposerState(input: {
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ) => Promise<boolean>;
+  /**
+   * Speaks a draft opening with `@Bot` into the thread's room instead of starting a turn; without
+   * it, such a draft is an ordinary turn. `failed` has already told the person.
+   */
+  readonly summonBots?: (
+    thread: { readonly environmentId: EnvironmentId; readonly id: ThreadId },
+    text: string,
+  ) => Promise<"not-summon" | "summoned" | "failed">;
 }) {
   const {
     selectedThread: selectedThreadShell,
@@ -828,6 +836,17 @@ export function useThreadComposerState(input: {
       setFreshSessionPending(threadKey, true);
       clearComposerDraftContent(threadKey);
       return null;
+    }
+    // Opening with @Bot speaks to that bot through this thread's room instead of starting a turn.
+    if (
+      beforeDispatch === undefined &&
+      input.summonBots !== undefined &&
+      attachments.length === 0 &&
+      draft.context === undefined
+    ) {
+      const summoned = await input.summonBots(thread, text);
+      if (summoned === "summoned") clearComposerDraftContent(threadKey);
+      if (summoned !== "not-summon") return null;
     }
 
     if (modelUnavailable) {

@@ -60,6 +60,8 @@ import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { openTabDetail } from "../../navigation/rootNavigation.ts";
+import { summonFromThread } from "../rooms/roomSummon.ts";
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
@@ -917,6 +919,25 @@ export function Composer(props: {
         clearDraft,
       });
       return;
+    }
+    if (threadCommand && sending.length === 0 && records.length === 0 && text.startsWith("@")) {
+      // Opening with @Bot speaks to that bot through this thread's room instead of starting a turn.
+      setHandingOff(true);
+      const summoned = await summonFromThread(props.threadRef, text, m);
+      setHandingOff(false);
+      if (summoned._tag === "Failed") {
+        setError(summoned.message);
+        return;
+      }
+      if (summoned._tag === "Summoned") {
+        clearDraft();
+        editor.current?.blur();
+        openTabDetail("SettingsTab", "Rooms", {
+          environmentId,
+          roomId: summoned.roomId,
+        });
+        return;
+      }
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {

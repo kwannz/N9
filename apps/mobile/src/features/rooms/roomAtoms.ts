@@ -58,3 +58,12 @@ export const roomTimelineIncrement = createEnvironmentRpcCommand(connectionAtomR
   label: "environment-data:rooms:timeline-increment",
   tag: WS_METHODS.roomsTimeline,
 });
+
+/**
+ * One-shot bot list for a composer message that opens with `@`: a command, so ordinary threads
+ * never subscribe to the bot query and only a possible summon pays for the read.
+ */
+export const roomBotsLookup = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:rooms:bots-lookup",
+  tag: WS_METHODS.roomsListBots,
+});
