@@ -1,12 +1,12 @@
 import { scopedThreadKey } from "@n9tools/client-runtime/environment";
-import { leadingBotSummon } from "@n9tools/client-runtime/state/rooms";
+import { isBotMemberThread, leadingBotSummon } from "@n9tools/client-runtime/state/rooms";
 import type { RoomBot, ScopedThreadRef } from "@n9tools/contracts";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { randomUUID } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { rememberPreferredRoom } from "../chat/threadT4BotsPanel.logic";
-import { fetchBotList, roomEnvironment } from "./roomAtoms";
+import { fetchBotList, fetchRoomList, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
 export interface ThreadBotSummon {
@@ -22,6 +22,7 @@ export function useThreadBotSummon(
   enabled: boolean,
 ): ThreadBotSummon | undefined {
   const fetchBots = useAtomCommand(fetchBotList, { reportFailure: false });
+  const fetchRooms = useAtomCommand(fetchRoomList, { reportFailure: false });
   const summonCommand = useAtomCommand(roomEnvironment.summon, { reportFailure: false });
   if (!enabled || threadRef === null) return undefined;
   return {
@@ -32,7 +33,14 @@ export function useThreadBotSummon(
       const listed = await fetchBots({ environmentId: threadRef.environmentId, input: {} });
       // A server without rooms cannot summon; the message goes to the thread as usual.
       if (listed._tag !== "Success") return null;
-      return leadingBotSummon(text, listed.value.bots);
+      const bot = leadingBotSummon(text, listed.value.bots);
+      if (bot === null) return null;
+      const rooms = await fetchRooms({ environmentId: threadRef.environmentId, input: {} });
+      // The server refuses summons from a bot's own thread; there the text is a turn for that bot.
+      if (rooms._tag === "Success" && isBotMemberThread(rooms.value.rooms, threadRef.threadId)) {
+        return null;
+      }
+      return bot;
     },
     summon: async (text) => {
       const result = await summonCommand({

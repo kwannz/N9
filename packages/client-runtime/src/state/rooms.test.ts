@@ -12,6 +12,7 @@ import type {
 } from "@n9tools/contracts";
 
 import {
+  isBotMemberThread,
   leadingBotSummon,
   mergeRoomTimelineIncrement,
   partitionArchivedRooms,
@@ -718,6 +719,23 @@ describe("bot summons and multi-folder members", () => {
     expect(leadingBotSummon("@redder hi", bots)).toBeNull();
     expect(leadingBotSummon("ask @red later", bots)).toBeNull();
     expect(leadingBotSummon("@src/index.ts explain", bots)).toBeNull();
+  });
+
+  it("knows a bot's own thread in any of its folders, where summoning is refused", () => {
+    const bot = {
+      ...member(0),
+      kind: "bot",
+      threads: [
+        { projectId: "project-a", threadId: "thread-0" },
+        { projectId: "project-b", threadId: "thread-9" },
+      ],
+    } as unknown as RoomMember;
+    const human = { ...member(1), kind: "human" } as unknown as RoomMember;
+    const rooms = [{ members: [human, bot] }];
+    expect(isBotMemberThread(rooms, bot.threadId)).toBe(true);
+    expect(isBotMemberThread(rooms, "thread-9" as RoomMember["threadId"])).toBe(true);
+    expect(isBotMemberThread(rooms, human.threadId)).toBe(false);
+    expect(isBotMemberThread([], bot.threadId)).toBe(false);
   });
 
   it("moves the signature when any of a member's folder threads changes", () => {

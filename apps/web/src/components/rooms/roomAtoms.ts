@@ -27,3 +27,9 @@ export const fetchBotList = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:rooms:bots-once",
   tag: WS_METHODS.roomsListBots,
 });
+
+/** The environment's rooms, read once: a bot's own thread sends `@Name …` as a turn, not a summon. */
+export const fetchRoomList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:rooms:list-once",
+  tag: WS_METHODS.roomsList,
+});

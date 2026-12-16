@@ -252,6 +252,21 @@ export function roomMemberThreadIds(
   return ids;
 }
 
+/**
+ * Whether the thread belongs to a bot member of any room. The server refuses summons from such a
+ * thread, so a message there that opens with a bot's name is an ordinary turn for that bot.
+ */
+export function isBotMemberThread(
+  rooms: ReadonlyArray<{ readonly members: ReadonlyArray<RoomMember> }>,
+  threadId: RoomMember["threadId"],
+): boolean {
+  return rooms.some((summary) =>
+    summary.members.some(
+      (member) => member.kind === "bot" && roomMemberThreadIds(member).includes(threadId),
+    ),
+  );
+}
+
 /** One member's thread as the shell snapshot shows it; the room row only needs these fields. */
 export interface RoomMemberThreadState {
   readonly memberId: string;
