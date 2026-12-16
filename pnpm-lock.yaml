@@ -1289,8 +1289,8 @@ importers:
         specifier: 4.2.1
         version: 4.2.1(patch_hash=77bc6474a20669205342bfa40b08fe2c65c1e1fe15aa03de4866b4e037538895)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.33(typescript@6.0.3))(effect@4.2.1(patch_hash=5a774e00ee7ff150f312d24e02f1431a29e363f66908bc020137692bb799ce4c))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@napi-rs/canvas@1.0.13)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.1)
       '@handy-computer/models':
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.2.3
+        version: 0.2.3
       '@n9tools/audio-cpp':
         specifier: workspace:*
         version: link:../../packages/audio-cpp
@@ -5268,8 +5268,8 @@ packages:
   '@generaltranslation/vue-extractor@1.0.0-samsara.7':
     resolution: {integrity: sha512-oJIsVS/hsNLvv9ii9ZUZ8g8oLMRyKH9XAVDo2D29YWKQsSSRg24NGowOPd4B/cmviM1iK7s/NlU3meEPdEHGSA==}
 
-  '@handy-computer/models@0.5.0':
-    resolution: {integrity: sha512-AOlaCK6OSfDt3BegtP5dDRD8AjLDhRklpd2CRWwb1Io+83sb1KlwMWa7Nsw6AIm6aviytGdfwVjNLhjoIDu0rw==}
+  '@handy-computer/models@0.2.3':
+    resolution: {integrity: sha512-EcyPojMY8hG5adDZGR/2h/m9jniqAnSND00gmiAErRLB1BQqMD9jrJaqsfoYF/UfPC8ocKZFUNSkTegoYqjF5w==}
     engines: {node: '>=20.10'}
 
   '@hono/node-server@2.1.6':
@@ -18473,7 +18473,7 @@ snapshots:
       - supports-color
       - typescript
 
-  '@handy-computer/models@0.5.0': {}
+  '@handy-computer/models@0.2.3': {}
 
   '@hono/node-server@2.1.6(hono@4.13.17)':
     dependencies:

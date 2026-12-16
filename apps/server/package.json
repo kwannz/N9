@@ -88,7 +88,7 @@
   "devDependencies": {
     "@effect/graphql-generator": "catalog:",
     "@effect/vitest": "catalog:",
-    "@handy-computer/models": "0.5.0",
+    "@handy-computer/models": "0.2.3",
     "@n9tools/audio-cpp": "workspace:*",
     "@n9tools/contracts": "workspace:*",
     "@n9tools/provider-testing": "workspace:*",
