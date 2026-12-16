@@ -29,8 +29,12 @@ export function RoomFolders(props: {
   const theme = useTheme();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const projects = snapshot?.projects ?? [];
-  const canAdd = useAtomValue(roomEnvironment.addFolder.permissionAtom(props.environmentId));
-  const canRemove = useAtomValue(roomEnvironment.removeFolder.permissionAtom(props.environmentId));
+  // An archived room refuses folder changes until it is restored.
+  const open = props.room.archivedAt === null;
+  const canAdd =
+    useAtomValue(roomEnvironment.addFolder.permissionAtom(props.environmentId)) && open;
+  const canRemove =
+    useAtomValue(roomEnvironment.removeFolder.permissionAtom(props.environmentId)) && open;
   const rows = roomFolderRows(props.room, projects);
   const addable = addableRoomFolders(props.room, projects);
 

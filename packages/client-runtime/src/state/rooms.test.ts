@@ -14,6 +14,7 @@ import type {
 import {
   leadingBotSummon,
   mergeRoomTimelineIncrement,
+  partitionArchivedRooms,
   roomMemberThreadState,
   roomTimelineAfterSequence,
   roomTimelineSignature,
@@ -736,5 +737,21 @@ describe("bot summons and multi-folder members", () => {
       [multi],
     );
     expect(after).not.toBe(before);
+  });
+});
+
+describe("archived room partition", () => {
+  const summary = (id: string, archivedAt: string | null) => ({ id, room: { archivedAt } });
+
+  it("keeps open rooms in server order and lists the most recently archived first", () => {
+    const { active, archived } = partitionArchivedRooms([
+      summary("a", null),
+      summary("b", "2026-01-01T00:00:00.000Z"),
+      summary("c", null),
+      summary("d", "2026-03-01T00:00:00.000Z"),
+      summary("e", "2026-02-01T00:00:00.000Z"),
+    ]);
+    expect(active.map((entry) => entry.id)).toEqual(["a", "c"]);
+    expect(archived.map((entry) => entry.id)).toEqual(["d", "e", "b"]);
   });
 });

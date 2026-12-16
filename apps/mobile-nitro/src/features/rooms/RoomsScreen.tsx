@@ -7,6 +7,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   mergeRoomTimelineIncrement,
+  partitionArchivedRooms,
   roomTimelineAfterSequence,
   roomTimelineSignature,
   shouldRefreshRoomTimeline,
@@ -26,7 +27,7 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -56,6 +57,7 @@ import {
   type ParsedHandoff,
   type RoomOptimisticMessage,
 } from "./roomTimeline.logic.ts";
+import { useRoomLifecycle } from "./useRoomLifecycle.ts";
 import { useRoomUndo } from "./useRoomUndo.ts";
 
 /** The room window plus the cursor pages merged onto it, and the room state the last page carried. */
@@ -145,10 +147,17 @@ function RoomBrowser(props: {
   const [roomId, setRoomId] = useState<RoomId | null>(props.initialRoomId);
   const [creating, setCreating] = useState(false);
   const [createdNotice, setCreatedNotice] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
+  const lifecycle = useRoomLifecycle({
+    environmentId: props.environmentId,
+    onError: setListError,
+  });
   const listAtom = roomEnvironment.list({ environmentId: props.environmentId, input: {} });
   const listResult = useAtomValue(listAtom);
   const rooms = AsyncResult.getOrElse(listResult, () => null)?.rooms ?? [];
+  const { active: activeRooms, archived: archivedRooms } = partitionArchivedRooms(rooms);
   const selected =
     roomId === null ? null : (rooms.find((summary) => summary.room.id === roomId) ?? null);
   const refreshList = useAtomRefresh(listAtom);
@@ -230,17 +239,19 @@ function RoomBrowser(props: {
           />
         </View>
       ) : null}
-      {rooms.length === 0 ? (
+      {activeRooms.length === 0 ? (
         <Text
           fontSize={15}
           color={theme.secondary}
           numberOfLines={0}
           layout={{ paddingHorizontal: 20, paddingTop: 12 }}
         >
-          {listResult.waiting ? m(msg("Loading rooms…")) : m(msg("No rooms yet."))}
+          {listResult.waiting && rooms.length === 0
+            ? m(msg("Loading rooms…"))
+            : m(msg("No rooms yet."))}
         </Text>
       ) : (
-        rooms.map((summary) => (
+        activeRooms.map((summary) => (
           <RoomRow
             key={summary.room.id}
             summary={summary}
@@ -248,49 +259,127 @@ function RoomBrowser(props: {
           />
         ))
       )}
+      {archivedRooms.length === 0 ? null : (
+        <Pressable
+          onPress={() => setShowArchived((current) => !current)}
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 20,
+            paddingRight: 20,
+            paddingTop: 24,
+            paddingBottom: 8,
+          }}
+        >
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.secondary}
+            numberOfLines={1}
+            layout={{ flex: 1 }}
+          >
+            {m(msg`Archived (${{ count: archivedRooms.length }})`)}
+          </Text>
+          <Text fontSize={13} color={theme.primary}>
+            {showArchived ? m(msg("Hide")) : m(msg("Show"))}
+          </Text>
+        </Pressable>
+      )}
+      {showArchived
+        ? archivedRooms.map((summary) => (
+            <RoomRow
+              key={summary.room.id}
+              summary={summary}
+              onPress={() => setRoomId(summary.room.id)}
+              actions={
+                lifecycle.canManage ? (
+                  <View layout={{ flexDirection: "row", gap: 8 }}>
+                    <Button
+                      compact
+                      label={m(msg("Restore"))}
+                      onPress={() => void lifecycle.restore(summary.room.id)}
+                    />
+                    <Button
+                      compact
+                      tone="danger"
+                      label={m(msg("Delete"))}
+                      onPress={() => void lifecycle.confirmDelete(summary.room)}
+                    />
+                  </View>
+                ) : null
+              }
+            />
+          ))
+        : null}
+      {listError === null ? null : (
+        <Text
+          fontSize={13}
+          color={theme.danger}
+          numberOfLines={0}
+          layout={{ paddingHorizontal: 20, paddingTop: 12 }}
+        >
+          {listError}
+        </Text>
+      )}
     </ScrollPage>
   );
 }
 
-function RoomRow(props: { readonly summary: RoomSummary; readonly onPress: () => void }) {
+function RoomRow(props: {
+  readonly summary: RoomSummary;
+  readonly onPress: () => void;
+  /** Restore and delete, under an archived room. */
+  readonly actions?: ReactNode;
+}) {
   const m = useMessages();
   const theme = useTheme();
-  const status = props.summary.state.paused ? m(msg("Stopped")) : m(msg("Active"));
+  const status =
+    props.summary.room.archivedAt !== null
+      ? m(msg("Archived"))
+      : props.summary.state.paused
+        ? m(msg("Stopped"))
+        : m(msg("Active"));
   const policy =
     props.summary.room.replyPolicy === "mentions"
       ? m(msg("Only @-mentioned bots reply"))
       : m(msg("Every bot member replies"));
   return (
-    <Pressable
-      onPress={props.onPress}
-      layout={{
-        gap: 2,
-        paddingLeft: 20,
-        paddingRight: 20,
-        paddingTop: 12,
-        paddingBottom: 12,
-        marginBottom: 1,
-      }}
-      style={{ background: theme.groupedCard }}
-    >
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text
-          fontSize={16}
-          fontWeight="medium"
-          color={theme.foreground}
-          numberOfLines={1}
-          layout={{ flex: 1 }}
-        >
-          {props.summary.room.name}
+    <View layout={{ marginBottom: 1 }} style={{ background: theme.groupedCard }}>
+      <Pressable
+        onPress={props.onPress}
+        layout={{
+          gap: 2,
+          paddingLeft: 20,
+          paddingRight: 20,
+          paddingTop: 12,
+          paddingBottom: 12,
+        }}
+      >
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            layout={{ flex: 1 }}
+          >
+            {props.summary.room.name}
+          </Text>
+          <Text fontSize={12} color={theme.muted}>
+            {status}
+          </Text>
+        </View>
+        <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+          {`${props.summary.members.length} ${m(msg("members"))} · ${policy}`}
         </Text>
-        <Text fontSize={12} color={theme.muted}>
-          {status}
-        </Text>
-      </View>
-      <Text fontSize={12} color={theme.muted} numberOfLines={1}>
-        {`${props.summary.members.length} ${m(msg("members"))} · ${policy}`}
-      </Text>
-    </Pressable>
+      </Pressable>
+      {props.actions === undefined || props.actions === null ? null : (
+        <View layout={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 12 }}>
+          {props.actions}
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -340,6 +429,7 @@ function RoomTimelineScreen(props: {
     roomContextEnvironment.removePin.permissionAtom(props.environmentId),
   );
   const undo = useRoomUndo({ environmentId: props.environmentId, roomId });
+  const lifecycle = useRoomLifecycle({ environmentId: props.environmentId, onError: setError });
   const focused = useIsFocused();
 
   const tailCurrent = tail !== null && tail.roomId === roomId;
@@ -359,6 +449,9 @@ function RoomTimelineScreen(props: {
       .map((entry) => `room:optimistic:${entry.commandId}`),
   );
   const signature = roomTimelineSignature(snapshot, members);
+  // 归档的房间只读：服务端拒绝发言、恢复、提议与改动，界面只留还原与删除。
+  const archived = room.archivedAt !== null;
+  const canChange = canOperate && !archived;
 
   const incrementInFlight = useRef(false);
   const pendingIncrement = useRef(false);
@@ -479,7 +572,7 @@ function RoomTimelineScreen(props: {
 
   const send = async () => {
     const text = draft.trim();
-    if (text.length === 0 || sending || !canOperate) return;
+    if (text.length === 0 || sending || !canChange) return;
     const commandId = randomUUID();
     const human = members.find((member) => member.kind === "human");
     setSending(true);
@@ -522,7 +615,7 @@ function RoomTimelineScreen(props: {
   };
 
   const accept = async (deliveryId: MessageId) => {
-    if (!canOperate) return;
+    if (!canChange) return;
     setError(null);
     const result = await runAtomCommand(appAtomRegistry, roomEnvironment.acceptPending, {
       environmentId: props.environmentId,
@@ -532,7 +625,7 @@ function RoomTimelineScreen(props: {
   };
 
   const resumeRoom = async () => {
-    if (!canOperate) return;
+    if (!canChange) return;
     setError(null);
     const result = await runAtomCommand(appAtomRegistry, roomEnvironment.resume, {
       environmentId: props.environmentId,
@@ -553,9 +646,9 @@ function RoomTimelineScreen(props: {
     undo.action?.kind === "removePin" ? new Set([undo.action.id]) : new Set<string>();
   const stopping = undo.action?.kind === "stop";
   const paused = state.paused || stopping;
-  const status = paused ? m(msg("Stopped")) : m(msg("Active"));
+  const status = archived ? m(msg("Archived")) : paused ? m(msg("Stopped")) : m(msg("Active"));
   const meta = `${status} · ${members.length} ${m(msg("members"))} · ${m(msg("Handoffs"))} ${state.handoffCount}/${state.handoffLimit}`;
-  const canSend = canOperate && !sending && draft.trim().length > 0;
+  const canSend = canChange && !sending && draft.trim().length > 0;
   const toggle = (key: string) =>
     setExpanded((current) => {
       const next = new Set(current);
@@ -646,7 +739,7 @@ function RoomTimelineScreen(props: {
                   {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
                 </Text>
               ) : null}
-              {member.kind === "bot" && canOperate ? (
+              {member.kind === "bot" && canChange ? (
                 <Pressable onPress={() => undo.arm({ kind: "removeMember", id: member.memberId })}>
                   <Text fontSize={12} color={theme.danger}>
                     ×
@@ -656,24 +749,80 @@ function RoomTimelineScreen(props: {
             </View>
           ))}
         </View>
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 4 }}>
-          {paused ? (
+        {archived ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 4 }}>
             <Button
               compact
-              label={m(msg("Resume"))}
-              disabled={!canOperate || stopping}
-              onPress={() => void resumeRoom()}
+              tone="primary"
+              label={m(msg("Restore"))}
+              disabled={!lifecycle.canManage}
+              onPress={() => void lifecycle.restore(roomId)}
             />
-          ) : (
             <Button
               compact
-              tone="secondary"
-              label={m(msg("Stop"))}
-              disabled={!canOperate}
-              onPress={() => undo.arm({ kind: "stop", id: String(roomId) })}
+              tone="danger"
+              label={m(msg("Delete"))}
+              disabled={!lifecycle.canManage}
+              onPress={() => void lifecycle.confirmDelete(room, props.onBack)}
             />
-          )}
-        </View>
+          </View>
+        ) : (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 4 }}>
+            {paused ? (
+              <Button
+                compact
+                label={m(msg("Resume"))}
+                disabled={!canChange || stopping}
+                onPress={() => void resumeRoom()}
+              />
+            ) : (
+              <Button
+                compact
+                tone="secondary"
+                label={m(msg("Stop"))}
+                disabled={!canOperate}
+                onPress={() => undo.arm({ kind: "stop", id: String(roomId) })}
+              />
+            )}
+            {lifecycle.canManage ? (
+              <View
+                layout={{
+                  minHeight: 40,
+                  paddingLeft: 16,
+                  paddingRight: 16,
+                  justifyContent: "center",
+                }}
+                style={{ background: theme.subtle, cornerRadius: 20 }}
+              >
+                <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+                  {m(msg("More"))}
+                </Text>
+                <MenuOverlay
+                  accessibilityTitle={m(msg("Room actions"))}
+                  items={[
+                    { id: "archive", title: m(msg("Archive")), group: "room", on: false },
+                    {
+                      id: "delete",
+                      title: m(msg("Delete")),
+                      group: "room",
+                      on: false,
+                      destructive: true,
+                    },
+                  ]}
+                  onSelect={(id) => {
+                    if (id === "archive") void lifecycle.archive(roomId);
+                    else if (id === "delete") void lifecycle.confirmDelete(room, props.onBack);
+                  }}
+                />
+              </View>
+            ) : null}
+          </View>
+        )}
+        {archived ? (
+          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+            {m(msg("This room is archived and read-only. Restore it to continue."))}
+          </Text>
+        ) : null}
         {canOperate ? null : (
           <Text fontSize={12} color={theme.muted} numberOfLines={0}>
             {m(msg("Read-only connection: this room cannot be changed from here."))}
@@ -713,7 +862,7 @@ function RoomTimelineScreen(props: {
         members={members}
         items={items}
         onOpenThread={openThread}
-        canEdit={canOperate && canEditPins}
+        canEdit={canChange && canEditPins}
         onRemovePin={(pinId) => undo.arm({ kind: "removePin", id: pinId })}
         pendingRemovedPinIds={pendingRemovePinIds}
       />
@@ -724,6 +873,8 @@ function RoomTimelineScreen(props: {
       ) : (
         items.map((item) => {
           if (item.type === "notice") {
+            // 归档房间不能“回复以继续”，标题下已有归档说明。
+            if (archived) return null;
             return (
               <Text key={`notice:${item.kind}`} fontSize={13} color={theme.muted} numberOfLines={0}>
                 {item.kind === "handoff_limit"
@@ -760,7 +911,7 @@ function RoomTimelineScreen(props: {
                   <Button
                     compact
                     label={m(msg("Accept"))}
-                    disabled={!canOperate || !fresh}
+                    disabled={!canChange || !fresh}
                     onPress={() => void accept(item.delivery.deliveryId)}
                   />
                   {fresh ? null : (
@@ -818,13 +969,15 @@ function RoomTimelineScreen(props: {
           key={composerKey}
           defaultValue={draft}
           placeholder={
-            canOperate
-              ? m(msg("Message the room. @ a member to wake it."))
-              : m(msg("Read-only connection: sending is disabled."))
+            !canOperate
+              ? m(msg("Read-only connection: sending is disabled."))
+              : archived
+                ? m(msg("This room is archived. Restore it to send messages."))
+                : m(msg("Message the room. @ a member to wake it."))
           }
           multiline
           onTextChanged={(change) => setDraft(change.text)}
-          onBeforeTextChange={(edit) => (canOperate ? edit.proposedText : edit.text)}
+          onBeforeTextChange={(edit) => (canChange ? edit.proposedText : edit.text)}
           layout={{ minHeight: 72 }}
         />
         <Button label={m(msg("Send"))} onPress={() => void send()} disabled={!canSend} compact />
