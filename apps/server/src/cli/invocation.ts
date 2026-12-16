@@ -77,8 +77,14 @@ export const resolveServerInstallation = Effect.gen(function* () {
   const entry = yield* fs.realPath(yield* resolveEntryPath);
   const runtime = PINNED_RUNTIME_ENTRY.exec(entry);
   if (runtime) {
-    const launchedAs = yield* resolveLauncherPath;
-    if (launchedAs === undefined) return null;
+    const invoked = yield* resolveLauncherPath;
+    if (invoked === undefined) return null;
+    // `t4` beside `n9` only links to it; the `n9` script is the launcher.
+    const sibling = yield* fs.readLink(invoked).pipe(Effect.option);
+    const launchedAs =
+      Option.isSome(sibling) && (sibling.value === "n9" || sibling.value === "t4")
+        ? path.join(path.dirname(invoked), sibling.value)
+        : invoked;
     const link = yield* fs.readLink(launchedAs).pipe(Effect.option);
     // A launcher script execs the runtime itself, so look for the script that runs it.
     const launcher = Option.isSome(link)

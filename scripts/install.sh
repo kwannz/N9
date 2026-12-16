@@ -328,23 +328,23 @@ script_t4() {
   [ -n "$unquoted" ] && [ "$(launcher_script "$unquoted"; printf x)" = "${contents}x" ] && printf '%s' "$unquoted"
   return 0
 }
-# Replace only this home's own t4 launchers: into its versions, or the desktop app's launcher.
+# Replace only this home's own launchers: into its versions, or the desktop app's launcher.
 # Anything else (a user's script, a copied binary) belongs to someone else.
 # Exactly <versions>/<version>/t4 ($1 under $2), never another program inside a version.
 version_t4() {
   case "$1" in "$2"/*) ;; *) return 1 ;; esac
   case "${1#"$2"/}" in */*/*) return 1 ;; */t4) return 0 ;; *) return 1 ;; esac
 }
-slot_empty=true
-if [ -e "${bin_dir}/t4" ] || [ -L "${bin_dir}/t4" ]; then
-  slot_empty=false
-  owned=false
-  real_versions_dir="$(CDPATH='' cd -P -- "$versions_dir" && pwd)"
-  if [ -L "${bin_dir}/t4" ]; then
-    existing="$(readlink "${bin_dir}/t4" 2>/dev/null || true)"
+real_versions_dir="$(CDPATH='' cd -P -- "$versions_dir" && pwd)"
+# What is at $1: empty, ours, forward (`n9` and `t4` linking to each other), or foreign.
+slot_kind() {
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo empty; return 0; fi
+  if [ -L "$1" ]; then
+    existing="$(readlink "$1" 2>/dev/null || true)"
+    case "$existing" in n9 | t4) echo forward; return 0 ;; esac
     case "$existing" in /*) ;; *) existing="${bin_dir}/${existing}" ;; esac
   else
-    existing="$(script_t4 "${bin_dir}/t4")"
+    existing="$(script_t4 "$1")"
   fi
   if [ -n "$existing" ]; then
     # Through a symlinked N9 home the path names the alias; resolve its folder to compare.
@@ -354,14 +354,34 @@ if [ -e "${bin_dir}/t4" ] || [ -L "${bin_dir}/t4" ]; then
       */./* | */../* | */. | */..) ;;
       *)
         if version_t4 "$existing" "$versions_dir" || version_t4 "$existing" "$real_versions_dir" ||
-          [ "$existing" = "${t4_home}/bin/t4" ]; then owned=true; fi
+          [ "$existing" = "${t4_home}/bin/t4" ] || [ "$existing" = "${t4_home}/bin/n9" ]; then
+          echo ours
+          return 0
+        fi
         ;;
     esac
     if [ -n "$existing_dir" ] && version_t4 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then
-      owned=true
+      echo ours
+      return 0
     fi
   fi
-  "$owned" || fail "another t4 is already at ${bin_dir}/t4. Remove it and run this again, or run ${target_dir}/t4 directly."
+  echo foreign
+}
+# `n9` is the launcher; `t4` links to it, so scripts from before the rename keep working and an
+# older release that repoints `t4` rewrites `n9` through the link. Something else at `n9` keeps
+# `t4` as the launcher; something else at `t4` is left alone.
+n9_kind="$(slot_kind "${bin_dir}/n9")"
+t4_kind="$(slot_kind "${bin_dir}/t4")"
+if [ "$n9_kind" = foreign ]; then
+  [ "$t4_kind" != foreign ] ||
+    fail "another n9 and t4 are already at ${bin_dir}. Remove one and run this again, or run ${target_dir}/t4 directly."
+  command_name=t4
+  slot_empty=false
+  [ "$t4_kind" != empty ] || slot_empty=true
+else
+  command_name=n9
+  slot_empty=false
+  [ "$n9_kind" != empty ] || slot_empty=true
 fi
 launcher_tmp="$(mktemp "${bin_dir}/.t4.XXXXXX")"
 trap 'rm -f "$launcher_tmp"' EXIT
@@ -371,23 +391,21 @@ launcher_script "${target_dir}/t4" > "$launcher_tmp"
 chmod 755 "$launcher_tmp"
 # An empty spot is hard-linked without -f, so a file that appears after the check above is kept.
 if "$slot_empty"; then
-  ln "$launcher_tmp" "${bin_dir}/t4" || fail "could not write ${bin_dir}/t4; something else was created there."
+  ln "$launcher_tmp" "${bin_dir}/${command_name}" || fail "could not write ${bin_dir}/${command_name}; something else was created there."
 else
   # Known race, accepted: a file written here after the ownership check above is overwritten.
   # mv replaces a legacy symlink rather than writing through it.
-  mv -f "$launcher_tmp" "${bin_dir}/t4"
+  mv -f "$launcher_tmp" "${bin_dir}/${command_name}"
 fi
 rm -f "$launcher_tmp"
 trap - EXIT
-# Users run `n9`: a link to the `t4` launcher, which every released `update` and cleanup repoints
-# and keeps. It never replaces anything that is not ours; `t4` is the fallback then.
-if [ ! -e "${bin_dir}/n9" ] && [ ! -L "${bin_dir}/n9" ]; then
-  ln -s t4 "${bin_dir}/n9" 2>/dev/null || true
+if [ "$command_name" = n9 ] && [ "$t4_kind" != foreign ]; then
+  link_tmp="${bin_dir}/.t4-link.$$"
+  rm -f "$link_tmp"
+  ln -s n9 "$link_tmp" && mv -f "$link_tmp" "${bin_dir}/t4" || rm -f "$link_tmp"
 fi
-command_name=t4
-[ "$(readlink "${bin_dir}/n9" 2>/dev/null || true)" != t4 ] || command_name=n9
 # Pruning keeps what this launcher points at; a background service cannot see bin_dir otherwise.
-launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/t4"
+launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/${command_name}"
 launchers="${t4_home}/runtime/launchers"
 grep -qxF "$launcher" "$launchers" 2>/dev/null || printf '%s\n' "$launcher" >> "$launchers"
 if "$interactive"; then printf '\r\033[2K' >&2; fi
@@ -408,7 +426,7 @@ path_prefix=
 case "$bin_dir" in "$HOME"/*) path_rest="${bin_dir#"$HOME"}" path_prefix='$HOME' ;; esac
 case "$path_rest" in *[!A-Za-z0-9_./-]*) path_rest= ;; esac
 if [ -n "$path_rest" ]; then
-  # Last on PATH, so it never shadows another t4.
+  # Last on PATH, so it never shadows another n9.
   path_line="export PATH=\"\$PATH:${path_prefix}${path_rest}\""
   shell_name="${SHELL:-}"
   case "${shell_name##*/}" in
@@ -424,17 +442,13 @@ if [ -n "$path_rest" ]; then
       [ -z "$config_dir" ] || path_command="mkdir -p ${fish_dir} && printf '\\n%s\\n' 'fish_add_path --append --path ${path_prefix}${path_rest}' >> ${fish_dir}/config.fish" ;;
   esac
 fi
-# A t4 earlier on PATH runs instead; the PATH command adds this folder last.
-# A PATH entry with a trailing slash gives `dir//t4`.
-first_t4="$(command -v t4 2>/dev/null | tr -s / || true)"
-case "$first_t4" in "" | "${bin_dir}/t4") first_t4= ;; esac
-# Likewise another n9, which leaves `t4` as the name that runs this install.
-first_n9="$(command -v n9 2>/dev/null | tr -s / || true)"
-case "$first_n9" in "" | "${bin_dir}/n9") ;; *) command_name=t4 ;; esac
-# With our n9 first, another t4 changes nothing for it.
-if [ -n "$first_t4" ] && [ "$command_name" = t4 ]; then
-  shown="$(printf '%sx' "${bin_dir}/t4" | sed "s/'/'\\\\''/g")"
-  printf "  Another t4 at %s runs first, so run %s'%s'%s to use this one.\\n\\n" "$first_t4" "$bold" "${shown%x}" "$reset"
+# Another command of that name earlier on PATH runs instead; the PATH command adds this folder last.
+# A PATH entry with a trailing slash gives `dir//n9`.
+first_other="$(command -v "$command_name" 2>/dev/null | tr -s / || true)"
+case "$first_other" in "" | "${bin_dir}/${command_name}") first_other= ;; esac
+if [ -n "$first_other" ]; then
+  shown="$(printf '%sx' "${bin_dir}/${command_name}" | sed "s/'/'\\\\''/g")"
+  printf "  Another %s at %s runs first, so run %s'%s'%s to use this one.\\n\\n" "$command_name" "$first_other" "$bold" "${shown%x}" "$reset"
 else
   case ":${PATH}:" in
     *":${bin_dir}:"* | *":${bin_dir}/:"*) printf '  Run %s%s%s to use N9 here.\n\n' "$bold" "$command_name" "$reset" ;;

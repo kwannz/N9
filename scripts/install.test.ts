@@ -125,13 +125,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
       const link = NodePath.join(binDir, "t4");
+      const n9 = NodePath.join(binDir, "n9");
       await NodeFSP.mkdir(binDir, { recursive: true });
+      // Something that is not ours at both names stops the install; at one name it is left alone.
+      const both = async (write: (slot: string) => Promise<void>) => {
+        for (const slot of [link, n9]) {
+          await NodeFSP.rm(slot, { force: true });
+          await write(slot);
+        }
+      };
 
-      await NodeFSP.writeFile(link, "#!/bin/sh\necho mine\n");
+      await both((slot) => NodeFSP.writeFile(slot, "#!/bin/sh\necho mine\n"));
       const foreign = await installOver({ script: "install.sh", home, binDir });
       expect(foreign.code).not.toBe(0);
-      expect(foreign.output).toContain(`another t4 is already at ${link}`);
+      expect(foreign.output).toContain(`another n9 and t4 are already at ${binDir}`);
       expect(await NodeFSP.readFile(link, "utf8")).toBe("#!/bin/sh\necho mine\n");
+      expect(await NodeFSP.readFile(n9, "utf8")).toBe("#!/bin/sh\necho mine\n");
       // Not even from inside the versions folder, where `.` would resolve into it.
       const fromVersions = await installOver({
         script: "install.sh",
@@ -143,26 +152,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
       expect(await NodeFSP.readFile(link, "utf8")).toBe("#!/bin/sh\necho mine\n");
 
       // A link that only looks like it points into versions (join() would normalize the ..).
-      await NodeFSP.rm(link);
       await NodeFSP.mkdir(NodePath.join(home, "other"), { recursive: true });
       await NodeFSP.writeFile(NodePath.join(home, "other/t4"), "#!/bin/sh\n");
-      await NodeFSP.symlink(`${home}/runtime/versions/../../other/t4`, link);
+      await both((slot) => NodeFSP.symlink(`${home}/runtime/versions/../../other/t4`, slot));
       const climbing = await installOver({ script: "install.sh", home, binDir });
       expect(climbing.code).not.toBe(0);
       expect(await NodeFSP.readlink(link)).toBe(`${home}/runtime/versions/../../other/t4`);
 
       // Only `<version>/t4` counts, not another program inside a version.
-      await NodeFSP.rm(link);
-      await NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/helper"), link);
+      await both((slot) =>
+        NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/helper"), slot),
+      );
       const sibling = await installOver({ script: "install.sh", home, binDir });
       expect(sibling.code).not.toBe(0);
       expect(await NodeFSP.readlink(link)).toBe(
         NodePath.join(home, "runtime/versions/1.0.0/helper"),
       );
 
-      // An upgrade over an older version's link, written through a symlinked N9 home.
+      // Another program's n9 stays; `t4` is the launcher then.
       await NodeFSP.rm(link);
+      const theirN9 = await installOver({ script: "install.sh", home, binDir });
+      expect(theirN9.code, theirN9.output).toBe(0);
+      expect(await NodeFSP.readlink(n9)).toBe(NodePath.join(home, "runtime/versions/1.0.0/helper"));
+      expect(await NodeFSP.readFile(link, "utf8")).toBe(
+        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t4")),
+      );
+      expect(theirN9.output).toContain("run t4");
+
+      // An upgrade from before the rename: an older version's `t4` link with an `n9` alias of it,
+      // written through a symlinked N9 home. `n9` becomes the launcher and `t4` links to it.
+      await NodeFSP.rm(link);
+      await NodeFSP.rm(n9);
       await NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/t4"), link);
+      await NodeFSP.symlink("t4", n9);
       await NodeFSP.symlink(home, NodePath.join(root, "alias"));
       const upgrade = await installOver({
         script: "install.sh",
@@ -171,11 +193,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
         env: { HOME: root, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin" },
       });
       expect(upgrade.code, upgrade.output).toBe(0);
-      expect(await NodeFSP.readFile(link, "utf8")).toBe(
+      expect(await NodeFSP.readFile(n9, "utf8")).toBe(
         launcherScript(NodePath.join(root, "alias/runtime/versions/1.2.3/t4")),
       );
+      expect(await NodeFSP.readlink(link)).toBe("n9");
       expect(upgrade.output).toContain(
         `printf '\\n%s\\n' 'export PATH="$PATH:$HOME/bin"' >> ~/.zshrc`,
+      );
+      expect(await NodeFSP.readFile(NodePath.join(home, "runtime/launchers"), "utf8")).toContain(
+        `${binDir}/n9\n`,
       );
 
       // Containers and CI often have no SHELL; `set -u` must not stop the installer there.
@@ -188,7 +214,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
       expect(noShell.code, noShell.output).toBe(0);
       expect(noShell.output).toContain(`Add ${binDir} to your PATH`);
 
-      // Its folder on PATH with a trailing slash is still this t4, not another one.
+      // Its folder on PATH with a trailing slash is still this n9, not another one.
       const slashed = await installOver({
         script: "install.sh",
         home,
@@ -211,22 +237,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
 
       // A launcher script someone edited is theirs now.
       const edited = `${launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t4"))}# mine\n`;
-      await NodeFSP.writeFile(link, edited);
+      await both((slot) => NodeFSP.writeFile(slot, edited));
       const overEdited = await installOver({ script: "install.sh", home, binDir });
       expect(overEdited.code).not.toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe(edited);
 
-      await NodeFSP.rm(link);
-      await NodeFSP.symlink(NodePath.join(home, "bin/t4"), link);
+      await both((slot) => NodeFSP.symlink(NodePath.join(home, "bin/t4"), slot));
       const overDesktop = await installOver({
         script: "install.sh",
         home: `${home}//`,
         binDir: `${binDir}/`,
       });
       expect(overDesktop.code, overDesktop.output).toBe(0);
-      expect(await NodeFSP.readFile(link, "utf8")).toBe(
+      expect(await NodeFSP.readFile(n9, "utf8")).toBe(
         launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t4")),
       );
+      expect(await NodeFSP.readlink(link)).toBe("n9");
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
@@ -234,50 +260,58 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 n9 command", () => {
-  it("replaces only its own t4.cmd, also in non-ASCII and bracketed paths", async () => {
+  it("migrates t4.cmd to n9.cmd and replaces only its own shims, also in non-ASCII and bracketed paths", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-install-ps1-"));
     try {
       // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
       const home = NodePath.join(root, "José", ".t4");
       const binDir = NodePath.join(root, "bin[t4]");
       const shim = NodePath.join(binDir, "t4.cmd");
+      const n9Shim = NodePath.join(binDir, "n9.cmd");
       await NodeFSP.mkdir(binDir, { recursive: true });
+      const writeBoth = async (contents: string) => {
+        await NodeFSP.writeFile(shim, contents, "utf8");
+        await NodeFSP.writeFile(n9Shim, contents, "utf8");
+      };
 
       const desktopShim = '@echo off\r\n"C:\\Program Files\\T4\\T4.exe" "x" %*\r\n';
-      await NodeFSP.writeFile(shim, desktopShim);
+      await writeBoth(desktopShim);
       const foreign = await installOver({ script: "install.ps1", home, binDir });
       expect(foreign.code).not.toBe(0);
-      expect(foreign.output).toContain("another t4 is already at");
+      expect(foreign.output).toContain("another n9.cmd and t4.cmd are already in");
       expect(await NodeFSP.readFile(shim, "utf8")).toBe(desktopShim);
+      expect(await NodeFSP.readFile(n9Shim, "utf8")).toBe(desktopShim);
 
       // A hand-edited wrapper may set its own environment; replacing it would drop that.
       const edited = `@echo off\r\nset "T4CODE_HOME=D:\\other"\r\n"${NodePath.join(home, "runtime", "versions", "1.0.0", "t4.exe")}" %*`;
-      await NodeFSP.writeFile(shim, edited, "utf8");
+      await writeBoth(edited);
       const wrapper = await installOver({ script: "install.ps1", home, binDir });
       expect(wrapper.code).not.toBe(0);
       expect(await NodeFSP.readFile(shim, "utf8")).toBe(edited);
 
       const climbing = `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\t4.exe" %*`;
-      await NodeFSP.writeFile(shim, climbing, "utf8");
+      await writeBoth(climbing);
       const outside = await installOver({ script: "install.ps1", home, binDir });
       expect(outside.code).not.toBe(0);
       expect(await NodeFSP.readFile(shim, "utf8")).toBe(climbing);
 
+      // An install from before the rename: a real t4.cmd and an n9.cmd that calls it.
       const older = NodePath.join(home, "runtime", "versions", "1.0.0", "t4.exe");
       await NodeFSP.writeFile(shim, `@echo off\r\n"${older}" %*`, "utf8");
+      await NodeFSP.writeFile(n9Shim, '@echo off\r\n"%~dp0t4.cmd" %*', "utf8");
       const upgrade = await installOver({ script: "install.ps1", home, binDir });
       expect(upgrade.code, upgrade.output).toBe(0);
-      expect(await NodeFSP.readFile(shim, "utf8")).toContain(
+      expect(await NodeFSP.readFile(n9Shim, "utf8")).toContain(
         NodePath.join(upgrade.target, "t4.exe"),
       );
+      expect(await NodeFSP.readFile(shim, "utf8")).toBe('@echo off\r\n"%~dp0n9.cmd" %*');
 
       const again = await installOver({ script: "install.ps1", home, binDir });
       expect(again.code, again.output).toBe(0);
 
-      // Another t4 and n9 first on PATH still run, so the installer names this one in full.
+      // Another n9 first on PATH still runs, so the installer names this one in full.
       const otherBin = NodePath.join(root, "other");
       await NodeFSP.mkdir(otherBin);
-      await NodeFSP.writeFile(NodePath.join(otherBin, "t4.cmd"), "@echo off\r\n");
       await NodeFSP.writeFile(NodePath.join(otherBin, "n9.cmd"), "@echo off\r\n");
       // Windows spells it Path; a second PATH key would be ambiguous.
       const pathKey =
@@ -290,7 +324,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 n9
       });
       expect(shadowed.code, shadowed.output).toBe(0);
       expect(shadowed.output).toContain(
-        `Another t4 at ${NodePath.join(otherBin, "t4.cmd")} runs first`,
+        `Another n9 at ${NodePath.join(otherBin, "n9.cmd")} runs first`,
       );
 
       // Its own folder on PATH with a trailing separator is already on PATH.

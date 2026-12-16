@@ -32,6 +32,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
+  CLI_LAUNCHER_NAMES,
   ensurePinnedRuntimeInstalled,
   findPosixLaunchers,
   generatedWindowsShimTarget,
@@ -43,6 +44,7 @@ import {
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
   resolveLauncherPath,
+  syncCliLaunchers,
   windowsShimTarget,
   writePosixLauncher,
 } from "../cloud/pinnedRuntime.ts";
@@ -58,7 +60,6 @@ import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { CLI_NAME } from "../cliName.ts";
-import { ensureCliAlias } from "./install.ts";
 import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
@@ -310,6 +311,35 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
           new CliUpdateError({ reason: `Could not record the launcher at ${launcher}.`, cause }),
       ),
     );
+  const couldNotRepoint = (launcher: string) => (cause: unknown) =>
+    new CliUpdateError({ reason: `Could not repoint the launcher at ${launcher}.`, cause });
+  /**
+   * An `n9` or `t4` launcher also moves its sibling, so installs from before the rename gain `n9`
+   * as the real launcher with `t4` forwarding to it. The launcher users now run comes back.
+   */
+  const repointOne = Effect.fn("cli.update.repoint_one")(function* (launcher: string) {
+    const name = path.basename(launcher).toLowerCase();
+    const names: ReadonlyArray<string> =
+      platform === "win32" ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix;
+    if (!names.includes(name)) {
+      yield* remember(launcher);
+      yield* (
+        platform === "win32"
+          ? fs.writeFileString(launcher, `@echo off\r\n"${input.targetEntryPath}" %*`)
+          : writePosixLauncher({ launcher, executable: input.targetEntryPath, exclusive: false })
+      ).pipe(Effect.mapError(couldNotRepoint(launcher)));
+      return launcher;
+    }
+    const directory = path.dirname(launcher);
+    // Recorded before either moves, so prune never meets a launcher it does not know about.
+    for (const sibling of names) yield* remember(path.join(directory, sibling));
+    const synced = yield* syncCliLaunchers({
+      directory,
+      executable: input.targetEntryPath,
+      versionsDir,
+    }).pipe(Effect.mapError(couldNotRepoint(launcher)));
+    return synced?.launcher ?? launcher;
+  });
 
   if (platform === "win32") {
     // A shim written through the physical home still belongs to a home named through a junction.
@@ -331,40 +361,15 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       // Only a shim exactly as written; an edited one is the user's own wrapper.
       const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
       if (quoted === undefined || !(yield* ownsTarget(quoted))) continue;
-      yield* remember(shimPath);
-      yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
-        Effect.mapError(
-          (cause) =>
-            new CliUpdateError({
-              reason: `Could not rewrite the launcher at ${shimPath}.`,
-              cause,
-            }),
-        ),
-      );
-      repointed.push(shimPath);
+      repointed.push(yield* repointOne(shimPath));
     }
     return Option.fromNullishOr(repointed[0]);
   }
 
   // argv0 names the runtime, not the script that ran it, so repoint every one that runs it.
   const launchers = yield* findPosixLaunchers({ launchedAs: input.launchedAs, versionsDir });
-  for (const launcher of launchers) {
-    yield* remember(launcher);
-    yield* writePosixLauncher({
-      launcher,
-      executable: input.targetEntryPath,
-      exclusive: false,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new CliUpdateError({
-            reason: `Could not repoint the launcher at ${launcher}.`,
-            cause,
-          }),
-      ),
-    );
-  }
-  return Option.fromNullishOr(launchers[0]);
+  const repointed = yield* Effect.forEach(launchers, repointOne);
+  return Option.fromNullishOr(repointed[0]);
 });
 
 /** Windows executables see their own path, so locate the installer shims by matching their target. */
@@ -380,16 +385,23 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ]
     .filter((entry) => entry.trim().length > 0)
-    .map((directory) => ({
-      shimPath: path.join(directory, "t4.cmd"),
-      parseTarget: windowsShimTarget,
-    }));
+    .flatMap((directory) =>
+      CLI_LAUNCHER_NAMES.win32.map((name) => ({
+        shimPath: path.join(directory, name),
+        parseTarget: windowsShimTarget,
+      })),
+    );
   if (versionsDir !== undefined) {
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
     for (const shimPath of recorded.split(/\r?\n/)) {
-      if (path.isAbsolute(shimPath) && path.basename(shimPath).toLowerCase() === "t4.cmd") {
+      if (
+        path.isAbsolute(shimPath) &&
+        (CLI_LAUNCHER_NAMES.win32 as ReadonlyArray<string>).includes(
+          path.basename(shimPath).toLowerCase(),
+        )
+      ) {
         candidates.push({ shimPath, parseTarget: generatedWindowsShimTarget });
       }
     }
@@ -784,7 +796,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   progress.success(`Installed N9 ${targetVersion}`);
   if (Option.isSome(repointed)) {
-    const command = (yield* ensureCliAlias(repointed.value)) ? CLI_NAME : "t4";
+    const command = path.basename(repointed.value).replace(/\.cmd$/i, "");
     yield* Console.log(`  Run ${command} to get started.\n`);
   } else {
     // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.

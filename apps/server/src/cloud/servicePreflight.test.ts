@@ -25,10 +25,10 @@ it.each([1])("blocks legacy launcher protocol %i with exact recovery steps", (la
   const reason = result.status === "blocked" ? result.reason : "";
   expect(reason).toMatch(new RegExp(`\\b${launcherProtocol}\\b`));
   expect(reason).toMatch(new RegExp(`\\b${SERVICE_LAUNCHER_PROTOCOL}\\b`));
-  expect(reason).toContain("curl -fsSL https://t4.codes/install.sh | T4CODE_VERSION=9.8.7 sh");
-  expect(reason).toContain("~/.local/bin/t4 service install");
+  expect(reason).toContain("curl -fsSL https://t4.codes/install.sh | N9_VERSION=9.8.7 sh");
+  expect(reason).toContain("~/.local/bin/n9 service install");
   expect(reason).toContain("n9 --version");
-  expect(reason).toContain("which -a t4");
+  expect(reason).toContain("which -a n9");
 });
 
 // regression: #34502 every installed launcher was protocol 3, so protocol 4 blocked every remote update

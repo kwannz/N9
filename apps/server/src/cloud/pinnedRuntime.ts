@@ -800,17 +800,16 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
       .readFileString(path.join(path.dirname(input.versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
     const cwd = yield* HostProcess.WorkingDirectory;
+    const home = yield* HostProcess.HomeDirectory;
     const searchPath = environment["PATH"] ?? "";
     const candidates = [
       // PATH first, resolved like the shell does: it decides which t4 the user runs. An empty
       // entry of a nonempty PATH is the working directory; an empty PATH searches nothing.
-      ...(searchPath.length === 0 ? [] : searchPath.split(":")).map((directory) =>
-        path.resolve(cwd, directory || ".", "t4"),
+      ...(searchPath.length === 0 ? [] : searchPath.split(":")).flatMap((directory) =>
+        CLI_LAUNCHER_NAMES.posix.map((name) => path.resolve(cwd, directory || ".", name)),
       ),
-      path.join(
-        environment["T4CODE_INSTALL_BIN_DIR"] ||
-          path.join(yield* HostProcess.HomeDirectory, ".local", "bin"),
-        "t4",
+      ...CLI_LAUNCHER_NAMES.posix.map((name) =>
+        path.join(environment["T4CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"), name),
       ),
       ...recorded.split(/\r?\n/),
     ].filter((candidate) => path.isAbsolute(candidate));
@@ -855,6 +854,133 @@ export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_la
   Effect.scoped,
 );
 
+/**
+ * The launcher users run is `n9`; `t4` beside it forwards to it, so scripts from before the rename
+ * keep working. Released runtimes only know `t4`: through the `t4` link they rewrite the `n9`
+ * script itself (they follow links to the real script), and on Windows they never recognize the
+ * forwarding `t4.cmd`, so an old runtime cannot leave `n9` pointing at a version it pruned.
+ */
+export const CLI_LAUNCHER_NAMES = { posix: ["n9", "t4"], win32: ["n9.cmd", "t4.cmd"] } as const;
+
+/** The `t4.cmd` written beside `n9.cmd`. */
+export const WINDOWS_FORWARDING_SHIM = '@echo off\r\n"%~dp0n9.cmd" %*';
+/** The `n9.cmd` alias releases from before the migration wrote beside a real `t4.cmd`. */
+const WINDOWS_LEGACY_ALIAS_SHIM = '@echo off\r\n"%~dp0t4.cmd" %*';
+
+/**
+ * What occupies a launcher slot: nothing, a launcher of this home (`ours`), one of the two names
+ * forwarding to the other (`forward`), or something that belongs to someone else.
+ */
+export type CliLauncherSlot = "empty" | "ours" | "forward" | "foreign";
+
+export const classifyCliLauncherSlot = Effect.fn("cloud.pinned_runtime.classify_launcher_slot")(
+  function* (input: {
+    readonly slot: string;
+    readonly versionsDir: string;
+    /** This home's desktop launchers, which the install scripts also replace. */
+    readonly alsoOwned?: ReadonlyArray<string>;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const link = yield* fs.readLink(input.slot).pipe(Effect.option);
+    const exists = yield* fs.exists(input.slot).pipe(Effect.orElseSucceed(() => true));
+    if (!exists && Option.isNone(link)) return "empty" as CliLauncherSlot;
+    const realVersionsDir = yield* fs
+      .realPath(input.versionsDir)
+      .pipe(Effect.orElseSucceed(() => input.versionsDir));
+    const owned = Effect.fn("cloud.pinned_runtime.launcher_slot_owned")(function* (target: string) {
+      const candidates = [
+        target,
+        yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
+      ];
+      return candidates.some(
+        (candidate) =>
+          isVersionExecutable(path, input.versionsDir, candidate) ||
+          isVersionExecutable(path, realVersionsDir, candidate) ||
+          (input.alsoOwned ?? []).includes(candidate),
+      );
+    });
+    if (platform === "win32") {
+      const contents = yield* fs.readFileString(input.slot).pipe(Effect.option);
+      if (Option.isNone(contents)) return "foreign" as CliLauncherSlot;
+      if (
+        contents.value === WINDOWS_FORWARDING_SHIM ||
+        contents.value === WINDOWS_LEGACY_ALIAS_SHIM
+      ) {
+        return "forward" as CliLauncherSlot;
+      }
+      const target = generatedWindowsShimTarget(contents.value);
+      return (
+        target !== undefined && (yield* owned(target)) ? "ours" : "foreign"
+      ) as CliLauncherSlot;
+    }
+    if (Option.isSome(link)) {
+      if (link.value === "n9" || link.value === "t4") return "forward" as CliLauncherSlot;
+      return (
+        (yield* owned(path.resolve(path.dirname(input.slot), link.value))) ? "ours" : "foreign"
+      ) as CliLauncherSlot;
+    }
+    const target = yield* readPosixLauncherTarget(input.slot);
+    return (target !== undefined && (yield* owned(target)) ? "ours" : "foreign") as CliLauncherSlot;
+  },
+);
+
+/**
+ * Points the launchers in `directory` at `executable`: `n9` as the real launcher and `t4`
+ * forwarding to it. Something else at `n9` is left alone and `t4` stays the real launcher then;
+ * something else at `t4` is left alone too. Undefined when both names belong to someone else.
+ */
+export const syncCliLaunchers = Effect.fn("cloud.pinned_runtime.sync_launchers")(function* (input: {
+  readonly directory: string;
+  readonly executable: string;
+  readonly versionsDir: string;
+  readonly alsoOwned?: ReadonlyArray<string>;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const windows = platform === "win32";
+  const [primaryName, legacyName] = windows ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix;
+  const primary = path.join(input.directory, primaryName);
+  const legacy = path.join(input.directory, legacyName);
+  const classify = (slot: string) =>
+    classifyCliLauncherSlot({
+      slot,
+      versionsDir: input.versionsDir,
+      ...(input.alsoOwned === undefined ? {} : { alsoOwned: input.alsoOwned }),
+    });
+  const primarySlot = yield* classify(primary);
+  const legacySlot = yield* classify(legacy);
+  const write = (launcher: string, slot: CliLauncherSlot) =>
+    windows
+      ? fs.writeFileString(
+          launcher,
+          `@echo off\r\n"${input.executable}" %*`,
+          slot === "empty" ? { flag: "wx" } : {},
+        )
+      : writePosixLauncher({ launcher, executable: input.executable, exclusive: slot === "empty" });
+  if (primarySlot === "foreign") {
+    if (legacySlot === "foreign") return undefined;
+    yield* write(legacy, legacySlot);
+    return { launcher: legacy, command: "t4" } as const;
+  }
+  yield* write(primary, primarySlot);
+  if (legacySlot !== "foreign") {
+    // Replaced in one rename, so `t4` always runs something while it moves.
+    if (windows) {
+      yield* fs.writeFileString(legacy, WINDOWS_FORWARDING_SHIM);
+    } else {
+      const staging = `${legacy}.${process.pid}.${yield* Clock.currentTimeMillis}.tmp`;
+      yield* fs.symlink(primaryName, staging);
+      yield* fs
+        .rename(staging, legacy)
+        .pipe(Effect.tapError(() => fs.remove(staging).pipe(Effect.ignore)));
+    }
+  }
+  return { launcher: primary, command: "n9" } as const;
+});
+
 /** Where the `t4` launchers written by the install scripts and `n9 update` point. */
 const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targets")(function* (
   baseDir: string,
@@ -864,7 +990,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
   const home = yield* HostProcess.HomeDirectory;
-  const launcherName = platform === "win32" ? "t4.cmd" : "t4";
+  const launcherNames = platform === "win32" ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix;
   const launchersFile = path.join(baseDir, PINNED_RUNTIME_DIR, PINNED_RUNTIME_LAUNCHERS_FILE);
   const recorded = (yield* fs.readFileString(launchersFile).pipe(Effect.orElseSucceed(() => "")))
     .split(/\r?\n/)
@@ -874,7 +1000,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(platform === "win32" ? ";" : ":"),
   ]
     .filter((directory) => path.isAbsolute(directory))
-    .map((directory) => path.join(directory, launcherName));
+    .flatMap((directory) => launcherNames.map((name) => path.join(directory, name)));
   const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
   const realVersionsDir = yield* fs
     .realPath(versionsDir)

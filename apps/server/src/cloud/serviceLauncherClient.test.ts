@@ -21,7 +21,11 @@ import {
   type ServiceLauncherChildMessage,
   type ServiceLauncherParentMessage,
 } from "./serviceProtocol.ts";
-import { generatedWindowsShimTarget, posixLauncherScript } from "./pinnedRuntime.ts";
+import {
+  generatedWindowsShimTarget,
+  posixLauncherScript,
+  WINDOWS_FORWARDING_SHIM,
+} from "./pinnedRuntime.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 
 class FakeLauncherProcess {
@@ -276,9 +280,14 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
           }),
         );
 
-        // The script is rewritten and the legacy symlink becomes one.
-        assert.equal(yield* fs.readFileString(installed), posixLauncherScript(exe("2.0.0")));
-        assert.equal(yield* fs.readFileString(onPath), posixLauncherScript(exe("2.0.0")));
+        // Each becomes an `n9` script with `t4` linking to it, the legacy symlink included.
+        for (const launcher of [installed, onPath]) {
+          assert.equal(
+            yield* fs.readFileString(path.join(path.dirname(launcher), "n9")),
+            posixLauncherScript(exe("2.0.0")),
+          );
+          assert.equal(yield* fs.readLink(launcher), "n9");
+        }
       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
@@ -304,9 +313,13 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
         yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
           Effect.provideService(HostProcess.Environment, {}),
         );
-        const target = generatedWindowsShimTarget(yield* fs.readFileString(shim));
+        // `n9.cmd` becomes the launcher and the recorded `t4.cmd` calls it.
+        const target = generatedWindowsShimTarget(
+          yield* fs.readFileString(path.join(root, "n9.cmd")),
+        );
         assert.isDefined(target);
         assert.equal(path.basename(path.dirname(target)), "2.0.0");
+        assert.equal(yield* fs.readFileString(shim), WINDOWS_FORWARDING_SHIM);
       }
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
@@ -336,7 +349,11 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
         }),
       );
 
-      assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${exe("2.0.0")}" %*`);
+      assert.equal(
+        yield* fs.readFileString(path.join(path.dirname(shim), "n9.cmd")),
+        `@echo off\r\n"${exe("2.0.0")}" %*`,
+      );
+      assert.equal(yield* fs.readFileString(shim), WINDOWS_FORWARDING_SHIM);
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 

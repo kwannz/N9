@@ -264,37 +264,48 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
 
 Step "Setting up the n9 command..."
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-$shim = Join-Path $binDir "t4.cmd"
-# Replace only a shim that runs a version in this home; never the desktop app's or another t4.
-if (Test-Path -LiteralPath $shim) {
-  $existingTarget = ""
+$utf8 = New-Object System.Text.UTF8Encoding $false
+# Full paths, so a target like versions\..\other cannot pass as ours.
+$ownedPrefix = [System.IO.Path]::GetFullPath($versionsDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+$forwardN9 = "@echo off`r`n`"%~dp0n9.cmd`" %*"
+$forwardT4 = "@echo off`r`n`"%~dp0t4.cmd`" %*"
+# What is at $path: empty, ours (runs a version in this home), forward (`n9.cmd` and `t4.cmd`
+# calling each other), or foreign. Never the desktop app's shim or someone else's command.
+function Get-SlotKind([string] $path) {
+  if (-not (Test-Path -LiteralPath $path)) { return "empty" }
   # The shim is UTF-8 without a BOM; Windows PowerShell 5.1 reads files as ANSI by default.
+  $existing = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+  if ($existing -eq $forwardN9 -or $existing -eq $forwardT4) { return "forward" }
   # Only a shim exactly as written here counts; a user's wrapper that also runs t4.exe does not.
-  $existing = [System.IO.File]::ReadAllText($shim, [System.Text.Encoding]::UTF8)
-  if ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$') { $existingTarget = $Matches[1] }
-  # Full paths, so a target like versions\..\other cannot pass as ours.
-  $ownedPrefix = [System.IO.Path]::GetFullPath($versionsDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-  if ($existingTarget) { $existingTarget = [System.IO.Path]::GetFullPath($existingTarget) }
+  if (-not ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$')) { return "foreign" }
+  $existingTarget = [System.IO.Path]::GetFullPath($Matches[1])
   # Exactly <version>\t4.exe, never another program inside a version.
-  $owned = $existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
-    ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t4\.exe$')
-  if (-not $owned) {
-    Fail "another t4 is already at $shim. Remove it and run this again, or run $(Join-Path $targetDir 't4.exe') directly."
+  if ($existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+    ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t4\.exe$')) { return "ours" }
+  return "foreign"
+}
+# `n9.cmd` runs the version; `t4.cmd` calls it, so scripts from before the rename keep working.
+# Releases that only know `t4.cmd` leave that forwarding shim alone. Something else at `n9.cmd`
+# keeps `t4.cmd` as the launcher; something else at `t4.cmd` is left alone.
+$n9Shim = Join-Path $binDir "n9.cmd"
+$t4Shim = Join-Path $binDir "t4.cmd"
+$n9Kind = Get-SlotKind $n9Shim
+$t4Kind = Get-SlotKind $t4Shim
+if ($n9Kind -eq "foreign") {
+  if ($t4Kind -eq "foreign") {
+    Fail "another n9.cmd and t4.cmd are already in $binDir. Remove one and run this again, or run $(Join-Path $targetDir 't4.exe') directly."
   }
+  $command = "t4"
+  $shim = $t4Shim
+} else {
+  $command = "n9"
+  $shim = $n9Shim
 }
 # UTF-8 without a BOM: cmd.exe reads the shim as-is, and ASCII would corrupt
 # non-ASCII characters in the user's home path.
-[System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 't4.exe')`" %*", (New-Object System.Text.UTF8Encoding $false))
-# Users run `n9`: a shim that runs the t4.cmd beside it, which every released `update` and cleanup
-# repoints and keeps. It never replaces another file; `t4` is the fallback then.
-$n9Shim = Join-Path $binDir "n9.cmd"
-$n9Content = "@echo off`r`n`"%~dp0t4.cmd`" %*"
-if (-not (Test-Path -LiteralPath $n9Shim)) {
-  [System.IO.File]::WriteAllText($n9Shim, $n9Content, (New-Object System.Text.UTF8Encoding $false))
-}
-$command = "t4"
-if ((Test-Path -LiteralPath $n9Shim) -and [System.IO.File]::ReadAllText($n9Shim, [System.Text.Encoding]::UTF8) -eq $n9Content) {
-  $command = "n9"
+[System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 't4.exe')`" %*", $utf8)
+if ($command -eq "n9" -and $t4Kind -ne "foreign") {
+  [System.IO.File]::WriteAllText($t4Shim, $forwardN9, $utf8)
 }
 # Pruning keeps what this shim points at; a background service cannot see $binDir otherwise.
 $launchers = Join-Path $t4Home "runtime\launchers"
@@ -311,15 +322,12 @@ if ($binDir.Contains(";")) {
   # Either side may end in a separator. Trim only here: a drive root keeps its `\` for Join-Path.
   $added = ($env:PATH -split ";" | ForEach-Object { $_.TrimEnd('\', '/') }) -notcontains $binDir.TrimEnd('\', '/')
   # `irm | iex` runs in the user's own session, so n9 works in this window right away.
-  # Last, so it never shadows another t4.
+  # Last, so it never shadows another n9.
   if ($added) { $env:Path = "$env:Path;$binDir" }
-  # Another n9 earlier on PATH leaves `t4` as the name that runs this install.
-  $firstN9 = Get-Command n9 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($firstN9 -and [System.IO.Path]::GetFullPath($firstN9.Source) -ne [System.IO.Path]::GetFullPath($n9Shim)) { $command = "t4" }
-  # A t4 earlier on PATH runs instead, so name this one in full.
-  $first = Get-Command t4 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($command -eq "t4" -and $first -and [System.IO.Path]::GetFullPath($first.Source) -ne [System.IO.Path]::GetFullPath($shimPath)) {
-    Write-Host "  Another t4 at $($first.Source) runs first, so run ${bold}& '$($shim.Replace("'", "''"))'$reset to use this one.`n"
+  # Another command of that name earlier on PATH runs instead, so name this one in full.
+  $first = Get-Command $command -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($first -and [System.IO.Path]::GetFullPath($first.Source) -ne [System.IO.Path]::GetFullPath($shimPath)) {
+    Write-Host "  Another $command at $($first.Source) runs first, so run ${bold}& '$($shim.Replace("'", "''"))'$reset to use this one.`n"
   } elseif ($added) {
     Write-Host "  Run ${bold}$command$reset to get started. For new windows, add $binDir to your PATH.`n"
   } else {

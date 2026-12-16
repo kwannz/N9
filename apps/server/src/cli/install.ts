@@ -12,14 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { CLI_NAME } from "../cliName.ts";
-import {
-  generatedWindowsShimTarget,
-  isVersionExecutable,
-  readPosixLauncherTarget,
-  recordPinnedRuntimeLauncher,
-  writePosixLauncher,
-} from "../cloud/pinnedRuntime.ts";
+import { recordPinnedRuntimeLauncher, syncCliLaunchers } from "../cloud/pinnedRuntime.ts";
 import {
   detectCliRunner,
   hostShellWord,
@@ -50,36 +43,8 @@ const standaloneRuntime = Effect.gen(function* () {
 });
 
 /**
- * `n9` is the command's new name: an alias beside a `t4` launcher, never replacing another file.
- * True when the alias there runs that launcher.
- */
-export const ensureCliAlias = Effect.fn("cli.install.ensureAlias")(function* (launcher: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const name = path.basename(launcher);
-  const windows = name.toLowerCase() === "t4.cmd";
-  if (!windows && name !== "t4") return false;
-  const alias = path.join(path.dirname(launcher), windows ? `${CLI_NAME}.cmd` : CLI_NAME);
-  const shim = `@echo off\r\n"%~dp0${name}" %*`;
-  const taken =
-    (yield* fs.exists(alias).pipe(Effect.orElseSucceed(() => true))) ||
-    Option.isSome(yield* fs.readLink(alias).pipe(Effect.option));
-  if (!taken) {
-    yield* (
-      windows ? fs.writeFileString(alias, shim, { flag: "wx" }) : fs.symlink(name, alias)
-    ).pipe(Effect.ignore);
-  }
-  return yield* (
-    windows
-      ? fs.readFileString(alias).pipe(Effect.map((content) => content === shim))
-      : fs.readLink(alias).pipe(Effect.map((target) => target === name))
-  ).pipe(Effect.orElseSucceed(() => false));
-});
-
-/**
  * Installs this runtime as the `n9` command the way the install scripts do, replacing only our own
- * launcher. The launcher file stays `t4`, which every released `update` and cleanup repoints and
- * keeps; `n9` is a link to it.
+ * launchers: `n9` runs this version and `t4` forwards to it (see {@link syncCliLaunchers}).
  */
 export const installCli = Effect.fn("cli.install.install")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -99,90 +64,39 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   // cmd.exe expands `%` and reads the shim in the OEM code page, so such a path would not run.
   if (windows && /[%\u0080-\uffff]/.test(executable)) {
     return yield* new CliInstallError({
-      reason: `A t4.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx t4.`,
+      reason: `An n9.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx t4.`,
     });
   }
   // Absolute, so the PATH hint never adds a folder that changes with the working directory.
   const binDir = path.resolve(
     environment.T4CODE_INSTALL_BIN_DIR?.trim() || path.join(home, ".local", "bin"),
   );
-  const name = windows ? "t4.cmd" : "t4";
-  const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
-
-  // Resolve fully so a link through a symlinked N9 home still counts as ours; a dangling one
-  // (a pruned version) falls back to its own text.
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
-  const current = windows
-    ? yield* fs.readFileString(link).pipe(
-        Effect.map(generatedWindowsShimTarget),
-        Effect.flatMap((target) =>
-          target === undefined
-            ? Effect.undefined
-            : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
-        ),
-        Effect.option,
-      )
-    : yield* fs.readLink(link).pipe(
-        Effect.flatMap((target) =>
-          fs.realPath(link).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),
-        ),
-        // Not a link: the script this command and the install scripts write.
-        Effect.catch(() =>
-          readPosixLauncherTarget(link).pipe(
-            Effect.flatMap((target) =>
-              target === undefined
-                ? Effect.undefined
-                : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
-            ),
-          ),
-        ),
-        Effect.option,
-        Effect.map(Option.filter((target) => target !== undefined)),
-      );
-  // A dangling symlink is occupied too: writing the shim would follow it.
-  const occupied =
-    Option.isSome(current) ||
-    (yield* fs.exists(link)) ||
-    Option.isSome(yield* fs.readLink(link).pipe(Effect.option));
-  if (
-    occupied &&
-    !(
-      Option.isSome(current) &&
-      current.value !== undefined &&
-      (isVersionExecutable(path, versionsDir, current.value) ||
-        isVersionExecutable(path, realVersionsDir, current.value) ||
-        // This home's desktop launcher, which install.sh also replaces.
-        current.value === path.join(path.dirname(runtimeDir), "bin", name))
-    )
-  ) {
-    return yield* new CliInstallError({
-      reason: `Another t4 is already at ${link}. Remove it, then run this again.`,
-    });
-  }
 
   yield* fs
     .makeDirectory(binDir, { recursive: true })
     .pipe(Effect.mapError(failed(`Could not create ${binDir}.`)));
-  // An empty spot is created exclusively, so a file that appears after the check above is kept.
-  if (windows) {
-    yield* fs
-      .writeFileString(link, `@echo off\r\n"${executable}" %*`, occupied ? {} : { flag: "wx" })
-      .pipe(Effect.mapError(failed(`Could not write ${link}.`)));
-  } else {
-    yield* writePosixLauncher({ launcher: link, executable, exclusive: !occupied }).pipe(
-      Effect.mapError(failed(`Could not write ${link}.`)),
-    );
+  const desktopBin = path.join(path.dirname(runtimeDir), "bin");
+  const synced = yield* syncCliLaunchers({
+    directory: binDir,
+    executable,
+    versionsDir,
+    // This home's desktop launchers, which install.sh also replaces.
+    alsoOwned: (windows ? ["n9.cmd", "t4.cmd"] : ["n9", "t4"]).map((name) =>
+      path.join(desktopBin, name),
+    ),
+  }).pipe(Effect.mapError(failed(`Could not write the launcher in ${binDir}.`)));
+  if (synced === undefined) {
+    return yield* new CliInstallError({
+      reason: `Another n9 and t4 are already in ${binDir}. Remove one of them, then run this again.`,
+    });
   }
-
-  const aliasIsOurs = yield* ensureCliAlias(link);
+  const { launcher: link, command } = synced;
 
   // Pruning keeps what recorded launchers point at; a background service cannot see binDir otherwise.
   const recorded = path.join(
     yield* fs.realPath(binDir).pipe(Effect.orElseSucceed(() => binDir)),
-    name,
+    path.basename(link),
   );
   yield* recordPinnedRuntimeLauncher({
     baseDir: path.dirname(runtimeDir),
@@ -226,11 +140,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     }
     return undefined;
   });
-  // Users run `n9` unless another `n9` would run instead; `t4` always reaches this launcher.
-  const n9 = aliasIsOurs ? yield* firstOther(CLI_NAME) : "";
-  const command = typeof n9 === "string" ? "t4" : CLI_NAME;
   // null: this launcher runs first; a path: another command of that name does; undefined: none on PATH.
-  const found = typeof n9 === "string" ? yield* firstOther("t4") : n9;
+  const found = yield* firstOther(command);
   return {
     link,
     command,
@@ -267,7 +178,7 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
     const launcher =
       platform === "win32" ? installed.link : hostShellWord(platform, installed.link);
     return yield* Console.log(
-      `Another t4 at ${installed.shadowedBy} runs first, so run ${launcher} to use this one.`,
+      `Another ${installed.command} at ${installed.shadowedBy} runs first, so run ${launcher} to use this one.`,
     );
   }
   const run = `\`${installed.command}\``;
@@ -288,7 +199,7 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
 });
 
 export const installCommand = Command.make("install").pipe(
-  Command.withDescription("Install this version as the `n9` command (`t4` stays as an alias)."),
+  Command.withDescription("Install this version as the `n9` command (`t4` keeps working)."),
   Command.withHandler(() => installCli().pipe(Effect.flatMap(reportInstalled))),
 );
 
@@ -390,16 +301,18 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   if (Option.isNone(runtime)) return true;
   const { runtimeDir } = runtime.value;
 
-  // Any t4 already installed means no prompt: ours (even when off PATH) or another on PATH.
+  // Any n9 or t4 already installed means no prompt: ours (even when off PATH) or another on PATH.
   // Runners put their own cache's node_modules/.bin on PATH, so skip those.
   const windows = platform === "win32";
-  const names = windows ? ["t4.cmd", "t4.exe"] : ["t4"];
+  const names = windows ? ["n9.cmd", "n9.exe", "t4.cmd", "t4.exe"] : ["n9", "t4"];
   const launchers = yield* fs
     .readFileString(path.join(runtimeDir, "launchers"))
     .pipe(Effect.orElseSucceed(() => ""));
   const candidates = [
     ...launchers.split(/\r?\n/).filter((launcher) => path.isAbsolute(launcher)),
-    path.join(path.dirname(runtimeDir), "bin", windows ? "t4.cmd" : "t4"),
+    ...(windows ? ["n9.cmd", "t4.cmd"] : ["n9", "t4"]).map((name) =>
+      path.join(path.dirname(runtimeDir), "bin", name),
+    ),
     ...(environment.PATH ?? environment.Path ?? "")
       .split(windows ? ";" : ":")
       .filter(

@@ -13,6 +13,8 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
 import {
+  CLI_LAUNCHER_NAMES,
+  classifyCliLauncherSlot,
   findPosixLauncher,
   generatedWindowsShimTarget,
   isVersionExecutable,
@@ -126,7 +128,7 @@ export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_laun
 });
 
 /**
- * The `t4` launchers in the install bin dir and on PATH that point into this home's
+ * The `n9` and `t4` launchers in the install bin dir and on PATH that point into this home's
  * runtime/versions. Installs from before launchers were recorded left them unrecorded.
  */
 const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launchers")(function* (
@@ -144,7 +146,11 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
       .split(platform === "win32" ? ";" : ":")
       .filter((directory) => path.isAbsolute(directory)),
   ]
-    .map((directory) => path.join(directory, platform === "win32" ? "t4.cmd" : "t4"))
+    .flatMap((directory) =>
+      (platform === "win32" ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix).map((name) =>
+        path.join(directory, name),
+      ),
+    )
     // A version's own entry on PATH goes with the runtime directory.
     .filter((candidate) => !launcherOwnsVersionsDir(path, versionsDir, candidate));
   const owned: Array<string> = [];
@@ -152,6 +158,28 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
     if (yield* ownsLauncher(launcher, versionsDir)) owned.push(launcher);
   }
   return owned;
+});
+
+/** The `t4` beside an `n9` launcher (or `n9` beside a `t4` one) that only forwards to it. */
+const findForwardingSiblings = Effect.fn("cli.uninstall.find_forwarding_siblings")(function* (
+  launchers: ReadonlyArray<string>,
+  versionsDir: string,
+) {
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const names: ReadonlyArray<string> =
+    platform === "win32" ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix;
+  const siblings: Array<string> = [];
+  for (const launcher of launchers) {
+    if (!names.includes(path.basename(launcher).toLowerCase())) continue;
+    for (const name of names) {
+      const sibling = path.join(path.dirname(launcher), name);
+      if ((yield* classifyCliLauncherSlot({ slot: sibling, versionsDir })) === "forward") {
+        siblings.push(sibling);
+      }
+    }
+  }
+  return siblings;
 });
 
 // cmd.exe needs verbatim quoting and literal paths, with delayed expansion disabled. The shell
@@ -199,6 +227,13 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   const runtimeDir = path.dirname(versionsDir);
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
+  const owned = [
+    ...new Set([
+      ...(launchedFrom === undefined ? [] : [launchedFrom]),
+      ...(yield* findRecordedLaunchers(versionsDir)),
+      ...(yield* findUnrecordedLaunchers(versionsDir)),
+    ]),
+  ];
   const plan: UninstallPlan = {
     service: servesThisHome,
     otherHomeService: servesThisHome ? undefined : installedBaseDir,
@@ -207,13 +242,7 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
         ? status.unitPath
         : undefined,
     versionsDir,
-    launchers: [
-      ...new Set([
-        ...(launchedFrom === undefined ? [] : [launchedFrom]),
-        ...(yield* findRecordedLaunchers(versionsDir)),
-        ...(yield* findUnrecordedLaunchers(versionsDir)),
-      ]),
-    ],
+    launchers: [...new Set([...owned, ...(yield* findForwardingSiblings(owned, versionsDir))])],
     runtimeDir: (yield* fs.exists(runtimeDir).pipe(Effect.orElseSucceed(() => false)))
       ? runtimeDir
       : undefined,
@@ -312,8 +341,12 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     yield* Console.log("Removed the background service.");
   }
   for (const launcher of plan.launchers) {
-    if (!(yield* ownsLauncher(launcher, plan.versionsDir))) {
-      yield* Console.log(`Left ${launcher}: it no longer runs this t4.`);
+    if (
+      !(yield* ownsLauncher(launcher, plan.versionsDir)) &&
+      (yield* classifyCliLauncherSlot({ slot: launcher, versionsDir: plan.versionsDir })) !==
+        "forward"
+    ) {
+      yield* Console.log(`Left ${launcher}: it no longer runs this N9.`);
       continue;
     }
     yield* fs.remove(launcher, { force: true }).pipe(
