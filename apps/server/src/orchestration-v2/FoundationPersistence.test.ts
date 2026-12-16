@@ -693,7 +693,8 @@ it.effect.each([false])("groups shutdown commits with rollback=%s", (fail) => {
     commits = 0;
     const result = yield* recovery.reconcile("shutdown").pipe(Effect.exit);
     assert.equal(Exit.isFailure(result), fail);
-    assert.equal(commits, fail ? 1 : 3);
+    // Three grouped provider batches, then the outbox's process-loss reconcile transaction.
+    assert.equal(commits, fail ? 1 : 4);
     const receipts =
       yield* sql`SELECT aggregate_id FROM orchestration_command_receipts WHERE command_type = 'provider-runtime.reconcile' ORDER BY aggregate_id`;
     assert.deepEqual(
