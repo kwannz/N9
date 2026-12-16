@@ -152,7 +152,23 @@ export default {
   targets: [
     {
       name: "web",
-      engine: web({ viewport: { width: 1280, height: 800 } }),
+      engine: web({
+        viewport: { width: 1280, height: 800 },
+        // Scenarios read English copy, and the app defaults to Simplified Chinese. Only an empty
+        // key is filled, so a language a scenario picks in Settings stays.
+        initScripts: [
+          () => {
+            const key = "t4code:client-settings:v1";
+            try {
+              if (localStorage.getItem(key) === null) {
+                localStorage.setItem(key, JSON.stringify({ language: "en" }));
+              }
+            } catch {
+              // A sandboxed frame has no storage.
+            }
+          },
+        ],
+      }),
       app: {
         url: `http://${LOOPBACK}:0`,
         // Lets a scenario put an image on the clipboard for a real keyboard paste.
