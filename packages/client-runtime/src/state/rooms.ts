@@ -197,6 +197,28 @@ export function createRoomEnvironmentAtoms<R, E>(
 }
 
 /**
+ * The room list split for display: open rooms keep the server's order, archived rooms follow
+ * with the most recently archived first.
+ */
+export function partitionArchivedRooms<
+  Summary extends { readonly room: { readonly archivedAt: string | null } },
+>(
+  rooms: ReadonlyArray<Summary>,
+): { readonly active: ReadonlyArray<Summary>; readonly archived: ReadonlyArray<Summary> } {
+  const active: Summary[] = [];
+  const archived: Summary[] = [];
+  for (const summary of rooms) {
+    if (summary.room.archivedAt === null) active.push(summary);
+    else archived.push(summary);
+  }
+  // ISO timestamps sort as strings; the stable sort keeps server order for ties.
+  archived.sort((left, right) =>
+    (right.room.archivedAt ?? "").localeCompare(left.room.archivedAt ?? ""),
+  );
+  return { active, archived };
+}
+
+/**
  * The bots a composer message summons: the text must open with `@Name` of a known bot (case- and
  * Unicode-normalization-insensitive, longest name wins). Returns null for ordinary messages, so a
  * thread only talks to bots when the person clearly addressed one.

@@ -7,6 +7,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   mergeRoomTimelineIncrement,
+  partitionArchivedRooms,
   roomTimelineAfterSequence,
   roomTimelineSignature,
   shouldRefreshRoomTimeline,
@@ -26,7 +27,7 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -55,6 +56,7 @@ import {
   type ParsedHandoff,
   type RoomOptimisticMessage,
 } from "./roomTimeline.logic";
+import { useRoomLifecycle } from "./useRoomLifecycle";
 import { useRoomUndo } from "./useRoomUndo";
 
 /** The room window plus the cursor pages merged onto it, and the room state the last page carried. */
@@ -149,10 +151,17 @@ function RoomBrowser(props: {
   const [roomId, setRoomId] = useState<RoomId | null>(props.initialRoomId);
   const [creating, setCreating] = useState(false);
   const [createdNotice, setCreatedNotice] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
+  const lifecycle = useRoomLifecycle({
+    environmentId: props.environmentId,
+    onError: setListError,
+  });
   const listAtom = roomEnvironment.list({ environmentId: props.environmentId, input: {} });
   const listResult = useAtomValue(listAtom);
   const rooms = AsyncResult.getOrElse(listResult, () => null)?.rooms ?? [];
+  const { active: activeRooms, archived: archivedRooms } = partitionArchivedRooms(rooms);
   const selected =
     roomId === null ? null : (rooms.find((summary) => summary.room.id === roomId) ?? null);
   const refreshList = useAtomRefresh(listAtom);
@@ -237,12 +246,14 @@ function RoomBrowser(props: {
           </Text>
         </Pressable>
       ) : null}
-      {rooms.length === 0 ? (
+      {activeRooms.length === 0 ? (
         <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
-          {listResult.waiting ? m(msg("Loading rooms…")) : m(msg("No rooms yet."))}
+          {listResult.waiting && rooms.length === 0
+            ? m(msg("Loading rooms…"))
+            : m(msg("No rooms yet."))}
         </Text>
       ) : (
-        rooms.map((summary) => (
+        activeRooms.map((summary) => (
           <RoomRow
             key={summary.room.id}
             summary={summary}
@@ -250,13 +261,74 @@ function RoomBrowser(props: {
           />
         ))
       )}
+      {archivedRooms.length === 0 ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showArchived }}
+          onPress={() => setShowArchived((current) => !current)}
+          className="flex-row items-center gap-2 px-5 pb-2 pt-6 active:opacity-60"
+        >
+          <Text className="min-w-0 flex-1 font-t4-medium text-sm text-foreground-secondary">
+            {m(msg`Archived (${{ count: archivedRooms.length }})`)}
+          </Text>
+          <Text className="text-xs text-primary">
+            {showArchived ? m(msg("Hide")) : m(msg("Show"))}
+          </Text>
+        </Pressable>
+      )}
+      {showArchived
+        ? archivedRooms.map((summary) => (
+            <RoomRow
+              key={summary.room.id}
+              summary={summary}
+              onPress={() => setRoomId(summary.room.id)}
+              actions={
+                lifecycle.canManage ? (
+                  <View className="flex-row items-center gap-4 pt-1">
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => void lifecycle.restore(summary.room.id)}
+                      className="active:opacity-60"
+                    >
+                      <Text className="font-t4-medium text-xs text-primary">
+                        {m(msg("Restore"))}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => lifecycle.confirmDelete(summary.room)}
+                      className="active:opacity-60"
+                    >
+                      <Text className="font-t4-medium text-xs text-danger-foreground">
+                        {m(msg("Delete"))}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null
+              }
+            />
+          ))
+        : null}
+      {listError === null ? null : (
+        <Text className="px-5 py-3 text-sm text-danger-foreground">{listError}</Text>
+      )}
     </ScreenScrollView>
   );
 }
 
-function RoomRow(props: { readonly summary: RoomSummary; readonly onPress: () => void }) {
+function RoomRow(props: {
+  readonly summary: RoomSummary;
+  readonly onPress: () => void;
+  /** Restore and delete, under an archived room. */
+  readonly actions?: ReactNode;
+}) {
   const m = useMessages();
-  const status = props.summary.state.paused ? m(msg("Stopped")) : m(msg("Active"));
+  const status =
+    props.summary.room.archivedAt !== null
+      ? m(msg("Archived"))
+      : props.summary.state.paused
+        ? m(msg("Stopped"))
+        : m(msg("Active"));
   const policy =
     props.summary.room.replyPolicy === "mentions"
       ? m(msg("Only @-mentioned bots reply"))
@@ -275,6 +347,7 @@ function RoomRow(props: { readonly summary: RoomSummary; readonly onPress: () =>
       <Text className="text-xs text-foreground-muted" numberOfLines={1}>
         {`${props.summary.members.length} ${m(msg("members"))} · ${policy}`}
       </Text>
+      {props.actions}
     </Pressable>
   );
 }
@@ -325,6 +398,7 @@ function RoomTimelineScreen(props: {
     roomContextEnvironment.removePin.permissionAtom(props.environmentId),
   );
   const undo = useRoomUndo({ environmentId: props.environmentId, roomId });
+  const lifecycle = useRoomLifecycle({ environmentId: props.environmentId, onError: setError });
   const focused = useIsFocused();
 
   const tailCurrent = tail !== null && tail.roomId === roomId;
@@ -344,6 +418,9 @@ function RoomTimelineScreen(props: {
       .map((entry) => `room:optimistic:${entry.commandId}`),
   );
   const signature = roomTimelineSignature(snapshot, members);
+  // 归档的房间只读：服务端拒绝发言、恢复、提议与改动，界面只留还原与删除。
+  const archived = room.archivedAt !== null;
+  const canChange = canOperate && !archived;
 
   const refreshContext = contextQuery.refresh;
 
@@ -453,7 +530,7 @@ function RoomTimelineScreen(props: {
 
   const send = async () => {
     const text = draft.trim();
-    if (text.length === 0 || sending || !canOperate) return;
+    if (text.length === 0 || sending || !canChange) return;
     const commandId = uuidv4();
     const human = members.find((member) => member.kind === "human");
     setSending(true);
@@ -493,7 +570,7 @@ function RoomTimelineScreen(props: {
   };
 
   const accept = async (deliveryId: MessageId) => {
-    if (!canOperate) return;
+    if (!canChange) return;
     setError(null);
     const result = await acceptPending({
       environmentId: props.environmentId,
@@ -503,7 +580,7 @@ function RoomTimelineScreen(props: {
   };
 
   const resumeRoom = async () => {
-    if (!canOperate) return;
+    if (!canChange) return;
     setError(null);
     const result = await resume({ environmentId: props.environmentId, input: { roomId } });
     report(result);
@@ -531,9 +608,9 @@ function RoomTimelineScreen(props: {
     undo.action?.kind === "removePin" ? new Set([undo.action.id]) : new Set<string>();
   const stopping = undo.action?.kind === "stop";
   const paused = state.paused || stopping;
-  const status = paused ? m(msg("Stopped")) : m(msg("Active"));
+  const status = archived ? m(msg("Archived")) : paused ? m(msg("Stopped")) : m(msg("Active"));
   const meta = `${status} · ${members.length} ${m(msg("members"))} · ${m(msg("Handoffs"))} ${state.handoffCount}/${state.handoffLimit}`;
-  const canSend = canOperate && !sending && draft.trim().length > 0;
+  const canSend = canChange && !sending && draft.trim().length > 0;
   const toggle = (key: string) =>
     setExpanded((current) => {
       const next = new Set(current);
@@ -597,7 +674,7 @@ function RoomTimelineScreen(props: {
                     {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
                   </Text>
                 ) : null}
-                {member.kind === "bot" && canOperate ? (
+                {member.kind === "bot" && canChange ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={gt`Remove ${{ name: member.name }}`}
@@ -610,29 +687,85 @@ function RoomTimelineScreen(props: {
               </View>
             ))}
           </View>
-          <View className="flex-row items-center gap-3 pt-1">
-            {paused ? (
+          {archived ? (
+            <View className="flex-row items-center gap-3 pt-1">
               <Pressable
                 accessibilityRole="button"
-                disabled={!canOperate || stopping}
-                onPress={() => void resumeRoom()}
-                className={cn("rounded-full bg-primary px-3 py-1.5", !canOperate && "opacity-50")}
+                disabled={!lifecycle.canManage}
+                onPress={() => void lifecycle.restore(roomId)}
+                className={cn(
+                  "rounded-full bg-primary px-3 py-1.5",
+                  !lifecycle.canManage && "opacity-50",
+                )}
               >
                 <Text className="text-xs font-t4-medium text-primary-foreground">
-                  {m(msg("Resume"))}
+                  {m(msg("Restore"))}
                 </Text>
               </Pressable>
-            ) : (
               <Pressable
                 accessibilityRole="button"
-                disabled={!canOperate}
-                onPress={() => undo.arm({ kind: "stop", id: String(roomId) })}
-                className={cn("rounded-full bg-subtle px-3 py-1.5", !canOperate && "opacity-50")}
+                disabled={!lifecycle.canManage}
+                onPress={() => lifecycle.confirmDelete(room, props.onBack)}
+                className={cn(
+                  "rounded-full bg-subtle px-3 py-1.5",
+                  !lifecycle.canManage && "opacity-50",
+                )}
               >
-                <Text className="text-xs font-t4-medium text-foreground">{m(msg("Stop"))}</Text>
+                <Text className="text-xs font-t4-medium text-danger-foreground">
+                  {m(msg("Delete"))}
+                </Text>
               </Pressable>
-            )}
-          </View>
+            </View>
+          ) : (
+            <View className="flex-row items-center gap-3 pt-1">
+              {paused ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!canChange || stopping}
+                  onPress={() => void resumeRoom()}
+                  className={cn("rounded-full bg-primary px-3 py-1.5", !canOperate && "opacity-50")}
+                >
+                  <Text className="text-xs font-t4-medium text-primary-foreground">
+                    {m(msg("Resume"))}
+                  </Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!canOperate}
+                  onPress={() => undo.arm({ kind: "stop", id: String(roomId) })}
+                  className={cn("rounded-full bg-subtle px-3 py-1.5", !canOperate && "opacity-50")}
+                >
+                  <Text className="text-xs font-t4-medium text-foreground">{m(msg("Stop"))}</Text>
+                </Pressable>
+              )}
+              {lifecycle.canManage ? (
+                <Menu
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={m(msg("Room actions"))}
+                  actions={[
+                    { id: "archive", title: m(msg("Archive")) },
+                    { id: "delete", title: m(msg("Delete")), attributes: { destructive: true } },
+                  ]}
+                  onPressAction={({ nativeEvent }) => {
+                    if (nativeEvent.event === "archive") void lifecycle.archive(roomId);
+                    else if (nativeEvent.event === "delete")
+                      lifecycle.confirmDelete(room, props.onBack);
+                  }}
+                >
+                  <View className="rounded-full bg-subtle px-3 py-1.5">
+                    <Text className="text-xs font-t4-medium text-foreground">{m(msg("More"))}</Text>
+                  </View>
+                </Menu>
+              ) : null}
+            </View>
+          )}
+          {archived ? (
+            <Text className="text-xs text-foreground-muted">
+              {m(msg("This room is archived and read-only. Restore it to continue."))}
+            </Text>
+          ) : null}
           {canOperate ? null : (
             <Text className="text-xs text-foreground-muted">
               {m(msg("Read-only connection: this room cannot be changed from here."))}
@@ -664,7 +797,7 @@ function RoomTimelineScreen(props: {
           members={members}
           items={items}
           onOpenThread={openThread}
-          canEdit={canOperate && canEditPins}
+          canEdit={canChange && canEditPins}
           onRemovePin={(pinId) => undo.arm({ kind: "removePin", id: pinId })}
           pendingRemovedPinIds={pendingRemovePinIds}
         />
@@ -675,6 +808,8 @@ function RoomTimelineScreen(props: {
         ) : (
           items.map((item) => {
             if (item.type === "notice") {
+              // 归档房间不能“回复以继续”，标题下已有归档说明。
+              if (archived) return null;
               return (
                 <Text
                   key={`notice:${item.kind}`}
@@ -712,11 +847,11 @@ function RoomTimelineScreen(props: {
                   <View className="flex-row items-center gap-3">
                     <Pressable
                       accessibilityRole="button"
-                      disabled={!canOperate || !fresh}
+                      disabled={!canChange || !fresh}
                       onPress={() => void accept(item.delivery.deliveryId)}
                       className={cn(
                         "rounded-full bg-primary px-3 py-1.5",
-                        (!canOperate || !fresh) && "opacity-50",
+                        (!canChange || !fresh) && "opacity-50",
                       )}
                     >
                       <Text className="text-xs font-t4-medium text-primary-foreground">
@@ -779,11 +914,13 @@ function RoomTimelineScreen(props: {
           className="min-h-20"
           value={draft}
           onChangeText={setDraft}
-          editable={canOperate}
+          editable={canChange}
           placeholder={
-            canOperate
-              ? m(msg("Message the room. @ a member to wake it."))
-              : m(msg("Read-only connection: sending is disabled."))
+            !canOperate
+              ? m(msg("Read-only connection: sending is disabled."))
+              : archived
+                ? m(msg("This room is archived. Restore it to send messages."))
+                : m(msg("Message the room. @ a member to wake it."))
           }
           multiline
         />
