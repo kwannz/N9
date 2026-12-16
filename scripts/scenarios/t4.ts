@@ -343,7 +343,7 @@ export const rpcClient = Effect.fn("scenario.rpcClient")(function* (home: string
 });
 
 export const test = base.extend<{ t4: T4 }>({
-  t4: async ({ app, browser }, use) => {
+  t4: async ({ app, browser, screen }, use) => {
     const { state, cleanup, trackProject } = makeState(T4_HOME);
     await use({
       ...state,
@@ -356,6 +356,9 @@ export const test = base.extend<{ t4: T4 }>({
             ? target
             : `/${await runPromise(environmentId(baseUrl))}/${target.threadId}`,
         );
+        // React replaces index.html's splash when it mounts. A cold Vite compiles the app on the
+        // first load, which can outlast an assertion, so the test's own budget bounds this wait.
+        await screen.getByLabel("N9 splash screen").waitFor({ state: "detached", timeout: 0 });
       },
     });
     await runPromise(cleanup);

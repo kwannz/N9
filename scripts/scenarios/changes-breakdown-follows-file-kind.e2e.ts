@@ -22,9 +22,11 @@ test(
     const changes = screen.getByRole("button", /^Changes\b/);
     const changesLabel = changes.getByText("Changes", { exact: true });
     const breakdown = browser.locator('[data-slot="tooltip-popup"]');
+    // Each label also holds its counts for screen readers, so a row's text only starts with it.
+    const row = (label: string) => breakdown.getByText(new RegExp(`^${label}\\b`));
     await changes.getByText("+1", { exact: true }).waitFor();
     await changesLabel.hover({ timeout: 15_000 });
-    await breakdown.getByText("Code", { exact: true }).waitFor();
+    await row("Code").waitFor();
 
     // Plain writes, not `git restore`: an index change could publish a clean status in between.
     await write("app.ts", "export {};\n");
@@ -37,9 +39,9 @@ test(
     await commit.waitFor({ state: "hidden" });
 
     await changesLabel.hover({ timeout: 15_000 });
-    await breakdown.getByText("Total", { exact: true }).waitFor();
+    await row("Total").waitFor();
     await app.screenshot("changes-after-replacing-file-edit");
-    await expect(breakdown.getByText("Docs", { exact: true })).toBeVisible();
-    await expect(breakdown.getByText("Code", { exact: true })).toBeHidden();
+    await expect(row("Docs")).toBeVisible();
+    await expect(row("Code")).toBeHidden();
   },
 );
