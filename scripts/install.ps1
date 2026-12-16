@@ -7,8 +7,8 @@
 #   N9_CHANNEL           release train to follow: stable, nightly, or preview
 #                        (default: stable; preview is a maintainers' test train)
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
-#   N9_HOME              N9 home directory (default: ~\.n9, or an existing ~\.t4 until
-#                        N9 first starts and copies it to ~\.n9)
+#   N9_HOME              N9 home directory (default: ~\.n9, or an existing pre-rename
+#                        ~\.t4, used in place while ~\.n9 is absent)
 #   N9_INSTALL_BIN_DIR   where t4.cmd and its n9.cmd alias go (default: ~\.local\bin)
 #   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
 #                        (default: https://t4.codes/t4; loopback allowed for local tests)
@@ -35,7 +35,7 @@ function Test-TrustedFeedUrl([string] $candidate) {
   if (($parsed.Scheme -eq "http" -or $parsed.Scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1")) { return $true }
   return $false
 }
-# Never create ~\.n9 beside an unmigrated ~\.t4: N9 copies ~\.t4 only while ~\.n9 is absent.
+# Never create ~\.n9 beside a pre-rename ~\.t4: N9 keeps using ~\.t4 in place while ~\.n9 is absent.
 $t4Home = if ($env:T4CODE_HOME) { $env:T4CODE_HOME }
   elseif (-not (Test-Path -LiteralPath (Join-Path $HOME ".n9")) -and (Test-Path -LiteralPath (Join-Path $HOME ".t4") -PathType Container)) { Join-Path $HOME ".t4" }
   else { Join-Path $HOME ".n9" }
