@@ -350,6 +350,21 @@ function wholeCjkFontsOnlyPlugin(): Plugin {
   };
 }
 
+// decode-named-character-reference's `browser` entry touches `document` on import, which kills
+// largeText.worker (it splits Markdown with remark). Builds swap it only in the worker bundle; dev
+// and tests share one pre-bundle across window and worker, so it is swapped there too.
+function workerSafeEntityDecoderPlugin(): Plugin {
+  return {
+    name: "t4code:worker-safe-entity-decoder",
+    enforce: "pre",
+    async resolveId(id, importer) {
+      if (id !== "decode-named-character-reference") return null;
+      const resolved = await this.resolve(id, importer, { skipSelf: true });
+      return resolved && { ...resolved, id: resolved.id.replace(/index\.dom\.js$/, "index.js") };
+    },
+  };
+}
+
 // Bundled dev never evicts emitted files from memory (vitejs/vite#23781), so hashed names keep
 // a copy of every changed chunk from every rebuild. Fixed names overwrite the previous copy.
 function bundledDevStableNamesPlugin(): Plugin {
@@ -422,6 +437,7 @@ export default defineConfig(({ command, mode }) => {
       bundledDev ? bundledDevStableNamesPlugin() : undefined,
     ],
     optimizeDeps: {
+      rolldownOptions: { plugins: [workerSafeEntityDecoderPlugin()] },
       include: [
         "@clerk/clerk-js",
         "@clerk/react/internal",
@@ -532,7 +548,10 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: {
+      format: "es",
+      plugins: () => [wholeCjkFontsOnlyPlugin(), workerSafeEntityDecoderPlugin()],
+    },
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
