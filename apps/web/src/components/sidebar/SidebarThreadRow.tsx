@@ -1782,6 +1782,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    const slimControlsWiden = showSnoozeButton || hasUnsentDraft;
     return (
       <li
         data-thread-item={threadKey}
@@ -1910,9 +1911,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
                     !isWoke && "group-any-hover/sidebar-row:opacity-0",
-                    // Snooze and Settle are wider than the time, so they take its place instead of
-                    // covering the title. Hidden, it must not take their clicks.
-                    ((variantAction === "settle" && showSnoozeButton) || outline) &&
+                    // Discard, Snooze and Settle are wider than the time, so they take its place
+                    // instead of covering the title. Hidden, it must not take their clicks.
+                    ((variantAction === "settle" && slimControlsWiden) || outline) &&
                       !isWoke &&
                       "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
@@ -1993,7 +1994,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     </button>
                   )
                 ) : !props.settlementSupported &&
-                  (variantAction === "unsettle" || !showSnoozeButton) ? null : variantAction ===
+                  (variantAction === "unsettle" || !slimControlsWiden) ? null : variantAction ===
                   "unsettle" ? (
                   <SharedTooltipTrigger
                     side="right"
@@ -2022,12 +2023,31 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   <span
                     className={cn(
                       "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                      (isWoke || showSnoozeButton) && "group-any-hover/sidebar-row:static",
+                      (isWoke || slimControlsWiden) && "group-any-hover/sidebar-row:static",
                       controlsTakeRoom,
-                      showSnoozeButton && "has-[:focus-visible]:static",
+                      slimControlsWiden && "has-[:focus-visible]:static",
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
                   >
+                    {hasUnsentDraft ? (
+                      <SharedTooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            aria-label={gt`Discard draft`}
+                            onClick={handleDiscardDraftClick}
+                            className="inline-flex cursor-pointer items-center rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
+                          />
+                        }
+                        label={
+                          <>
+                            <T>Discard draft</T>
+                          </>
+                        }
+                      >
+                        <XIcon className="size-3" />
+                      </SharedTooltipTrigger>
+                    ) : null}
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
                         open={snoozeMenuOpen}
