@@ -650,6 +650,27 @@ describe("summarizeRoomBotActivity", () => {
     expect(roomBotActivityStatus(result)).toBe("approval");
   });
 
+  it("counts a bot busy in any of its folder threads once", () => {
+    const home = ThreadId.make("thread:bot-home");
+    const api = ThreadId.make("thread:bot-api");
+    const bot = {
+      ...makeMember({ index: 1, kind: "bot", threadId: "thread:bot-home" }),
+      threads: [
+        { projectId: ProjectId.make("project-test"), threadId: home },
+        { projectId: ProjectId.make("project-api"), threadId: api },
+      ],
+    };
+    const summary = makeSummary({ members: [bot], epoch: 0, pending: [], openAsks: [] });
+    const shells = [
+      { id: home, runtime: { status: "idle", activeRunId: null } },
+      { id: api, runtime: { status: "running", activeRunId: "run-1" } },
+    ];
+    expect(summarizeRoomBotActivity(summary, shells).activeBots).toBe(1);
+    expect(
+      pickHostThreadRoom([{ room: summary.room, members: [bot] }], { threadId: api })?.room.id,
+    ).toBe(summary.room.id);
+  });
+
   it("默认勾选核心协作 Bot，缺失时回退前两个", () => {
     const names = ["规划师", "多并行开发者", "规划者和监督者", "leon"];
     const bots = names.map((name, index) => ({

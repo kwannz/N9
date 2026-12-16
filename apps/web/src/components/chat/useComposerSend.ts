@@ -124,6 +124,7 @@ import {
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
+import type { ThreadBotSummon } from "../rooms/useThreadBotSummon";
 import { type ComposerDispatchMode } from "@n9tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
@@ -312,6 +313,8 @@ interface ComposerSendInput {
   readonly onSideChat?: ((message: SideChatMessage | undefined) => Promise<boolean>) | undefined;
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
+  /** Present where Labs Rooms is on: a message opening with `@Bot` summons that bot instead. */
+  readonly botSummon?: ThreadBotSummon | undefined;
   readonly handleNewThreadInActiveProject: () => void;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
@@ -403,6 +406,7 @@ export function useComposerSend(input: ComposerSendInput) {
     acknowledgeActiveThreadWoke,
     onSideChat,
     sideChatDisabledReason,
+    botSummon,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
@@ -588,6 +592,60 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
       return;
+    }
+    if (
+      botSummon &&
+      sendCtx &&
+      isServerThread &&
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      !answeringQuestion &&
+      !sideChatCommand
+    ) {
+      // `@Name …` talks to a bot through this thread's room instead of starting a provider turn.
+      sendInFlightRef.current = true;
+      const summoned = await settlePromise(async () => {
+        const bot = await botSummon.match(promptAtSend);
+        if (bot === null) return "not-summoned" as const;
+        if (draftHasNonPromptContent(composerDraftTarget)) return "has-attachments" as const;
+        return botSummon.summon(promptAtSend.trim());
+      }).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      const outcome =
+        summoned._tag === "Success"
+          ? summoned.value
+          : (thrownErrorMessage(squashAtomCommandFailure(summoned), m) ?? "");
+      if (outcome !== "not-summoned") {
+        if (outcome === null) {
+          const stillOnThread = currentRouteThreadKeyRef.current === routeThreadKey;
+          if (
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ===
+            promptAtSend
+          ) {
+            setComposerDraftPrompt(composerDraftTarget, "");
+          }
+          if (stillOnThread && promptRef.current === promptAtSend) {
+            promptRef.current = "";
+            composerRef.current?.resetCursorState();
+          }
+          return;
+        }
+        const failure =
+          outcome === "has-attachments"
+            ? m(msg("Remove the attachments and context, then send it again."))
+            : outcome;
+        if (failure.length > 0) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "warning",
+              title: m(msg("Bot not summoned")),
+              description: failure,
+            }),
+          );
+        }
+        return;
+      }
     }
     const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
     if (heldForImages) {

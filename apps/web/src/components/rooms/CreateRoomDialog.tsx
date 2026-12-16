@@ -1,7 +1,12 @@
-// 职责：建群对话框：名称、宿主线程、回复策略与移交上限；创建后把新房间交给页面选中。
-// 边界：只调用 rooms.create；项目由宿主线程推导，客户端不另选项目。
-// 不变量：必须选一个未删除未归档的线程；名称非空；移交上限为非负整数。
-import type { EnvironmentId, RoomReplyPolicy, ThreadId } from "@n9tools/contracts";
+// 职责：建群对话框：名称、主文件夹与更多文件夹、回复策略与移交上限；创建后把新房间交给页面选中。
+// 边界：只调用 rooms.create，且不带宿主线程：服务端为独立群聊创建宿主线程。
+// 不变量：必须选一个未归档的主文件夹；更多文件夹不含主文件夹；名称非空；移交上限为非负整数。
+import {
+  ROOM_DEFAULT_HANDOFF_LIMIT,
+  type EnvironmentId,
+  type ProjectId,
+  type RoomReplyPolicy,
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
@@ -18,16 +23,17 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
-const DEFAULT_HANDOFF_LIMIT = 8;
-
 interface CreateRoomFormState {
   readonly name: string;
-  readonly hostThreadId: ThreadId | null;
+  /** Null until the person picks one; the dialog's default folder stands in. */
+  readonly homeProjectId: ProjectId | null;
+  readonly moreFolders: ReadonlyArray<ProjectId>;
   readonly replyPolicy: RoomReplyPolicy;
   readonly handoffLimit: string;
   readonly submitting: boolean;
@@ -36,9 +42,10 @@ interface CreateRoomFormState {
 
 const EMPTY_FORM: CreateRoomFormState = {
   name: "",
-  hostThreadId: null,
+  homeProjectId: null,
+  moreFolders: [],
   replyPolicy: "mentions",
-  handoffLimit: String(DEFAULT_HANDOFF_LIMIT),
+  handoffLimit: String(ROOM_DEFAULT_HANDOFF_LIMIT),
   submitting: false,
   error: null,
 };
@@ -48,6 +55,8 @@ export function CreateRoomDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onCreated: (roomId: string) => void;
+  /** The home folder offered first, e.g. the project of the thread the person came from. */
+  readonly defaultProjectId?: ProjectId | null;
 }) {
   const gt = useGT();
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
@@ -80,16 +89,20 @@ export function CreateRoomDialog(props: {
     };
   }, []);
 
-  const { name, hostThreadId, replyPolicy, handoffLimit, submitting, error } = form;
+  const { name, homeProjectId, moreFolders, replyPolicy, handoffLimit, submitting, error } = form;
 
-  const projectTitles = new Map(snapshot?.projects.map((project) => [project.id, project.title]));
-  const threads = (snapshot?.threads ?? [])
-    .filter((thread) => thread.deletedAt === null && thread.archivedAt === null)
-    .sort((left, right) => left.title.localeCompare(right.title));
-  const host = threads.find((thread) => thread.id === hostThreadId) ?? null;
+  const projects = (snapshot?.projects ?? [])
+    .filter((project) => (project.archivedAt ?? null) === null)
+    .toSorted((left, right) => left.title.localeCompare(right.title));
+  const home =
+    projects.find((project) => project.id === (homeProjectId ?? props.defaultProjectId)) ??
+    projects[0] ??
+    null;
+  const otherProjects = projects.filter((project) => project.id !== home?.id);
+  const folders = moreFolders.filter((folder) => folder !== home?.id);
   const limit = Number.parseInt(handoffLimit, 10);
   const valid =
-    name.trim().length > 0 && host !== null && Number.isFinite(limit) && limit >= 0 && !submitting;
+    name.trim().length > 0 && home !== null && Number.isFinite(limit) && limit >= 0 && !submitting;
 
   const resetAndClose = () => {
     if (submitting) return;
@@ -98,15 +111,15 @@ export function CreateRoomDialog(props: {
   };
 
   const submit = async () => {
-    if (!valid || host === null) return;
+    if (!valid || home === null) return;
     const submitScope = scopeKey;
     updateForm({ submitting: true, error: null });
     const result = await create({
       environmentId: props.environmentId,
       input: {
         name: name.trim(),
-        projectId: host.projectId,
-        hostThreadId: host.id,
+        projectId: home.id,
+        ...(folders.length === 0 ? {} : { folders }),
         replyPolicy,
         handoffLimit: limit,
       },
@@ -147,8 +160,8 @@ export function CreateRoomDialog(props: {
             </DialogTitle>
             <DialogDescription>
               <T>
-                A room gathers bot threads. Its host thread speaks for you and keeps the room's
-                authority.
+                A room gathers bots around your messages. Bots work in the room's folders; admin
+                bots may work in any folder.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -167,37 +180,60 @@ export function CreateRoomDialog(props: {
             </label>
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
-                <T>Host thread</T>
+                <T>Home folder</T>
               </span>
               <Select
-                value={hostThreadId}
+                value={home?.id ?? null}
                 disabled={submitting}
                 onValueChange={(value) =>
                   updateForm({
-                    hostThreadId: typeof value === "string" ? (value as ThreadId) : null,
+                    homeProjectId: typeof value === "string" ? (value as ProjectId) : null,
                   })
                 }
               >
-                <SelectTrigger aria-label={gt`Host thread`}>
-                  <SelectValue>{host === null ? <T>Pick a thread</T> : host.title}</SelectValue>
+                <SelectTrigger aria-label={gt`Home folder`}>
+                  <SelectValue>{home === null ? <T>Pick a folder</T> : home.title}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {threads.map((thread) => (
-                    <SelectItem key={thread.id} value={thread.id}>
-                      {thread.title}
-                      <span className="ms-2 text-xs text-muted-foreground">
-                        {projectTitles.get(thread.projectId) ?? thread.projectId}
-                      </span>
+                  {projects.map((project) => (
+                    <SelectItem key={project.id} value={project.id}>
+                      {project.title}
                     </SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
-              {threads.length === 0 ? (
+              {projects.length === 0 ? (
                 <span className="text-xs text-muted-foreground">
-                  <T>Start a thread in a project first.</T>
+                  <T>Add a project first.</T>
                 </span>
               ) : null}
             </label>
+            {otherProjects.length === 0 ? null : (
+              <fieldset className="flex flex-col gap-1.5 text-sm">
+                <legend className="mb-1.5 font-medium">
+                  <T>More folders</T>
+                </legend>
+                <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
+                  {otherProjects.map((project) => (
+                    <label key={project.id} className="flex cursor-pointer items-center gap-2">
+                      <Checkbox
+                        checked={folders.includes(project.id)}
+                        disabled={submitting}
+                        onCheckedChange={(checked) =>
+                          updateForm({
+                            moreFolders:
+                              checked === true
+                                ? [...folders, project.id]
+                                : folders.filter((folder) => folder !== project.id),
+                          })
+                        }
+                      />
+                      <span className="truncate">{project.title}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
                 <T>Who replies</T>

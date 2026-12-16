@@ -17,6 +17,7 @@ import {
 } from "@n9tools/contracts";
 import {
   BlocksIcon,
+  BotIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
@@ -100,6 +101,13 @@ export type ComposerCommandItem =
       type: "environment";
       environmentId: EnvironmentId;
       machine: EnvironmentMachineKind;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "bot";
+      name: string;
       label: string;
       description: string;
     }
@@ -376,6 +384,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           iconClassName="size-4"
         />
       ) : null}
+      {props.item.type === "bot" ? (
+        <BotIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       {props.item.type === "saved-workflow" ? (
         <WorkflowIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
@@ -416,6 +427,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             kind={skillSourceKind}
             showSkillSuffix={props.triggerKind === "skill"}
           />
+        ) : null}
+        {props.item.type === "bot" ? (
+          <Badge className="ms-auto" variant="secondary">
+            {m(msg("Bots"))}
+          </Badge>
         ) : null}
         {props.item.type === "saved-workflow" ? (
           <Badge className="ms-auto" variant="secondary">

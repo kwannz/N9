@@ -4,6 +4,7 @@
 import {
   BotId,
   MessageId,
+  ProjectId,
   RoomId,
   RoomMemberId,
   ThreadId,
@@ -15,6 +16,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  addableRoomFolders,
   filterMemberRotations,
   filterSummaryUnits,
   groupWorkLedger,
@@ -24,6 +26,8 @@ import {
   parseRoomSummary,
   resolveSummaryTarget,
   roomContextBlockMetrics,
+  roomFolderRows,
+  roomMemberCurrentFolder,
   roomPinTextRejection,
   summaryUnitTarget,
   utf8ByteLength,
@@ -729,5 +733,46 @@ describe("roomPinTextRejection", () => {
       }),
       { numRuns: 250 },
     );
+  });
+});
+
+describe("room folders", () => {
+  const home = ProjectId.make("project:home");
+  const api = ProjectId.make("project:api");
+  const gone = ProjectId.make("project:gone");
+  const projects = [
+    { id: home, title: "Home app" },
+    { id: api, title: "API" },
+    { id: ProjectId.make("project:docs"), title: "Docs" },
+    { id: ProjectId.make("project:old"), title: "Old", archivedAt: "2026-01-01T00:00:00.000Z" },
+  ];
+
+  it("lists home first, names deleted projects as unavailable, and treats [] as home only", () => {
+    expect(roomFolderRows({ projectId: home, folders: [gone, home] }, projects)).toEqual([
+      { projectId: home, title: "Home app", home: true },
+      { projectId: gone, title: null, home: false },
+    ]);
+    expect(roomFolderRows({ projectId: home, folders: [] }, projects)).toEqual([
+      { projectId: home, title: "Home app", home: true },
+    ]);
+  });
+
+  it("offers only live projects the room does not manage yet", () => {
+    expect(
+      addableRoomFolders({ projectId: home, folders: [home, api] }, projects).map(
+        (project) => project.title,
+      ),
+    ).toEqual(["Docs"]);
+  });
+
+  it("reads a member's current folder from its threads, falling back to home", () => {
+    const threadId = ThreadId.make("thread:api");
+    expect(
+      roomMemberCurrentFolder(
+        { threadId, threads: [{ projectId: api, threadId }] },
+        { projectId: home },
+      ),
+    ).toBe(api);
+    expect(roomMemberCurrentFolder({ threadId, threads: [] }, { projectId: home })).toBe(home);
   });
 });

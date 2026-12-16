@@ -30,9 +30,11 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { BotAdminBadge } from "./BotAdminBadge";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
@@ -47,6 +49,7 @@ interface AddMemberFormState {
   readonly persona: string;
   readonly modelKey: string;
   readonly runtimeModeLimit: RuntimeMode;
+  readonly admin: boolean;
   readonly memberThreadMode: MemberThreadMode;
   readonly threadId: ThreadId | null;
   readonly createdBotId: BotId | null;
@@ -60,6 +63,7 @@ const EMPTY_FORM: AddMemberFormState = {
   persona: "",
   modelKey: "",
   runtimeModeLimit: DEFAULT_RUNTIME_MODE_LIMIT,
+  admin: false,
   memberThreadMode: "auto",
   threadId: null,
   createdBotId: null,
@@ -119,6 +123,7 @@ export function AddMemberDialog(props: {
     persona,
     modelKey,
     runtimeModeLimit,
+    admin,
     memberThreadMode,
     threadId,
     createdBotId,
@@ -192,6 +197,7 @@ export function AddMemberDialog(props: {
             model: selectedModel.model,
           },
           runtimeModeLimit,
+          ...(admin ? { admin } : {}),
         },
       });
       if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
@@ -274,7 +280,16 @@ export function AddMemberDialog(props: {
               >
                 <SelectTrigger aria-label={gt`Bot`}>
                   <SelectValue>
-                    {creatingNew ? <T>New bot…</T> : (existingBot?.name ?? gt`Pick a bot`)}
+                    {creatingNew ? (
+                      <T>New bot…</T>
+                    ) : existingBot === null ? (
+                      gt`Pick a bot`
+                    ) : (
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate">{existingBot.name}</span>
+                        {existingBot.admin ? <BotAdminBadge /> : null}
+                      </span>
+                    )}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
@@ -283,7 +298,10 @@ export function AddMemberDialog(props: {
                   </SelectItem>
                   {bots.map((bot) => (
                     <SelectItem key={bot.id} value={bot.id}>
-                      {bot.name}
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate">{bot.name}</span>
+                        {bot.admin ? <BotAdminBadge /> : null}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectPopup>
@@ -364,6 +382,22 @@ export function AddMemberDialog(props: {
                       ))}
                     </SelectPopup>
                   </Select>
+                </label>
+                <label className="flex cursor-pointer items-start gap-2 text-sm">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={admin}
+                    disabled={submitting || hasCreatedBot}
+                    onCheckedChange={(checked) => updateForm({ admin: checked === true })}
+                  />
+                  <span className="flex flex-col gap-0.5">
+                    <span>
+                      <T>Admin: may work in any folder</T>
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      <T>Other bots only work in this room's folders.</T>
+                    </span>
+                  </span>
                 </label>
               </>
             ) : null}

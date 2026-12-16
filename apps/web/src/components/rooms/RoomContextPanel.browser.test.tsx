@@ -5,6 +5,7 @@ import {
   BotId,
   EnvironmentId,
   MessageId,
+  ProjectId,
   RoomId,
   RoomMemberId,
   ThreadId,
@@ -13,7 +14,7 @@ import {
   type RoomMember,
   type RoomTimelineItem,
 } from "@n9tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { Atom, AsyncResult } from "effect/reactivity";
 // oxlint-disable t4code/no-mock-soup-in-tests -- 本切片要求验证面板在最小 query/command 原子替身下的统计展示、权限禁用与命令载荷，隔离 WebSocket 运行时。
 import { expect, it, vi } from "vite-plus/test";
 
@@ -76,7 +77,7 @@ vi.mock(
     ({
       roomEnvironment: {
         bots: () => ({ __key: "bots" }),
-        updateBot: { __key: "updateBot" },
+        updateBot: { __key: "updateBot", permissionAtom: () => Atom.make(true) },
       },
     }) as never,
 );
@@ -84,6 +85,7 @@ vi.mock(import("../../hooks/useRoomSnapshotRefresh"), () => ({
   useRoomSnapshotRefresh: () => {},
 }));
 vi.mock(import("./BotNotesEditor"), () => ({ BotNotesEditor: () => null }) as never);
+vi.mock(import("./RoomFoldersSection"), () => ({ RoomFoldersSection: () => null }) as never);
 vi.mock(import("./RoomPinsEditor"), () => ({ RoomPinsEditor: () => null }) as never);
 vi.mock(import("./RoomWorkLedgerSection"), () => ({ RoomWorkLedgerSection: () => null }) as never);
 
@@ -163,6 +165,7 @@ it("shows block metrics, runs summary rebuild and member rotation, and keeps sou
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
+      room={{ id: roomId, projectId: ProjectId.make("project"), folders: [] }}
       members={[host, bot]}
       items={[message]}
       canEdit
@@ -198,6 +201,7 @@ it("disables summary rebuild and member rotation without edit permission", async
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
+      room={{ id: roomId, projectId: ProjectId.make("project"), folders: [] }}
       members={[host, bot]}
       items={[message]}
       canEdit={false}

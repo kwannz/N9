@@ -342,6 +342,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { useRoomsLabsEnabled } from "./rooms/roomLabs";
+import { useThreadBotSummon } from "./rooms/useThreadBotSummon";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
   buildComposerPromptHistoryEntries,
@@ -1280,6 +1281,7 @@ export default function ChatView(props: ChatViewProps) {
   const roomsLabsEnabled = useRoomsLabsEnabled();
   const t4BotsProjectId = activeThread?.projectId ?? null;
   const t4BotsControlAvailable = roomsLabsEnabled && isServerThread && activeThreadRef !== null;
+  const botSummon = useThreadBotSummon(activeThreadRef, t4BotsControlAvailable);
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
   );
@@ -3564,6 +3566,7 @@ export default function ChatView(props: ChatViewProps) {
     acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
+    botSummon,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
@@ -4421,6 +4424,7 @@ export default function ChatView(props: ChatViewProps) {
                                 keepFullHistory={keepFullHistory}
                                 onToggleKeepFullHistory={toggleKeepFullHistoryStable}
                                 sideChatAvailable={sideChat.available}
+                                botMentionsAvailable={t4BotsControlAvailable}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined

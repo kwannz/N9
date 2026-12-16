@@ -45,6 +45,7 @@ import {
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
+import { roomEnvironment } from "../rooms/roomAtoms";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
 import {
   matchesPullRequestQuery,
@@ -115,6 +116,7 @@ export function useComposerMenuItems({
   questionAttachmentTarget,
   modelMentions,
   workflowsEnabled = false,
+  botMentionsAvailable = false,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -140,6 +142,7 @@ export function useComposerMenuItems({
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
   readonly workflowsEnabled?: boolean;
+  readonly botMentionsAvailable?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -245,6 +248,23 @@ export function useComposerMenuItems({
         }),
   );
 
+  // Read only while an `@` suggestion is open, so ordinary typing never asks for the bot list.
+  const botsQuery = useEnvironmentQuery(
+    botMentionsAvailable && isPathTrigger
+      ? roomEnvironment.bots({ environmentId, input: {} })
+      : null,
+  );
+  const botQuery = pathTriggerQuery.trim().normalize("NFC").toLowerCase();
+  const botItems = (botsQuery.data?.bots ?? [])
+    .filter((bot) => bot.name.normalize("NFC").toLowerCase().includes(botQuery))
+    .map((bot) => ({
+      id: `bot:${bot.id}`,
+      type: "bot" as const,
+      name: bot.name,
+      label: bot.name,
+      description: bot.persona.trim().split("\n")[0] ?? "",
+    }));
+
   const linkedPullRequests =
     pullRequestProjectId === null
       ? []
@@ -254,6 +274,8 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        // A leading `@Bot` summons that bot into this thread's room.
+        ...(questionAttachmentTarget === null ? botItems : []),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,

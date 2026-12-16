@@ -18,3 +18,12 @@ export const fetchTimelineIncrement = createEnvironmentRpcCommand(connectionAtom
   label: "environment-data:rooms:timeline-increment",
   tag: WS_METHODS.roomsTimeline,
 });
+
+/**
+ * The environment's bots, read once. Sending a thread message that opens with `@` checks it for a
+ * bot summon without keeping a bots query mounted on every thread.
+ */
+export const fetchBotList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:rooms:bots-once",
+  tag: WS_METHODS.roomsListBots,
+});
