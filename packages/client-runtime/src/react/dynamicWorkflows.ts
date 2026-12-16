@@ -20,6 +20,9 @@ interface SavedListResult {
   readonly workflows: ReadonlyArray<DynamicWorkflowSavedWorkflow>;
 }
 
+// One empty list, so a disabled or pending query keeps `workflows` stable for memo deps.
+const NO_SAVED_WORKFLOWS: ReadonlyArray<DynamicWorkflowSavedWorkflow> = [];
+
 interface SavedWorkflowTarget {
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
@@ -96,7 +99,7 @@ export function createDynamicWorkflowState<R, ER>(bindings: DynamicWorkflowBindi
   } {
     const result = useAtomValue(savedWorkflowCommandsAtom(target));
     return {
-      workflows: AsyncResult.getOrElse(result, () => null)?.workflows ?? [],
+      workflows: AsyncResult.getOrElse(result, () => null)?.workflows ?? NO_SAVED_WORKFLOWS,
       isLoading: result.waiting === true,
     };
   }
