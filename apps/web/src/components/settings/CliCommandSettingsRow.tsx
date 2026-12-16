@@ -15,12 +15,12 @@ import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const FAILURE_TITLES = {
-  install: msg("Could not install t4"),
-  uninstall: msg("Could not remove t4"),
-  addToPath: msg("Could not add t4 to PATH"),
+  install: msg("Could not install n9"),
+  uninstall: msg("Could not remove n9"),
+  addToPath: msg("Could not add n9 to PATH"),
 } as const;
 
-/** The desktop `t4` command's state, and its actions with a toast on failure. */
+/** The desktop `n9` command's state, and its actions with a toast on failure. */
 export function useDesktopCliCommand() {
   const bridge = getDesktopCliCommandBridge();
   const query = useEnvironmentQuery(bridge ? desktopCliCommandStateAtom : null);
@@ -65,7 +65,7 @@ export function CliCommandSettingsRow() {
         msg`Another t4 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use N9's.`,
       )
     : !installed
-      ? resolve(msg("Run N9's CLI as `t4` from any terminal."))
+      ? resolve(msg("Run N9's CLI as `n9` from any terminal."))
       : state.onPath
         ? resolve(
             msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
@@ -100,8 +100,8 @@ export function CliCommandSettingsRow() {
             onClick={() => run(installed ? "uninstall" : "install")}
           >
             {installed
-              ? resolve(msg({ context: "verb, uninstalls the t4 command" })`Remove`)
-              : resolve(msg({ context: "verb, installs the t4 command" })`Install`)}
+              ? resolve(msg({ context: "verb, uninstalls the n9 command" })`Remove`)
+              : resolve(msg({ context: "verb, installs the n9 command" })`Install`)}
           </Button>
         </div>
       }

@@ -2780,10 +2780,10 @@
   "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
   "5213dba5a41e3876": ["N9 auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "e36d41dbb040d44c": ["N9 auf ", ["host"], " hat nicht geantwortet"],
-  "33ed3e7945dab1ff": [
+  "3f4f6545af16f594": [
     "Prüfe auf ",
     ["host"],
-    " Einstellungen > Freigabe & Zugriff oder führe `t4 connect status` aus."
+    " Einstellungen > Freigabe & Zugriff oder führe `n9 connect status` aus."
   ],
   "19ef5f89461e564d": "Verbinde dieses Gerät mit dem Internet. N9 verbindet sich von selbst wieder.",
   "4fb5f101b6e34de6": "Warte einen Moment. N9 versucht es von selbst erneut.",
@@ -2800,8 +2800,8 @@
     ["host"],
     " verbunden ist, Einstellungen > Freigabe & Zugriff und genehmige dieses Gerät."
   ],
-  "ed0a67243ad53b4b": [
-    "Oder führe `t4 auth connect-device approve ",
+  "48152ffae6b9e262": [
+    "Oder führe `n9 auth connect-device approve ",
     ["code"],
     "` auf ",
     ["host"],
@@ -3564,20 +3564,20 @@
   "bc5b3e98befaf0e5": ["Umgebung ", ["environmentId"], " ist offline."],
   "a73d2c3ed489108b": ["Umgebung ", ["environmentId"], " ist blockiert."],
   "c1600e511e771dce": ["Umgebung ", ["environmentId"], " ist nicht verbunden."],
-  "cbad4b90a665e95d": [
-    "Es konnte nicht bestätigt werden, dass der Server mit t4@",
+  "5ec6e027c4f42900": [
+    "Es konnte nicht bestätigt werden, dass der Server mit N9 ",
     ["version"],
     " fortgesetzt hat. Verbinde dich erneut, um das Update-Ergebnis zu prüfen."
   ],
-  "a2386b2b50e044c5": [
-    "Das Update auf t4@",
+  "da4a0ceb19c687c8": [
+    "Das Update auf N9 ",
     ["version"],
     " endete, bevor der Server den Neustart angenommen hat."
   ],
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
-  "4768cda732155707": ["Das Update auf t4@", ["version"], " wurde übernommen."],
-  "dfd57528622ac6f9": ["Das Update auf t4@", ["version"], " wurde zurückgerollt."],
-  "fe718433dbb17f10": ["Das Update auf t4@", ["version"], " ist fehlgeschlagen."],
+  "c5b82a0c4ee85970": ["Das Update auf N9 ", ["version"], " wurde übernommen."],
+  "64c645eaa9d5c9fc": ["Das Update auf N9 ", ["version"], " wurde zurückgerollt."],
+  "aa378ef2e3e12dcf": ["Das Update auf N9 ", ["version"], " ist fehlgeschlagen."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
   "65a0c52354e19a48": [
     "Dieser ",
@@ -7546,20 +7546,12 @@
   "665d27df5960e6b2": "Warte auf deinen Computer…",
   "c65de112b48a66ed": "Kopplungslink hinzufügen",
   "bc8ab792af1d656f": "Auf deinem Computer ausführen:",
-  "5cf7842e5ffe55cb": [
-    "Führe dies im Checkout aus, aus dem du ",
-    {
-      "c": "t4",
-      "i": 1,
-      "t": "code"
-    },
-    " gebaut hast:"
-  ],
-  "156547e08bcd8262": [
+  "28f5daba19d3d77e": "Führe dies im Checkout aus, aus dem du N9 gebaut hast:",
+  "a2160f7b5be95d13": [
     "Die Server-Binärdatei ist in diesem Build enthalten; es gibt kein gehostetes Installationsskript. Wenn",
     " ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 1,
       "t": "code"
     },
@@ -7999,7 +7991,7 @@
   "ec8df24926ead85a": ["Update von ", ["serverLabel"], " fehlgeschlagen"],
   "29a18fcd5f9d57b0": [["serverLabel"], " aktualisiert"],
   "4b827101f8a6eebf": ["Desktop-App mit ", ["version"], " neu gestartet."],
-  "4a80c9bfa346500a": ["Auf t4@", ["version"], " wieder verbunden."],
+  "31ad0586f34589da": ["Auf N9 ", ["version"], " wieder verbunden."],
   "90d7f42565532a9d": "Die Zwischenablage-API ist beim Kopieren des Update-Befehls nicht verfügbar.",
   "a44c52a5872e5f6a": "Der Update-Befehl konnte nicht in die Zwischenablage kopiert werden.",
   "d301890d58e8e79d": "Die Zwischenablage-API ist beim Kopieren des Neustart-Befehls nicht verfügbar.",
@@ -8012,19 +8004,19 @@
   "4b615738deb70c94": "Alle aktualisieren",
   "fcd997c4fbc229c5": "Update-Befehl kopiert",
   "8b21f11b7c0996f8": "Neustart-Befehl kopiert",
-  "8e5982c6ae90dbf4": [
+  "aba2a1684b201d3b": [
     "Führe `",
     ["command"],
     "` auf ",
     ["serverLabel"],
-    " aus und starte t4 dann mit deinen üblichen Optionen neu."
+    " aus und starte N9 dann mit deinen üblichen Optionen neu."
   ],
-  "7805c05d01660100": [
-    "Stoppe t4 auf ",
+  "ed1164feb818b852": [
+    "Stoppe N9 auf ",
     ["serverLabel"],
     " und starte es dann mit `",
     ["command"],
-    "` mit demselben Unterbefehl und denselben Optionen neu. Dadurch wird ein installierter t4-Befehl nicht aktualisiert."
+    "` mit demselben Unterbefehl und denselben Optionen neu. Dadurch wird ein installierter n9-Befehl nicht aktualisiert."
   ],
   "bb3c0629dd10fa7b": "Update-Befehl konnte nicht kopiert werden",
   "fc60613b613ab2a3": [
@@ -9522,8 +9514,8 @@
   "1b97c33e42a717f1": "Die Umgebung des Entwurfs ist für die Transkriptbereinigung nicht verfügbar.",
   "1db011556ef33d67": "Das ursprüngliche Transkript wurde eingefügt.",
   "6efe47ed9a984825": "Transkriptbereinigung fehlgeschlagen",
-  "787c53d1be3dfd47": "Der t4-Befehl ist nicht verfügbar.",
-  "37cbc7319652bf45": "Der Status des t4-Befehls konnte nicht geladen werden.",
+  "e9ec798fbf4293d7": "Der n9-Befehl ist nicht verfügbar.",
+  "6037fac9cf6325d7": "Der Status des n9-Befehls konnte nicht geladen werden.",
   "9b0bc9933df21dd0": "Netzwerkzugriff des Desktops ist nicht verfügbar.",
   "cd762e21e23327b2": "Der Freigabestatus des Desktop-Servers konnte nicht geladen werden.",
   "fdc822182cb2f080": "Die angebotenen Desktop-Endpunkte konnten nicht geladen werden.",
@@ -9659,11 +9651,11 @@
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
-  "2d213f342ca4f2a4": [
+  "e23c44bf3b768246": [
     "Hol dir einen unter „N9 in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder mit",
     " ",
     {
-      "c": "t4 auth pairing create",
+      "c": "n9 auth pairing create",
       "i": 1,
       "t": "code"
     },
@@ -12589,7 +12581,7 @@
   "c246e33dafd359cc": "Hinzufügen",
   "6e9c8c936d00accd": "Autorisierungsanfrage",
   "574d77de110f6229": "Dieser Verbindungslink ist unvollständig",
-  "1ac85ba72df7bd22": "Dem Link fehlt die Autorisierungsanfrage. Führe `t4 connect` in deinem Terminal erneut aus und öffne die neu ausgegebene URL.",
+  "92435a403858c6d8": "Dem Link fehlt die Autorisierungsanfrage. Führe `n9 connect` in deinem Terminal erneut aus und öffne die neu ausgegebene URL.",
   "07f8d431b51259fc": "Browser-Autorisierung",
   "4875506ed308b0d1": "Dein Terminal wird verbunden",
   "7a16508ccac54982": "Weiterleitung zur Autorisierung von N9 Connect für deine CLI…",
@@ -14130,7 +14122,7 @@
     "in diesem Terminal aus."
   ],
   "9d9b9624c7bd95df": "Andere Ordner",
-  "3a375c94b2adcc94": [
+  "6acf0a372a3942d2": [
     "Zu ",
     {
       "i": 1,
@@ -14139,16 +14131,16 @@
     " hinzugefügt. Öffne ein neues Terminal, um",
     " ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 2,
       "t": "code"
     },
     " zu verwenden."
   ],
-  "0ced2b51fac604c9": [
+  "a2d3d0af8477b3db": [
     "Verwende ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 1,
       "t": "code"
     },
@@ -16629,10 +16621,10 @@
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
   "92d06a062c5b5236": "Umgebung hinzufügen",
   "57523972fdd8efe5": "Kopple diesen Rechner erneut über eine andere Adresse, etwa seinen Tailscale-Namen. Er wird den vorhandenen Routen hinzugefügt, statt einen zweiten Rechner anzulegen.",
-  "9319aaca17915d82": [
+  "b29276e18fa13fc2": [
     "Erstelle einen Kopplungscode auf ",
     ["environment"],
-    ", unter Einstellungen → Freigabe & Zugriff oder mit `t4 auth pairing create`, und gib ihn hier ein."
+    ", unter Einstellungen → Freigabe & Zugriff oder mit `n9 auth pairing create`, und gib ihn hier ein."
   ],
   "b8202934a70c3f04": "Eine weitere Umgebung mit diesem Client koppeln.",
   "6376c778fad07067": "Gib einen Backend-Host und einen Kopplungscode ein.",
@@ -17190,15 +17182,15 @@
       "v": "v"
     }
   ],
-  "99e32e2d942316fe": "t4 konnte nicht installiert werden",
-  "52a79edc1b0c2eae": "t4 konnte nicht entfernt werden",
-  "d61376f11f3830bf": "t4 konnte nicht zum PATH hinzugefügt werden",
+  "7c7dc03f0ecb1526": "n9 konnte nicht installiert werden",
+  "6a43a165e04f5c8c": "n9 konnte nicht entfernt werden",
+  "c3c7ec43119acd3c": "n9 konnte nicht zum PATH hinzugefügt werden",
   "fed1b0fc7d32bb9f": [
     "Ein anderes t4 unter ",
     ["path"],
     " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von N9 zu verwenden."
   ],
-  "73259463effb9149": "Führe die CLI von N9 als `t4` in jedem Terminal aus.",
+  "1acf264130a0759d": "Führe die CLI von N9 als `n9` in jedem Terminal aus.",
   "497204e7b2dfae2d": [
     "Installiert unter ",
     ["path"],
@@ -17217,8 +17209,8 @@
     ["path"],
     ", das noch nicht in deinem PATH ist. Füge seinen Ordner zu deinem PATH hinzu, um `t4` auszuführen."
   ],
-  "958ed8a82f6912dd": "Entfernen",
-  "508108ca98d4aa12": "Installieren",
+  "3f95c3606d4aa154": "Entfernen",
+  "b6d03a2a4305f3e2": "Installieren",
   "73076e4b1abe7154": "OpenRouter-Modell",
   "3dd684fce2f7fd48": "Transkriptionsmodelle durchsuchen",
   "d6a83a50104ff552": "Diese Änderung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
@@ -18686,7 +18678,7 @@
     ["target"],
     " verknüpft und holt daher den Kopplungscode. Kein Code zum Einfügen nötig."
   ],
-  "67945ebfe81f5d8a": "Dort über Freigabe & Zugriff oder t4 pair",
+  "2dcadcf24b62f052": "Dort über Freigabe & Zugriff oder n9 pair",
   "6cb06b0b48367329": ["Auch ", ["target"], " zurück mit ", ["source"], " verknüpfen"],
   "0af6c0790a164197": [
     "Agenten auf ",
@@ -19943,8 +19935,8 @@
   "252e58cf3c8e9cdf": "N9 Connect ist aktiv, aber andere Geräte können diese Umgebung nicht erreichen.",
   "17ec0a23dbe9f52e": "N9 Connect ist aktiv. Die Erreichbarkeit wurde noch nicht geprüft.",
   "77358c4d18318680": "N9 Connect ist nicht synchron. Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft, daher können sich andere Geräte nicht verbinden. Schalte N9 Connect ein, um es zu reparieren.",
-  "acb100a2ebe46282": "Diese Umgebung wurde aus N9 Connect entfernt. Führe `t4 connect link` auf dem Host aus, um sie erneut zu verknüpfen.",
-  "7cda60932aaf388b": "Führe `t4 connect link` auf dem Host aus und starte N9 dort dann neu.",
+  "d637abc4c0916ed2": "Diese Umgebung wurde aus N9 Connect entfernt. Führe `n9 connect link` auf dem Host aus, um sie erneut zu verknüpfen.",
+  "713e8c42e2917a1a": "Führe `n9 connect link` auf dem Host aus und starte N9 dort dann neu.",
   "6e2e0ba1e1976ebf": "Melde dich an, um Aktivität an mobile Benachrichtigungen und Live-Aktivitäten zu senden.",
   "8eb81d17194bf918": "Aktivität ohne N9 Connect an mobile Benachrichtigungen und Live-Aktivitäten senden.",
   "d7034d415686736e": "Agentenaktivität an mobile Clients veröffentlichen",
@@ -22421,7 +22413,7 @@
   "87826b0c9c56666e": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat zen nur endgültige antworten",
   "c5fe746ec731243f": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe ansagen vorlesen nachrichten aktivität schritte",
   "6a6e92b79568d715": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe fenstertitel tab-titel alt tab taskleiste thread status reihenfolge arbeitet genehmigung",
-  "bba85951efdb1225": "beta share guest invite link teammate watch t4 connect tunnel teilen Gast",
+  "882deff4f883256f": "beta share guest invite link teammate watch n9 connect tunnel teilen Gast",
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "9d08774ad0daeffe": "ultracode schlüsselwort dynamischer workflow erlaubnis agenten",
   "30425abe2d1a942d": "dynamischer workflow größe agenten klein mittel groß unbegrenzt",
@@ -22501,7 +22493,7 @@
   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
   "44d8a71d6a8af6ff": "release-kanal stabil latest nightly vorabversion",
-  "87523d3d8f704dee": "t4-Befehl",
+  "8abe8ad89d840d1e": "n9-Befehl",
   "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
   "85f5f7c3376675f8": "Willkommensseite",
   "52cc0414cbdbfbcf": "onboarding einrichtung erster start erste schritte agenten import projekte",
@@ -22568,16 +22560,16 @@
   "a788c13661c6f013": "managed tunnel cloud other devices remote tunnels limit t4 chat Tunnel Geräte",
   "cbd886a9eb4918dc": "MCP-URL",
   "7d0153532b939385": "externe Agenten chatgpt claude codex gehostet Bot oauth Server Adresse kopieren",
-  "0efce0aef42480b0": "t4 connect devices approve deny trust revoke pairing code security account Geräte Freigabe",
+  "f6d2fac50dd0d502": "n9 connect devices approve deny trust revoke pairing code security account Geräte Freigabe",
   "8ff171e5aaff7018": "Webhooks offline zurückhalten",
-  "3d70694a7ef3c72b": "webhook automations offline queue mailbox t4 connect Automatisierungen Warteschlange",
+  "64889c431b98e154": "webhook automations offline queue mailbox n9 connect Automatisierungen Warteschlange",
   "2871d7ead7da3488": "mobil push-benachrichtigungen live-aktivitäten cloud tunnel",
   "918229b38ab2c831": "Vorschau-Tunnel",
   "f3ad6fb1c4a347e5": "localhost loopback portweiterleitung auf diesem gerät öffnen browser tabs streamen sicherheit port forwarding",
   "c9830652a255727f": "verbindungen server backend lokal remote zugriff administrativ berechtigungen bereich kopplungslinks qr-code autorisierte clients sitzungen widerrufen endpunkt",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "7a08bf5ecf7df3eb": "verknüpfen peer anderer rechner vps agenten dort arbeiten übergabe kopplungscode",
-  "3212a0a7d255b217": "add pair backend host code ssh config agent tunnel saved t4 connect hinzufügen koppeln",
+  "70aac8c71ff2129c": "add pair backend host code ssh config agent tunnel saved n9 connect hinzufügen koppeln",
   "4bfcc5874edbfbc4": "Lastverteilung",
   "71d313d6073a3f20": "automatisch rechner umgebung ressourcen cpu speicher kapazität präferenz gewichtung gemeinsame projekte",
   "27c0cd860622936f": "Pull-Request-Freigabe",
@@ -22822,8 +22814,8 @@
   "b0b811c800c8af57": "Thread loslösen",
   "4851fe12e61ec84b": "Aufgeweckt-Hinweis schließen",
   "4fca00950ff1db87": "Titel wird neu generiert",
-  "6bf3499c98fc67f2": "Aufgeweckt",
   "467c8192b9726ba6": "Erledigt aufheben",
+  "6bf3499c98fc67f2": "Aufgeweckt",
   "9e8470dfcf1004d6": "Thread erledigen",
   "a50ebf873ed7e8af": [
     [

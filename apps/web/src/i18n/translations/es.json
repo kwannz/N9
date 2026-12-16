@@ -2769,10 +2769,10 @@
   "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "5213dba5a41e3876": ["N9 en ", ["host"], " no aceptó este dispositivo"],
   "e36d41dbb040d44c": ["N9 en ", ["host"], " no respondió"],
-  "33ed3e7945dab1ff": [
+  "3f4f6545af16f594": [
     "En ",
     ["host"],
-    ", revisa Ajustes > Compartir y acceso o ejecuta `t4 connect status`."
+    ", revisa Ajustes > Compartir y acceso o ejecuta `n9 connect status`."
   ],
   "19ef5f89461e564d": "Conecta este dispositivo a internet. N9 se reconecta solo.",
   "4fb5f101b6e34de6": "Espera un momento. N9 lo reintenta solo.",
@@ -2789,8 +2789,8 @@
     ["host"],
     ", abre Ajustes > Compartir y acceso y aprueba este dispositivo."
   ],
-  "ed0a67243ad53b4b": [
-    "O ejecuta `t4 auth connect-device approve ",
+  "48152ffae6b9e262": [
+    "O ejecuta `n9 auth connect-device approve ",
     ["code"],
     "` en ",
     ["host"],
@@ -3530,20 +3530,20 @@
   "bc5b3e98befaf0e5": ["El entorno ", ["environmentId"], " está sin conexión."],
   "a73d2c3ed489108b": ["El entorno ", ["environmentId"], " está bloqueado."],
   "c1600e511e771dce": ["El entorno ", ["environmentId"], " no está conectado."],
-  "cbad4b90a665e95d": [
-    "No se pudo confirmar que el servidor se reanudara en t4@",
+  "5ec6e027c4f42900": [
+    "No se pudo confirmar que el servidor se reanudara en N9 ",
     ["version"],
     ". Vuelve a conectar para comprobar el resultado de la actualización."
   ],
-  "a2386b2b50e044c5": [
-    "La actualización a t4@",
+  "da4a0ceb19c687c8": [
+    "La actualización a N9 ",
     ["version"],
     " terminó antes de que el servidor aceptara el reinicio."
   ],
   "a21dc78925a16ea3": "La app de escritorio se reanudó sin instalar la actualización preparada.",
-  "4768cda732155707": ["La actualización a t4@", ["version"], " se confirmó."],
-  "dfd57528622ac6f9": ["La actualización a t4@", ["version"], " se revirtió."],
-  "fe718433dbb17f10": ["La actualización a t4@", ["version"], " falló."],
+  "c5b82a0c4ee85970": ["La actualización a N9 ", ["version"], " se confirmó."],
+  "64c645eaa9d5c9fc": ["La actualización a N9 ", ["version"], " se revirtió."],
+  "aa378ef2e3e12dcf": ["La actualización a N9 ", ["version"], " falló."],
   "271334d88b8554f9": "Falló la actualización del servidor.",
   "65a0c52354e19a48": [
     "Esta compilación ",
@@ -7484,20 +7484,12 @@
   "665d27df5960e6b2": "Esperando a tu equipo…",
   "c65de112b48a66ed": "Añadir enlace de emparejamiento",
   "bc8ab792af1d656f": "Ejecuta en tu equipo:",
-  "5cf7842e5ffe55cb": [
-    "Ejecuta esto desde la copia con la que compilaste ",
-    {
-      "c": "t4",
-      "i": 1,
-      "t": "code"
-    },
-    ":"
-  ],
-  "156547e08bcd8262": [
+  "28f5daba19d3d77e": "Ejecuta esto desde la copia con la que compilaste N9:",
+  "a2160f7b5be95d13": [
     "El binario del servidor viene con esta compilación; no hay script de instalación alojado. Si no se encuentra",
     " ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 1,
       "t": "code"
     },
@@ -7944,7 +7936,7 @@
   "ec8df24926ead85a": ["Falló la actualización de ", ["serverLabel"]],
   "29a18fcd5f9d57b0": [["serverLabel"], " actualizado"],
   "4b827101f8a6eebf": ["La app de escritorio se reinició con la versión ", ["version"], "."],
-  "4a80c9bfa346500a": ["Reconectado en t4@", ["version"], "."],
+  "31ad0586f34589da": ["Reconectado en N9 ", ["version"], "."],
   "90d7f42565532a9d": "La API del portapapeles no está disponible al copiar el comando de actualización.",
   "a44c52a5872e5f6a": "No se pudo copiar el comando de actualización al portapapeles.",
   "d301890d58e8e79d": "La API del portapapeles no está disponible al copiar el comando de reinicio.",
@@ -7957,19 +7949,19 @@
   "4b615738deb70c94": "Actualizar todo",
   "fcd997c4fbc229c5": "Comando de actualización copiado",
   "8b21f11b7c0996f8": "Comando de reinicio copiado",
-  "8e5982c6ae90dbf4": [
+  "aba2a1684b201d3b": [
     "Ejecuta `",
     ["command"],
     "` en ",
     ["serverLabel"],
-    " y luego reinicia t4 con tus opciones habituales."
+    " y luego reinicia N9 con tus opciones habituales."
   ],
-  "7805c05d01660100": [
-    "Detén t4 en ",
+  "ed1164feb818b852": [
+    "Detén N9 en ",
     ["serverLabel"],
     " y vuelve a iniciarlo con `",
     ["command"],
-    "` usando el mismo subcomando y opciones. Esto no actualiza un comando t4 instalado."
+    "` usando el mismo subcomando y opciones. Esto no actualiza un comando n9 instalado."
   ],
   "bb3c0629dd10fa7b": "No se pudo copiar el comando de actualización",
   "fc60613b613ab2a3": [
@@ -9444,8 +9436,8 @@
   "1b97c33e42a717f1": "El entorno del borrador no está disponible para limpiar la transcripción.",
   "1db011556ef33d67": "Se añadió la transcripción original.",
   "6efe47ed9a984825": "Falló la limpieza de la transcripción",
-  "787c53d1be3dfd47": "El comando t4 no está disponible.",
-  "37cbc7319652bf45": "No se pudo cargar el estado del comando t4.",
+  "e9ec798fbf4293d7": "El comando n9 no está disponible.",
+  "6037fac9cf6325d7": "No se pudo cargar el estado del comando n9.",
   "9b0bc9933df21dd0": "El acceso a la red del escritorio no está disponible.",
   "cd762e21e23327b2": "No se pudo cargar el estado de exposición del servidor de escritorio.",
   "fdc822182cb2f080": "No se pudieron cargar los endpoints anunciados del escritorio.",
@@ -9581,11 +9573,11 @@
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
   "e9f4b93c4ec30453": "Código de inicio de sesión",
-  "2d213f342ca4f2a4": [
+  "e23c44bf3b768246": [
     "Consigue uno en Usar N9 en otra app (MCP), Ajustes → Compartir y acceso, o con",
     " ",
     {
-      "c": "t4 auth pairing create",
+      "c": "n9 auth pairing create",
       "i": 1,
       "t": "code"
     },
@@ -12469,7 +12461,7 @@
   "c246e33dafd359cc": "Añadir",
   "6e9c8c936d00accd": "Solicitud de autorización",
   "574d77de110f6229": "Este enlace de conexión está incompleto",
-  "1ac85ba72df7bd22": "Al enlace le falta la solicitud de autorización. Vuelve a ejecutar `t4 connect` en tu terminal y abre la URL recién mostrada.",
+  "92435a403858c6d8": "Al enlace le falta la solicitud de autorización. Vuelve a ejecutar `n9 connect` en tu terminal y abre la URL recién mostrada.",
   "07f8d431b51259fc": "Autorización del navegador",
   "4875506ed308b0d1": "Conectando tu terminal",
   "7a16508ccac54982": "Redirigiendo para autorizar N9 Connect para tu CLI…",
@@ -14001,7 +13993,7 @@
     "en esta terminal."
   ],
   "9d9b9624c7bd95df": "Otras carpetas",
-  "3a375c94b2adcc94": [
+  "6acf0a372a3942d2": [
     "Añadido a ",
     {
       "i": 1,
@@ -14010,16 +14002,16 @@
     ". Abre un terminal nuevo para usar",
     " ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 2,
       "t": "code"
     },
     "."
   ],
-  "0ced2b51fac604c9": [
+  "a2d3d0af8477b3db": [
     "Usa ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 1,
       "t": "code"
     },
@@ -16574,10 +16566,10 @@
   "5cfe84c84ebab779": ["Conectar con ", ["environment"]],
   "92d06a062c5b5236": "Añadir entorno",
   "57523972fdd8efe5": "Vuelve a emparejar esta máquina con otra dirección, como su nombre de Tailscale. Se une a las rutas existentes en lugar de añadir una segunda máquina.",
-  "9319aaca17915d82": [
+  "b29276e18fa13fc2": [
     "Crea un código de emparejamiento en ",
     ["environment"],
-    ", en Ajustes → Compartir y acceso o con `t4 auth pairing create`, e introdúcelo aquí."
+    ", en Ajustes → Compartir y acceso o con `n9 auth pairing create`, e introdúcelo aquí."
   ],
   "b8202934a70c3f04": "Empareja otro entorno con este cliente.",
   "6376c778fad07067": "Introduce un host de backend y un código de emparejamiento.",
@@ -17125,15 +17117,15 @@
       "v": "v"
     }
   ],
-  "99e32e2d942316fe": "No se pudo instalar t4",
-  "52a79edc1b0c2eae": "No se pudo quitar t4",
-  "d61376f11f3830bf": "No se pudo añadir t4 al PATH",
+  "7c7dc03f0ecb1526": "No se pudo instalar n9",
+  "6a43a165e04f5c8c": "No se pudo quitar n9",
+  "c3c7ec43119acd3c": "No se pudo añadir n9 al PATH",
   "fed1b0fc7d32bb9f": [
     "Otro t4 en ",
     ["path"],
     " se ejecuta primero en un terminal nuevo. Quítalo para usar el de N9."
   ],
-  "73259463effb9149": "Ejecuta la CLI de N9 como `t4` desde cualquier terminal.",
+  "1acf264130a0759d": "Ejecuta la CLI de N9 como `n9` desde cualquier terminal.",
   "497204e7b2dfae2d": ["Instalado en ", ["path"], ". Abre una terminal nueva para usarlo."],
   "08a21c563e58a6e1": [
     "Instalado en ",
@@ -17148,8 +17140,8 @@
     ["path"],
     ", que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `t4`."
   ],
-  "958ed8a82f6912dd": "Quitar",
-  "508108ca98d4aa12": "Instalar",
+  "3f95c3606d4aa154": "Quitar",
+  "b6d03a2a4305f3e2": "Instalar",
   "73076e4b1abe7154": "Modelo de OpenRouter",
   "3dd684fce2f7fd48": "Buscar modelos de transcripción",
   "d6a83a50104ff552": "No se pudo guardar este cambio. Comprueba tu conexión y vuelve a intentarlo.",
@@ -18616,7 +18608,7 @@
     ["target"],
     " con acceso total, así que obtiene el código de emparejamiento. No hay que pegar ningún código."
   ],
-  "67945ebfe81f5d8a": "Desde Compartir y acceso allí, o con t4 pair",
+  "2dcadcf24b62f052": "Desde Compartir y acceso allí, o con n9 pair",
   "6cb06b0b48367329": ["Vincular también ", ["target"], " de vuelta a ", ["source"]],
   "0af6c0790a164197": [
     "Los agentes de ",
@@ -19890,8 +19882,8 @@
   "252e58cf3c8e9cdf": "N9 Connect está activado, pero otros dispositivos no pueden acceder a este entorno.",
   "17ec0a23dbe9f52e": "N9 Connect está activado. Aún no se ha comprobado la accesibilidad.",
   "77358c4d18318680": "N9 Connect no está sincronizado. Este entorno solo está vinculado para publicar la actividad de los agentes, así que otros dispositivos no pueden conectarse. Activa N9 Connect para repararlo.",
-  "acb100a2ebe46282": "Este entorno se eliminó de N9 Connect. Ejecuta `t4 connect link` en el host para volver a vincularlo.",
-  "7cda60932aaf388b": "Ejecuta `t4 connect link` en el host y luego reinicia N9 allí.",
+  "d637abc4c0916ed2": "Este entorno se eliminó de N9 Connect. Ejecuta `n9 connect link` en el host para volver a vincularlo.",
+  "713e8c42e2917a1a": "Ejecuta `n9 connect link` en el host y luego reinicia N9 allí.",
   "6e2e0ba1e1976ebf": "Inicia sesión para enviar la actividad a las notificaciones móviles y a las Actividades en directo.",
   "8eb81d17194bf918": "Envía la actividad a las notificaciones móviles y Actividades en Vivo sin N9 Connect.",
   "d7034d415686736e": "Publicar la actividad de agentes en los clientes móviles",
@@ -22347,7 +22339,7 @@
   "87826b0c9c56666e": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso zen solo respuestas finales",
   "c5fe746ec731243f": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador voz anunciar leer en voz alta mensajes actividad pasos",
   "6a6e92b79568d715": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador título de ventana título de pestaña alt tab barra de tareas estado del hilo orden en curso aprobación",
-  "bba85951efdb1225": "beta share guest invite link teammate watch t4 connect tunnel compartir invitado",
+  "882deff4f883256f": "beta share guest invite link teammate watch n9 connect tunnel compartir invitado",
   "250a9fc4b7e8bbda": "beta flujo de trabajo workflow ejecuciones duraderas automatización pasos programación webhook carpeta",
   "9d08774ad0daeffe": "ultracode palabra clave flujo de trabajo dinámico permiso agentes",
   "30425abe2d1a942d": "flujo de trabajo dinámico escala agentes pequeño medio grande sin restricción",
@@ -22427,7 +22419,7 @@
   "d503b7b5c884e329": "títulos de hilos generados prompt estilo personalizado nombres renombrar regenerar",
   "4a586e2689f2d497": "acerca de buscar actualizaciones descargar instalar actualizar versión",
   "44d8a71d6a8af6ff": "canal de versiones estable latest nightly preliminar",
-  "87523d3d8f704dee": "comando t4",
+  "8abe8ad89d840d1e": "comando n9",
   "53950e7deed2d40e": "cli terminal shell ruta instalar línea de comandos",
   "85f5f7c3376675f8": "Página de bienvenida",
   "52cc0414cbdbfbcf": "bienvenida configuración primer inicio primeros pasos agentes importar proyectos",
@@ -22494,16 +22486,16 @@
   "a788c13661c6f013": "managed tunnel cloud other devices remote tunnels limit t4 chat túnel dispositivos",
   "cbd886a9eb4918dc": "URL de MCP",
   "7d0153532b939385": "agentes externos chatgpt claude codex alojado bot oauth servidor dirección copiar",
-  "0efce0aef42480b0": "t4 connect devices approve deny trust revoke pairing code security account dispositivos aprobar",
+  "f6d2fac50dd0d502": "n9 connect devices approve deny trust revoke pairing code security account dispositivos aprobar",
   "8ff171e5aaff7018": "Retener webhooks sin conexión",
-  "3d70694a7ef3c72b": "webhook automations offline queue mailbox t4 connect automatizaciones cola",
+  "64889c431b98e154": "webhook automations offline queue mailbox n9 connect automatizaciones cola",
   "2871d7ead7da3488": "móvil notificaciones push actividades en directo live activities nube túnel",
   "918229b38ab2c831": "Túnel de vista previa",
   "f3ad6fb1c4a347e5": "localhost loopback reenvío de puertos abrir en este dispositivo pestañas navegador transmitir seguridad port forwarding",
   "c9830652a255727f": "conexiones servidor backend local remoto acceso administrativo permisos ámbito enlaces de emparejamiento código qr clientes autorizados sesiones revocar endpoint",
   "1c1929d5704758d3": "Entornos vinculados",
   "7a08bf5ecf7df3eb": "vincular par otra máquina vps agentes trabajar allí traspaso código de emparejamiento",
-  "3212a0a7d255b217": "add pair backend host code ssh config agent tunnel saved t4 connect añadir emparejar",
+  "70aac8c71ff2129c": "add pair backend host code ssh config agent tunnel saved n9 connect añadir emparejar",
   "4bfcc5874edbfbc4": "Equilibrio de carga",
   "71d313d6073a3f20": "automático máquina entorno recursos cpu memoria capacidad preferencia peso proyectos compartidos",
   "27c0cd860622936f": "Compartir pull requests",
@@ -22748,8 +22740,8 @@
   "b0b811c800c8af57": "Desfijar hilo",
   "4851fe12e61ec84b": "Descartar notificación de reactivación",
   "4fca00950ff1db87": "Regenerando título",
-  "6bf3499c98fc67f2": "Reactivado",
   "467c8192b9726ba6": "Quitar hilo de resueltos",
+  "6bf3499c98fc67f2": "Reactivado",
   "9e8470dfcf1004d6": "Resolver hilo",
   "a50ebf873ed7e8af": [
     [

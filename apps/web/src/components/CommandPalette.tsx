@@ -1967,7 +1967,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:open-t4-bots-side-chat",
-      searchTerms: ["t4 bots", "bots", "side chat", "sidechat", "room", "rooms", "group chat"],
+      searchTerms: ["n9 bots", "bots", "side chat", "sidechat", "room", "rooms", "group chat"],
       title: gt`Open N9 Bots side chat`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -2258,7 +2258,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:new-room",
-      searchTerms: ["new room", "room", "group chat", "bots", "t4 bots", "create"],
+      searchTerms: ["new room", "room", "group chat", "bots", "n9 bots", "create"],
       title: gt`New room`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -2276,7 +2276,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:rooms",
-      searchTerms: ["t4 bots", "bots", "rooms", "room", "group chat", "collaboration", "handoff"],
+      searchTerms: ["n9 bots", "bots", "rooms", "room", "group chat", "collaboration", "handoff"],
       title: gt`N9 Bots`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {

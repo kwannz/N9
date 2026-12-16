@@ -658,7 +658,7 @@ export function LinkEnvironmentDialog({
                   onChange={(event) => setPasted({ key: targetKey, code: event.target.value })}
                   placeholder={
                     machine === null
-                      ? gt`From Sharing & access there, or t4 pair`
+                      ? gt`From Sharing & access there, or n9 pair`
                       : gt`Paste the code`
                   }
                   disabled={busy}

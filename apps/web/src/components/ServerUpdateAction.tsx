@@ -175,7 +175,7 @@ export function useServerUpdate() {
         description:
           selfUpdate === "desktop-managed"
             ? m(msg`Desktop app relaunched on ${{ version: result.value.targetVersion }}.`)
-            : m(msg`Reconnected on t4@${{ version: result.value.targetVersion }}.`),
+            : m(msg`Reconnected on N9 ${{ version: result.value.targetVersion }}.`),
       });
     }
     return { status: "updated" };
@@ -316,8 +316,8 @@ export function ServerUpdateAction({
         type: "success",
         title: updatesInstall ? gt`Update command copied` : gt`Relaunch command copied`,
         description: updatesInstall
-          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t4 with your usual options.`
-          : gt`Stop t4 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t4 command.`,
+          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart N9 with your usual options.`
+          : gt`Stop N9 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed n9 command.`,
       });
     },
     onError: (error) => {
@@ -466,7 +466,7 @@ export function OutdatedServerUpdateAction({
       type: "success",
       title: m(msg`${{ serverLabel }} updated`),
       ...(switchedOn
-        ? { description: m(msg`Reconnected on t4@${{ version: result.value.targetVersion }}.`) }
+        ? { description: m(msg`Reconnected on N9 ${{ version: result.value.targetVersion }}.`) }
         : {}),
     });
   };

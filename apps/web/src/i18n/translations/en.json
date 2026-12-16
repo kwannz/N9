@@ -2729,10 +2729,10 @@
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "5213dba5a41e3876": ["N9 on ", ["host"], " did not accept this device"],
   "e36d41dbb040d44c": ["N9 on ", ["host"], " did not answer"],
-  "33ed3e7945dab1ff": [
+  "3f4f6545af16f594": [
     "On ",
     ["host"],
-    ", check Settings > Sharing & access or run `t4 connect status`."
+    ", check Settings > Sharing & access or run `n9 connect status`."
   ],
   "19ef5f89461e564d": "Connect this device to the internet. N9 reconnects on its own.",
   "4fb5f101b6e34de6": "Wait a moment. N9 retries on its own.",
@@ -2749,7 +2749,7 @@
     ["host"],
     ", open Settings > Sharing & access and approve this device."
   ],
-  "ed0a67243ad53b4b": ["Or run `t4 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
+  "48152ffae6b9e262": ["Or run `n9 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
   "19ca4f7086aa07e8": ["Update N9 on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Turn on automatic date and time on this device and on ",
@@ -3449,20 +3449,20 @@
   "bc5b3e98befaf0e5": ["Environment ", ["environmentId"], " is offline."],
   "a73d2c3ed489108b": ["Environment ", ["environmentId"], " is blocked."],
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],
-  "cbad4b90a665e95d": [
-    "Could not confirm that the server resumed on t4@",
+  "5ec6e027c4f42900": [
+    "Could not confirm that the server resumed on N9 ",
     ["version"],
     ". Reconnect to check the update outcome."
   ],
-  "a2386b2b50e044c5": [
-    "The t4@",
+  "da4a0ceb19c687c8": [
+    "The N9 ",
     ["version"],
     " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
-  "4768cda732155707": ["The t4@", ["version"], " update committed."],
-  "dfd57528622ac6f9": ["The t4@", ["version"], " update rolled-back."],
-  "fe718433dbb17f10": ["The t4@", ["version"], " update failed."],
+  "c5b82a0c4ee85970": ["The N9 ", ["version"], " update committed."],
+  "64c645eaa9d5c9fc": ["The N9 ", ["version"], " update rolled-back."],
+  "aa378ef2e3e12dcf": ["The N9 ", ["version"], " update failed."],
   "271334d88b8554f9": "Server update failed.",
   "65a0c52354e19a48": [
     "This ",
@@ -7353,22 +7353,14 @@
   "665d27df5960e6b2": "Waiting for your computer…",
   "c65de112b48a66ed": "Add pairing link",
   "bc8ab792af1d656f": "Run on your computer:",
-  "5cf7842e5ffe55cb": [
-    "Run this from the checkout you built ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "t4"
-    },
-    " from:"
-  ],
-  "156547e08bcd8262": [
+  "28f5daba19d3d77e": "Run this from the checkout you built N9 from:",
+  "a2160f7b5be95d13": [
     "The server binary ships with this build; there is no hosted install script. If",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t4"
+      "c": "n9"
     },
     " is not found, add the folder you built it into to your PATH."
   ],
@@ -7808,7 +7800,7 @@
   "ec8df24926ead85a": [["serverLabel"], " update failed"],
   "29a18fcd5f9d57b0": [["serverLabel"], " updated"],
   "4b827101f8a6eebf": ["Desktop app relaunched on ", ["version"], "."],
-  "4a80c9bfa346500a": ["Reconnected on t4@", ["version"], "."],
+  "31ad0586f34589da": ["Reconnected on N9 ", ["version"], "."],
   "90d7f42565532a9d": "Clipboard API is unavailable while copying update command.",
   "a44c52a5872e5f6a": "Failed to copy update command to the clipboard.",
   "d301890d58e8e79d": "Clipboard API is unavailable while copying relaunch command.",
@@ -7821,19 +7813,19 @@
   "4b615738deb70c94": "Update all",
   "fcd997c4fbc229c5": "Update command copied",
   "8b21f11b7c0996f8": "Relaunch command copied",
-  "8e5982c6ae90dbf4": [
+  "aba2a1684b201d3b": [
     "Run `",
     ["command"],
     "` on ",
     ["serverLabel"],
-    ", then restart t4 with your usual options."
+    ", then restart N9 with your usual options."
   ],
-  "7805c05d01660100": [
-    "Stop t4 on ",
+  "ed1164feb818b852": [
+    "Stop N9 on ",
     ["serverLabel"],
     ", then relaunch with `",
     ["command"],
-    "` using the same subcommand and options. This does not update an installed t4 command."
+    "` using the same subcommand and options. This does not update an installed n9 command."
   ],
   "bb3c0629dd10fa7b": "Could not copy update command",
   "fc60613b613ab2a3": [
@@ -9305,8 +9297,8 @@
   "1b97c33e42a717f1": "The draft's environment is unavailable for transcript cleanup.",
   "1db011556ef33d67": "The original transcript was added.",
   "6efe47ed9a984825": "Transcript cleanup failed",
-  "787c53d1be3dfd47": "The t4 command is unavailable.",
-  "37cbc7319652bf45": "Failed to load the t4 command state.",
+  "e9ec798fbf4293d7": "The n9 command is unavailable.",
+  "6037fac9cf6325d7": "Failed to load the n9 command state.",
   "9b0bc9933df21dd0": "Desktop network access is unavailable.",
   "cd762e21e23327b2": "Failed to load desktop server exposure state.",
   "fdc822182cb2f080": "Failed to load advertised desktop endpoints.",
@@ -9442,13 +9434,13 @@
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
   "e9f4b93c4ec30453": "Sign-in code",
-  "2d213f342ca4f2a4": [
+  "e23c44bf3b768246": [
     "Get one from Use N9 in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t4 auth pairing create"
+      "c": "n9 auth pairing create"
     },
     " on this machine."
   ],
@@ -12285,7 +12277,7 @@
   "c246e33dafd359cc": "Add",
   "6e9c8c936d00accd": "Authorization request",
   "574d77de110f6229": "This connect link is incomplete",
-  "1ac85ba72df7bd22": "The link is missing its authorization request. Re-run `t4 connect` in your terminal and open the freshly printed URL.",
+  "92435a403858c6d8": "The link is missing its authorization request. Re-run `n9 connect` in your terminal and open the freshly printed URL.",
   "07f8d431b51259fc": "Browser authorization",
   "4875506ed308b0d1": "Connecting your terminal",
   "7a16508ccac54982": "Redirecting to authorize N9 Connect for your CLI…",
@@ -13784,7 +13776,7 @@
     "in this terminal."
   ],
   "9d9b9624c7bd95df": "Other folders",
-  "3a375c94b2adcc94": [
+  "6acf0a372a3942d2": [
     "Added to ",
     {
       "i": 1,
@@ -13795,16 +13787,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t4"
+      "c": "n9"
     },
     "."
   ],
-  "0ced2b51fac604c9": [
+  "a2d3d0af8477b3db": [
     "Use ",
     {
       "t": "code",
       "i": 1,
-      "c": "t4"
+      "c": "n9"
     },
     " from any terminal. Adds one line to",
     " ",
@@ -16375,10 +16367,10 @@
   "5cfe84c84ebab779": ["Connect to ", ["environment"]],
   "92d06a062c5b5236": "Add Environment",
   "57523972fdd8efe5": "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
-  "9319aaca17915d82": [
+  "b29276e18fa13fc2": [
     "Create a pairing code on ",
     ["environment"],
-    ", in its Settings → Sharing & access or with `t4 auth pairing create`, and enter it here."
+    ", in its Settings → Sharing & access or with `n9 auth pairing create`, and enter it here."
   ],
   "b8202934a70c3f04": "Pair another environment to this client.",
   "6376c778fad07067": "Enter a backend host and pairing code.",
@@ -16927,15 +16919,15 @@
       "v": "v"
     }
   ],
-  "99e32e2d942316fe": "Could not install t4",
-  "52a79edc1b0c2eae": "Could not remove t4",
-  "d61376f11f3830bf": "Could not add t4 to PATH",
+  "7c7dc03f0ecb1526": "Could not install n9",
+  "6a43a165e04f5c8c": "Could not remove n9",
+  "c3c7ec43119acd3c": "Could not add n9 to PATH",
   "fed1b0fc7d32bb9f": [
     "Another t4 at ",
     ["path"],
     " runs first in a new terminal. Remove it to use N9's."
   ],
-  "73259463effb9149": "Run N9's CLI as `t4` from any terminal.",
+  "1acf264130a0759d": "Run N9's CLI as `n9` from any terminal.",
   "497204e7b2dfae2d": ["Installed at ", ["path"], ". Open a new terminal to use it."],
   "08a21c563e58a6e1": [
     "Installed at ",
@@ -16950,8 +16942,8 @@
     ["path"],
     ", which is not on your PATH yet. Add its folder to your PATH to run `t4`."
   ],
-  "958ed8a82f6912dd": "Remove",
-  "508108ca98d4aa12": "Install",
+  "3f95c3606d4aa154": "Remove",
+  "b6d03a2a4305f3e2": "Install",
   "73076e4b1abe7154": "OpenRouter model",
   "3dd684fce2f7fd48": "Search transcription models",
   "d6a83a50104ff552": "Couldn’t save this change. Check your connection and try again.",
@@ -18403,7 +18395,7 @@
     ["target"],
     " at full access, so it gets the pairing code. No code to paste."
   ],
-  "67945ebfe81f5d8a": "From Sharing & access there, or t4 pair",
+  "2dcadcf24b62f052": "From Sharing & access there, or n9 pair",
   "6cb06b0b48367329": ["Also link ", ["target"], " back to ", ["source"]],
   "0af6c0790a164197": ["Agents on ", ["target"], " can then work on ", ["source"], " too."],
   "390b19792f7b1601": [
@@ -19661,8 +19653,8 @@
   "252e58cf3c8e9cdf": "N9 Connect is on, but other devices cannot reach this environment.",
   "17ec0a23dbe9f52e": "N9 Connect is on. Reachability has not been checked yet.",
   "77358c4d18318680": "N9 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn N9 Connect on to repair it.",
-  "acb100a2ebe46282": "This environment was removed from N9 Connect. Run `t4 connect link` on the host to link it again.",
-  "7cda60932aaf388b": "Run `t4 connect link` on the host, then restart N9 there.",
+  "d637abc4c0916ed2": "This environment was removed from N9 Connect. Run `n9 connect link` on the host to link it again.",
+  "713e8c42e2917a1a": "Run `n9 connect link` on the host, then restart N9 there.",
   "6e2e0ba1e1976ebf": "Sign in to send activity to mobile notifications and Live Activities.",
   "8eb81d17194bf918": "Send activity to mobile notifications and Live Activities without N9 Connect.",
   "d7034d415686736e": "Publish agent activity to mobile clients",
@@ -22096,7 +22088,7 @@
   "87826b0c9c56666e": "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
   "c5fe746ec731243f": "accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps",
   "6a6e92b79568d715": "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
-  "bba85951efdb1225": "beta share guest invite link teammate watch t4 connect tunnel",
+  "882deff4f883256f": "beta share guest invite link teammate watch n9 connect tunnel",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "9d08774ad0daeffe": "ultracode keyword dynamic workflow permission allow agents",
   "30425abe2d1a942d": "dynamic workflow size agents small medium large unrestricted",
@@ -22176,7 +22168,7 @@
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "4a586e2689f2d497": "about check for updates download install upgrade release",
   "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
-  "87523d3d8f704dee": "t4 command",
+  "8abe8ad89d840d1e": "n9 command",
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "85f5f7c3376675f8": "Welcome page",
   "52cc0414cbdbfbcf": "onboarding setup first run getting started agents import projects",
@@ -22243,16 +22235,16 @@
   "a788c13661c6f013": "managed tunnel cloud other devices remote tunnels limit t4 chat",
   "cbd886a9eb4918dc": "MCP URL",
   "7d0153532b939385": "outside agents chatgpt claude codex hosted bot oauth server address copy",
-  "0efce0aef42480b0": "t4 connect devices approve deny trust revoke pairing code security account",
+  "f6d2fac50dd0d502": "n9 connect devices approve deny trust revoke pairing code security account",
   "8ff171e5aaff7018": "Hold webhooks while offline",
-  "3d70694a7ef3c72b": "webhook automations offline queue mailbox t4 connect",
+  "64889c431b98e154": "webhook automations offline queue mailbox n9 connect",
   "2871d7ead7da3488": "mobile push notifications live activities cloud tunnel",
   "918229b38ab2c831": "Preview tunnel",
   "f3ad6fb1c4a347e5": "localhost loopback port forwarding open on this device browser tabs stream security",
   "c9830652a255727f": "connections server backend local remote access administrative permissions scope pairing links qr code authorized clients sessions revoke endpoint",
   "1c1929d5704758d3": "Linked environments",
   "7a08bf5ecf7df3eb": "link peer another machine vps agents work there handoff pairing code",
-  "3212a0a7d255b217": "add pair backend host code ssh config agent tunnel saved t4 connect",
+  "70aac8c71ff2129c": "add pair backend host code ssh config agent tunnel saved n9 connect",
   "4bfcc5874edbfbc4": "Load balancing",
   "71d313d6073a3f20": "automatic machine environment resources cpu memory capacity preference weight shared projects",
   "27c0cd860622936f": "Pull request sharing",
@@ -22482,8 +22474,8 @@
   "b0b811c800c8af57": "Unpin thread",
   "4851fe12e61ec84b": "Dismiss Woke notification",
   "4fca00950ff1db87": "Regenerating title",
-  "6bf3499c98fc67f2": "Woke",
   "467c8192b9726ba6": "Un-settle thread",
+  "6bf3499c98fc67f2": "Woke",
   "9e8470dfcf1004d6": "Settle thread",
   "a50ebf873ed7e8af": [
     [

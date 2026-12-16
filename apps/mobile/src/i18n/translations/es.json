@@ -7711,10 +7711,10 @@
   "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "5213dba5a41e3876": ["N9 en ", ["host"], " no aceptó este dispositivo"],
   "e36d41dbb040d44c": ["N9 en ", ["host"], " no respondió"],
-  "33ed3e7945dab1ff": [
+  "3f4f6545af16f594": [
     "En ",
     ["host"],
-    ", revisa Ajustes > Compartir y acceso o ejecuta `t4 connect status`."
+    ", revisa Ajustes > Compartir y acceso o ejecuta `n9 connect status`."
   ],
   "19ef5f89461e564d": "Conecta este dispositivo a internet. N9 se reconecta solo.",
   "4fb5f101b6e34de6": "Espera un momento. N9 lo reintenta solo.",
@@ -7731,8 +7731,8 @@
     ["host"],
     ", abre Ajustes > Compartir y acceso y aprueba este dispositivo."
   ],
-  "ed0a67243ad53b4b": [
-    "O ejecuta `t4 auth connect-device approve ",
+  "48152ffae6b9e262": [
+    "O ejecuta `n9 auth connect-device approve ",
     ["code"],
     "` en ",
     ["host"],
@@ -8465,20 +8465,20 @@
   "bc5b3e98befaf0e5": ["El entorno ", ["environmentId"], " está sin conexión."],
   "a73d2c3ed489108b": ["El entorno ", ["environmentId"], " está bloqueado."],
   "c1600e511e771dce": ["El entorno ", ["environmentId"], " no está conectado."],
-  "cbad4b90a665e95d": [
-    "No se pudo confirmar que el servidor se reanudara en t4@",
+  "5ec6e027c4f42900": [
+    "No se pudo confirmar que el servidor se reanudara en N9 ",
     ["version"],
     ". Vuelve a conectar para comprobar el resultado de la actualización."
   ],
-  "a2386b2b50e044c5": [
-    "La actualización a t4@",
+  "da4a0ceb19c687c8": [
+    "La actualización a N9 ",
     ["version"],
     " terminó antes de que el servidor aceptara el reinicio."
   ],
   "a21dc78925a16ea3": "La app de escritorio se reanudó sin instalar la actualización preparada.",
-  "4768cda732155707": ["La actualización a t4@", ["version"], " se confirmó."],
-  "dfd57528622ac6f9": ["La actualización a t4@", ["version"], " se revirtió."],
-  "fe718433dbb17f10": ["La actualización a t4@", ["version"], " falló."],
+  "c5b82a0c4ee85970": ["La actualización a N9 ", ["version"], " se confirmó."],
+  "64c645eaa9d5c9fc": ["La actualización a N9 ", ["version"], " se revirtió."],
+  "aa378ef2e3e12dcf": ["La actualización a N9 ", ["version"], " falló."],
   "271334d88b8554f9": "Falló la actualización del servidor.",
   "65a0c52354e19a48": [
     "Esta compilación ",
@@ -11723,10 +11723,10 @@
   "ce40c21be0818962": "Copia el ID de traza",
   "c084c4ddc415080e": ["Copiar ID de traza ", ["traceId"]],
   "5cfe84c84ebab779": ["Conectar con ", ["environment"]],
-  "9319aaca17915d82": [
+  "b29276e18fa13fc2": [
     "Crea un código de emparejamiento en ",
     ["environment"],
-    ", en Ajustes → Compartir y acceso o con `t4 auth pairing create`, e introdúcelo aquí."
+    ", en Ajustes → Compartir y acceso o con `n9 auth pairing create`, e introdúcelo aquí."
   ],
   "5aecefdf7630f733": "Toca para escanear",
   "230a7de3117292db": "O usa el relay gestionado",

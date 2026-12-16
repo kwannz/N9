@@ -60,7 +60,7 @@ function showTriageFailure(message: string): void {
 }
 
 /**
- * In-app `t4 triage`, matching apps/mobile's `useStartTriage`:
+ * In-app `n9 triage`, matching apps/mobile's `useStartTriage`:
  * asks the server to prepare the triage session files and source checkout, opens the scratch
  * project, pre-fills a NewChat draft with the triage playbook prompt, and opens NewChat.
  */

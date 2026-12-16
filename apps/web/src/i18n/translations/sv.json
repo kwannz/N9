@@ -2766,10 +2766,10 @@
   "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "5213dba5a41e3876": ["N9 på ", ["host"], " godkände inte den här enheten"],
   "e36d41dbb040d44c": ["N9 på ", ["host"], " svarade inte"],
-  "33ed3e7945dab1ff": [
+  "3f4f6545af16f594": [
     "På ",
     ["host"],
-    ", kontrollera Inställningar > Delning och åtkomst eller kör `t4 connect status`."
+    ", kontrollera Inställningar > Delning och åtkomst eller kör `n9 connect status`."
   ],
   "19ef5f89461e564d": "Anslut den här enheten till internet. N9 återansluter av sig själv.",
   "4fb5f101b6e34de6": "Vänta ett ögonblick. N9 försöker igen av sig själv.",
@@ -2786,8 +2786,8 @@
     ["host"],
     " och godkänn den här enheten."
   ],
-  "ed0a67243ad53b4b": [
-    "Eller kör `t4 auth connect-device approve ",
+  "48152ffae6b9e262": [
+    "Eller kör `n9 auth connect-device approve ",
     ["code"],
     "` på ",
     ["host"],
@@ -3505,20 +3505,20 @@
   "bc5b3e98befaf0e5": ["Miljön ", ["environmentId"], " är offline."],
   "a73d2c3ed489108b": ["Miljön ", ["environmentId"], " är blockerad."],
   "c1600e511e771dce": ["Miljön ", ["environmentId"], " är inte ansluten."],
-  "cbad4b90a665e95d": [
-    "Kunde inte bekräfta att servern återupptogs på t4@",
+  "5ec6e027c4f42900": [
+    "Kunde inte bekräfta att servern återupptogs på N9 ",
     ["version"],
     ". Återanslut för att kontrollera uppdateringens resultat."
   ],
-  "a2386b2b50e044c5": [
-    "Uppdateringen till t4@",
+  "da4a0ceb19c687c8": [
+    "Uppdateringen till N9 ",
     ["version"],
     " avslutades innan servern accepterade omstarten."
   ],
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
-  "4768cda732155707": ["Uppdateringen till t4@", ["version"], " har genomförts."],
-  "dfd57528622ac6f9": ["Uppdateringen till t4@", ["version"], " återställdes."],
-  "fe718433dbb17f10": ["Uppdateringen till t4@", ["version"], " misslyckades."],
+  "c5b82a0c4ee85970": ["Uppdateringen till N9 ", ["version"], " har genomförts."],
+  "64c645eaa9d5c9fc": ["Uppdateringen till N9 ", ["version"], " återställdes."],
+  "aa378ef2e3e12dcf": ["Uppdateringen till N9 ", ["version"], " misslyckades."],
   "271334d88b8554f9": "Serveruppdateringen misslyckades.",
   "65a0c52354e19a48": [
     "Den här ",
@@ -7423,20 +7423,12 @@
   "665d27df5960e6b2": "Väntar på din dator…",
   "c65de112b48a66ed": "Lägg till parkopplingslänk",
   "bc8ab792af1d656f": "Kör på din dator:",
-  "5cf7842e5ffe55cb": [
-    "Kör detta från utcheckningen du byggde ",
-    {
-      "c": "t4",
-      "i": 1,
-      "t": "code"
-    },
-    " från:"
-  ],
-  "156547e08bcd8262": [
+  "28f5daba19d3d77e": "Kör detta från utcheckningen du byggde N9 från:",
+  "a2160f7b5be95d13": [
     "Serverbinären följer med det här bygget; det finns inget värdbaserat installationsskript. Om",
     " ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 1,
       "t": "code"
     },
@@ -7882,7 +7874,7 @@
   "ec8df24926ead85a": ["Uppdateringen av ", ["serverLabel"], " misslyckades"],
   "29a18fcd5f9d57b0": [["serverLabel"], " uppdaterad"],
   "4b827101f8a6eebf": ["Skrivbordsappen startades om med ", ["version"], "."],
-  "4a80c9bfa346500a": ["Återansluten på t4@", ["version"], "."],
+  "31ad0586f34589da": ["Återansluten på N9 ", ["version"], "."],
   "90d7f42565532a9d": "Urklipps-API:t är inte tillgängligt vid kopiering av uppdateringskommandot.",
   "a44c52a5872e5f6a": "Kunde inte kopiera uppdateringskommandot till urklipp.",
   "d301890d58e8e79d": "Urklipps-API:t är inte tillgängligt vid kopiering av omstartskommandot.",
@@ -7895,19 +7887,19 @@
   "4b615738deb70c94": "Uppdatera alla",
   "fcd997c4fbc229c5": "Uppdateringskommandot kopierades",
   "8b21f11b7c0996f8": "Omstartskommandot kopierades",
-  "8e5982c6ae90dbf4": [
+  "aba2a1684b201d3b": [
     "Kör `",
     ["command"],
     "` på ",
     ["serverLabel"],
-    " och starta sedan om t4 med dina vanliga alternativ."
+    " och starta sedan om N9 med dina vanliga alternativ."
   ],
-  "7805c05d01660100": [
-    "Stoppa t4 på ",
+  "ed1164feb818b852": [
+    "Stoppa N9 på ",
     ["serverLabel"],
     " och starta sedan om med `",
     ["command"],
-    "` med samma underkommando och alternativ. Detta uppdaterar inte ett installerat t4-kommando."
+    "` med samma underkommando och alternativ. Detta uppdaterar inte ett installerat n9-kommando."
   ],
   "bb3c0629dd10fa7b": "Kunde inte kopiera uppdateringskommandot",
   "fc60613b613ab2a3": [
@@ -9400,8 +9392,8 @@
   "1b97c33e42a717f1": "Utkastets miljö är inte tillgänglig för att städa transkriptionen.",
   "1db011556ef33d67": "Den ursprungliga transkriptionen lades till.",
   "6efe47ed9a984825": "Det gick inte att städa transkriptionen",
-  "787c53d1be3dfd47": "Kommandot t4 är inte tillgängligt.",
-  "37cbc7319652bf45": "Kunde inte läsa in status för kommandot t4.",
+  "e9ec798fbf4293d7": "Kommandot n9 är inte tillgängligt.",
+  "6037fac9cf6325d7": "Kunde inte läsa in status för kommandot n9.",
   "9b0bc9933df21dd0": "Skrivbordsappens nätverksåtkomst är inte tillgänglig.",
   "cd762e21e23327b2": "Det gick inte att läsa in skrivbordsserverns exponeringsstatus.",
   "fdc822182cb2f080": "Det gick inte att läsa in skrivbordsappens annonserade slutpunkter.",
@@ -9537,11 +9529,11 @@
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
   "e9f4b93c4ec30453": "Inloggningskod",
-  "2d213f342ca4f2a4": [
+  "e23c44bf3b768246": [
     "Hämta en från Använd N9 i en annan app (MCP), Inställningar → Delning och åtkomst, eller",
     " ",
     {
-      "c": "t4 auth pairing create",
+      "c": "n9 auth pairing create",
       "i": 1,
       "t": "code"
     },
@@ -12425,7 +12417,7 @@
   "c246e33dafd359cc": "Lägg till",
   "6e9c8c936d00accd": "Auktoriseringsbegäran",
   "574d77de110f6229": "Den här anslutningslänken är ofullständig",
-  "1ac85ba72df7bd22": "Länken saknar auktoriseringsbegäran. Kör `t4 connect` igen i terminalen och öppna den nyutskrivna URL:en.",
+  "92435a403858c6d8": "Länken saknar auktoriseringsbegäran. Kör `n9 connect` igen i terminalen och öppna den nyutskrivna URL:en.",
   "07f8d431b51259fc": "Auktorisering i webbläsaren",
   "4875506ed308b0d1": "Ansluter din terminal",
   "7a16508ccac54982": "Omdirigerar för att auktorisera N9 Connect för din CLI…",
@@ -13937,7 +13929,7 @@
     "i den här terminalen."
   ],
   "9d9b9624c7bd95df": "Andra mappar",
-  "3a375c94b2adcc94": [
+  "6acf0a372a3942d2": [
     "Tillagd i ",
     {
       "i": 1,
@@ -13946,16 +13938,16 @@
     ". Öppna en ny terminal för att använda",
     " ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 2,
       "t": "code"
     },
     "."
   ],
-  "0ced2b51fac604c9": [
+  "a2d3d0af8477b3db": [
     "Använd ",
     {
-      "c": "t4",
+      "c": "n9",
       "i": 1,
       "t": "code"
     },
@@ -16492,10 +16484,10 @@
   "5cfe84c84ebab779": ["Anslut till ", ["environment"]],
   "92d06a062c5b5236": "Lägg till miljö",
   "57523972fdd8efe5": "Parkoppla den här datorn igen via en annan adress, till exempel dess Tailscale-namn. Den ansluter till de befintliga rutterna i stället för att lägga till en andra dator.",
-  "9319aaca17915d82": [
+  "b29276e18fa13fc2": [
     "Skapa en parkopplingskod på ",
     ["environment"],
-    ", under Inställningar → Delning och åtkomst eller med `t4 auth pairing create`, och ange den här."
+    ", under Inställningar → Delning och åtkomst eller med `n9 auth pairing create`, och ange den här."
   ],
   "b8202934a70c3f04": "Parkoppla en annan miljö med den här klienten.",
   "6376c778fad07067": "Ange en backend-värd och en parkopplingskod.",
@@ -17043,15 +17035,15 @@
       "v": "v"
     }
   ],
-  "99e32e2d942316fe": "Kunde inte installera t4",
-  "52a79edc1b0c2eae": "Kunde inte ta bort t4",
-  "d61376f11f3830bf": "Kunde inte lägga till t4 i PATH",
+  "7c7dc03f0ecb1526": "Kunde inte installera n9",
+  "6a43a165e04f5c8c": "Kunde inte ta bort n9",
+  "c3c7ec43119acd3c": "Kunde inte lägga till n9 i PATH",
   "fed1b0fc7d32bb9f": [
     "En annan t4 i ",
     ["path"],
     " körs först i en ny terminal. Ta bort den för att använda N9:s."
   ],
-  "73259463effb9149": "Kör N9:s CLI som `t4` från valfri terminal.",
+  "1acf264130a0759d": "Kör N9:s CLI som `n9` från valfri terminal.",
   "497204e7b2dfae2d": ["Installerad i ", ["path"], ". Öppna en ny terminal för att använda den."],
   "08a21c563e58a6e1": [
     "Installerad i ",
@@ -17066,8 +17058,8 @@
     ["path"],
     ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t4`."
   ],
-  "958ed8a82f6912dd": "Ta bort",
-  "508108ca98d4aa12": "Installera",
+  "3f95c3606d4aa154": "Ta bort",
+  "b6d03a2a4305f3e2": "Installera",
   "73076e4b1abe7154": "OpenRouter-modell",
   "3dd684fce2f7fd48": "Sök transkriberingsmodeller",
   "d6a83a50104ff552": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
@@ -18519,7 +18511,7 @@
     ["target"],
     " med full åtkomst och hämtar därför parkopplingskoden. Ingen kod att klistra in."
   ],
-  "67945ebfe81f5d8a": "Därifrån under Delning och åtkomst, eller t4 pair",
+  "2dcadcf24b62f052": "Därifrån under Delning och åtkomst, eller n9 pair",
   "6cb06b0b48367329": ["Länka även ", ["target"], " tillbaka till ", ["source"]],
   "0af6c0790a164197": ["Agenter på ", ["target"], " kan då också arbeta på ", ["source"], "."],
   "390b19792f7b1601": [
@@ -19778,8 +19770,8 @@
   "252e58cf3c8e9cdf": "N9 Connect är på, men andra enheter kan inte nå den här miljön.",
   "17ec0a23dbe9f52e": "N9 Connect är på. Nåbarheten har inte kontrollerats än.",
   "77358c4d18318680": "N9 Connect är osynkroniserat. Den här miljön är bara länkad för att publicera agentaktivitet, så andra enheter kan inte ansluta. Slå på N9 Connect för att reparera det.",
-  "acb100a2ebe46282": "Den här miljön togs bort från N9 Connect. Kör `t4 connect link` på värden för att länka den igen.",
-  "7cda60932aaf388b": "Kör `t4 connect link` på värden och starta sedan om N9 där.",
+  "d637abc4c0916ed2": "Den här miljön togs bort från N9 Connect. Kör `n9 connect link` på värden för att länka den igen.",
+  "713e8c42e2917a1a": "Kör `n9 connect link` på värden och starta sedan om N9 där.",
   "6e2e0ba1e1976ebf": "Logga in för att skicka aktivitet till mobilaviseringar och liveaktiviteter.",
   "8eb81d17194bf918": "Skicka aktivitet till mobilaviseringar och Live-aktiviteter utan N9 Connect.",
   "d7034d415686736e": "Publicera agentaktivitet till mobilklienter",
@@ -22249,7 +22241,7 @@
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
-  "bba85951efdb1225": "beta share guest invite link teammate watch t4 connect tunnel dela gäst",
+  "882deff4f883256f": "beta share guest invite link teammate watch n9 connect tunnel dela gäst",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "9d08774ad0daeffe": "ultracode nyckelord dynamiskt workflow tillstånd agenter",
   "30425abe2d1a942d": "dynamiskt workflow skala agenter liten medel stor obegränsat",
@@ -22329,7 +22321,7 @@
   "d503b7b5c884e329": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
   "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",
   "44d8a71d6a8af6ff": "versionskanal stabil latest nightly förhandsversion",
-  "87523d3d8f704dee": "t4-kommando",
+  "8abe8ad89d840d1e": "n9-kommando",
   "53950e7deed2d40e": "cli terminal skal sökväg installera kommandorad",
   "85f5f7c3376675f8": "Välkomstsida",
   "52cc0414cbdbfbcf": "introduktion konfiguration första start kom igång agenter importera projekt",
@@ -22396,16 +22388,16 @@
   "a788c13661c6f013": "managed tunnel cloud other devices remote tunnels limit t4 chat tunnel enheter",
   "cbd886a9eb4918dc": "MCP-URL",
   "7d0153532b939385": "externa agenter chatgpt claude codex molnbaserad bot oauth server adress kopiera",
-  "0efce0aef42480b0": "t4 connect devices approve deny trust revoke pairing code security account enheter godkänn",
+  "f6d2fac50dd0d502": "n9 connect devices approve deny trust revoke pairing code security account enheter godkänn",
   "8ff171e5aaff7018": "Håll kvar webhooks i offlineläge",
-  "3d70694a7ef3c72b": "webhook automations offline queue mailbox t4 connect automatiseringar kö",
+  "64889c431b98e154": "webhook automations offline queue mailbox n9 connect automatiseringar kö",
   "2871d7ead7da3488": "mobil pushaviseringar liveaktiviteter live activities moln tunnel",
   "918229b38ab2c831": "Förhandsgranskningstunnel",
   "f3ad6fb1c4a347e5": "localhost loopback portvidarebefordran öppna på den här enheten webbläsarflikar strömma säkerhet port forwarding",
   "c9830652a255727f": "anslutningar server backend lokal fjärråtkomst administrativa behörigheter omfång parkopplingslänkar qr-kod auktoriserade klienter sessioner återkalla slutpunkt",
   "1c1929d5704758d3": "Länkade miljöer",
   "7a08bf5ecf7df3eb": "länka peer annan dator vps agenter arbetar där överlämning parkopplingskod",
-  "3212a0a7d255b217": "add pair backend host code ssh config agent tunnel saved t4 connect lägg till parkoppla",
+  "70aac8c71ff2129c": "add pair backend host code ssh config agent tunnel saved n9 connect lägg till parkoppla",
   "4bfcc5874edbfbc4": "Lastbalansering",
   "71d313d6073a3f20": "automatisk dator miljö resurser cpu minne kapacitet preferens vikt delade projekt",
   "27c0cd860622936f": "Delning av pull requests",
@@ -22641,8 +22633,8 @@
   "b0b811c800c8af57": "Lossa tråd",
   "4851fe12e61ec84b": "Stäng aviseringen Väckt",
   "4fca00950ff1db87": "Genererar om titeln",
-  "6bf3499c98fc67f2": "Väckt",
   "467c8192b9726ba6": "Markera tråden som ej klar",
+  "6bf3499c98fc67f2": "Väckt",
   "9e8470dfcf1004d6": "Markera tråden som klar",
   "a50ebf873ed7e8af": [
     [

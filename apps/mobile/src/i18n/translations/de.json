@@ -7699,10 +7699,10 @@
   "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
   "5213dba5a41e3876": ["N9 auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "e36d41dbb040d44c": ["N9 auf ", ["host"], " hat nicht geantwortet"],
-  "33ed3e7945dab1ff": [
+  "3f4f6545af16f594": [
     "Prüfe auf ",
     ["host"],
-    " Einstellungen > Freigabe & Zugriff oder führe `t4 connect status` aus."
+    " Einstellungen > Freigabe & Zugriff oder führe `n9 connect status` aus."
   ],
   "19ef5f89461e564d": "Verbinde dieses Gerät mit dem Internet. N9 verbindet sich von selbst wieder.",
   "4fb5f101b6e34de6": "Warte einen Moment. N9 versucht es von selbst erneut.",
@@ -7719,8 +7719,8 @@
     ["host"],
     " verbunden ist, Einstellungen > Freigabe & Zugriff und genehmige dieses Gerät."
   ],
-  "ed0a67243ad53b4b": [
-    "Oder führe `t4 auth connect-device approve ",
+  "48152ffae6b9e262": [
+    "Oder führe `n9 auth connect-device approve ",
     ["code"],
     "` auf ",
     ["host"],
@@ -8476,20 +8476,20 @@
   "bc5b3e98befaf0e5": ["Umgebung ", ["environmentId"], " ist offline."],
   "a73d2c3ed489108b": ["Umgebung ", ["environmentId"], " ist blockiert."],
   "c1600e511e771dce": ["Umgebung ", ["environmentId"], " ist nicht verbunden."],
-  "cbad4b90a665e95d": [
-    "Es konnte nicht bestätigt werden, dass der Server mit t4@",
+  "5ec6e027c4f42900": [
+    "Es konnte nicht bestätigt werden, dass der Server mit N9 ",
     ["version"],
     " fortgesetzt hat. Verbinde dich erneut, um das Update-Ergebnis zu prüfen."
   ],
-  "a2386b2b50e044c5": [
-    "Das Update auf t4@",
+  "da4a0ceb19c687c8": [
+    "Das Update auf N9 ",
     ["version"],
     " endete, bevor der Server den Neustart angenommen hat."
   ],
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
-  "4768cda732155707": ["Das Update auf t4@", ["version"], " wurde übernommen."],
-  "dfd57528622ac6f9": ["Das Update auf t4@", ["version"], " wurde zurückgerollt."],
-  "fe718433dbb17f10": ["Das Update auf t4@", ["version"], " ist fehlgeschlagen."],
+  "c5b82a0c4ee85970": ["Das Update auf N9 ", ["version"], " wurde übernommen."],
+  "64c645eaa9d5c9fc": ["Das Update auf N9 ", ["version"], " wurde zurückgerollt."],
+  "aa378ef2e3e12dcf": ["Das Update auf N9 ", ["version"], " ist fehlgeschlagen."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
   "65a0c52354e19a48": [
     "Dieser ",
@@ -11746,10 +11746,10 @@
   "ce40c21be0818962": "Kopiert die Trace-ID",
   "c084c4ddc415080e": ["Trace-ID ", ["traceId"], " kopieren"],
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
-  "9319aaca17915d82": [
+  "b29276e18fa13fc2": [
     "Erstelle einen Kopplungscode auf ",
     ["environment"],
-    ", unter Einstellungen → Freigabe & Zugriff oder mit `t4 auth pairing create`, und gib ihn hier ein."
+    ", unter Einstellungen → Freigabe & Zugriff oder mit `n9 auth pairing create`, und gib ihn hier ein."
   ],
   "5aecefdf7630f733": "Zum Scannen tippen",
   "230a7de3117292db": "Oder das verwaltete Relay verwenden",

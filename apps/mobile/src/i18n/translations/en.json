@@ -7603,10 +7603,10 @@
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "5213dba5a41e3876": ["N9 on ", ["host"], " did not accept this device"],
   "e36d41dbb040d44c": ["N9 on ", ["host"], " did not answer"],
-  "33ed3e7945dab1ff": [
+  "3f4f6545af16f594": [
     "On ",
     ["host"],
-    ", check Settings > Sharing & access or run `t4 connect status`."
+    ", check Settings > Sharing & access or run `n9 connect status`."
   ],
   "19ef5f89461e564d": "Connect this device to the internet. N9 reconnects on its own.",
   "4fb5f101b6e34de6": "Wait a moment. N9 retries on its own.",
@@ -7623,7 +7623,7 @@
     ["host"],
     ", open Settings > Sharing & access and approve this device."
   ],
-  "ed0a67243ad53b4b": ["Or run `t4 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
+  "48152ffae6b9e262": ["Or run `n9 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
   "19ca4f7086aa07e8": ["Update N9 on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Turn on automatic date and time on this device and on ",
@@ -8316,20 +8316,20 @@
   "bc5b3e98befaf0e5": ["Environment ", ["environmentId"], " is offline."],
   "a73d2c3ed489108b": ["Environment ", ["environmentId"], " is blocked."],
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],
-  "cbad4b90a665e95d": [
-    "Could not confirm that the server resumed on t4@",
+  "5ec6e027c4f42900": [
+    "Could not confirm that the server resumed on N9 ",
     ["version"],
     ". Reconnect to check the update outcome."
   ],
-  "a2386b2b50e044c5": [
-    "The t4@",
+  "da4a0ceb19c687c8": [
+    "The N9 ",
     ["version"],
     " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
-  "4768cda732155707": ["The t4@", ["version"], " update committed."],
-  "dfd57528622ac6f9": ["The t4@", ["version"], " update rolled-back."],
-  "fe718433dbb17f10": ["The t4@", ["version"], " update failed."],
+  "c5b82a0c4ee85970": ["The N9 ", ["version"], " update committed."],
+  "64c645eaa9d5c9fc": ["The N9 ", ["version"], " update rolled-back."],
+  "aa378ef2e3e12dcf": ["The N9 ", ["version"], " update failed."],
   "271334d88b8554f9": "Server update failed.",
   "65a0c52354e19a48": [
     "This ",
@@ -11525,10 +11525,10 @@
   "ce40c21be0818962": "Copies the trace ID",
   "c084c4ddc415080e": ["Copy trace ID ", ["traceId"]],
   "5cfe84c84ebab779": ["Connect to ", ["environment"]],
-  "9319aaca17915d82": [
+  "b29276e18fa13fc2": [
     "Create a pairing code on ",
     ["environment"],
-    ", in its Settings → Sharing & access or with `t4 auth pairing create`, and enter it here."
+    ", in its Settings → Sharing & access or with `n9 auth pairing create`, and enter it here."
   ],
   "5aecefdf7630f733": "Tap to scan",
   "230a7de3117292db": "Or use the managed relay",

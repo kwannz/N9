@@ -871,12 +871,12 @@ function ConfiguredCloudLinkRow({
       ) : linkRevoked ? (
         <SettingsRow
           title={setting("t4-connect").title}
-          description={gt`This environment was removed from N9 Connect. Run \`t4 connect link\` on the host to link it again.`}
+          description={gt`This environment was removed from N9 Connect. Run \`n9 connect link\` on the host to link it again.`}
         />
       ) : (
         <SettingsRow
           title={setting("t4-connect").title}
-          description={gt`Run \`t4 connect link\` on the host, then restart N9 there.`}
+          description={gt`Run \`n9 connect link\` on the host, then restart N9 there.`}
         />
       )}
       {signedOut && showSwitch ? null : (

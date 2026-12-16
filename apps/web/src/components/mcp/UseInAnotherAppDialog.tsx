@@ -480,7 +480,7 @@ function GateScreen({
             <p className="text-sm text-muted-foreground">{turnOnHere.reason}</p>
           ) : (
             <div className="space-y-2 text-sm">
-              <CommandBlock command="t4 connect link" />
+              <CommandBlock command="n9 connect link" />
               <p>
                 <T>
                   Restart N9 on <Var>{name}</Var>.
