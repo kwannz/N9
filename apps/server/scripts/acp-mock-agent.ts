@@ -119,6 +119,9 @@ const openCompactionPromptOrdinals = new Set(
 const failSetModeConfigOption = process.env.T4_ACP_FAIL_SET_MODE_CONFIG_OPTION === "1";
 const emitEmptyDefaultAgentOption = process.env.T4_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.T4_ACP_PROMPT_RESPONSE_TEXT;
+const acceptedPromptStopReason = process.env.T4_ACP_ACCEPT_PROMPT_FIRST as
+  | AcpSchema.StopReason
+  | undefined;
 const promptDelayMs = Number(process.env.T4_ACP_PROMPT_DELAY_MS ?? "0");
 const initializeDelayMs = Number(process.env.T4_ACP_INITIALIZE_DELAY_MS ?? "0");
 const terminalOutputBytes = Number(process.env.T4_ACP_EMIT_TERMINAL_OUTPUT_BYTES ?? "0");
@@ -2007,6 +2010,38 @@ const program = Effect.gen(function* () {
           },
         });
         return yield* finishPrompt(requestedSessionId, "end_turn");
+      }
+
+      if (acceptedPromptStopReason !== undefined) {
+        // ACP v2 order: the {} acceptance goes out first, then the agent reports the prompt,
+        // works, and goes idle.
+        yield* Effect.sleep("50 millis").pipe(
+          Effect.andThen(
+            Effect.forEach(
+              [
+                { sessionUpdate: "user_message", messageId: "user-1", content: request.prompt },
+                { sessionUpdate: "state_update", state: "running" },
+                {
+                  sessionUpdate: "agent_message_chunk",
+                  messageId: "mock-agent-message",
+                  content: { type: "text", text: promptResponseText ?? "hello from mock" },
+                },
+                {
+                  sessionUpdate: "state_update",
+                  state: "idle",
+                  stopReason: acceptedPromptStopReason,
+                  ...(acceptedPromptStopReason === "error"
+                    ? { error: { code: -32000, message: "Mock agent failed" } }
+                    : {}),
+                },
+              ] satisfies ReadonlyArray<AcpSchema.SessionUpdate>,
+              (update) => agent.client.sessionUpdate({ sessionId: requestedSessionId, update }),
+              { discard: true },
+            ),
+          ),
+          Effect.forkDetach,
+        );
+        return {};
       }
 
       yield* agent.client.sessionUpdate({

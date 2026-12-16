@@ -9,6 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { ProviderTextGeneration } from "@n9tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
+import { acpUnfinishedStopMessage } from "@n9tools/provider-acp/server/adapter";
 import { findModelConfigOption } from "@n9tools/provider-acp/server/runtimeModel";
 import { flattenSelectChoices } from "@n9tools/provider-acp/server/sessionConfig";
 
@@ -86,9 +87,19 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
         }
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
-      yield* runtime
+      // Under ACP v2 the client settles the prompt on the agent's idle, carrying its stop reason.
+      const finished = yield* runtime
         .prompt({ prompt: [{ type: "text", text: request.prompt }] })
         .pipe(TextGenerationOperations.timeoutResponse(request));
+      const unfinished =
+        finished.stopReason === "error"
+          ? (finished.error?.message ?? "The ACP agent failed.")
+          : finished.stopReason === "cancelled"
+            ? "The ACP agent cancelled the request."
+            : acpUnfinishedStopMessage(finished.stopReason);
+      if (unfinished !== undefined) {
+        return yield* new TextGenerationError({ operation: request.operation, detail: unfinished });
+      }
       const text = [...(yield* Ref.get(messages)).values()].join("").trim();
       if (text.length === 0) {
         return yield* new TextGenerationError({

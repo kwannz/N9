@@ -531,6 +531,60 @@ describe("ACP Registry probe", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.live(
+    "waits for an ACP v2 agent that accepts the prompt first to go idle, and fails on an error idle",
+    () =>
+      Effect.gen(function* () {
+        const generateTitle = (stopReason: string) =>
+          makeAcpRegistryTextGeneration({
+            instanceId,
+            settings: decodeSettings({ agentId: "mock-agent" }),
+            environment: process.env,
+          }).pipe(
+            Effect.provideService(
+              AcpRegistrySupport.AcpRegistryCatalog,
+              AcpRegistrySupport.AcpRegistryCatalog.of({
+                search: () => Effect.die("unused search"),
+                prepare: () => Effect.die("unused prepare"),
+                refreshIndex: () => Effect.succeed(false),
+                invalidateIndex: () => Effect.void,
+                inspect: () => Effect.die("unused inspect"),
+                uninstallManagedBinary: () => Effect.die("unused uninstall"),
+                resolve: () =>
+                  Effect.succeed({
+                    distribution: "local" as const,
+                    spawn: {
+                      command: "node",
+                      args: [mockAgentPath],
+                      env: {
+                        ...process.env,
+                        T4_ACP_ACCEPT_PROMPT_FIRST: stopReason,
+                        T4_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Accept Prompts First"}',
+                      },
+                    },
+                  }),
+              }),
+            ),
+            Effect.flatMap((textGeneration) =>
+              textGeneration.generateThreadTitle({
+                cwd: process.cwd(),
+                message: "Follow the ACP v2 prompt lifecycle",
+                modelSelection: { instanceId, model: "default" },
+              }),
+            ),
+          );
+
+        const completed = yield* generateTitle("end_turn");
+        expect(completed.title).toBe("Accept Prompts First");
+
+        const failed = yield* generateTitle("error").pipe(Effect.result);
+        expect(failed).toMatchObject({
+          _tag: "Failure",
+          failure: { detail: "Mock agent failed" },
+        });
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it("distinguishes authentication failures from generic probe failures", () => {
     const advertised = normalizeAcpRegistryAuthMethods([
       { id: "grok-login", name: "Log in with Grok" },
