@@ -38,38 +38,38 @@
   "bc591349dc46f66c": "N9 użyje backendu Windows przy tym uruchomieniu i ponowi próbę WSL przy następnym starcie aplikacji.",
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
   "cc9d37d7e6b321ea": "Przełączanie na backend Windows, aby N9 mogło się otworzyć. Po naprawie dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
-  "34a73c7ec78f022b": "Inny serwer N9, np. usługa w tle, używa tego katalogu danych albo skonfigurowano dla niego starszą usługę w tle. Zatrzymaj ten serwer lub spróbuj `t4 update`. Jeśli starszego launchera nie da się zaktualizować, uruchom `t4 service uninstall` i opcjonalnie zainstaluj ponownie poleceniem `t4 service install` z aktualnego CLI. Użyj `npx t4@latest`, jeśli brakuje `t4` lub jest nieaktualne, i przekaż każdemu poleceniu `--base-dir` z katalogiem N9 usługi. Następnie ponownie otwórz N9. Możesz też ustawić osobny T4CODE_HOME i sparować z działającym serwerem.",
-  "37b7728b7e7191ad": [
+  "22070d95c4c48a61": "Inny serwer N9, np. usługa w tle, używa tego katalogu danych albo skonfigurowano dla niego starszą usługę w tle. Zatrzymaj ten serwer lub spróbuj `n9 update`. Jeśli starszego launchera nie da się zaktualizować, uruchom `n9 service uninstall` i opcjonalnie zainstaluj ponownie poleceniem `n9 service install` z aktualnego CLI. Użyj `npx t4@latest`, jeśli brakuje `n9` lub jest nieaktualne, i przekaż każdemu poleceniu `--base-dir` z katalogiem N9 usługi. Następnie ponownie otwórz N9. Możesz też ustawić osobny N9_HOME i sparować z działającym serwerem.",
+  "9e2cae1cf0540360": [
     "Usługa w tle N9 używa tego katalogu N9 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", wersja ",
     ["version"],
-    "). Zatrzymaj ją poleceniem `t4 service uninstall`, przekazując `--base-dir` z tym katalogiem N9, i ponownie otwórz N9. Możesz też ustawić osobny T4CODE_HOME i sparować z działającym serwerem."
+    "). Zatrzymaj ją poleceniem `n9 service uninstall`, przekazując `--base-dir` z tym katalogiem N9, i ponownie otwórz N9. Możesz też ustawić osobny N9_HOME i sparować z działającym serwerem."
   ],
-  "44195a892198aa84": [
+  "f57dc4ccb40527b9": [
     "Usługa w tle N9 używa tego katalogu N9 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Zatrzymaj ją poleceniem `t4 service uninstall`, przekazując `--base-dir` z tym katalogiem N9, i ponownie otwórz N9. Możesz też ustawić osobny T4CODE_HOME i sparować z działającym serwerem."
+    "). Zatrzymaj ją poleceniem `n9 service uninstall`, przekazując `--base-dir` z tym katalogiem N9, i ponownie otwórz N9. Możesz też ustawić osobny N9_HOME i sparować z działającym serwerem."
   ],
-  "ff3eb5976c0c8ea7": [
-    "Inny serwer N9 (na przykład `t4 serve` albo uruchomiony przez SSH) używa tego katalogu domowego N9 (PID ",
+  "a8dc2ad94764ed83": [
+    "Inny serwer N9 (na przykład `n9 serve` albo uruchomiony przez SSH) używa tego katalogu domowego N9 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", wersja ",
     ["version"],
-    "). Jeśli uruchomiła go przez SSH aplikacja N9 na innej maszynie, ta aplikacja uruchomi go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i ponownie otwórz N9. Możesz też ustawić osobny T4CODE_HOME i sparować się z działającym serwerem."
+    "). Jeśli uruchomiła go przez SSH aplikacja N9 na innej maszynie, ta aplikacja uruchomi go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i ponownie otwórz N9. Możesz też ustawić osobny N9_HOME i sparować się z działającym serwerem."
   ],
-  "491c3f4560f145ec": [
-    "Inny serwer N9 (na przykład `t4 serve` albo uruchomiony przez SSH) używa tego katalogu domowego N9 (PID ",
+  "4545e6b1de8544d1": [
+    "Inny serwer N9 (na przykład `n9 serve` albo uruchomiony przez SSH) używa tego katalogu domowego N9 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Jeśli uruchomiła go przez SSH aplikacja N9 na innej maszynie, ta aplikacja uruchomi go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i ponownie otwórz N9. Możesz też ustawić osobny T4CODE_HOME i sparować się z działającym serwerem."
+    "). Jeśli uruchomiła go przez SSH aplikacja N9 na innej maszynie, ta aplikacja uruchomi go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i ponownie otwórz N9. Możesz też ustawić osobny N9_HOME i sparować się z działającym serwerem."
   ],
   "90ccaf218f2b1927": "Skonfiguruj nagrywanie ekranu",
   "bec9cd92b8557fb9": "Skonfiguruj dostępność",

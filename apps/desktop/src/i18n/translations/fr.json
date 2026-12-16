@@ -47,38 +47,38 @@
   "bc591349dc46f66c": "N9 utilisera le backend Windows pour ce lancement et réessaiera WSL au prochain démarrage de l’app.",
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",
   "cc9d37d7e6b321ea": "Retour au backend Windows pour que N9 puisse s’ouvrir. Réactivez le backend WSL dans Réglages > Partage et accès une fois la distribution WSL réparée.",
-  "34a73c7ec78f022b": "Un autre serveur N9, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `t4 update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `t4 service uninstall` puis, si besoin, réinstallez avec `t4 service install` depuis une CLI récente. Utilisez `npx t4@latest` si `t4` est absent ou obsolète, et passez `--base-dir` avec le dossier N9 du service à chaque commande. Rouvrez ensuite N9. Vous pouvez aussi définir un T4CODE_HOME distinct et l’associer au serveur en cours d’exécution.",
-  "37b7728b7e7191ad": [
+  "22070d95c4c48a61": "Un autre serveur N9, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `n9 update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `n9 service uninstall` puis, si besoin, réinstallez avec `n9 service install` depuis une CLI récente. Utilisez `npx t4@latest` si `n9` est absent ou obsolète, et passez `--base-dir` avec le dossier N9 du service à chaque commande. Rouvrez ensuite N9. Vous pouvez aussi définir un N9_HOME distinct et l’associer au serveur en cours d’exécution.",
+  "9e2cae1cf0540360": [
     "Le service en arrière-plan de N9 utilise ce dossier N9 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Arrêtez-le avec `t4 service uninstall`, en passant `--base-dir` avec ce dossier N9, puis rouvrez N9. Vous pouvez aussi définir un T4CODE_HOME distinct et l’associer au serveur en cours d’exécution."
+    "). Arrêtez-le avec `n9 service uninstall`, en passant `--base-dir` avec ce dossier N9, puis rouvrez N9. Vous pouvez aussi définir un N9_HOME distinct et l’associer au serveur en cours d’exécution."
   ],
-  "44195a892198aa84": [
+  "f57dc4ccb40527b9": [
     "Le service en arrière-plan de N9 utilise ce dossier N9 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Arrêtez-le avec `t4 service uninstall`, en passant `--base-dir` avec ce dossier N9, puis rouvrez N9. Vous pouvez aussi définir un T4CODE_HOME distinct et l’associer au serveur en cours d’exécution."
+    "). Arrêtez-le avec `n9 service uninstall`, en passant `--base-dir` avec ce dossier N9, puis rouvrez N9. Vous pouvez aussi définir un N9_HOME distinct et l’associer au serveur en cours d’exécution."
   ],
-  "ff3eb5976c0c8ea7": [
-    "Un autre serveur N9 (par exemple `t4 serve`, ou un serveur lancé via SSH) utilise ce répertoire N9 (PID ",
+  "a8dc2ad94764ed83": [
+    "Un autre serveur N9 (par exemple `n9 serve`, ou un serveur lancé via SSH) utilise ce répertoire N9 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Si une app N9 sur une autre machine l’a lancé via SSH, cette app le redémarre : supprimez ou déconnectez cet environnement SSH sur cette machine, ou quittez cette app. Arrêtez ensuite le serveur, puis rouvrez N9. Vous pouvez aussi définir un T4CODE_HOME distinct et vous associer au serveur en cours d’exécution."
+    "). Si une app N9 sur une autre machine l’a lancé via SSH, cette app le redémarre : supprimez ou déconnectez cet environnement SSH sur cette machine, ou quittez cette app. Arrêtez ensuite le serveur, puis rouvrez N9. Vous pouvez aussi définir un N9_HOME distinct et vous associer au serveur en cours d’exécution."
   ],
-  "491c3f4560f145ec": [
-    "Un autre serveur N9 (par exemple `t4 serve`, ou un serveur lancé via SSH) utilise ce répertoire N9 (PID ",
+  "4545e6b1de8544d1": [
+    "Un autre serveur N9 (par exemple `n9 serve`, ou un serveur lancé via SSH) utilise ce répertoire N9 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Si une app N9 sur une autre machine l’a lancé via SSH, cette app le redémarre : supprimez ou déconnectez cet environnement SSH sur cette machine, ou quittez cette app. Arrêtez ensuite le serveur, puis rouvrez N9. Vous pouvez aussi définir un T4CODE_HOME distinct et vous associer au serveur en cours d’exécution."
+    "). Si une app N9 sur une autre machine l’a lancé via SSH, cette app le redémarre : supprimez ou déconnectez cet environnement SSH sur cette machine, ou quittez cette app. Arrêtez ensuite le serveur, puis rouvrez N9. Vous pouvez aussi définir un N9_HOME distinct et vous associer au serveur en cours d’exécution."
   ],
   "90ccaf218f2b1927": "Configurer l’enregistrement de l’écran",
   "bec9cd92b8557fb9": "Configurer l’accessibilité",

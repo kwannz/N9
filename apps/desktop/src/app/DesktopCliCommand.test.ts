@@ -130,6 +130,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(installed.launcherPath).toBe(path.join(home, ".t4", "bin", "t4"));
       expect(installed.pathSetup).toEqual({ file: "~/.zshrc", added: false });
       expect(yield* fs.readLink(link)).toBe(path.join(home, ".t4", "bin", "t4"));
+      const alias = path.join(home, ".local", "bin", "n9");
+      expect(yield* fs.readLink(alias)).toBe(path.join(home, ".t4", "bin", "t4"));
       expect((yield* command.install).installedPath).toBe(link);
 
       // Add to PATH appends one line, once, and keeps a final line with no newline intact.
@@ -148,6 +150,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
 
       expect((yield* command.uninstall).installedPath).toBeNull();
       expect(yield* fs.exists(link)).toBe(false);
+      expect(yield* fs.exists(alias)).toBe(false);
       expect(yield* fs.exists(path.join(home, ".t4", "bin", "t4"))).toBe(true);
       // Removed stays removed: first launch never installs again.
       yield* command.installOnFirstLaunch;

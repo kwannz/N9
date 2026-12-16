@@ -39,38 +39,38 @@
   "bc591349dc46f66c": "N9 will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",
   "cc9d37d7e6b321ea": "Falling back to the Windows backend so N9 can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
-  "34a73c7ec78f022b": "Another N9 server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t4 update`. If the older launcher cannot update, run `t4 service uninstall` and optionally reinstall with `t4 service install` from a current CLI. Use `npx t4@latest` if `t4` is missing or outdated, and pass `--base-dir` with the service's N9 home to each command. Then reopen N9. You can also set a separate T4CODE_HOME and pair with the running server.",
-  "37b7728b7e7191ad": [
+  "22070d95c4c48a61": "Another N9 server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n9 update`. If the older launcher cannot update, run `n9 service uninstall` and optionally reinstall with `n9 service install` from a current CLI. Use `npx t4@latest` if `n9` is missing or outdated, and pass `--base-dir` with the service's N9 home to each command. Then reopen N9. You can also set a separate N9_HOME and pair with the running server.",
+  "9e2cae1cf0540360": [
     "The N9 background service is using this N9 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stop it with `t4 service uninstall`, passing `--base-dir` with this N9 home, and reopen N9. You can also set a separate T4CODE_HOME and pair with the running server."
+    "). Stop it with `n9 service uninstall`, passing `--base-dir` with this N9 home, and reopen N9. You can also set a separate N9_HOME and pair with the running server."
   ],
-  "44195a892198aa84": [
+  "f57dc4ccb40527b9": [
     "The N9 background service is using this N9 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stop it with `t4 service uninstall`, passing `--base-dir` with this N9 home, and reopen N9. You can also set a separate T4CODE_HOME and pair with the running server."
+    "). Stop it with `n9 service uninstall`, passing `--base-dir` with this N9 home, and reopen N9. You can also set a separate N9_HOME and pair with the running server."
   ],
-  "ff3eb5976c0c8ea7": [
-    "Another N9 server (for example `t4 serve`, or one started over SSH) is using this N9 home (PID ",
+  "a8dc2ad94764ed83": [
+    "Another N9 server (for example `n9 serve`, or one started over SSH) is using this N9 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). If an N9 app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N9. You can also set a separate T4CODE_HOME and pair with the running server."
+    "). If an N9 app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N9. You can also set a separate N9_HOME and pair with the running server."
   ],
-  "491c3f4560f145ec": [
-    "Another N9 server (for example `t4 serve`, or one started over SSH) is using this N9 home (PID ",
+  "4545e6b1de8544d1": [
+    "Another N9 server (for example `n9 serve`, or one started over SSH) is using this N9 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). If an N9 app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N9. You can also set a separate T4CODE_HOME and pair with the running server."
+    "). If an N9 app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen N9. You can also set a separate N9_HOME and pair with the running server."
   ],
   "90ccaf218f2b1927": "Set up Screen Recording",
   "bec9cd92b8557fb9": "Set up Accessibility",

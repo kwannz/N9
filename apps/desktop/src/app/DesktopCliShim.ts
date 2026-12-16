@@ -201,6 +201,18 @@ export const install = Effect.gen(function* () {
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed t4 launcher", { shimPath });
     }
+    if (windows) {
+      // Windows puts this folder on PATH, so `n9`, the command's new name, needs its own shim.
+      const alias = path.join(path.dirname(shimPath), "n9.cmd");
+      const aliasContent = `@echo off\r\nrem ${MARKER}\r\n"%~dp0t4.cmd" %*\r\n`;
+      const current = yield* fs.readFileString(alias).pipe(Effect.option);
+      if (
+        Option.isNone(current) ||
+        (current.value !== aliasContent && current.value.includes(MARKER))
+      ) {
+        yield* fs.writeFileString(alias, aliasContent);
+      }
+    }
     return Option.some(shimPath);
   }).pipe(
     Effect.catchCause((cause) =>

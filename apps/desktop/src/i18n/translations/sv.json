@@ -43,38 +43,38 @@
   "bc591349dc46f66c": "N9 använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "cc9d37d7e6b321ea": "Faller tillbaka på Windows-backend så att N9 kan öppnas. Aktivera WSL-backend igen under Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "34a73c7ec78f022b": "En annan N9-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t4 update`. Om den äldre startaren inte kan uppdateras, kör `t4 service uninstall` och installera eventuellt om med `t4 service install` från en aktuell CLI. Använd `npx t4@latest` om `t4` saknas eller är inaktuell, och skicka `--base-dir` med tjänstens N9-hem till varje kommando. Öppna sedan N9 igen. Du kan också ange en separat T4CODE_HOME och parkoppla med den körande servern.",
-  "37b7728b7e7191ad": [
+  "22070d95c4c48a61": "En annan N9-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `n9 update`. Om den äldre startaren inte kan uppdateras, kör `n9 service uninstall` och installera eventuellt om med `n9 service install` från en aktuell CLI. Använd `npx t4@latest` om `n9` saknas eller är inaktuell, och skicka `--base-dir` med tjänstens N9-hem till varje kommando. Öppna sedan N9 igen. Du kan också ange en separat N9_HOME och parkoppla med den körande servern.",
+  "9e2cae1cf0540360": [
     "N9:s bakgrundstjänst använder det här N9-hemmet (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stoppa den med `t4 service uninstall` och skicka `--base-dir` med det här N9-hemmet, och öppna sedan N9 igen. Du kan också ange en separat T4CODE_HOME och parkoppla med den körande servern."
+    "). Stoppa den med `n9 service uninstall` och skicka `--base-dir` med det här N9-hemmet, och öppna sedan N9 igen. Du kan också ange en separat N9_HOME och parkoppla med den körande servern."
   ],
-  "44195a892198aa84": [
+  "f57dc4ccb40527b9": [
     "N9:s bakgrundstjänst använder det här N9-hemmet (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stoppa den med `t4 service uninstall` och skicka `--base-dir` med det här N9-hemmet, och öppna sedan N9 igen. Du kan också ange en separat T4CODE_HOME och parkoppla med den körande servern."
+    "). Stoppa den med `n9 service uninstall` och skicka `--base-dir` med det här N9-hemmet, och öppna sedan N9 igen. Du kan också ange en separat N9_HOME och parkoppla med den körande servern."
   ],
-  "ff3eb5976c0c8ea7": [
-    "En annan N9-server (till exempel `t4 serve`, eller en som startats över SSH) använder den här N9-hemkatalogen (PID ",
+  "a8dc2ad94764ed83": [
+    "En annan N9-server (till exempel `n9 serve`, eller en som startats över SSH) använder den här N9-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Om en N9-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från den SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna N9 igen. Du kan också ange en separat T4CODE_HOME och parkoppla med den körande servern."
+    "). Om en N9-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från den SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna N9 igen. Du kan också ange en separat N9_HOME och parkoppla med den körande servern."
   ],
-  "491c3f4560f145ec": [
-    "En annan N9-server (till exempel `t4 serve`, eller en som startats över SSH) använder den här N9-hemkatalogen (PID ",
+  "4545e6b1de8544d1": [
+    "En annan N9-server (till exempel `n9 serve`, eller en som startats över SSH) använder den här N9-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Om en N9-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från den SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna N9 igen. Du kan också ange en separat T4CODE_HOME och parkoppla med den körande servern."
+    "). Om en N9-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från den SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna N9 igen. Du kan också ange en separat N9_HOME och parkoppla med den körande servern."
   ],
   "90ccaf218f2b1927": "Konfigurera skärminspelning",
   "bec9cd92b8557fb9": "Konfigurera hjälpmedel",

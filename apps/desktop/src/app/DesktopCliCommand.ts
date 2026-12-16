@@ -194,6 +194,24 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  /** `n9`, the command's new name, beside our `t4` link; anything already there is left alone. */
+  const linkAlias = Effect.fn("DesktopCliCommand.linkAlias")(
+    function* (directory: string) {
+      const alias = path.join(directory, "n9");
+      if (yield* leadsHere(alias)) return;
+      if (yield* isOurLink(alias)) yield* fs.remove(alias);
+      yield* fs.symlink(launcher, alias);
+    },
+    (effect) => Effect.ignore(effect),
+  );
+  const removeAlias = Effect.fn("DesktopCliCommand.removeAlias")(
+    function* (directory: string) {
+      const alias = path.join(directory, "n9");
+      if (yield* isOurLink(alias)) yield* fs.remove(alias);
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
   const installedAt = Effect.gen(function* () {
     if (windows) {
       if (!(yield* exists(ownedPathMarker))) return Option.none<string>();
@@ -288,14 +306,14 @@ export const make = Effect.gen(function* () {
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.fail(fail(`Could not set up the t4 launcher at ${launcher}.`)),
+        onNone: () => Effect.fail(fail(`Could not set up the n9 launcher at ${launcher}.`)),
         onSome: () => Effect.void,
       }),
     ),
   );
 
   const install: DesktopCliCommand["Service"]["install"] = Effect.gen(function* () {
-    if (!environment.isPackaged) return yield* fail("The t4 command needs an installed app.");
+    if (!environment.isPackaged) return yield* fail("The n9 command needs an installed app.");
     yield* ensureLauncher;
     if (windows) {
       // PATH would split the folder at the `;`, leaving two wrong entries behind.
@@ -311,7 +329,7 @@ export const make = Effect.gen(function* () {
           .writeFileString(pendingPathMarker, `${binDirectory}\n`)
           .pipe(
             Effect.mapError(() =>
-              fail("Could not record t4 on your PATH, so it was left unchanged."),
+              fail("Could not record n9 on your PATH, so it was left unchanged."),
             ),
           );
         // PowerShell can fail after setting PATH (e.g. on the change notification), so the pending
@@ -334,7 +352,7 @@ export const make = Effect.gen(function* () {
       if (!present || (!(yield* exists(ownedPathMarker)) && (yield* exists(pendingPathMarker)))) {
         yield* fs
           .writeFileString(ownedPathMarker, `${binDirectory}\n`)
-          .pipe(Effect.mapError(() => fail("Added t4 to your PATH but could not record it.")));
+          .pipe(Effect.mapError(() => fail("Added n9 to your PATH but could not record it.")));
         yield* fs.remove(pendingPathMarker).pipe(Effect.ignore);
       }
       return yield* state;
@@ -343,7 +361,10 @@ export const make = Effect.gen(function* () {
     const replaced = Option.getOrUndefined(yield* installedAt);
     if (replaced !== undefined) {
       const target = yield* fs.readLink(replaced).pipe(Effect.option);
-      if (Option.getOrUndefined(target) === launcher) return yield* state;
+      if (Option.getOrUndefined(target) === launcher) {
+        yield* linkAlias(path.dirname(replaced));
+        return yield* state;
+      }
     }
     const shadowedBy = yield* foreignFirstOnPath;
     // Our own link into another N9 home runs first too; it is the one this install updates.
@@ -389,7 +410,9 @@ export const make = Effect.gen(function* () {
       if (!linked) continue;
       if (replaced !== undefined && replaced !== link) {
         yield* fs.remove(replaced).pipe(Effect.ignore);
+        yield* removeAlias(path.dirname(replaced));
       }
+      yield* linkAlias(directory);
       return yield* state;
     }
     return yield* fail(
@@ -415,6 +438,7 @@ export const make = Effect.gen(function* () {
       if (yield* isOurLink(link)) {
         yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
       }
+      yield* removeAlias(directory);
     }
     return yield* state;
   }).pipe(Effect.withSpan("desktop.cliCommand.uninstall"));
@@ -424,10 +448,10 @@ export const make = Effect.gen(function* () {
   const addToPath: DesktopCliCommand["Service"]["addToPath"] = Effect.gen(function* () {
     const installed = yield* installedAt;
     if (Option.isNone(installed) || !(yield* leadsHere(installed.value))) {
-      return yield* fail("Install the t4 command first.");
+      return yield* fail("Install the n9 command first.");
     }
     const setup = startupLine(installed.value);
-    if (setup === undefined) return yield* fail("N9 cannot add t4 to this shell's PATH.");
+    if (setup === undefined) return yield* fail("N9 cannot add n9 to this shell's PATH.");
     const shadowedBy = yield* foreignFirstOnPath;
     if (Option.isSome(shadowedBy)) {
       return yield* fail(`Another t4 at ${shadowedBy.value} runs first; N9 leaves it in place.`);
@@ -437,7 +461,7 @@ export const make = Effect.gen(function* () {
         Effect.andThen(
           fs.writeFileString(setup.path, `\n# Added by N9\n${setup.line}\n`, { flag: "a" }),
         ),
-        Effect.mapError(() => fail(`Could not add t4 to ${setup.file}.`)),
+        Effect.mapError(() => fail(`Could not add n9 to ${setup.file}.`)),
       );
     }
     return yield* state;
@@ -445,7 +469,13 @@ export const make = Effect.gen(function* () {
 
   const installOnFirstLaunch: DesktopCliCommand["Service"]["installOnFirstLaunch"] = Effect.gen(
     function* () {
-      if (!environment.isPackaged || (yield* exists(firstLaunchMarker))) return;
+      if (!environment.isPackaged) return;
+      // A link from before the rename gains `n9` beside it on the next launch.
+      const linked = windows ? Option.none<string>() : yield* installedAt;
+      if (Option.isSome(linked) && (yield* leadsHere(linked.value))) {
+        yield* linkAlias(path.dirname(linked.value));
+      }
+      if (yield* exists(firstLaunchMarker)) return;
       // Mark first so a failed or removed install is never retried behind the user's back.
       yield* fs.writeFileString(firstLaunchMarker, "");
       if (!freshInstall) {
