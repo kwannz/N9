@@ -139,6 +139,7 @@ test(
     try {
       await runPromise(settings.seed);
       await t4.open("/settings/providers?instanceId=codex");
+      await screen.getByRole("button", "Models", { exact: true }).tap();
       await expect(screen.getByRole("button", "Edit model-a", { exact: true })).toBeVisible();
 
       const before = await saveReplies();

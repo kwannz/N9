@@ -54,7 +54,11 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t4,
     await expect(screen.getByRole("option", /^First checkout/)).toBeVisible();
     await screen.getByRole("option", /^Second checkout/).tap();
     await screen.getByRole("button", /^Move to /).tap();
-    await screen.getByText(/^This thread continues on /).waitFor();
+    // The client follows the moved thread to where it continues, so its move notice is the sync point.
+    await screen
+      .getByText(/^Thread moved/)
+      .first()
+      .waitFor();
     await runPromise(
       Effect.gen(function* () {
         const destination = yield* rpcClient(SECOND_HOME, host);

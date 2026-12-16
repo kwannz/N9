@@ -89,7 +89,9 @@ export interface ResolvedPeerLink {
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
-export const LINK_CLIENT_NAME_PREFIX = "T4 · ";
+export const LINK_CLIENT_NAME_PREFIX = "N9 · ";
+/** Peers from before the rename still sign in under this prefix. */
+export const LEGACY_LINK_CLIENT_NAME_PREFIX = "T4 · ";
 
 /**
  * Links from this environment to others. Linking signs this environment in to
