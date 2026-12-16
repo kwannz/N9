@@ -71,8 +71,11 @@ test(
     });
 
     await t4.open(thread);
-    await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
-    const picker = browser.locator("[data-chat-provider-model-picker]");
+    await screen
+      .getByRole("navigation", "Threads")
+      .getByRole("button", "New thread in demo", { exact: true })
+      .tap();
+    const picker = browser.locator("[data-chat-provider-model-picker]").first();
     await picker.tap();
     await screen.getByPlaceholder("Search models...").fill("Multi turn");
     await browser.keyboard.down("Shift");
