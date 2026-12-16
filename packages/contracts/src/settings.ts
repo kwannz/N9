@@ -1294,6 +1294,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "requirementsModelSelection",
   "builderModelSelection",
   "interrogateModelSelection",
+  "subagentModelSelection",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1343,6 +1344,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   requirementsModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   builderModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   interrogateModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  subagentModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1373,6 +1375,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "requirementsModelSelection",
   "builderModelSelection",
   "interrogateModelSelection",
+  "subagentModelSelection",
 ]);
 
 /** Reclaimable bytes from which the offline `t4 doctor` repair is worth suggesting. */
@@ -1636,6 +1639,10 @@ export const ServerSettings = Schema.Struct({
   ),
   /** 对抗核验与评审（interrogate）所用的模型选择；null 表示未指定。 */
   interrogateModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Model for `delegate_task` children that name none; null inherits the parent thread's model. */
+  subagentModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
@@ -2411,6 +2418,7 @@ export const ServerSettingsPatch = Schema.Struct({
   requirementsModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   builderModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   interrogateModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  subagentModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideInstructions: Schema.optionalKey(TrimmedString),
   pullRequestMergeMethod: Schema.optionalKey(Schema.NullOr(PullRequestMergeMethod)),
   observability: Schema.optionalKey(

@@ -797,6 +797,10 @@
       "types": "./src/pullRequestList.ts",
       "default": "./src/pullRequestList.ts"
     },
+    "./subagent-model": {
+      "types": "./src/subagentModel.ts",
+      "default": "./src/subagentModel.ts"
+    },
     "./model-traits": {
       "types": "./src/modelTraits.ts",
       "default": "./src/modelTraits.ts"
