@@ -31,7 +31,7 @@ The keyword and Ultracode work only for messages you type yourself. Scheduled ta
 
 ## Process mode
 
-Each thread has a **Process mode** toggle in its header, shown only while Workflows is on. On (the default) lets an ordinary message start a process automatically; off sends messages to ordinary chat. The choice is per thread and persists; explicit process commands still work while it is off.
+Each thread has a **Process mode** toggle in its header, shown only while Workflows is on. On (the default) lets an ordinary message start a process automatically; off sends messages to ordinary chat. The choice is per thread and persists; explicit process commands still work while it is off. If no text model can classify the message, or classification fails, the message is sent to ordinary chat with a notice.
 
 ## Approval
 

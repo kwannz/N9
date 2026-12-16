@@ -589,31 +589,31 @@ describe("automatic process routing", () => {
     }),
   );
 
-  effectIt.effect("asks with a classifier-unavailable notice instead of silent dispatch", () =>
+  effectIt.effect("delivers the message with a notice when no classifier is available", () =>
     Effect.gen(function* () {
       const { deps, calls } = harness({ noClassifier: true });
       const outcome = yield* autoRouteMessage(message(), deps);
-      expect(outcome).toEqual({ kind: "asked", sequence: 9 });
+      expect(outcome).toEqual({ kind: "dispatch" });
       expect(calls.classify).toBe(0);
       expect(calls.starts).toHaveLength(0);
       expect(calls.notices).toHaveLength(1);
-      expect(calls.notices[0]?.commandId).toBe("process-notice:command-1");
+      expect(calls.notices[0]?.commandId).toBe("process-fallback-notice:command-1");
+      expect(calls.notices[0]?.text).toContain("sent as an ordinary message");
       expect(calls.notices[0]?.text).toContain("/greenfield");
-      expect(calls.notices[0]?.text).toContain("Process mode");
     }),
   );
 
-  effectIt.effect("asks with a failure notice when the classifier call fails", () =>
+  effectIt.effect("delivers the message with a notice when the classifier call fails", () =>
     Effect.gen(function* () {
       const { deps, calls } = harness({ answers: [new Error("endpoint down"), "bug-fix"] });
       const outcome = yield* autoRouteMessage(message(), deps);
-      expect(outcome).toEqual({ kind: "asked", sequence: 9 });
+      expect(outcome).toEqual({ kind: "dispatch" });
       expect(calls.classify).toBe(1);
       expect(calls.starts).toHaveLength(0);
       expect(calls.notices).toHaveLength(1);
-      expect(calls.notices[0]?.commandId).toBe("process-notice:command-1");
+      expect(calls.notices[0]?.commandId).toBe("process-fallback-notice:command-1");
       expect(calls.notices[0]?.text).toContain("failed");
-      expect(calls.notices[0]?.text).toContain("/greenfield");
+      expect(calls.notices[0]?.text).toContain("sent as an ordinary message");
     }),
   );
 
@@ -840,7 +840,7 @@ describe("automatic process routing", () => {
         if (!candidate) {
           expectedKind = "dispatch";
         } else if (sample.providerFailsFirst) {
-          expectedKind = "asked";
+          expectedKind = "dispatch";
           expectedClassify = 1;
         } else {
           const first = sample.answers[0];
@@ -864,7 +864,9 @@ describe("automatic process routing", () => {
         );
         expect(outcome.kind).toBe(expectedKind);
         expect(calls.starts).toHaveLength(expectedRoute === undefined ? 0 : 1);
-        expect(calls.notices).toHaveLength(expectedKind === "dispatch" ? 0 : 1);
+        expect(calls.notices).toHaveLength(
+          expectedKind === "dispatch" && !(candidate && sample.providerFailsFirst) ? 0 : 1,
+        );
         if (expectedRoute !== undefined) {
           expect(calls.starts[0]).toEqual({
             workflow: `process-${expectedRoute}`,

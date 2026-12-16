@@ -1,7 +1,7 @@
 // 职责：普通人类聊天消息的自动路由与显式流程命令拦截：先处理 8 条显式命令，否则一次分类；
 // 合法流程走服务端富化启动并回执通知，空工作区确定性路由 greenfield，禁止静默 direct 逃逸。
 // 边界：只做决策与编排；分类器、启动管线与消息落库由调用方注入（生产见 ws.ts）。
-// 不变量：同一 commandId 不重复分类或启动；非法分类绝不猜流程，也不把原文当普通回合偷偷发出去。
+// 不变量：同一 commandId 不重复分类或启动；非法分类绝不猜流程；分类器缺失/失败时带通知降级为普通回合，不吞输入。
 
 import {
   CommandId,
@@ -264,6 +264,10 @@ const askHumanNotice = (): string =>
 const noticeCommandId = (commandId: CommandId): CommandId =>
   CommandId.make(`process-notice:${commandId}`);
 
+// 不计入 hasHandledReceipt：通知落库后若普通回合未写成，重试仍要把消息发出去。
+const fallbackNoticeCommandId = (commandId: CommandId): CommandId =>
+  CommandId.make(`process-fallback-notice:${commandId}`);
+
 const kickoffCommandId = (commandId: CommandId): CommandId =>
   CommandId.make(`process-kickoff:${commandId}`);
 
@@ -290,10 +294,10 @@ const attachmentsNoticeText = (): string =>
   "Process mode does not carry binary attachments into isolated sub-phases. Switch `Process mode: off` in the thread header to send attachments, or describe the task in text.";
 
 const classifierUnavailableNoticeText = (): string =>
-  "Process mode could not classify this message because no text classification model is available. Send an explicit process command such as `/greenfield`, or turn off Process mode in the thread header.";
+  "Process mode could not classify this message because no text classification model is available, so it was sent as an ordinary message. To start a process, send an explicit process command such as `/greenfield`.";
 
 const classifierFailedNoticeText = (): string =>
-  "Process mode could not classify this message because the classification request failed. Send an explicit process command such as `/greenfield`, or turn off Process mode in the thread header.";
+  "Process mode could not classify this message because the classification request failed, so it was sent as an ordinary message. To start a process, send an explicit process command such as `/greenfield`.";
 
 const refusedNoticeText = (reason: string, withGuidance: boolean): string =>
   withGuidance
@@ -415,7 +419,8 @@ const routeExplicit = Effect.fn("process.routeExplicit")(function* <E>(
 
 /**
  * 自动路由入口。显式流程命令绕过流程模式/Scratch/分类器直接启动；普通消息在流程模式下
- * 禁止静默 direct：空工作区直接 greenfield，分类不可用/失败/准入拒绝都发通知并停下问人。
+ * 禁止静默 direct：空工作区直接 greenfield，非法分类/准入拒绝发通知并停下问人；
+ * 分类不可用或失败则发通知后按普通回合投递，用户输入不能丢。
  */
 export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* <E>(
   command: OrchestrationV2Command,
@@ -465,15 +470,18 @@ export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* 
     return yield* startAndReport(command, deps, "greenfield", "process-greenfield", task, true);
   }
 
+  const dispatchWithNotice = (title: string, text: string) =>
+    postProcessNotice(deps, command, title, text, fallbackNoticeCommandId(command.commandId)).pipe(
+      Effect.ignore,
+      Effect.as({ kind: "dispatch" } as const),
+    );
+
   const classifier = yield* deps.classifier(command.threadId);
   if (classifier === null) {
-    const notice = yield* postProcessNotice(
-      deps,
-      command,
+    return yield* dispatchWithNotice(
       "Process mode needs a text classifier",
       classifierUnavailableNoticeText(),
     );
-    return { kind: "asked", sequence: notice.sequence } as const;
   }
   const classifyTask =
     thread.workspaceState === "template"
@@ -499,13 +507,7 @@ export const autoRouteMessage = Effect.fn("process.autoRouteMessage")(function* 
     return yield* startAndReport(command, deps, decision.route, workflow, task, true);
   }
   if (providerFailed) {
-    const notice = yield* postProcessNotice(
-      deps,
-      command,
-      "Process classification failed",
-      classifierFailedNoticeText(),
-    );
-    return { kind: "asked", sequence: notice.sequence } as const;
+    return yield* dispatchWithNotice("Process classification failed", classifierFailedNoticeText());
   }
 
   // 两次都拿到答案但都不在枚举内：不猜、不发原文，问人。
