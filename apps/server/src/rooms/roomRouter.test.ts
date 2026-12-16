@@ -6,6 +6,7 @@ import * as fc from "fast-check";
 import {
   BotId,
   MessageId,
+  ProjectId,
   RoomMemberId,
   RuntimeMode,
   isRuntimeModeAbove,
@@ -167,6 +168,37 @@ describe("room router", () => {
       assert.lengthOf(routed.state.pending, 0);
       const drained = drain(routed.state, () => true);
       assert.lengthOf(drained.committed, 0);
+    }),
+  );
+
+  it.effect("allowSelf lets a bot tell itself but keeps every other refusal", () =>
+    Effect.sync(() => {
+      const red = BOTS[0]!;
+      const selfTell = (state: RoomRouteState, allowSelf: boolean) =>
+        applyBotDelivery(state, {
+          tool: "tell",
+          sourceKey: `self:${allowSelf}`,
+          sourceMessageId: MessageId.make("message:self"),
+          target: red,
+          author: { kind: "bot", botId: red.botId!, name: red.name },
+          authorMemberId: red.memberId,
+          authorRuntimeMode: "full-access",
+          text: "continue in docs",
+          envelopeText: "continue in docs",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          epoch: state.epoch,
+          projectId: ProjectId.make("project:docs"),
+          allowSelf,
+        });
+      const open = emptyRoomRouteState("room:self", 5);
+      assert.strictEqual(selfTell(open, false).refusal, "same_member");
+      const moved = selfTell(open, true);
+      assert.isNull(moved.refusal);
+      assert.strictEqual(moved.state.pending[0]?.targetMemberId, red.memberId);
+      assert.strictEqual(moved.state.pending[0]?.projectId, "project:docs");
+      assert.strictEqual(selfTell(stopRoom(open), true).refusal, "paused");
+      const full = { ...open, handoffCount: 5 };
+      assert.strictEqual(selfTell(full, true).refusal, "limit");
     }),
   );
 

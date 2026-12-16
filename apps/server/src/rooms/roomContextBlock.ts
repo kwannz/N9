@@ -17,6 +17,14 @@ export interface RoomContextMember {
   readonly runtimeModeLimit?: string;
 }
 
+export interface RoomContextFolder {
+  readonly projectId: string;
+  readonly name: string;
+  readonly home: boolean;
+  /** The folder this delivery runs in. */
+  readonly current: boolean;
+}
+
 export interface RoomContextIdentity {
   readonly roomId: string;
   readonly roomName: string;
@@ -34,6 +42,10 @@ export interface RoomContextIdentity {
    * own items; older callers that render a representative block omit it and keep the room-wide view.
    */
   readonly memberId?: string;
+  /** The room's folders, home first; omitted by callers that predate multi-folder rooms. */
+  readonly folders?: ReadonlyArray<RoomContextFolder>;
+  /** An admin bot may name any folder of the environment, not only the room's. */
+  readonly admin?: boolean;
 }
 
 /** A server-generated pointer; it must name a message in this room's timeline (I41). */
@@ -123,7 +135,7 @@ export function compareText(left: string, right: string): number {
  */
 export function escapeEnvelopeBody(text: string): string {
   return text.replace(
-    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|state|summary)))/giu,
+    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|folders|state|summary)))/giu,
     "&lt;",
   );
 }
@@ -213,7 +225,42 @@ function renderPin(pin: RoomPin): string {
   ].join("\n");
 }
 
-function renderFixed(identity: RoomContextIdentity): string {
+/** Home first, then the current folder, so trimming the tail never hides either. */
+function orderedFolders(identity: RoomContextIdentity): ReadonlyArray<RoomContextFolder> {
+  const folders = identity.folders ?? [];
+  return [
+    ...folders.filter((folder) => folder.home),
+    ...folders.filter((folder) => !folder.home && folder.current),
+    ...folders.filter((folder) => !folder.home && !folder.current),
+  ];
+}
+
+function renderFolders(identity: RoomContextIdentity, shown: number): ReadonlyArray<string> {
+  const folders = orderedFolders(identity);
+  if (folders.length === 0 && identity.admin !== true) return [];
+  const listed = folders.slice(0, Math.max(1, shown)).map((folder) => {
+    const marks = [
+      folder.projectId,
+      ...(folder.home ? ["home"] : []),
+      ...(folder.current ? ["current"] : []),
+    ];
+    return `${escapeContextText(folder.name)} (${marks.join(", ")})`;
+  });
+  const hidden = folders.length - listed.length;
+  return [
+    "<room_folders>",
+    `folders: ${[...listed, ...(hidden > 0 ? [`+${hidden} more`] : [])].join("; ")}`,
+    ...(identity.admin === true
+      ? ["You are an admin bot: you may name any folder in this environment."]
+      : []),
+    "</room_folders>",
+  ];
+}
+
+function renderFixed(
+  identity: RoomContextIdentity,
+  shownFolders = identity.folders?.length ?? 0,
+): string {
   const roster = identity.members
     .toSorted(
       (left, right) =>
@@ -238,6 +285,7 @@ function renderFixed(identity: RoomContextIdentity): string {
     "<room_roster>",
     ...roster,
     "</room_roster>",
+    ...renderFolders(identity, shownFolders),
     "</room_context>",
   ].join("\n");
 }
@@ -358,15 +406,26 @@ function selectUnits(
 function renderFixedWithinBudget(identity: RoomContextIdentity, maxBytes: number): string {
   const full = renderFixed(identity);
   if (utf8Bytes(full) <= maxBytes) return full;
+  // A long folder list gives way first, down to the home and current folders plus a "+N more" tail.
+  let shown = identity.folders?.length ?? 0;
+  const minimumShown = Math.max(
+    1,
+    (identity.folders ?? []).filter((folder) => folder.home || folder.current).length,
+  );
+  while (shown > minimumShown) {
+    shown -= 1;
+    const candidate = renderFixed(identity, shown);
+    if (utf8Bytes(candidate) <= maxBytes) return candidate;
+  }
   // Persona is free text; cut it at a character boundary before wrapping so the envelope stays whole.
   const persona = identity.persona;
   let keep = persona.length;
   while (keep > 0) {
-    const candidate = renderFixed({ ...identity, persona: persona.slice(0, keep) });
+    const candidate = renderFixed({ ...identity, persona: persona.slice(0, keep) }, shown);
     if (utf8Bytes(candidate) <= maxBytes) return candidate;
     keep -= Math.max(1, Math.floor((utf8Bytes(candidate) - maxBytes) / 4));
   }
-  const minimal = renderFixed({ ...identity, persona: "", members: [] });
+  const minimal = renderFixed({ ...identity, persona: "", members: [] }, shown);
   // An absurd budget below even the skeleton yields no block rather than a split envelope.
   return utf8Bytes(minimal) <= maxBytes ? minimal : "";
 }

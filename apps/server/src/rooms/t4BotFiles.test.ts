@@ -17,6 +17,8 @@ import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { readBotNotes } from "./botNotes.ts";
 import * as RoomService from "./RoomService.ts";
 import {
@@ -546,6 +548,8 @@ describe("t4 bot UI and disk writeback", () => {
           Layer.provide(database),
           Layer.provide(secureRandom),
           Layer.provide(threads),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(ProviderRegistry.layerEmpty),
         );
         yield* Effect.gen(function* () {
           yield* runMigrations();
@@ -691,6 +695,8 @@ describe("t4 bot sync security, watermarks, and bidirectional notes", () => {
       Layer.provide(database),
       Layer.provide(secureRandom),
       Layer.provide(threads),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(ProviderRegistry.layerEmpty),
     );
     return { database, roomLayer };
   };

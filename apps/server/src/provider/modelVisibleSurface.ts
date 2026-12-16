@@ -510,6 +510,11 @@ const roomContextSampleInput = (budget?: {
       { memberId: "human:host", name: "You", kind: "human" },
       { memberId: "bot:sample", name: "sample", kind: "bot" },
     ],
+    folders: [
+      { projectId: "project:app", name: "app", home: true, current: false },
+      { projectId: "project:docs", name: "docs", home: false, current: true },
+    ],
+    admin: true,
   },
   ledger: {
     items: [

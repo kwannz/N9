@@ -50,6 +50,8 @@ import {
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as RoomService from "./RoomService.ts";
 import { appendRoomPin, readRoomPins, ROOM_PIN_MAX_COUNT } from "./roomPins.ts";
 import { buildRoomSummary } from "./roomSummary.ts";
@@ -323,6 +325,8 @@ const withHarness = <A, E>(
       Layer.provide(threads),
       Layer.provide(database),
       Layer.provide(secureRandom),
+      Layer.provide(ServerSettings.layerTest({ defaultModelSelection: model })),
+      Layer.provide(ProviderRegistry.layerEmpty),
     );
     return yield* Effect.gen(function* () {
       yield* runMigrations();
@@ -3741,3 +3745,301 @@ it.effect("exposes rebuildSummary, rotateMemberSession and isolated context bloc
     NodeFS.rmSync(db.dir, { recursive: true, force: true });
   }),
 );
+
+const docsProject = "project:docs" as never;
+
+const insertProject = (sql: SqlClient.SqlClient, id: string, title: string) =>
+  sql`
+    INSERT OR REPLACE INTO projection_projects (
+      project_id, title, workspace_root, default_model_selection_json, scripts_json,
+      created_at, updated_at, deleted_at
+    ) VALUES (
+      ${id}, ${title}, ${NodePath.join(NodeOS.tmpdir(), id.replace(":", "-"))}, NULL, '[]',
+      '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL
+    )
+  `;
+
+const seedFolders = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* insertProject(sql, projectId, "Rooms");
+  yield* insertProject(sql, docsProject, "Docs");
+});
+
+const urlHandoff = {
+  done: "drafted the change",
+  evidence: [{ kind: "url" as const, url: "https://example.com/pr/1" }],
+  openQuestions: [],
+  nextStep: "continue",
+};
+
+describe("multi-folder rooms and admin bots", () => {
+  it.effect("keeps a normal bot to the room's folders and reuses its thread per folder", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const { roomId } = yield* seed(harness.rooms, 10);
+          const refused = yield* harness.rooms
+            .ask({
+              room: "daily",
+              target: "blue",
+              question: "docs?",
+              folder: "Docs",
+              threadId: redThread,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "folder_not_allowed");
+          assert.include(refused.message, "Rooms (project:rooms)");
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+
+          yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
+          const asked = yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "docs?",
+            folder: "docs",
+            threadId: redThread,
+          });
+          assert.strictEqual(asked.status, "delivered");
+          const creates = yield* Ref.get(harness.threadCreates);
+          assert.lengthOf(creates, 1);
+          assert.strictEqual(creates[0]!.projectId, docsProject);
+          assert.strictEqual(creates[0]!.title, "blue · daily · Docs");
+          const docsThread = creates[0]!.threadId;
+          assert.strictEqual((yield* Ref.get(harness.dispatched)).at(-1)?.threadId, docsThread);
+          const blue = (yield* harness.rooms.getRoom(roomId)).members.find(
+            (member) => member.name === "blue",
+          )!;
+          assert.strictEqual(blue.threadId, docsThread);
+          assert.sameMembers(
+            blue.threads.map((thread) => thread.threadId),
+            [blueThread, docsThread],
+          );
+
+          yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "again?",
+            folder: "project:docs",
+            threadId: redThread,
+          });
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+          assert.strictEqual((yield* Ref.get(harness.dispatched)).at(-1)?.threadId, docsThread);
+          // The bot's tools still work from its new folder thread.
+          assert.isTrue(yield* harness.rooms.isMemberThread(docsThread));
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("lets an admin bot work in any project", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const { blue } = yield* seed(harness.rooms, 10);
+          yield* harness.rooms.updateBot({ botId: blue.id, admin: true });
+          const told = yield* harness.rooms.tell({
+            room: "daily",
+            target: "blue",
+            handoff: urlHandoff,
+            folder: "Docs",
+            threadId: redThread,
+          });
+          assert.strictEqual(told.status, "delivered");
+          const creates = yield* Ref.get(harness.threadCreates);
+          assert.lengthOf(creates, 1);
+          assert.strictEqual(creates[0]!.projectId, docsProject);
+          const missing = yield* harness.rooms
+            .ask({
+              room: "daily",
+              target: "blue",
+              question: "?",
+              folder: "Nowhere",
+              threadId: redThread,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(missing), "not_found");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "moves a bot to another folder when it tells itself, and refuses other self-calls",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const { roomId } = yield* seed(harness.rooms, 10);
+            yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
+            const selfCall = (input: { readonly tool: "ask" | "tell"; readonly folder?: string }) =>
+              (input.tool === "ask"
+                ? harness.rooms.ask({
+                    room: "daily",
+                    target: "red",
+                    question: "?",
+                    threadId: redThread,
+                    ...(input.folder === undefined ? {} : { folder: input.folder }),
+                  })
+                : harness.rooms.tell({
+                    room: "daily",
+                    target: "red",
+                    handoff: urlHandoff,
+                    threadId: redThread,
+                    ...(input.folder === undefined ? {} : { folder: input.folder }),
+                  })
+              ).pipe(Effect.flip, Effect.map(errorCode));
+            assert.strictEqual(yield* selfCall({ tool: "tell" }), "invalid_request");
+            assert.strictEqual(
+              yield* selfCall({ tool: "tell", folder: "Rooms" }),
+              "invalid_request",
+            );
+            assert.strictEqual(yield* selfCall({ tool: "ask", folder: "Docs" }), "invalid_request");
+            const moved = yield* harness.rooms.tell({
+              room: "daily",
+              target: "red",
+              handoff: urlHandoff,
+              folder: "Docs",
+              threadId: redThread,
+            });
+            assert.strictEqual(moved.status, "delivered");
+            const creates = yield* Ref.get(harness.threadCreates);
+            assert.lengthOf(creates, 1);
+            assert.strictEqual(creates[0]!.projectId, docsProject);
+            const red = (yield* harness.rooms.getRoom(roomId)).members.find(
+              (member) => member.name === "red",
+            )!;
+            assert.strictEqual(red.threadId, creates[0]!.threadId);
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("never removes the home folder, nor a folder with queued work", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const { roomId } = yield* seed(harness.rooms, 10);
+          yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
+          const home = yield* harness.rooms.removeFolder({ roomId, projectId }).pipe(Effect.flip);
+          assert.strictEqual(errorCode(home), "invalid_request");
+          yield* Ref.set(harness.busy, new Set([blueThread]));
+          const queued = yield* harness.rooms.tell({
+            room: "daily",
+            target: "blue",
+            handoff: urlHandoff,
+            folder: "Docs",
+            threadId: redThread,
+          });
+          assert.strictEqual(queued.status, "queued");
+          const busyFolder = yield* harness.rooms
+            .removeFolder({ roomId, projectId: docsProject })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(busyFolder), "conflict");
+          assert.deepStrictEqual((yield* harness.rooms.getRoom(roomId)).room.folders, [
+            projectId,
+            docsProject,
+          ]);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("rooms without a host thread first", () => {
+  it.effect("creates a standalone room's host thread with the project's defaults", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const room = yield* harness.rooms.createRoom({
+            name: "standalone",
+            projectId,
+            folders: [docsProject],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+          });
+          const creates = yield* Ref.get(harness.threadCreates);
+          assert.lengthOf(creates, 1);
+          assert.strictEqual(creates[0]!.title, "standalone");
+          assert.strictEqual(creates[0]!.projectId, projectId);
+          assert.deepStrictEqual(creates[0]!.modelSelection, model);
+          assert.strictEqual(room.room.hostThreadId, creates[0]!.threadId);
+          assert.deepStrictEqual(room.room.folders, [projectId, docsProject]);
+          assert.strictEqual(room.members.find((member) => member.kind === "human")?.name, "You");
+          const unknown = yield* harness.rooms
+            .createRoom({
+              name: "nowhere",
+              projectId,
+              folders: ["project:missing" as never],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(unknown), "not_found");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("summons a mentioned bot into the thread's room once per command", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* harness.rooms.createBot({
+            name: "red",
+            persona: "reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const nobody = yield* harness.rooms
+            .summon({ threadId: hostThread, text: "hello" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(nobody), "invalid_request");
+          assert.lengthOf(yield* harness.rooms.listRooms(), 0);
+
+          const first = yield* harness.rooms.summon({
+            threadId: hostThread,
+            text: "@red please look",
+            commandId: "summon-1",
+          });
+          assert.strictEqual(first.room.room.hostThreadId, hostThread);
+          assert.strictEqual(first.room.room.name, "Room host");
+          const red = first.room.members.find((member) => member.name === "red");
+          assert.isDefined(red);
+          assert.deepStrictEqual(first.post.recipients, [red!.memberId]);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+
+          const retry = yield* harness.rooms.summon({
+            threadId: hostThread,
+            text: "@red please look",
+            commandId: "summon-1",
+          });
+          assert.strictEqual(retry.room.room.id, first.room.room.id);
+          assert.lengthOf(yield* harness.rooms.listRooms(), 1);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+
+          const fromBot = yield* harness.rooms
+            .summon({ threadId: red!.threadId, text: "@red hi" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(fromBot), "invalid_request");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});

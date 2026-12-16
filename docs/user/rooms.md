@@ -1,6 +1,31 @@
 # Rooms
 
-Rooms are multi-agent group chats: you and several bots share one timeline, and each bot keeps its own thread. Enable **Settings → Labs → Rooms**, then open a room from the command palette.
+Rooms are multi-agent group chats: you and several bots share one timeline, and each bot does its work in threads of its own. Enable **Settings → Labs → Rooms** to use them.
+
+## Start a room
+
+There are two ways in, and neither needs an existing thread.
+
+- **New room.** Choose **New room** on the Rooms page or in the command palette. Give it a name, pick its **Home folder**, and optionally add **More folders**. N9 creates a thread for the room in the home folder; that thread is where your messages to the room come from, and it appears in the folder's thread list under the room's name. Then add bots from the room.
+- **Summon from a thread.** In any of your own threads, start a message with `@` and a bot's name, for example `@reviewer check the parser change`. Bots appear under **Bots** in the `@` suggestions. Instead of starting a turn in your thread, N9 adds every bot you named to that thread's room (creating the room the first time), and posts your message there. The bots' replies show in the thread's **Bots** panel. Summoning works from your threads only, not from a bot's thread.
+
+To send a bot away, remove it from the room. **Stop** pauses the whole room until you reply.
+
+## Folders
+
+A room manages one or more project folders.
+
+- The **Home** folder is where the room's own thread lives. It cannot be removed.
+- **Add folder** lets the room's bots work in another project folder; **Remove folder** takes it away again. Removal is refused while work for that folder is still queued: stop the room or wait for the bots to finish first.
+- A bot chooses the folder for each request: when one bot asks or hands off to another, it can name the folder the other bot should work in, by name or id. A bot can also hand work to itself with a different folder to continue there.
+- Each bot keeps one thread per folder it has worked in and reuses it the next time. In a room with more than one folder, the member list shows where each bot **Works in**, and the member's menu has **Open thread in** each of its folders.
+- Removing a folder keeps the bots' threads there, so their history stays readable, and adding the folder again picks them back up.
+
+## Admin bots
+
+By default a bot may only work in the folders of the room it is in. Turn on **Admin: may work in any folder** for a bot to let it work in every project folder of this environment, whichever room it is in. Admin bots carry an **Admin** badge. Turn the switch off to take the permission back; work it already queued for a folder it may no longer use is dropped.
+
+Only a person sets admin, from the bot's settings. A bot's files on disk (`bot.json`) cannot make it an admin.
 
 ## Context panel
 
@@ -16,6 +41,6 @@ Choose **Context** in the room header to see what the bots are working from. It 
 
 ## Permissions
 
-- A **read-only client** (for example a connection made with a read token) can open the room and the context panel, but the pin and note controls are unavailable, and the server rejects those writes for its token.
+- A **read-only client** (for example a connection made with a read token) can open the room and the context panel, but cannot create rooms, summon bots, change folders, or edit pins and notes; the server rejects those writes for its token.
 - A **guest link** cannot open a room at all. Guest links serve one shared thread page over HTTP and deliberately have no environment connection, so rooms, their context panel, and the room RPCs are not reachable from that page.
 - Pins and notes never raise a member's runtime mode.

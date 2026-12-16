@@ -4,6 +4,7 @@
 import type {
   BotId,
   MessageId,
+  ProjectId,
   RoomHumanUtterance,
   RoomMemberId,
   RoomMessageAuthor,
@@ -88,7 +89,7 @@ export const emptyRoomRouteState = (roomId: string, handoffLimit: number): RoomR
 });
 
 /** Stable 64-bit FNV-1a over the delivery identity; ids only need uniqueness, not secrecy. */
-function fnv1aHex(value: string): string {
+export function fnv1aHex(value: string): string {
   let hash = 0xcbf29ce484222325n;
   for (let index = 0; index < value.length; index += 1) {
     hash ^= BigInt(value.charCodeAt(index));
@@ -249,11 +250,17 @@ export function applyBotDelivery(
     readonly handoff?: RoomTellHandoff | undefined;
     readonly createdAt: string;
     readonly epoch: number;
+    /** The folder the target works in for this delivery; absent means its current thread. */
+    readonly projectId?: ProjectId | undefined;
+    /** A bot handing work to itself in another folder; the caller decides when that is allowed. */
+    readonly allowSelf?: boolean;
   },
 ): RoomRouteResult {
   if (state.paused) return { state, refusal: "paused" };
   if (input.epoch !== state.epoch) return { state, refusal: "stale" };
-  if (input.target.memberId === input.authorMemberId) return { state, refusal: "same_member" };
+  if (input.target.memberId === input.authorMemberId && input.allowSelf !== true) {
+    return { state, refusal: "same_member" };
+  }
   if (state.handoffCount >= state.handoffLimit) {
     return { state: pauseAtHandoffLimit(state), refusal: "limit" };
   }
@@ -290,6 +297,7 @@ export function applyBotDelivery(
     sourceKey,
     sourceMessageId: input.sourceMessageId,
     targetMemberId: input.target.memberId,
+    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     kind: input.tool,
     text: input.envelopeText,
     ...(input.handoff === undefined ? {} : { handoff: input.handoff }),

@@ -14,6 +14,7 @@ const failureCode = (error: RoomError): "invalid_request" | "orchestration_error
   error.code === "unknown_target" ||
   error.code === "conflict" ||
   error.code === "mode_ceiling" ||
+  error.code === "folder_not_allowed" ||
   error.code === "invalid_request"
     ? "invalid_request"
     : "orchestration_error";

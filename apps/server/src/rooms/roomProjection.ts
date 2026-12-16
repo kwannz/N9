@@ -9,6 +9,7 @@ import {
   type RoomMessageAuthor,
   type RoomTimelineItem,
   type OrchestrationV2ConversationMessage,
+  type ThreadId,
 } from "@n9tools/contracts";
 import { roomEnvelopePayload, roomHandoffPausedNotice, roomMarkerOf } from "@n9tools/contracts";
 
@@ -37,8 +38,19 @@ function roomStoppedNotice(handoffCount: number): string {
   return `房间已停止，回复以继续（已移交 ${handoffCount} 次）`;
 }
 
+/** Every thread a member owns: its current thread plus one per folder it has worked in. */
+export function memberThreadIds(
+  member: Pick<RoomMember, "threadId" | "threads">,
+): ReadonlyArray<ThreadId> {
+  return [...new Set([member.threadId, ...member.threads.map((thread) => thread.threadId)])];
+}
+
 export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<RoomTimelineItem> {
-  const memberByThread = new Map(input.members.map((member) => [member.threadId, member]));
+  const memberByThread = new Map(
+    input.members.flatMap((member) =>
+      memberThreadIds(member).map((threadId) => [threadId, member] as const),
+    ),
+  );
   const items: Array<RoomTimelineItem> = [];
   const ringUtterances = new Set(input.ringUtteranceNumbers ?? []);
   for (const utterance of input.state.humanUtterances) {
