@@ -124,7 +124,7 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
           align="start"
           sideOffset={0}
           holdPositionOnExit
-          render={<button type="button" className="group-hover:mr-24" />}
+          render={<button type="button" className="group-hover:mr-10" />}
         >
           Badge
         </SharedTooltipTrigger>
@@ -133,7 +133,9 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   );
 
   const trigger = screen.getByRole("button", { name: "Badge" });
-  await userEvent.hover(trigger);
+  // Near its left edge, the pointer stays on the pushed trigger and clear of the popup. Over the
+  // popup, Chrome's late hover update would move the trigger back before the test does.
+  await userEvent.hover(trigger, { position: { x: 4, y: 12 } });
   const label = page.getByText("Linked pull request");
   await expect.element(label).toBeVisible();
   const popup = label.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
