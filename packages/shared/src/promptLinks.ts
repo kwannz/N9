@@ -219,7 +219,10 @@ export function buildNewThreadLink(input: {
   readonly model?: string | null;
   readonly origin?: string;
 }): string {
-  const url = new URL("/new", input.origin ?? DEFAULT_HOSTED_APP_URL);
+  const base = parseUrl(input.origin ?? DEFAULT_HOSTED_APP_URL);
+  // Desktop serves its page from `t4code://app`, which no recipient can open: use the app's link.
+  const web = base?.protocol === "https:" || base?.protocol === "http:";
+  const url = new URL("/new", web ? base : "https://app.invalid");
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
     const { host, path, url: repositoryUrl } = input.repository;
@@ -227,10 +230,10 @@ export function buildNewThreadLink(input: {
   }
   if (input.provider) url.searchParams.set("provider", input.provider);
   if (input.provider && input.model) url.searchParams.set("model", input.model);
-  return url.toString();
+  return web ? url.toString() : promptLinkDeepLink(`${url.pathname}${url.search}`, "n9");
 }
 
-const APP_SCHEME = /^t4code(?:-[a-z]+)?:$/;
+const APP_SCHEME = /^(?:n9|t4code)(?:-[a-z]+)?:$/;
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
 
 export function promptLinkAppPath(

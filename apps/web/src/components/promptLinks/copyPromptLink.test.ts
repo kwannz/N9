@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ComposerContextId } from "@n9tools/contracts";
 import { formatComposerContextReference } from "@n9tools/shared/composerContextReferences";
 import { parseNewThreadLink } from "@n9tools/client-runtime/prompt-links";
+import { promptLinkAppPath } from "@n9tools/shared/promptLinks";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -63,4 +64,25 @@ describe("composerPromptLink", () => {
       value: { prompt: { text: '    if ready:\n        print("go")' } },
     });
   });
+
+  it.each(["t4code://app", "null"])(
+    "shares an app link when the page is served from %j, which no recipient can open",
+    (origin) => {
+      using _origin = servedFrom(origin);
+      const target = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-3"));
+      useComposerDraftStore.getState().setPrompt(target, "Fix it");
+
+      const link = composerPromptLink({
+        target,
+        project: undefined,
+        providers: [],
+        threadModelSelection: null,
+        threadStarted: false,
+        withContext: false,
+      });
+
+      expect(link).toBe("n9://new?prompt=Fix+it");
+      expect(promptLinkAppPath(link!)).toBe("/new?prompt=Fix+it");
+    },
+  );
 });
