@@ -9,7 +9,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { ProviderTextGeneration } from "@n9tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
-import { acpUnfinishedStopMessage } from "@n9tools/provider-acp/server/adapter";
 import { findModelConfigOption } from "@n9tools/provider-acp/server/runtimeModel";
 import { flattenSelectChoices } from "@n9tools/provider-acp/server/sessionConfig";
 
@@ -91,12 +90,14 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       const finished = yield* runtime
         .prompt({ prompt: [{ type: "text", text: request.prompt }] })
         .pipe(TextGenerationOperations.timeoutResponse(request));
+      // Same rule as orca's ACP text task: only an errored or cancelled turn fails here. A refusal or
+      // a truncated reply cannot pass the strict JSON decode below, so it fails there.
       const unfinished =
         finished.stopReason === "error"
           ? (finished.error?.message ?? "The ACP agent failed.")
           : finished.stopReason === "cancelled"
             ? "The ACP agent cancelled the request."
-            : acpUnfinishedStopMessage(finished.stopReason);
+            : undefined;
       if (unfinished !== undefined) {
         return yield* new TextGenerationError({ operation: request.operation, detail: unfinished });
       }
