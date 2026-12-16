@@ -70,10 +70,14 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
 const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  // An exited orphan stays a zombie until init reaps it, and container inits often never do.
+  const state = NodeChildProcess.spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+    encoding: "utf8",
+  }).stdout;
+  return !state.trim().startsWith("Z");
 };
 
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
