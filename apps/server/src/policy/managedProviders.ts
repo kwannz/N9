@@ -445,6 +445,9 @@ export function makeManagedProviders(
       interrogateModelSelection: allowedSelection(settings, settings.interrogateModelSelection)
         ? settings.interrogateModelSelection
         : null,
+      subagentModelSelection: allowedSelection(settings, settings.subagentModelSelection)
+        ? settings.subagentModelSelection
+        : null,
       projectSettingsOverrides: Object.fromEntries(
         Object.entries(settings.projectSettingsOverrides).map(([projectId, overrides]) => {
           const filtered = { ...overrides };
@@ -452,6 +455,7 @@ export function makeManagedProviders(
             "requirementsModelSelection",
             "builderModelSelection",
             "interrogateModelSelection",
+            "subagentModelSelection",
           ] as const) {
             const selection = overrides[key];
             if (selection !== undefined && !allowedSelection(settings, selection)) {

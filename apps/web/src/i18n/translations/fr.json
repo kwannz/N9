@@ -2920,7 +2920,9 @@
     ["connectionId"],
     " ne sont pas disponibles."
   ],
-  "c3bc8d5317a3c1e0": "Cet hôte n’a pas pu prouver l’identité indiquée dans son lien d’association. Associez à nouveau cet appareil.",
+  "c3bc8d5317a3c1e0": "Cet hôte n’a pas prouvé l’identité indiquée dans son lien d’appairage. Appairez à nouveau cet appareil.",
+  "8f00fcf600341b1a": "La clé de chiffrement enregistrée pour cette connexion n’est pas valide. Appairez à nouveau cet appareil.",
+  "3aaf0f98a133a356": "Cette app ne peut pas ouvrir de connexions chiffrées vers cet hôte.",
   "8d1b3eb52287539d": [
     "Cette adresse exécute désormais une autre installation de N9 (",
     ["actual"],
@@ -2959,7 +2961,7 @@
     ["host"],
     ", une autre machine. Ajoutez-la plutôt comme environnement distinct."
   ],
-  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d’association est invalide.",
+  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d’appairage n’est pas valide.",
   "188e85e6030449d9": "Seule une adresse trouvée par N9 Connect peut être associée directement.",
   "3706b4712aa54731": "Connectez-vous à cet environnement avant de l’associer directement.",
   "8c063b04fdc7ccca": "Connectez-vous à cet environnement via N9 Connect avant de l’associer directement.",
@@ -10151,6 +10153,12 @@
     },
     " avec un prompt dans la zone de saisie pour le mettre de côté."
   ],
+  "6f353a6b4168f624": "Sous-agents : même modèle",
+  "4bdf4bb0c9d62571": ["Sous-agents : ", ["model"]],
+  "3fd88d4f8ddb00c1": "Modèle des sous-agents non enregistré",
+  "f2e4a1da5fab160e": ["Modèle des sous-agents : ", ["model"]],
+  "4263ebcb44f99a0d": "même modèle que ce fil",
+  "b2dadebf81a0c770": "Les sous-agents utilisent le modèle de ce fil",
   "07937f191225f79b": [
     [
       "count",
@@ -18485,18 +18493,22 @@
   "a06b6607f09a34c3": "Ce modèle ne prend pas en charge le routage de texte ponctuel.",
   "4259844b2741fb97": "Modèle pour la clarification des exigences, les questions de suivi et la revue d’architecture. Désactivé utilise le modèle par défaut du fil.",
   "d7779aa8a17a8f37": "Modèle pour l’échafaudage 0→1 et l’implémentation du code. Désactivé utilise le modèle par défaut du fil.",
+  "7880865af584eda8": "Modèle des sous-agents qu'un agent délègue sans préciser de modèle. Désactivé utilise le modèle du fil parent.",
   "c0ef979065504e5f": "Modèle pour la revue adversariale et la vérification. Désactivé utilise le modèle du fil ou choisit automatiquement des relecteurs parmi les pilotes.",
   "8fa210d721fbffad": "Modèle d’exigences et d’architecture",
   "f5db1c749063703f": "Modèle pour 0→1 et l’implémentation du code",
+  "6c4d93c360dd9af7": "Modèle des sous-agents",
   "423b1dd09c1ae34a": "Modèle de revue adversariale et de vérification",
   "5ad2243c5d06de5e": "Connectez un environnement pour choisir son modèle d’exigences et d’architecture.",
   "c984cdfaf5a4cbb7": "Connectez un environnement pour choisir son modèle 0→1 et d’implémentation du code.",
+  "1da6f4444677ff7e": "Connectez un environnement pour choisir son modèle des sous-agents.",
   "33423347d287a4c2": "Connectez un environnement pour choisir son modèle de revue adversariale et de vérification.",
   "6b4bc429f4bedf0f": "Modèle d’exigences non enregistré",
   "76327b64000c4709": "Modèle de construction non enregistré",
   "ece9083a9083a59e": "Modèle de revue adversariale non enregistré",
   "2f63cc10901c2201": "Réinitialiser le modèle d’exigences",
   "79dc63622d282938": "Réinitialiser le modèle 0→1 et d’implémentation du code",
+  "f954f85af8578244": "Réinitialiser le modèle des sous-agents par défaut",
   "3961f7582919a379": "Réinitialiser le modèle de revue adversariale",
   "bb45f1f3e73b1a88": "Mixte",
   "5d76ccb970cd8313": "Un rôle par ligne, par exemple judgment: model ou builder: model effort. Utilisé pour le jugement du processus, l’implémentation et les places de relecteur.",
@@ -22395,6 +22407,7 @@
   "cb8537abe04821da": "nom icône emoji image extraction retirer supprimer",
   "467875da50db85b7": "nouveau fil projet fournisseur effort de raisonnement",
   "7faaa0f1c83fec5b": "secours agent fournisseur plus de quota nouveaux fils",
+  "e83aa8e7b5c9eee2": "sous-agent déléguer tâche déléguée enfant modèle bot",
   "6d8e3d01a4c7a48f": "nouveau fil mode d’exécution par défaut supervisé approbations acceptation auto des modifications accès complet",
   "07b88f0e514ec75b": "Jeu de couleurs",
   "814fc53dfb629524": "apparence clair sombre système mode",
@@ -24265,5 +24278,12 @@
   "c3bc8d5317a3c1e0": "Cet hôte n’a pas prouvé l’identité indiquée dans son lien d’appairage. Appairez à nouveau cet appareil.",
   "8f00fcf600341b1a": "La clé de chiffrement enregistrée pour cette connexion n’est pas valide. Appairez à nouveau cet appareil.",
   "3aaf0f98a133a356": "Cette app ne peut pas ouvrir de connexions chiffrées vers cet hôte.",
-  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d’appairage n’est pas valide."
+  "1d6f9bffcbc4e512": "La clé de chiffrement du lien d’appairage n’est pas valide.",
+  "12dffb4c542f0e4e": "Modèle et utilisation de l’API",
+  "4bdf0aedb6ffaa73": [["count"], " en entrée"],
+  "c34e4bc7ca372af2": [["count"], " en sortie"],
+  "7022622d8e52b81f": "Tokens que la conversation occupe dans la fenêtre de contexte du modèle.",
+  "d909e6fa48a76946": "Dernier tour",
+  "d245c1a9f5b17880": "Tokens, durée et coût signalés par le fournisseur pour le dernier tour.",
+  "7cd12f333f374c49": "Le fournisseur signale l’utilisation après le premier tour."
 }

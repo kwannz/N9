@@ -298,7 +298,8 @@ export function PullRequestsScreen() {
         environmentId,
         environmentIds: serving.map((environment) => environment.environmentId),
         suggestions: shownFacets[kind],
-        labelColors: shownFacets.labelColors,
+        // A prototype-less record cannot be stringified with the route's params.
+        labelColors: { ...shownFacets.labelColors },
       }),
   });
   const filtersNode = (

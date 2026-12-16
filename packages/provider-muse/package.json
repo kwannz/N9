@@ -28,7 +28,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@muse-code/sdk": "1.4.6",
+    "@muse-code/sdk": "1.4.28",
     "@n9tools/contracts": "workspace:*",
     "@n9tools/provider-core": "workspace:*",
     "@n9tools/shared": "workspace:*",

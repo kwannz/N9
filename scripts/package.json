@@ -7,29 +7,28 @@
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@e2e-dev/mobile": "0.12.6",
-    "@e2e-dev/web": "0.15.5",
+    "@e2e-dev/mobile": "0.13.1",
+    "@e2e-dev/web": "0.17.2",
     "@effect/platform-node": "catalog:",
-    "@electron/asar": "^4.3.0",
-    "@electron/osx-sign": "2.7.0",
+    "@electron/asar": "^4.3.4",
+    "@electron/osx-sign": "2.7.2",
     "@n9tools/contracts": "workspace:*",
     "@n9tools/provider-testing": "workspace:*",
     "@n9tools/shared": "workspace:*",
     "@n9tools/tailscale": "workspace:*",
-    "agent-device": "0.22.0",
-    "e2e": "0.24.0",
+    "agent-device": "0.22.4",
+    "e2e": "0.26.1",
     "effect": "catalog:",
-    "playwright-core": "1.64.1",
+    "playwright-core": "1.66.0",
     "plist": "catalog:",
     "pngjs": "7.0.0",
-    "sharp": "0.35.5"
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@types/plist": "catalog:",
     "@types/pngjs": "6.0.5",
     "esbuild": "0.28.2",
-    "jszip": "3.10.1",
+    "jszip": "3.10.2",
     "typescript-legacy": "npm:typescript@~6.0.3",
     "vite-plus": "catalog:"
   }

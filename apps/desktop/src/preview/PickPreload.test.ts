@@ -113,14 +113,23 @@ it("starts on pages that require Trusted Types", () => {
 });
 
 it("keeps the tool while typing a tool key in the comment", () => {
+  const element = document.createElement("div");
+  document.body.append(element);
+  document.elementsFromPoint = () => [element];
   const shadowRoot = startAnnotation();
+  // The comment box shows once an element is picked; a hidden one cannot take focus.
+  element.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+  );
   const comment = shadowRoot.querySelector("textarea");
   if (!comment) throw new Error("comment textarea not found");
 
   comment.focus();
+  expect(shadowRoot.activeElement).toBe(comment);
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
   expect(document.documentElement.getAttribute("data-t4code-annotation-tool")).toBe("select");
+  element.remove();
 });
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {

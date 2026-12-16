@@ -263,7 +263,11 @@ function ProcessModeDefaultRow() {
   );
 }
 
-function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" | "interrogate" }) {
+export function ProcessModelRow({
+  kind,
+}: {
+  readonly kind: "requirements" | "builder" | "interrogate" | "subagent";
+}) {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -275,7 +279,9 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" |
       ? "requirementsModelSelection"
       : kind === "builder"
         ? "builderModelSelection"
-        : "interrogateModelSelection";
+        : kind === "subagent"
+          ? "subagentModelSelection"
+          : "interrogateModelSelection";
   const mixed = useScopedSettingsMixed([settingKey]);
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -329,37 +335,49 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" |
       ? "process-requirements-model"
       : kind === "builder"
         ? "process-builder-model"
-        : "process-interrogate-model";
+        : kind === "subagent"
+          ? "subagent-model"
+          : "process-interrogate-model";
   const description =
     kind === "requirements"
       ? gt`Model for requirements clarification, follow-up questions, and architecture review. Off uses the thread's default model.`
       : kind === "builder"
         ? gt`Model for 0→1 scaffolding and code implementation. Off uses the thread's default model.`
-        : gt`Model for adversarial review and verification. Off uses the thread's model or picks reviewers across drivers automatically.`;
+        : kind === "subagent"
+          ? gt`Model for subagents an agent delegates without naming a model. Off uses the parent thread's model.`
+          : gt`Model for adversarial review and verification. Off uses the thread's model or picks reviewers across drivers automatically.`;
   const ariaLabel =
     kind === "requirements"
       ? gt`Requirements and architecture model`
       : kind === "builder"
         ? gt`0→1 and code implementation model`
-        : gt`Adversarial review and verification model`;
+        : kind === "subagent"
+          ? gt`Subagent model`
+          : gt`Adversarial review and verification model`;
   const connectMessage =
     kind === "requirements"
       ? gt`Connect an environment to choose its requirements and architecture model.`
       : kind === "builder"
         ? gt`Connect an environment to choose its 0→1 and code implementation model.`
-        : gt`Connect an environment to choose its adversarial review and verification model.`;
+        : kind === "subagent"
+          ? gt`Connect an environment to choose its subagent model.`
+          : gt`Connect an environment to choose its adversarial review and verification model.`;
   const savedErrorTitle =
     kind === "requirements"
       ? gt`Requirements model not saved`
       : kind === "builder"
         ? gt`Builder model not saved`
-        : gt`Adversarial review model not saved`;
+        : kind === "subagent"
+          ? gt`Subagent model not saved`
+          : gt`Adversarial review model not saved`;
   const resetLabel =
     kind === "requirements"
       ? gt`Reset requirements model to default`
       : kind === "builder"
         ? gt`Reset 0→1 and code implementation model to default`
-        : gt`Reset adversarial review model to default`;
+        : kind === "subagent"
+          ? gt`Reset subagent model to default`
+          : gt`Reset adversarial review model to default`;
   const writeSelection = (next: ModelSelection | null) => {
     switch (settingKey) {
       case "requirementsModelSelection":
@@ -370,6 +388,9 @@ function ProcessModelRow({ kind }: { readonly kind: "requirements" | "builder" |
         return;
       case "interrogateModelSelection":
         updateSettings({ interrogateModelSelection: next });
+        return;
+      case "subagentModelSelection":
+        updateSettings({ subagentModelSelection: next });
         return;
     }
   };

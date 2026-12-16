@@ -6,6 +6,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import { ComposerModelInfo } from "./ComposerModelInfo";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -14,6 +15,7 @@ import {
 import {
   type EnvironmentId,
   type ModelSelection,
+  type ProjectId,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type RuntimeMode,
@@ -46,6 +48,7 @@ import {
 import { runtimeModeConfig } from "./runtimeModeConfig";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { ComposerSubagentModelPicker } from "./ComposerSubagentModelPicker";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -57,6 +60,7 @@ const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-for
 
 export function ComposerControlsBar(props: {
   environmentId: EnvironmentId;
+  projectId: ProjectId | null;
   workspaceCwd: string | null;
   routeKind: ChatComposerProps["routeKind"];
   routeThreadRef: ChatComposerProps["routeThreadRef"];
@@ -333,6 +337,26 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      {composerControlsCollapsed ? null : (
+        <ComposerSubagentModelPicker
+          environmentId={environmentId}
+          projectId={props.projectId}
+          threadSelection={selectedModelSelection}
+          instanceEntries={providerInstanceEntries}
+          modelOptionsByInstance={modelOptionsByInstance}
+          size={controlSize}
+          disabled={providerCatalogPending}
+        />
+      )}
+
+      <ComposerModelInfo
+        environmentId={environmentId}
+        instanceId={selectedInstanceId}
+        model={selectedModel}
+        instanceEntries={providerInstanceEntries}
+        contextWindow={contextWindow}
+        size={controlSize}
+      />
 
       {showScent ? (
         <div

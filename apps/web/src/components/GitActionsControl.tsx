@@ -1285,7 +1285,6 @@ function CheckoutGitActionsControl({
       return false;
     }
     if (includesCommit) {
-      // oxlint-disable-next-line react/purity -- oxc#27309 flags clock reads in event handlers; the commit confirmation needs a monotonic timestamp.
       const now = performance.now();
       if (commitHitstop.evaluate(now).code !== "allow") return false;
       commitHitstop.noteConfirm(now);

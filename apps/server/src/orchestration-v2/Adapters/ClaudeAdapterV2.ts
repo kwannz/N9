@@ -87,6 +87,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@n9tools/shared/cliArgs";
 import { fromLenientJson } from "@n9tools/shared/schemaJson";
@@ -497,7 +498,9 @@ export function spawnClaudeProcessGroup(
   let forget: (() => void) | undefined;
   // Always drained, so a chatty CLI never blocks on a full stderr pipe.
   child.stderr?.setEncoding("utf8").on("data", onStderr).once("close", onStderrClose);
-  child.once("exit", () => {
+  // A native ChildProcess and a LaunchedChild type their listeners differently.
+  const events: NodeEvents.EventEmitter<NodeChildProcess.ChildProcessEventMap> = child;
+  events.once("exit", () => {
     try {
       signalProcessGroup(child.pid ?? 0, "SIGKILL");
     } catch {}
@@ -522,7 +525,7 @@ export function spawnClaudeProcessGroup(
   if (child.pid !== undefined) release(child.pid);
   else {
     // A launched child has its pid once it has started; until then the gate holds it.
-    child.once("spawn", () => {
+    events.once("spawn", () => {
       try {
         release(child.pid ?? 0);
       } catch {}
@@ -5110,8 +5113,8 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
     : formatPatch(
         {
           ...patch,
-          oldFileName: quoteGitPatchPath(patch.oldFileName),
-          newFileName: quoteGitPatchPath(patch.newFileName),
+          oldFileName: quoteGitPatchPath(patch.oldFileName ?? "/dev/null"),
+          newFileName: quoteGitPatchPath(patch.newFileName ?? result.filePath),
         },
         FILE_HEADERS_ONLY,
       );

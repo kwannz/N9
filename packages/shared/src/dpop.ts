@@ -1,6 +1,6 @@
 import { pipe } from "effect/Function";
-import { p256 } from "@noble/curves/nist";
-import { sha256 } from "@noble/hashes/sha2";
+import { p256 } from "@noble/curves/nist.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -187,6 +187,8 @@ export function verifyDpopProof(input: {
       {
         prehash: false,
         format: "compact",
+        // WebCrypto signers do not normalize S, so a valid proof can carry a high S.
+        lowS: false,
       },
     );
     if (!verified) {

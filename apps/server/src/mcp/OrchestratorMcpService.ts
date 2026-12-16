@@ -1719,6 +1719,47 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** The user's subagent model, when they set one and the caller named no provider or model. */
+  const subagentModelSelection = Effect.fn("OrchestratorMcpService.subagentModelSelection")(
+    function* (parent: Pick<OrchestrationV2ThreadProjection, "thread">) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      return resolveProjectSettings(settings, parent.thread.projectId).settings
+        .subagentModelSelection;
+    },
+  );
+
+  const subagentDefaultTarget = Effect.fn("OrchestratorMcpService.subagentDefaultTarget")(
+    function* (
+      parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+      requested: OrchestratorMcpTarget | undefined,
+    ) {
+      if (
+        requested?.providerInstanceId !== undefined ||
+        requested?.driverKind !== undefined ||
+        requested?.model !== undefined
+      ) {
+        return undefined;
+      }
+      const selection = yield* subagentModelSelection(parent);
+      if (selection === null) return undefined;
+      // Dispatch refuses an instance the project turned off, after resolution could fall back.
+      const enabled = yield* threadManagement.isProviderInstanceEnabledForProject({
+        projectId: parent.thread.projectId,
+        instanceId: selection.instanceId,
+      });
+      if (!enabled) return undefined;
+      const options = requested?.options ?? selection.options;
+      return {
+        ...requested,
+        providerInstanceId: selection.instanceId,
+        model: selection.model,
+        ...(options === undefined ? {} : { options }),
+      } satisfies OrchestratorMcpTarget;
+    },
+  );
+
   const projectDefaultModelSelection = Effect.fn(
     "OrchestratorMcpService.projectDefaultModelSelection",
   )(function* (project: Effect.Success<ReturnType<typeof requireProject>>) {
@@ -3452,7 +3493,10 @@ const make = Effect.gen(function* () {
         unscanned.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
-      const inherited = parent?.thread.modelSelection;
+      const inherited =
+        parent === undefined
+          ? undefined
+          : ((yield* subagentModelSelection(parent)) ?? parent.thread.modelSelection);
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
@@ -3624,14 +3668,26 @@ const make = Effect.gen(function* () {
             skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
           })
         : { target: undefined, declaration: undefined };
-      const target = yield* resolveTargetRechecking({
+      const requestedTarget = mergeDelegationTarget(input.target, roleResolution.target);
+      const targetInput = {
         parent,
-        target: mergeDelegationTarget(input.target, roleResolution.target),
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-      });
+      };
+      // A retry replays its accepted command, so it resolves as before the user's subagent model.
+      const subagentDefault = isRetryOfAcceptedDelegation
+        ? undefined
+        : yield* subagentDefaultTarget(parent, requestedTarget);
+      const target = yield* subagentDefault === undefined
+        ? resolveTargetRechecking({ ...targetInput, target: requestedTarget })
+        : resolveTargetRechecking({ ...targetInput, target: subagentDefault }).pipe(
+            // An unavailable or disabled subagent model must not fail the delegation.
+            Effect.catch(() =>
+              resolveTargetRechecking({ ...targetInput, target: requestedTarget }),
+            ),
+          );
       // The contract leads the kickoff so a child's first line is the bar it works to.
       const delegationPrompt = processMode
         ? `${WORKER_CONTRACT_TEXT}\n\n${taskPrompt(input)}`

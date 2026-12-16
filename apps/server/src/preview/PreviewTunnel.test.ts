@@ -149,8 +149,8 @@ it.effect("pipes bytes both ways between the WebSocket and the loopback port", (
     const upstream = yield* listen((socket) => {
       socket.write(Uint8Array.of(0x10, 0x11));
       socket.on("data", (chunk) => {
-        upstreamReceived.push(...chunk);
-        socket.write(Buffer.concat([Uint8Array.of(0xee), chunk]));
+        upstreamReceived.push(...Buffer.from(chunk));
+        socket.write(Buffer.concat([Uint8Array.of(0xee), Buffer.from(chunk)]));
       });
     });
     const tunnel = yield* serveTunnel();

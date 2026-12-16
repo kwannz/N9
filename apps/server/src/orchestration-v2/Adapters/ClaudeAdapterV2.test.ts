@@ -3193,7 +3193,10 @@ describe("ClaudeAdapterV2 background compaction", () => {
                       parentUuid: null,
                       logicalParentUuid: head,
                       compactMetadata: {
-                        preservedMessages: { uuids: [JSON.parse(copied[0]!).uuid] },
+                        // The fork may lead with entries that are not messages, such as the API route.
+                        preservedMessages: {
+                          uuids: [copied.map((line) => JSON.parse(line).uuid).find(Boolean)],
+                        },
                       },
                       sessionId: copyId,
                     },

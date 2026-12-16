@@ -39,10 +39,10 @@ describe("intl-polyfills", () => {
   it("installs DisplayNames and PluralRules directly via polyfill-force with locale data", () => {
     const require = NodeModule.createRequire(import.meta.url);
     expect(
-      Boolean(require.cache[require.resolve("@formatjs/intl-displaynames/should-polyfill")]),
+      Boolean(require.cache[require.resolve("@formatjs/intl-displaynames/should-polyfill.js")]),
     ).toBe(false);
     expect(
-      Boolean(require.cache[require.resolve("@formatjs/intl-pluralrules/should-polyfill")]),
+      Boolean(require.cache[require.resolve("@formatjs/intl-pluralrules/should-polyfill.js")]),
     ).toBe(false);
     expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);

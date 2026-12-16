@@ -282,7 +282,9 @@ export function PullRequestsScreen(
         environmentId,
         environmentIds: targets.map((target) => String(target.environmentId)),
         suggestions: knownFacets.environmentId === environmentId ? knownFacets[kind] : facets[kind],
-        labelColors,
+        // The colors are a prototype-less record; React Navigation stringifies params for the
+        // path and throws on it, which crashed the app when a filter search opened.
+        labelColors: { ...labelColors },
       }),
   });
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (

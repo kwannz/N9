@@ -1,8 +1,8 @@
 diff --git a/index-native.cjs b/index-native.cjs
-index ffa7b618ea54e526a007398393e8ca0fd2e1b77f..2a3f73f2915ef23aed91ce2bc66ab1778657c69c 100644
+index cad3514..7a7f51e 100644
 --- a/index-native.cjs
 +++ b/index-native.cjs
-@@ -1870,7 +1870,7 @@ function setCodecStreams(format, streams) {
+@@ -1875,7 +1875,7 @@ function setCodecStreams(format, streams) {
  
  async function ensureCodecStreams(format, codecURI) {
  	if (!codecStreams.has(format) && codecURI) {
@@ -11,8 +11,8 @@ index ffa7b618ea54e526a007398393e8ca0fd2e1b77f..2a3f73f2915ef23aed91ce2bc66ab177
  	}
  }
  
-@@ -5228,13 +5228,12 @@ class ZipReader {
- 				zipReader.entriesMissingZip64ExtraField.add(entry);
+@@ -5247,13 +5247,12 @@ class ZipReader {
+ 				};
  			}
  			entry.getData = (writer, options) => fileEntry.getData(writer, entry, zipReader, options);
 -			entry.arrayBuffer = async options => {
