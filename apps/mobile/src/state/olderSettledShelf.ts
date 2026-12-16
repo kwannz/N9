@@ -6,7 +6,7 @@ import {
   createOlderSettledShelfHooks,
   showMoreOlderSettled,
 } from "@n9tools/client-runtime/react/older-settled-shelf";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { appAtomRegistry } from "./atom-registry";
 import { olderSettledThreads, threadFamilies } from "./threads";
@@ -20,7 +20,7 @@ export const {
   registry: appAtomRegistry,
   olderSettledThreads,
   threadFamilies,
-  react: { useAtomValue, useEffect, useState },
+  react: { useAtomValue, useEffect, useMemo, useState },
 });
 
 export { showMoreOlderSettled };

@@ -11,6 +11,7 @@ import type { AtomRegistry } from "effect/reactivity";
 
 export interface AtomCommandHookBindings {
   readonly useRegistry: () => AtomRegistry.AtomRegistry;
+  readonly useMemo: <T>(factory: () => T, deps: readonly unknown[]) => T;
 }
 
 export function createAtomCommandHook(bindings: AtomCommandHookBindings) {
@@ -23,7 +24,10 @@ export function createAtomCommandHook(bindings: AtomCommandHookBindings) {
     const reportFailure = typeof options === "string" ? true : (options?.reportFailure ?? true);
     const reportDefect = typeof options === "string" ? true : (options?.reportDefect ?? true);
 
-    return (value, call) =>
-      runAtomCommand(registry, command, value, { label, reportFailure, reportDefect, ...call });
+    return bindings.useMemo(
+      () => (value, call) =>
+        runAtomCommand(registry, command, value, { label, reportFailure, reportDefect, ...call }),
+      [registry, command, label, reportFailure, reportDefect],
+    );
   };
 }
