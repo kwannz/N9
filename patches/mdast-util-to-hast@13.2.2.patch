@@ -1,5 +1,5 @@
 diff --git a/lib/state.js b/lib/state.js
-index 0d9c9df..1279783 100644
+index 0b0362e..8584a2f 100644
 --- a/lib/state.js
 +++ b/lib/state.js
 @@ -176,7 +176,6 @@
@@ -26,10 +26,10 @@ index 0d9c9df..1279783 100644
 +   */
 +  function collectDefinitions(node) {
      if (node.type === 'definition' || node.type === 'footnoteDefinition') {
-       const map = node.type === 'definition' ? definitionById : footnoteById
        const id = String(node.identifier).toUpperCase()
-@@ -235,9 +243,11 @@ export function createState(tree, options) {
-         map.set(id, node)
+ 
+@@ -237,9 +245,11 @@ export function createState(tree, options) {
+         footnoteById.set(id, node)
        }
      }
 -  })

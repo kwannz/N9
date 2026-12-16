@@ -324,7 +324,9 @@ class SpawnWorker {
     });
     this.threadId = this.worker.threadId;
     this.worker.on("message", (message: FromWorker) => this.onMessage(message));
-    this.worker.on("error", (error) => this.fail(error));
+    this.worker.on("error", (error) =>
+      this.fail(error instanceof Error ? error : new Error(String(error))),
+    );
     this.worker.on("exit", () => this.fail(new Error("The process launcher thread exited.")));
     this.worker.unref();
   }

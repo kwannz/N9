@@ -154,13 +154,15 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       />
     );
   }
-  let imageIndex = 0;
+  const imageIndexes: number[] = [];
+  let images = 0;
+  for (const part of parts) imageIndexes.push(part.kind === "image" ? images++ : -1);
   return (
     <View layout={PARTS_LAYOUT}>
       {parts.map((part, index) =>
         part.kind === "image" ? (
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
-            {props.renderImage!(part.image, imageIndex++)}
+            {props.renderImage!(part.image, imageIndexes[index]!)}
           </View>
         ) : (
           <MarkdownText

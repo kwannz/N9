@@ -226,6 +226,7 @@ function LinkRowImpl({
         <PullRequestRowLines
           number={
             <SharedTooltipTrigger
+              // oxlint-disable-next-line shadcn/require-static-classes -- the row number class is shared by every pull request row.
               render={<span className={PULL_REQUEST_ROW_NUMBER_CLASS} />}
               label={
                 <>

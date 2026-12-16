@@ -1,8 +1,8 @@
 diff --git a/apple/Handlers/RNPanHandler.m b/apple/Handlers/RNPanHandler.m
-index cb0666b9e35dc2b76ff0cb592e0a867e1a28b3dd..7f481d90f9993dbe874676c7393f90e266bffcbf 100644
+index cb0666b..7f481d9 100644
 --- a/apple/Handlers/RNPanHandler.m
 +++ b/apple/Handlers/RNPanHandler.m
-@@ -31,6 +31,7 @@ @interface RNBetterPanGestureRecognizer : UIPanGestureRecognizer
+@@ -31,6 +31,7 @@
  @property (nonatomic) CGFloat failOffsetYStart;
  @property (nonatomic) CGFloat failOffsetYEnd;
  @property (nonatomic) CGFloat activateAfterLongPress;
@@ -10,7 +10,7 @@ index cb0666b9e35dc2b76ff0cb592e0a867e1a28b3dd..7f481d90f9993dbe874676c7393f90e2
  
  #if !TARGET_OS_OSX && !TARGET_OS_TV
  @property (atomic, readonly, strong) RNGHStylusData *stylusData;
-@@ -133,9 +134,14 @@ - (void)activateAfterLongPress
+@@ -133,9 +134,14 @@ static const NSTimeInterval pointerStoppedInterval = 0.04;
  
  - (void)interactionsBegan:(NSSet *)touches withEvent:(UIEvent *)event
  {
@@ -28,7 +28,7 @@ index cb0666b9e35dc2b76ff0cb592e0a867e1a28b3dd..7f481d90f9993dbe874676c7393f90e2
    }
  
    if (touches.count == 0) {
-@@ -501,6 +507,23 @@ - (void)updateConfig:(NSDictionary *)config
+@@ -501,6 +507,23 @@ static const NSTimeInterval pointerStoppedInterval = 0.04;
  
  - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer
  {
@@ -53,7 +53,7 @@ index cb0666b9e35dc2b76ff0cb592e0a867e1a28b3dd..7f481d90f9993dbe874676c7393f90e2
    BOOL shouldBegin = [super gestureRecognizerShouldBegin:gestureRecognizer];
    _lastState = savedState;
 diff --git a/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js b/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
-index 30e6601d1dd2dbb8fa43b077feee374e0af4e509..5e6e99cee482c78aac71fe5ed1dc19e4ccf05ae4 100644
+index 30e6601..5e6e99c 100644
 --- a/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
 +++ b/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
 @@ -42,6 +42,8 @@ const Swipeable = props => {
@@ -100,7 +100,7 @@ index 30e6601d1dd2dbb8fa43b077feee374e0af4e509..5e6e99cee482c78aac71fe5ed1dc19e4
      requireToFail,
      block,
 diff --git a/lib/typescript/components/ReanimatedSwipeable/ReanimatedSwipeableProps.d.ts b/lib/typescript/components/ReanimatedSwipeable/ReanimatedSwipeableProps.d.ts
-index e97b6dbbced1bcbd359cf35293b7f10cbf13b0e7..b7d03718c4ce50a0a69f0f478ae5114d9310d9f3 100644
+index e97b6db..b7d0371 100644
 --- a/lib/typescript/components/ReanimatedSwipeable/ReanimatedSwipeableProps.d.ts
 +++ b/lib/typescript/components/ReanimatedSwipeable/ReanimatedSwipeableProps.d.ts
 @@ -59,6 +59,13 @@ export type SwipeableProps = {
@@ -132,7 +132,7 @@ index e97b6dbbced1bcbd359cf35293b7f10cbf13b0e7..b7d03718c4ce50a0a69f0f478ae5114d
  export interface SwipeableMethods {
      close: () => void;
 diff --git a/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx b/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
-index 2b3789a5277404e57607c05db96dc062d6db1b10..0c23c2ce6b0a07540c68204a8528b655b5624f84 100644
+index 2b3789a..0c23c2c 100644
 --- a/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
 +++ b/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
 @@ -80,6 +80,8 @@ const Swipeable = (props: SwipeableProps) => {
@@ -193,7 +193,7 @@ index 2b3789a5277404e57607c05db96dc062d6db1b10..0c23c2ce6b0a07540c68204a8528b655
        enabled,
        handleFinalize,
 diff --git a/src/components/ReanimatedSwipeable/ReanimatedSwipeableProps.ts b/src/components/ReanimatedSwipeable/ReanimatedSwipeableProps.ts
-index 1e1246f709feb04c01cf3221472cc1219a8fffac..9099c53aa5e2ff164beeb0f43897fd56eef663fa 100644
+index 1e1246f..9099c53 100644
 --- a/src/components/ReanimatedSwipeable/ReanimatedSwipeableProps.ts
 +++ b/src/components/ReanimatedSwipeable/ReanimatedSwipeableProps.ts
 @@ -77,6 +77,14 @@ export type SwipeableProps = {

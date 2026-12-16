@@ -841,9 +841,15 @@ export default defineConfig({
               allow: ["layout"],
               contracts: [
                 {
-                  // CollapsibleTrigger has no styled counterpart; other triggers use render={<Button …/>}.
-                  pattern: "^CollapsibleTrigger$",
+                  // These triggers add no classes of their own, so the element they render owns its look.
+                  pattern:
+                    "^(Collapsible|Menu|Popover|SharedTooltip|ThreadHoverCard|Tooltip)Trigger$",
                   allow: ["layout", "color", "typography", "spacing", "shape", "effects", "motion"],
+                },
+                {
+                  // The panel only clips and animates its height; the rendered list draws its own dividers.
+                  pattern: "^CollapsiblePanel$",
+                  allow: ["layout", "color", "shape"],
                 },
               ],
             },

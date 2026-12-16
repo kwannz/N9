@@ -234,7 +234,7 @@ it.effect.each(["localhost"])(
       const echoed = yield* Effect.promise(
         () =>
           new Promise<number[]>((resolve) => {
-            socket.once("data", (chunk) => resolve([...chunk]));
+            socket.once("data", (chunk) => resolve([...Buffer.from(chunk)]));
             socket.write(Uint8Array.of(1, 2, 3));
           }),
       );
@@ -390,7 +390,7 @@ it.effect("connects straight to the environment's own forwarded origin port", ()
           new Promise<NodeNet.Server>((resolve) => {
             const server = NodeNet.createServer((socket) =>
               socket.on("data", (chunk) => {
-                received.push(...chunk);
+                received.push(...Buffer.from(chunk));
                 socket.write(chunk);
               }),
             );
@@ -406,7 +406,7 @@ it.effect("connects straight to the environment's own forwarded origin port", ()
     const echoed = yield* Effect.promise(
       () =>
         new Promise<number[]>((resolve) => {
-          socket.once("data", (chunk) => resolve([...chunk]));
+          socket.once("data", (chunk) => resolve([...Buffer.from(chunk)]));
           socket.write(Uint8Array.of(7, 8));
         }),
     );
@@ -422,7 +422,7 @@ const exchange = (port: number, bytes: Uint8Array) =>
       new Promise<number[]>((resolve, reject) => {
         const socket = NodeNet.connect(port, "127.0.0.1", () => socket.write(bytes));
         socket.once("data", (chunk) => {
-          resolve([...chunk]);
+          resolve([...Buffer.from(chunk)]);
           socket.destroy();
         });
         socket.on("error", reject);

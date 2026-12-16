@@ -1,5 +1,5 @@
 diff --git a/dist/v2/gen/core/serverSentEvents.gen.js b/dist/v2/gen/core/serverSentEvents.gen.js
-index 9684cb4f19593266b94f78e933f5039dc362c5a9..aa36438ab3aa3adcaa8bd285dd04a1ef631770be 100644
+index 9684cb4..aa36438 100644
 --- a/dist/v2/gen/core/serverSentEvents.gen.js
 +++ b/dist/v2/gen/core/serverSentEvents.gen.js
 @@ -37,7 +37,10 @@ export const createSseClient = ({ onRequest, onSseError, onSseEvent, responseTra
