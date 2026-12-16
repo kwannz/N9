@@ -146,6 +146,8 @@ export function RoomView(props: {
   const [acceptedProposals, setAcceptedProposals] = useState<ReadonlySet<string>>(() => new Set());
   const [optimisticPosts, setOptimisticPosts] = useState<ReadonlyArray<OptimisticRoomMessage>>([]);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The host moves off a deleted room only once its room list reloads; until then reads of it fail.
+  const [deleted, setDeleted] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottom = useRef(true);
   const highlightTimer = useRef<number | null>(null);
@@ -268,7 +270,7 @@ export function RoomView(props: {
         refreshSummary();
       });
     },
-    enabled: members.length > 0,
+    enabled: members.length > 0 && !deleted,
   });
 
   // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- clears the jump highlight after its one-shot impact
@@ -339,6 +341,7 @@ export function RoomView(props: {
     tailKey,
   ]);
 
+  if (deleted) return null;
   if (room === null || state === null) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
@@ -357,10 +360,12 @@ export function RoomView(props: {
       view,
     ) ?? Promise.resolve(false));
     if (!confirmed) return;
-    const deleted = await run(() =>
+    const succeeded = await run(() =>
       deleteRoom({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
     );
-    if (deleted) props.onDeleted();
+    if (!succeeded) return;
+    setDeleted(true);
+    props.onDeleted();
   };
   const threadTitle = (threadId: string) =>
     snapshot?.threads.find((thread) => thread.id === threadId)?.title ?? null;
