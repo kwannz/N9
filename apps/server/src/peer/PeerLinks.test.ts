@@ -145,7 +145,7 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       });
       // B lists the link under A's name, where it can be revoked.
       expect((yield* linkedSessions(b)).map((session) => session.client.label)).toEqual([
-        "T4 · Laptop",
+        "N9 · Laptop",
       ]);
       expect(
         (yield* a.links.list).map(({ environmentId, status }) => [environmentId, status]),
@@ -154,8 +154,8 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       // The caller's limits narrow the link's access; they never widen it.
       expect(
         yield* probe(a, { runtimeMode: "approval-required", interactionMode: "plan" }),
-      ).toEqual({ caller: "T4 · Laptop", modes: "approval-required/plan" });
-      expect(yield* probe(a)).toEqual({ caller: "T4 · Laptop", modes: "auto/default" });
+      ).toEqual({ caller: "N9 · Laptop", modes: "approval-required/plan" });
+      expect(yield* probe(a)).toEqual({ caller: "N9 · Laptop", modes: "auto/default" });
 
       // A refusal keeps the peer's reason.
       const notFound = yield* probe(a, undefined, "refuse").pipe(Effect.flip);
@@ -192,10 +192,10 @@ it.effect("the peer names a linked environment by its current name after it is r
         })).credential,
         access: "auto",
       });
-      expect((yield* probe(a)).caller).toBe("T4 · Laptop");
+      expect((yield* probe(a)).caller).toBe("N9 · Laptop");
 
       renamable.label = "Desk";
-      expect((yield* probe(a)).caller).toBe("T4 · Desk");
+      expect((yield* probe(a)).caller).toBe("N9 · Desk");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
