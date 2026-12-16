@@ -352,7 +352,7 @@ overrides:
   '@cursor/sdk': 1.5.5
   expo-sharing: 58.0.24
   expo-widgets: 58.0.33
-  '@ff-labs/fff-node': 0.12.1
+  '@ff-labs/fff-node': 0.11.0
   '@legendapp/list': 3.9.4
   '@pierre/diffs': 1.7.0-beta.4
   '@react-native-menu/menu': 2.0.0
@@ -441,7 +441,7 @@ patchedDependencies:
   '@effect/vitest@4.2.1': 77bc6474a20669205342bfa40b08fe2c65c1e1fe15aa03de4866b4e037538895
   '@exodus/bytes@1.16.0': 17c939371927a1e3211cc3e6791b7fff84c47eb57914152d498de84e6ecaa376
   '@expo/ui@58.1.2': 7d96dca3621b6a757f4fbf854cf85948e00dd4070398f4d9dc94ebb37cdf33aa
-  '@ff-labs/fff-node@0.12.1': 0eefcb39100285afd78318cd47e41682305e0c2906e2ce439e854fd44b5997ee
+  '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
   '@legendapp/list@3.9.4': f9a572deab16b423de6a54a29091bbc63b6272557eb260b6c79dfdae987a9f2b
   '@muse-code/sdk@1.4.28': 5af971049d1a8913890d0cb0ec990fc097e76056402128f9cee5ad61f97bb4cb
   '@opencode-ai/sdk@1.19.6': 5e71841bfe769bd8cfa9541008a642d630b087278cc831e21a832ddba2f900c5
@@ -1129,8 +1129,8 @@ importers:
         specifier: 4.2.1
         version: 4.2.1(patch_hash=faa91e6dcbe75d5b1a89ebf8053c1d81d133ae4d485237bcf3c8167e6f1649df)(effect@4.2.1(patch_hash=5a774e00ee7ff150f312d24e02f1431a29e363f66908bc020137692bb799ce4c))
       '@ff-labs/fff-node':
-        specifier: 0.12.1
-        version: 0.12.1(patch_hash=0eefcb39100285afd78318cd47e41682305e0c2906e2ce439e854fd44b5997ee)
+        specifier: 0.11.0
+        version: 0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)
       '@muse-code/sdk':
         specifier: 1.4.28
         version: 1.4.28(patch_hash=5af971049d1a8913890d0cb0ec990fc097e76056402128f9cee5ad61f97bb4cb)(@types/node@26.6.12)
@@ -5085,60 +5085,60 @@ packages:
     resolution: {integrity: sha512-EbxYllZ7/ozONVZd425cm4XnolfW+AmSFT5aP7Jdno6oc3WrYQcHz2CO20z/2rwWwYgztmV2PXvYH+BQ8YFjqg==}
     hasBin: true
 
-  '@ff-labs/fff-bin-android-arm64@0.12.1':
-    resolution: {integrity: sha512-U6XcQHeNn6C6wWqmgGCkEtsRAVBbNfLrbsTV+DQcdNdcxCZpPY4Sw9rKwfMOEf6Y890ejKOLsOHScLBW8S8JTA==}
+  '@ff-labs/fff-bin-android-arm64@0.11.0':
+    resolution: {integrity: sha512-7CmURAtJg1xCETKE8d46CUpeql9tpdsdbyoNCrNRkH+t608jMy+mLQxmyw7cBDOI0ljg5BaffxGZfOS2E6kasA==}
     cpu: [arm64]
     os: [android]
 
-  '@ff-labs/fff-bin-darwin-arm64@0.12.1':
-    resolution: {integrity: sha512-yQsiBCbC4uvi+oYOdTVF16RqcZ34ztjXrhJ3KYp7SlEycC3OnuaUIRWtDUr72t7Iv+s08qx0aqazhVsYCD0z+w==}
+  '@ff-labs/fff-bin-darwin-arm64@0.11.0':
+    resolution: {integrity: sha512-C2VLBldxqNhTMtp1/NXULdEWpqfUKugP9E8BOMUDPw5qZH/YGC0tZQmeOlQUYOSScFQOiXZLJGXJMp3Uk+FGxg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@ff-labs/fff-bin-darwin-x64@0.12.1':
-    resolution: {integrity: sha512-5wIPok7GMEBWGwV3JuxK3jwy+ZV/f8Ne3B5eaQjKQH3Rx4wsWP1m3UD05BIpIwperHGJc/Nt9FKr1hED8EUNUw==}
+  '@ff-labs/fff-bin-darwin-x64@0.11.0':
+    resolution: {integrity: sha512-DOnG46YoSOR8SxNVMMe+xhPS2JjFUigMS2r0M4oCGfHDaWVY2mnYK/g1YxrAeJS3cRGO5N8Aj4RP1zq5Z2f6jQ==}
     cpu: [x64]
     os: [darwin]
 
-  '@ff-labs/fff-bin-linux-arm64-gnu@0.12.1':
-    resolution: {integrity: sha512-/Y9ZpNvaLESSF3wGVGUAFL8JMhR85xcjLeks6m2uCVTMHGLME9KM3qSCpo+dmF1o2ECN2/Zgyo+HFO7oEFbHzQ==}
+  '@ff-labs/fff-bin-linux-arm64-gnu@0.11.0':
+    resolution: {integrity: sha512-wOTyNzovqN1+Kg3kPqfKqZ2+A262Um4bHrEIeAwKU9R7YoyMXI9oo6DTbEl2ullF3G01FaBt/PPHOZYi1q8ubw==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@ff-labs/fff-bin-linux-arm64-musl@0.12.1':
-    resolution: {integrity: sha512-k8Ik4pG4CwhGCXdEjKMApBQ2o6x8CiDteK4/o+4+mwCGonMxgRTvR1SQtbfe0ZlBnBefTU0ZnLFx1KttcuJqKQ==}
+  '@ff-labs/fff-bin-linux-arm64-musl@0.11.0':
+    resolution: {integrity: sha512-dtVOgT/mKN4VTqOh4i3AWjc3Kd9uDX9xz9YsiPs33lNXpEi/x68qynuaqb7JM7x/eD/nYrsJRsb5ivtH1D6nrQ==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@ff-labs/fff-bin-linux-x64-gnu@0.12.1':
-    resolution: {integrity: sha512-EawzUUrvokVYMM5RoSbUpw6VTKEJlhjsjzkd6xbFaONB3YdEyNCs0Sbn3y5XAtcx6+/nUJma559YykQvxgZfpw==}
+  '@ff-labs/fff-bin-linux-x64-gnu@0.11.0':
+    resolution: {integrity: sha512-MJ1AJz9c5kxdTiIhmlEwA+hw57vBDoa+VQSr4F+1inaEiFDtem7EnXE1P8Bdhf4okGM557mCXgRrvCt4kM5pSg==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@ff-labs/fff-bin-linux-x64-musl@0.12.1':
-    resolution: {integrity: sha512-f8Aqfl5bBfwBXRmIila+BZk1l9twwl8A5CAUl04z0WuHbAXMQLlRA7YJh/AEAt+NMRHZq3r4oLc2c/B38GGQKw==}
+  '@ff-labs/fff-bin-linux-x64-musl@0.11.0':
+    resolution: {integrity: sha512-UjqEBtZphjH6MTK18kTlA+5ccUAu3PBATerAKh9otEWbLCwqpFV0ke8LON2+UavaO5+VhBUCk7Zi97AOQhn/9Q==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@ff-labs/fff-bin-win32-arm64@0.12.1':
-    resolution: {integrity: sha512-/BPcgYs8ko1LMvVrHS8emqWKEPjwYsF/EMoz1LX8vUYgL7ZTkbNDkdFp7HJWduW8uUImI0CbOQr0hPkb59wYnA==}
+  '@ff-labs/fff-bin-win32-arm64@0.11.0':
+    resolution: {integrity: sha512-IF54PgYYi+AsCGseNG5kYpMqkwTmp/9bB8zvndp6tXZp4xLQ4G6x/NgHgM4vyK85Sv3FWr6Sf4OZQhP4mSSipA==}
     cpu: [arm64]
     os: [win32]
 
-  '@ff-labs/fff-bin-win32-x64@0.12.1':
-    resolution: {integrity: sha512-gQyatG3fkmtOu/vpIR2FNx990vdr+FPFCD3/URr3+QH2Oqpf2qLOPjhXka9Bq3AlckPQTFdbQ0ONGtKKG0c4GA==}
+  '@ff-labs/fff-bin-win32-x64@0.11.0':
+    resolution: {integrity: sha512-NFnFcueeRZ+QHvBg/k3KhduH20zFRCGqPHqjslk/3H0CHOMyP5AMTbscNwn5TZUhMutIRCfFzVI7mm+oU8jvCQ==}
     cpu: [x64]
     os: [win32]
 
-  '@ff-labs/fff-node@0.12.1':
-    resolution: {integrity: sha512-zf8MVQi5aLIQkpnyxCbl+FR2zowbz6xRpZnQ6mIP60INcG3g7d2DjLIa9vEnISX5ZjazWgzJzdiV6JBnGiaNnA==}
+  '@ff-labs/fff-node@0.11.0':
+    resolution: {integrity: sha512-/7fX4kgy28pFZghxuXCAcIPQKb2+VqVirpFcDqMKgrFLTz56tVzHjOkFSdKGq7fa6wRb6eS5Dg9SaX1qyCcKxQ==}
     engines: {node: '>=18.0.0'}
     cpu: [x64, arm64]
-    os: [darwin, linux, win32, android, freebsd]
+    os: [darwin, linux, win32, android]
 
   '@floating-ui/core@1.8.0':
     resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
@@ -18208,46 +18208,46 @@ snapshots:
       chalk: 4.1.2
       js-yaml: 4.3.2
 
-  '@ff-labs/fff-bin-android-arm64@0.12.1':
+  '@ff-labs/fff-bin-android-arm64@0.11.0':
     optional: true
 
-  '@ff-labs/fff-bin-darwin-arm64@0.12.1':
+  '@ff-labs/fff-bin-darwin-arm64@0.11.0':
     optional: true
 
-  '@ff-labs/fff-bin-darwin-x64@0.12.1':
+  '@ff-labs/fff-bin-darwin-x64@0.11.0':
     optional: true
 
-  '@ff-labs/fff-bin-linux-arm64-gnu@0.12.1':
+  '@ff-labs/fff-bin-linux-arm64-gnu@0.11.0':
     optional: true
 
-  '@ff-labs/fff-bin-linux-arm64-musl@0.12.1':
+  '@ff-labs/fff-bin-linux-arm64-musl@0.11.0':
     optional: true
 
-  '@ff-labs/fff-bin-linux-x64-gnu@0.12.1':
+  '@ff-labs/fff-bin-linux-x64-gnu@0.11.0':
     optional: true
 
-  '@ff-labs/fff-bin-linux-x64-musl@0.12.1':
+  '@ff-labs/fff-bin-linux-x64-musl@0.11.0':
     optional: true
 
-  '@ff-labs/fff-bin-win32-arm64@0.12.1':
+  '@ff-labs/fff-bin-win32-arm64@0.11.0':
     optional: true
 
-  '@ff-labs/fff-bin-win32-x64@0.12.1':
+  '@ff-labs/fff-bin-win32-x64@0.11.0':
     optional: true
 
-  '@ff-labs/fff-node@0.12.1(patch_hash=0eefcb39100285afd78318cd47e41682305e0c2906e2ce439e854fd44b5997ee)':
+  '@ff-labs/fff-node@0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)':
     dependencies:
       ffi-rs: 1.3.7
     optionalDependencies:
-      '@ff-labs/fff-bin-android-arm64': 0.12.1
-      '@ff-labs/fff-bin-darwin-arm64': 0.12.1
-      '@ff-labs/fff-bin-darwin-x64': 0.12.1
-      '@ff-labs/fff-bin-linux-arm64-gnu': 0.12.1
-      '@ff-labs/fff-bin-linux-arm64-musl': 0.12.1
-      '@ff-labs/fff-bin-linux-x64-gnu': 0.12.1
-      '@ff-labs/fff-bin-linux-x64-musl': 0.12.1
-      '@ff-labs/fff-bin-win32-arm64': 0.12.1
-      '@ff-labs/fff-bin-win32-x64': 0.12.1
+      '@ff-labs/fff-bin-android-arm64': 0.11.0
+      '@ff-labs/fff-bin-darwin-arm64': 0.11.0
+      '@ff-labs/fff-bin-darwin-x64': 0.11.0
+      '@ff-labs/fff-bin-linux-arm64-gnu': 0.11.0
+      '@ff-labs/fff-bin-linux-arm64-musl': 0.11.0
+      '@ff-labs/fff-bin-linux-x64-gnu': 0.11.0
+      '@ff-labs/fff-bin-linux-x64-musl': 0.11.0
+      '@ff-labs/fff-bin-win32-arm64': 0.11.0
+      '@ff-labs/fff-bin-win32-x64': 0.11.0
 
   '@floating-ui/core@1.8.0':
     dependencies:
