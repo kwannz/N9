@@ -2,14 +2,21 @@ import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ComposerContextId } from "@n9tools/contracts";
 import { formatComposerContextReference } from "@n9tools/shared/composerContextReferences";
 import { parseNewThreadLink } from "@n9tools/client-runtime/prompt-links";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 
 import { composerPromptLink } from "./copyPromptLink";
 
+// The personal build links to the origin serving the app, which a unit test has no window for.
+function servedFrom(origin: string): Disposable {
+  vi.stubGlobal("window", { location: { origin } });
+  return { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+}
+
 describe("composerPromptLink", () => {
   it("shares a draft's context chips as their labels, as a sent message's link does", () => {
+    using _origin = servedFrom("http://127.0.0.1:3773");
     const target = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
     const image = formatComposerContextReference({
       kind: "image",
@@ -36,6 +43,7 @@ describe("composerPromptLink", () => {
   });
 
   it("keeps the first line's indentation, as a sent message does", () => {
+    using _origin = servedFrom("http://127.0.0.1:3773");
     const target = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
     useComposerDraftStore.getState().setPrompt(target, '    if ready:\n        print("go")\n');
 

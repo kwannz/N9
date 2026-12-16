@@ -512,7 +512,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
   );
 
   it.effect(
-    "resolves each signal's endpoint through T4CODE_OTLP_*_URL, an OTEL endpoint, the bootstrap envelope, and persisted Settings, in that order",
+    "contacts no OTLP receiver in the personal build, however each signal's endpoint is configured",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -561,21 +561,15 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           ),
         );
 
-        expect(resolved.otlpTracesUrl).toBe("http://t4:4318/v1/traces");
-        expect(resolved.otlpTracesExport.headers).toEqual({ "x-key": "secret" });
-        expect(resolved.otlpMetricsUrl).toBe("http://otel-metrics:4318/custom");
-        expect(resolved.otlpMetricsExport).toEqual({
-          ...DEFAULT_SIGNAL_EXPORT,
-          protocol: "http/protobuf",
-          headers: { "x-key": "otel" },
-        });
-        expect(resolved.otlpLogsUrl).toBe("http://settings:4318/v1/logs");
-        expect(resolved.otlpLogsExport.headers).toBeUndefined();
+        // Precedence itself is covered in packages/shared/src/otelEnvironment.test.ts.
         expect(resolved).toMatchObject({
-          otlpTracesVariable: "T4CODE_OTLP_TRACES_URL",
-          otlpMetricsVariable: "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+          otlpTracesUrl: undefined,
+          otlpMetricsUrl: undefined,
+          otlpLogsUrl: undefined,
         });
-        expect(resolved.otlpLogsVariable).toBeUndefined();
+        expect(resolved).not.toHaveProperty("otlpTracesSource");
+        expect(resolved).not.toHaveProperty("otlpTracesVariable");
+        expect(resolved).not.toHaveProperty("otlpMetricsVariable");
       }),
   );
 
