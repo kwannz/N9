@@ -153,7 +153,7 @@ overrides:
   "@tiptap/extension-floating-menu": 3.31.3
   # Router core 1.172 drops search params on same-route navigations and redirects settings links.
   "@tanstack/router-core": 1.171.8
-  expo-modules-core: 58.1.0
+  expo-modules-core: 58.2.2
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "catalog:"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
@@ -292,7 +292,7 @@ patchedDependencies:
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out
   # before that frame is drawn, instead of a frame later.
-  expo-modules-core@58.1.0: patches/expo-modules-core@58.1.0.patch
+  expo-modules-core@58.2.2: patches/expo-modules-core@58.2.2.patch
   # Observe the owned host exit independently of descendants retaining its stdio.
   "@muse-code/sdk@1.4.28": patches/@muse-code__sdk@1.4.28.patch
   app-builder-lib@26.18.0: patches/app-builder-lib@26.18.0.patch
