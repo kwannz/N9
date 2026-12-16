@@ -310,6 +310,10 @@ describe("hosted thread links", () => {
       expect(threadLinkRefs(`See [it](${appLink})`, local)).toEqual([thread]);
       expect(threadLinkRefs(`See ${appLink}.`, local)).toEqual([thread]);
     }
+    // A dev desktop build registers n9-dev, so its links reopen the dev app.
+    const devLink = hostedThreadLink(thread, "t4code-dev://app");
+    expect(devLink).toBe("n9-dev://threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
+    expect(promptLinkAppPath(devLink)).toBe("/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
 
     const literal = ref("local", "task%3A1");
     const literalUrl = hostedThreadLink(literal);

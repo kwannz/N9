@@ -241,9 +241,11 @@ export function shareableAppLink(
   appPath: string = webPath,
 ): string {
   const base = parseUrl(origin);
-  return base?.protocol === "https:" || base?.protocol === "http:"
-    ? new URL(webPath, base).toString()
-    : promptLinkDeepLink(appPath, "n9");
+  if (base?.protocol === "https:" || base?.protocol === "http:") {
+    return new URL(webPath, base).toString();
+  }
+  // A dev desktop build (`t4code-dev://app`) registers `n9-dev`; its links must reopen the dev app.
+  return promptLinkDeepLink(appPath, base?.protocol === "t4code-dev:" ? "n9-dev" : "n9");
 }
 
 const APP_SCHEME = /^(?:n9|t4code)(?:-[a-z]+)?:$/;
