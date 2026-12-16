@@ -30,7 +30,7 @@ export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError"
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export const APP_ID = "com.t4tools.t4code.dev";
+export const APP_ID = "com.n9tools.n9.dev";
 export const SCHEME = "t4code-dev";
 
 export interface ProbeState {

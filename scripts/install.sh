@@ -8,8 +8,8 @@
 #   N9_CHANNEL           release train to follow: stable, nightly, or preview
 #                        (default: stable; preview is a maintainers' test train)
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
-#   N9_HOME              N9 home directory (default: ~/.n9, or an existing ~/.t4 until
-#                        N9 first starts and copies it to ~/.n9)
+#   N9_HOME              N9 home directory (default: ~/.n9, or an existing pre-rename
+#                        ~/.t4, used in place while ~/.n9 is absent)
 #   N9_INSTALL_BIN_DIR   where the `t4` command and its `n9` alias go (default: ~/.local/bin)
 #   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
 #                        (default: https://t4.codes/t4; loopback allowed for local tests)
@@ -35,7 +35,7 @@ trusted_feed_url() {
   esac
   return 1
 }
-# Never create ~/.n9 beside an unmigrated ~/.t4: N9 copies ~/.t4 only while ~/.n9 is absent.
+# Never create ~/.n9 beside a pre-rename ~/.t4: N9 keeps using ~/.t4 in place while ~/.n9 is absent.
 if [ -z "${T4CODE_HOME:-}" ] && [ ! -e "$HOME/.n9" ] && [ -d "$HOME/.t4" ]; then
   t4_home="$HOME/.t4"
 else

@@ -11,7 +11,7 @@ import { APP_DIR, MOBILE, MOBILE_T4_HOME } from "../e2e.config.ts";
 import { run, ScenarioError } from "./shell.ts";
 import { makeState, runPromise, type T4State } from "./t4.ts";
 
-const APP_ID = "com.t4tools.t4code.dev";
+const APP_ID = "com.n9tools.n9.dev";
 const SCHEME = "t4code-dev";
 
 export interface MobileT3 extends T4State {

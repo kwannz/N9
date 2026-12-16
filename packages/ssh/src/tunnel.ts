@@ -501,7 +501,8 @@ if [ -z "$T4_ARCHIVE_VERSION" ]; then
   exit 1
 fi
 T4_SYSTEM_EXECUTABLE="$(command -v t4 2>/dev/null || true)"
-if [ -n "$T4_SYSTEM_EXECUTABLE" ] && T4_SYSTEM_VERSION="$("$T4_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T4_SYSTEM_VERSION" = "t4 v$T4_ARCHIVE_VERSION" ]; then
+# Hosts from before the N9 rename print \`t4 v<version>\`.
+if [ -n "$T4_SYSTEM_EXECUTABLE" ] && T4_SYSTEM_VERSION="$("$T4_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && { [ "$T4_SYSTEM_VERSION" = "n9 v$T4_ARCHIVE_VERSION" ] || [ "$T4_SYSTEM_VERSION" = "t4 v$T4_ARCHIVE_VERSION" ]; }; then
   # A matching host-provided runtime supports platforms such as musl Linux,
   # where the portable release archive cannot run.
   exec "$T4_SYSTEM_EXECUTABLE" "$@"

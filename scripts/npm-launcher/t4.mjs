@@ -35,7 +35,7 @@ if (
 function t4Home() {
   const raw = (process.env.T4CODE_HOME || "").trim();
   if (raw === "") {
-    // Never create ~/.n9 beside an unmigrated ~/.t4: N9 copies ~/.t4 only while ~/.n9 is absent.
+    // Never create ~/.n9 beside a pre-rename ~/.t4: N9 keeps using ~/.t4 in place while ~/.n9 is absent.
     const n9 = path.join(os.homedir(), ".n9");
     const legacy = path.join(os.homedir(), ".t4");
     return !fs.existsSync(n9) && fs.existsSync(legacy) ? legacy : n9;

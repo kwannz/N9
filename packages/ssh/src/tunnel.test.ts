@@ -180,11 +180,12 @@ describe("ssh tunnel scripts", () => {
   });
 
   it.each([
-    { installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
-    { installed: "9.9.9", status: 0, reuses: false },
+    { name: "n9", installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
+    { name: "t4", installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
+    { name: "n9", installed: "9.9.9", status: 0, reuses: false },
   ])(
-    "reuses a host t4 only at exactly the requested version: installed $installed, status $status",
-    ({ installed, status, reuses }) => {
+    "reuses a host t4 only at exactly the requested version: $name v$installed, status $status",
+    ({ name, installed, status, reuses }) => {
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-ssh-runner-"));
       try {
         const bin = NodePath.join(root, "bin");
@@ -198,7 +199,7 @@ describe("ssh tunnel scripts", () => {
         );
         NodeFS.writeFileSync(
           NodePath.join(bin, "t4"),
-          `#!/bin/sh\ncase "$1" in --version) echo "t4 v${installed}"; exit ${status} ;; *) echo "host t4 $*" ;; esac\n`,
+          `#!/bin/sh\ncase "$1" in --version) echo "${name} v${installed}"; exit ${status} ;; *) echo "host t4 $*" ;; esac\n`,
           { mode: 0o755 },
         );
         const runner = NodePath.join(root, "run-t4.sh");

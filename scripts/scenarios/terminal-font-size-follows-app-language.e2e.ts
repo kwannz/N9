@@ -14,7 +14,7 @@ test(
     await screen.getByText("Terminal work", { exact: false }).first().waitFor({ timeout: 120_000 });
 
     const openSettings = async (page: string) => {
-      await device.openLink(`t4code-dev://settings/${page}`, { app: "com.t4tools.t4code.dev" });
+      await device.openLink(`t4code-dev://settings/${page}`, { app: "com.n9tools.n9.dev" });
       await device.alert("accept").catch(() => {});
     };
     await openSettings("language");
