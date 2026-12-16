@@ -310,6 +310,31 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
+  it.effect("keeps links from before n9 when the n9 launcher cannot be set up", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const oldLauncher = path.join(home, ".t4", "bin", "t4");
+      const oldLink = path.join(home, ".local", "bin", "t4");
+      const newLauncher = path.join(home, ".t4", "bin", "n9");
+      yield* fs.makeDirectory(path.dirname(oldLauncher), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(oldLink), { recursive: true });
+      yield* fs.writeFileString(oldLauncher, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
+      yield* fs.symlink(oldLauncher, oldLink);
+      // Something else is at the new launcher's path, so the app never writes it.
+      yield* fs.writeFileString(newLauncher, "#!/bin/sh\necho theirs\n");
+      const command = yield* commandIn({ home, env });
+      yield* fs.writeFileString(path.join(home, ".t4", "userdata", "cli-command-first-launch"), "");
+
+      yield* command.installOnFirstLaunch;
+      expect(yield* fs.readLink(oldLink)).toBe(oldLauncher);
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "n9"))).toBe(false);
+      expect(yield* fs.readFileString(newLauncher)).toBe("#!/bin/sh\necho theirs\n");
+    }),
+  );
+
   it.effect("leaves the Windows PATH alone when it cannot be read", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

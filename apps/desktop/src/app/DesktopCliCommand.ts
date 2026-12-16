@@ -495,9 +495,15 @@ export const make = Effect.gen(function* () {
       if (!environment.isPackaged) return;
       // Links to this app from before `n9` become an `n9` link with `t4` beside it.
       if (!windows) {
-        yield* ensureLauncher.pipe(Effect.ignore);
-        for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-          yield* syncOwnLinks(directory).pipe(Effect.ignore);
+        // Without a working `n9` launcher, links that run today's `t4` stay as they are.
+        const launcherReady = yield* ensureLauncher.pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (launcherReady) {
+          for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
+            yield* syncOwnLinks(directory).pipe(Effect.ignore);
+          }
         }
       }
       if (yield* exists(firstLaunchMarker)) return;
