@@ -123,7 +123,7 @@ export function RoomsScreen() {
 
   return (
     <RoomBrowser
-      key={`${active.environmentId}:${params?.roomId ?? ""}`}
+      key={`${active.environmentId}:${params?.roomId ?? ""}:${params?.openId ?? ""}`}
       environmentId={active.environmentId}
       initialRoomId={
         params?.environmentId === active.environmentId ? (params.roomId ?? null) : null

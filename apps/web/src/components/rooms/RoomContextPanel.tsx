@@ -358,12 +358,12 @@ function BotPersonaEditor(props: {
   return (
     <section className="flex flex-col gap-1.5">
       {props.bot === null ? null : (
-        <label className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center justify-between gap-2 text-xs">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate font-medium">{props.member.name}</span>
             {props.bot.admin ? <BotAdminBadge /> : null}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+          <label className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
             <T>Admin: may work in any folder</T>
             <Switch
               size="sm"
@@ -371,8 +371,8 @@ function BotPersonaEditor(props: {
               disabled={!canUpdateBot || adminBusy}
               onCheckedChange={(checked) => void setAdmin(checked)}
             />
-          </span>
-        </label>
+          </label>
+        </div>
       )}
       <div className="flex items-center justify-between gap-2">
         <p className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">

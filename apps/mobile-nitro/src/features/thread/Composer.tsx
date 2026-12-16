@@ -55,6 +55,7 @@ import { trimMessageText } from "@n9tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { randomUUID } from "../../platform/native.ts";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -622,6 +623,7 @@ export function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  const summoning = useRef(false);
   const { followUpBehavior, composerEnterBehavior } = useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
@@ -922,8 +924,12 @@ export function Composer(props: {
     }
     if (threadCommand && sending.length === 0 && records.length === 0 && text.startsWith("@")) {
       // Opening with @Bot speaks to that bot through this thread's room instead of starting a turn.
+      // A ref, not state: two taps in one frame both see the same render's canSend.
+      if (summoning.current) return;
+      summoning.current = true;
       setHandingOff(true);
       const summoned = await summonFromThread(props.threadRef, text, m);
+      summoning.current = false;
       setHandingOff(false);
       if (summoned._tag === "Failed") {
         setError(summoned.message);
@@ -935,6 +941,7 @@ export function Composer(props: {
         openTabDetail("SettingsTab", "Rooms", {
           environmentId,
           roomId: summoned.roomId,
+          openId: randomUUID(),
         });
         return;
       }

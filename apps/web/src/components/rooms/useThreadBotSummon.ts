@@ -26,7 +26,9 @@ export function useThreadBotSummon(
   if (!enabled || threadRef === null) return undefined;
   return {
     match: async (text) => {
-      if (!text.trimStart().startsWith("@")) return null;
+      const mention = /^@(\S*)/u.exec(text.trimStart());
+      // Path mentions (`@src/a.ts`) never name a bot, so they skip the bot list fetch.
+      if (mention === null || (mention[1] ?? "").includes("/")) return null;
       const listed = await fetchBots({ environmentId: threadRef.environmentId, input: {} });
       // A server without rooms cannot summon; the message goes to the thread as usual.
       if (listed._tag !== "Success") return null;

@@ -40,6 +40,7 @@ export function useRoomSummon() {
       navigation.navigate("SettingsRooms", {
         environmentId: thread.environmentId,
         roomId: summoned.value.room.room.id,
+        openId: uuidv4(),
       });
       return "summoned";
     }

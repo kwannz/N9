@@ -1609,7 +1609,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     summary: StoredRoomSummary | null,
     currentFolder: ProjectId = currentFolderOf(loaded.room, member),
   ) {
-    const folders: ReadonlyArray<RoomContextFolder> = (yield* readRoomFolders(loaded.room)).map(
+    const roomFolderRows = yield* readRoomFolders(loaded.room);
+    // An admin bot may be working outside the room's folders; it still needs to see where it is.
+    const outsideRows = roomFolderRows.some((row) => row.project_id === currentFolder)
+      ? []
+      : yield* readProjects([currentFolder]);
+    const folders: ReadonlyArray<RoomContextFolder> = [...roomFolderRows, ...outsideRows].map(
       (row) => ({
         projectId: row.project_id,
         name: row.title,
@@ -2572,7 +2577,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           return yield* fail("invalid_request", "A room's home folder cannot be removed.");
         }
         if (!loaded.room.folders.includes(input.projectId)) return summaryOf(loaded);
-        if (loaded.state.pending.some((entry) => entry.projectId === input.projectId)) {
+        // Stopping bumps the epoch, so only current-epoch entries can still be delivered there.
+        const queuedThere = loaded.state.pending.some(
+          (entry) => entry.projectId === input.projectId && entry.epoch === loaded.state.epoch,
+        );
+        if (queuedThere) {
           return yield* fail(
             "conflict",
             "Work is still queued for that folder. Stop the room or wait for it to finish first.",

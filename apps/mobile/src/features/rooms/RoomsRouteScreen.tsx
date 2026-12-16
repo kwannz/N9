@@ -85,7 +85,13 @@ function queryUpdatedAt<E>(result: AsyncResult.AsyncResult<RoomTimeline, E>): nu
 export function RoomsRouteScreen({
   route,
 }: StaticScreenProps<
-  { readonly environmentId?: EnvironmentId; readonly roomId?: RoomId } | undefined
+  | {
+      readonly environmentId?: EnvironmentId;
+      readonly roomId?: RoomId;
+      /** New per open request, so opening the same room again still reopens it. */
+      readonly openId?: string;
+    }
+  | undefined
 >) {
   const { environments, isReady } = useEnvironments();
   const connected = environments.filter(
@@ -114,7 +120,7 @@ export function RoomsRouteScreen({
   }
   return (
     <RoomBrowser
-      key={`${active.environmentId}:${route.params?.roomId ?? ""}`}
+      key={`${active.environmentId}:${route.params?.roomId ?? ""}:${route.params?.openId ?? ""}`}
       environmentId={active.environmentId}
       initialRoomId={
         route.params?.environmentId === active.environmentId ? (route.params.roomId ?? null) : null

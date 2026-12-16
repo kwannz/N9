@@ -250,7 +250,7 @@ export function useComposerMenuItems({
 
   // Read only while an `@` suggestion is open, so ordinary typing never asks for the bot list.
   const botsQuery = useEnvironmentQuery(
-    botMentionsAvailable && isPathTrigger
+    botMentionsAvailable && isPathTrigger && composerTrigger?.rangeStart === 0
       ? roomEnvironment.bots({ environmentId, input: {} })
       : null,
   );
@@ -274,8 +274,8 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
-        // A leading `@Bot` summons that bot into this thread's room.
-        ...(questionAttachmentTarget === null ? botItems : []),
+        // Only a leading `@Bot` summons, so bots are offered only for an `@` that opens the prompt.
+        ...(questionAttachmentTarget === null && composerTrigger.rangeStart === 0 ? botItems : []),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
