@@ -36,7 +36,7 @@ function viewerFixture(supported: boolean) {
   vi.stubGlobal("EncodedVideoChunk", vi.fn());
   vi.stubGlobal(
     "WebSocket",
-    class {
+    class extends EventTarget {
       static OPEN = 1;
       readyState = 0;
       send() {}

@@ -25,22 +25,20 @@ function setup() {
   Reflect.deleteProperty(globalThis, "VideoDecoder");
   const fetch = stubGlobal("fetch", () => Promise.resolve(new Response("prime")));
   // The client opens its input socket only after the MJPEG prime resolves.
-  type InputSocket = {
-    onmessage?: (event: { data: ArrayBuffer }) => void;
-  };
+  type InputSocket = EventTarget;
   let open!: (socket: InputSocket) => void;
   const opened = new Promise<InputSocket>((resolve) => {
     open = resolve;
   });
   const socket = stubGlobal(
     "WebSocket",
-    class {
+    class extends EventTarget {
       static OPEN = 1;
       readyState = 1;
       constructor() {
+        super();
         open(this);
       }
-      onmessage?: (event: { data: ArrayBuffer }) => void;
       send(message: string | Uint8Array) {
         if (typeof message !== "string" && message[0] === 0x03) {
           touches.push(JSON.parse(new TextDecoder().decode(message.subarray(1))));
@@ -71,8 +69,8 @@ function setup() {
       packet[0] = 0x82;
       packet.set(json, 1);
       const input = await opened;
-      input.onmessage?.({ data: Uint8Array.of(0x83).buffer });
-      input.onmessage?.({ data: packet.buffer });
+      input.dispatchEvent(new MessageEvent("message", { data: Uint8Array.of(0x83).buffer }));
+      input.dispatchEvent(new MessageEvent("message", { data: packet.buffer }));
     },
   };
 }
