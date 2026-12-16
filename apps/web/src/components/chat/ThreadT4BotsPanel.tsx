@@ -2,7 +2,7 @@
 // 边界：只消费 roomEnvironment 的读模型与 create/addMember 命令；宿主线程固定为当前右侧面板所属 threadRef。
 // 不变量：无房间或点击新建时展示从 t4-bots/ 同步的 Bot 引导卡；创建时先 create 再逐个 addMember（省略 threadId，由服务端自动创建专属线程）。
 import { scopedThreadKey } from "@n9tools/client-runtime/environment";
-import { roomMemberThreadIds } from "@n9tools/client-runtime/state/rooms";
+import { partitionArchivedRooms, roomMemberThreadIds } from "@n9tools/client-runtime/state/rooms";
 import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
   roomFolderIds,
@@ -28,7 +28,6 @@ import { RoomView } from "../rooms/RoomView";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { roomEnvironment } from "../rooms/roomAtoms";
 import { roomCommandFailure } from "../rooms/roomCommandResult";
-import { splitArchivedRooms } from "../rooms/roomList.logic";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
@@ -100,7 +99,7 @@ export function ThreadT4BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
       ? createdRoom.summary
       : null;
   const availableRooms = fallbackRoom === null ? allRooms : [fallbackRoom, ...allRooms];
-  const threadRooms = splitArchivedRooms(
+  const threadRooms = partitionArchivedRooms(
     availableRooms.filter(
       (summary) =>
         (projectId !== null && roomFolderIds(summary.room).includes(projectId)) ||

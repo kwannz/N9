@@ -27,7 +27,7 @@ import { CreateRoomDialog } from "./CreateRoomDialog";
 import { RoomView } from "./RoomView";
 import { roomEnvironment } from "./roomAtoms";
 import { useRoomsLabsEnabled } from "./roomLabs";
-import { splitArchivedRooms } from "./roomList.logic";
+import { partitionArchivedRooms } from "@n9tools/client-runtime/state/rooms";
 import { Button } from "../ui/button";
 
 export interface RoomsSearch {
@@ -75,7 +75,7 @@ export function RoomsPage() {
     environmentId === null ? null : roomEnvironment.list({ environmentId, input: {} }),
   );
   const rooms = listQuery.data?.rooms ?? [];
-  const { active: activeRooms, archived: archivedRooms } = splitArchivedRooms(rooms);
+  const { active: activeRooms, archived: archivedRooms } = partitionArchivedRooms(rooms);
   const selectedRoom =
     search.room === undefined
       ? null

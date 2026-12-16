@@ -354,6 +354,7 @@ const makeRoom = (input: {
   handoffLimit: input.handoffLimit,
   epoch: input.epoch,
   paused: false,
+  archivedAt: null,
   createdAt: joinedAt,
   updatedAt: joinedAt,
 });
