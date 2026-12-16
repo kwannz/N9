@@ -5090,9 +5090,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${
                 filter?.scheduledRunMessageId === undefined
                   ? sql``
-                  : sql`AND json_valid(payload_json)
-                    AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.userMessageId') END) GLOB 'scheduled-task-message:*'
-                    AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.userMessageId') END) = ${filter.scheduledRunMessageId}`
+                  : // Matches migration 127's partial index verbatim; its json_valid term guards the extracts.
+                    sql`AND json_valid(payload_json)
+                    AND json_extract(payload_json, '$.userMessageId') GLOB 'scheduled-task-message:*'
+                    AND json_extract(payload_json, '$.userMessageId') = ${filter.scheduledRunMessageId}`
               }
               ${
                 filter?.latestRunLimit !== undefined
