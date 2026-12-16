@@ -187,6 +187,8 @@ export function verifyDpopProof(input: {
       {
         prehash: false,
         format: "compact",
+        // WebCrypto signers do not normalize S, so a valid proof can carry a high S.
+        lowS: false,
       },
     );
     if (!verified) {

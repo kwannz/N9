@@ -106,6 +106,7 @@ export const makeApnsJwt = Effect.fn("relay.apns.make_jwt")(function* (input: Ap
       const scalar = apnsSigningScalar(privateKey);
       const signature = p256.sign(sha256(new TextEncoder().encode(signingInput)), scalar, {
         prehash: false,
+        lowS: false,
       });
       return `${signingInput}.${Base64Url.encode(signature)}`;
     },

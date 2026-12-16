@@ -134,7 +134,7 @@ overrides:
   "@legendapp/list": 3.9.4
   "@pierre/diffs": 1.7.0-beta.4
   "@react-native-menu/menu": 2.0.0
-  "@react-navigation/native-stack": 7.21.2
+  "@react-navigation/native-stack": 7.21.0
   dbus-next: 0.10.2
   node-pty: 1.2.0-beta.19
   "@vitest/browser": 5.1.2
@@ -154,7 +154,7 @@ overrides:
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
   # Move this with @react-navigation/native: an older core than it requires crashes
   # every native stack at launch.
-  "@react-navigation/core": 7.25.1
+  "@react-navigation/core": 7.24.0
   # @cloudflare/unenv-preset peers on this exact version, but alchemy's runtime
   # takes a caret range, so lockfile-free installs drift to a newer prerelease.
   unenv: 2.0.0-rc.24
@@ -272,7 +272,7 @@ patchedDependencies:
   # and keeps drag selections intact across virtualized scroll renders.
   "@pierre/diffs@1.7.0-beta.4": patches/@pierre__diffs@1.7.0-beta.4.patch
   "@react-native-menu/menu@2.0.0": patches/@react-native-menu__menu@2.0.0.patch
-  "@react-navigation/native-stack@7.21.2": patches/@react-navigation%2Fnative-stack@7.21.2.patch
+  "@react-navigation/native-stack@7.21.0": patches/@react-navigation%2Fnative-stack@7.21.0.patch
   dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
   node-pty@1.2.0-beta.19: patches/node-pty@1.2.0-beta.19.patch
   react-native-gesture-handler@3.5.1: patches/react-native-gesture-handler@3.5.1.patch
