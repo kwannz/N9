@@ -356,7 +356,7 @@ function BranchNamingSettings(props: {
         >
           <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
             {m(
-              msg`Use ${{ short: "t4" }} or ${{ slash: "t4/" }} for ${{ example: "t4/add-search" }}. Leave empty for no prefix.`,
+              msg`Use ${{ short: "n9" }} or ${{ slash: "n9/" }} for ${{ example: "n9/add-search" }}. Leave empty for no prefix.`,
             )}
           </Text>
           <View

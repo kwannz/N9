@@ -13605,8 +13605,8 @@
   "6241613a3f318352": "Öppna Control UI, sedan + och Plugins, och välj Add MCP server.",
   "32d4f2bfe10b233d": "Klistra in URL:en och välj Streamable HTTP och OAuth.",
   "5788fa069068d1f3": "Välj Sign in för den under Settings → MCP.",
-  "17250e9f1684bbc6": "Lägg till t4code under mcp_servers i ~/.hermes/config.yaml, med URL:en och auth: oauth.",
-  "1567912703848dad": "Kör hermes mcp login t4code.",
+  "99c7d3f8d9242200": "Lägg till n9 under mcp_servers i ~/.hermes/config.yaml, med URL:en och auth: oauth.",
+  "7fefdec761cbc15d": "Kör hermes mcp login n9.",
   "6ab787ab74ebe25a": "Klistra in den slutliga URL:en när du blir ombedd, om du är på en fjärrvärd.",
   "e6f1128f8a926ccc": "Lägg till en fjärr-MCP-server med OAuth.",
   "40c30cb1f107e528": ["Kopiera URL och öppna ", ["app"]],
@@ -16812,7 +16812,7 @@
   "5247ed94e26abd56": "Återställ namngivning av grenar till standard",
   "9a835a956650e76e": "Namngivning av worktree-grenar",
   "74676ac4a7cd9524": "Grenprefix",
-  "2afe6cd86fac2c1a": "Till exempel ger t4 eller t4/ namnet t4/add-search. Lämna tomt för inget prefix.",
+  "32ff0cf3ee0b893e": "Till exempel ger n9 eller n9/ namnet n9/add-search. Lämna tomt för inget prefix.",
   "d6f4fc131b68cf58": "Återställ grenprefix till standard",
   "b61b6fd318d4cd4c": "Inget prefix",
   "ea59a37d51ad7dd7": "Instruktioner för grennamngivning",
@@ -17038,8 +17038,8 @@
   "7c7dc03f0ecb1526": "Kunde inte installera n9",
   "6a43a165e04f5c8c": "Kunde inte ta bort n9",
   "c3c7ec43119acd3c": "Kunde inte lägga till n9 i PATH",
-  "fed1b0fc7d32bb9f": [
-    "En annan t4 i ",
+  "03251572b3101508": [
+    "En annan n9 i ",
     ["path"],
     " körs först i en ny terminal. Ta bort den för att använda N9:s."
   ],
@@ -19708,8 +19708,8 @@
   "217b8df0fc8e3f8c": "Urklipps-API:t är inte tillgängligt vid kopiering av MCP-URL:en.",
   "1cd9f4b9279781b9": "Kunde inte kopiera MCP-URL:en till urklipp.",
   "874677ba5dd6e121": "MCP-URL kopierad",
-  "05f534d94699834b": [
-    "Lägg till den i en agent, t.ex. claude mcp add --transport http t4 ",
+  "777f79cc44445c3c": [
+    "Lägg till den i en agent, t.ex. claude mcp add --transport http n9 ",
     ["url"]
   ],
   "2fb402f2177b704f": "Kunde inte kopiera MCP-URL",

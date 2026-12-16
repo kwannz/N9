@@ -14745,8 +14745,8 @@
   "6241613a3f318352": "Otwórz Control UI, następnie + i Plugins, i wybierz Add MCP server.",
   "32d4f2bfe10b233d": "Wklej adres URL i wybierz Streamable HTTP oraz OAuth.",
   "5788fa069068d1f3": "Wybierz dla niego Sign in w Settings → MCP.",
-  "17250e9f1684bbc6": "Dodaj t4code w sekcji mcp_servers w ~/.hermes/config.yaml, z adresem URL i auth: oauth.",
-  "1567912703848dad": "Uruchom hermes mcp login t4code.",
+  "99c7d3f8d9242200": "Dodaj n9 w sekcji mcp_servers w ~/.hermes/config.yaml, z adresem URL i auth: oauth.",
+  "7fefdec761cbc15d": "Uruchom hermes mcp login n9.",
   "6ab787ab74ebe25a": "Na zdalnym hoście wklej ostateczny adres URL, gdy zostaniesz o to poproszony.",
   "e6f1128f8a926ccc": "Dodaj zdalny serwer MCP z OAuth.",
   "40c30cb1f107e528": ["Skopiuj adres URL i otwórz ", ["app"]],
@@ -18234,7 +18234,7 @@
   "5247ed94e26abd56": "Przywróć domyślne nazywanie gałęzi",
   "9a835a956650e76e": "Nazywanie gałęzi worktreea",
   "74676ac4a7cd9524": "Prefiks gałęzi",
-  "2afe6cd86fac2c1a": "Na przykład t4 lub t4/ daje t4/add-search. Pozostaw puste, aby nie używać prefiksu.",
+  "32ff0cf3ee0b893e": "Na przykład n9 lub n9/ daje n9/add-search. Pozostaw puste, aby nie używać prefiksu.",
   "d6f4fc131b68cf58": "Przywróć domyślny prefiks gałęzi",
   "b61b6fd318d4cd4c": "Bez prefiksu",
   "ea59a37d51ad7dd7": "Instrukcje nazywania gałęzi",
@@ -18488,10 +18488,10 @@
   "7c7dc03f0ecb1526": "Nie udało się zainstalować n9",
   "6a43a165e04f5c8c": "Nie udało się usunąć n9",
   "c3c7ec43119acd3c": "Nie udało się dodać n9 do PATH",
-  "fed1b0fc7d32bb9f": [
-    "Inne t4 w ",
+  "03251572b3101508": [
+    "Inne n9 w ",
     ["path"],
-    " uruchamia się najpierw w nowym terminalu. Usuń je, aby używać t4 z N9."
+    " uruchamia się najpierw w nowym terminalu. Usuń je, aby używać n9 z N9."
   ],
   "1acf264130a0759d": "Uruchamiaj CLI N9 jako `n9` z dowolnego terminala.",
   "497204e7b2dfae2d": [
@@ -21248,7 +21248,7 @@
   "217b8df0fc8e3f8c": "Schowek jest niedostępny podczas kopiowania adresu URL MCP.",
   "1cd9f4b9279781b9": "Nie udało się skopiować adresu URL MCP do schowka.",
   "874677ba5dd6e121": "Skopiowano adres URL MCP",
-  "05f534d94699834b": ["Dodaj go do agenta, np. claude mcp add --transport http t4 ", ["url"]],
+  "777f79cc44445c3c": ["Dodaj go do agenta, np. claude mcp add --transport http n9 ", ["url"]],
   "2fb402f2177b704f": "Nie udało się skopiować adresu URL MCP",
   "98bf1d8f67015315": "Nie udało się skopiować Trace ID",
   "5e7f506d8ccf54bb": "Ponowne uruchamianie",

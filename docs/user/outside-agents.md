@@ -14,13 +14,13 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Use N9 in another app (MCP)** 
 
 - **Claude Code**:
   ```sh
-  claude mcp add --transport http t4 https://<environment-address>/mcp
-  claude mcp login t4   # add --no-browser on headless hosts
+  claude mcp add --transport http n9 https://<environment-address>/mcp
+  claude mcp login n9   # add --no-browser on headless hosts
   ```
 - **Codex**:
   ```sh
-  codex mcp add t4 --url https://<environment-address>/mcp
-  codex mcp login t4    # add --no-browser on headless hosts
+  codex mcp add n9 --url https://<environment-address>/mcp
+  codex mcp login n9    # add --no-browser on headless hosts
   ```
 - **ChatGPT / other OAuth MCP clients**: Add a custom remote MCP server pointing to `https://<environment-address>/mcp` with **OAuth** authentication (no client ID or secret needed).
 

@@ -13785,8 +13785,8 @@
   "6241613a3f318352": "Öffne die Control UI, dann + und „Plugins“, und wähle „Add MCP server“.",
   "32d4f2bfe10b233d": "Füge die URL ein und wähle Streamable HTTP und OAuth.",
   "5788fa069068d1f3": "Wähle dafür „Sign in“ unter Settings → MCP.",
-  "17250e9f1684bbc6": "Füge t4code unter mcp_servers in ~/.hermes/config.yaml hinzu, mit der URL und auth: oauth.",
-  "1567912703848dad": "Führe hermes mcp login t4code aus.",
+  "99c7d3f8d9242200": "Füge n9 unter mcp_servers in ~/.hermes/config.yaml hinzu, mit der URL und auth: oauth.",
+  "7fefdec761cbc15d": "Führe hermes mcp login n9 aus.",
   "6ab787ab74ebe25a": "Auf einem Remote-Host füge die finale URL wieder ein, wenn du danach gefragt wirst.",
   "e6f1128f8a926ccc": "Füge einen Remote-MCP-Server mit OAuth hinzu.",
   "40c30cb1f107e528": ["URL kopieren und ", ["app"], " öffnen"],
@@ -16953,7 +16953,7 @@
   "5247ed94e26abd56": "Branch-Benennung auf Standard zurücksetzen",
   "9a835a956650e76e": "Benennung von Worktree-Branches",
   "74676ac4a7cd9524": "Branch-Präfix",
-  "2afe6cd86fac2c1a": "Zum Beispiel ergibt t4 oder t4/ den Namen t4/add-search. Leer lassen für kein Präfix.",
+  "32ff0cf3ee0b893e": "Zum Beispiel ergibt n9 oder n9/ den Namen n9/add-search. Leer lassen für kein Präfix.",
   "d6f4fc131b68cf58": "Branch-Präfix auf Standard zurücksetzen",
   "b61b6fd318d4cd4c": "Kein Präfix",
   "ea59a37d51ad7dd7": "Anweisungen zur Branch-Benennung",
@@ -17185,8 +17185,8 @@
   "7c7dc03f0ecb1526": "n9 konnte nicht installiert werden",
   "6a43a165e04f5c8c": "n9 konnte nicht entfernt werden",
   "c3c7ec43119acd3c": "n9 konnte nicht zum PATH hinzugefügt werden",
-  "fed1b0fc7d32bb9f": [
-    "Ein anderes t4 unter ",
+  "03251572b3101508": [
+    "Ein anderes n9 unter ",
     ["path"],
     " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von N9 zu verwenden."
   ],
@@ -19873,8 +19873,8 @@
   "217b8df0fc8e3f8c": "Die Zwischenablage-API ist beim Kopieren der MCP-URL nicht verfügbar.",
   "1cd9f4b9279781b9": "Die MCP-URL konnte nicht in die Zwischenablage kopiert werden.",
   "874677ba5dd6e121": "MCP-URL kopiert",
-  "05f534d94699834b": [
-    "Füge es einem Agenten hinzu, z. B. claude mcp add --transport http t4 ",
+  "777f79cc44445c3c": [
+    "Füge es einem Agenten hinzu, z. B. claude mcp add --transport http n9 ",
     ["url"]
   ],
   "2fb402f2177b704f": "MCP-URL konnte nicht kopiert werden",

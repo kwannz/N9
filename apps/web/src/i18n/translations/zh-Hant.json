@@ -12677,8 +12677,8 @@
   "6241613a3f318352": "打開 Control UI，點 + 和 Plugins，然後選擇 Add MCP server。",
   "32d4f2bfe10b233d": "粘貼 URL，然後選擇 Streamable HTTP 和 OAuth。",
   "5788fa069068d1f3": "在 Settings → MCP 下為它選擇 Sign in。",
-  "17250e9f1684bbc6": "在 ~/.hermes/config.yaml 的 mcp_servers 下添加 t4code，並填寫 URL 和 auth: oauth。",
-  "1567912703848dad": "運行 hermes mcp login t4code。",
+  "99c7d3f8d9242200": "在 ~/.hermes/config.yaml 的 mcp_servers 下添加 n9，並填寫 URL 和 auth: oauth。",
+  "7fefdec761cbc15d": "運行 hermes mcp login n9。",
   "6ab787ab74ebe25a": "在遠程主機上，按提示把最終的 URL 粘貼回去。",
   "e6f1128f8a926ccc": "添加一個使用 OAuth 的遠程 MCP 服務器。",
   "40c30cb1f107e528": ["複製 URL 並打開 ", ["app"]],
@@ -15718,7 +15718,7 @@
   "5247ed94e26abd56": "重置分支命名為默認值",
   "9a835a956650e76e": "工作樹分支命名",
   "74676ac4a7cd9524": "分支前綴",
-  "2afe6cd86fac2c1a": "例如，t4 或 t4/ 會生成 t4/add-search。留空則不加前綴。",
+  "32ff0cf3ee0b893e": "例如，n9 或 n9/ 會生成 n9/add-search。留空則不加前綴。",
   "d6f4fc131b68cf58": "重置分支前綴為默認值",
   "b61b6fd318d4cd4c": "無前綴",
   "ea59a37d51ad7dd7": "分支命名指令",
@@ -15935,10 +15935,10 @@
   "7c7dc03f0ecb1526": "無法安裝 n9",
   "6a43a165e04f5c8c": "無法移除 n9",
   "c3c7ec43119acd3c": "無法將 n9 添加到 PATH",
-  "fed1b0fc7d32bb9f": [
+  "03251572b3101508": [
     "位於 ",
     ["path"],
-    " 的另一個 t4 會在新終端中優先運行。移除它以使用 N9 的版本。"
+    " 的另一個 n9 會在新終端中優先運行。移除它以使用 N9 的版本。"
   ],
   "1acf264130a0759d": "在任意終端中以 `n9` 運行 N9 的 CLI。",
   "497204e7b2dfae2d": ["已安裝在 ", ["path"], "。打開新終端即可使用。"],
@@ -18507,7 +18507,7 @@
   "217b8df0fc8e3f8c": "複製 MCP URL 時剪貼板 API 不可用。",
   "1cd9f4b9279781b9": "無法將 MCP URL 複製到剪貼板。",
   "874677ba5dd6e121": "已複製 MCP URL",
-  "05f534d94699834b": ["將其添加到智能體，例如 claude mcp add --transport http t4 ", ["url"]],
+  "777f79cc44445c3c": ["將其添加到智能體，例如 claude mcp add --transport http n9 ", ["url"]],
   "2fb402f2177b704f": "無法複製 MCP URL",
   "98bf1d8f67015315": "無法複製追蹤 ID",
   "5e7f506d8ccf54bb": "正在重啓",

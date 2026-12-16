@@ -13701,8 +13701,8 @@
   "6241613a3f318352": "Abra a Control UI, depois + e Plugins, e escolha Add MCP server.",
   "32d4f2bfe10b233d": "Cole a URL e escolha Streamable HTTP e OAuth.",
   "5788fa069068d1f3": "Selecione Sign in para ele em Settings → MCP.",
-  "17250e9f1684bbc6": "Adicione t4code em mcp_servers no ~/.hermes/config.yaml, com a URL e auth: oauth.",
-  "1567912703848dad": "Execute hermes mcp login t4code.",
+  "99c7d3f8d9242200": "Adicione n9 em mcp_servers no ~/.hermes/config.yaml, com a URL e auth: oauth.",
+  "7fefdec761cbc15d": "Execute hermes mcp login n9.",
   "6ab787ab74ebe25a": "Em um host remoto, cole a URL final de volta quando solicitado.",
   "e6f1128f8a926ccc": "Adicione um servidor MCP remoto com OAuth.",
   "40c30cb1f107e528": ["Copiar URL e abrir ", ["app"]],
@@ -16934,7 +16934,7 @@
   "5247ed94e26abd56": "Redefinir a nomenclatura de branches para o padrão",
   "9a835a956650e76e": "Nomes de branch dos worktrees",
   "74676ac4a7cd9524": "Prefixo do branch",
-  "2afe6cd86fac2c1a": "Por exemplo, t4 ou t4/ gera t4/add-search. Deixe vazio para não usar prefixo.",
+  "32ff0cf3ee0b893e": "Por exemplo, n9 ou n9/ gera n9/add-search. Deixe vazio para não usar prefixo.",
   "d6f4fc131b68cf58": "Redefinir o prefixo de branch para o padrão",
   "b61b6fd318d4cd4c": "Sem prefixo",
   "ea59a37d51ad7dd7": "Instruções para nomear branches",
@@ -17160,8 +17160,8 @@
   "7c7dc03f0ecb1526": "Não foi possível instalar o n9",
   "6a43a165e04f5c8c": "Não foi possível remover o n9",
   "c3c7ec43119acd3c": "Não foi possível adicionar n9 ao PATH",
-  "fed1b0fc7d32bb9f": [
-    "Outro t4 em ",
+  "03251572b3101508": [
+    "Outro n9 em ",
     ["path"],
     " é executado primeiro em um novo terminal. Remova-o para usar o do N9."
   ],
@@ -19841,8 +19841,8 @@
   "217b8df0fc8e3f8c": "A API da área de transferência não está disponível ao copiar a URL do MCP.",
   "1cd9f4b9279781b9": "Falha ao copiar a URL do MCP para a área de transferência.",
   "874677ba5dd6e121": "URL do MCP copiada",
-  "05f534d94699834b": [
-    "Adicione-o a um agente, por exemplo claude mcp add --transport http t4 ",
+  "777f79cc44445c3c": [
+    "Adicione-o a um agente, por exemplo claude mcp add --transport http n9 ",
     ["url"]
   ],
   "2fb402f2177b704f": "Não foi possível copiar a URL do MCP",

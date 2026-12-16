@@ -13742,8 +13742,8 @@
   "6241613a3f318352": "Ouvrez la Control UI, puis + et Plugins, et choisissez Add MCP server.",
   "32d4f2bfe10b233d": "Collez l’URL, puis choisissez Streamable HTTP et OAuth.",
   "5788fa069068d1f3": "Sélectionnez Sign in pour ce serveur dans Settings → MCP.",
-  "17250e9f1684bbc6": "Ajoutez t4code sous mcp_servers dans ~/.hermes/config.yaml, avec l’URL et auth: oauth.",
-  "1567912703848dad": "Exécutez hermes mcp login t4code.",
+  "99c7d3f8d9242200": "Ajoutez n9 sous mcp_servers dans ~/.hermes/config.yaml, avec l’URL et auth: oauth.",
+  "7fefdec761cbc15d": "Exécutez hermes mcp login n9.",
   "6ab787ab74ebe25a": "Sur un hôte distant, recollez l’URL finale quand elle vous est demandée.",
   "e6f1128f8a926ccc": "Ajoutez un serveur MCP distant avec OAuth.",
   "40c30cb1f107e528": ["Copier l’URL et ouvrir ", ["app"]],
@@ -16982,7 +16982,7 @@
   "5247ed94e26abd56": "Réinitialiser le nommage des branches à la valeur par défaut",
   "9a835a956650e76e": "Nommage des branches de worktree",
   "74676ac4a7cd9524": "Préfixe de branche",
-  "2afe6cd86fac2c1a": "Par exemple, t4 ou t4/ donne t4/add-search. Laissez vide pour ne pas utiliser de préfixe.",
+  "32ff0cf3ee0b893e": "Par exemple, n9 ou n9/ donne n9/add-search. Laissez vide pour ne pas utiliser de préfixe.",
   "d6f4fc131b68cf58": "Réinitialiser le préfixe des branches à la valeur par défaut",
   "b61b6fd318d4cd4c": "Aucun préfixe",
   "ea59a37d51ad7dd7": "Instructions de nommage des branches",
@@ -17212,8 +17212,8 @@
   "7c7dc03f0ecb1526": "Impossible d’installer n9",
   "6a43a165e04f5c8c": "Impossible de supprimer n9",
   "c3c7ec43119acd3c": "Impossible d’ajouter n9 au PATH",
-  "fed1b0fc7d32bb9f": [
-    "Un autre t4 dans ",
+  "03251572b3101508": [
+    "Un autre n9 dans ",
     ["path"],
     " s’exécute en premier dans un nouveau terminal. Supprimez-le pour utiliser celui de N9."
   ],
@@ -19920,8 +19920,8 @@
   "217b8df0fc8e3f8c": "L’API Presse-papiers n’est pas disponible pour copier l’URL MCP.",
   "1cd9f4b9279781b9": "Impossible de copier l’URL MCP dans le presse-papiers.",
   "874677ba5dd6e121": "URL MCP copiée",
-  "05f534d94699834b": [
-    "Ajoutez-le à un agent, par ex. claude mcp add --transport http t4 ",
+  "777f79cc44445c3c": [
+    "Ajoutez-le à un agent, par ex. claude mcp add --transport http n9 ",
     ["url"]
   ],
   "2fb402f2177b704f": "Impossible de copier l’URL MCP",

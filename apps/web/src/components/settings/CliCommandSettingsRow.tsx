@@ -62,7 +62,7 @@ export function CliCommandSettingsRow() {
   const installed = state.installedPath !== null;
   const description = state.shadowedBy
     ? resolve(
-        msg`Another t4 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use N9's.`,
+        msg`Another n9 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use N9's.`,
       )
     : !installed
       ? resolve(msg("Run N9's CLI as `n9` from any terminal."))

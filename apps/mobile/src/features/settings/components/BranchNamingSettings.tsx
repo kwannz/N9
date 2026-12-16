@@ -84,7 +84,7 @@ export function BranchNamingSettings(props: {
       {props.mode === "static" ? (
         <View className="gap-2 px-4 py-3">
           <Text className="text-sm text-foreground-muted">
-            {gt`Use ${{ short: "t4" }} or ${{ slash: "t4/" }} for ${{ example: "t4/add-search" }}. Leave empty for no prefix.`}
+            {gt`Use ${{ short: "n9" }} or ${{ slash: "n9/" }} for ${{ example: "n9/add-search" }}. Leave empty for no prefix.`}
           </Text>
           <AppTextInput
             key={props.prefix}

@@ -12939,8 +12939,8 @@
   "6241613a3f318352": "Control UI를 연 다음 +와 Plugins를 선택하고 Add MCP server를 선택하세요.",
   "32d4f2bfe10b233d": "URL을 붙여 넣고 Streamable HTTP와 OAuth를 선택하세요.",
   "5788fa069068d1f3": "Settings → MCP에서 해당 항목의 Sign in을 선택하세요.",
-  "17250e9f1684bbc6": "~/.hermes/config.yaml의 mcp_servers 아래에 URL과 auth: oauth를 지정해 t4code를 추가하세요.",
-  "1567912703848dad": "hermes mcp login t4code를 실행하세요.",
+  "99c7d3f8d9242200": "~/.hermes/config.yaml의 mcp_servers 아래에 URL과 auth: oauth를 지정해 n9를 추가하세요.",
+  "7fefdec761cbc15d": "hermes mcp login n9를 실행하세요.",
   "6ab787ab74ebe25a": "원격 호스트에서는 요청할 때 최종 URL을 다시 붙여 넣으세요.",
   "e6f1128f8a926ccc": "OAuth를 사용하는 원격 MCP 서버를 추가하세요.",
   "40c30cb1f107e528": ["URL 복사 후 ", ["app"], " 열기"],
@@ -15997,7 +15997,7 @@
   "5247ed94e26abd56": "브랜치 이름 지정 기본값으로 재설정",
   "9a835a956650e76e": "워크트리 브랜치 이름 지정",
   "74676ac4a7cd9524": "브랜치 접두사",
-  "2afe6cd86fac2c1a": "예를 들어 t4 또는 t4/는 t4/add-search가 됩니다. 접두사를 쓰지 않으려면 비워 두세요.",
+  "32ff0cf3ee0b893e": "예를 들어 n9 또는 n9/는 n9/add-search가 됩니다. 접두사를 쓰지 않으려면 비워 두세요.",
   "d6f4fc131b68cf58": "브랜치 접두사 기본값으로 재설정",
   "b61b6fd318d4cd4c": "접두사 없음",
   "ea59a37d51ad7dd7": "브랜치 이름 지정 지침",
@@ -16209,9 +16209,9 @@
   "7c7dc03f0ecb1526": "n9를 설치할 수 없음",
   "6a43a165e04f5c8c": "n9를 제거할 수 없음",
   "c3c7ec43119acd3c": "n9를 PATH에 추가할 수 없습니다",
-  "fed1b0fc7d32bb9f": [
+  "03251572b3101508": [
     ["path"],
-    "의 다른 t4가 새 터미널에서 먼저 실행됩니다. N9의 t4를 사용하려면 제거하세요."
+    "의 다른 n9가 새 터미널에서 먼저 실행됩니다. N9의 n9를 사용하려면 제거하세요."
   ],
   "1acf264130a0759d": "어느 터미널에서나 N9 CLI를 `n9`로 실행합니다.",
   "497204e7b2dfae2d": [["path"], "에 설치되었습니다. 사용하려면 새 터미널을 여세요."],
@@ -18817,7 +18817,7 @@
   "217b8df0fc8e3f8c": "MCP URL을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
   "1cd9f4b9279781b9": "MCP URL을 클립보드에 복사하지 못했습니다.",
   "874677ba5dd6e121": "MCP URL을 복사했습니다",
-  "05f534d94699834b": ["에이전트에 추가하세요. 예: claude mcp add --transport http t4 ", ["url"]],
+  "777f79cc44445c3c": ["에이전트에 추가하세요. 예: claude mcp add --transport http n9 ", ["url"]],
   "2fb402f2177b704f": "MCP URL을 복사할 수 없습니다",
   "98bf1d8f67015315": "추적 ID를 복사할 수 없습니다",
   "5e7f506d8ccf54bb": "다시 시작 중",
