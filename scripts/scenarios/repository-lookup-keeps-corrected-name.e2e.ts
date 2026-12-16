@@ -10,9 +10,8 @@ test(
     const project = await t4.project("demo");
     const thread = await t4.thread({ project, title: "Current work", messages: ["Start"] });
 
-    await t4.open(thread);
-    await screen.getByText("Start", { exact: true }).waitFor({ timeout: 30_000 });
-    await browser.evaluate(() => {
+    // Source control discovery loads with the thread's Git actions, so the stub must be in place first.
+    await browser.addInitScript(() => {
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         const request = typeof data === "string" ? JSON.parse(data) : null;
@@ -66,8 +65,9 @@ test(
         }
         return send.call(this, data);
       };
-      return null;
     });
+    await t4.open(thread);
+    await screen.getByText("Start", { exact: true }).waitFor({ timeout: 30_000 });
 
     await browser.keyboard.press("Control+k");
     const palette = screen.getByRole("dialog", "Command palette");
