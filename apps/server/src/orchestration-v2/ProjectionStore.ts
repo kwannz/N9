@@ -5130,9 +5130,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         SELECT run_id FROM orchestration_v2_projection_runs
                         WHERE thread_id = ${threadId}
                           AND status <> 'queued'
+                          -- Matches migration 084's partial index verbatim so SQLite can use it.
                           AND NOT (
                             status = 'cancelled'
-                            AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END) IS NULL
+                            AND json_extract(payload_json, '$.startedAt') IS NULL
                           )
                         -- latestExecutedRun: the run that ended last (runRanAfter).
                         ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC,
@@ -6171,9 +6172,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT latest.run_id FROM orchestration_v2_projection_runs latest
             WHERE latest.thread_id = t.thread_id
               AND latest.status <> 'queued'
+              -- Matches migration 084's partial index verbatim so SQLite can use it.
               AND NOT (
                 latest.status = 'cancelled'
-                AND (CASE WHEN json_valid(latest.payload_json) THEN json_extract(latest.payload_json, '$.startedAt') END) IS NULL
+                AND json_extract(latest.payload_json, '$.startedAt') IS NULL
               )
             -- latestExecutedRun: the run that ended last (runRanAfter).
             ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
