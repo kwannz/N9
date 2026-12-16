@@ -1,6 +1,6 @@
 ---
 name: t4-workflows
-description: Author, edit, run, and debug durable N9 workflows (`~/.t4/workflows/*.ts`). Use when asked to build or change a multi-step N9 automation tying together agent threads, code steps, schedules, webhooks, issue/PR trackers, or human approvals, or to inspect, resume, signal, or cancel workflow runs.
+description: Author, edit, run, and debug durable N9 workflows (`~/.n9/workflows/*.ts`). Use when asked to build or change a multi-step N9 automation tying together agent threads, code steps, schedules, webhooks, issue/PR trackers, or human approvals, or to inspect, resume, signal, or cancel workflow runs.
 ---
 
 # N9 workflows
@@ -13,7 +13,7 @@ Use a workflow for multi-stage work that must not be lost or repeated (triage �
 
 Workflows are a Labs feature, off by default. If `n9 workflow` says workflows are off, ask the user to turn them on in Settings → Labs → Workflows; do not edit their settings yourself.
 
-Put a `.ts` file in `~/.t4/workflows/` (the `workflows` folder of N9 home, or the path in `T4CODE_WORKFLOWS`). Once workflows are on, the server watches the folder and reloads files automatically—nothing to restart. A file name with a space or other unusual character (`fix issue.ts`) is skipped with a warning in the server log: use letters, digits, `-`, `_` and `.`. Files run with Node's type stripping, so only erasable TypeScript works: no `enum`, `namespace` or parameter properties.
+Put a `.ts` file in `~/.n9/workflows/` (`~/.t4/workflows/` on installs from before the rename: the `workflows` folder of N9 home, or the path in `T4CODE_WORKFLOWS`). Once workflows are on, the server watches the folder and reloads files automatically—nothing to restart. A file name with a space or other unusual character (`fix issue.ts`) is skipped with a warning in the server log: use letters, digits, `-`, `_` and `.`. Files run with Node's type stripping, so only erasable TypeScript works: no `enum`, `namespace` or parameter properties.
 
 Workflow files import nothing from N9 or Effect. `T4`, `Effect`, `Schema`, `Option`, `Duration`, and `Schedule` are injected as globals. Never `import` from `effect` (that loads a second runtime copy the engine cannot run). Node built-ins (`node:fs`, `node:crypto`) can be imported normally.
 
