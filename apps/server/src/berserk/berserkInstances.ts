@@ -19,6 +19,14 @@ import { mergeGatewayInstance } from "../noexp/noexpInstances.ts";
 const BERSERK_DISPLAY_NAME = "BerserkAPI";
 export const BERSERK_KEY_NAME = "N9";
 
+/**
+ * v2 只卖这一个模型；`/v1/models` 与推理一样要求余额 > 0，新注册（余额 0）的 Key 会被 403 拒绝，
+ * 此时用它写实例，充值后即可调用，不必先去网页端充值再回来登录。
+ */
+export const BERSERK_FALLBACK_MODELS: ReadonlyArray<DiscoveredRelayModel> = [
+  { id: "deepseek-v4.1-flash" },
+];
+
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const CODEX = ProviderDriverKind.make("codex");
 const T4 = ProviderDriverKind.make("t4");
@@ -37,7 +45,10 @@ export interface BerserkAccess {
   readonly caFilePath: string | undefined;
 }
 
-/** Anthropic 客户端自己补 `/v1/messages`，所以 Claude Code 指向 `/anthropic`；其余协议指向 `/v1`。 */
+/**
+ * Anthropic 客户端自己补 `/v1/messages`，所以 Claude Code 指向 `/anthropic`；其余协议指向 `/v1`。
+ * 依赖 v2 恢复 Anthropic 入口（用户决定 2，与 v1 一致）；该切片落地前 berserk-claude 会得到 404。
+ */
 const berserkAnthropicBaseUrl = (origin: string): string => `${origin}/anthropic`;
 export const berserkOpenAiBaseUrl = (origin: string): string => `${origin}/v1`;
 
@@ -189,7 +200,7 @@ export function berserkSignedIn(current: Readonly<Record<string, ProviderInstanc
 
 /** 北京时间的「今天」：v2 按 Asia/Shanghai 出日账，月花费与查询天数都以它为准。 */
 export function shanghaiToday(now: DateTime.Utc): { readonly month: string; readonly day: number } {
-  // China has no daylight saving, so a fixed +8h shift is exact.
+  // China has had no daylight saving since 1991, so a fixed +8h shift is exact for any current date.
   const parts = DateTime.toPartsUtc(DateTime.add(now, { hours: 8 }));
   return {
     month: `${String(parts.year).padStart(4, "0")}-${String(parts.month).padStart(2, "0")}`,

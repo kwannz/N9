@@ -107,7 +107,7 @@ export type BerserkLoginResult = typeof BerserkLoginResult.Type;
 export const BerserkFailureReason = Schema.Literals([
   "invalid_credentials",
   "invalid_totp",
-  /** 注册或发码被网关拒绝（验证码错误、邮箱已注册、未开放注册、需要人机验证等），原因见 message。 */
+  /** 注册、发码或登录被网关拒绝（验证码错误、邮箱已注册、需要人机验证、账号停用等，密码错误除外），原因见 message。 */
   "rejected",
   "no_models",
   "gateway_error",
@@ -147,6 +147,8 @@ export const BerserkAccountStatus = Schema.Struct({
 export type BerserkAccountStatus = typeof BerserkAccountStatus.Type;
 
 export const BerserkStatusResult = Schema.Struct({
+  /** 不带地址的注册/登录实际发往的网关（上次登录保存的，退出后仍保留；从未登录过则为默认网关）。 */
+  gatewayOrigin: Schema.String,
   account: Schema.NullOr(BerserkAccountStatus),
 });
 export type BerserkStatusResult = typeof BerserkStatusResult.Type;

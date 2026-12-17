@@ -2640,6 +2640,7 @@
   "2b05de6a7b89fd43": "Recharger",
   "37c14a7f2c663024": "Votre solde BerserkAPI est bas. Rechargez pour continuer à utiliser les modèles BerserkAPI.",
   "061909b7458321c3": "BerserkAPI a refusé la clé N9. Reconnectez-vous pour la remplacer.",
+  "d1815b7792babdec": ["Passerelle : ", ["origin"]],
   "14e2cedff2cdec36": ["Impossible d’enregistrer le compte ", ["provider"], "."],
   "2b2a670d42a82cb0": "Désactivé",
   "2c5ad3233c3687d6": "Connecté",

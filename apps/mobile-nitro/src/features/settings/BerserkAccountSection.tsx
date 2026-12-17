@@ -1,5 +1,6 @@
 // 职责：Nitro 设置「智能体提供方」里的 BerserkAPI 账号卡片：登录（含两步验证）、邮箱验证码注册、人民币余额、充值与退出。
-// 边界：只调 serverEnvironment.berserk*；网关地址与 CA 沿用该主机上次登录的设置，调用与实例写入都在服务端。
+// 边界：只调 serverEnvironment.berserk*；网关地址与 CA 沿用该主机上次登录的设置，调用与实例写入都在服务端；
+// 地址显示在分组顶部并随每次请求显式发送，凭据只发往界面上可见的网关。
 // 不变量：账号、密码与验证码只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态；退出只停用实例。
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
@@ -10,6 +11,7 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  BERSERK_DEFAULT_GATEWAY_ORIGIN,
   BerserkAccountError,
   type BerserkLoginInput,
   isBerserkInstanceId,
@@ -23,6 +25,7 @@ import { useState } from "react";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -44,6 +47,14 @@ export function BerserkAccountSection(props: { readonly target: SettingsTarget }
     ([id, instance]) => isBerserkInstanceId(id) && instance.enabled !== false,
   );
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  // Read while signed out too: it names the gateway an address-less sign-in would use.
+  const status = useOptionalAtomValue(
+    canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
+  );
+  // Sent with every request, so credentials only go to the gateway shown in the section.
+  const gatewayOrigin =
+    (status === null ? undefined : AsyncResult.getOrElse(status, () => null)?.gatewayOrigin) ??
+    BERSERK_DEFAULT_GATEWAY_ORIGIN;
 
   const failureText = (failure: unknown) => {
     if (isBerserkAccountError(failure)) {
@@ -66,11 +77,11 @@ export function BerserkAccountSection(props: { readonly target: SettingsTarget }
       setError(failureText(squashAtomCommandFailure(result)));
   };
 
-  const login = (input: BerserkLoginInput) =>
+  const login = (input: Omit<BerserkLoginInput, "gatewayOrigin">) =>
     runAtomCommand(
       appAtomRegistry,
       serverEnvironment.berserkLogin,
-      { environmentId, input },
+      { environmentId, input: { ...input, gatewayOrigin } },
       quiet,
     );
 
@@ -122,7 +133,7 @@ export function BerserkAccountSection(props: { readonly target: SettingsTarget }
     const sent = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.berserkSendCode,
-      { environmentId, input: { email } },
+      { environmentId, input: { gatewayOrigin, email } },
       quiet,
     );
     if (sent._tag !== "Success") {
@@ -144,7 +155,10 @@ export function BerserkAccountSection(props: { readonly target: SettingsTarget }
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.berserkRegister,
-      { environmentId, input: { email, password: Redacted.make(password), verifyCode } },
+      {
+        environmentId,
+        input: { gatewayOrigin, email, password: Redacted.make(password), verifyCode },
+      },
       quiet,
     );
     setPending(false);
@@ -166,6 +180,7 @@ export function BerserkAccountSection(props: { readonly target: SettingsTarget }
 
   return (
     <GroupedSection title={m(msg("BerserkAPI account"))}>
+      <TextBlock lines={[m(msg`Gateway: ${{ origin: gatewayOrigin }}`)]} />
       <ActionRow
         icon="person.crop.circle"
         title={m(msg("Sign in"))}

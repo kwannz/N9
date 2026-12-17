@@ -1,5 +1,6 @@
 // 职责：设置 › 提供方里的「BerserkAPI 账号」卡片：登录（含两步验证）或邮箱验证码注册、人民币余额、充值与退出。
-// 边界：只调用 serverEnvironment.berserk*；网关地址与 CA 沿用该主机上次登录的设置（改地址请用桌面或网页端）。
+// 边界：只调用 serverEnvironment.berserk*；网关地址与 CA 沿用该主机上次登录的设置（改地址请用桌面或网页端），
+// 地址显示在卡片上并随每次请求显式发送，凭据只发往界面上可见的网关。
 // 不变量：密码只在内存草稿里，以 Redacted 发送；成功或退出后立即清空，从不持久化；退出只停用实例。
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
@@ -7,7 +8,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
-import { BerserkAccountError, isBerserkInstanceId } from "@n9tools/contracts";
+import {
+  BERSERK_DEFAULT_GATEWAY_ORIGIN,
+  BerserkAccountError,
+  isBerserkInstanceId,
+} from "@n9tools/contracts";
 import { formatCny } from "@n9tools/shared/usageFormat";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -48,10 +53,13 @@ export function BerserkAccountSection({ environment }: { readonly environment: S
   const signedIn = Object.entries(environment.serverConfig.settings.providerInstances).some(
     ([id, instance]) => isBerserkInstanceId(id) && instance.enabled !== false,
   );
+  // Queried while signed out too: it names the gateway an address-less sign-in would use.
   const status = useEnvironmentQuery(
-    signedIn && canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
+    canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
   );
   const account = signedIn ? (status.data?.account ?? null) : null;
+  // Sent with every request, so credentials only go to the gateway shown below.
+  const gatewayOrigin = status.data?.gatewayOrigin ?? BERSERK_DEFAULT_GATEWAY_ORIGIN;
   const balanceLine = account
     ? [
         account.balance === null
@@ -94,6 +102,7 @@ export function BerserkAccountSection({ environment }: { readonly environment: S
       ? await register({
           environmentId,
           input: {
+            gatewayOrigin,
             email: email.trim(),
             password: Redacted.make(password),
             verifyCode: verifyCode.trim(),
@@ -102,6 +111,7 @@ export function BerserkAccountSection({ environment }: { readonly environment: S
       : await login({
           environmentId,
           input: {
+            gatewayOrigin,
             email: email.trim(),
             password: Redacted.make(password),
             ...(tempToken ? { tempToken, totpCode } : {}),
@@ -138,7 +148,7 @@ export function BerserkAccountSection({ environment }: { readonly environment: S
   async function requestCode() {
     setPending(true);
     setMessage(null);
-    const result = await sendCode({ environmentId, input: { email: email.trim() } });
+    const result = await sendCode({ environmentId, input: { gatewayOrigin, email: email.trim() } });
     setPending(false);
     if (result._tag === "Success") {
       setMessage({ text: gt`Check your inbox for the code.`, error: false });
@@ -200,6 +210,9 @@ export function BerserkAccountSection({ environment }: { readonly environment: S
           {gt`BerserkAPI rejected the N9 key. Sign in again to replace it.`}
         </Text>
       ) : null}
+      <Text textRole="footnote" className="text-foreground-muted">
+        {gt`Gateway: ${{ origin: gatewayOrigin }}`}
+      </Text>
       <TextInput
         accessibilityLabel={gt`Email`}
         placeholder={gt`Email`}

@@ -1,6 +1,7 @@
 // 职责：智能体提供方设置里的 BerserkAPI 账号卡片：登录（含两步验证）/ 邮箱验证码注册、网关地址与自签 CA、人民币余额、退出。
 // 边界：只调用 serverEnvironment.berserk*；网关请求、Key、CA 文件与实例写入全在服务端。
-// 不变量：密码只在内存表单中、以 Redacted 提交，成功或退出后立即清空，从不落盘；退出只停用实例。
+// 不变量：密码只在内存表单中、以 Redacted 提交，成功或退出后立即清空，从不落盘；退出只停用实例；
+// 提交时恒带上卡片显示的网关地址，凭据只发往界面上可见的网关。
 import { useAtomValue } from "@effect/atom-react";
 import {
   BERSERK_DEFAULT_GATEWAY_ORIGIN,
@@ -48,10 +49,16 @@ export function useBerserkAccount(environmentId: EnvironmentId) {
   const active = Object.entries(settings.providerInstances ?? {}).some(
     ([id, instance]) => isBerserkInstanceId(id) && resolveProviderInstanceEnabled(instance),
   );
+  // Queried while signed out too: it names the gateway an address-less sign-in would use.
   const status = useEnvironmentQuery(
-    active && canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
+    canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
   );
-  return { active, account: active ? (status.data?.account ?? null) : null, status };
+  return {
+    active,
+    account: active ? (status.data?.account ?? null) : null,
+    savedOrigin: status.data?.gatewayOrigin,
+    status,
+  };
 }
 
 export function BerserkBalanceSummary({ account }: { readonly account: BerserkAccountStatus }) {
@@ -99,7 +106,7 @@ export function BerserkAccountCard({
   readonly onConfigured: (instanceId: ProviderInstanceId) => void;
 }) {
   const gt = useGT();
-  const { active, account, status } = useBerserkAccount(environmentId);
+  const { active, account, savedOrigin, status } = useBerserkAccount(environmentId);
   const login = useAtomCommand(serverEnvironment.berserkLogin, { reportFailure: false });
   const register = useAtomCommand(serverEnvironment.berserkRegister, { reportFailure: false });
   const sendCode = useAtomCommand(serverEnvironment.berserkSendCode, { reportFailure: false });
@@ -112,7 +119,7 @@ export function BerserkAccountCard({
   const [totpCode, setTotpCode] = useState("");
   const [tempToken, setTempToken] = useState<string | null>(null);
   const [showGateway, setShowGateway] = useState(false);
-  // Empty means the gateway of the last sign-in on this host, or the default one.
+  // Empty means the gateway the server reports (last sign-in on this host, or the default one).
   const [gatewayOrigin, setGatewayOrigin] = useState("");
   const [caCertificate, setCaCertificate] = useState("");
   const [busy, setBusy] = useState(false);
@@ -139,9 +146,11 @@ export function BerserkAccountCard({
   const origin =
     gatewayOrigin.trim() === "" ? undefined : normalizeBerserkGatewayOrigin(gatewayOrigin);
   const gatewayValid = gatewayOrigin.trim() === "" || origin !== undefined;
-  const shownOrigin = origin ?? account?.gatewayOrigin ?? BERSERK_DEFAULT_GATEWAY_ORIGIN;
+  const serverOrigin = savedOrigin ?? BERSERK_DEFAULT_GATEWAY_ORIGIN;
+  const shownOrigin = origin ?? serverOrigin;
+  // Always send the origin on screen, so credentials never go to a gateway the card does not show.
   const gateway = {
-    ...(origin === undefined ? {} : { gatewayOrigin: origin }),
+    gatewayOrigin: shownOrigin,
     ...(caCertificate.trim() === "" ? {} : { caCertificate }),
   };
 
@@ -338,7 +347,7 @@ export function BerserkAccountCard({
       {showGateway ? (
         <div className="space-y-2">
           <Input
-            placeholder={account?.gatewayOrigin ?? BERSERK_DEFAULT_GATEWAY_ORIGIN}
+            placeholder={serverOrigin}
             aria-label={gt`Gateway address`}
             value={gatewayOrigin}
             onChange={(event) => setGatewayOrigin(event.target.value)}

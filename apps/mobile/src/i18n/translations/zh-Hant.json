@@ -2508,6 +2508,7 @@
   "2b05de6a7b89fd43": "充值",
   "37c14a7f2c663024": "BerserkAPI 餘額不足，請儲值以繼續使用 BerserkAPI 模型。",
   "061909b7458321c3": "BerserkAPI 拒絕了 N9 金鑰，請重新登入以更換。",
+  "d1815b7792babdec": ["閘道：", ["origin"]],
   "14e2cedff2cdec36": ["無法保存 ", ["provider"], " 賬戶。"],
   "2b2a670d42a82cb0": "已關閉",
   "2c5ad3233c3687d6": "已登錄",

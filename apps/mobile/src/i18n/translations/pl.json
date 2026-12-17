@@ -2772,6 +2772,7 @@
   "2b05de6a7b89fd43": "Doładuj",
   "37c14a7f2c663024": "Saldo BerserkAPI jest niskie. Doładuj konto, aby dalej korzystać z modeli BerserkAPI.",
   "061909b7458321c3": "BerserkAPI odrzuciło klucz N9. Zaloguj się ponownie, aby go wymienić.",
+  "d1815b7792babdec": ["Brama: ", ["origin"]],
   "14e2cedff2cdec36": ["Nie udało się zapisać konta ", ["provider"], "."],
   "2b2a670d42a82cb0": "Wyłączone",
   "2c5ad3233c3687d6": "Zalogowano",

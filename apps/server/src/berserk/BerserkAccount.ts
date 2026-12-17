@@ -1,4 +1,5 @@
 // 职责：BerserkAPI 账号：邮箱验证码注册、登录（含两步验证）后复用或新建名为「N9」的 Key，配置三个 berserk-* 实例；退出只停用；读人民币余额（缓存 60s）。
+// 余额为 0 的新账号 /v1/models 被拒时用固定模型表写实例；status 恒给出不带地址登录时实际使用的网关。
 // 边界：网关 HTTP 与 CA 文件只在这里；映射与合并规则在 berserkInstances.ts；模型探测复用 relayModelDiscovery。
 // 不变量：密码/JWT 只活在本次调用内存、拿到 Key 后总会注销 JWT；只新建、从不删除网关 Key；自签 CA 只加给发往该网关的请求，
 // 从不全局关闭 TLS 校验；返回值与日志里从不出现 API Key。
@@ -47,6 +48,7 @@ import {
 } from "../provider/relayModelDiscovery.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
+  BERSERK_FALLBACK_MODELS,
   BERSERK_KEY_NAME,
   berserkInstancesToDisable,
   berserkOpenAiBaseUrl,
@@ -105,6 +107,30 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 
 const fail = (reason: BerserkFailureReason, message: string) =>
   new BerserkAccountError({ reason, message: redactRelayCredentials(message) });
+
+/** 用户亲手提交的网关步骤：注册与发码、密码登录、两步验证码。 */
+type UserStep = "register" | "login" | "totp";
+
+/**
+ * 网关拒绝的归类：只有用户步骤里的 4xx（429 除外）算用户侧原因，其余一律 `gateway_error`。
+ * 登录只有 401（v2 的 INVALID_CREDENTIALS）是密码错误；人机验证、账号停用、参数校验等其他 4xx
+ * 归 `rejected`，界面原样展示网关原话。两步验证只有 TOTP_INVALID_CODE 保留该步，会话过期须从密码重来。
+ */
+function classifyGatewayFailure(
+  step: UserStep | undefined,
+  status: number,
+  reason: string | undefined,
+): BerserkFailureReason {
+  if (step === undefined || status < 400 || status >= 500 || status === 429) return "gateway_error";
+  switch (step) {
+    case "register":
+      return "rejected";
+    case "login":
+      return status === 401 ? "invalid_credentials" : "rejected";
+    case "totp":
+      return reason === "TOTP_INVALID_CODE" ? "invalid_totp" : "gateway_error";
+  }
+}
 
 interface Gateway {
   readonly origin: string;
@@ -211,14 +237,14 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
     return { origin, caPem, fetch: fetchFor(caPem) } satisfies Gateway;
   });
 
-  /** 4xx（429 除外）在用户步骤里是用户输错，用 `rejected` 归类；其余都是网关故障。 */
+  /** 4xx（429 除外）在用户步骤里按 `step` 归类、保留网关原话；其余都是网关故障。 */
   const call = Effect.fn("BerserkAccount.call")(
     function* <A>(
       gateway: Gateway,
       schema: Schema.Decoder<A>,
       path: string,
       init: { readonly method?: string; readonly token?: string; readonly body?: unknown },
-      rejected?: BerserkFailureReason,
+      step?: UserStep,
     ) {
       const body =
         init.body === undefined ? undefined : yield* encodeJson(init.body).pipe(Effect.orDie);
@@ -251,14 +277,12 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
           ? envelope.value.message
           : `BerserkAPI answered HTTP ${response.status}.`;
       if (!response.ok || (envelope._tag === "Some" && (envelope.value.code ?? 0) !== 0)) {
-        const userError =
-          response.status >= 400 && response.status < 500 && response.status !== 429;
-        // Only a wrong code keeps the 2FA step; an expired 2FA session must restart from the password.
-        const expired2fa =
-          rejected === "invalid_totp" &&
-          !(envelope._tag === "Some" && envelope.value.reason === "TOTP_INVALID_CODE");
         return yield* fail(
-          userError && rejected && !expired2fa ? rejected : "gateway_error",
+          classifyGatewayFailure(
+            step,
+            response.status,
+            envelope._tag === "Some" ? envelope.value.reason : undefined,
+          ),
           message,
         );
       }
@@ -336,6 +360,11 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
       options.fetch !== undefined || gateway.caPem !== undefined ? { fetch: gateway.fetch } : {},
     ).pipe(
       Effect.provideContext(discoveryContext),
+      // v2 refuses /v1/models with 403 while the wallet is at or below zero (every new account).
+      Effect.catchIf(
+        (error) => error.reason === "forbidden",
+        () => Effect.succeed({ models: BERSERK_FALLBACK_MODELS }),
+      ),
       Effect.mapError((error) =>
         fail(error.reason === "network_error" ? "network_error" : "no_models", error.message),
       ),
@@ -374,7 +403,7 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
       SendCodeData,
       "/api/v1/auth/send-verify-code",
       { method: "POST", body: { email: input.email } },
-      "rejected",
+      "register",
     );
     return { countdown: sent.countdown ?? 60 };
   });
@@ -393,7 +422,7 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
           verify_code: input.verifyCode,
         },
       },
-      "rejected",
+      "register",
     );
     return yield* configure(gateway, tokens, input.email);
   });
@@ -407,7 +436,7 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
             LoginData,
             "/api/v1/auth/login/2fa",
             { method: "POST", body: { temp_token: input.tempToken, totp_code: input.totpCode } },
-            "invalid_totp",
+            "totp",
           )
         : yield* call(
             gateway,
@@ -417,7 +446,7 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
               method: "POST",
               body: { email: input.email, password: Redacted.value(input.password) },
             },
-            "invalid_credentials",
+            "login",
           );
     if ("requires_2fa" in auth) {
       return {
@@ -510,8 +539,11 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
   const statusLock = yield* Semaphore.make(1);
 
   const status = Effect.gen(function* () {
-    const signedIn = berserkSignedIn((yield* settings.getSettings).providerInstances);
-    if (signedIn === undefined) return { account: null };
+    const instances = (yield* settings.getSettings).providerInstances;
+    const signedIn = berserkSignedIn(instances);
+    if (signedIn === undefined) {
+      return { gatewayOrigin: berserkSavedOrigin(instances) ?? defaultOrigin, account: null };
+    }
     const apiKey = yield* storedKey(signedIn.harness);
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -526,6 +558,7 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
         ? { state: "invalid", balance: null, monthSpend: null }
         : yield* readUsage(signedIn.origin, apiKey, now);
     const value: BerserkStatusResult = {
+      gatewayOrigin: signedIn.origin,
       account: {
         gatewayOrigin: signedIn.origin,
         topUpUrl: berserkTopUpUrl(signedIn.origin),

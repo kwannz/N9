@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 
@@ -180,7 +181,8 @@ const SHANGHAI_DATE = new Intl.DateTimeFormat("en-CA", {
 describe("shanghaiToday", () => {
   it("rolls the day and month over at 16:00 UTC", () => {
     fc.assert(
-      fc.property(fc.integer({ min: 0, max: 4_102_444_800_000 }), (nowMs) => {
+      // From 1992 on: China observed daylight saving in 1986–1991, and only "now" is ever asked.
+      fc.property(fc.integer({ min: 694_224_000_000, max: 4_102_444_800_000 }), (nowMs) => {
         const today = shanghaiToday(DateTime.makeUnsafe(nowMs));
         // Independent oracle: the platform's own Asia/Shanghai calendar.
         const [year, month, day] = SHANGHAI_DATE.format(nowMs).split("-");
@@ -214,6 +216,12 @@ const fakeGateway = (options: {
   readonly models?: ReadonlyArray<string>;
   readonly balance?: number;
   readonly usageStatus?: number;
+  /** 登录接口在校验密码前的拒绝（人机验证、账号停用等），格式同 v2 的错误信封。 */
+  readonly loginFailure?: {
+    readonly status: number;
+    readonly reason: string;
+    readonly message: string;
+  };
 }) => {
   const recorded: Recorded[] = [];
   const keys = [...(options.existingKeys ?? [])];
@@ -242,6 +250,10 @@ const fakeGateway = (options: {
         registered.set(body.email, body.password);
         return json(tokens);
       case "POST /api/v1/auth/login":
+        if (options.loginFailure !== undefined) {
+          const { status, reason, message } = options.loginFailure;
+          return json({ code: status, message, reason }, status);
+        }
         if (body.password !== PASSWORD) {
           return json({ code: 401, message: "invalid email or password" }, 401);
         }
@@ -271,6 +283,16 @@ const fakeGateway = (options: {
         return json(key);
       }
       case "GET /v1/models":
+        // v2 bills /v1/models like inference: a key whose wallet is at or below zero gets 403.
+        if ((options.balance ?? 50) <= 0) {
+          return new Response(
+            JSON.stringify({
+              code: "INSUFFICIENT_BALANCE",
+              message: "Insufficient account balance",
+            }),
+            { status: 403 },
+          );
+        }
         return new Response(
           JSON.stringify({
             object: "list",
@@ -480,6 +502,112 @@ describe("BerserkAccount", () => {
       assert.equal(berserkIds(settings.providerInstances).length, 3);
       assert.notInclude(JSON.stringify(settings), PASSWORD);
     }),
+  );
+
+  it.effect.prop(
+    "a new account with no balance still finishes sign-up and sees its balance and top-up link",
+    {
+      balance: Schema.Finite.check(Schema.isBetween({ minimum: -1_000, maximum: 0 })),
+      viaRegister: Schema.Boolean,
+    },
+    ({ balance, viaRegister }) =>
+      Effect.gen(function* () {
+        const gateway = fakeGateway({ balance });
+        const { result } = yield* run(gateway, (account) =>
+          Effect.gen(function* () {
+            const done = viaRegister
+              ? yield* account.register({
+                  email: "new@x.com",
+                  password: Redacted.make(PASSWORD),
+                  verifyCode: "246810",
+                })
+              : yield* account.login(input());
+            return { done, status: yield* account.status };
+          }),
+        );
+        assert.equal(result.done._tag, "done");
+        if (result.done._tag !== "done") return;
+        assert.deepEqual(result.done.models, [MODEL]);
+        assert.equal(result.done.instances.length, 3);
+        const status = result.status.account;
+        assert.isNotNull(status);
+        assert.equal(status?.balance, balance);
+        assert.isTrue(status?.lowBalance);
+        assert.equal(status?.topUpUrl, `${ORIGIN}/purchase`);
+      }),
+    { arbitrary: { runs: 20 } },
+  );
+
+  it.effect.prop(
+    "a sign-in refusal other than a wrong password shows the gateway's own message",
+    {
+      status: Schema.Int.check(Schema.isBetween({ minimum: 400, maximum: 599 })),
+      reason: Schema.Literals([
+        "TURNSTILE_VERIFICATION_FAILED",
+        "USER_NOT_ACTIVE",
+        "VALIDATION_ERROR",
+        "INVALID_CREDENTIALS",
+      ]),
+      message: Schema.Literals(["turnstile verification failed", "user is not active", "bad"]),
+    },
+    (loginFailure) =>
+      Effect.gen(function* () {
+        const gateway = fakeGateway({ loginFailure });
+        const { result, settings } = yield* run(gateway, (account) =>
+          Effect.flip(account.login(input())),
+        );
+        assert.equal(result._tag, "BerserkAccountError");
+        if (result._tag !== "BerserkAccountError") return;
+        const { status } = loginFailure;
+        assert.equal(
+          result.reason,
+          status >= 500 || status === 429
+            ? "gateway_error"
+            : status === 401
+              ? "invalid_credentials"
+              : "rejected",
+        );
+        assert.equal(result.message, loginFailure.message);
+        assert.deepEqual(berserkIds(settings.providerInstances), []);
+      }),
+    { arbitrary: { runs: 40 } },
+  );
+
+  it.effect.prop(
+    "status always names the gateway a sign-in without an address goes to",
+    {
+      origins: Schema.Array(
+        Schema.UndefinedOr(Schema.Literals(["https://a.test", "https://b.test", ORIGIN])),
+      ).check(Schema.isMaxLength(4)),
+      signOut: Schema.Boolean,
+    },
+    ({ origins, signOut }) =>
+      Effect.gen(function* () {
+        const gateway = fakeGateway({});
+        const { result } = yield* run(gateway, (account) =>
+          Effect.gen(function* () {
+            let expected = ORIGIN;
+            for (const gatewayOrigin of origins) {
+              const done = yield* account.login(
+                input(gatewayOrigin === undefined ? {} : { gatewayOrigin }),
+              );
+              if (done._tag === "done") expected = done.gatewayOrigin;
+            }
+            if (signOut) yield* account.logout;
+            const status = yield* account.status;
+            // The origin shown must be the one an address-less sign-in really uses.
+            const next = yield* account.login(input());
+            return { expected, status, next };
+          }),
+        );
+        assert.equal(result.status.gatewayOrigin, result.expected);
+        assert.equal(result.next._tag === "done" && result.next.gatewayOrigin, result.expected);
+        if (result.status.account !== null) {
+          assert.equal(result.status.account.gatewayOrigin, result.status.gatewayOrigin);
+        }
+        assert.equal(result.status.account === null, signOut || origins.length === 0);
+      }),
+    { arbitrary: { runs: 30 } },
   );
 
   it.effect("fails with no_models and writes nothing when the gateway lists no models", () =>

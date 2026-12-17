@@ -6,13 +6,14 @@ BerserkAPI is a prepaid model gateway billed in Chinese yuan (CNY). It serves `d
 
 1. In N9, open **Settings → Providers** and find the **BerserkAPI account** card. The same card is on the [Welcome page](./welcome-page.md) and under **Settings → Providers** in the mobile app.
 2. Sign in with your email and password (plus your two-factor code if your account uses one), or choose **Create an account**: enter your email and a new password, tap **Send code**, then enter the code from your inbox.
-3. Pick a BerserkAPI model in the composer's model picker and start a thread.
+3. A new account starts with a balance of ¥0. N9 still sets everything up; click **Top up** on the card, then come back.
+4. Pick a BerserkAPI model in the composer's model picker and start a thread.
 
-N9 adds three provider instances named **BerserkAPI**: Claude Code (through the gateway's `/anthropic` endpoint), Codex (through `/v1`, Responses API), and N9 Harness (Chat Completions). Their model list comes from the gateway. N9 Harness is turned on in Labs for you.
+N9 adds three provider instances named **BerserkAPI**: Claude Code (through the gateway's `/anthropic` endpoint), Codex (through `/v1`, Responses API), and N9 Harness (Chat Completions). Their model list comes from the gateway (while your balance is ¥0 the gateway won't list models, so N9 uses `deepseek-v4.1-flash`). N9 Harness is turned on in Labs for you.
 
 ## Gateway address and certificate
 
-Until the public domain is ready, the card points at the test gateway `https://35.220.233.163`. Click **Gateway** on the desktop or web card to change the address.
+Until the public domain is ready, the card points at the test gateway `https://35.220.233.163`. After your first sign-in, the card shows and uses the address you last signed in to, even after you sign out; your email and password only ever go to the address shown on the card. Click **Gateway** on the desktop or web card to change the address.
 
 That test gateway uses a certificate from its own private certificate authority. Paste that authority's root certificate (PEM) into **Gateway CA certificate** the first time you sign in. N9 adds it to the trusted certificates only for its own requests to BerserkAPI and inside the three BerserkAPI instances; everything else keeps using your system's certificates, and certificate checks are never turned off. Later sign-ins on the same address keep the saved certificate, so you don't need to paste it again (the mobile app always reuses the address and certificate saved on the host). Signing in to a different address stops trusting the old certificate.
 
@@ -23,5 +24,5 @@ That test gateway uses a certificate from its own private certificate authority.
 - **Per environment**: Signing in configures the environment you are looking at. Sign in again on each host you want to use BerserkAPI from.
 - **Sign-out only turns instances off**: **Sign out of BerserkAPI** disables the three instances. It doesn't delete them or revoke the key; signing in again turns them back on. Your instance names and extra environment variables are kept.
 - **Balance in yuan**: The card (and **Usage providers** on desktop and web) shows your wallet balance and what the N9 key spent this month (Beijing time). Below ¥10 the balance turns into a warning; **Top up** opens the gateway's top-up page. Reading the balance needs permission to manage providers on that environment.
-- **Bot checks**: If the gateway asks for a captcha on sign-in or sign-up, create the account or sign in on the gateway's website first, then sign in here.
+- **Bot checks and other refusals**: If the gateway asks for a captcha on sign-in or sign-up, or refuses for another reason (for example a disabled account), the card shows the gateway's own message. For a captcha, create the account or sign in on the gateway's website first, then sign in here.
 - **Your prompts go through BerserkAPI**: Requests from these instances are sent to the BerserkAPI gateway.

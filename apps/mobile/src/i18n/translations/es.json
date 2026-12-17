@@ -2627,6 +2627,7 @@
   "2b05de6a7b89fd43": "Recargar",
   "37c14a7f2c663024": "Tu saldo de BerserkAPI es bajo. Recarga para seguir usando los modelos de BerserkAPI.",
   "061909b7458321c3": "BerserkAPI rechazó la clave de N9. Vuelve a iniciar sesión para reemplazarla.",
+  "d1815b7792babdec": ["Puerta de enlace: ", ["origin"]],
   "14e2cedff2cdec36": ["No se pudo guardar la cuenta de ", ["provider"], "."],
   "2b2a670d42a82cb0": "Desactivado",
   "2c5ad3233c3687d6": "Sesión iniciada",
