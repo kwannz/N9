@@ -80,9 +80,9 @@ vi.mock(import("../clerk/clerkLoadFailure"), async (original) => ({
   ...(await original()),
   useClerkLoadFailed: () => false,
 }));
-vi.mock(import("../clerk/useT4ConnectAuthPrompt"), async (original) => ({
+vi.mock(import("../clerk/useN9ConnectAuthPrompt"), async (original) => ({
   ...(await original()),
-  useT4ConnectAuthPrompt: (() => ({ openAuthPrompt: () => {} })) as never,
+  useN9ConnectAuthPrompt: (() => ({ openAuthPrompt: () => {} })) as never,
 }));
 vi.mock(import("../../cloud/cloudLinkState"), async (original) => {
   const { useAtomValue } = await import("@effect/atom-react");
@@ -223,7 +223,7 @@ function session(scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState 
       policy: "remote-reachable",
       bootstrapMethods: ["one-time-token"],
       sessionMethods: ["bearer-access-token"],
-      sessionCookieName: "t4_session",
+      sessionCookieName: "n9_session",
     },
   };
 }

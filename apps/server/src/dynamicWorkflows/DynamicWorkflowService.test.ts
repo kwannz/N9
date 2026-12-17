@@ -1153,7 +1153,7 @@ it("∀ previous-process runs: only the owning thread settles, and terminal rows
   await fc.assert(
     fc.asyncProperty(fc.array(rows, { minLength: 1, maxLength: 4 }), async (generated) => {
       // fast-check 拥有用例循环；每轮都要一套独立的 sqlite 与临时工作区。
-      // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
+      // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
       await Effect.runPromise(
         withHarness({ runtimeMode: "approval-required" }, (h) =>
           Effect.gen(function* () {
@@ -1206,7 +1206,7 @@ it("∀ retired runs: resume stops the previous running row and projects its int
   await fc.assert(
     fc.asyncProperty(shape, async ({ prompts }) => {
       // fast-check 拥有用例循环；每轮都要一套独立的 sqlite 与临时工作区。
-      // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
+      // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
       await Effect.runPromise(
         withHarness({ runtimeMode: "approval-required" }, (h) =>
           Effect.gen(function* () {
@@ -1436,7 +1436,7 @@ it.live("sends an oversized result as a fetch pointer instead of inline", () =>
       yield* awaitTerminal(h, started.runId);
       const text = h.state.sends.at(-1)?.text ?? "";
       assert.include(text, '"resultOmitted":true');
-      assert.include(text, '"tool":"t4_dynamic_workflow"');
+      assert.include(text, '"tool":"n9_dynamic_workflow"');
       assert.include(text, '"getRunId"');
       const detail = yield* h.service.get({ runId: started.runId });
       assert.include(detail.resultText ?? "", '"resultOmitted":true');

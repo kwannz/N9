@@ -36,7 +36,7 @@ function ThreadNowLine({
   readonly announce?: boolean;
 }) {
   const textRef = useRef<HTMLSpanElement>(null);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
   useLayoutEffect(() => {
     const text = textRef.current;
     if (!text) return;

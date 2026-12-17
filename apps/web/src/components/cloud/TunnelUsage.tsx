@@ -1,4 +1,4 @@
-import { T4CHAT_PLAN_TUNNEL_LIMITS } from "@n9tools/contracts/relay";
+import { N9CHAT_PLAN_TUNNEL_LIMITS } from "@n9tools/contracts/relay";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
 import type { ReactNode } from "react";
@@ -13,25 +13,25 @@ import { Skeleton } from "../ui/skeleton";
 // Above this, one slot per tunnel is too thin to read, so the bar fills instead.
 const MAX_SEGMENTS = 10;
 
-export const T4CHAT_SUBSCRIPTION_URL = "https://t4.chat/settings/subscription";
+export const N9CHAT_SUBSCRIPTION_URL = "https://n9.chat/settings/subscription";
 
 /** Components pass `useMessages()` so the copy follows a language switch. */
 export function tunnelUpgradeCopy(
   upgrade: Exclude<ManagedTunnelUpgrade, null>,
   resolve: MessageResolver = m,
 ): string {
-  const { pro, premier } = T4CHAT_PLAN_TUNNEL_LIMITS;
+  const { pro, premier } = N9CHAT_PLAN_TUNNEL_LIMITS;
   switch (upgrade) {
     case "link":
       return resolve(
-        msg`Link T4 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
+        msg`Link N9 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );
     case "pro":
       return resolve(
-        msg`Upgrade to T4 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
+        msg`Upgrade to N9 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );
     case "premier":
-      return resolve(msg`Upgrade to T4 Chat Premier for up to ${{ premier }} tunnels.`);
+      return resolve(msg`Upgrade to N9 Chat Premier for up to ${{ premier }} tunnels.`);
   }
 }
 
@@ -101,25 +101,25 @@ export function TunnelUsageMeter({
 /** Shown when the relay refuses a new tunnel because the account is at its cap. */
 export function TunnelLimitAlert({
   upgrade,
-  onLinkT4Chat,
+  onLinkN9Chat,
   onManageTunnels,
 }: {
   readonly upgrade: ManagedTunnelUpgrade;
-  readonly onLinkT4Chat: (() => void) | null;
+  readonly onLinkN9Chat: (() => void) | null;
   readonly onManageTunnels: (() => void) | null;
 }) {
   const gt = useGT();
   const action =
-    upgrade === "link" && onLinkT4Chat ? (
-      <Button size="sm" onClick={onLinkT4Chat}>
-        <T>Link T4 Chat</T>
+    upgrade === "link" && onLinkN9Chat ? (
+      <Button size="sm" onClick={onLinkN9Chat}>
+        <T>Link N9 Chat</T>
       </Button>
     ) : upgrade === "pro" || upgrade === "premier" ? (
       <Button
         size="sm"
-        render={<a href={T4CHAT_SUBSCRIPTION_URL} target="_blank" rel="noopener noreferrer" />}
+        render={<a href={N9CHAT_SUBSCRIPTION_URL} target="_blank" rel="noopener noreferrer" />}
       >
-        <T>Upgrade on T4 Chat</T>
+        <T>Upgrade on N9 Chat</T>
       </Button>
     ) : onManageTunnels ? (
       <Button size="sm" variant="outline" onClick={onManageTunnels}>
@@ -134,9 +134,9 @@ export function TunnelLimitAlert({
       </AlertTitle>
       <AlertDescription>
         {upgrade === "link"
-          ? gt`Switch to Tailscale or get more tunnels by linking your T4 Chat sub (sorry!)`
+          ? gt`Switch to Tailscale or get more tunnels by linking your N9 Chat sub (sorry!)`
           : upgrade
-            ? gt`Switch to Tailscale or get more tunnels by upgrading your T4 Chat sub (sorry!)`
+            ? gt`Switch to Tailscale or get more tunnels by upgrading your N9 Chat sub (sorry!)`
             : gt`Switch to Tailscale or deregister an environment you no longer use (sorry!)`}
       </AlertDescription>
       {action ? <AlertAction>{action}</AlertAction> : null}

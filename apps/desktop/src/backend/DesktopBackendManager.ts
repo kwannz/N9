@@ -56,7 +56,7 @@ export const BACKEND_QUIT_STOP_TIMEOUT = Duration.sum(
   Duration.seconds(2),
 );
 const DEFAULT_BACKEND_OUTPUT_DRAIN_TIMEOUT = Duration.seconds(5);
-const BACKEND_READINESS_PATH = "/.well-known/t4/environment";
+const BACKEND_READINESS_PATH = "/.well-known/n9/environment";
 // Three restarts without readiness is about 2 s of backoff: past a blip, early enough to help.
 const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
 const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
@@ -90,7 +90,7 @@ export interface BackendReadinessProbe {
 export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly args: ReadonlyArray<string>;
   readonly env: Record<string, string | undefined>;
-  /** False passes env verbatim, preventing the Windows T4CODE_HOME from leaking into WSL. */
+  /** False passes env verbatim, preventing the Windows N9CODE_HOME from leaking into WSL. */
   readonly extendEnv: boolean;
   readonly bootstrap: DesktopBackendBootstrapValue;
   readonly bootstrapDelivery: DesktopBackendBootstrapDelivery;
@@ -105,7 +105,7 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   };
   readonly runningDistro?: string;
   readonly wslRuntimeId?: string;
-  readonly wslT4Home?: string | null;
+  readonly wslN9Home?: string | null;
 }
 
 export interface PreflightFailure {
@@ -1124,7 +1124,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 yield* wslEnvironment.pruneRuntimes(
                   config.value.runningDistro,
                   config.value.wslRuntimeId,
-                  config.value.wslT4Home ?? null,
+                  config.value.wslN9Home ?? null,
                 );
               }
             }),

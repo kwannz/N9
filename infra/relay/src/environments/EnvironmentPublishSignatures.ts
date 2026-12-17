@@ -72,7 +72,7 @@ export class EnvironmentPublishSignatures extends Context.Service<
       readonly request: RelayAgentActivityPublishRequest;
     }) => Effect.Effect<void, EnvironmentPublishSignatureError>;
   }
->()("t4code-relay/environments/EnvironmentPublishSignatures") {}
+>()("n9code-relay/environments/EnvironmentPublishSignatures") {}
 
 function environmentPublishReplayThumbprintData(input: {
   readonly environmentId: string;
@@ -128,7 +128,7 @@ const make = Effect.gen(function* () {
         publicKey: input.environmentPublicKey,
         token: input.request.proof,
         typ: RELAY_ACTIVITY_PUBLISH_TYP,
-        issuer: `t4-env:${input.environmentId}`,
+        issuer: `n9-env:${input.environmentId}`,
         audience: normalizeRelayIssuer(config.relayIssuer),
       }).pipe(
         Effect.provideService(Signature.Signature, signature),

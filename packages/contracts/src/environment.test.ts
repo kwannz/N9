@@ -19,7 +19,7 @@ describe("ExecutionEnvironmentDescriptor", () => {
     for (const installation of [
       { kind: "npx" },
       { kind: "npm-global", prefix: "/opt/node" },
-      { kind: "t4-launcher", launcher: "/opt/bin/t4", baseDir: "/data/t4" },
+      { kind: "n9-launcher", launcher: "/opt/bin/n9", baseDir: "/data/n9" },
     ]) {
       expect(
         decodeDescriptor({
@@ -28,7 +28,7 @@ describe("ExecutionEnvironmentDescriptor", () => {
         }).capabilities.serverInstallation,
       ).toEqual(installation);
     }
-    const spaced = { kind: "t4-launcher", launcher: "/opt/bin/t4 ", baseDir: " /data/t4 " };
+    const spaced = { kind: "n9-launcher", launcher: "/opt/bin/n9 ", baseDir: " /data/n9 " };
     expect(
       decodeDescriptor({
         ...descriptor,
@@ -38,7 +38,7 @@ describe("ExecutionEnvironmentDescriptor", () => {
     for (const installation of [
       { kind: "future-manager" },
       { kind: "npm-global" },
-      { kind: "t4-launcher", launcher: "t4" },
+      { kind: "n9-launcher", launcher: "n9" },
     ]) {
       expect(
         decodeDescriptor({

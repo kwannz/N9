@@ -185,6 +185,12 @@ function curatedCauseMessages(cause: unknown): {
           }
           break;
         }
+        case "PiRpcError":
+          // Only the spawn failure carries fixed, actionable text; Pi's runtime errors stay hidden.
+          if ((cause as Record<string, unknown>).operation === "spawn") {
+            return { known: stringField(cause, "message"), category: categoryMessage() };
+          }
+          break;
         case "CommandExecutionError": {
           // Only OpenCode's fixed-shape goal text is shown; other command output stays hidden.
           const rejection = stringField(cause, "message");

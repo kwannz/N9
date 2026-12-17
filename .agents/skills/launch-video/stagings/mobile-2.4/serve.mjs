@@ -254,7 +254,7 @@ const linearServer = NodeHttp.createServer((req, res) => {
       ISSUES.find((i) => i.identifier === id || i.id === id || id?.endsWith?.(i.identifier)) ??
       ISSUES[0];
     let data = {};
-    if (op === "T4IssueUpdate") {
+    if (op === "N9IssueUpdate") {
       const issue = findIssue(variables.id);
       const input = variables.input ?? {};
       if (input.stateId) {
@@ -279,7 +279,7 @@ const linearServer = NodeHttp.createServer((req, res) => {
       }
       issue.updatedAt = now();
       data = { issueUpdate: { success: true } };
-    } else if (op === "T4CommentCreate") {
+    } else if (op === "N9CommentCreate") {
       const input = variables.input ?? {};
       const issue = findIssue(input.issueId);
       issue.comments.nodes.push({
@@ -293,23 +293,23 @@ const linearServer = NodeHttp.createServer((req, res) => {
       });
       issue.updatedAt = now();
       data = { commentCreate: { success: true } };
-    } else if (op === "T4ReactionCreate") {
+    } else if (op === "N9ReactionCreate") {
       data = { reactionCreate: { success: true } };
-    } else if (op === "T4ReactionDelete") {
+    } else if (op === "N9ReactionDelete") {
       data = { reactionDelete: { success: true } };
-    } else if (op === "T4Viewer") {
+    } else if (op === "N9Viewer") {
       data = {
         viewer: USERS.dana,
         organization: { urlKey: "acme" },
         teams: { nodes: [{ id: "team-mug", key: "MUG", name: "Mugshot" }] },
       };
-    } else if (op === "T4Issues") {
+    } else if (op === "N9Issues") {
       data = { issues: { nodes: ISSUES, pageInfo: { hasNextPage: false, endCursor: null } } };
-    } else if (op === "T4Issue" || op === "T4IssueReactions") {
+    } else if (op === "N9Issue" || op === "N9IssueReactions") {
       data = { issue: findIssue(variables.id) };
-    } else if (op === "T4Comments") {
+    } else if (op === "N9Comments") {
       data = { issue: { comments: findIssue(variables.id).comments } };
-    } else if (op === "T4Team") {
+    } else if (op === "N9Team") {
       data = {
         teams: {
           nodes: [
@@ -441,7 +441,7 @@ const env = await startEnvironment(HOME, {
   host: "127.0.0.1",
   ...(prior ? { port: prior.serverPort } : {}),
   env: {
-    T4CODE_LINEAR_API_URL: `http://127.0.0.1:${LINEAR_PORT}/graphql`,
+    N9CODE_LINEAR_API_URL: `http://127.0.0.1:${LINEAR_PORT}/graphql`,
     FAKE_CLAUDE_VARS: VARS,
   },
 });

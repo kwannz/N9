@@ -13,7 +13,7 @@ it("gives every registry value the Windows reader accepts a Group Policy control
     assert.include(admx, `valueName="${name}"`);
   }
   for (const key of Object.keys(WINDOWS_POLICY_LISTS)) {
-    assert.include(admx, `key="SOFTWARE\\Policies\\T4Tools\\T4Code\\${key}"`);
+    assert.include(admx, `key="SOFTWARE\\Policies\\N9Tools\\N9Code\\${key}"`);
   }
   for (const name of Object.keys(WINDOWS_POLICY_GROUPS)) {
     assert.include(admx, `valueName="${name}"`);

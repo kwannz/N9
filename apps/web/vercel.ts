@@ -1,9 +1,9 @@
 import { matchers, routes, type Transform, type VercelConfig } from "@vercel/config/v1";
 
-const ROUTER_HOST = "app.t4.codes";
-const HOSTED_WEB_CHANNEL_COOKIE = "t4code_web_channel";
-const LATEST_ORIGIN = "https://latest.app.t4.codes";
-const NIGHTLY_ORIGIN = "https://nightly.app.t4.codes";
+const ROUTER_HOST = "app.n9.codes";
+const HOSTED_WEB_CHANNEL_COOKIE = "n9code_web_channel";
+const LATEST_ORIGIN = "https://latest.app.n9.codes";
+const NIGHTLY_ORIGIN = "https://nightly.app.n9.codes";
 const CLEAN_CHANNEL_QUERY_TRANSFORMS = [
   {
     type: "request.query",
@@ -34,7 +34,7 @@ export const config: VercelConfig = {
     "npm install -g vite-plus && vp exec -w -- env pnpm_config_store_dir=.pnpm-store vp install --ignore-scripts --filter '@n9tools/scripts...' --filter '@n9tools/web...'",
   routes: [
     {
-      src: "/__t4code/channel",
+      src: "/__n9code/channel",
       has: [matchers.query("channel", "nightly")],
       transforms: CLEAN_CHANNEL_QUERY_TRANSFORMS,
       headers: {
@@ -44,7 +44,7 @@ export const config: VercelConfig = {
       status: 302,
     },
     {
-      src: "/__t4code/channel",
+      src: "/__n9code/channel",
       transforms: CLEAN_CHANNEL_QUERY_TRANSFORMS,
       headers: {
         Location: "/",

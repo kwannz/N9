@@ -218,7 +218,7 @@ mod mac_process_identities {
     }
 
     unsafe extern "C" {
-        fn t4_process_identities(
+        fn n9_process_identities(
             context: *mut c_void,
             visit: extern "C" fn(*mut c_void, i32, i32, i32, i64, *const c_char),
         ) -> i32;
@@ -247,7 +247,7 @@ mod mac_process_identities {
 
     pub fn read() -> Vec<Identity> {
         let mut rows = Vec::<Identity>::new();
-        if unsafe { t4_process_identities((&raw mut rows).cast(), visit) } != 0 {
+        if unsafe { n9_process_identities((&raw mut rows).cast(), visit) } != 0 {
             rows.clear();
         }
         rows

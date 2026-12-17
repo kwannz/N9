@@ -17,7 +17,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ref-named-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-ref-named-" });
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
       for (const args of [
@@ -30,7 +30,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         yield* driver.execute({ operation: "test.setupRepo", cwd, args });
       }
       const found = yield* Effect.forEach(
-        ["main", "feature/topic", "alias", "mirrored", "t4/renamed", "feature/*"],
+        ["main", "feature/topic", "alias", "mirrored", "n9/renamed", "feature/*"],
         (refName) => workflow.hasRefNamed({ cwd, refName }),
       );
       assert.deepEqual(found, [true, true, true, true, false, false]);
@@ -47,7 +47,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           Layer.provideMerge(GitVcsDriver.layer),
           Layer.provideMerge(VcsProcess.layer),
           Layer.provideMerge(
-            ServerConfig.layerTest(process.cwd(), { prefix: "t4-ref-named-" }).pipe(
+            ServerConfig.layerTest(process.cwd(), { prefix: "n9-ref-named-" }).pipe(
               Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
             ),
           ),

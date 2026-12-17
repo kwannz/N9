@@ -71,7 +71,7 @@ it("shows a captured MCP app for a failed deferred write", () => {
     toolName: "github.create_pull_request",
     status: "failed",
     input: {},
-    output: { t4McpApp: mcpApp, result: { content: [], isError: true } },
+    output: { n9McpApp: mcpApp, result: { content: [], isError: true } },
   };
   expect(buildThreadFeed([projected(item, 0)])).toMatchObject([
     { type: "activity-group" },
@@ -92,7 +92,7 @@ it("keeps an MCP app call's tool activity beside its app card", () => {
     toolName: "repro.aggregate_rum_events",
     input: { query: "@type:view" },
     output: {
-      t4McpApp: mcpApp,
+      n9McpApp: mcpApp,
       result: { content: [{ type: "text", text: "Notice\nview\tcount\n/home\t42" }] },
     },
   };
@@ -1243,7 +1243,7 @@ describe("buildThreadFeed", () => {
     const watchTool: OrchestrationV2TurnItem = {
       ...base("item-watch", "2026-06-20T00:00:03.000Z", 3),
       type: "dynamic_tool",
-      toolName: "mcp__t4-code__watch_pull_request",
+      toolName: "mcp__n9-code__watch_pull_request",
       input: { number: 25632 },
       output: { watching: true },
     };
@@ -1940,7 +1940,7 @@ describe("retained v2 feed presentation", () => {
           {
             ...base(id, "2026-06-20T00:00:02.000Z", index),
             type: "dynamic_tool",
-            toolName: "t4-code.delegate_task",
+            toolName: "n9-code.delegate_task",
             input: { task: "Identical task" },
             output,
             ...overrides,
@@ -2608,7 +2608,7 @@ describe("streamed feed updates", () => {
   const delegation: OrchestrationV2TurnItem = {
     ...item("delegation", 3, runs[0]),
     type: "dynamic_tool",
-    toolName: "t4-code.delegate_task",
+    toolName: "n9-code.delegate_task",
     input: { task: "Check" },
     output: { taskId: "child" },
   };
@@ -3374,10 +3374,10 @@ describe("createWorkRowCopyCoordinator", () => {
     });
     deferredQueued.resolve(fullA);
     await Promise.resolve();
-    copyOtherClipboardAction("https://app.t4.codes/thread/123");
+    copyOtherClipboardAction("https://app.n9.codes/thread/123");
     await pendingQueued;
     expect(commitCopy).not.toHaveBeenCalled();
-    expect(clipboard).toBe("https://app.t4.codes/thread/123");
+    expect(clipboard).toBe("https://app.n9.codes/thread/123");
 
     // Subsequent uninterrupted work-row copies still commit even when commitCopy triggers cancel().
     const deferredNext = createDeferred<OrchestrationV2TurnItem | null>();

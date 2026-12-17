@@ -31,17 +31,17 @@ describe("acpMcpContext", () => {
           fingerprint: "",
         },
       },
-      { command: "/usr/bin/t4", entrypoint: undefined },
+      { command: "/usr/bin/n9", entrypoint: undefined },
       true,
       undefined,
       undefined,
     );
     const bridged = context.servers.find((server) => server.name === "notes");
     expect(bridged).toMatchObject({
-      command: "/usr/bin/t4",
+      command: "/usr/bin/n9",
       env: expect.arrayContaining([
-        { name: "T4_ACP_MCP_ENDPOINT", value: `${endpoint}/up/notes` },
-        { name: "T4_ACP_MCP_AUTHORIZATION", value: "Bearer session" },
+        { name: "N9_ACP_MCP_ENDPOINT", value: `${endpoint}/up/notes` },
+        { name: "N9_ACP_MCP_AUTHORIZATION", value: "Bearer session" },
       ]),
     });
     // An agent that takes HTTP gets the gateway address directly.

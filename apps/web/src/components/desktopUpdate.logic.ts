@@ -49,7 +49,7 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
 
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
-  repository: string | undefined = import.meta.env.T4CODE_DESKTOP_UPDATE_REPOSITORY,
+  repository: string | undefined = import.meta.env.N9CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
@@ -57,7 +57,7 @@ export function getDesktopUpdateReleaseUrl(
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(
-  repository: string | undefined = import.meta.env.T4CODE_DESKTOP_UPDATE_REPOSITORY,
+  repository: string | undefined = import.meta.env.N9CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string {
   return releaseLinks(repository).history;
 }

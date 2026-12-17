@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { type ReleaseChannel, releaseResourceAttributes } from "@n9tools/shared/releaseResource";
 import * as RelayTracing from "@n9tools/shared/relayTracing";
 
@@ -26,7 +26,7 @@ const RELEASE_CHANNEL_BY_VARIANT: Readonly<Record<string, ReleaseChannel | undef
 
 export function resolveTracingConfig(): TracingConfig | null {
   // Personal build: connection traces are never exported.
-  if (!T4_HOSTED_SERVICES_ENABLED) return null;
+  if (!N9_HOSTED_SERVICES_ENABLED) return null;
   const config = resolveCloudPublicConfig();
   if (!hasTracingPublicConfig(config)) {
     return null;
@@ -43,7 +43,7 @@ export function layerFromConfig(config: TracingConfig | null, resource: TracingR
   return RelayTracing.layer(
     config,
     {
-      serviceName: "t4code-mobile",
+      serviceName: "n9code-mobile",
       serviceVersion: resource.serviceVersion,
       runtime: "react-native",
       serviceInstanceId: resource.serviceInstanceId,

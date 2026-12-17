@@ -51,7 +51,7 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-terminal-startup-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-terminal-startup-" });
       const cacheDir = path.join(cwd, "cache");
       const receiptsDir = path.join(cacheDir, "acp-registry", "package-installs");
       const waiting = yield* Deferred.make<void>();
@@ -93,7 +93,7 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
         cwd,
         threadId: "thread",
         terminalId: DEFAULT_TERMINAL_ID,
-        ...(stalled === "lookup" ? { env: { T4CODE_TERMINAL_SHELL: "stalled-shell" } } : {}),
+        ...(stalled === "lookup" ? { env: { N9CODE_TERMINAL_SHELL: "stalled-shell" } } : {}),
       };
       const opening = yield* manager.open(input).pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.await(waiting);

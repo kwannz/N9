@@ -42,7 +42,7 @@ export function SettingsProviderRow(props: {
             />
           </View>
         </View>
-        <Text className="shrink-0 text-base font-t4-bold leading-snug text-foreground">
+        <Text className="shrink-0 text-base font-n9-bold leading-snug text-foreground">
           {props.label}
         </Text>
         {props.detail ? (

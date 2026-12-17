@@ -147,7 +147,7 @@ export function SettingsEnvironmentsRouteScreen() {
         {pinnedEnvironments.length > 0 ? (
           <View collapsable={false} className="mb-5 gap-3">
             <View className="px-1">
-              <Text className="text-sm font-t4-bold uppercase text-foreground-muted">
+              <Text className="text-sm font-n9-bold uppercase text-foreground-muted">
                 <T context="section heading for pinned environments">Pinned</T>
               </Text>
             </View>
@@ -171,7 +171,7 @@ export function SettingsEnvironmentsRouteScreen() {
           <View collapsable={false} className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}>
             {pinnedEnvironments.length > 0 ? (
               <View className="px-1">
-                <Text className="text-sm font-t4-bold uppercase text-foreground-muted">
+                <Text className="text-sm font-n9-bold uppercase text-foreground-muted">
                   <T context="section heading for unpinned environments">Other environments</T>
                 </Text>
               </View>

@@ -56,12 +56,12 @@ const quickExitWindowMs = 10_000;
 const maxQuickExits = 3;
 const quickExitBackoffMs = 1_000;
 // Tags our launches; the app's second-instance handler does not focus the running window for them.
-const devSupervisedLaunchFlag = "--t4code-dev-supervised";
+const devSupervisedLaunchFlag = "--n9code-dev-supervised";
 // DesktopLifecycle exits with this code in development to ask us for a relaunch.
 const devRelaunchExitCode = 75;
 const childTreeGracePeriodMs = 1_200;
-const remoteDebuggingPort = process.env.T4CODE_DESKTOP_REMOTE_DEBUGGING_PORT?.trim();
-// oxlint-disable-next-line t4code/no-global-process-runtime -- Standalone dev script has no Effect runtime.
+const remoteDebuggingPort = process.env.N9CODE_DESKTOP_REMOTE_DEBUGGING_PORT?.trim();
+// oxlint-disable-next-line n9code/no-global-process-runtime -- Standalone dev script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 const parentPid = process.ppid;
 const parentWatchIntervalMs = 1_000;
@@ -88,8 +88,8 @@ const childEnv = { ...process.env };
 delete childEnv.ELECTRON_RUN_AS_NODE;
 const devProtocolClient = resolveDevProtocolClient();
 if (devProtocolClient) {
-  childEnv.T4CODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;
-  childEnv.T4CODE_DESKTOP_PROTOCOL_REGISTRATION_MANAGED = "1";
+  childEnv.N9CODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;
+  childEnv.N9CODE_DESKTOP_PROTOCOL_REGISTRATION_MANAGED = "1";
 }
 
 let shuttingDown = false;
@@ -138,7 +138,7 @@ function startApp() {
   ];
   const launchArgs = devProtocolClient
     ? electronArgs
-    : [...electronArgs, `--t4code-dev-root=${desktopDir}`, "dist-electron/main.cjs"];
+    : [...electronArgs, `--n9code-dev-root=${desktopDir}`, "dist-electron/main.cjs"];
   const electronCommand = resolveElectronLaunchCommand(launchArgs);
   const app = NodeChildProcess.spawn(electronCommand.electronPath, electronCommand.args, {
     cwd: desktopDir,

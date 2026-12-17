@@ -1,0 +1,17 @@
+{
+  "name": "@n9tools/mobile-review-diff-native",
+  "version": "0.0.0",
+  "private": true,
+  "expo-module": {
+    "ios": {
+      "modules": [
+        "N9ReviewDiffModule"
+      ]
+    },
+    "android": {
+      "modules": [
+        "expo.modules.n9reviewdiff.N9ReviewDiffModule"
+      ]
+    }
+  }
+}

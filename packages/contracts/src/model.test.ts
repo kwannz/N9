@@ -17,7 +17,7 @@ const decodeCustomModelEntry = Schema.decodeUnknownSync(CustomModelEntry);
 const decodeCustomModelSetting = Schema.decodeUnknownSync(CustomModelSetting);
 const encodeCustomModelEntry = Schema.encodeSync(CustomModelEntry);
 
-const T4_DRIVER_KIND = ProviderDriverKind.make("t4");
+const N9_DRIVER_KIND = ProviderDriverKind.make("n9");
 
 describe("CustomModelEntry contextWindow", () => {
   it("accepts a positive integer window and keeps it through a round trip", () => {
@@ -67,10 +67,10 @@ describe("CustomModelEntry contextWindow", () => {
   });
 });
 
-describe("t4 harness defaults", () => {
+describe("n9 harness defaults", () => {
   it("gives N9 Harness a default model and a display name", () => {
-    expect(DEFAULT_MODEL_BY_PROVIDER[T4_DRIVER_KIND]?.trim()).not.toBe("");
-    expect(PROVIDER_DISPLAY_NAMES[T4_DRIVER_KIND]).toBe("N9 Harness");
+    expect(DEFAULT_MODEL_BY_PROVIDER[N9_DRIVER_KIND]?.trim()).not.toBe("");
+    expect(PROVIDER_DISPLAY_NAMES[N9_DRIVER_KIND]).toBe("N9 Harness");
   });
 
   it("keeps every registered default model non-blank and named", () => {

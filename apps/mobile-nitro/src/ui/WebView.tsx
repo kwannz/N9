@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { WebView as NativeWebView, type WebViewSource } from "app-t4uikit";
+import { WebView as NativeWebView, type WebViewSource } from "app-n9uikit";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -85,7 +85,7 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
 }
 
 /**
- * A WKWebView (see Modules/T4UIKit/src/WebView.nitro.ts). Remount it with a `key` to load a new
+ * A WKWebView (see Modules/N9UIKit/src/WebView.nitro.ts). Remount it with a `key` to load a new
  * source with a fresh configuration, or after `onTerminate`.
  */
 export function WebView(props: WebViewProps) {

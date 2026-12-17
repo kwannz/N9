@@ -18,7 +18,7 @@ interface HookSlot {
 }
 interface DevToolsHook {
   onCommitFiberRoot?: (id: unknown, root: { current: Fiber }, ...rest: unknown[]) => unknown;
-  __t4RenderCounter?: true;
+  __n9RenderCounter?: true;
 }
 interface RenderCounterState {
   on: boolean;
@@ -99,8 +99,8 @@ function install(state: RenderCounterState) {
     setTimeout(() => install(state), 50);
     return;
   }
-  if (hook.__t4RenderCounter) return;
-  hook.__t4RenderCounter = true;
+  if (hook.__n9RenderCounter) return;
+  hook.__n9RenderCounter = true;
   const original = hook.onCommitFiberRoot.bind(hook);
 
   const visit = (fiber: Fiber | null, parentName: string) => {
@@ -136,14 +136,14 @@ const sorted = (map: Map<string, number>) =>
 install(state);
 
 Object.assign(globalThis, {
-  __t4RenderCounterStart() {
+  __n9RenderCounterStart() {
     state.commits = 0;
     state.counts = new Map();
     state.causes = new Map();
     state.on = true;
     return true;
   },
-  __t4RenderCounterStop(): RenderCounterReport {
+  __n9RenderCounterStop(): RenderCounterReport {
     state.on = false;
     const components = sorted(state.counts);
     return {

@@ -22,9 +22,9 @@ it("rejects invalid setup credentials before installing anything and never print
           env: {
             ...process.env,
             HOME: home,
-            T4_CACHE_SETUP_URL: `http://127.0.0.1:${address.port}/projects/test`,
-            T4_CACHE_SETUP_NAME: "maria",
-            T4_CACHE_SETUP_TOKEN: token,
+            N9_CACHE_SETUP_URL: `http://127.0.0.1:${address.port}/projects/test`,
+            N9_CACHE_SETUP_NAME: "maria",
+            N9_CACHE_SETUP_TOKEN: token,
           },
           stdio: ["ignore", "pipe", "pipe"],
         },
@@ -75,9 +75,9 @@ it("installs without masking .profile and configures CI through bash", async () 
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing HTTP address");
     await NodeFSP.writeFile(NodePath.join(home, ".profile"), "export EXISTING_PROFILE=preserved\n");
-    await NodeFSP.mkdir(NodePath.join(home, ".config/t4-task-cache"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(home, ".config/n9-task-cache"), { recursive: true });
     await NodeFSP.writeFile(
-      NodePath.join(home, ".config/t4-task-cache/credentials.json"),
+      NodePath.join(home, ".config/n9-task-cache/credentials.json"),
       "{partial",
     );
     await run(
@@ -87,9 +87,9 @@ it("installs without masking .profile and configures CI through bash", async () 
         "--non-interactive",
       ],
       {
-        T4_CACHE_SETUP_URL: `http://127.0.0.1:${address.port}/projects/test`,
-        T4_CACHE_SETUP_NAME: "maria",
-        T4_CACHE_SETUP_TOKEN: "test-credential-for-isolated-http-server",
+        N9_CACHE_SETUP_URL: `http://127.0.0.1:${address.port}/projects/test`,
+        N9_CACHE_SETUP_NAME: "maria",
+        N9_CACHE_SETUP_TOKEN: "test-credential-for-isolated-http-server",
       },
     );
     expect(await NodeFSP.readdir(home)).not.toContain(".bash_profile");
@@ -98,8 +98,8 @@ it("installs without masking .profile and configures CI through bash", async () 
     );
     const githubEnv = NodePath.join(home, "github-env");
     await run([process.execPath, NodePath.join(import.meta.dirname, "../scripts/install-ci.ts")], {
-      T4_TASK_CACHE_READ_TOKEN: "read-only-fixture-token-01234567890123456789",
-      GITHUB_REPOSITORY: "pingdotgg/t4code",
+      N9_TASK_CACHE_READ_TOKEN: "read-only-fixture-token-01234567890123456789",
+      GITHUB_REPOSITORY: "pingdotgg/n9code",
       GITHUB_ACTIONS: "true",
       GITHUB_ENV: githubEnv,
       RUNNER_TEMP: home,
@@ -113,15 +113,15 @@ it("installs without masking .profile and configures CI through bash", async () 
     const output = await run(["bash", "-c", 'printf "%s" "$NODE_OPTIONS"'], { BASH_ENV: bashEnv });
     expect(output).toContain("--import=file:");
     expect(output).toContain("/infra/task-cache/src/preload.mjs");
-    await NodeFSP.rm(NodePath.join(home, ".local/share/t4-task-cache/preload.mjs"));
+    await NodeFSP.rm(NodePath.join(home, ".local/share/n9-task-cache/preload.mjs"));
     const missing = await run(["bash", "-c", `node -e 'console.log("missing preload is safe")'`], {
-      BASH_ENV: NodePath.join(home, ".config/t4-task-cache/env"),
+      BASH_ENV: NodePath.join(home, ".config/n9-task-cache/env"),
     });
     expect(missing).toContain("missing preload is safe");
 
     await NodeFSP.writeFile(
       NodePath.join(home, ".bash_profile"),
-      '. "$HOME/.config/t4-task-cache/env"\n',
+      '. "$HOME/.config/n9-task-cache/env"\n',
     );
     await run(
       [
@@ -132,20 +132,20 @@ it("installs without masking .profile and configures CI through bash", async () 
       {},
     );
     expect(await NodeFSP.readdir(home)).not.toContain(".bash_profile");
-    expect(await NodeFSP.readdir(NodePath.join(home, ".local/share/t4-task-cache"))).toEqual([
+    expect(await NodeFSP.readdir(NodePath.join(home, ".local/share/n9-task-cache"))).toEqual([
       "preload.mjs",
     ]);
     expect(await NodeFSP.readFile(NodePath.join(home, ".profile"), "utf8")).not.toContain(
-      "t4-task-cache/env",
+      "n9-task-cache/env",
     );
-    expect(await NodeFSP.readdir(NodePath.join(home, ".config/t4-task-cache"))).not.toContain(
+    expect(await NodeFSP.readdir(NodePath.join(home, ".config/n9-task-cache"))).not.toContain(
       "credentials.json",
     );
     const remaining = await run(
       [
         process.execPath,
         "--import",
-        NodePath.join(home, ".local/share/t4-task-cache/preload.mjs"),
+        NodePath.join(home, ".local/share/n9-task-cache/preload.mjs"),
         "-e",
         'console.log("node survives uninstall")',
       ],

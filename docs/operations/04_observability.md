@@ -7,7 +7,7 @@ Server observability has three outputs: pretty stdout logs (not persisted locall
 Default trace paths (`server.trace.ndjson`):
 
 - Production / explicit `--home-dir` / `N9_HOME`: `<home>/userdata/logs/server.trace.ndjson`
-- Linked worktree dev run: `<worktree>/.t4/userdata/logs/server.trace.ndjson`
+- Linked worktree dev run: `<worktree>/.n9/userdata/logs/server.trace.ndjson`
 - Non-worktree dev run: `~/.n9/dev/logs/server.trace.ndjson`
 
 Summarize counts, rates, and latency percentiles offline (even while a server is stalled or stopped):
@@ -46,7 +46,7 @@ undefined in `apps/server/src/cli/config.ts`, and the desktop does the same. The
 and stdout logging still work. The variables below only matter after re-enabling hosted services.
 
 - **Endpoints:** `N9_OTLP_{TRACES,METRICS,LOGS}_URL` outrank standard `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT` and `OTEL_EXPORTER_OTLP_ENDPOINT`. `N9_OTLP_HEADERS` / `N9_OTLP_PROTOCOL` (`http/json` default) apply only to `N9_OTLP_*` endpoints; `OTEL_EXPORTER_OTLP_*` endpoints read `OTEL_EXPORTER_OTLP_*` headers/protocol (`http/protobuf` default). See [user telemetry](../user/telemetry.md#export-diagnostics-to-your-own-opentelemetry-receiver) for Settings precedence.
-- **Service names are fixed:** `t4code-server` (backend), `t4code-desktop` (Electron main, traces/logs only), and `t4code-web` (UI). `OTEL_SERVICE_NAME` is ignored—distinguish installs with `OTEL_RESOURCE_ATTRIBUTES` (e.g. `deployment.environment.name=staging`).
+- **Service names are fixed:** `n9code-server` (backend), `n9code-desktop` (Electron main, traces/logs only), and `n9code-web` (UI). `OTEL_SERVICE_NAME` is ignored—distinguish installs with `OTEL_RESOURCE_ATTRIBUTES` (e.g. `deployment.environment.name=staging`).
 - **Kill switches:** `N9_OTEL_SDK_DISABLED` (outranks `OTEL_SDK_DISABLED`, accepts standard boolean spellings; `OTEL_SDK_DISABLED` only accepts `true`) disables all OTLP export in server and desktop while keeping local traces and stdout intact. `OTEL_{TRACES,METRICS,LOGS}_EXPORTER=none` disables a single signal unless overridden by `N9_OTLP_*_URL`.
 - **Trace tuning:** `N9_TRACE_FILE`, `N9_TRACE_MAX_BYTES`, `N9_TRACE_MAX_FILES`, `N9_TRACE_MIN_LEVEL`, `N9_TRACE_TIMING_ENABLED`.
 - **Instrumentation rules:** Trace operation boundaries via `Effect.fn("Service.operation")` (see [Effect services](../internals/02_effect-services.md)). Put high-cardinality IDs/paths on span attributes, never on metric labels.

@@ -1,5 +1,5 @@
 /** A release of github.com/pingdotgg/audio.cpp, whose `N9 release` workflow builds these libraries. */
-export const AUDIO_CPP_VERSION = "t4-2026.11.30";
+export const AUDIO_CPP_VERSION = "n9-2026.11.30";
 
 export type AudioCppRuntime = {
   readonly filename: string;

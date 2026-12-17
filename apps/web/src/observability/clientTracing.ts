@@ -8,7 +8,7 @@ import { OtlpExporter, OtlpSerialization } from "effect/observability";
 import { settleAsyncResult, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { safeErrorLogAttributes } from "@n9tools/client-runtime/errors";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { releaseChannelOf, releaseResourceAttributes } from "@n9tools/shared/releaseResource";
 import { browserTraceUploadAtom } from "../state/browserTraceUpload";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -53,13 +53,13 @@ const RELEASE_CHANNEL =
       ? "preview"
       : releaseChannelOf(APP_VERSION);
 const CLIENT_TRACING_RESOURCE = {
-  serviceName: "t4code-web",
+  serviceName: "n9code-web",
   attributes: {
-    "service.namespace": "t4code",
+    "service.namespace": "n9code",
     "service.instance.id": ClientTracer.serviceInstanceId,
     ...releaseResourceAttributes(RELEASE_CHANNEL),
-    "service.runtime": "t4-web",
-    "t4code.client.surface": isElectron ? "desktop" : "web",
+    "service.runtime": "n9-web",
+    "n9code.client.surface": isElectron ? "desktop" : "web",
     "service.version": APP_VERSION,
     ...browserResourceAttributes(),
   },
@@ -87,7 +87,7 @@ export function configureClientTracing(): Promise<void> {
 
 async function applyClientTracingConfig(): Promise<void> {
   // Personal build: browser traces stay local; nothing is uploaded to the server or an OTLP sink.
-  if (!T4_HOSTED_SERVICES_ENABLED) return;
+  if (!N9_HOSTED_SERVICES_ENABLED) return;
   const otlpTracesUrl = resolvePrimaryEnvironmentHttpUrl("/api/observability/v1/traces");
   const exportIntervalMs = DEFAULT_EXPORT_INTERVAL_MS;
   const nextConfigKey = `${otlpTracesUrl}|${exportIntervalMs}`;

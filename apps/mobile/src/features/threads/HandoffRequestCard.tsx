@@ -206,7 +206,7 @@ function PendingHandoffRequest(props: {
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
-        <Text className="font-t4-bold text-base text-foreground">
+        <Text className="font-n9-bold text-base text-foreground">
           <T>Move this thread to another machine?</T>
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">

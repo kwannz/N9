@@ -150,9 +150,9 @@ describe("compact shell wire codec", () => {
       pullRequests: [
         {
           host: "github.com",
-          repository: "pingdotgg/t4code",
+          repository: "pingdotgg/n9code",
           number: 42,
-          url: "https://github.com/pingdotgg/t4code/pull/42",
+          url: "https://github.com/pingdotgg/n9code/pull/42",
           source: "agent",
           linkedAt: "2026-10-02T00:00:00.000Z",
           snapshot: null,
@@ -557,9 +557,9 @@ describe("compact shell wire codec", () => {
       pullRequests: [
         {
           host: "github.com",
-          repository: "pingdotgg/t4code",
+          repository: "pingdotgg/n9code",
           number: 48467,
-          url: "https://github.com/pingdotgg/t4code/pull/48467",
+          url: "https://github.com/pingdotgg/n9code/pull/48467",
           source: "agent",
           linkedAt: "2026-10-02T00:00:00.000Z",
           snapshot: null,

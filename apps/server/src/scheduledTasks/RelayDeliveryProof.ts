@@ -32,7 +32,7 @@ export class RelayDeliveryProof extends Context.Service<
       Option.Option<{ readonly deliveryId: string; readonly receivedAt: string }>
     >;
   }
->()("t4/scheduledTasks/RelayDeliveryProof") {}
+>()("n9/scheduledTasks/RelayDeliveryProof") {}
 
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -41,8 +41,8 @@ const make = Effect.gen(function* () {
   const verify: RelayDeliveryProof["Service"]["verify"] = Effect.fn("webhook.verifyRelayDelivery")(
     function* (input) {
       const proof = input.headers[RELAY_HOOK_DELIVERY_HEADER];
-      const deliveryId = input.headers["x-t4-relay-delivery-id"];
-      const receivedAt = input.headers["x-t4-relay-received-at"];
+      const deliveryId = input.headers["x-n9-relay-delivery-id"];
+      const receivedAt = input.headers["x-n9-relay-received-at"];
       if (proof === undefined || deliveryId === undefined || receivedAt === undefined) {
         return Option.none();
       }
@@ -59,7 +59,7 @@ const make = Effect.gen(function* () {
         token: proof,
         typ: RELAY_HOOK_DELIVERY_TYP,
         issuer: normalizeRelayIssuer(relayIssuer.value),
-        audience: `t4-env:${environmentId}`,
+        audience: `n9-env:${environmentId}`,
         maxTokenAge: MAX_PROOF_AGE,
       }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
       // The proof must name exactly this delivery, so it cannot be lifted onto another one.

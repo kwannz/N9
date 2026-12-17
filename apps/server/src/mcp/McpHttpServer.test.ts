@@ -111,7 +111,7 @@ const layerTest = McpHttpServer.layerPreviewToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provideMerge(PreviewAutomationBroker.layer),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-mcp-http-server-test-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-mcp-http-server-test-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
@@ -189,14 +189,14 @@ const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapsh
 const layerRecordingTools = (calls: Array<unknown>) => {
   const RecordingToolkit = Toolkit.make(
     OrchestratorToolkit.tools.delegate_task,
-    OrchestratorToolkit.tools.t4_thread_list,
-    OrchestratorToolkit.tools.t4_thread_read,
-    OrchestratorToolkit.tools.t4_thread_wait,
-    ProjectToolkit.tools.t4_project_list,
-    ProjectToolkit.tools.t4_project_update,
-    ThreadToolkit.tools.t4_queue,
-    PreviewControlsToolkit.tools.t4_preview_list,
-    ProjectToolkit.tools.t4_thread_launch,
+    OrchestratorToolkit.tools.n9_thread_list,
+    OrchestratorToolkit.tools.n9_thread_read,
+    OrchestratorToolkit.tools.n9_thread_wait,
+    ProjectToolkit.tools.n9_project_list,
+    ProjectToolkit.tools.n9_project_update,
+    ThreadToolkit.tools.n9_queue,
+    PreviewControlsToolkit.tools.n9_preview_list,
+    ProjectToolkit.tools.n9_thread_launch,
   );
   const record = McpToolAccess.reads((params: unknown) =>
     Effect.sync(() => calls.push(params)).pipe(
@@ -209,14 +209,14 @@ const layerRecordingTools = (calls: Array<unknown>) => {
     RecordingToolkit,
     McpToolAccess.toLayer(RecordingToolkit, {
       delegate_task: record,
-      t4_thread_list: record,
-      t4_thread_read: record,
-      t4_thread_wait: record,
-      t4_project_list: record,
-      t4_project_update: record,
-      t4_queue: record,
-      t4_preview_list: record,
-      t4_thread_launch: record,
+      n9_thread_list: record,
+      n9_thread_read: record,
+      n9_thread_wait: record,
+      n9_project_list: record,
+      n9_project_update: record,
+      n9_queue: record,
+      n9_preview_list: record,
+      n9_thread_launch: record,
     }),
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -235,7 +235,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
         Layer.mock(ServerSettings.ServerSettingsService)({}),
         Layer.mock(DocumentText.DocumentText)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-        ServerConfig.layerTest(process.cwd(), { prefix: "t4-mcp-http-server-test-" }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "n9-mcp-http-server-test-" }),
         NodeCrypto.layer,
       ),
     ),
@@ -486,11 +486,11 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
     const thread = { threadId: "thread-null-arguments" };
-    yield* callTool("t4_thread_read", thread);
-    yield* callTool("t4_thread_read", { ...thread, afterPosition: null, view: null });
+    yield* callTool("n9_thread_read", thread);
+    yield* callTool("n9_thread_read", { ...thread, afterPosition: null, view: null });
     yield* callTool("delegate_task", { task: "Inspect", target: {} });
     yield* callTool("delegate_task", { task: "Inspect", title: null, target: { model: null } });
-    yield* callTool("t4_project_update", { projectId: "project-1", projectIcon: null });
+    yield* callTool("n9_project_update", { projectId: "project-1", projectIcon: null });
 
     expect(calls).toHaveLength(5);
     expect(calls[1]).toEqual(calls[0]);
@@ -531,10 +531,10 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
     const launch = yield* Effect.flip(
-      callTool("t4_thread_launch", { title: "Repro", scratch: true, prompt: "say hi" }),
+      callTool("n9_thread_launch", { title: "Repro", scratch: true, prompt: "say hi" }),
     );
     const wait = yield* Effect.flip(
-      callTool("t4_thread_wait", { threadId: "thread-excess-arguments", timeout: 5_000 }),
+      callTool("n9_thread_wait", { threadId: "thread-excess-arguments", timeout: 5_000 }),
     );
 
     expect(calls).toEqual([]);
@@ -544,25 +544,25 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
 });
 
 it.effect(
-  "clamps t4_thread_read page sizes above their maximum instead of rejecting the call",
+  "clamps n9_thread_read page sizes above their maximum instead of rejecting the call",
   () => {
     const calls: Array<unknown> = [];
     return Effect.gen(function* () {
       const thread = { threadId: "thread-clamped-arguments" };
       // Codex never shows the model these bounds, so an over-large page must still read.
-      yield* callTool("t4_thread_read", {
+      yield* callTool("n9_thread_read", {
         ...thread,
         limit: 150,
         runLimit: 80,
         maxCharsPerItem: 60_000,
       });
-      yield* callTool("t4_thread_read", {
+      yield* callTool("n9_thread_read", {
         ...thread,
         limit: 100,
         runLimit: 50,
         maxCharsPerItem: 20_000,
       });
-      yield* callTool("t4_thread_read", { ...thread, limit: 7, runLimit: 1, maxCharsPerItem: 1 });
+      yield* callTool("n9_thread_read", { ...thread, limit: 7, runLimit: 1, maxCharsPerItem: 1 });
 
       expect(calls).toEqual([
         { ...thread, limit: 100, runLimit: 50, maxCharsPerItem: 20_000 },
@@ -578,7 +578,7 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
     Effect.gen(function* () {
       const accessibilityTree = Array.from(
         { length: 2_000 },
-        (_, index) => `- button "删除 ${index}" [ref=t4-snapshot-e${index}]`,
+        (_, index) => `- button "删除 ${index}" [ref=n9-snapshot-e${index}]`,
       ).join("\n");
       const visibleText = Array.from({ length: 700 }, (_, index) => `Row ${index} value`).join(
         "\n",
@@ -595,7 +595,7 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
         visibleText: string;
       };
       expect(metadata.visibleText.slice(0, 1_000)).toBe(visibleText.slice(0, 1_000));
-      expect(metadata.accessibilityTree).toContain("[ref=t4-snapshot-e0]");
+      expect(metadata.accessibilityTree).toContain("[ref=n9-snapshot-e0]");
       expect(metadata.accessibilityTree.length).toBeLessThan(accessibilityTree.length);
       const body = result.content[1];
       expect(Buffer.byteLength(body?.type === "text" ? body.text : "", "utf8")).toBeLessThanOrEqual(
@@ -1002,7 +1002,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         ),
         Layer.provide(ServerHttp.layerBrowserApiCors),
         Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t4-mcp-origin-test-" }).pipe(
+          ServerConfig.layerTest(process.cwd(), { prefix: "n9-mcp-origin-test-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),
         ),
@@ -1129,7 +1129,7 @@ it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected cr
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerEnvironment.layerIdentity),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-mcp-auth-header-test-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-mcp-auth-header-test-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   return Effect.scoped(
@@ -1250,7 +1250,7 @@ it.effect("gives outside clients an upload URL on the origin their request reach
         Layer.provide(
           AssetSigner.layer.pipe(
             Layer.provideMerge(ServerSecretStore.layer),
-            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-mcp-upload-" })),
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-mcp-upload-" })),
             Layer.provideMerge(DocumentText.layer),
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
@@ -1286,7 +1286,7 @@ it.effect("gives outside clients an upload URL on the origin their request reach
                 id: 2,
                 method: "tools/call",
                 params: {
-                  name: "t4_attachment_prepare_upload",
+                  name: "n9_attachment_prepare_upload",
                   arguments: {
                     upload: {
                       type: "image",
@@ -1418,13 +1418,13 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       // Only provider sessions can search.
       const found = rpc("agentToken", "tools/call", {
         name: "tool_search",
-        arguments: { query: "t4_feedback feedback report" },
+        arguments: { query: "n9_feedback feedback report" },
       }).pipe(
         Effect.map((body) => body.result?.structuredContent?.tools?.map((tool) => tool.name)),
       );
       const report = (token: string) =>
         rpc(token, "tools/call", {
-          name: "t4_feedback",
+          name: "n9_feedback",
           arguments: { kind: "bug", subject: "", expected: "a", actual: "b", workaround: "" },
         });
 
@@ -1433,14 +1433,14 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
         expect(yield* listed(token)).toEqual([]);
         // `n9 feedback` turns exactly this answer into the Labs message.
         expect(yield* report(token)).toMatchObject({
-          error: { code: -32602, message: "Tool 't4_feedback' not found" },
+          error: { code: -32602, message: "Tool 'n9_feedback' not found" },
         });
       }
 
       yield* settings.updateSettings({ agentFeedback: { mode: "on-request" } });
-      expect(yield* found).toEqual(expect.arrayContaining(["t4_feedback"]));
+      expect(yield* found).toEqual(expect.arrayContaining(["n9_feedback"]));
       for (const token of ["agentToken", "cliToken"]) {
-        expect(yield* listed(token)).toEqual(["t4_feedback"]);
+        expect(yield* listed(token)).toEqual(["n9_feedback"]);
       }
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -1643,7 +1643,7 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
 );
 
 it.effect(
-  "narrows an OAuth client's modes to the T4-Mode-Limit it sends, and never widens them",
+  "narrows an OAuth client's modes to the N9-Mode-Limit it sends, and never widens them",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1652,7 +1652,7 @@ it.effect(
           environmentId,
           requestNamespace: "client:linked",
           thread: undefined,
-          client: { sessionId: "linked", label: "T4 · laptop", access: "auto" },
+          client: { sessionId: "linked", label: "N9 · laptop", access: "auto" },
           capabilities: new Set(["orchestration"]),
           issuedAt: 1,
         };
@@ -1725,13 +1725,13 @@ it.effect(
             ]),
           ),
         );
-        /** Starts a thread as the client, with `limit` as T4-Mode-Limit; the HTTP status or the outcome. */
+        /** Starts a thread as the client, with `limit` as N9-Mode-Limit; the HTTP status or the outcome. */
         const start = (limit: string | undefined, args: Record<string, string> = {}) =>
           Effect.gen(function* () {
             const headers = {
               accept: "application/json, text/event-stream",
               authorization: `Bearer ${clientToken}`,
-              ...(limit === undefined ? {} : { "t4-mode-limit": limit }),
+              ...(limit === undefined ? {} : { "n9-mode-limit": limit }),
             };
             const initialize = yield* httpClient.post("/mcp", {
               headers,
@@ -1897,7 +1897,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           }),
         ),
         Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-mcp-proxy-test-" })),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-mcp-proxy-test-" })),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -1913,7 +1913,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
-            ...(exposure === undefined ? {} : { "t4-tool-exposure": exposure }),
+            ...(exposure === undefined ? {} : { "n9-tool-exposure": exposure }),
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -2202,9 +2202,9 @@ describe("dynamic workflow visibility cache key", () => {
 });
 
 // P76：工具可见性走真实 HTTP 路径：空 settings.providerInstances 时，内置默认驱动（这里是
-// Codex）仍列出 t4_dynamic_workflow；未知实例不列出。
+// Codex）仍列出 n9_dynamic_workflow；未知实例不列出。
 it.effect(
-  "lists t4_dynamic_workflow for a built-in default instance that settings never stored",
+  "lists n9_dynamic_workflow for a built-in default instance that settings never stored",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2294,14 +2294,14 @@ it.effect(
             return body.result.tools.map((tool) => tool.name);
           });
 
-        expect(yield* listedTools("defaultToken")).toContain("t4_dynamic_workflow");
-        expect(yield* listedTools("unknownToken")).not.toContain("t4_dynamic_workflow");
+        expect(yield* listedTools("defaultToken")).toContain("n9_dynamic_workflow");
+        expect(yield* listedTools("unknownToken")).not.toContain("n9_dynamic_workflow");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 // P76：内置默认实例（Claude/Codex/Pi）通常不写进 settings.providerInstances，`/mcp` 仍要按
-// 默认实例规则解析驱动；未知实例与没有默认实例的驱动（t4、acpRegistry）仍不可见。
+// 默认实例规则解析驱动；未知实例与没有默认实例的驱动（n9、acpRegistry）仍不可见。
 describe("dynamic workflow visibility with built-in default instances", () => {
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
@@ -2330,7 +2330,7 @@ describe("dynamic workflow visibility with built-in default instances", () => {
       for (const instanceId of ["claudeAgent", "codex", "pi"]) {
         expect(yield* visibleFor(instanceId)).toBe(true);
       }
-      for (const instanceId of ["unknown-instance", "t4", "acpRegistry"]) {
+      for (const instanceId of ["unknown-instance", "n9", "acpRegistry"]) {
         expect(yield* visibleFor(instanceId)).toBe(false);
       }
     }),

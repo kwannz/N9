@@ -19,6 +19,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import { FORK_MIGRATIONS_TABLE, hasPendingForkMigrations } from "./ForkMigrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const workerData = vi.hoisted((): Array<unknown> => []);
@@ -35,7 +36,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 });
 
 it.effect("upgrades an existing database on a read-write worker connection", () => {
-  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-sqlite-upgrade-"));
+  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-sqlite-upgrade-"));
   const dbPath = NodePath.join(tempDir, "state.sqlite");
 
   return Effect.gen(function* () {
@@ -82,7 +83,7 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   );
 });
 
-const ownT4Home = Effect.fn(function* () {
+const ownN9Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.
   const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
@@ -112,14 +113,14 @@ const latestRecordedMigrationId = Effect.gen(function* () {
   return rows[0]?.id;
 });
 
-const layerT4Home = ServerConfig.layerTest(process.cwd(), { prefix: "t4-sqlite-cli-" });
+const layerN9Home = ServerConfig.layerTest(process.cwd(), { prefix: "n9-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
   it.effect("does not migrate an N9 home a running server owns", () =>
     Effect.gen(function* () {
       const recorded = BUILD_MIGRATION_HEAD - 1;
       yield* migrateTo(recorded);
-      yield* ownT4Home();
+      yield* ownN9Home();
 
       const opened = yield* Effect.void.pipe(
         Effect.provide(SqlitePersistence.layerCliConfig),
@@ -131,7 +132,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       if (opened._tag === "Failure") {
         assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
       }
-    }).pipe(Effect.scoped, Effect.provide(layerT4Home)),
+    }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
 
   it.effect("rejects a newer schema before changing the journal mode or clearing statistics", () =>
@@ -153,7 +154,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       );
       assert.include(failure.message, "FutureLayout");
       assert.deepEqual(yield* fs.readFile(dbPath), before);
-    }).pipe(Effect.scoped, Effect.provide(layerT4Home)),
+    }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
 
   it.effect("refuses a migration committed only in the WAL without checkpointing it", () =>
@@ -184,15 +185,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       );
       assert.deepEqual(yield* fs.readFile(dbPath), main);
       assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
-    }).pipe(Effect.scoped, Effect.provide(layerT4Home)),
+    }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
+  );
+
+  it.effect("runs pending fork migrations when the main ledger is current", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      yield* migrateTo();
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DROP TABLE ${sql(FORK_MIGRATIONS_TABLE)}`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      const pending = yield* hasPendingForkMigrations().pipe(
+        Effect.provide(SqlitePersistence.layerCliConfig),
+      );
+      assert.isFalse(pending);
+    }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
 
   it.effect("opens a current N9 home while a running server owns it", () =>
     Effect.gen(function* () {
       yield* migrateTo();
-      yield* ownT4Home();
+      yield* ownN9Home();
 
       yield* Effect.void.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
-    }).pipe(Effect.scoped, Effect.provide(layerT4Home)),
+    }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
 });

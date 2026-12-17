@@ -223,31 +223,31 @@ describe("scoreThreadSearch", () => {
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
-      rankTitles("t4 connect", [
+      rankTitles("n9 connect", [
         thread("Diagnose Connect provisioning failures", {
           ...busy,
-          branch: "t4/diagnose-connect",
-          projectTitle: "t4code",
+          branch: "n9/diagnose-connect",
+          projectTitle: "n9code",
         }),
-        thread("T4 Connect Tunnel Lifecycle Review", { projectTitle: "t4code" }),
+        thread("N9 Connect Tunnel Lifecycle Review", { projectTitle: "n9code" }),
       ])[0],
-    ).toBe("T4 Connect Tunnel Lifecycle Review");
-    // 查询是品牌短名 "t4"：分支前缀与项目名里也能命中它，但标题里的整词应当排前面。
+    ).toBe("N9 Connect Tunnel Lifecycle Review");
+    // 查询是品牌短名 "n9"：分支前缀与项目名里也能命中它，但标题里的整词应当排前面。
     expect(
-      rankTitles("t4", [
-        thread("Fix sidebar lag", { ...busy, projectTitle: "t4code", branch: "t4code/sidebar" }),
-        thread("T4 vs Gemini Token Volume", { projectTitle: "slophouse" }),
+      rankTitles("n9", [
+        thread("Fix sidebar lag", { ...busy, projectTitle: "n9code", branch: "n9code/sidebar" }),
+        thread("N9 vs Gemini Token Volume", { projectTitle: "slophouse" }),
       ])[0],
-    ).toBe("T4 vs Gemini Token Volume");
+    ).toBe("N9 vs Gemini Token Volume");
   });
 
   it("matches pull request numbers, branches, and projects with every token somewhere", () => {
     const subject = thread("Trim model lists", {
-      branch: "t4/trim-mcp-models",
-      projectTitle: "t4code",
+      branch: "n9/trim-mcp-models",
+      projectTitle: "n9code",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
-    for (const query of ["#22889", "22889", "trim mcp", "payloads t4code", "models trim"]) {
+    for (const query of ["#22889", "22889", "trim mcp", "payloads n9code", "models trim"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
     expect(scoreThreadSearch("trim lakebed", subject, NOW)).toBeNull();
@@ -264,8 +264,8 @@ describe("scoreThreadSearch", () => {
       [],
     );
     // Words with digits still forgive one.
-    expect(rankTitles("t4coed", [thread("t4code perf audit"), thread("Other")])).toEqual([
-      "t4code perf audit",
+    expect(rankTitles("n9coed", [thread("n9code perf audit"), thread("Other")])).toEqual([
+      "n9code perf audit",
     ]);
     expect(rankTitles("oath2", [thread("Fix oauth2 redirect")])).toEqual(["Fix oauth2 redirect"]);
     // A typo beats a mid-word accident: "ilde" is "idle", not the middle of "Builder".
@@ -371,7 +371,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     // A query folded elsewhere may hold stray spaces.
     expect(scoreThreadSearch('" lag"', thread("Fix sidebar lag"), NOW)).not.toBeNull();
     const subject = thread("Trim model lists", {
-      branch: "t4/cleanup-payloads",
+      branch: "n9/cleanup-payloads",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
     expect(
@@ -383,7 +383,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     });
     expect(scoreThreadSearch(foldSearchQuery('"payloads mcp"'), subject, NOW)).toBeNull();
     // A branch or pull request pasted in quotes still finds its thread.
-    for (const query of ['"t4/cleanup-payloads"', '"#22889"', '"pr 22889"']) {
+    for (const query of ['"n9/cleanup-payloads"', '"#22889"', '"pr 22889"']) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
     expect(scoreSearchTerms(foldSearchQuery('"pull requests"'), ["Open pull requests"])).not.toBe(
@@ -500,14 +500,14 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       pullRequests: [
         {
           number: 22889,
-          references: ["pingdotgg/t4code#22889", "https://github.com/pingdotgg/t4code/pull/22889"],
+          references: ["pingdotgg/n9code#22889", "https://github.com/pingdotgg/n9code/pull/22889"],
         },
       ],
     });
     for (const query of [
-      "t4code#22889",
-      "github.com/pingdotgg/t4code/pull/22889",
-      "https://github.com/pingdotgg/t4code/pull/22889/files",
+      "n9code#22889",
+      "github.com/pingdotgg/n9code/pull/22889",
+      "https://github.com/pingdotgg/n9code/pull/22889/files",
       "5fe6f59c",
       "beebox",
     ]) {
@@ -515,15 +515,15 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     }
     expect(scoreThreadSearch("github.com", subject, NOW)).toBeNull();
     // A number is never cut short.
-    for (const query of ["github.com/pingdotgg/t4code/pull/2288", "t4code#2288"]) {
+    for (const query of ["github.com/pingdotgg/n9code/pull/2288", "n9code#2288"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
     }
   });
 
   it("ranks threads linked to the pull request or issue a query names first", () => {
     const busy = { activityAt: NOW, pinned: true };
-    const url = "https://github.com/pingdotgg/t4code/pull/22889";
-    const issueUrl = "https://github.com/pingdotgg/t4code/issues/22889";
+    const url = "https://github.com/pingdotgg/n9code/pull/22889";
+    const issueUrl = "https://github.com/pingdotgg/n9code/issues/22889";
     const pullRequest = (repository: string, number: number, link = "") => ({
       number,
       references: [
@@ -534,17 +534,17 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     const issue = (displayKey: string, url: string) => ({
       displayKey,
       title: "Crash on start",
-      scope: "pingdotgg/t4code",
+      scope: "pingdotgg/n9code",
       url,
     });
     const linked = [
       thread("Shipped it", {
-        pullRequests: [pullRequest("pingdotgg/t4code", 22889, `${url}/files`)],
+        pullRequests: [pullRequest("pingdotgg/n9code", 22889, `${url}/files`)],
       }),
       thread("Crash report", { issues: [issue("#22889", `${issueUrl}#top`)] }),
     ];
     const others = [
-      thread("Longer number", { ...busy, pullRequests: [pullRequest("pingdotgg/t4code", 228890)] }),
+      thread("Longer number", { ...busy, pullRequests: [pullRequest("pingdotgg/n9code", 228890)] }),
       thread("Repo named issues", { pullRequests: [pullRequest("acme/issues", 7)] }),
       thread("Linear work", {
         issues: [issue("ENG-41", "https://linear.app/acme/issue/ENG-41/x")],
@@ -564,7 +564,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
         ...linked,
       ]);
     };
-    for (const query of ["22889", "#22889", "pingdotgg/t4code#22889"]) {
+    for (const query of ["22889", "#22889", "pingdotgg/n9code#22889"]) {
       expect(rankWith(query).slice(0, 2), query).toEqual(["Shipped it", "Crash report"]);
     }
     for (const query of ["pr 22889", url, `${url}/files?w=1`]) {
@@ -580,7 +580,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     const unlinked = ["Shipped it", "Crash report", "Repo named issues"];
     for (const query of [
       `${url}abc`,
-      "pingdotgg/t4code#22889 notes",
+      "pingdotgg/n9code#22889 notes",
       "2288",
       "https://github.com/acme/issues/pull/8",
     ]) {
@@ -665,9 +665,9 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
   });
 
   it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {
-    expect(projectSearchPathTerm("/Users/theo/code/t4code")).toBe("code/t4code");
+    expect(projectSearchPathTerm("/Users/theo/code/n9code")).toBe("code/n9code");
     expect(projectSearchPathTerm("/Users/theo")).toBe("");
-    expect(projectSearchPathTerm("/home/theo/t4code")).toBe("t4code");
+    expect(projectSearchPathTerm("/home/theo/n9code")).toBe("n9code");
     expect(projectSearchPathTerm("/home/theo")).toBe("");
     expect(projectSearchPathTerm("/var/home/theo/app")).toBe("app");
     expect(projectSearchPathTerm("/mnt/c/Users/theo/app")).toBe("app");

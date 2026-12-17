@@ -4,8 +4,8 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { environmentId, rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { environmentId, rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 const PROVIDER = SecretProviderId.make("scenario");
 const REFERENCE_A = "op://Scenario/GitHub/first";
@@ -23,16 +23,16 @@ declare global {
 test(
   "An earlier check of the same reference leaves the new check pending",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     const origin = app.baseUrl ?? "";
     const environment = await runPromise(environmentId(origin));
-    await t4.project("demo");
+    await n9.project("demo");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        yield* fs.writeFileString(`${T4_HOME}/bin/op`, "#!/bin/sh\nexit 1\n");
-        yield* fs.chmod(`${T4_HOME}/bin/op`, 0o755);
-        const client = yield* rpcClient(T4_HOME, origin);
+        yield* fs.writeFileString(`${N9_HOME}/bin/op`, "#!/bin/sh\nexit 1\n");
+        yield* fs.chmod(`${N9_HOME}/bin/op`, 0o755);
+        const client = yield* rpcClient(N9_HOME, origin);
         yield* client["server.updateSettings"]({
           patch: {
             secretProviders: {
@@ -101,7 +101,7 @@ test(
       };
     });
 
-    await t4.open(`/settings/source-control?machine=${encodeURIComponent(environment)}`);
+    await n9.open(`/settings/source-control?machine=${encodeURIComponent(environment)}`);
     await screen.getByRole("button", "Toggle GitHub details", { exact: true }).tap();
     const input = screen.getByRole("textbox", "GitHub token reference", { exact: true });
     const check = screen.getByRole("button", "Check GitHub token", { exact: true });

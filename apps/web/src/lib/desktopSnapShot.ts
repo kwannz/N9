@@ -1,6 +1,6 @@
 import type { DesktopBridge } from "@n9tools/contracts";
 
-const SNAP_SHOT_FOCUS_EVENT = "t4code:focus-composer";
+const SNAP_SHOT_FOCUS_EVENT = "n9code:focus-composer";
 
 export function dispatchSnapShotComposerFocus(): void {
   if (typeof window === "undefined") return;

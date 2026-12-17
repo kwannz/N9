@@ -47,7 +47,7 @@ interface Setup {
   /** N9 Connect revoked the link; `n9 connect` links again. */
   readonly connectRevoked: boolean;
   readonly lan: boolean;
-  /** An installed service with no T4CODE_LAN or T4CODE_HOST keeps the old default: on. */
+  /** An installed service with no N9CODE_LAN or N9CODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
   readonly host: string | undefined;
 }
@@ -70,7 +70,7 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const service = yield* (yield* BootService.BootService).status;
   const { entries } = yield* CliService.readServiceEnv(baseDir);
   // Parsed as the server parses it.
-  const lan = yield* Config.Boolean("T4CODE_LAN")
+  const lan = yield* Config.Boolean("N9CODE_LAN")
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -91,8 +91,8 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     connect,
     connectRevoked,
     lan: Option.getOrElse(lan, () => servesThisHome),
-    lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.T4CODE_HOST === undefined,
-    host: entries.T4CODE_HOST,
+    lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.N9CODE_HOST === undefined,
+    host: entries.N9CODE_HOST,
   } satisfies Setup;
 });
 
@@ -121,7 +121,7 @@ export const planRoutes = (
   };
 };
 
-/** A running service reads T4CODE_LAN and its N9 Connect link only when it starts. */
+/** A running service reads N9CODE_LAN and its N9 Connect link only when it starts. */
 const needsRestart = (before: Routes, after: Routes) =>
   after.lan !== before.lan || (after.connect && !before.connect);
 
@@ -297,7 +297,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (current.connect || before.connectRevoked) {
       yield* disconnectCloud({ clearAuthorization: false });
     }
-    if (current.lan) yield* CliService.writeServiceEnv(baseDir, { T4CODE_LAN: "false" });
+    if (current.lan) yield* CliService.writeServiceEnv(baseDir, { N9CODE_LAN: "false" });
     return yield* Console.log(formatNextSteps(routes, false, hints));
   }
   const { installedVersion } = before.service;
@@ -342,15 +342,15 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
       : false;
-  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T4CODE_LAN;
+  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.N9CODE_LAN;
   // Also with no service manager: the file records the choice that `n9 status` shows.
-  yield* CliService.writeServiceEnv(baseDir, { T4CODE_LAN: String(routes.lan) });
+  yield* CliService.writeServiceEnv(baseDir, { N9CODE_LAN: String(routes.lan) });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
   // A new N9 Connect link is undone too, with any tunnel the failed start saved, so a
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
-    ? CliService.writeServiceEnv(baseDir, { T4CODE_LAN: previousLan }).pipe(
+    ? CliService.writeServiceEnv(baseDir, { N9CODE_LAN: previousLan }).pipe(
         Effect.andThen(
           !routes.connect || current.connect
             ? Effect.void
@@ -374,15 +374,15 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const printServeCommand = Effect.fn(function* (reason: string) {
     const { command } = yield* resolveHostCliCommand("serve", [
       ...baseDirArgs,
-      // Explicit either way, so a T4CODE_LAN in the shell cannot override the choice.
+      // Explicit either way, so a N9CODE_LAN in the shell cannot override the choice.
       routes.lan ? "--lan" : "--no-lan",
     ]);
     yield* Console.log(`${reason} Keep this command running:\n  ${command}`);
     // A host wins over --lan and --no-lan, as it does in service.env.
-    const shellHost = (yield* HostProcess.Environment).T4CODE_HOST;
+    const shellHost = (yield* HostProcess.Environment).N9CODE_HOST;
     if (shellHost !== undefined) {
       yield* Console.warn(
-        `N9_HOST=${shellHost} in this shell overrides that choice. Unset N9_HOST and T4CODE_HOST before you run the command.`,
+        `N9_HOST=${shellHost} in this shell overrides that choice. Unset N9_HOST and N9CODE_HOST before you run the command.`,
       );
     }
   });

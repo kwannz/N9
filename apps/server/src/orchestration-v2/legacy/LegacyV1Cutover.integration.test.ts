@@ -212,7 +212,7 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-05T00:00:00.000Z",
         linkedPullRequestJson:
-          '{"projectId":"project:cutover","repository":"pingdotgg/t4code","number":9100,"url":"https://github.com/pingdotgg/t4code/pull/9100"}',
+          '{"projectId":"project:cutover","repository":"pingdotgg/n9code","number":9100,"url":"https://github.com/pingdotgg/n9code/pull/9100"}',
       });
       yield* insertMessage({
         messageId: "message:cutover:active:1",
@@ -739,7 +739,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const workspace = yield* checkpointWorkspace("legacy-v1-cutover");
-        const stateDir = yield* fs.makeTempDirectory({ prefix: "t4-v1-cutover-state-" });
+        const stateDir = yield* fs.makeTempDirectory({ prefix: "n9-v1-cutover-state-" });
         const fixturePath = path.join(stateDir, "v1-source.sqlite");
         const copyPath = path.join(stateDir, "userdata", "state.sqlite");
         yield* fs.makeDirectory(path.join(stateDir, "userdata"), { recursive: true });

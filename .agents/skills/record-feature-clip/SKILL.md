@@ -1,6 +1,6 @@
 ---
 name: record-feature-clip
-description: Record a short, small clip of a T4 feature in the real app for a PR or a "what's new" highlight. Use when asked for a feature clip, PR video or GIF, or a quick demo recording; use launch-video for a polished announcement video.
+description: Record a short, small clip of an N9 feature in the real app for a PR or a "what's new" highlight. Use when asked for a feature clip, PR video or GIF, or a quick demo recording; use launch-video for a polished announcement video.
 ---
 
 # Record a feature clip
@@ -9,7 +9,7 @@ A clip is one feature in under 12 seconds and 1.5 MB: real app, fictional data,
 the agent cursor gliding to each target and ringing each click.
 
 1. Stage isolated dev state with fictional projects and threads, as in
-   [test-t4-app](../test-t4-app/SKILL.md). Never record `~/.t4/userdata`, real
+   [test-n9-app](../test-n9-app/SKILL.md). Never record `~/.n9/userdata`, real
    repositories, names, tokens, or anything from the user's own account.
 2. Open a background tab with `preview_open` (`open: false`,
    `reuseExistingTab: false`) and pass its `tabId` on every call. Size it with

@@ -1,6 +1,6 @@
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import type { ComposerTextPaste } from "../../native/T4ComposerEditor.types";
+import type { ComposerTextPaste } from "../../native/N9ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
@@ -18,7 +18,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
-  type ServerConfig as T4ServerConfig,
+  type ServerConfig as N9ServerConfig,
   type UsageLimitsReport,
 } from "@n9tools/contracts";
 import {
@@ -157,7 +157,7 @@ export interface ThreadComposerProps {
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
-  readonly serverConfig: T4ServerConfig | null;
+  readonly serverConfig: N9ServerConfig | null;
   readonly queueCount: number;
   readonly activeThreadBusy: boolean;
   /** Sending declines a pending approval and redirects the agent, so `/side` is plain text. */
@@ -559,7 +559,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     : canSend;
 
   // A pending sheet presentation or focus restore has no composer left to act on.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
   useEffect(() => () => disposeSettingsSheetPresentation(), []);
 
   const onPressPreview = (source: FilePreviewSource) => {
@@ -669,7 +669,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const sendAfterDictation = useEffectEvent((followUp?: ActiveTurnComposerAction) => {
     if (canSend) void handleSend(followUp);
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- sends from the render where the voice session has committed the transcript to the draft and released its lock
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- sends from the render where the voice session has committed the transcript to the draft and released its lock
   useEffect(() => {
     if (
       !releasedDictationSend ||
@@ -717,7 +717,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onDismissed();
   });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- subscribes to the native stack's finishTransitioning event to restore the keyboard after a sheet dismisses
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to the native stack's finishTransitioning event to restore the keyboard after a sheet dismisses
   useEffect(
     () =>
       // The native-stack patch exposes UIKit dismissal completion; restore the keyboard then.
@@ -1167,7 +1167,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   ))}
                   {stripAttachments.length > compactAttachmentLimit ? (
                     <View className="size-[30px] items-center justify-center rounded-lg bg-subtle-strong">
-                      <Text className="text-foreground-muted text-2xs font-t4-bold">
+                      <Text className="text-foreground-muted text-2xs font-n9-bold">
                         +{stripAttachments.length - compactAttachmentLimit}
                       </Text>
                     </View>

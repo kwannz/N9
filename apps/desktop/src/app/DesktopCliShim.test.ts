@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 const tempRoot = () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-cli-shim-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-cli-shim-"));
   directories.push(root);
   return root;
 };
@@ -27,8 +27,8 @@ const writeExecutable = (path: string, content: string) => {
 };
 
 const writeShim = (root: string, target: CliShimTarget) => {
-  const shim = NodePath.join(root, "bin", "t4");
-  writeExecutable(shim, renderCliShim({ target, shimPath: shim, t4Home: `${root}/home` }));
+  const shim = NodePath.join(root, "bin", "n9");
+  writeExecutable(shim, renderCliShim({ target, shimPath: shim, n9Home: `${root}/home` }));
   return shim;
 };
 
@@ -39,12 +39,12 @@ const run = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv =
   });
 
 const REPORTER =
-  '#!/bin/sh\necho "node=$ELECTRON_RUN_AS_NODE cli=$T4CODE_CLI_PATH home=$T4CODE_HOME appimage=$APPIMAGE"\nprintf "%s\\n" "$@"\nexit 3\n';
+  '#!/bin/sh\necho "node=$ELECTRON_RUN_AS_NODE cli=$N9CODE_CLI_PATH home=$N9CODE_HOME appimage=$APPIMAGE"\nprintf "%s\\n" "$@"\nexit 3\n';
 
 const fakeAppImage = (canMount = true, app = REPORTER) => {
   const root = tempRoot();
   const image = NodePath.join(root, "image");
-  writeExecutable(NodePath.join(image, "t4code"), app);
+  writeExecutable(NodePath.join(image, "n9code"), app);
   const appImage = NodePath.join(root, "N9.AppImage");
   writeExecutable(
     appImage,
@@ -63,7 +63,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
       "",
     ].join("\n"),
   );
-  const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t4code" });
+  const shim = writeShim(root, { kind: "appimage", appImage, executableName: "n9code" });
   return { root, image, appImage, shim };
 };
 
@@ -99,7 +99,7 @@ describe("renderCliShim", () => {
     const root = tempRoot();
     const image = NodePath.join(root, "image");
     // The CLI empties the mount, as the server's files leave it once the image is unmounted.
-    writeExecutable(NodePath.join(image, "t4code"), '#!/bin/sh\nrm -f "$0"\nexit 3\n');
+    writeExecutable(NodePath.join(image, "n9code"), '#!/bin/sh\nrm -f "$0"\nexit 3\n');
     const runtime = NodePath.join(root, "runtime");
     writeExecutable(
       runtime,
@@ -125,7 +125,7 @@ describe("renderCliShim", () => {
         "",
       ].join("\n"),
     );
-    const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t4code" });
+    const shim = writeShim(root, { kind: "appimage", appImage, executableName: "n9code" });
     const pids: Array<number> = [];
     try {
       expect(run(shim, ["--version"]).status).toBe(3);
@@ -152,22 +152,22 @@ describe("renderCliShim", () => {
       entry: "/bin.mjs",
     });
     expect(run(shim, []).stdout).toContain(`home=${root}/home`);
-    expect(run(shim, [], { T4CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
-    const relative = NodeChildProcess.spawnSync("./bin/t4", [], { cwd: root, encoding: "utf8" });
+    expect(run(shim, [], { N9CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
+    const relative = NodeChildProcess.spawnSync("./bin/n9", [], { cwd: root, encoding: "utf8" });
     expect(relative.stdout).toContain(`cli=${shim}`);
   });
 
   it("runs an installed app's server directly", () => {
     const root = tempRoot();
-    const executable = NodePath.join(root, "opt", "N9", "t4code");
+    const executable = NodePath.join(root, "opt", "N9", "n9code");
     writeExecutable(executable, REPORTER);
     const shim = writeShim(root, {
       kind: "direct",
       executable,
-      entry: "/opt/T4's/app.asar/bin.mjs",
+      entry: "/opt/N9's/app.asar/bin.mjs",
     });
     expect(run(shim, ["browser", "setup"]).stdout.split("\n").slice(1)).toEqual([
-      "/opt/T4's/app.asar/bin.mjs",
+      "/opt/N9's/app.asar/bin.mjs",
       "browser",
       "setup",
       "",
@@ -175,20 +175,20 @@ describe("renderCliShim", () => {
   });
 
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
-    const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\T4.exe";
+    const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\N9.exe";
     const script = renderCliShim({
       target: { kind: "windows", executable, entry: "C:\\Apps\\server.asar\\bin.mjs" },
-      shimPath: "C:\\Users\\José\\.t4\\bin\\t4.cmd",
-      t4Home: "C:\\Users\\José\\.t4",
+      shimPath: "C:\\Users\\José\\.n9\\bin\\n9.cmd",
+      n9Home: "C:\\Users\\José\\.n9",
     });
     const lines = script.split("\r\n");
     expect(lines).toContain("setlocal EnableExtensions DisableDelayedExpansion");
     expect(lines).toContain("chcp 65001 >nul");
-    expect(lines).toContain('if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\T4.exe" goto run');
+    expect(lines).toContain('if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\N9.exe" goto run');
     const bare = lines.filter(
       (line) => line.includes("whoami") && !/"[^"]*whoami[^"]*"/.test(line),
     );
     expect(bare).toEqual([]);
-    expect(lines).toContain('set "T4CODE_CLI_PATH=C:\\Users\\José\\.t4\\bin\\t4.cmd"');
+    expect(lines).toContain('set "N9CODE_CLI_PATH=C:\\Users\\José\\.n9\\bin\\n9.cmd"');
   });
 });

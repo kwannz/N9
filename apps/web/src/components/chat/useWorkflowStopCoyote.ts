@@ -39,7 +39,7 @@ export function useWorkflowStopCoyote(input: {
   const inputRef = useRef(input);
   const timerRef = useRef<number | null>(null);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the timer's pause/stop callbacks on the render that armed them
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- keeps the timer's pause/stop callbacks on the render that armed them
   useEffect(() => {
     inputRef.current = input;
   }, [input]);
@@ -104,7 +104,7 @@ export function useWorkflowStopCoyote(input: {
     inputRef.current.resumePaused(action.runId);
   };
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a view that goes away commits the stop it was holding
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a view that goes away commits the stop it was holding
   useEffect(
     () => () => {
       if (timerRef.current !== null) view.clearTimeout(timerRef.current);

@@ -104,7 +104,7 @@ const runningConfig = {
     mode: "desktop",
     noBrowser: true,
     port: 3774,
-    t4Home: "/tmp/t4",
+    n9Home: "/tmp/n9",
     host: "127.0.0.1",
     desktopBootstrapToken: "token",
     tailscaleServeEnabled: false,
@@ -147,7 +147,7 @@ function layerPool(
           runningUnderArm64Translation: false,
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T4CODE_HOME: "/test-home" })),
+            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ N9CODE_HOME: "/test-home" })),
           ),
           Layer.orDie,
         ),
@@ -262,7 +262,7 @@ const makeUpdateMarkerFixture = () =>
         mode: "desktop",
         noBrowser: true,
         port: 3774,
-        t4Home: "/test-home",
+        n9Home: "/test-home",
         host: "127.0.0.1",
         desktopBootstrapToken: "token",
         tailscaleServeEnabled: false,

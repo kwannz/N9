@@ -3,10 +3,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { MOBILE, MOBILE_T4_HOME } from "../e2e.config.ts";
+import { MOBILE, MOBILE_N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise } from "./t4.ts";
-import { IOS, test } from "./t4-mobile.ts";
+import { makeState, runPromise } from "./n9.ts";
+import { IOS, test } from "./n9-mobile.ts";
 
 // Stand in for the Azure CLI upstream: 60 open work items, so the list's first 50 have a next
 // page. It counts each request for that page and refuses it while `next-page-fails` exists.
@@ -77,19 +77,19 @@ console.log(JSON.stringify(output));
 test(
   "A failed next page of issues waits for Try again instead of loading again on scroll",
   IOS,
-  async ({ t4, app, screen }) => {
-    const workspace = await t4.project("demo");
+  async ({ n9, app, screen }) => {
+    const workspace = await n9.project("demo");
     const { repository, fails, requests } = await runPromise(
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const fs = yield* FileSystem.FileSystem;
-        const bin = path.join(MOBILE_T4_HOME, "bin");
+        const bin = path.join(MOBILE_N9_HOME, "bin");
         yield* fs.writeFileString(path.join(bin, "az"), azureCli);
         yield* fs.chmod(path.join(bin, "az"), 0o755);
         yield* fs.writeFileString(path.join(bin, "next-page-fails"), "");
         yield* fs.writeFileString(path.join(bin, "next-page-requests"), "");
         return {
-          repository: path.join(MOBILE_T4_HOME, "release"),
+          repository: path.join(MOBILE_N9_HOME, "release"),
           fails: path.join(bin, "next-page-fails"),
           requests: path.join(bin, "next-page-requests"),
         };
@@ -109,12 +109,12 @@ test(
         { cwd: repository },
       ),
     );
-    const primary = makeState(MOBILE_T4_HOME, { T4CODE_PORT: String(MOBILE.serverPort) });
+    const primary = makeState(MOBILE_N9_HOME, { N9CODE_PORT: String(MOBILE.serverPort) });
     await runPromise(primary.cli(["project", "add", repository, "--title", "Release"]));
     try {
       // A local simulator keeps the last run's pairing.
       await app.clearState().catch(() => {});
-      await t4.open();
+      await n9.open();
       // Pull requests and issues share one tab; its title switches between them.
       await screen.getByRole("tab", "PRs").tap({ timeout: 120_000 });
       await screen.getByLabel("Pull requests, switch list").tap();

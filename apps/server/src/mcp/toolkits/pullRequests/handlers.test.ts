@@ -72,16 +72,16 @@ const invocation = (
 
 function makeProject(
   repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"] = {
-    canonicalKey: "github.com/t4tools/t4code",
+    canonicalKey: "github.com/n9tools/n9code",
     locator: {
       source: "git-remote",
       remoteName: "origin",
-      remoteUrl: "git@github.com:T4Tools/T4Code.git",
+      remoteUrl: "git@github.com:N9Tools/N9Code.git",
     },
     provider: SourceControlProviderKind.make("github"),
-    displayName: "T4Tools/T4Code",
-    owner: "T4Tools",
-    name: "T4Code",
+    displayName: "N9Tools/N9Code",
+    owner: "N9Tools",
+    name: "N9Code",
   },
 ): OrchestrationProjectShell {
   return {
@@ -126,9 +126,9 @@ function makeLink(
   const { headBranch, baseBranch, ...rest } = overrides;
   return {
     host: "github.com",
-    repository: "t4tools/t4code",
+    repository: "n9tools/n9code",
     number,
-    url: `https://github.com/t4tools/t4code/pull/${number}`,
+    url: `https://github.com/n9tools/n9code/pull/${number}`,
     source: "manual",
     linkedAt: "2026-08-10T00:00:00.000Z",
     snapshot:
@@ -284,13 +284,13 @@ describe("pull request toolkit handlers", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const result = yield* harness.call("link_pull_request", {
-        url: "https://github.com/T4Tools/T4Code/pull/123/files",
+        url: "https://github.com/N9Tools/N9Code/pull/123/files",
       });
       expect(result).toEqual({
         host: "github.com",
-        repository: "t4tools/t4code",
+        repository: "n9tools/n9code",
         number: 123,
-        url: "https://github.com/T4Tools/T4Code/pull/123/files",
+        url: "https://github.com/N9Tools/N9Code/pull/123/files",
         alreadyLinked: false,
       });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
@@ -298,7 +298,7 @@ describe("pull request toolkit handlers", () => {
           type: "thread.pull-request.link",
           threadId: THREAD_ID,
           host: "github.com",
-          repository: "t4tools/t4code",
+          repository: "n9tools/n9code",
           number: 123,
           source: "agent",
         },
@@ -338,14 +338,14 @@ describe("pull request toolkit handlers", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const result = yield* harness.call("link_pull_request", {
-        url: "https://github.com/T4Tools/T4Code/pull/123",
+        url: "https://github.com/N9Tools/N9Code/pull/123",
         host: "vcs.example.com",
         repository: "team/project",
         number: 456,
       });
       expect(result).toMatchObject({
         host: "github.com",
-        repository: "t4tools/t4code",
+        repository: "n9tools/n9code",
         number: 123,
       });
     }),
@@ -460,7 +460,7 @@ describe("pull request toolkit handlers", () => {
           command.type === "thread.pull-request.link" ? "already linked" : null,
       });
       const result = yield* harness.call("link_pull_request", {
-        url: "https://github.com/t4tools/t4code/pull/123",
+        url: "https://github.com/n9tools/n9code/pull/123",
       });
       expect(result.alreadyLinked).toBe(true);
     }),
@@ -476,17 +476,17 @@ describe("pull request toolkit handlers", () => {
             : null,
       });
       const linked = yield* harness.call("unlink_pull_request", {
-        repository: "t4tools/t4code",
+        repository: "n9tools/n9code",
         number: 5,
       });
       expect(linked).toEqual({
         host: "github.com",
-        repository: "t4tools/t4code",
+        repository: "n9tools/n9code",
         number: 5,
         wasLinked: true,
       });
       const missing = yield* harness.call("unlink_pull_request", {
-        url: "https://github.com/t4tools/t4code/pull/9",
+        url: "https://github.com/n9tools/n9code/pull/9",
       });
       expect(missing.wasLinked).toBe(false);
       expect(yield* Ref.get(harness.commands)).toMatchObject([
@@ -500,13 +500,13 @@ describe("pull request toolkit handlers", () => {
       const harness = yield* makeHarness({
         thread: makeThread([makeLink(1), { ...makeLink(2), source: "stack-dismissed" }]),
       });
-      const url = (number: number) => `https://github.com/t4tools/t4code/pull/${number}`;
+      const url = (number: number) => `https://github.com/n9tools/n9code/pull/${number}`;
       const result = yield* harness.call("link_pull_requests", {
         urls: [url(1), url(2), url(3), url(3), "https://example.com/not-a-pr"],
       });
       expect(result).toEqual({
-        linked: [{ host: "github.com", repository: "t4tools/t4code", numbers: [2, 3] }],
-        alreadyLinked: [{ host: "github.com", repository: "t4tools/t4code", numbers: [1] }],
+        linked: [{ host: "github.com", repository: "n9tools/n9code", numbers: [2, 3] }],
+        alreadyLinked: [{ host: "github.com", repository: "n9tools/n9code", numbers: [1] }],
         linkedCount: 3,
         invalidUrls: ["https://example.com/not-a-pr"],
       });
@@ -537,8 +537,8 @@ describe("pull request toolkit handlers", () => {
       });
       expect(result).toEqual({
         unlinked: [
-          { host: "github.com", repository: "t4tools/t4code", state: "merged", numbers: [1] },
-          { host: "github.com", repository: "t4tools/t4code", state: "closed", numbers: [3] },
+          { host: "github.com", repository: "n9tools/n9code", state: "merged", numbers: [1] },
+          { host: "github.com", repository: "n9tools/n9code", state: "closed", numbers: [3] },
         ],
         unlinkedCount: 2,
         remaining: 2,
@@ -565,9 +565,9 @@ describe("pull request toolkit handlers", () => {
       expect(result.pullRequests.map((entry) => entry.number)).toEqual([1, 2, 3, 10]);
       expect(result.pullRequests[2]).toEqual({
         host: "github.com",
-        repository: "t4tools/t4code",
+        repository: "n9tools/n9code",
         number: 3,
-        url: "https://github.com/t4tools/t4code/pull/3",
+        url: "https://github.com/n9tools/n9code/pull/3",
         source: "agent",
         watching: false,
         state: "open",
@@ -636,7 +636,7 @@ describe("pull request guide tools", () => {
         const result = yield* harness.call("write_pull_request_guides", {
           pullRequests: [
             { url: "https://github.com/acme/web/pull/7" },
-            { repository: "t4tools/t4code", number: 12 },
+            { repository: "n9tools/n9code", number: 12 },
             { url: "https://github.com/someone/else/pull/1" },
             { url: "https://github.com/someone/web/pull/3" },
           ],
@@ -645,7 +645,7 @@ describe("pull request guide tools", () => {
           result.guides.map((guide) => [guide.repository, guide.number, guide.outcome]),
         ).toEqual([
           ["acme/web", 7, "started"],
-          ["t4tools/t4code", 12, "started"],
+          ["n9tools/n9code", 12, "started"],
           ["someone/else", 1, "failed"],
           ["someone/web", 3, "started"],
         ]);
@@ -667,9 +667,9 @@ describe("source control tools", () => {
     worktreePath: "/workspace/worktree",
     branchPullRequest: {
       projectId: PROJECT_ID,
-      repository: "t4tools/t4code",
+      repository: "n9tools/n9code",
       number: 42,
-      url: "https://github.com/t4tools/t4code/pull/42",
+      url: "https://github.com/n9tools/n9code/pull/42",
     },
   };
   const detail = {
@@ -746,7 +746,7 @@ describe("source control tools", () => {
       expect(asked[1]).toEqual({
         projectId: PROJECT_ID,
         host: "github.com",
-        repository: "t4tools/t4code",
+        repository: "n9tools/n9code",
         number: 42,
         allowStale: false,
       });
@@ -844,7 +844,7 @@ describe("source control tools", () => {
                 entries: [],
                 errors: [],
                 truncated: input.cursors === undefined,
-                nextCursors: input.cursors === undefined ? { "t4tools/t4code": "page-2" } : {},
+                nextCursors: input.cursors === undefined ? { "n9tools/n9code": "page-2" } : {},
               }),
             ),
         },
@@ -872,7 +872,7 @@ describe("source control tools", () => {
       yield* harness.call("pull_request_list", { cursor: page.nextCursor! });
       expect(listed.map((input) => input.cursors)).toEqual([
         undefined,
-        { "t4tools/t4code": "page-2" },
+        { "n9tools/n9code": "page-2" },
       ]);
       const invalid = yield* harness
         .call("pull_request_read", { cursor: "not-a-cursor" })
@@ -1063,7 +1063,7 @@ describe("source control tools", () => {
             ).pipe(
               Effect.as({
                 status: "created" as const,
-                url: "https://github.com/t4tools/t4code/pull/43",
+                url: "https://github.com/n9tools/n9code/pull/43",
                 number: 43,
                 baseBranch: "main",
                 headBranch: "tools",
@@ -1099,7 +1099,7 @@ describe("source control tools", () => {
             Effect.sync(() => opened.push(input.cwd)).pipe(
               Effect.as({
                 status: "created" as const,
-                url: "https://github.com/t4tools/t4code/pull/43",
+                url: "https://github.com/n9tools/n9code/pull/43",
                 number: 43,
                 baseBranch: "main",
                 headBranch: "tools",
@@ -1116,7 +1116,7 @@ describe("source control tools", () => {
   it.effect("opens a PR from a project folder that is a repository without a remote", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-pr-root-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-pr-root-" });
       yield* fs.makeDirectory(`${root}/.git`);
       const opened: Array<string> = [];
       const harness = yield* makeHarness({
@@ -1130,7 +1130,7 @@ describe("source control tools", () => {
             Effect.sync(() => opened.push(input.cwd)).pipe(
               Effect.as({
                 status: "created" as const,
-                url: "https://github.com/t4tools/t4code/pull/43",
+                url: "https://github.com/n9tools/n9code/pull/43",
                 number: 43,
                 baseBranch: "main",
                 headBranch: "tools",
@@ -1166,7 +1166,7 @@ describe("source control tools", () => {
   describe("pull_request_create and the repository's push hooks", () => {
     const opened = (title: string) => ({
       status: "created" as const,
-      url: "https://github.com/t4tools/t4code/pull/43",
+      url: "https://github.com/n9tools/n9code/pull/43",
       number: 43,
       baseBranch: "main",
       headBranch: "tools",

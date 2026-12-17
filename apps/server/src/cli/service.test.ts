@@ -22,8 +22,8 @@ const status = {
   supported: true,
   installed: true,
   current: true,
-  unitPath: "/home/me/.config/systemd/user/t4code.service",
-  logPath: "/home/me/.t4/userdata/logs/boot-service.log",
+  unitPath: "/home/me/.config/systemd/user/n9.service",
+  logPath: "/home/me/.n9/userdata/logs/boot-service.log",
 } as const;
 
 const newerServiceStatus = { ...status, current: false, installedVersion: "999.0.0" };
@@ -46,8 +46,8 @@ function makeTestService(
       Effect.sync(() => {
         installOptions.push(options);
         return {
-          program: ["/test/t4/runtime/versions/1.0.0/t4", "__service-launcher"],
-          baseDir: "/test/t4",
+          program: ["/test/n9/runtime/versions/1.0.0/n9", "__service-launcher"],
+          baseDir: "/test/n9",
           unitPath: serviceStatus.unitPath,
           logPath: serviceStatus.logPath,
         };
@@ -79,8 +79,8 @@ it.layer(layerTest)("service commands", (it) => {
       {
         command,
         label: "another home's service",
-        status: { ...newerServiceStatus, otherBaseDir: "/srv/t4" },
-        error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/t4" },
+        status: { ...newerServiceStatus, otherBaseDir: "/srv/n9" },
+        error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/n9" },
       },
     ]),
   )(
@@ -88,7 +88,7 @@ it.layer(layerTest)("service commands", (it) => {
     ({ command, status: serviceStatus, error: expected }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-cli-test-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-cli-test-" });
         const { service, installOptions } = makeTestService(serviceStatus);
         vi.spyOn(BootService, "layer").mockReturnValue(
           Layer.succeed(BootService.BootService, service),
@@ -110,19 +110,19 @@ it.layer(layerTest)("service commands", (it) => {
   );
 
   it.effect.each([
-    { label: "a new service", installed: false, env: "", expected: "T4CODE_LAN=false\n" },
-    // Services installed before T4CODE_LAN existed keep listening on the local network.
+    { label: "a new service", installed: false, env: "", expected: "N9CODE_LAN=false\n" },
+    // Services installed before N9CODE_LAN existed keep listening on the local network.
     { label: "an older service", installed: true, env: "", expected: "" },
     {
       label: "a set host",
       installed: false,
-      env: "T4CODE_HOST=::\n",
-      expected: "T4CODE_HOST=::\n",
+      env: "N9CODE_HOST=::\n",
+      expected: "N9CODE_HOST=::\n",
     },
   ])("install keeps $label off the local network only when it is new", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-cli-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-cli-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
       const { service } = makeTestService({
         ...status,
@@ -162,11 +162,11 @@ it.layer(layerTest)("service commands", (it) => {
   ])("uninstall removes only $label", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-cli-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-cli-test-" });
       const { service, uninstalls } = makeTestService({
         ...status,
-        installedBaseDir: input.otherHome ? "/home/me/.t4" : baseDir,
-        ...(input.otherHome ? { otherBaseDir: "/home/me/.t4" } : {}),
+        installedBaseDir: input.otherHome ? "/home/me/.n9" : baseDir,
+        ...(input.otherHome ? { otherBaseDir: "/home/me/.n9" } : {}),
       });
       vi.spyOn(BootService, "layer").mockReturnValue(
         Layer.succeed(
@@ -196,7 +196,7 @@ it.layer(layerTest)("service commands", (it) => {
         ),
       );
       expect(uninstalls).toEqual(input.removed);
-      expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.t4'" : "Removed");
+      expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.n9'" : "Removed");
     }),
   );
 });

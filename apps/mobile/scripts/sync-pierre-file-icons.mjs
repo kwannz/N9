@@ -14,7 +14,7 @@ const webIconSource = NodeFS.readFileSync(
   NodePath.join(repositoryRoot, "apps/web/src/pierre-icons.ts"),
   "utf8",
 );
-const customSprite = webIconSource.match(/const T4_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
+const customSprite = webIconSource.match(/const N9_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
 
 if (!customSprite) {
   throw new Error("Could not read the N9 Pierre icon sprite from apps/web/src/pierre-icons.ts");
@@ -87,17 +87,17 @@ const colors = {
 };
 
 const customIcons = {
-  agents: "t4-file-icon-agents",
-  csharp: "t4-file-icon-csharp",
-  elixir: "t4-file-icon-elixir",
-  javascript_test: "t4-file-icon-javascript-test",
-  kotlin: "t4-file-icon-kotlin",
-  objc: "t4-file-icon-objc",
-  pnpm: "t4-file-icon-pnpm",
-  rolldown: "t4-file-icon-rolldown",
-  typescript_test: "t4-file-icon-typescript-test",
-  video: "t4-file-icon-video",
-  vitest: "t4-file-icon-vitest",
+  agents: "n9-file-icon-agents",
+  csharp: "n9-file-icon-csharp",
+  elixir: "n9-file-icon-elixir",
+  javascript_test: "n9-file-icon-javascript-test",
+  kotlin: "n9-file-icon-kotlin",
+  objc: "n9-file-icon-objc",
+  pnpm: "n9-file-icon-pnpm",
+  rolldown: "n9-file-icon-rolldown",
+  typescript_test: "n9-file-icon-typescript-test",
+  video: "n9-file-icon-video",
+  vitest: "n9-file-icon-vitest",
 };
 
 function symbolFromSprite(sprite, id) {

@@ -22,7 +22,7 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { T4Wordmark } from "../T4Wordmark";
+import { N9Wordmark } from "../N9Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -44,6 +44,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { SidebarGatewayAccount } from "./SidebarGatewayAccount";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -196,7 +197,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span className="n9-brand inline-flex min-w-0 items-center gap-1 text-sm font-semibold tracking-tight">
-      <T4Wordmark aria-hidden className={cn("size-6 shrink-0", !onBackdrop && "text-primary")} />
+      <N9Wordmark aria-hidden className={cn("size-6 shrink-0", !onBackdrop && "text-primary")} />
       {"N9"}
     </span>
   );
@@ -257,7 +258,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
   };
-  const handleT4BotsClick = () => {
+  const handleN9BotsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/rooms" });
   };
@@ -316,7 +317,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </>
       )}
       {!isOnUtilityPage && roomsLabsEnabled ? (
-        <SidebarUtilityItem icon={<BotIcon />} label={gt`N9 Bots`} onClick={handleT4BotsClick} />
+        <SidebarUtilityItem icon={<BotIcon />} label={gt`N9 Bots`} onClick={handleN9BotsClick} />
       ) : null}
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
@@ -334,6 +335,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
         <SidebarUpdateArchitectureWarning />
       </div>
       <SidebarUtilityMenu />
+      <SidebarGatewayAccount />
     </SidebarFooter>
   );
 });

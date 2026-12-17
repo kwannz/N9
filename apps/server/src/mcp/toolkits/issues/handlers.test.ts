@@ -61,16 +61,16 @@ const project: OrchestrationProjectShell = {
   defaultModelSelection: null,
   scripts: [],
   repositoryIdentity: {
-    canonicalKey: "github.com/t4tools/t4code",
+    canonicalKey: "github.com/n9tools/n9code",
     locator: {
       source: "git-remote",
       remoteName: "origin",
-      remoteUrl: "git@github.com:T4Tools/T4Code.git",
+      remoteUrl: "git@github.com:N9Tools/N9Code.git",
     },
     provider: SourceControlProviderKind.make("github"),
-    displayName: "T4Tools/T4Code",
-    owner: "T4Tools",
-    name: "T4Code",
+    displayName: "N9Tools/N9Code",
+    owner: "N9Tools",
+    name: "N9Code",
   },
   createdAt: "2026-08-01T00:00:00.000Z",
   updatedAt: "2026-08-01T00:00:00.000Z",
@@ -102,11 +102,11 @@ function makeThread(issues: ReadonlyArray<ThreadIssueLink>) {
 const detail: IssueDetail = {
   tracker: GITHUB,
   host: "github.com",
-  scope: "t4tools/t4code",
+  scope: "n9tools/n9code",
   key: "7",
   displayKey: "#7",
   title: "Seven",
-  url: "https://github.com/T4Tools/T4Code/issues/7",
+  url: "https://github.com/N9Tools/N9Code/issues/7",
   author: null,
   state: { category: "open", name: "open" },
   createdAt: "2026-08-01T00:00:00.000Z",
@@ -164,14 +164,14 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
             projectId,
             tracker: GITHUB,
             host: "github.com",
-            scope: "t4tools/t4code",
+            scope: "n9tools/n9code",
           }),
         resolveUrl: (url) =>
           Effect.succeed({
             projectId: PROJECT_ID,
             tracker: GITHUB,
             host: "github.com",
-            scope: "t4tools/t4code",
+            scope: "n9tools/n9code",
             key: url.split("/").at(-1)!,
             writable: true,
           }),
@@ -376,15 +376,15 @@ describe("issue toolkit handlers", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const result = yield* harness.call("link_issue", {
-        url: "https://github.com/T4Tools/T4Code/issues/7",
+        url: "https://github.com/N9Tools/N9Code/issues/7",
       });
       expect(result).toEqual({
         projectId: PROJECT_ID,
         tracker: "github",
         host: "github.com",
-        scope: "t4tools/t4code",
+        scope: "n9tools/n9code",
         key: "7",
-        url: "https://github.com/T4Tools/T4Code/issues/7",
+        url: "https://github.com/N9Tools/N9Code/issues/7",
         alreadyLinked: false,
       });
       expect(yield* Ref.get(harness.links)).toEqual([
@@ -394,10 +394,10 @@ describe("issue toolkit handlers", () => {
             projectId: PROJECT_ID,
             tracker: "github",
             host: "github.com",
-            scope: "t4tools/t4code",
+            scope: "n9tools/n9code",
             key: "7",
           },
-          url: "https://github.com/T4Tools/T4Code/issues/7",
+          url: "https://github.com/N9Tools/N9Code/issues/7",
           displayKey: detail.displayKey,
           title: detail.title,
           source: "agent",
@@ -443,7 +443,7 @@ describe("issue toolkit handlers", () => {
         {
           tracker: GITHUB,
           host: "github.com",
-          scope: "t4tools/t4code",
+          scope: "n9tools/n9code",
           key: "7",
           projectId: PROJECT_ID,
           url: detail.url,

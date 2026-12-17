@@ -20,7 +20,7 @@ const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
   "antigravity",
   "cursor",
   "pi",
-  "t4",
+  "n9",
   "acpRegistry",
 ]);
 

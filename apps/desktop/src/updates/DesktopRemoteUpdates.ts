@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import { T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
 import { desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
 import { compareSemverVersions } from "@n9tools/shared/semver";
 import type * as Scope from "effect/Scope";
@@ -59,7 +59,7 @@ export const listen: Effect.Effect<
   | DesktopBackendPool.DesktopBackendPool
   | Scope.Scope
 > = Effect.gen(function* () {
-  if (!T4_SELF_UPDATE_ENABLED) return;
+  if (!N9_SELF_UPDATE_ENABLED) return;
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const backends = yield* DesktopBackendPool.DesktopBackendPool;
   const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;

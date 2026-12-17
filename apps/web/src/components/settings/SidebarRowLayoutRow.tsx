@@ -232,7 +232,7 @@ function SidebarRowLayoutEditor({
       },
     }),
   );
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
   useLayoutEffect(() => {
     const cancelOnEscape = (event: KeyboardEvent) => {
       const sensor = sensorRef.current;
@@ -287,7 +287,7 @@ function SidebarRowLayoutEditor({
       saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
     endDrag();
   };
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
   useLayoutEffect(() => {
     const key = focusKeyRef.current;
     if (key === null) return;

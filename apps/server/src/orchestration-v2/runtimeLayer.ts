@@ -350,6 +350,8 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       ProcessRunner.layer,
+      // The same memoized reference layerRoomRouter starts, so room tasks post into that instance.
+      RoomService.layer.pipe(Layer.provide(layerThreadManagementProvided)),
     ),
   ),
 );
@@ -452,7 +454,12 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
 const layerRoomRouter = Layer.effectDiscard(
-  Effect.flatMap(RoomService.RoomService, (rooms) => rooms.start()),
+  Effect.gen(function* () {
+    const rooms = yield* RoomService.RoomService;
+    yield* rooms.start();
+    const scheduler = yield* Scheduler.Scheduler;
+    yield* scheduler.register("room-due-work", rooms.runDueWork());
+  }),
 ).pipe(
   Layer.provideMerge(RoomService.layer),
   // The room service reads threads; provide its dependency here so the server layer's own

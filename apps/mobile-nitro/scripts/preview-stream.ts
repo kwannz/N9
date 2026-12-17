@@ -16,12 +16,12 @@ const nitroTsconfig = NodePath.join(nitroRoot, "tsconfig.json");
 const targets = [
   {
     entry: NodePath.resolve(nitroRoot, "../mobile/src/features/browser/preview-stream.browser.ts"),
-    name: "T4PreviewStream",
+    name: "N9PreviewStream",
     destination: NodePath.join(nitroRoot, "src/features/browser/previewStream.generated.ts"),
   },
   {
     entry: NodePath.resolve(nitroRoot, "../mobile/src/features/devices/device-stream.browser.ts"),
-    name: "T4DeviceStream",
+    name: "N9DeviceStream",
     destination: NodePath.join(nitroRoot, "src/features/devices/deviceStream.generated.ts"),
   },
 ] as const;

@@ -4,27 +4,27 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t4.ts";
+import { makeState, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "The worktree draft can include a tracked repository after its first commit",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     const repository = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const folder = yield* fs.makeTempDirectory({ directory: T4_HOME, prefix: "services-" });
+        const folder = yield* fs.makeTempDirectory({ directory: N9_HOME, prefix: "services-" });
         const repository = path.join(folder, "api");
         yield* fs.makeDirectory(repository);
-        yield* fs.writeFileString(path.join(folder, "t4.json"), '{"defaultThreadEnvMode":"local"}');
+        yield* fs.writeFileString(path.join(folder, "n9.json"), '{"defaultThreadEnvMode":"local"}');
         yield* run("git", ["init", "--initial-branch=main"], { cwd: repository });
-        const { stdout } = yield* makeState(T4_HOME).cli(["project", "add", folder]);
+        const { stdout } = yield* makeState(N9_HOME).cli(["project", "add", folder]);
         const projectId = /Added project (\S+) /.exec(stdout)?.[1];
         if (!projectId) throw new Error("The fixture project was not added");
-        t4.trackProject(projectId);
+        n9.trackProject(projectId);
         return repository;
       }),
     );
@@ -56,7 +56,7 @@ test(
       };
     });
 
-    await t4.open();
+    await n9.open();
     await browser.locator('html[data-worktree-folders-read="true"]').waitFor();
     const workspace = screen.getByRole("combobox", "Workspace", { exact: true });
     await workspace.waitFor();

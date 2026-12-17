@@ -87,7 +87,7 @@ export function ReactionPills(props: {
           )}
         >
           <Text className="text-sm">{pullRequestReactionEmoji(reaction.content)}</Text>
-          <Text className="text-xs font-t4-medium text-foreground-muted">{reaction.count}</Text>
+          <Text className="text-xs font-n9-medium text-foreground-muted">{reaction.count}</Text>
         </Pressable>
       ))}
       {props.canReact ? (
@@ -209,7 +209,7 @@ export function PullRequestCommentFooter(props: {
           className={cn(PILL, "ml-auto border-transparent")}
         >
           <SymbolView name="pencil" size={13} tintColorClassName="accent-icon-muted" />
-          <Text className="text-xs font-t4-medium text-foreground-muted">
+          <Text className="text-xs font-n9-medium text-foreground-muted">
             <T context="verb, edit a comment">Edit</T>
           </Text>
         </Pressable>

@@ -180,7 +180,7 @@ it.effect.skipIf(windowsHost)("opens home-relative targets using the server home
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t4-app-open-" });
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "n9-app-open-" });
     for (const name of ["open", "code", "idea"]) {
       yield* fs.writeFileString(path.join(bin, name), "#!/bin/sh\n");
       yield* fs.chmod(path.join(bin, name), 0o755);
@@ -226,7 +226,7 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
       const codePath = path.join(binDir, "code");
       yield* fileSystem.writeFileString(codePath, "#!/bin/sh\n");
       yield* fileSystem.chmod(codePath, 0o755);
@@ -273,11 +273,11 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
       const codePath = path.join(binDir, "code");
       yield* fileSystem.writeFileString(codePath, "#!/bin/sh\n");
       yield* fileSystem.chmod(codePath, 0o755);
-      const appDir = "/tmp/.mount_T4-CodeAbc";
+      const appDir = "/tmp/.mount_N9-CodeAbc";
 
       const spawned: ChildProcess.StandardCommand[] = [];
       yield* Effect.gen(function* () {
@@ -295,9 +295,9 @@ it.effect.skipIf(windowsHost)(
         Effect.provideService(HostProcess.Environment, {
           PATH: `${appDir}/usr/bin:${binDir}`,
           DISPLAY: ":0",
-          APPIMAGE: "/home/user/T4-Code.AppImage",
+          APPIMAGE: "/home/user/N9-Code.AppImage",
           APPDIR: appDir,
-          ARGV0: "/home/user/T4-Code.AppImage",
+          ARGV0: "/home/user/N9-Code.AppImage",
           OWD: "/home/user",
         }),
       );
@@ -326,7 +326,7 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
       for (const name of ["xdg-open", "xdg-mime"]) {
         const filePath = path.join(binDir, name);
         yield* fileSystem.writeFileString(filePath, "#!/bin/sh\n");
@@ -368,8 +368,8 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
-      const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-project-" });
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
+      const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-project-" });
       for (const name of ["code", "zeditor", "idea"]) {
         const executable = path.join(binDir, name);
         yield* fileSystem.writeFileString(executable, "#!/bin/sh\n");
@@ -448,7 +448,7 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
       const codiumPath = path.join(binDir, "codium");
       yield* fileSystem.writeFileString(codiumPath, "#!/bin/sh\n");
       yield* fileSystem.chmod(codiumPath, 0o755);
@@ -518,7 +518,7 @@ it.effect("launches an installed editor with platform-safe arguments", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
     yield* fileSystem.writeFileString(path.join(binDir, "code.CMD"), "@echo off\r\n");
 
     let spawned: ChildProcess.StandardCommand | undefined;
@@ -629,14 +629,14 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
       for (const name of ["explorer.exe", "powershell.exe", "xdg-open"]) {
         const filePath = path.join(binDir, name);
         yield* fileSystem.writeFileString(filePath, "#!/bin/sh\n");
         yield* fileSystem.chmod(filePath, 0o755);
       }
 
-      const target = "/home/t4/workspace [draft]/author's ‘$media/clip|draft.mp4";
+      const target = "/home/n9/workspace [draft]/author's ‘$media/clip|draft.mp4";
       let spawned: ChildProcess.StandardCommand | undefined;
       const result = yield* Effect.gen(function* () {
         const launcher = yield* ExternalLauncher.ExternalLauncher;
@@ -671,11 +671,11 @@ it.effect.skipIf(windowsHost)(
       assert.include(decodedCommand, "'Directory', 'Folder'");
       assert.include(
         decodedCommand,
-        "Invoke-Item -LiteralPath '\\\\wsl.localhost\\Ubuntu-24.04\\home\\t4\\workspace [draft]\\author''s ‘‘$media'",
+        "Invoke-Item -LiteralPath '\\\\wsl.localhost\\Ubuntu-24.04\\home\\n9\\workspace [draft]\\author''s ‘‘$media'",
       );
       assert.include(
         decodedCommand,
-        "'\\\\wsl.localhost\\Ubuntu-24.04\\home\\t4\\workspace [draft]\\author''s ‘‘$media\\clip|draft.mp4'",
+        "'\\\\wsl.localhost\\Ubuntu-24.04\\home\\n9\\workspace [draft]\\author''s ‘‘$media\\clip|draft.mp4'",
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -761,7 +761,7 @@ it.effect.each([
     const desktopHosted = "desktopHosted" in testCase && testCase.desktopHosted;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
     yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
     const spawned: ChildProcess.StandardCommand[] = [];
     const verbatim: Array<readonly [string, ReadonlyArray<string>]> = [];
@@ -772,7 +772,7 @@ it.effect.each([
       return yield* launcher
         .launchEditor({
           editor: "file-manager",
-          cwd: "C:/Users/t4/my project/a,b.ts",
+          cwd: "C:/Users/n9/my project/a,b.ts",
           reveal: true,
         })
         .pipe(Effect.exit);
@@ -784,7 +784,7 @@ it.effect.each([
         layerTest({
           platform: "win32",
           env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
-          existingPaths: ["C:/Users/t4/my project/a,b.ts"],
+          existingPaths: ["C:/Users/n9/my project/a,b.ts"],
           onSpawn: (command) => spawned.push(command),
           revealInDesktopApp: (path) => {
             desktopReveals.push(path);
@@ -813,16 +813,16 @@ it.effect.each([
     assert.deepEqual(
       desktopReveals,
       testCase.reveal === "explorer" || testCase.reveal === "desktop-select"
-        ? ["C:\\Users\\t4\\my project\\a,b.ts"]
+        ? ["C:\\Users\\n9\\my project\\a,b.ts"]
         : [],
     );
     assert.deepEqual(
       verbatim,
       testCase.reveal === "explorer"
-        ? [["C:\\Windows\\explorer.exe", ['/select,"C:\\Users\\t4\\my project\\a,b.ts"']]]
+        ? [["C:\\Windows\\explorer.exe", ['/select,"C:\\Users\\n9\\my project\\a,b.ts"']]]
         : [],
     );
-    assert.deepEqual(folderOpens, "opener" in testCase ? ["C:\\Users\\t4\\my project"] : []);
+    assert.deepEqual(folderOpens, "opener" in testCase ? ["C:\\Users\\n9\\my project"] : []);
     if (testCase.reveal !== "powershell") {
       assert.isTrue(Exit.isSuccess(exit));
     } else {
@@ -847,7 +847,7 @@ for (const wsl of [false, true]) {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+        const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
         for (const name of ["xdg-open", "xdg-mime", "gdbus", ...(wsl ? ["explorer.exe"] : [])]) {
           const filePath = path.join(binDir, name);
           yield* fileSystem.writeFileString(filePath, "#!/bin/sh\n");
@@ -919,7 +919,7 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-zed-zfs-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-zed-zfs-" });
     const binDir = path.join(home, "bin");
     const systemBin = path.join(home, "system-bin");
     yield* fs.makeDirectory(binDir, { recursive: true });
@@ -969,7 +969,7 @@ it.effect.each([
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-editor-versioned-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-editor-versioned-" });
       const executable = path.join(home, installPath);
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "#!/bin/sh\n");
@@ -1023,7 +1023,7 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-editor-kiro-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-editor-kiro-" });
     const bin = path.join(home, "Applications/Kiro.app/Contents/Resources/app/bin");
     const [bundled, cli, router] = [path.join(bin, "kiro"), `${home}/cli/kiro`, `${home}/r/kiro`];
     // Homebrew links its kiro command to the bundle's `code` shim.
@@ -1127,7 +1127,7 @@ it.effect(
           ConfigProvider.layer(
             ConfigProvider.fromEnv({
               env: {
-                PATH: "C:\\t4-editor-discovery-cache-test",
+                PATH: "C:\\n9-editor-discovery-cache-test",
                 PATHEXT: ".COM;.EXE;.BAT;.CMD",
               },
             }),
@@ -1143,7 +1143,7 @@ const launchWindowsShimEditor = (cwd: string) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-editors-" });
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-editors-" });
     yield* fileSystem.writeFileString(path.join(binDir, "code.CMD"), "@echo off\r\n");
     let spawned: ChildProcess.StandardCommand | undefined;
     const exit = yield* Effect.gen(function* () {
@@ -1205,7 +1205,7 @@ it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-devin-editor-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-devin-editor-" });
       const executable = path.join(home, install);
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "#!/bin/sh\n");
@@ -1248,7 +1248,7 @@ it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PAT
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-idea-win-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-idea-win-" });
     const bin = path.join(home, "Programs", "IntelliJ IDEA 2025.3.1.1", "bin");
     yield* fs.makeDirectory(bin, { recursive: true });
     yield* fs.writeFileString(path.join(bin, "idea.bat"), "@echo off\r\n");

@@ -17,7 +17,7 @@ describe("hostRequest", () => {
   it("binds a stable code to both the request and the key", () => {
     const code = hostRequestCode({ requestId: "hr_aaaaaaaaaaaaaaaa", hostKeyThumbprint: "k1" });
     // Pinned: host and clients must agree across releases.
-    expect(code).toBe("7YWC-QNK1");
+    expect(code).toBe("1BFR-KRPR");
     expect(hostRequestCode({ requestId: "hr_aaaaaaaaaaaaaaab", hostKeyThumbprint: "k1" })).not.toBe(
       code,
     );

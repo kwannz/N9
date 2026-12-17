@@ -8,8 +8,8 @@ import { describe, expect, it } from "vite-plus/test";
 import budget from "../../../../apps/server/src/provider/agentContextBudget.json" with { type: "json" };
 import { createCacheObservationLog } from "./cacheObservation.ts";
 import {
-  T4_HARNESS_IDENTITY,
-  T4_HARNESS_STATIC_PREFIX_BYTES,
+  N9_HARNESS_IDENTITY,
+  N9_HARNESS_STATIC_PREFIX_BYTES,
   buildStaticPrefix,
   fnv1a64,
   freezeStaticPrefix,
@@ -41,7 +41,7 @@ describe("static prefix", () => {
     const base = freezeStaticPrefix();
     expect(freezeStaticPrefix().hash).toBe(base.hash);
     expect(freezeStaticPrefix({ sections: ["extra"] }).hash).not.toBe(base.hash);
-    expect(fnv1a64(T4_HARNESS_IDENTITY)).toBe(base.hash);
+    expect(fnv1a64(N9_HARNESS_IDENTITY)).toBe(base.hash);
   });
 
   it("freezes any section list into text, bytes and hash that agree", () => {
@@ -54,7 +54,7 @@ describe("static prefix", () => {
         expect(frozen.bytes).toBe(utf8ByteLength(text));
         expect(frozen.hash).toBe(fnv1a64(text));
         expect(freezeStaticPrefix({ sections })).toEqual(frozen);
-        expect(text.startsWith(T4_HARNESS_IDENTITY)).toBe(true);
+        expect(text.startsWith(N9_HARNESS_IDENTITY)).toBe(true);
         for (const section of sections) {
           const trimmed = section.trim();
           if (trimmed.length > 0) expect(text).toContain(trimmed);
@@ -128,8 +128,8 @@ describe("static prefix", () => {
   });
 
   it("keeps the committed budget key from growing", () => {
-    expect(T4_HARNESS_STATIC_PREFIX_BYTES).toBe(180);
-    expect(budget.t4HarnessStaticPrefixBytes).toBe(T4_HARNESS_STATIC_PREFIX_BYTES);
+    expect(N9_HARNESS_STATIC_PREFIX_BYTES).toBe(180);
+    expect(budget.n9HarnessStaticPrefixBytes).toBe(N9_HARNESS_STATIC_PREFIX_BYTES);
   });
 
   it("records the same prefix hash across five consecutive turns", () => {

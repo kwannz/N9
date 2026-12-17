@@ -2,15 +2,15 @@
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 test(
   "A late branch checkout leaves the draft in the project chosen while it was pending",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const settings = { "t4.json": JSON.stringify({ defaultThreadEnvMode: "local" }) };
-    const project = await t4.project("demo", settings);
-    await t4.project("other-project", settings);
+  async ({ n9, app, browser, screen }) => {
+    const settings = { "n9.json": JSON.stringify({ defaultThreadEnvMode: "local" }) };
+    const project = await n9.project("demo", settings);
+    await n9.project("other-project", settings);
     await runPromise(run("git", ["branch", "feature"], { cwd: project }));
     await browser.addInitScript(() => {
       const starts = new WeakMap<WebSocket, string>();
@@ -66,7 +66,7 @@ test(
       } as typeof WebSocket.prototype.addEventListener;
     });
 
-    await t4.open("/");
+    await n9.open("/");
     const projectPicker = browser.locator("[data-draft-project-trigger]");
     await projectPicker.waitFor();
     if ((await projectPicker.textContent())?.trim() !== "demo") {

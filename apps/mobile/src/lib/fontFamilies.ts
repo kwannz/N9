@@ -56,7 +56,7 @@ export function resolveFontFamilyVariables(
   return {
     "--font-sans": families.regular,
     "--font-medium": families.medium,
-    "--t4-font-semibold": families.semibold,
+    "--n9-font-semibold": families.semibold,
     "--font-bold": families.bold,
     "--font-mono": MOBILE_MONO_FONT_FAMILIES[monoFontId],
   };

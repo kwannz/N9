@@ -77,7 +77,7 @@ function layerPairingHttp(
     const url = String(input);
     calls.push({ url, init });
 
-    if (url.endsWith("/.well-known/t4/environment")) {
+    if (url.endsWith("/.well-known/n9/environment")) {
       if (options?.failDescriptor === true) {
         return Promise.resolve(
           Response.json({ message: "descriptor unavailable" }, { status: 503 }),
@@ -158,7 +158,7 @@ function layerPairingHttp(
             policy: "remote-reachable",
             bootstrapMethods: ["one-time-token"],
             sessionMethods: ["bearer-access-token"],
-            sessionCookieName: "t4_session",
+            sessionCookieName: "n9_session",
           },
           scopes: sessionScopes,
           sessionMethod: "bearer-access-token",
@@ -279,7 +279,7 @@ describe("connection onboarding", () => {
         },
       });
       expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t4/environment",
+        "https://remote.example.test/.well-known/n9/environment",
         "https://remote.example.test/oauth/token",
       ]);
 
@@ -338,7 +338,7 @@ describe("connection onboarding", () => {
       expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
       expect(yield* SubscriptionRef.get(registry.entries)).toEqual(before);
       expect(calls.map((call) => call.url)).toEqual([
-        "https://attacker.example.test/.well-known/t4/environment",
+        "https://attacker.example.test/.well-known/n9/environment",
       ]);
     }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)));
   });
@@ -557,7 +557,7 @@ describe("connection onboarding", () => {
       );
       expect(error).toMatchObject({ reason: "unsupported" });
       expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t4/environment",
+        "https://remote.example.test/.well-known/n9/environment",
       ]);
     }),
   );
@@ -625,7 +625,7 @@ describe("connection onboarding", () => {
       expect(error).toMatchObject({ reason: "configuration" });
       expect(error.message).toContain("different machine");
       expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t4/environment",
+        "https://remote.example.test/.well-known/n9/environment",
       ]);
     }),
   );
@@ -696,7 +696,7 @@ describe("pairing directly over N9 Connect", () => {
         httpBaseUrl: "http://192.168.1.10:3773/",
         wsBaseUrl: "ws://192.168.1.10:3773/",
         learned: true,
-        authorization: "t4-connect",
+        authorization: "n9-connect",
       }),
     ),
   };
@@ -781,7 +781,7 @@ describe("pairing directly over N9 Connect", () => {
         const body =
           typeof text === "string" && text.startsWith("{") ? JSON.parse(text) : undefined;
         options.calls.push({ url, body });
-        if (url.endsWith("/.well-known/t4/environment")) {
+        if (url.endsWith("/.well-known/n9/environment")) {
           return Promise.resolve(
             Response.json(descriptor(options.answersAs ?? "environment-paired", true)),
           );
@@ -864,14 +864,14 @@ describe("pairing directly over N9 Connect", () => {
 
       expect(calls.map((call) => call.url)).toEqual([
         "https://tunnel.example.test/api/auth/pairing-token",
-        "http://192.168.1.10:3773/.well-known/t4/environment",
+        "http://192.168.1.10:3773/.well-known/n9/environment",
         "http://192.168.1.10:3773/oauth/token",
       ]);
       expect(calls[0]?.body).toEqual({ bindToSessionKey: true });
       expect(registered).toHaveLength(1);
       expect(registered[0]).toMatchObject({
         credential: { _tag: "DpopConnectionCredential", accessToken: "direct-token" },
-        profile: { httpBaseUrl: "http://192.168.1.10:3773/", pairedOver: "t4-connect" },
+        profile: { httpBaseUrl: "http://192.168.1.10:3773/", pairedOver: "n9-connect" },
       });
       const saved = registered[0];
       assert(saved?._tag === "BearerConnectionRegistration");
@@ -889,7 +889,7 @@ describe("pairing directly over N9 Connect", () => {
       expect(error.message).toContain("different machine");
       expect(calls.map((call) => call.url)).toEqual([
         "https://tunnel.example.test/api/auth/pairing-token",
-        "http://192.168.1.10:3773/.well-known/t4/environment",
+        "http://192.168.1.10:3773/.well-known/n9/environment",
         "https://tunnel.example.test/api/auth/pairing-links/revoke",
       ]);
       expect(calls[2]?.body).toEqual({ id: "link-1" });

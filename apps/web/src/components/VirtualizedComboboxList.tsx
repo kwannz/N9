@@ -191,7 +191,7 @@ function VirtualizedComboboxListInner({
 
   // LegendList runs its data-change layout in a microtask during commit, so schedule scroll
   // resets after that microtask to act on the updated item count.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- synchronizes LegendList scroll offset to top after its data-change microtask when the search query changes
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- synchronizes LegendList scroll offset to top after its data-change microtask when the search query changes
   useLayoutEffect(() => {
     const nextSearch = (searchQuery ?? "").trim();
     const prevSearch = prevSearchRef.current;

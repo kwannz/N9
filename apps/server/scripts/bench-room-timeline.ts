@@ -134,7 +134,7 @@ const seed = (db: NodeSqlite.DatabaseSync) => {
           version: 1,
           contextId: "room-marker",
           label: "bench",
-          kind: "t4-room",
+          kind: "n9-room",
           payload: {
             roomId: ROOM_ID,
             epoch: 0,
@@ -262,7 +262,7 @@ const insertNewRoomMessage = (
     version: 1,
     contextId: "room-marker",
     label: "bench",
-    kind: "t4-room",
+    kind: "n9-room",
     payload: {
       roomId: ROOM_ID,
       epoch: 0,
@@ -368,7 +368,7 @@ const explain = (db: NodeSqlite.DatabaseSync, sql: string, parameters: ReadonlyA
     .map((row) => String((row as unknown as CheckedRow).detail));
 
 const main = async () => {
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-room-bench-"));
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-room-bench-"));
   const databasePath = NodePath.join(directory, "bench.sqlite");
   try {
     await Effect.runPromise(
@@ -566,7 +566,7 @@ const main = async () => {
         },
       };
 
-      const evidenceDirectory = NodePath.join(process.cwd(), "brain/plans/t4-harness/evidence");
+      const evidenceDirectory = NodePath.join(process.cwd(), "brain/plans/n9-harness/evidence");
       NodeFS.mkdirSync(evidenceDirectory, { recursive: true });
       NodeFS.writeFileSync(
         NodePath.join(evidenceDirectory, "bench-room-timeline.json"),

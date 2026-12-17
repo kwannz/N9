@@ -497,7 +497,7 @@ function ThreadToastVisibleAutoDismiss({
 }) {
   // The window that shows the toast counts as visible time.
   const workingWindow = useWorkingThreadPopout()?.window;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- dismiss timer that pauses on visibilitychange, focus and blur so it only counts visible time
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- dismiss timer that pauses on visibilitychange, focus and blur so it only counts visible time
   useEffect(() => {
     if (!dismissAfterVisibleMs || dismissAfterVisibleMs <= 0) return;
     if (typeof window === "undefined" || typeof document === "undefined") return;
@@ -616,7 +616,7 @@ function Toasts({ position }: { position: ToastPosition }) {
   );
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- prunes the module-level remaining-time map of toasts the manager has dropped
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- prunes the module-level remaining-time map of toasts the manager has dropped
   useEffect(() => {
     const activeToastIds = new Set(toasts.map((toast) => toast.id));
     for (const toastId of threadToastVisibleTimeoutRemainingMs.keys()) {

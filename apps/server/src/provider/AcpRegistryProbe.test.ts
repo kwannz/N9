@@ -297,9 +297,9 @@ describe("ACP Registry probe", () => {
             args: [mockAgentPath],
             env: {
               ...process.env,
-              T4_ACP_SESSION_LIFECYCLE: "1",
-              T4_ACP_AUTH_METHOD_ID: "mock-login",
-              T4_ACP_LIST_ADDITIONAL_DIRECTORY: "/tmp/extra ",
+              N9_ACP_SESSION_LIFECYCLE: "1",
+              N9_ACP_AUTH_METHOD_ID: "mock-login",
+              N9_ACP_LIST_ADDITIONAL_DIRECTORY: "/tmp/extra ",
             },
           },
         }),
@@ -365,9 +365,9 @@ describe("ACP Registry probe", () => {
                 args: [mockAgentPath],
                 env: {
                   ...process.env,
-                  T4_ACP_V2_MANAGEMENT: "1",
-                  T4_ACP_REQUEST_LOG_PATH: requestLogPath,
-                  ...(deleteOutcome === "fails" ? { T4_ACP_FAIL_DELETE_SESSION: "1" } : {}),
+                  N9_ACP_V2_MANAGEMENT: "1",
+                  N9_ACP_REQUEST_LOG_PATH: requestLogPath,
+                  ...(deleteOutcome === "fails" ? { N9_ACP_FAIL_DELETE_SESSION: "1" } : {}),
                 },
               },
             }),
@@ -425,11 +425,11 @@ describe("ACP Registry probe", () => {
                     args: [mockAgentPath],
                     env: {
                       ...process.env,
-                      T4_ACP_SESSION_LIFECYCLE: "1",
-                      T4_ACP_V2_MANAGEMENT: "1",
-                      T4_ACP_REQUEST_LOG_PATH: requestLogPath,
-                      T4_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
-                      T4_ACP_OMIT_MODEL_OPTIONS: omitModelOptions ? "1" : "0",
+                      N9_ACP_SESSION_LIFECYCLE: "1",
+                      N9_ACP_V2_MANAGEMENT: "1",
+                      N9_ACP_REQUEST_LOG_PATH: requestLogPath,
+                      N9_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
+                      N9_ACP_OMIT_MODEL_OPTIONS: omitModelOptions ? "1" : "0",
                     },
                   },
                 }),
@@ -493,9 +493,9 @@ describe("ACP Registry probe", () => {
                 args: [mockAgentPath],
                 env: {
                   ...process.env,
-                  T4_ACP_SESSION_LIFECYCLE: "1",
-                  T4_ACP_V2_MANAGEMENT: "1",
-                  T4_ACP_PROMPT_RESPONSE_TEXT: '{"branch":"add-contributing-guide"}',
+                  N9_ACP_SESSION_LIFECYCLE: "1",
+                  N9_ACP_V2_MANAGEMENT: "1",
+                  N9_ACP_PROMPT_RESPONSE_TEXT: '{"branch":"add-contributing-guide"}',
                   ...env,
                 },
               },
@@ -518,10 +518,10 @@ describe("ACP Registry probe", () => {
           ),
         );
 
-      const slowStartup = yield* generateBranchName({ T4_ACP_INITIALIZE_DELAY_MS: "1500" });
+      const slowStartup = yield* generateBranchName({ N9_ACP_INITIALIZE_DELAY_MS: "1500" });
       expect(slowStartup.branch).toBe("add-contributing-guide");
 
-      const slowAnswer = yield* generateBranchName({ T4_ACP_HANG_PROMPT_FOREVER: "1" }).pipe(
+      const slowAnswer = yield* generateBranchName({ N9_ACP_HANG_PROMPT_FOREVER: "1" }).pipe(
         Effect.result,
       );
       expect(slowAnswer).toMatchObject({
@@ -558,8 +558,8 @@ describe("ACP Registry probe", () => {
                       args: [mockAgentPath],
                       env: {
                         ...process.env,
-                        T4_ACP_ACCEPT_PROMPT_FIRST: stopReason,
-                        T4_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Accept Prompts First"}',
+                        N9_ACP_ACCEPT_PROMPT_FIRST: stopReason,
+                        N9_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Accept Prompts First"}',
                       },
                     },
                   }),

@@ -57,8 +57,8 @@ export async function reviewPose(result: PoseResult, outputDirectory: string): P
       "--add-dir",
       outputDirectory,
       "--no-session-persistence",
-      ...(NodeProcess.env.T4_E2E_REVIEW_MODEL
-        ? ["--model", NodeProcess.env.T4_E2E_REVIEW_MODEL]
+      ...(NodeProcess.env.N9_E2E_REVIEW_MODEL
+        ? ["--model", NodeProcess.env.N9_E2E_REVIEW_MODEL]
         : []),
     ],
     { cwd: outputDirectory, timeoutMs: 600_000 },

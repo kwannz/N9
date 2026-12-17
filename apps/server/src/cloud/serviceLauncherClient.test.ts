@@ -28,7 +28,6 @@ import {
   posixLauncherScript,
   prunePinnedRuntimes,
   readPosixLauncherTarget,
-  WINDOWS_FORWARDING_SHIM,
 } from "./pinnedRuntime.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 
@@ -81,11 +80,11 @@ it.effect.each([
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-trial-" });
-      const baseDir = path.join(root, ".t4");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t4");
-      const installed = path.join(root, ".local/bin/t4");
-      const recordedLauncher = path.join(root, "custom/bin/t4");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-trial-" });
+      const baseDir = path.join(root, ".n9");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "n9");
+      const installed = path.join(root, ".local/bin/n9");
+      const recordedLauncher = path.join(root, "custom/bin/n9");
       for (const version of ["1.0.0", "1.1.0"]) {
         const file = exe(version);
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
@@ -94,12 +93,12 @@ it.effect.each([
       yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
       yield* fs.symlink(exe("1.0.0"), installed);
       yield* fs.makeDirectory(path.dirname(recordedLauncher), { recursive: true });
-      const alias = path.join(root, "t4-home");
+      const alias = path.join(root, "n9-home");
       yield* fs.symlink(baseDir, alias);
       const launcherTarget =
         launcherHome === "service spelling"
           ? exe("1.0.0")
-          : path.join(alias, "runtime/versions/1.0.0/t4");
+          : path.join(alias, "runtime/versions/1.0.0/n9");
       yield* fs.writeFileString(recordedLauncher, posixLauncherScript(launcherTarget), {
         mode: 0o755,
       });
@@ -262,11 +261,11 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-update-" });
-        const baseDir = path.join(root, ".t4");
-        const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t4");
-        const installed = path.join(root, "custom/bin/t4");
-        const onPath = path.join(root, "bin/t4");
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-update-" });
+        const baseDir = path.join(root, ".n9");
+        const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "n9");
+        const installed = path.join(root, "custom/bin/n9");
+        const onPath = path.join(root, "bin/n9");
         for (const file of [exe("1.0.0"), exe("1.5.0"), exe("2.0.0")]) {
           yield* fs.makeDirectory(path.dirname(file), { recursive: true });
           yield* fs.writeFileString(file, "");
@@ -279,18 +278,14 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
         yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
           Effect.provideService(HostProcess.Environment, {
             HOME: root,
-            T4CODE_INSTALL_BIN_DIR: path.dirname(installed),
+            N9CODE_INSTALL_BIN_DIR: path.dirname(installed),
             PATH: path.dirname(onPath),
           }),
         );
 
-        // Each becomes an `n9` script with `t4` linking to it, the legacy symlink included.
+        // Each becomes an `n9` script, the legacy symlink included.
         for (const launcher of [installed, onPath]) {
-          assert.equal(
-            yield* fs.readFileString(path.join(path.dirname(launcher), "n9")),
-            posixLauncherScript(exe("2.0.0")),
-          );
-          assert.equal(yield* fs.readLink(launcher), "n9");
+          assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(exe("2.0.0")));
         }
       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
@@ -303,40 +298,36 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const home = path.join(root, "home");
       const alias = path.join(root, "alias");
       const exe = (dir: string, version: string) =>
-        path.join(dir, "runtime", "versions", version, "t4.exe");
+        path.join(dir, "runtime", "versions", version, "n9.exe");
       for (const version of ["1.0.0", "2.0.0"]) {
         const file = exe(home, version);
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
       }
       yield* Effect.promise(() => NodeFSP.symlink(home, alias, "junction"));
-      const shim = path.join(root, "t4.cmd");
+      const shim = path.join(root, "n9.cmd");
       yield* fs.writeFileString(path.join(home, "runtime", "launchers"), `${shim}\r\n`);
       for (const baseDir of [home, alias]) {
         yield* fs.writeFileString(shim, `@echo off\r\n"${exe(home, "1.0.0")}" %*`);
         yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
           Effect.provideService(HostProcess.Environment, {}),
         );
-        // `n9.cmd` becomes the launcher and the recorded `t4.cmd` calls it.
-        const target = generatedWindowsShimTarget(
-          yield* fs.readFileString(path.join(root, "n9.cmd")),
-        );
+        const target = generatedWindowsShimTarget(yield* fs.readFileString(shim));
         assert.isDefined(target);
         assert.equal(path.basename(path.dirname(target)), "2.0.0");
-        assert.equal(yield* fs.readFileString(shim), WINDOWS_FORWARDING_SHIM);
       }
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
-  // regression: #45698 an update from the app left the Windows t4.cmd shim on the old runtime
-  it.effect("moves the Windows t4.cmd shim the installer wrote to the new runtime", () =>
+  // regression: #45698 an update from the app left the Windows n9.cmd shim on the old runtime
+  it.effect("moves the Windows n9.cmd shim the installer wrote to the new runtime", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-update-" });
-      const baseDir = path.join(root, ".t4");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t4.exe");
-      const shim = path.join(root, ".local/bin/t4.cmd");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-update-" });
+      const baseDir = path.join(root, ".n9");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "n9.exe");
+      const shim = path.join(root, ".local/bin/n9.cmd");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
@@ -348,20 +339,15 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
         Effect.provideService(HostProcess.Environment, {
           USERPROFILE: root,
-          T4CODE_INSTALL_BIN_DIR: path.dirname(shim),
+          N9CODE_INSTALL_BIN_DIR: path.dirname(shim),
           PATH: path.dirname(shim),
         }),
       );
 
-      assert.equal(
-        yield* fs.readFileString(path.join(path.dirname(shim), "n9.cmd")),
-        `@echo off\r\n"${exe("2.0.0")}" %*`,
-      );
-      assert.equal(yield* fs.readFileString(shim), WINDOWS_FORWARDING_SHIM);
+      assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${exe("2.0.0")}" %*`);
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
-  // Only `t4` was recorded before the migration; after it, only the `n9` launcher names a version.
   const unrelatedProcesses = ProcessRunner.ProcessRunner.of({
     run: () =>
       Effect.succeed({
@@ -386,7 +372,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       yield* fs.utimes(path.join(directory, ".install-complete"), 0, 0);
     });
 
-  it.effect("keeps and moves n9.cmd over two self-updates when only t4.cmd was recorded", () =>
+  it.effect("keeps and moves a recorded n9.cmd over two self-updates", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -394,16 +380,14 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const baseDir = path.join(root, "home");
       const versionsDir = path.join(baseDir, "runtime", "versions");
-      const exe = (version: string) => path.join(versionsDir, version, "t4.exe");
-      // A custom bin dir the service cannot see, with the alias releases before the migration wrote.
-      const t4 = path.join(root, "custom bin", "t4.cmd");
+      const exe = (version: string) => path.join(versionsDir, version, "n9.exe");
+      // A custom bin dir the service cannot see.
       const n9 = path.join(root, "custom bin", "n9.cmd");
       for (const version of ["1.0.0", "2.0.0"])
-        yield* installVersion(versionsDir, version, "t4.exe");
-      yield* fs.makeDirectory(path.dirname(t4), { recursive: true });
-      yield* fs.writeFileString(t4, `@echo off\r\n"${exe("1.0.0")}" %*`);
-      yield* fs.writeFileString(n9, '@echo off\r\n"%~dp0t4.cmd" %*');
-      yield* fs.writeFileString(path.join(baseDir, "runtime", "launchers"), `${t4}\r\n`);
+        yield* installVersion(versionsDir, version, "n9.exe");
+      yield* fs.makeDirectory(path.dirname(n9), { recursive: true });
+      yield* fs.writeFileString(n9, `@echo off\r\n"${exe("1.0.0")}" %*`);
+      yield* fs.writeFileString(path.join(baseDir, "runtime", "launchers"), `${n9}\r\n`);
       const update = (targetVersion: string) =>
         ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion }).pipe(
           Effect.provideService(HostProcess.Environment, {}),
@@ -412,7 +396,6 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
 
       yield* update("2.0.0");
       assert.equal(yield* n9Target, exe("2.0.0"));
-      assert.equal(yield* fs.readFileString(t4), WINDOWS_FORWARDING_SHIM);
 
       const removed = yield* prunePinnedRuntimes({ baseDir, keep: [] }).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, unrelatedProcesses),
@@ -421,29 +404,27 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       );
       assert.deepStrictEqual(removed, ["1.0.0"]);
 
-      yield* installVersion(versionsDir, "3.0.0", "t4.exe");
+      yield* installVersion(versionsDir, "3.0.0", "n9.exe");
       yield* update("3.0.0");
       assert.equal(yield* n9Target, exe("3.0.0"));
-      assert.equal(yield* fs.readFileString(t4), WINDOWS_FORWARDING_SHIM);
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
-  it.effect("moves n9 again on a second self-update when only t4 was recorded", () =>
+  it.effect("moves a recorded n9 again on a second self-update", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t4-update-" }));
-      const baseDir = path.join(root, ".t4");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t4");
-      const t4 = path.join(root, "custom/bin/t4");
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "n9-update-" }));
+      const baseDir = path.join(root, ".n9");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "n9");
       const n9 = path.join(root, "custom/bin/n9");
       for (const file of [exe("1.0.0"), exe("2.0.0"), exe("3.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
       }
-      yield* fs.makeDirectory(path.dirname(t4), { recursive: true });
-      yield* fs.writeFileString(t4, posixLauncherScript(exe("1.0.0")), { mode: 0o755 });
-      yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${t4}\n`);
+      yield* fs.makeDirectory(path.dirname(n9), { recursive: true });
+      yield* fs.writeFileString(n9, posixLauncherScript(exe("1.0.0")), { mode: 0o755 });
+      yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${n9}\n`);
       const update = (targetVersion: string) =>
         ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion }).pipe(
           Effect.provideService(HostProcess.Environment, { HOME: root, PATH: "/usr/bin" }),
@@ -451,10 +432,8 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
 
       yield* update("2.0.0");
       assert.equal(yield* readPosixLauncherTarget(n9), exe("2.0.0"));
-      assert.equal(yield* fs.readLink(t4), "n9");
       yield* update("3.0.0");
       assert.equal(yield* readPosixLauncherTarget(n9), exe("3.0.0"));
-      assert.equal(yield* fs.readLink(t4), "n9");
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
@@ -462,12 +441,12 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-update-" });
-      const baseDir = path.join(root, ".t4");
-      const installed = path.join(root, ".local/bin/t4");
-      const onPath = path.join(root, "bin/t4");
-      const foreign = path.join(root, "other-home/runtime/versions/1.0.0/t4");
-      const target = path.join(baseDir, "runtime/versions/2.0.0/t4");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-update-" });
+      const baseDir = path.join(root, ".n9");
+      const installed = path.join(root, ".local/bin/n9");
+      const onPath = path.join(root, "bin/n9");
+      const foreign = path.join(root, "other-home/runtime/versions/1.0.0/n9");
+      const target = path.join(baseDir, "runtime/versions/2.0.0/n9");
       for (const file of [installed, foreign, target]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "user-owned file");
@@ -494,7 +473,7 @@ it.layer(NodeServices.layer)("legacy launcher log", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-legacy-log-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-legacy-log-" });
       const log = path.join(root, "logs/boot-service.log");
       const plist = path.join(root, "Library/LaunchAgents", BOOT_SERVICE_PLIST_FILE);
       yield* fs.makeDirectory(path.dirname(log), { recursive: true });

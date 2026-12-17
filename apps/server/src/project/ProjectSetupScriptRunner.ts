@@ -73,7 +73,7 @@ export interface ProjectSetupScriptRunnerInput {
   readonly projectCwd?: string;
   readonly worktreePath: string;
   readonly trigger?: "setup" | "settle" | "turn-end";
-  /** Selects the saved action named by `t4.json`'s `runOnTurnEnd` script; only for `turn-end`. */
+  /** Selects the saved action named by `n9.json`'s `runOnTurnEnd` script; only for `turn-end`. */
   readonly gateScriptName?: string;
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly project?: {
@@ -139,11 +139,11 @@ export class ProjectSetupScriptRunner extends Context.Service<
       input: ProjectSetupScriptRunnerInput,
     ) => Effect.Effect<ProjectSetupScriptRunnerResult, ProjectSetupScriptRunnerError>;
   }
->()("t4/project/ProjectSetupScriptRunner") {}
+>()("n9/project/ProjectSetupScriptRunner") {}
 
 /** @public */
 // Random per-run tokens prevent script output from spoofing completion.
-const COMPLETION_SENTINEL_PREFIX = "__T4_SETUP_DONE__";
+const COMPLETION_SENTINEL_PREFIX = "__N9_SETUP_DONE__";
 const OUTPUT_LINE_MAX_LENGTH = 400;
 const PARTIAL_LINE_MAX_LENGTH = 4_096;
 
@@ -192,7 +192,7 @@ function resolveCompletionShell(shell: string): CompletionShell | null {
 const utf8 = new TextEncoder();
 // Canonical TTY input (before a line editor starts reading) caps a line below 1 KiB on Linux.
 const POSIX_MAX_LINE_BYTES = 1_023;
-const POSIX_APPEND = '__t4_command="$__t4_command"';
+const POSIX_APPEND = '__n9_command="$__n9_command"';
 
 function encodePosixScript(text: string): string {
   let encoded = "";
@@ -214,13 +214,13 @@ function wrapPosixCommand(command: string, sentinel: string): string {
   const normalized = command.replace(/\r\n/g, "\n");
   // The `_` suffix keeps trailing newlines; the subshell contains exits and syntax errors.
   const evaluate = (payload: string) =>
-    `( __t4_command=$(printf '%b_' ${payload}); eval "\${__t4_command%_}" ); printf '\\n${sentinel}%s\\n' "$?"`;
+    `( __n9_command=$(printf '%b_' ${payload}); eval "\${__n9_command%_}" ); printf '\\n${sentinel}%s\\n' "$?"`;
   const inline = evaluate(`'${encodePosixScript(normalized)}'`);
   if (utf8.encode(` ${inline}\r`).byteLength <= POSIX_MAX_LINE_BYTES) return inline;
 
   const maxChunkBytes = POSIX_MAX_LINE_BYTES - utf8.encode(` ${POSIX_APPEND}''\r`).byteLength;
   const lines: string[] = [];
-  let prefix = "__t4_command=";
+  let prefix = "__n9_command=";
   let chunk = "";
   let chunkBytes = 0;
   for (const character of normalized) {
@@ -235,7 +235,7 @@ function wrapPosixCommand(command: string, sentinel: string): string {
     chunk += encoded;
     chunkBytes += bytes;
   }
-  lines.push(`${prefix}'${chunk}'`, `${evaluate('"$__t4_command"')}; unset __t4_command`);
+  lines.push(`${prefix}'${chunk}'`, `${evaluate('"$__n9_command"')}; unset __n9_command`);
   // The leading space gives every line the history suppression a short command gets.
   return lines.join("\r ");
 }
@@ -248,7 +248,7 @@ function wrapCommandForCompletion(
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
     case "powershell":
-      return `$global:LASTEXITCODE = $null; & {\r${body}\r}; if ($null -ne $LASTEXITCODE) { $__t4c = $LASTEXITCODE } elseif ($?) { $__t4c = 0 } else { $__t4c = 1 }; Write-Host "${sentinel}$__t4c"`;
+      return `$global:LASTEXITCODE = $null; & {\r${body}\r}; if ($null -ne $LASTEXITCODE) { $__n9c = $LASTEXITCODE } elseif ($?) { $__n9c = 0 } else { $__n9c = 1 }; Write-Host "${sentinel}$__n9c"`;
     case "fish":
       return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
@@ -258,11 +258,11 @@ function wrapCommandForCompletion(
       // Nu resolves imports before running cd; source a file rooted in the worktree.
       return [
         "$env.LAST_EXIT_CODE = 0",
-        "let __t4f = try { mktemp --tmpdir-path $env.T4CODE_WORKTREE_PATH --suffix .nu .t4-setup-XXXXXXXX } catch {|e| print -e $e.msg; null }",
-        `if $__t4f == null { $env.LAST_EXIT_CODE = 1 } else { try { [$"rm --permanent ($__t4f | to nuon)" "${escaped}"] | str join (char newline) | save --force --raw $__t4f; ^$nu.current-exe --login --commands $"cd $env.T4CODE_WORKTREE_PATH; source ($__t4f | to nuon)" } catch {|e| if $e != null and $e.exit_code? == null { print -e $e.msg }; if $env.LAST_EXIT_CODE == 0 { $env.LAST_EXIT_CODE = 1 } } }`,
-        "let __t4c = $env.LAST_EXIT_CODE",
-        "try { if $__t4f != null and ($__t4f | path exists) { rm --permanent $__t4f } } catch {|e| print -e $e.msg }",
-        `print $"\\n${sentinel}($__t4c)"`,
+        "let __n9f = try { mktemp --tmpdir-path $env.N9CODE_WORKTREE_PATH --suffix .nu .n9-setup-XXXXXXXX } catch {|e| print -e $e.msg; null }",
+        `if $__n9f == null { $env.LAST_EXIT_CODE = 1 } else { try { [$"rm --permanent ($__n9f | to nuon)" "${escaped}"] | str join (char newline) | save --force --raw $__n9f; ^$nu.current-exe --login --commands $"cd $env.N9CODE_WORKTREE_PATH; source ($__n9f | to nuon)" } catch {|e| if $e != null and $e.exit_code? == null { print -e $e.msg }; if $env.LAST_EXIT_CODE == 0 { $env.LAST_EXIT_CODE = 1 } } }`,
+        "let __n9c = $env.LAST_EXIT_CODE",
+        "try { if $__n9f != null and ($__n9f | path exists) { rm --permanent $__n9f } } catch {|e| print -e $e.msg }",
+        `print $"\\n${sentinel}($__n9c)"`,
       ].join("; ");
     }
     case "posix":
@@ -557,7 +557,7 @@ export const make = Effect.gen(function* () {
       // Before client attachment, truecolor probes wait for terminal replies nobody can send.
       COLORTERM: "",
       // Project scripts keep the default shell; the preference is for interactive terminals only.
-      T4CODE_TERMINAL_SHELL: "",
+      N9CODE_TERMINAL_SHELL: "",
     };
     const observe = input.observeCompletion;
     const completionToken = observe ? (yield* random.uuidV4()).replaceAll("-", "") : null;

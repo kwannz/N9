@@ -10,8 +10,10 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 // AppImage mounts change each run; the launcher must mount the image itself.
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
-// Kept word for word: every build, older ones included, recognizes its own launchers by it.
-export const MARKER = "Written by T4: runs the desktop app's bundled t4 CLI.";
+// Kept word for word: every build recognizes its own launchers by it.
+export const MARKER = "Written by N9: runs the desktop app's bundled n9 CLI.";
+
+export const isAppWritten = (content: string) => content.includes(MARKER);
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
@@ -31,14 +33,14 @@ export type CliShimTarget =
 export const renderCliShim = (input: {
   readonly target: CliShimTarget;
   readonly shimPath: string;
-  readonly t4Home: string;
+  readonly n9Home: string;
 }) => {
   const { target } = input;
   if (target.kind === "windows") {
-    const utf8 = [target.executable, target.entry, input.shimPath, input.t4Home].some((value) =>
+    const utf8 = [target.executable, target.entry, input.shimPath, input.n9Home].some((value) =>
       [...value].some((character) => character.codePointAt(0)! > 0x7f),
     );
-    const restore = utf8 ? ["chcp %t4_codepage% >nul"] : [];
+    const restore = utf8 ? ["chcp %n9_codepage% >nul"] : [];
     return [
       "@echo off",
       `rem ${MARKER}`,
@@ -47,15 +49,15 @@ export const renderCliShim = (input: {
       // Ctrl-C skips codepage restoration, so switch to UTF-8 only for non-ASCII install paths.
       ...(utf8
         ? [
-            `for /f "tokens=2 delims=:." %%c in ('chcp') do set "t4_codepage=%%c"`,
+            `for /f "tokens=2 delims=:." %%c in ('chcp') do set "n9_codepage=%%c"`,
             "chcp 65001 >nul",
           ]
         : []),
-      `set "T4CODE_CLI_PATH=${cmdText(input.shimPath)}"`,
-      `if not defined T4CODE_HOME set "T4CODE_HOME=${cmdText(input.t4Home)}"`,
+      `set "N9CODE_CLI_PATH=${cmdText(input.shimPath)}"`,
+      `if not defined N9CODE_HOME set "N9CODE_HOME=${cmdText(input.n9Home)}"`,
       'set "ELECTRON_RUN_AS_NODE=1"',
       // Electron's Windows executable starts without stdin; this tells the CLI to reopen the console.
-      'set "T4CODE_DESKTOP_CLI_LAUNCHER=1"',
+      'set "N9CODE_DESKTOP_CLI_LAUNCHER=1"',
       // A goto, not a parenthesized block: "Program Files (x86)" would close the block early.
       `if exist ${cmdWord(target.executable)} goto run`,
       ...restore,
@@ -63,18 +65,18 @@ export const renderCliShim = (input: {
       "exit /b 127",
       ":run",
       `${cmdWord(target.executable)} ${cmdWord(target.entry)} %*`,
-      'set "t4_exit=%ERRORLEVEL%"',
+      'set "n9_exit=%ERRORLEVEL%"',
       ...restore,
-      "exit /b %t4_exit%",
+      "exit /b %n9_exit%",
       "",
     ].join("\r\n");
   }
   const header = [
     "#!/bin/sh",
     `# ${MARKER}`,
-    `export T4CODE_CLI_PATH=${shellWord(input.shimPath)}`,
-    `home=${shellWord(input.t4Home)}`,
-    'export T4CODE_HOME="${T4CODE_HOME:-$home}"',
+    `export N9CODE_CLI_PATH=${shellWord(input.shimPath)}`,
+    `home=${shellWord(input.n9Home)}`,
+    'export N9CODE_HOME="${N9CODE_HOME:-$home}"',
     "export ELECTRON_RUN_AS_NODE=1",
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
@@ -161,19 +163,12 @@ export const renderCliShim = (input: {
   ].join("\n");
 };
 
-/** The launcher `n9` runs. Older builds wrote it as `t4`, which now forwards to it. */
+/** The launcher `n9` runs. */
 export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
   environment.path.join(
     environment.baseDir,
     "bin",
     environment.platform === "win32" ? "n9.cmd" : "n9",
-  );
-
-export const legacyLauncherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
-  environment.path.join(
-    environment.baseDir,
-    "bin",
-    environment.platform === "win32" ? "t4.cmd" : "t4",
   );
 
 export const install = Effect.gen(function* () {
@@ -194,11 +189,11 @@ export const install = Effect.gen(function* () {
         }),
         onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
       });
-  const content = renderCliShim({ target, shimPath, t4Home: environment.baseDir });
+  const content = renderCliShim({ target, shimPath, n9Home: environment.baseDir });
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
+    if (Option.isSome(existing) && !isAppWritten(existing.value)) {
       yield* logWarning("leaving an n9 launcher the app did not write", { shimPath });
       return Option.none<string>();
     }
@@ -209,26 +204,6 @@ export const install = Effect.gen(function* () {
       yield* fs.writeFileString(staging, content, { mode: 0o755 });
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed n9 launcher", { shimPath });
-    }
-    // `t4` forwards to `n9`, so links and scripts made by older builds keep working. Only a file
-    // an app wrote (it carries the marker) or a link is replaced.
-    const legacy = legacyLauncherPath(environment);
-    const legacyLink = yield* fs.readLink(legacy).pipe(Effect.option);
-    const legacyContent = yield* fs.readFileString(legacy).pipe(Effect.option);
-    const legacyExists = yield* fs.exists(legacy).pipe(Effect.orElseSucceed(() => true));
-    const replaceable =
-      (!legacyExists && Option.isNone(legacyLink)) ||
-      Option.isSome(legacyLink) ||
-      (Option.isSome(legacyContent) && legacyContent.value.includes(MARKER));
-    if (windows) {
-      const forward = `@echo off\r\nrem ${MARKER}\r\n"%~dp0n9.cmd" %*\r\n`;
-      if (replaceable && Option.getOrUndefined(legacyContent) !== forward) {
-        yield* fs.writeFileString(legacy, forward);
-      }
-    } else if (replaceable && Option.getOrUndefined(legacyLink) !== "n9") {
-      const staging = `${legacy}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
-      yield* fs.symlink("n9", staging);
-      yield* fs.rename(staging, legacy);
     }
     return Option.some(shimPath);
   }).pipe(

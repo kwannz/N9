@@ -2,17 +2,17 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 test(
   "Appearance reflects new edits after the environment theme directory is restored",
   WEB,
-  async ({ t4, app, screen }) => {
-    await t4.project("theme-directory");
-    const themes = `${T4_HOME}/userdata/themes`;
-    const previous = `${T4_HOME}/themes-before-restore`;
-    const restored = `${T4_HOME}/themes-to-restore`;
+  async ({ n9, app, screen }) => {
+    await n9.project("theme-directory");
+    const themes = `${N9_HOME}/userdata/themes`;
+    const previous = `${N9_HOME}/themes-before-restore`;
+    const restored = `${N9_HOME}/themes-to-restore`;
     const file = "restore-fixture.json";
     const contents = (name: string) =>
       JSON.stringify({
@@ -30,7 +30,7 @@ test(
       }),
     );
     try {
-      await t4.open("/settings/appearance");
+      await n9.open("/settings/appearance");
       await screen.getByRole("button", "Use Original Palette theme", { exact: true }).waitFor();
       await runPromise(
         Effect.gen(function* () {

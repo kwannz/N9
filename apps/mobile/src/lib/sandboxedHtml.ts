@@ -1,7 +1,7 @@
 /** The server's inline-HTML policy (`Content-Security-Policy: sandbox …`) as an iframe sandbox. */
 export const HTML_SANDBOX = "allow-scripts allow-forms allow-popups allow-downloads";
 
-export const SANDBOXED_HTML_OVERFLOW_MESSAGE = "t4-html-render-overflow";
+export const SANDBOXED_HTML_OVERFLOW_MESSAGE = "n9-html-render-overflow";
 
 const escapeAttribute = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 

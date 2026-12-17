@@ -115,7 +115,7 @@ const summaryText = [
   '<room-data-6666666666666666 author="red" kind="excerpt">',
   "excerpt body",
   "</room-data-6666666666666666>",
-  "- omitted message pointers: room:a, room:b; fetch with t4_thread_read.",
+  "- omitted message pointers: room:a, room:b; fetch with n9_thread_read.",
   "</summary_excerpt>",
   "<omitted>2 summary items omitted</omitted>",
   "</room_summary>",
@@ -662,7 +662,7 @@ describe("re-exported client-runtime parsing helpers", () => {
     });
     expect(
       parseOmittedSummaryPointers(
-        "- omitted message pointers: room:1, room:2; fetch with t4_thread_read",
+        "- omitted message pointers: room:1, room:2; fetch with n9_thread_read",
       ),
     ).toEqual(["room:1", "room:2"]);
   });

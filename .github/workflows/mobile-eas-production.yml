@@ -76,7 +76,7 @@ permissions:
 jobs:
   production:
     name: EAS ${{ inputs.profile || 'production' }} ${{ github.event_name == 'push' && 'auto' || inputs.mode }}
-    if: github.repository == 'pingdotgg/t4code'
+    if: github.repository == 'pingdotgg/n9code'
     runs-on: blacksmith-8vcpu-ubuntu-2404
     # Serialize runs so OTAs publish in merge order. GitHub keeps at most one
     # queued job per group, so a burst of merges collapses into one run of the
@@ -176,11 +176,11 @@ jobs:
           import { appendFileSync, readFileSync } from "node:fs";
           import { parseEnv } from "node:util";
           const env = parseEnv(readFileSync(".env.local", "utf8"));
-          const googleServicesFile = env.T4CODE_ANDROID_GOOGLE_SERVICES_FILE;
+          const googleServicesFile = env.N9CODE_ANDROID_GOOGLE_SERVICES_FILE;
           if (!googleServicesFile) {
-            throw new Error("T4CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the production environment");
+            throw new Error("N9CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the production environment");
           }
-          appendFileSync(process.env.GITHUB_ENV, `T4CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
+          appendFileSync(process.env.GITHUB_ENV, `N9CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
           NODE
 
       # Only so the versions and fingerprints below are read from the tree that
@@ -206,8 +206,8 @@ jobs:
           MOBILE_BUILD_PROFILE: ${{ inputs.profile || 'production' }}
         run: |
           if [ "$MOBILE_BUILD_PROFILE" = "testflight" ]; then
-            T4CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T4CODE_MOBILE_VERSION')"
-            export T4CODE_MOBILE_VERSION
+            N9CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.N9CODE_MOBILE_VERSION')"
+            export N9CODE_MOBILE_VERSION
           fi
           version="$(npx expo config --json --type public | jq -r '.version')"
           {
@@ -228,8 +228,8 @@ jobs:
           MOBILE_BUILD_PROFILE: ${{ inputs.profile || 'production' }}
         run: |
           if [ "$MOBILE_BUILD_PROFILE" = "testflight" ]; then
-            T4CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T4CODE_MOBILE_VERSION')"
-            export T4CODE_MOBILE_VERSION
+            N9CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.N9CODE_MOBILE_VERSION')"
+            export N9CODE_MOBILE_VERSION
           fi
           version="$(npx expo config --json --type public | jq -r '.version')"
           hash="$(eas fingerprint:generate --platform ios --environment production --json --non-interactive | sed -n '/^{/,$p' | jq -er '.hash | select(type == "string" and length > 0)')"
@@ -289,8 +289,8 @@ jobs:
           OTA_MESSAGE: ${{ inputs.message || format('Production OTA ({0})', github.sha) }}
         run: |
           if [ "$MOBILE_BUILD_PROFILE" = "testflight" ]; then
-            T4CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T4CODE_MOBILE_VERSION')"
-            export T4CODE_MOBILE_VERSION
+            N9CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.N9CODE_MOBILE_VERSION')"
+            export N9CODE_MOBILE_VERSION
           fi
           eas update \
             --channel production \
@@ -315,10 +315,10 @@ jobs:
           for target in ios:production ios:testflight android:production; do
             platform="${target%%:*}"
             profile="${target#*:}"
-            unset T4CODE_MOBILE_VERSION
+            unset N9CODE_MOBILE_VERSION
             if [ "$profile" = "testflight" ]; then
-              T4CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.T4CODE_MOBILE_VERSION')"
-              export T4CODE_MOBILE_VERSION
+              N9CODE_MOBILE_VERSION="$(node -p 'require("./eas.json").build.testflight.env.N9CODE_MOBILE_VERSION')"
+              export N9CODE_MOBILE_VERSION
             fi
             version="$(npx expo config --json --type public | jq -r '.version')"
             # eas-cli prints an environment-loaded notice to stdout before the

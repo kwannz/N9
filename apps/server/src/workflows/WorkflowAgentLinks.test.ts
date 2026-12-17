@@ -82,11 +82,11 @@ const page = (
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
     const there = peer({
-      t4_project_list: [
+      n9_project_list: [
         { projects: [{ id: "p-other", workspaceRoot: "/work/other" }], nextCursor: 1 },
         { projects: [{ id: "p-app", workspaceRoot: "/work/app" }], nextCursor: null },
       ],
-      t4_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
+      n9_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
     });
     const options = {
       workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
@@ -140,9 +140,9 @@ it.effect("registers a folder that is not a project there yet", () =>
       ["C:\\work\\app", "app"],
     ]) {
       const there = peer({
-        t4_project_list: [{ projects: [], nextCursor: null }],
-        t4_project_create: [{ id: "p-new", workspaceRoot: project }],
-        t4_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
+        n9_project_list: [{ projects: [], nextCursor: null }],
+        n9_project_create: [{ id: "p-new", workspaceRoot: project }],
+        n9_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
       });
       yield* Effect.provide(
         Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -153,9 +153,9 @@ it.effect("registers a folder that is not a project there yet", () =>
       assert.deepStrictEqual(
         there.calls.map((call) => [call.tool, call.arguments.projectId ?? call.arguments.title]),
         [
-          ["t4_project_list", undefined],
-          ["t4_project_create", title],
-          ["t4_thread_launch", "p-new"],
+          ["n9_project_list", undefined],
+          ["n9_project_create", title],
+          ["n9_thread_launch", "p-new"],
         ],
       );
     }
@@ -179,12 +179,12 @@ it.effect("does not start anything while a policy turns links off", () =>
 it.effect("waits in pieces, rides out a dropped route, and returns the output and reply", () =>
   Effect.gen(function* () {
     const there = peer({
-      t4_thread_wait: [
+      n9_thread_wait: [
         { ...waited, timedOut: true },
         new OrchestratorMcpFailure({ code: "orchestration_error", message: "unreachable" }),
         { ...waited, timedOut: false, output: { branch: "fix/1" } },
       ],
-      t4_thread_read: [
+      n9_thread_read: [
         run("completed"),
         {
           recentRuns: [],
@@ -217,7 +217,7 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
       reply: "Done, pushed.",
       output: { branch: "fix/1" },
     });
-    assert.equal(there.calls.filter((call) => call.tool === "t4_thread_wait").length, 3);
+    assert.equal(there.calls.filter((call) => call.tool === "n9_thread_wait").length, 3);
   }),
 );
 
@@ -233,10 +233,10 @@ it.effect("a restarted turn there gives the result of the turn that continued it
         { runId: "turn-1", status: "interrupted" },
       ];
       const there = peer({
-        t4_thread_wait: [
+        n9_thread_wait: [
           { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
         ],
-        t4_thread_read: [
+        n9_thread_read: [
           { recentRuns: history.slice(0, 50), items: [] },
           page([assistant(3, "turn-2", "Done, pushed.")]),
         ],
@@ -260,9 +260,9 @@ it.effect("a restarted turn there gives the result of the turn that continued it
 it.effect("a turn someone stopped there is stopped, and a refused link fails at once", () =>
   Effect.gen(function* () {
     const stopped = peer({
-      t4_thread_wait: [{ ...waited, timedOut: false }],
-      t4_thread_read: [run("interrupted")],
-      t4_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
+      n9_thread_wait: [{ ...waited, timedOut: false }],
+      n9_thread_read: [run("interrupted")],
+      n9_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -281,7 +281,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     assert.deepInclude(stopped.calls.at(-1)?.arguments, { threadId: "thread-1", runId: "turn-1" });
 
     const revoked = peer({
-      t4_thread_wait: [
+      n9_thread_wait: [
         new OrchestratorMcpFailure({ code: "capability_denied", message: "link revoked" }),
       ],
     });
@@ -299,7 +299,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
 it.effect("a turn that ended without its result is waited past until a later turn gives it", () =>
   Effect.gen(function* () {
     const there = peer({
-      t4_thread_wait: [
+      n9_thread_wait: [
         // The turn ended. The agent is waiting to be woken, and has submitted nothing.
         { ...waited, timedOut: false },
         // Quiet for five minutes, in 45 s pieces. A turn that woke in between is under way...
@@ -307,7 +307,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
         // ...so the wait starts over, and that turn submits.
         { ...waited, timedOut: false, output: { head: "abc" } },
       ],
-      t4_thread_read: [
+      n9_thread_read: [
         run("completed"),
         { recentRuns: [{ runId: "turn-2", status: "running" }], items: [] },
         { recentRuns: [], hasMore: false, nextPosition: null, items: [] },
@@ -322,7 +322,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
       there.layer,
     ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     assert.deepStrictEqual(result.output, { head: "abc" });
-    const waits = there.calls.filter((call) => call.tool === "t4_thread_wait");
+    const waits = there.calls.filter((call) => call.tool === "n9_thread_wait");
     assert.isTrue(waits.slice(1).every((call) => call.arguments.untilOutput === true));
     assert.isTrue(waits.every((call) => Number(call.arguments.timeoutMs) <= 45_000));
   }),
@@ -331,11 +331,11 @@ it.effect("a turn that ended without its result is waited past until a later tur
 it.effect("a thread that stays quiet gives the turn back without a result", () =>
   Effect.gen(function* () {
     const there = peer({
-      t4_thread_wait: [
+      n9_thread_wait: [
         { ...waited, timedOut: false },
         ...Array.from({ length: 7 }, () => ({ ...waited, timedOut: true })),
       ],
-      t4_thread_read: [
+      n9_thread_read: [
         run("completed"),
         // Nothing has run since the turn the step knows.
         run("completed"),
@@ -365,7 +365,7 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
     ] as const;
     for (const { code, ended, final } of cases) {
       const there = peer({
-        t4_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
+        n9_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
       });
       const stop = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.interrupt("thread-1", "env-b", "turn-1", { once: true }),

@@ -26,7 +26,7 @@ interface RecordedRegistration {
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const HANDLER_PATH = "/home/alice/.local/share/com.n9tools.N9/open-url";
 const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
-  appImagePath: "/home/alice/Applications/T4-Code.AppImage",
+  appImagePath: "/home/alice/Applications/N9-Code.AppImage",
   executablePath: process.execPath,
   pid: process.pid,
 });
@@ -36,11 +36,11 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
     platform: "linux",
     isPackaged: true,
     isDevelopment: false,
-    displayName: "T4 (Alpha)",
+    displayName: "N9 (Alpha)",
     linuxDesktopEntryName: "com.n9tools.N9.desktop",
     linuxApplicationsDir: "/home/alice/.local/share/applications",
     desktopLauncherPath: Option.none(),
-    appImagePath: Option.some("/home/alice/Applications/T4-Code.AppImage"),
+    appImagePath: Option.some("/home/alice/Applications/N9-Code.AppImage"),
     path,
     ...overrides,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
@@ -199,15 +199,15 @@ const emptyRecording = (): RecordedRegistration => ({
 
 describe("DesktopLinuxUrlHandler", () => {
   it.each([
-    { from: "T4-Code-0.1.8-x86_64.AppImage", to: "T4-Code-x86_64.AppImage", restored: true },
-    { from: "T4-Code-x86_64.AppImage", to: "T4-Code-x86_64.AppImage", restored: false },
+    { from: "N9-Code-0.1.8-x86_64.AppImage", to: "N9-Code-x86_64.AppImage", restored: true },
+    { from: "N9-Code-x86_64.AppImage", to: "N9-Code-x86_64.AppImage", restored: false },
   ])("finds the launch path an update from $from to $to removed", ({ from, to, restored }) => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-        displayName: "T4 (Beta)",
+        displayName: "N9 (Beta)",
         execTarget: previous,
-        schemes: ["n9", "t4code"],
+        schemes: ["n9", "n9code"],
       });
       assert.equal(
         DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
@@ -236,7 +236,7 @@ describe("DesktopLinuxUrlHandler", () => {
         assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
         assert.include(
           recorded.files[0]?.content,
-          "MimeType=x-scheme-handler/n9;x-scheme-handler/t4code;",
+          "MimeType=x-scheme-handler/n9;x-scheme-handler/n9code;",
         );
         assert.deepEqual(recorded.commands, [
           {
@@ -249,7 +249,7 @@ describe("DesktopLinuxUrlHandler", () => {
               "default",
               "com.n9tools.N9.desktop",
               "x-scheme-handler/n9",
-              "x-scheme-handler/t4code",
+              "x-scheme-handler/n9code",
             ],
           },
         ]);
@@ -278,9 +278,9 @@ describe("DesktopLinuxUrlHandler", () => {
       assert.include(
         recorded.files[0]?.content,
         DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-          displayName: "T4 (Alpha)",
+          displayName: "N9 (Alpha)",
           execTarget: process.execPath,
-          schemes: ["n9", "t4code"],
+          schemes: ["n9", "n9code"],
           iconPath: "/home/alice/.local/share/icons/com.n9tools.N9.desktop.png",
         }),
       );

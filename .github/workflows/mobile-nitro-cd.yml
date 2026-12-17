@@ -1,7 +1,7 @@
 name: Mobile Nitro CD
 
 # On pushes to main that affect apps/mobile-nitro, uploads the Nitro UI iOS app
-# (com.t4tools.nitrotrial) to TestFlight and builds the Android release APK as a
+# (com.n9tools.nitrotrial) to TestFlight and builds the Android release APK as a
 # workflow artifact. A manual dispatch builds either platform or both. A push
 # that leaves the iOS app's native inputs and JavaScript bundle as the last
 # upload had them uploads nothing.
@@ -21,9 +21,9 @@ on:
       - apps/mobile/deps/**
       - apps/mobile/src/features/browser/preview-stream.browser.ts
       - apps/mobile/src/features/devices/device-stream.browser.ts
-      - apps/mobile/modules/t4-highlights/**
-      - apps/mobile/modules/t4-terminal/**
-      - apps/mobile/modules/t4-preview-tunnel/ios/T4SocksListener.swift
+      - apps/mobile/modules/n9-highlights/**
+      - apps/mobile/modules/n9-terminal/**
+      - apps/mobile/modules/n9-preview-tunnel/ios/N9SocksListener.swift
       - native/libghostty-vt/**
       - .github/workflows/mobile-nitro-cd.yml
       - .github/scripts/asc-next-build-number.*
@@ -52,7 +52,7 @@ permissions:
 jobs:
   ios-testflight:
     name: iOS TestFlight
-    if: github.repository == 'pingdotgg/t4code' && (github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'all')
+    if: github.repository == 'pingdotgg/n9code' && (github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'all')
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 60
     permissions:
@@ -80,7 +80,7 @@ jobs:
             exit 1
           fi
 
-      # Full checkout: Modules/T4Terminal/Vendor symlinks to apps/mobile/modules/t4-terminal/Vendor/*.a.
+      # Full checkout: Modules/N9Terminal/Vendor symlinks to apps/mobile/modules/n9-terminal/Vendor/*.a.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -106,14 +106,14 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@n9tools/mobile-nitro...
 
-      - name: Cache T4Markdown vendor
+      - name: Cache N9Markdown vendor
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/mobile-nitro/Modules/T4Markdown/vendor
-          key: nitro-t4markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T4Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+          path: apps/mobile-nitro/Modules/N9Markdown/vendor
+          key: nitro-n9markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/N9Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
 
       - name: Cache SwiftPM SourcePackages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -172,7 +172,7 @@ jobs:
       - name: Compute next TestFlight build number
         id: build_number
         env:
-          ASC_BUNDLE_ID: com.t4tools.nitrotrial
+          ASC_BUNDLE_ID: com.n9tools.nitrotrial
           PBXPROJ_PATH: apps/mobile-nitro/ios/ReactNitro.xcodeproj/project.pbxproj
           BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
           APPLE_API_KEY_PATH: ${{ env.NITRO_ASC_KEY_PATH }}
@@ -223,7 +223,7 @@ jobs:
         if: steps.shipped.outputs.unchanged != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/Library/Caches/t4-nitro-xcode-cas
+          path: ~/Library/Caches/n9-nitro-xcode-cas
           key: nitro-ios-xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release.outputs.native }}
           restore-keys: |
             nitro-ios-xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-
@@ -255,7 +255,7 @@ jobs:
             AppIdentifierPrefix="${team_id}." \
             CURRENT_PROJECT_VERSION="$NEXT_BUILD" \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_CAS_PATH="$HOME/Library/Caches/t4-nitro-xcode-cas"
+            COMPILATION_CACHE_CAS_PATH="$HOME/Library/Caches/n9-nitro-xcode-cas"
 
       - name: Export and upload to TestFlight
         if: steps.shipped.outputs.unchanged != 'true' && (github.event_name == 'push' || inputs.upload)
@@ -299,7 +299,7 @@ jobs:
 
           {
             echo "### Nitro iOS TestFlight upload"
-            echo "- Bundle ID: \`com.t4tools.nitrotrial\`"
+            echo "- Bundle ID: \`com.n9tools.nitrotrial\`"
             echo "- Build number: \`$NEXT_BUILD\`"
             echo "- Commit: \`$GITHUB_SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -333,7 +333,7 @@ jobs:
 
   android-apk:
     name: Android Release APK
-    if: github.repository == 'pingdotgg/t4code' && (github.event_name == 'push' || inputs.platform == 'android' || inputs.platform == 'all')
+    if: github.repository == 'pingdotgg/n9code' && (github.event_name == 'push' || inputs.platform == 'android' || inputs.platform == 'all')
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:
@@ -354,7 +354,7 @@ jobs:
 
       - name: Prepare Android build cache
         run: |
-          cache="$HOME/.cache/t4-nitro-android-apk"
+          cache="$HOME/.cache/n9-nitro-android-apk"
           {
             echo "GRADLE_USER_HOME=$cache/gradle"
             echo "CCACHE_DIR=$cache/ccache"
@@ -369,7 +369,7 @@ jobs:
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
           key: ${{ github.repository }}-nitro-android-apk
-          path: ~/.cache/t4-nitro-android-apk
+          path: ~/.cache/n9-nitro-android-apk
 
       - name: Configure Gradle and ccache
         run: |
@@ -391,14 +391,14 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@n9tools/mobile-nitro...
 
-      - name: Cache T4Markdown vendor
+      - name: Cache N9Markdown vendor
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/mobile-nitro/Modules/T4Markdown/vendor
-          key: nitro-t4markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T4Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+          path: apps/mobile-nitro/Modules/N9Markdown/vendor
+          key: nitro-n9markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/N9Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
 
       - name: Prepare native Android project
         run: vp run --filter @n9tools/mobile-nitro prepare:native

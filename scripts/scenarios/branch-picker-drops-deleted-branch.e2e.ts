@@ -2,13 +2,13 @@
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 test(
   "Reopening the branch picker drops a branch deleted outside N9",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const project = await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    const project = await n9.project("demo");
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
     await git("branch", "old-feature");
 
@@ -43,7 +43,7 @@ test(
       };
     });
 
-    await t4.open("/");
+    await n9.open("/");
     const picker = browser
       .locator('[data-slot="combobox-trigger"][aria-label="Branch: main"]:visible')
       .first();

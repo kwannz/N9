@@ -41,7 +41,7 @@ import {
   loadPreviewPanel,
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
-  loadThreadT4BotsPanel,
+  loadThreadN9BotsPanel,
 } from "./rightPanelSurfacePreload";
 
 const PreviewPanel = lazy(() => trackRequiredChunkLoad(loadPreviewPanel));
@@ -53,7 +53,7 @@ const FilePreviewPanel = lazy(() => trackRequiredChunkLoad(loadFilePreviewPanel)
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
-const ThreadT4BotsPanel = lazy(() => trackRequiredChunkLoad(loadThreadT4BotsPanel));
+const ThreadN9BotsPanel = lazy(() => trackRequiredChunkLoad(loadThreadN9BotsPanel));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -270,10 +270,10 @@ export function RightPanelSurfaceContent(props: {
       );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
-    case "t4-bots":
+    case "n9-bots":
       return (
         <Suspense fallback={fallback}>
-          <ThreadT4BotsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
+          <ThreadN9BotsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
         </Suspense>
       );
     case "thread":

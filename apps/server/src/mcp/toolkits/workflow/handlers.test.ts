@@ -19,7 +19,7 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as WorkflowHandlers from "./handlers.ts";
 import { WorkflowToolkit } from "./tools.ts";
 
-const fullAccess = { sessionId: "session-1", label: "t4 CLI", access: "full-access" } as const;
+const fullAccess = { sessionId: "session-1", label: "n9 CLI", access: "full-access" } as const;
 const supervised = { sessionId: "session-2", label: "Bot", access: "approval-required" } as const;
 
 const passThroughGuards: ProcessStartGuards["Service"] = ProcessStartGuards.of({
@@ -56,7 +56,7 @@ const emptyRun = { run: undefined, steps: [], references: [] } as never;
 const call = (input: Record<string, unknown>) =>
   Effect.gen(function* () {
     const toolkit = yield* WorkflowToolkit;
-    return yield* toolkit.handle("t4_workflow", input as never).pipe(
+    return yield* toolkit.handle("n9_workflow", input as never).pipe(
       Stream.unwrap,
       Stream.runCollect,
       Effect.map((parts) => parts.at(-1)?.result),
@@ -312,7 +312,7 @@ it.effect(
         const answer = (invocation: McpInvocationContext.McpInvocationScope) =>
           server
             .callTool({
-              name: "t4_workflow",
+              name: "n9_workflow",
               arguments: {
                 action: "signal",
                 runId: "run-1",
@@ -365,11 +365,11 @@ it.effect(
         ),
       );
       expect(result.refusals).toEqual([
-        "Tool 't4_workflow' not found",
-        "Tool 't4_workflow' not found",
+        "Tool 'n9_workflow' not found",
+        "Tool 'n9_workflow' not found",
       ]);
       expect(result.sent).toBe(false);
-      expect(named).toEqual(["t4 CLI"]);
+      expect(named).toEqual(["n9 CLI"]);
     }),
 );
 

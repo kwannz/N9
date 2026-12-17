@@ -4,7 +4,7 @@
 
 import { it as effectIt } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@n9tools/contracts";
-import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
+import { N9_HARNESS_DRIVER_KIND } from "@n9tools/provider-n9/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -26,7 +26,7 @@ import {
   type ProcessStartLookup,
 } from "./startGuards.ts";
 
-// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each admission sample is a pure injected effect.
+// oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each admission sample is a pure injected effect.
 const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 const input = () => ({
@@ -61,7 +61,7 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
       disabled: { driver: "anthropic", enabled: false },
       codex: { driver: "codex" },
       harness: {
-        driver: T4_HARNESS_DRIVER_KIND,
+        driver: N9_HARNESS_DRIVER_KIND,
         config: { baseUrl: "http://x", protocol: "openai" },
       },
     },
@@ -74,7 +74,7 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
         : {
             driver:
               instanceId === "harness"
-                ? T4_HARNESS_DRIVER_KIND
+                ? N9_HARNESS_DRIVER_KIND
                 : instanceId === "claude"
                   ? "anthropic"
                   : instanceId === "pi"
@@ -307,14 +307,14 @@ describe("process start model admission", () => {
             providerInstances: {
               claude: { driver: "anthropic" },
               harness: {
-                driver: T4_HARNESS_DRIVER_KIND,
+                driver: N9_HARNESS_DRIVER_KIND,
                 config: { baseUrl: "http://x", protocol: "openai" },
               },
             },
           }),
           providerSnapshot: (instanceId) =>
             Effect.succeed({
-              driver: instanceId === "harness" ? T4_HARNESS_DRIVER_KIND : "anthropic",
+              driver: instanceId === "harness" ? N9_HARNESS_DRIVER_KIND : "anthropic",
               models: instanceId === "harness" ? [{ slug: "deepseek-pro" }] : [{ slug: "work-a" }],
             }),
           conformanceTier: (question) => {
@@ -450,7 +450,7 @@ describe("lookupFromServices", () => {
         ),
         Layer.succeed(
           ServerConfig.ServerConfig,
-          ServerConfig.ServerConfig.of({ providerStatusCacheDir: "/tmp/t4-cache" } as never),
+          ServerConfig.ServerConfig.of({ providerStatusCacheDir: "/tmp/n9-cache" } as never),
         ),
       );
       const resolved = yield* lookupFromServices().pipe(Effect.provide(layer));
@@ -489,7 +489,7 @@ describe("clarifier plan mode capability", () => {
           { driver: "claudeAgent", expected: true, show: true },
           { driver: "codex", expected: true },
           { driver: "pi", expected: false, show: true },
-          { driver: "t4", expected: false, show: true },
+          { driver: "n9", expected: false, show: true },
           { driver: "muse", expected: false, show: true },
           { driver: "kiro", expected: false, show: true },
           { driver: "fx", expected: false, show: true },
@@ -879,7 +879,7 @@ describe("interrogate model selection and reviewer seats", () => {
               providerInstances: {
                 claude: { driver: "claudeAgent" },
                 harness: {
-                  driver: T4_HARNESS_DRIVER_KIND,
+                  driver: N9_HARNESS_DRIVER_KIND,
                   config: { baseUrl: "http://x", protocol: "openai" },
                 },
               },
@@ -894,7 +894,7 @@ describe("interrogate model selection and reviewer seats", () => {
                     }
                   : instanceId === "harness"
                     ? {
-                        driver: T4_HARNESS_DRIVER_KIND,
+                        driver: N9_HARNESS_DRIVER_KIND,
                         models: [{ slug: "deepseek-pro" }],
                       }
                     : null,
@@ -1417,7 +1417,7 @@ describe("project-scoped process settings", () => {
           ),
           Layer.succeed(
             ServerConfig.ServerConfig,
-            ServerConfig.ServerConfig.of({ providerStatusCacheDir: "/tmp/t4-cache" } as never),
+            ServerConfig.ServerConfig.of({ providerStatusCacheDir: "/tmp/n9-cache" } as never),
           ),
         );
         const resolved = yield* lookupFromServices().pipe(Effect.provide(layer));

@@ -22,7 +22,7 @@ import { kiroClient } from "@n9tools/provider-kiro/client";
 import { museClient } from "@n9tools/provider-muse/client";
 import { openCodeClient } from "@n9tools/provider-opencode/client";
 import { piClient } from "@n9tools/provider-pi/client";
-import { t4HarnessClient } from "@n9tools/provider-t4/client";
+import { n9HarnessClient } from "@n9tools/provider-n9/client";
 import type { ProviderClientDefinition } from "@n9tools/provider-core/client";
 
 interface KnownDriver {
@@ -49,7 +49,7 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   museClient,
   openCodeClient,
   piClient,
-  t4HarnessClient,
+  n9HarnessClient,
   acpRegistryClient,
 ];
 
@@ -155,7 +155,7 @@ export const disallowedDriverReason = (
  * server they are ignored under any policy, which can lock launch arguments in more than one way;
  * from an instance's own variables they are ignored when the policy locks launch arguments.
  */
-const LAUNCH_OVERRIDE_VARIABLES = ["T4CODE_CODEX_LAUNCH_ARGS"] as const;
+const LAUNCH_OVERRIDE_VARIABLES = ["N9CODE_CODEX_LAUNCH_ARGS"] as const;
 
 /** The environment provider drivers launch from under the policy clients were told about. */
 export const providerHostEnvironment = (

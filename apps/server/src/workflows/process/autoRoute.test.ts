@@ -47,7 +47,7 @@ const thread = (overrides: Partial<AutoRouteThread> = {}): AutoRouteThread => ({
   ...overrides,
 });
 
-// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each auto-route sample is a pure injected effect.
+// oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each auto-route sample is a pure injected effect.
 const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 const message = (

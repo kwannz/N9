@@ -82,7 +82,7 @@ function setup(): Disposable {
   mocks.closeTab.mockReset().mockResolvedValue(undefined);
   mocks.registerWebview.mockReset().mockResolvedValue(undefined);
   mocks.getPreviewConfig.mockReset().mockResolvedValue({
-    partition: "persist:t4-preview-default",
+    partition: "persist:n9-preview-default",
     webPreferences: "contextIsolation=yes",
     preloadUrl: null,
   });

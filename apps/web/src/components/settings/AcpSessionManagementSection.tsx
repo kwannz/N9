@@ -128,7 +128,7 @@ function InstanceSessionManagement(
   const projectGeneration = useRef(0);
   const deletionsDuringList = useRef<Set<string> | null>(null);
   const ownershipDuringList = useRef<Map<string, SessionOwnership> | null>(null);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Late continuations must not act on a replaced project scope.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Late continuations must not act on a replaced project scope.
   useLayoutEffect(() => {
     return () => {
       projectGeneration.current += 1;

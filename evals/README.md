@@ -11,7 +11,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [pr-content](pr-content/)                                 | Whether PR generation describes the diff when project instructions try to redirect it.                    |
 | [voice-cleanup](voice-cleanup/)                           | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                  |
 | [test-signal](test-signal/)                               | Whether a cheap model running the test-signal check flags low-signal tests.                               |
-| [workflow-authoring](workflow-authoring/)                 | Whether a model writes a working workflow file from the `t4-workflows` skill alone.                       |
+| [workflow-authoring](workflow-authoring/)                 | Whether a model writes a working workflow file from the `n9-workflows` skill alone.                       |
 | [process-routing](process-routing/)                       | Whether a model routes a task to the right process value, including direct for trivial work.              |
 | [harness-conformance](harness-conformance/)               | Pass rates for the admission probes C1/C2/C5 on one model per vendor family.                              |
 | [harness-prompt](harness-prompt/)                         | Whether path-gated rules stay dormant until a matching read, and whether reminders are followed.          |

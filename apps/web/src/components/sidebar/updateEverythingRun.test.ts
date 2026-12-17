@@ -17,7 +17,7 @@ function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string
   vi.useFakeTimers({ now });
   const store = new Map([
     [
-      "t4code:update-everything-result:v1",
+      "n9code:update-everything-result:v1",
       JSON.stringify({
         savedAt: now,
         localVersion: null,

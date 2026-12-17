@@ -27,7 +27,7 @@ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, strin
   [ProviderDriverKind.make("cursor")]: "claude-sonnet-4-6",
   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
   [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",
-  [ProviderDriverKind.make("t4")]: "deepseek-flash",
+  [ProviderDriverKind.make("n9")]: "deepseek-flash",
 };
 
 const FILTER_THRESHOLD = 8;
@@ -192,7 +192,7 @@ export function ProviderModelsSection({
     : displayModels;
 
   // A model added or moved lands in a later commit, so each commit looks for the pending row.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- scrolls the pending model's DOM row into view once a later commit renders it
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- scrolls the pending model's DOM row into view once a later commit renders it
   useEffect(() => {
     const slug = scrollToSlugRef.current;
     if (slug === null) return;

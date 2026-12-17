@@ -1,7 +1,12 @@
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  GATEWAY_ACCOUNTS,
+  gatewayInstancePrefix,
+  isGatewayInstanceId,
   isManagedDriverAllowed,
+  REQUIRED_GATEWAY_ACCOUNT,
+  resolveProviderInstanceEnabled,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@n9tools/contracts";
@@ -12,6 +17,7 @@ import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { welcomeGuidesInstance } from "../../onboarding/welcomePage.logic";
 import { formatProviderDriverKindLabel } from "../../providerModels";
@@ -24,6 +30,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { isGatewaySignedIn } from "../settings/GatewayAccountCard";
 
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;
@@ -183,15 +190,89 @@ export function getProviderStatusMessage(
       : resolve(msg`${{ provider: providerName }} provider has limited availability.`);
 }
 
+// Gateway sign-ins write Claude Code and Codex instances, so only these drivers can switch over.
+const GATEWAY_FALLBACK_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+
+/** The signed-in gateway's instance of `status`'s driver, keeping the thread's model when offered. */
+function gatewayFallbackFor(
+  status: ServerProvider,
+  providers: ReadonlyArray<ServerProvider>,
+  enabledInstanceIds: ReadonlySet<string>,
+  currentModel: string | null,
+): { instanceId: ProviderInstanceId; model: string } | null {
+  const target = providers.find(
+    (provider) =>
+      provider.driver === status.driver &&
+      provider.enabled &&
+      provider.instanceId.startsWith(gatewayInstancePrefix(REQUIRED_GATEWAY_ACCOUNT)) &&
+      enabledInstanceIds.has(provider.instanceId),
+  );
+  const model =
+    target?.models.find((candidate) => candidate.slug === currentModel) ??
+    target?.models.find((candidate) => candidate.isDefault) ??
+    target?.models[0];
+  return target && model ? { instanceId: target.instanceId, model: model.slug } : null;
+}
+
+function GatewayFallbackAction({
+  environmentId,
+  status,
+  currentModel,
+  onSelectModel,
+}: {
+  environmentId: EnvironmentId;
+  status: ServerProvider;
+  currentModel: string | null;
+  onSelectModel: ((instanceId: ProviderInstanceId, model: string) => void) | undefined;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const instances = useEnvironmentSettings(environmentId, (settings) => settings.providerInstances);
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+  const gateway = GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT].label;
+  if (!isGatewaySignedIn(instances, REQUIRED_GATEWAY_ACCOUNT)) {
+    return (
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={() => void navigate({ to: "/settings/providers", search: { environmentId } })}
+      >
+        {gt`Sign in to ${{ gateway }}`}
+      </Button>
+    );
+  }
+  if (!onSelectModel) return null;
+  const enabledInstanceIds = new Set(
+    Object.entries(instances ?? {})
+      .filter(([, instance]) => resolveProviderInstanceEnabled(instance))
+      .map(([id]) => id),
+  );
+  const fallback = gatewayFallbackFor(status, providers, enabledInstanceIds, currentModel);
+  if (!fallback) return null;
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      onClick={() => onSelectModel(fallback.instanceId, fallback.model)}
+    >
+      {gt`Use ${{ gateway }}`}
+    </Button>
+  );
+}
+
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   environmentId,
   onDismiss,
   onOpenProviderSetup,
+  onSelectModel,
+  currentModel = null,
   status,
 }: {
   environmentId: EnvironmentId;
   onDismiss: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
+  onSelectModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  currentModel?: string | null;
   status: ServerProvider | null;
 }) {
   const gt = useGT();
@@ -269,9 +350,20 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
                     ? gt`Install it and sign in. It takes about a minute.`
                     : gt`Sign in to use it here.`}
                 </span>
-                <Button size="xs" onClick={openSetup}>
-                  {gt`Set up ${{ provider: providerName }}`}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {GATEWAY_FALLBACK_DRIVERS.has(status.driver) &&
+                  !isGatewayInstanceId(status.instanceId) ? (
+                    <GatewayFallbackAction
+                      environmentId={environmentId}
+                      status={status}
+                      currentModel={currentModel}
+                      onSelectModel={onSelectModel}
+                    />
+                  ) : null}
+                  <Button size="xs" onClick={openSetup}>
+                    {gt`Set up ${{ provider: providerName }}`}
+                  </Button>
+                </div>
               </div>
               <div data-diagnosis-code={recoveryCode}>
                 <ProviderConnectionDegradation environment={providerEnvironment} />

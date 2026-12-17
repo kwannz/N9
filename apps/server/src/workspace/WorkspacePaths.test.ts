@@ -15,7 +15,7 @@ const layerTest = Layer.empty.pipe(
 const makeTempDir = Effect.fn("makeTempDir")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.makeTempDirectoryScoped({
-    prefix: "t4code-project-paths-",
+    prefix: "n9code-project-paths-",
   });
 });
 

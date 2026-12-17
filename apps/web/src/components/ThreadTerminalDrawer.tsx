@@ -743,14 +743,14 @@ function TerminalSessionViewport({
       openTerminalLinkInPreview({ url, threadRef, openPreview, fallbackToBrowser, forceBrowser }),
   );
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- sets the terminal input's readOnly from the operate grant and consumes a pending focus request
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- sets the terminal input's readOnly from the operate grant and consumes a pending focus request
   useLayoutEffect(() => {
     if (terminalRef.current) terminalRef.current.input.readOnly = !canOperateTerminal;
     if (canOperateTerminal && visibleRef.current)
       consumePendingTerminalFocus(threadRef, terminalId);
   }, [canOperateTerminal, terminalId, threadRef]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- refreshes the imperative terminal's hovered link after filesystem metadata or editor permissions change
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- refreshes the imperative terminal's hovered link after filesystem metadata or editor permissions change
   useEffect(() => {
     const refresh = () => terminalRef.current?.refreshLinkActivation();
     const unsubscribes = linkMetadataQueries.flatMap((query) =>
@@ -762,7 +762,7 @@ function TerminalSessionViewport({
     };
   }, [linkMetadataQueries]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- pushes visibility into the terminal surface before paint and consumes focus requests made while hidden
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- pushes visibility into the terminal surface before paint and consumes focus requests made while hidden
   useLayoutEffect(() => {
     visibleRef.current = visible;
     terminalRef.current?.setVisible(visible);
@@ -770,7 +770,7 @@ function TerminalSessionViewport({
     if (visible) consumePendingTerminalFocus(threadRef, terminalId);
   }, [terminalId, threadRef, visible]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- applies font family and size changes to the live Ghostty terminal surface
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- applies font family and size changes to the live Ghostty terminal surface
   useEffect(() => {
     const current = terminalFontRef.current;
     if (current.family === terminalFontFamily && current.size === terminalFontSize) return;
@@ -778,7 +778,7 @@ function TerminalSessionViewport({
     void terminalRef.current?.setFont(terminalFontOptions(terminalFontFamily, terminalFontSize));
   }, [terminalFontFamily, terminalFontSize]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- creates the Ghostty terminal in the mount node and subscribes it to the terminal session
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- creates the Ghostty terminal in the mount node and subscribes it to the terminal session
   useEffect(() => {
     const mount = containerRef.current;
     if (!mount) return;
@@ -1774,7 +1774,7 @@ export default function ThreadTerminalDrawer({
     if (pending === null) return;
     for (const close of pending.closes) onCloseTerminal(close.terminalId, close.threadRef);
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- hiding the drawer commits any terminal close still waiting in its coyote window
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- hiding the drawer commits any terminal close still waiting in its coyote window
   useEffect(() => {
     if (visible) return;
     flushPendingClose();
@@ -2071,7 +2071,7 @@ export default function ThreadTerminalDrawer({
       if (heightBudgetChanged) setDrawerLayout(layout);
     },
   );
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- measures the drawer before visible paint and observes window and chat column resizes while visible
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- measures the drawer before visible paint and observes window and chat column resizes while visible
   useLayoutEffect(() => {
     if (!visible) {
       return;

@@ -47,7 +47,7 @@ export function EpubFilePreview(props: { readonly url: string | null; readonly n
         source={{ url: readerUrl }}
         allowedURLs={["about:blank", "about:srcdoc", page]}
         opensLinksExternally
-        injectedScript='window.ReactNativeWebView.postMessage(document.getElementById("t4-epub-preview") ? "ready" : "unavailable");'
+        injectedScript='window.ReactNativeWebView.postMessage(document.getElementById("n9-epub-preview") ? "ready" : "unavailable");'
         onMessage={(data) => {
           if (data === "unavailable") setFailed(true);
           else if (data === "ready") setLoading(false);

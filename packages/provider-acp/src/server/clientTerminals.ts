@@ -250,8 +250,8 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
           const inheritedEnvironment = Object.fromEntries(
             Object.entries(options.environment ?? (yield* HostProcess.Environment)).filter(
               ([name]) =>
-                !name.toUpperCase().startsWith("T4_ACP_MCP_") &&
-                name.toUpperCase() !== "T4CODE_THREAD_ID",
+                !name.toUpperCase().startsWith("N9_ACP_MCP_") &&
+                name.toUpperCase() !== "N9CODE_THREAD_ID",
             ),
           );
           const sessionEnvironment = options.environmentForSession?.(request.sessionId);
@@ -291,7 +291,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               ),
           ).pipe(Effect.onError(() => Scope.close(terminalScope, Exit.void)));
 
-          const terminalId = `t4-term-${nextTerminalNumber}`;
+          const terminalId = `n9-term-${nextTerminalNumber}`;
           nextTerminalNumber += 1;
           const record: ManagedAcpTerminal = {
             terminalId,

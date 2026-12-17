@@ -427,12 +427,12 @@ describe("cross-platform lock identity", () => {
     expect(pathLockFile(root, "C:\\Repo\\Src\\").startsWith(root)).toBe(true);
   });
 
-  it("prefers T4CODE_HOME for the shared lock root and falls back to ~/.t4", () => {
-    expect(sharedPathLockRoot({ T4CODE_HOME: "/custom/t4" })).toBe(
-      NodePath.join("/custom/t4", "path-locks"),
+  it("prefers N9CODE_HOME for the shared lock root and falls back to ~/.n9", () => {
+    expect(sharedPathLockRoot({ N9CODE_HOME: "/custom/n9" })).toBe(
+      NodePath.join("/custom/n9", "path-locks"),
     );
     expect(
-      sharedPathLockRoot({ T4CODE_HOME: "  " }).endsWith(NodePath.join(".t4", "path-locks")),
+      sharedPathLockRoot({ N9CODE_HOME: "  " }).endsWith(NodePath.join(".n9", "path-locks")),
     ).toBe(true);
   });
 

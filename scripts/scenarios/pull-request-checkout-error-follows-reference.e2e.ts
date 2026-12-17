@@ -2,13 +2,13 @@
 import type { GitResolvePullRequestResult } from "@n9tools/contracts";
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "A failed local checkout does not show its error on another pull request",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
     await browser.setViewport({ width: 1280, height: 800 });
     await browser.addInitScript(() => {
       const send = WebSocket.prototype.send;
@@ -65,7 +65,7 @@ test(
       };
     });
 
-    await t4.open("/");
+    await n9.open("/");
     await browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first()

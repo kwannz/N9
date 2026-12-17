@@ -22,7 +22,7 @@ type GoogleTranscriptionModule = {
   startLive?(id: number, uri: string, locale: string, mode: number): Promise<string>;
 };
 
-const native = requireOptionalNativeModule<GoogleTranscriptionModule>("T4VoiceTranscription");
+const native = requireOptionalNativeModule<GoogleTranscriptionModule>("N9VoiceTranscription");
 
 const nativeErrorMessages: Readonly<Record<string, string | Msg>> = {
   unavailable: msg("On-device voice transcription is not available for this device language."),

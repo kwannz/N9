@@ -151,7 +151,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     // pasted-code flow; a CLI that ignores BROWSER=true there opens the browser as it did before.
     const capturesBrowser = platform !== "win32";
     const directory = yield* fileSystem
-      .makeTempDirectoryScoped({ prefix: "t4-claude-login-" })
+      .makeTempDirectoryScoped({ prefix: "n9-claude-login-" })
       .pipe(
         Effect.mapError((cause) =>
           failure("start", "Could not prepare Claude Code sign-in.", cause),

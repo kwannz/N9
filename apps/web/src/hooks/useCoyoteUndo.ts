@@ -33,7 +33,7 @@ export function useCoyoteUndo<Action>(
   const commitRef = useRef(onCommit);
   const timerRef = useRef<number | null>(null);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the timer's commit callback on the render that armed it
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- keeps the timer's commit callback on the render that armed it
   useEffect(() => {
     commitRef.current = onCommit;
   }, [onCommit]);
@@ -76,7 +76,7 @@ export function useCoyoteUndo<Action>(
     if (stateRef.current.status !== "armed") arm(action);
   };
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- commits the pending removal or stop when the view goes away
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- commits the pending removal or stop when the view goes away
   useEffect(
     () => () => {
       if (timerRef.current !== null) view.clearTimeout(timerRef.current);

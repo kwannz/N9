@@ -1147,7 +1147,7 @@ const harness = Effect.fnUntraced(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-workflows-" });
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-workflows-" });
   const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
   yield* Effect.provide(
     Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
@@ -3167,13 +3167,13 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
         );
         // Already gone, so nothing to withdraw; a question that is still open is withdrawn once.
         assert.equal((yield* withdrawer("x2", "wanted"))[0], "not_open");
-        assert.equal(yield* workflows.withdraw(runId, "again", { by: "t4 CLI" }), "withdrawn");
-        assert.equal(yield* workflows.withdraw(runId, "again", { by: "t4 CLI" }), "not_open");
+        assert.equal(yield* workflows.withdraw(runId, "again", { by: "n9 CLI" }), "withdrawn");
+        assert.equal(yield* workflows.withdraw(runId, "again", { by: "n9 CLI" }), "not_open");
         const done = yield* workflows.waitFor(runId, status("completed"));
         assert.equal(done.result, "never");
         const again = (yield* workflows.get(runId)).steps.find((step) => step.name === "again");
-        assert.equal(again?.detail, "withdrawn by t4 CLI");
-        assert.deepStrictEqual(again?.result, { withdrawn: { by: "t4 CLI", reason: null } });
+        assert.equal(again?.detail, "withdrawn by n9 CLI");
+        assert.deepStrictEqual(again?.result, { withdrawn: { by: "n9 CLI", reason: null } });
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -3344,7 +3344,7 @@ it.effect(
               answeredBySession: "someone-elses-session",
               answeredAt: "never",
             },
-            { id: "d0", answeredBy: "t4 workflow signal" },
+            { id: "d0", answeredBy: "n9 workflow signal" },
           );
           // Sampled before the wait for the run: the clock runs on while that waits.
           const after = yield* DateTime.now;
@@ -3353,7 +3353,7 @@ it.effect(
           assert.deepStrictEqual(answer, {
             choice: "No",
             reason: "Out of scope",
-            answeredBy: "t4 workflow signal",
+            answeredBy: "n9 workflow signal",
           });
           // The clock runs beside the test, so the stamp is some instant of the signal's call.
           assert.isTrue(stampedBetween(answeredAt, before, after), answeredAt);
@@ -3392,7 +3392,7 @@ it.effect(
               yield* workflows.signal(
                 { runId: named.runId, wait: "merge" },
                 { choice: "Merge", ...claimed },
-                { id: "early-named", answeredBy: "t4 workflow signal" },
+                { id: "early-named", answeredBy: "n9 workflow signal" },
               ),
               // A sender the server has no name for stays nameless, whatever it calls itself.
               yield* workflows.signal(
@@ -3416,7 +3416,7 @@ it.effect(
             answers.push(answer);
           }
           assert.deepStrictEqual(answers, [
-            { choice: "Merge", answeredBy: "t4 workflow signal" },
+            { choice: "Merge", answeredBy: "n9 workflow signal" },
             { choice: "Merge" },
           ]);
         }),

@@ -610,7 +610,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         const firstStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
         const secondStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
         const t2 = DateTime.makeUnsafe("2026-06-20T00:00:02.000Z");
-        const t4 = DateTime.makeUnsafe("2026-06-20T00:00:03.000Z");
+        const n9 = DateTime.makeUnsafe("2026-06-20T00:00:03.000Z");
 
         const harness = yield* makeDeltaHarness((attempt) =>
           Stream.fromQueue(attempt === 1 ? firstStream : secondStream),
@@ -678,7 +678,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
             mirrorItemId: ITEM_ID,
             offset: 12,
             chunk: "!",
-            occurredAt: t4,
+            occurredAt: n9,
             done: true,
           },
         ]);
@@ -689,11 +689,11 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
 
         // Compare against applying the equivalent legacy non-delta events to the same starting snapshot.
         const finalProjection = streamingProjection("Hello, world!", false);
-        const finalMessage = { ...finalProjection.messages[0]!, updatedAt: t4 };
+        const finalMessage = { ...finalProjection.messages[0]!, updatedAt: n9 };
         const finalItem = {
           ...finalProjection.turnItems[0]!,
-          completedAt: t4,
-          updatedAt: t4,
+          completedAt: n9,
+          updatedAt: n9,
         };
         const legacyItems: ReadonlyArray<OrchestrationV2ThreadStreamItem> = [
           {
@@ -730,7 +730,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
               id: EventId.make("evt-legacy-msg-final"),
               threadId: v2ThreadId,
               type: "message.updated",
-              occurredAt: t4,
+              occurredAt: n9,
               payload: finalMessage,
             },
           },
@@ -741,7 +741,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
               id: EventId.make("evt-legacy-item-final"),
               threadId: v2ThreadId,
               type: "turn-item.updated",
-              occurredAt: t4,
+              occurredAt: n9,
               payload: finalItem,
             },
           },

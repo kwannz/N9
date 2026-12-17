@@ -11,12 +11,38 @@ export const isSupportedLauncherProtocol = (
   protocol: unknown,
 ): protocol is SupportedLauncherProtocol =>
   protocol === 3 || protocol === SERVICE_LAUNCHER_PROTOCOL;
-export const SERVICE_LAUNCHER_CONTEXT_ENV = "T4_SERVICE_LAUNCHER_CONTEXT";
+// Not N9_: the env aliases would move an N9_ name to N9CODE_ before the server reads it.
+export const SERVICE_LAUNCHER_CONTEXT_ENV = "N9CODE_SERVICE_LAUNCHER_CONTEXT";
 export const SERVICE_ENV_FILE = "service.env";
 export const SERVICE_STATE_FILE = "service-state.json";
 /** Set by the unit or launch agent to its own file name, so the launcher can
     find the definition that started it. */
-export const SERVICE_UNIT_ENV = "T4_BOOT_SERVICE_UNIT";
+export const SERVICE_UNIT_ENV = "N9CODE_BOOT_SERVICE_UNIT";
+/** What the service manager knows the service as. */
+export interface ServiceNames {
+  /** The systemd unit. */
+  readonly unitFile: string;
+  readonly launchdLabel: string;
+  readonly plistFile: string;
+  /** The Windows task's definition, kept in `taskDir` under LOCALAPPDATA. */
+  readonly taskFile: string;
+  readonly taskDir: string;
+  /** Prefixes the Task Scheduler name, which is machine-wide. */
+  readonly taskPrefix: string;
+}
+
+const serviceNames = (name: string, launchdLabel: string): ServiceNames => ({
+  unitFile: `${name}.service`,
+  launchdLabel,
+  plistFile: `${launchdLabel}.plist`,
+  taskFile: `${name}-task.xml`,
+  taskDir: name,
+  taskPrefix: name,
+});
+
+// The launchd label keeps a `.service` suffix so it never collides with the desktop app's bundle id.
+export const SERVICE_NAMES = serviceNames("n9", "com.n9tools.n9.service");
+
 /** Written before explicit stop to distinguish shutdown from update handoff. */
 export const SERVICE_STOP_MARKER_FILE = ".service-stopping";
 /** Marks a repointed unit whose service still runs the old version; launcher startup clears it. */
@@ -61,7 +87,7 @@ export const disabledServiceTask = (taskXml: string): string =>
 
 export function serviceUnitEnvironmentValueOf(
   contents: string,
-  name: "T4CODE_HOME" | "T4CODE_INSTALL_BIN_DIR",
+  name: "N9CODE_HOME" | "N9CODE_INSTALL_BIN_DIR",
 ): string | undefined {
   const systemd = new RegExp(`^Environment=${name}=(.*)$`, "m").exec(contents)?.[1];
   if (systemd !== undefined) return unquoteSystemdValue(systemd.trim());
@@ -70,7 +96,7 @@ export function serviceUnitEnvironmentValueOf(
 }
 
 export function serviceUnitBaseDirOf(contents: string): string | undefined {
-  const unix = serviceUnitEnvironmentValueOf(contents, "T4CODE_HOME");
+  const unix = serviceUnitEnvironmentValueOf(contents, "N9CODE_HOME");
   if (unix !== undefined) return unix;
   const task = /<Arguments>[^<]* "--base-dir" "([^"]*)"/.exec(contents)?.[1];
   return task === undefined ? undefined : unquoteWindowsArgument(task);

@@ -1,13 +1,13 @@
 import { tokenizeCliArgs } from "@n9tools/shared/cliArgs";
 import { compareSemverVersions, parseSemver } from "@n9tools/shared/semver";
 
-const T4CODE_CODEX_LAUNCH_ARGS_ENV = "T4CODE_CODEX_LAUNCH_ARGS";
+const N9CODE_CODEX_LAUNCH_ARGS_ENV = "N9CODE_CODEX_LAUNCH_ARGS";
 
 export const resolveCodexLaunchArgs = (
   launchArgs?: string,
   environment: NodeJS.ProcessEnv = process.env,
 ) => {
-  const override = environment[T4CODE_CODEX_LAUNCH_ARGS_ENV];
+  const override = environment[N9CODE_CODEX_LAUNCH_ARGS_ENV];
   return override?.trim() ? override : launchArgs?.trim() ? launchArgs : "";
 };
 

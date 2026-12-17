@@ -10,7 +10,6 @@ import {
   linkOriginIsFenced,
   MessageId,
   RunId,
-  T4_PROJECT_FILE_NAME,
   TurnItemId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -20,12 +19,13 @@ import {
   type ProjectScript,
   type RuntimeMode,
   type ServerSettings,
-  type T4ProjectFile,
+  type N9ProjectFile,
   type ThreadId,
+  PROJECT_FILE_NAME,
 } from "@n9tools/contracts";
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import { resolveProjectScripts } from "@n9tools/shared/projectScripts";
-import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
+import { parseN9ProjectFile } from "@n9tools/shared/n9ProjectFile";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -101,13 +101,13 @@ export type GateScriptSelection =
   | GateScriptSelectionMatched;
 
 /**
- * The trigger lives in `t4.json`; the command that runs is the action saved in the project, and
+ * The trigger lives in `n9.json`; the command that runs is the action saved in the project, and
  * only when both digests are equal. An edited repository file can select an action but never
  * rewrite the command the server executes (invariant I3).
  */
 export const selectTurnEndGateScript = Effect.fn("selectTurnEndGateScript")(
   (input: {
-    readonly file: T4ProjectFile | null;
+    readonly file: N9ProjectFile | null;
     readonly scripts: ReadonlyArray<ProjectScript>;
     readonly digestCommand: (command: string) => Effect.Effect<string | null>;
   }): Effect.Effect<GateScriptSelection> =>
@@ -201,7 +201,7 @@ export interface TurnEndGateDeps {
   readonly getSettings: Effect.Effect<ServerSettings | null>;
   /** The administrator's runtime-mode ceiling, read from the settings service, not the snapshot. */
   readonly maxRuntimeMode: RuntimeMode | undefined;
-  readonly readProjectFile: (workspaceRoot: string) => Effect.Effect<T4ProjectFile | null>;
+  readonly readProjectFile: (workspaceRoot: string) => Effect.Effect<N9ProjectFile | null>;
   /** Null when the server cannot hash; the gate then refuses rather than comparing two failures. */
   readonly digestCommand: (command: string) => Effect.Effect<string | null>;
   readonly runGateScript: (input: GateScriptRunInput) => Effect.Effect<GateScriptRunOutcome>;
@@ -638,9 +638,9 @@ export const startTurnEndGates = Effect.fn("startTurnEndGates")(
         getSettings: settings.getSettings.pipe(Effect.orElseSucceed(() => null)),
         maxRuntimeMode,
         readProjectFile: (workspaceRoot) =>
-          fileSystem.readFileString(path.join(workspaceRoot, T4_PROJECT_FILE_NAME)).pipe(
-            Effect.map((contents) => parseT4ProjectFile(contents)),
+          fileSystem.readFileString(path.join(workspaceRoot, PROJECT_FILE_NAME)).pipe(
             Effect.orElseSucceed(() => null),
+            Effect.map((contents) => (contents === null ? null : parseN9ProjectFile(contents))),
           ),
         digestCommand,
         runGateScript: (input) =>

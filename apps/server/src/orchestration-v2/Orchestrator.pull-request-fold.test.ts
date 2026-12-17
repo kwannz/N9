@@ -31,8 +31,8 @@ const link = (
 });
 
 it("keeps a visible, watched companion duplicate over a dismissed first link", () => {
-  const dismissed = link("pingdotgg/t4code.private", { source: "stack-dismissed" });
-  const visible = link("pingdotgg/t4code", { watch });
+  const dismissed = link("pingdotgg/n9code.private", { source: "stack-dismissed" });
+  const visible = link("pingdotgg/n9code", { watch });
   const other = link("pingdotgg/other");
 
   const folded = foldDuplicatesInto(dismissed, [dismissed, other, visible]);
@@ -42,8 +42,8 @@ it("keeps a visible, watched companion duplicate over a dismissed first link", (
 });
 
 it("moves a duplicate's watch onto the first visible link", () => {
-  const first = link("pingdotgg/t4code.private");
-  const watched = link("pingdotgg/t4code", { watch });
+  const first = link("pingdotgg/n9code.private");
+  const watched = link("pingdotgg/n9code", { watch });
 
   const folded = foldDuplicatesInto(first, [first, watched]);
 

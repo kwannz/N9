@@ -193,7 +193,7 @@ class TerminalProcessSignalError extends Schema.TaggedError<TerminalProcessSigna
 
 export class TerminalCwdRecovery extends Context.Reference<
   (error: TerminalCwdNotFoundError) => Effect.Effect<void, TerminalCwdNotFoundError>
->("t4/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
+>("n9/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
 
 export class TerminalManager extends Context.Service<
   TerminalManager,
@@ -284,7 +284,7 @@ export class TerminalManager extends Context.Service<
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
     ) => Effect.Effect<() => void>;
   }
->()("t4/terminal/Manager/TerminalManager") {}
+>()("n9/terminal/Manager/TerminalManager") {}
 
 interface TerminalSubprocessInspectResult {
   readonly hasRunningSubprocess: boolean;
@@ -1916,7 +1916,7 @@ function toSessionKey(threadId: string, terminalId: string): string {
 
 function shouldExcludeTerminalEnvKey(key: string): boolean {
   const normalizedKey = key.toUpperCase();
-  if (normalizedKey.startsWith("T4CODE_")) {
+  if (normalizedKey.startsWith("N9CODE_")) {
     return true;
   }
   if (normalizedKey.startsWith("VITE_")) {
@@ -1959,7 +1959,7 @@ function createTerminalSpawnEnv(
   }
   // The server inherits its launcher's identity (e.g. Apple_Terminal); shells
   // and tools inside the integrated terminal should see N9 instead.
-  spawnEnv.TERM_PROGRAM = "t4code";
+  spawnEnv.TERM_PROGRAM = "n9";
   spawnEnv.TERM_PROGRAM_VERSION = packageJson.version;
   if (runtimeEnv) {
     for (const [key, value] of Object.entries(runtimeEnv)) {
@@ -3483,7 +3483,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               shellResolver,
               platform,
               baseEnv,
-              session.runtimeEnv?.T4CODE_TERMINAL_SHELL ?? baseEnv.T4CODE_TERMINAL_SHELL,
+              session.runtimeEnv?.N9CODE_TERMINAL_SHELL ?? baseEnv.N9CODE_TERMINAL_SHELL,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               withShellPreparationTimeout,

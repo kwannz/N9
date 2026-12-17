@@ -45,10 +45,10 @@ import { HTML_RENDER_TOOL_NAME } from "@n9tools/shared/htmlRender";
 import { modelSelectionsEqual, trimMessageText } from "@n9tools/shared/model";
 import { looksLikeInterimNarration } from "@n9tools/shared/orchestrationV2Timeline";
 import { type SelfInvocation, selfInvocationArgs } from "@n9tools/shared/nodeRuntime";
-import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolId } from "@n9tools/shared/n9McpToolPresentation";
 import {
   compactDynamicToolOutput,
-  compactT4McpToolOutput,
+  compactN9McpToolOutput,
   htmlRenderFromToolItem,
   mcpToolResultOutput,
   omitToolOutputImageData,
@@ -144,8 +144,8 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
-  t4AcpPromptWithInstructions,
-  type T4AcpInstructionState,
+  n9AcpPromptWithInstructions,
+  type N9AcpInstructionState,
 } from "@n9tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
@@ -1257,11 +1257,11 @@ const ACP_MCP_CALL_LAUNCHER = [
   "@echo off",
   "setlocal EnableExtensions DisableDelayedExpansion",
   'set "ELECTRON_RUN_AS_NODE=1"',
-  "if not defined T4_ACP_MCP_ENTRYPOINT goto packaged",
-  '"%T4_ACP_MCP_NODE%" "%T4_ACP_MCP_ENTRYPOINT%" acp-mcp-call %*',
+  "if not defined N9_ACP_MCP_ENTRYPOINT goto packaged",
+  '"%N9_ACP_MCP_NODE%" "%N9_ACP_MCP_ENTRYPOINT%" acp-mcp-call %*',
   "exit /b %errorlevel%",
   ":packaged",
-  '"%T4_ACP_MCP_NODE%" acp-mcp-call %*',
+  '"%N9_ACP_MCP_NODE%" acp-mcp-call %*',
   "",
 ].join("\r\n");
 
@@ -1350,10 +1350,10 @@ export function acpMcpContext(
       env: [
         { name: "ELECTRON_RUN_AS_NODE", value: "1" },
         {
-          name: "T4_ACP_MCP_ENDPOINT",
+          name: "N9_ACP_MCP_ENDPOINT",
           value: server.transport.type === "http" ? server.transport.url : "",
         },
-        { name: "T4_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+        { name: "N9_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
       ],
     })),
   ];
@@ -1361,27 +1361,27 @@ export function acpMcpContext(
   return {
     servers: [
       {
-        name: "t4-code",
+        name: "n9-code",
         command: self.command,
         args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
         env: [
           { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-          { name: "T4_ACP_MCP_ENDPOINT", value: session.endpoint },
-          { name: "T4_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+          { name: "N9_ACP_MCP_ENDPOINT", value: session.endpoint },
+          { name: "N9_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
           ...(bridgeToolExposure === undefined
             ? []
-            : [{ name: "T4_ACP_MCP_TOOL_EXPOSURE", value: bridgeToolExposure }]),
+            : [{ name: "N9_ACP_MCP_TOOL_EXPOSURE", value: bridgeToolExposure }]),
         ],
       },
       ...bridgedUserServers,
     ],
-    acpServers: [{ type: "acp", name: "t4-code", serverId: "t4-code" }, ...bridgedUserServers],
+    acpServers: [{ type: "acp", name: "n9-code", serverId: "n9-code" }, ...bridgedUserServers],
     httpServers:
       mcpOverHttp === true
         ? [
             {
               type: "http",
-              name: "t4-code",
+              name: "n9-code",
               url: session.endpoint,
               headers: [
                 { name: "Authorization", value: session.authorizationHeader },
@@ -1401,12 +1401,12 @@ export function acpMcpContext(
       // from its shell can find its N9 thread. Claude and Codex sessions set
       // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
       // because this package cannot reach apps/server).
-      T4CODE_THREAD_ID: session.threadId,
-      T4_ACP_MCP_ENDPOINT: session.endpoint,
-      T4_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
-      T4_ACP_MCP_NODE: self.command,
-      ...(self.entrypoint === undefined ? {} : { T4_ACP_MCP_ENTRYPOINT: self.entrypoint }),
-      ...(callLauncher === undefined ? {} : { T4_ACP_MCP_CALL: callLauncher }),
+      N9CODE_THREAD_ID: session.threadId,
+      N9_ACP_MCP_ENDPOINT: session.endpoint,
+      N9_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
+      N9_ACP_MCP_NODE: self.command,
+      ...(self.entrypoint === undefined ? {} : { N9_ACP_MCP_ENTRYPOINT: self.entrypoint }),
+      ...(callLauncher === undefined ? {} : { N9_ACP_MCP_CALL: callLauncher }),
     },
   };
 }
@@ -3132,7 +3132,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const configuredRuntimeMode = yield* Ref.make<
           ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"] | null
         >(null);
-        const promptInstructionStates = yield* Ref.make(new Map<string, T4AcpInstructionState>());
+        const promptInstructionStates = yield* Ref.make(new Map<string, N9AcpInstructionState>());
         const promptRuntimeInstructions = yield* Ref.make(new Map<string, string>());
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
         // Unique markers keep delayed prompt completions from clearing later compactions.
@@ -3945,7 +3945,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               elicitation: { form: {}, ...(flavor.onUrlElicitation ? { url: {} } : {}) },
               ...(flavor.clientCapabilitiesMeta ? { _meta: flavor.clientCapabilitiesMeta } : {}),
             },
-            clientInfo: { name: "t4-code", version: "0.0.0" },
+            clientInfo: { name: "n9-code", version: "0.0.0" },
             onTermination: (error) =>
               Effect.sync(() => agentRequests.clear()).pipe(Effect.andThen(onTermination(error))),
             ...(promptInactivityTimeoutMillis === undefined
@@ -6810,18 +6810,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const input =
               mcpIdentity.input ?? unknownRecord(rawInputRecord?.arguments) ?? rawInputRecord ?? {};
             let output = rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput);
-            const resolvedT4Tool = resolveT4McpToolId(toolName);
-            const isHtmlRender = resolvedT4Tool === HTML_RENDER_TOOL_NAME;
+            const resolvedN9Tool = resolveN9McpToolId(toolName);
+            const isHtmlRender = resolvedN9Tool === HTML_RENDER_TOOL_NAME;
             const isError =
               compactDynamicToolOutput(output)?.isError === true ||
               compactDynamicToolOutput(rawOutputRecord?.result)?.isError === true;
             const callInputKey =
-              resolvedT4Tool !== null && !isHtmlRender
-                ? `${toolCall.toolCallId}\0${resolvedT4Tool}\0${McpProviderSessions.hashToolInput(input)}`
+              resolvedN9Tool !== null && !isHtmlRender
+                ? `${toolCall.toolCallId}\0${resolvedN9Tool}\0${McpProviderSessions.hashToolInput(input)}`
                 : undefined;
             if (
               status === "completed" &&
-              resolvedT4Tool !== null &&
+              resolvedN9Tool !== null &&
               callInputKey !== undefined &&
               isError
             ) {
@@ -6845,7 +6845,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.claimedToolResults.set(callInputKey, output);
             }
             if (
-              resolvedT4Tool !== null &&
+              resolvedN9Tool !== null &&
               (status === "failed" || (status === "completed" && isError))
             ) {
               // A failed call may have completed on N9's MCP server before the provider lost its result.
@@ -6858,7 +6858,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                 }
               } else if (callInputKey !== undefined) {
-                const reportedError = compactT4McpToolOutput(resolvedT4Tool, output);
+                const reportedError = compactN9McpToolOutput(resolvedN9Tool, output);
                 context.blockedInputRecoveryKeys.add(callInputKey);
                 // Only drain when the failed call reported an explicit output to match;
                 // a bare failure without output must not consume a sibling's cached record.
@@ -6868,7 +6868,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ) {
                   const drained = yield* mcpSessions.takeToolResult(
                     context.input.threadId,
-                    resolvedT4Tool,
+                    resolvedN9Tool,
                     input,
                     reportedError,
                   );
@@ -6899,11 +6899,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             if (
               status === "completed" &&
-              resolvedT4Tool !== null &&
+              resolvedN9Tool !== null &&
               callInputKey !== undefined &&
               !isError
             ) {
-              const reportedOutput = compactT4McpToolOutput(resolvedT4Tool, output);
+              const reportedOutput = compactN9McpToolOutput(resolvedN9Tool, output);
               // ACP runtimes may omit or summarize MCP results, including across repeated or
               // interleaved in_progress updates. Claims are keyed by (callId, tool, inputHash).
               const claimedOutput = context.claimedToolResults.get(callInputKey);
@@ -6912,7 +6912,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (!context.drainedToolResultKeys.has(callInputKey)) {
                   const drained = yield* mcpSessions.takeToolResult(
                     context.input.threadId,
-                    resolvedT4Tool,
+                    resolvedN9Tool,
                     input,
                     reportedOutput,
                   );
@@ -6931,7 +6931,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.attemptedInputRecoveryKeys.add(callInputKey);
                   recoveredOutput = yield* mcpSessions.takeToolResult(
                     context.input.threadId,
-                    resolvedT4Tool,
+                    resolvedN9Tool,
                     input,
                     undefined,
                   );
@@ -11645,11 +11645,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
-            hasT4Mcp: mcpSession !== undefined,
+            hasN9Mcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
-          } satisfies T4AcpInstructionState;
+          } satisfies N9AcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
@@ -11682,7 +11682,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             deliveredContext,
             isNativeSlashCommand,
           );
-          const text = t4AcpPromptWithInstructions({
+          const text = n9AcpPromptWithInstructions({
             prompt: messageText,
             state: instructionState,
             ...(previousInstructionState === undefined || compactionMarker !== undefined
@@ -11691,7 +11691,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
           const sessionSetup = yield* Ref.get(activeSessionSetup);
           const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: instructionState.hasT4Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+            agentFeedback: instructionState.hasN9Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,

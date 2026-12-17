@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "n9highlights"],
+  "apple": {
+    "moduleName": "N9Highlights"
+  },
+  "android": {
+    "namespace": ["app", "n9highlights"],
+    "cxxLibName": "N9Highlights"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/lexer"]
+}

@@ -1,5 +1,5 @@
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@n9tools/contracts";
-import type { IncomingSharePayload } from "app-t4platform";
+import type { IncomingSharePayload } from "app-n9platform";
 
 export interface ParsedIncomingShare {
   readonly fingerprint: string;

@@ -142,7 +142,7 @@ export function customModelContextWindow(
   if (!Array.isArray(customModels)) return null;
   const target = model.trim();
   if (target === "") return null;
-  const t4Harness = instance?.driver === "t4";
+  const n9Harness = instance?.driver === "n9";
   for (const entry of customModels) {
     if (typeof entry === "string") continue;
     if (typeof entry !== "object" || entry === null) continue;
@@ -151,11 +151,11 @@ export function customModelContextWindow(
     const entrySlug = record.slug.trim();
     const matches =
       entrySlug === target ||
-      (t4Harness &&
-        ((target.startsWith("t4-harness/") && entrySlug === target.slice("t4-harness/".length)) ||
-          `t4-harness/${entrySlug}` === target ||
-          (entrySlug.startsWith("t4-harness/") &&
-            entrySlug.slice("t4-harness/".length) === target)));
+      (n9Harness &&
+        ((target.startsWith("n9-harness/") && entrySlug === target.slice("n9-harness/".length)) ||
+          `n9-harness/${entrySlug}` === target ||
+          (entrySlug.startsWith("n9-harness/") &&
+            entrySlug.slice("n9-harness/".length) === target)));
     if (!matches) continue;
     const configured = positiveFinite(record.contextWindow);
     if (configured !== null) return configured;

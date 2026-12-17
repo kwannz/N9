@@ -30,7 +30,7 @@ const processThreadId = (workflow: string, payload: unknown): ThreadId | undefin
 };
 
 export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
-  t4_workflow: McpToolAccess.either(
+  n9_workflow: McpToolAccess.either(
     (input) => isRead(input.action),
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {

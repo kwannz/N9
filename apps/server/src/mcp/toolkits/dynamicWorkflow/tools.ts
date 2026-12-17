@@ -1,4 +1,4 @@
-// 职责：声明模型侧唯一的动态 workflow 工具 t4_dynamic_workflow（发起运行，并按需返回作者指南）。
+// 职责：声明模型侧唯一的动态 workflow 工具 n9_dynamic_workflow（发起运行，并按需返回作者指南）。
 // 边界：只在开启 Labs 且准入通过的线程里可见（Claude 线程也算，D14 覆写）；脚本生命周期由服务负责。
 // 不变量：同一工具既取指南又发起运行；guide 调用不产生运行，发起与续跑都必须带线程身份。
 
@@ -35,7 +35,7 @@ export const dynamicWorkflowToolVisible = (): boolean => {
   );
 };
 
-const DynamicWorkflowTool = Tool.make("t4_dynamic_workflow", {
+const DynamicWorkflowTool = Tool.make("n9_dynamic_workflow", {
   description:
     "Run a JavaScript workflow that fans work out to subagents in the background. Call `guide: true` first for the authoring guide (returned here, not listed). Start with `script`, `scriptPath` (absolute .js), `name` (saved command in project .claude/workflows or personal workflows), or `resumeFromRunId`; `scriptPath` wins over `script`/`name`. Put `/name` arguments in `args`; `thread` defaults here. Returns runId and scriptPath; the result returns when the run finishes. Use `getRunId` to read a run's full result.",
   parameters: Schema.Struct({

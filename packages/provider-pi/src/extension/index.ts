@@ -5,52 +5,52 @@
 import type { ExtensionApi, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import {
-  PI_T4_COMPACTION_POINT_COMMAND,
-  PI_T4_COMPACTION_POINT_STATUS,
-  PI_T4_PREPARED_COMPACTION_COMMAND,
-  PI_T4_SERVICE_TIER_COMMAND,
-  T4_EXTENSION_ANTHROPIC_FAST_MODE_MODELS,
-  T4_EXTENSION_BROWSER_INSTRUCTIONS,
-  T4_EXTENSION_CURRENCY_NAME_PATTERN,
-  T4_EXTENSION_DEFAULT_COMPACTION_RESERVE_TOKENS,
-  T4_EXTENSION_ORCHESTRATION_INSTRUCTIONS,
-  T4_EXTENSION_PULL_REQUEST_INSTRUCTIONS,
-  T4_EXTENSION_SKILL_MENTION_PATTERN,
-  T4_EXTENSION_SKILL_TRAILING_PUNCTUATION,
-  T4_MCP_BEARER_ENV,
-  T4_MCP_BROWSER_TOOLS_ENV,
-  T4_MCP_URL_ENV,
-  T4_PERMISSIONS_ACTIVE_GLOBAL,
-  T4_PI_MCP_EXTENSION_PATH_ENV,
-  T4_PREPARED_COMPACTION_USED_GLOBAL,
-  t4ExtensionEnv,
-  t4HarnessPermissionsLoaded,
+  PI_N9_COMPACTION_POINT_COMMAND,
+  PI_N9_COMPACTION_POINT_STATUS,
+  PI_N9_PREPARED_COMPACTION_COMMAND,
+  PI_N9_SERVICE_TIER_COMMAND,
+  N9_EXTENSION_ANTHROPIC_FAST_MODE_MODELS,
+  N9_EXTENSION_BROWSER_INSTRUCTIONS,
+  N9_EXTENSION_CURRENCY_NAME_PATTERN,
+  N9_EXTENSION_DEFAULT_COMPACTION_RESERVE_TOKENS,
+  N9_EXTENSION_ORCHESTRATION_INSTRUCTIONS,
+  N9_EXTENSION_PULL_REQUEST_INSTRUCTIONS,
+  N9_EXTENSION_SKILL_MENTION_PATTERN,
+  N9_EXTENSION_SKILL_TRAILING_PUNCTUATION,
+  N9_MCP_BEARER_ENV,
+  N9_MCP_BROWSER_TOOLS_ENV,
+  N9_MCP_URL_ENV,
+  N9_PERMISSIONS_ACTIVE_GLOBAL,
+  N9_PI_MCP_EXTENSION_PATH_ENV,
+  N9_PREPARED_COMPACTION_USED_GLOBAL,
+  n9ExtensionEnv,
+  n9HarnessPermissionsLoaded,
 } from "./constants.ts";
 import {
-  createT4McpClient,
-  isT4McpToolError,
-  t4McpJsonSchemaToTypebox,
-  t4McpModelContent,
-  t4McpOutputSchema,
-  t4McpScriptResult,
-  type T4McpTool,
+  createN9McpClient,
+  isN9McpToolError,
+  n9McpJsonSchemaToTypebox,
+  n9McpModelContent,
+  n9McpOutputSchema,
+  n9McpScriptResult,
+  type N9McpTool,
 } from "./mcpClient.ts";
 import {
-  isSameT4ExtensionPath,
-  isT4WorkspaceEdit,
-  readT4SkillBody,
-  T4_FILE_CHANGE_TOOLS,
-  T4_READ_ONLY_TOOLS,
-  t4RuntimeMode,
-  t4SkillReferenceDirectory,
-  t4ToolInputSummary,
+  isSameN9ExtensionPath,
+  isN9WorkspaceEdit,
+  readN9SkillBody,
+  N9_FILE_CHANGE_TOOLS,
+  N9_READ_ONLY_TOOLS,
+  n9RuntimeMode,
+  n9SkillReferenceDirectory,
+  n9ToolInputSummary,
 } from "./permissions.ts";
 
-export default async function t4McpExtension(pi: ExtensionApi) {
+export default async function n9McpExtension(pi: ExtensionApi) {
   // A reload rebuilds the extension set and reruns this factory, while the marker from the
   // previous generation survives on globalThis. Clear it before registering: if the harness
   // permissions extension fails to load this time, this bridge must approve again (fail closed).
-  delete (globalThis as Record<string, unknown>)[T4_PERMISSIONS_ACTIVE_GLOBAL];
+  delete (globalThis as Record<string, unknown>)[N9_PERMISSIONS_ACTIVE_GLOBAL];
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and N9 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
@@ -77,21 +77,21 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(T4_EXTENSION_SKILL_MENTION_PATTERN)) {
+    for (const match of event.text.matchAll(N9_EXTENSION_SKILL_MENTION_PATTERN)) {
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[1] ?? "";
       let end = token.length;
-      while (end > 0 && T4_EXTENSION_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
+      while (end > 0 && N9_EXTENSION_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
       const name = token.slice(0, end);
-      if (name === "" || seen.has(name) || T4_EXTENSION_CURRENCY_NAME_PATTERN.test(name)) continue;
+      if (name === "" || seen.has(name) || N9_EXTENSION_CURRENCY_NAME_PATTERN.test(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
       const path = command.sourceInfo.path;
       try {
-        const body = await readT4SkillBody(path);
+        const body = await readN9SkillBody(path);
         blocks.push(
-          `<skill name="${name}" location="${path}">\nReferences are relative to ${t4SkillReferenceDirectory(path)}.\n\n${body}\n</skill>`,
+          `<skill name="${name}" location="${path}">\nReferences are relative to ${n9SkillReferenceDirectory(path)}.\n\n${body}\n</skill>`,
         );
       } catch {
         ctx.ui.notify(`Could not load skill ${name} from ${path}.`, "error");
@@ -108,7 +108,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   // Pi has no service tier setting, so N9 sets one through this command before each turn.
   // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;
-  pi.registerCommand(PI_T4_SERVICE_TIER_COMMAND, {
+  pi.registerCommand(PI_N9_SERVICE_TIER_COMMAND, {
     description: "Set the service tier N9 sends with provider requests",
     handler: async (args) => {
       serviceTier = args.trim() || undefined;
@@ -131,11 +131,11 @@ export default async function t4McpExtension(pi: ExtensionApi) {
         ? undefined
         : (compaction.modelOverrides?.[key]?.reserveTokens ??
           compaction.reserveTokens ??
-          T4_EXTENSION_DEFAULT_COMPACTION_RESERVE_TOKENS);
+          N9_EXTENSION_DEFAULT_COMPACTION_RESERVE_TOKENS);
     const tokens =
       reserve === undefined || model === undefined ? 0 : (model.contextWindow ?? 0) - reserve;
     ctx.ui.setStatus(
-      PI_T4_COMPACTION_POINT_STATUS,
+      PI_N9_COMPACTION_POINT_STATUS,
       tokens > 0 || cleared
         ? JSON.stringify({ model: key, tokens, cleared: cleared || undefined })
         : undefined,
@@ -152,12 +152,12 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     // A reload replaces the extension but keeps the same session and model.
     if (event.reason === "reload") invalidateCompaction(undefined, ctx);
   });
-  pi.registerCommand(PI_T4_COMPACTION_POINT_COMMAND, {
+  pi.registerCommand(PI_N9_COMPACTION_POINT_COMMAND, {
     description: "Report where Pi compacts, for N9's background compaction",
     handler: async (args, ctx) => {
       reportsCompactionPoint = args.trim() !== "off";
       if (reportsCompactionPoint) reportCompactionPoint(ctx.model, ctx);
-      else ctx.ui.setStatus(PI_T4_COMPACTION_POINT_STATUS, undefined);
+      else ctx.ui.setStatus(PI_N9_COMPACTION_POINT_STATUS, undefined);
     },
   });
 
@@ -176,7 +176,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     details?: unknown;
   };
   let preparedCompaction: PreparedCompaction | undefined;
-  pi.registerCommand(PI_T4_PREPARED_COMPACTION_COMMAND, {
+  pi.registerCommand(PI_N9_PREPARED_COMPACTION_COMMAND, {
     description: "Hand Pi a compaction N9 prepared on a copy of this session",
     handler: async (args) => {
       const encoded = args.trim();
@@ -191,7 +191,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   // The harness compaction binding loads after this extension and runs after this handler, so
   // each emit must state whether this extension already produced the compaction.
   const markPreparedCompactionUsed = (used: boolean): void => {
-    (globalThis as Record<string, unknown>)[T4_PREPARED_COMPACTION_USED_GLOBAL] = used;
+    (globalThis as Record<string, unknown>)[N9_PREPARED_COMPACTION_USED_GLOBAL] = used;
   };
   pi.on("session_before_compact", (event, ctx) => {
     markPreparedCompactionUsed(false);
@@ -293,7 +293,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     if (serviceTier === "fast" && ctx.model?.api === "anthropic-messages") {
       if (
         advertised ||
-        (tiers == null && T4_EXTENSION_ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))
+        (tiers == null && N9_EXTENSION_ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))
       ) {
         replacement.speed = "fast";
         changed = true;
@@ -328,7 +328,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
 
   const readOnlyMcpTools = new Set<string>();
   const isReadOnlyMcpTool = (name: string) => {
-    const extensionPath = t4ExtensionEnv(T4_PI_MCP_EXTENSION_PATH_ENV);
+    const extensionPath = n9ExtensionEnv(N9_PI_MCP_EXTENSION_PATH_ENV);
     if (
       extensionPath === undefined ||
       !readOnlyMcpTools.has(name) ||
@@ -343,30 +343,30 @@ export default async function t4McpExtension(pi: ExtensionApi) {
         (tool) =>
           tool.name === name &&
           typeof tool.sourceInfo?.path === "string" &&
-          isSameT4ExtensionPath(tool.sourceInfo.path, extensionPath),
+          isSameN9ExtensionPath(tool.sourceInfo.path, extensionPath),
       );
   };
 
   pi.on("tool_call", async (event, ctx) => {
     // The N9 Harness permissions extension owns approvals only once it has actually
     // registered. An env flag would keep skipping approvals when that extension fails to load.
-    if (t4HarnessPermissionsLoaded()) return;
-    const mode = t4RuntimeMode();
+    if (n9HarnessPermissionsLoaded()) return;
+    const mode = n9RuntimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
     if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
-    if (T4_READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
+    if (N9_READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
     if (isReadOnlyMcpTool(toolName)) return;
     if (
       mode === "auto-accept-edits" &&
-      T4_FILE_CHANGE_TOOLS.has(toolName) &&
+      N9_FILE_CHANGE_TOOLS.has(toolName) &&
       isBuiltinTool(toolName) &&
-      (await isT4WorkspaceEdit(toolName, input, ctx.cwd))
+      (await isN9WorkspaceEdit(toolName, input, ctx.cwd))
     )
       return;
     const approved = await ctx.ui.confirm(
       `Allow ${event.toolName}?`,
-      t4ToolInputSummary(event.input),
+      n9ToolInputSummary(event.input),
       { signal: ctx.signal },
     );
     if (!approved) {
@@ -374,12 +374,12 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     }
   });
 
-  const endpoint = t4ExtensionEnv(T4_MCP_URL_ENV);
-  const token = t4ExtensionEnv(T4_MCP_BEARER_ENV);
+  const endpoint = n9ExtensionEnv(N9_MCP_URL_ENV);
+  const token = n9ExtensionEnv(N9_MCP_BEARER_ENV);
   if (endpoint === undefined || token === undefined) {
     pi.on("session_start", async (_event, ctx) => {
       ctx.ui.notify(
-        "t4-code MCP unavailable: T4_MCP_URL or T4_MCP_BEARER_TOKEN is missing.",
+        "n9-code MCP unavailable: N9_MCP_URL or N9_MCP_BEARER_TOKEN is missing.",
         "warning",
       );
     });
@@ -390,7 +390,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
-  const ALIAS_PREFIX = "mcp__t4_code__";
+  const ALIAS_PREFIX = "mcp__n9_code__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
@@ -400,18 +400,18 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     registered: ReadonlySet<string>,
     active: ReadonlyArray<string>,
   ) =>
-    registered.has("mcp__t4-code__" + name) &&
-    (isDeferred(name) || active.includes("mcp__t4-code__" + name));
-  let catalog: ReadonlyArray<T4McpTool> = [];
+    registered.has("mcp__n9-code__" + name) &&
+    (isDeferred(name) || active.includes("mcp__n9-code__" + name));
+  let catalog: ReadonlyArray<N9McpTool> = [];
 
-  const client = createT4McpClient(endpoint, token);
+  const client = createN9McpClient(endpoint, token);
   let started: Promise<void> | undefined;
 
   const registerTools = () => {
     // Preserve public names for saved loadouts and tool selectors. The alias,
     // Pi's own MCP name for N9, reserves it against Pi's configured MCP servers.
     // model-only keeps it out of codemode; it hides its own declaration.
-    const prefixes = supportsExposure ? ["mcp__t4-code__", ALIAS_PREFIX] : ["mcp__t4-code__"];
+    const prefixes = supportsExposure ? ["mcp__n9-code__", ALIAS_PREFIX] : ["mcp__n9-code__"];
     readOnlyMcpTools.clear();
     for (const tool of catalog) {
       const name = tool.name;
@@ -426,9 +426,9 @@ export default async function t4McpExtension(pi: ExtensionApi) {
           // Pi records active declarations in the transcript even when hidden, and
           // estimates context from them. The model sees only the public schema;
           // N9's server still validates the arguments.
-          description: isAlias ? "Same as mcp__t4-code__" + name + "." : (tool.description ?? name),
-          parameters: t4McpJsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
-          ...(supportsExposure ? { outputSchema: t4McpOutputSchema(tool) } : {}),
+          description: isAlias ? "Same as mcp__n9-code__" + name + "." : (tool.description ?? name),
+          parameters: n9McpJsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
+          ...(supportsExposure ? { outputSchema: n9McpOutputSchema(tool) } : {}),
           ...(supportsExposure ? { exposure } : {}),
           ...(isAlias ? { prepareLoadout: () => ({ hiddenDeclarations: [toolName] }) } : {}),
           async execute(_toolCallId, params, signal) {
@@ -452,21 +452,21 @@ export default async function t4McpExtension(pi: ExtensionApi) {
               (params ?? {}) as Record<string, unknown>,
               signal,
             );
-            const content = t4McpModelContent(result);
+            const content = n9McpModelContent(result);
             if (
-              isT4McpToolError(result) &&
+              isN9McpToolError(result) &&
               !content.some((part) => part.type === "text" && part.text.length > 0)
             ) {
               content.push({
                 type: "text",
-                text: "MCP tool t4-code/" + name + " returned an error",
+                text: "MCP tool n9-code/" + name + " returned an error",
               });
             }
             return {
               content,
-              structuredContent: t4McpScriptResult(result),
-              details: { server: "t4-code", tool: name },
-              ...(isT4McpToolError(result) ? { isError: true } : {}),
+              structuredContent: n9McpScriptResult(result),
+              details: { server: "n9-code", tool: name },
+              ...(isN9McpToolError(result) ? { isError: true } : {}),
             };
           },
         });
@@ -508,7 +508,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     const eagerSchemas = ctx.model?.api === "openai-completions";
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
-      ...(eagerSchemas ? catalog.map((tool) => "mcp__t4-code__" + tool.name) : []),
+      ...(eagerSchemas ? catalog.map((tool) => "mcp__n9-code__" + tool.name) : []),
     ];
     const current = pi.getActiveTools();
     const missing = required.filter((name) => !current.includes(name));
@@ -523,7 +523,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
         (tool) =>
           registered.has(ALIAS_PREFIX + tool.name) &&
           followsPublicTool(tool.name, registered, loaded) &&
-          (!loaded.includes("mcp__t4-code__" + tool.name) ||
+          (!loaded.includes("mcp__n9-code__" + tool.name) ||
             (!eagerSchemas && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))),
       )
       .map((tool) => ALIAS_PREFIX + tool.name);
@@ -541,7 +541,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
     let renamed = false;
     const content = message.content.map((part) => {
       if (part.type !== "toolCall" || !part.name.startsWith(ALIAS_PREFIX)) return part;
-      const publicName = "mcp__t4-code__" + part.name.slice(ALIAS_PREFIX.length);
+      const publicName = "mcp__n9-code__" + part.name.slice(ALIAS_PREFIX.length);
       if (!active.includes(publicName)) return part;
       renamed = true;
       return { ...part, name: publicName };
@@ -558,7 +558,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
       await ensureStarted();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      ctx.ui.notify(`t4-code MCP unavailable: ${message}`, "warning");
+      ctx.ui.notify(`n9-code MCP unavailable: ${message}`, "warning");
     }
   });
 
@@ -566,11 +566,11 @@ export default async function t4McpExtension(pi: ExtensionApi) {
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
     const instructions =
-      T4_EXTENSION_ORCHESTRATION_INSTRUCTIONS +
+      N9_EXTENSION_ORCHESTRATION_INSTRUCTIONS +
       "\n\n" +
-      T4_EXTENSION_PULL_REQUEST_INSTRUCTIONS +
-      (t4ExtensionEnv(T4_MCP_BROWSER_TOOLS_ENV) === "1"
-        ? "\n\n" + T4_EXTENSION_BROWSER_INSTRUCTIONS
+      N9_EXTENSION_PULL_REQUEST_INSTRUCTIONS +
+      (n9ExtensionEnv(N9_MCP_BROWSER_TOOLS_ENV) === "1"
+        ? "\n\n" + N9_EXTENSION_BROWSER_INSTRUCTIONS
         : "");
     const sections = event.systemPromptOptions?.sections;
     if (
@@ -579,7 +579,7 @@ export default async function t4McpExtension(pi: ExtensionApi) {
       event.systemPromptOptions?.forceSystemPrompt === undefined
     ) {
       // A full prompt override bypasses Pi's later section rendering.
-      sections.t4_code_orchestration = instructions;
+      sections.n9_code_orchestration = instructions;
       return undefined;
     }
     return { systemPrompt: event.systemPrompt + "\n\n" + instructions };

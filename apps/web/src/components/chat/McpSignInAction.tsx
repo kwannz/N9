@@ -6,7 +6,7 @@ import {
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { writeAgentMcpServerOff } from "@n9tools/client-runtime/state/server";
-import { isAgentMcpServerOff, isT4McpServer } from "@n9tools/shared/agentTools";
+import { isAgentMcpServerOff, isN9McpServer } from "@n9tools/shared/agentTools";
 import { T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
 
@@ -49,7 +49,7 @@ export function McpSignInAction({
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server N9 gives agents is switched in Settings → Tools; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
-  const ownServer = settings != null && !isT4McpServer(settings, server) && !server.includes(".");
+  const ownServer = settings != null && !isN9McpServer(settings, server) && !server.includes(".");
   const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });

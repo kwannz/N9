@@ -2249,7 +2249,7 @@ it.effect("creates a strong provider-thread mapping for an imported native sessi
 
 it.effect("shared intake preserves durable attachment bytes after a lost launch result", () => {
   const harness = makeHarness();
-  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t4-message-intake-" }).pipe(
+  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "n9-message-intake-" }).pipe(
     Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   );
   return Effect.gen(function* () {
@@ -2277,7 +2277,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       ...launchInput({ command: "intake-launch", thread: "intake-thread" }),
       initialMessage: {
         messageId: MessageId.make("intake-first"),
-        text: "First [file](t4-context://v1/file/intake-file)",
+        text: "First [file](n9-context://v1/file/intake-file)",
         context: {
           version: 1 as const,
           records: [
@@ -2535,7 +2535,7 @@ const withLayoutProject = <A, E>(
 ) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
   const layerGit = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-launch-layout-" })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-launch-layout-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
@@ -2547,7 +2547,7 @@ const withLayoutProject = <A, E>(
     const path = yield* Path.Path;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const tmp = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-launch-layout-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-launch-layout-" }),
     );
     const shop = path.join(tmp, "shop");
     const ran = path.join(tmp, "ran");
@@ -2561,10 +2561,10 @@ const withLayoutProject = <A, E>(
       yield* git.execute({ operation: "launch-test", cwd: shop, args });
     }
     yield* fileSystem.writeFileString(
-      path.join(shop, "t4.json"),
+      path.join(shop, "n9.json"),
       JSON.stringify({
         worktreeLayout: {
-          create: `echo create >> "${ran}" && git worktree add -q -b "$T4_WORKTREE_BRANCH" "$T4_WORKTREE_PROJECT_PATH"`,
+          create: `echo create >> "${ran}" && git worktree add -q -b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH"`,
         },
       }),
     );
@@ -2820,7 +2820,7 @@ const concurrentTaskFolderUses = [
 it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (concurrent) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
   const layerGit = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-launch-folders-" })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-launch-folders-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
@@ -2837,7 +2837,7 @@ it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (con
         .pipe(Effect.map((result) => result.stdout.trim()));
     // A project folder that is not a repository, holding two that are.
     const shop = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-launch-folders-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-launch-folders-" }),
     );
     const repositories = [path.join(shop, "api"), path.join(shop, "web")];
     for (const folder of repositories) {
@@ -3248,7 +3248,7 @@ it.effect("runs a person's worktree request in a plain folder with nothing to ch
 );
 
 it.effect.each([
-  { name: "is missing", baseRef: "t4/renamed", startFromOrigin: false, origin: true },
+  { name: "is missing", baseRef: "n9/renamed", startFromOrigin: false, origin: true },
 ])("refuses a new worktree whose base ref $name", (testCase) =>
   Effect.gen(function* () {
     const harness = makeHarness({
@@ -3328,7 +3328,7 @@ it.effect("refuses a new worktree whose explicit branch already exists", () =>
     const git = yield* GitVcsDriver.GitVcsDriver;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-branch-exists-" });
     const cwd = `${directory}/repo`;
-    const temporaryBranch = "t4code/0b5e7a1c-3f2d-4e8a-9b6c-1d2e3f4a5b6c";
+    const temporaryBranch = "n9code/0b5e7a1c-3f2d-4e8a-9b6c-1d2e3f4a5b6c";
     yield* fs.makeDirectory(cwd);
     const command = (args: string[]) => git.execute({ operation: "launch-test", cwd, args });
     yield* command(["init", "-b", "main"]);

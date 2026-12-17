@@ -99,7 +99,7 @@ export function ComposerInlineControl(props: {
           >
             <Text
               className={cn(
-                props.size === "large" ? "text-base font-t4-medium" : "text-sm font-t4-medium",
+                props.size === "large" ? "text-base font-n9-medium" : "text-sm font-n9-medium",
                 props.tone === "warning"
                   ? "text-warning-foreground"
                   : props.emphasized || props.selected
@@ -428,7 +428,7 @@ export function ComposerToolbarButton(props: {
       {props.label ? (
         <Text
           className={cn(
-            "shrink text-center text-sm font-t4-bold",
+            "shrink text-center text-sm font-n9-bold",
             variant === "primary"
               ? props.disabled
                 ? "text-foreground-muted"

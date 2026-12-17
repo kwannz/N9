@@ -14,8 +14,8 @@ it.layer(NodeServices.layer)("detectLocalAgents", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t4-local-agents-" });
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-local-agents-home-" });
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "n9-local-agents-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-local-agents-home-" });
       // `agy` sits only in a vendor install folder, which drivers search even when PATH omits it.
       yield* fs.makeDirectory(path.join(home, ".local", "bin"), { recursive: true });
       yield* fs.writeFileString(path.join(home, ".local", "bin", "agy"), "#!/bin/sh\n");

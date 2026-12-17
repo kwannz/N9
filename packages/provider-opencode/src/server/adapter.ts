@@ -69,7 +69,7 @@ import {
   summarizeNativeProtocolPayload,
 } from "@n9tools/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
-import { t4OrchestrationSystemPrompt } from "@n9tools/provider-core/server/orchestrationInstructions";
+import { n9OrchestrationSystemPrompt } from "@n9tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
@@ -477,7 +477,7 @@ function renderOpenCodeCompactionTail(messages: ReadonlyArray<OpenCodeMessageWit
 
 // Metadata on the compacted copy's tail message naming the session it was copied from; earlier
 // turns' message ids live there, since a fork gives every message a new id.
-const OPENCODE_COMPACTED_FROM = "t4CompactedFrom";
+const OPENCODE_COMPACTED_FROM = "n9CompactedFrom";
 const isCompactionSource = Schema.is(
   Schema.Struct({
     id: Schema.String,
@@ -992,7 +992,7 @@ function permissionRuleEquals(
  * has this permission, and an `ask` is neither forwarded to grandchildren nor an allow config adds.
  */
 const OPENCODE_CHILD_RULES_MARKER = {
-  permission: "t4code/child-rules",
+  permission: "n9code/child-rules",
   pattern: "*",
   action: "ask",
 } as const;
@@ -1357,16 +1357,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         });
 
         const mcpSession = yield* mcpSessions.read(input.threadId);
-        const hasT4Mcp = mcpSession !== undefined && !connection.external;
-        const orchestrationSystemPrompt = t4OrchestrationSystemPrompt(
-          hasT4Mcp,
+        const hasN9Mcp = mcpSession !== undefined && !connection.external;
+        const orchestrationSystemPrompt = n9OrchestrationSystemPrompt(
+          hasN9Mcp,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
         );
-        if (hasT4Mcp) {
+        if (hasN9Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
-              name: "t4-code",
+              name: "n9-code",
               config: {
                 type: "remote",
                 url: mcpSession.endpoint,
@@ -3894,7 +3894,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               buildRuntimeInstructions({
                 harness: "OpenCode",
                 model: turn.modelSelection.model,
-                agentFeedback: hasT4Mcp ? turn.agentFeedback : "off",
+                agentFeedback: hasN9Mcp ? turn.agentFeedback : "off",
                 runtimePolicy: turn.runtimePolicy,
               }),
             ]

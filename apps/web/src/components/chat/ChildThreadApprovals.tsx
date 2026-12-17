@@ -46,7 +46,7 @@ function ChildApproval({
   const noteRowCollapsed = useEffectEvent(() => {
     if (responding) slotHitstop.noteSlotChange(performance.now());
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval list and guards the next row briefly
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval list and guards the next row briefly
   useEffect(() => () => noteRowCollapsed(), []);
   const { approval } = entry;
   const respondToApproval = async (

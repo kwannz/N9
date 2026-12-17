@@ -24,7 +24,7 @@ import type {
 import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@n9tools/shared/projectSettings";
-import { resolveWorktreeT4Home } from "@n9tools/shared/devHome";
+import { resolveWorktreeN9Home } from "@n9tools/shared/devHome";
 import { makeDrainableWorker } from "@n9tools/shared/DrainableWorker";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -332,7 +332,7 @@ export class StorageCleanup extends Context.Service<
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
   }
->()("t4/storageCleanup") {}
+>()("n9/storageCleanup") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -1158,7 +1158,7 @@ const make = Effect.gen(function* () {
             "--max-count=1",
             "HEAD",
             // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t4/*",
+            "--exclude=refs/n9/*",
             "--all",
             "--reflog",
             "--not",
@@ -1355,7 +1355,7 @@ const make = Effect.gen(function* () {
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
     const isWorktreeDevHome =
-      (yield* resolveWorktreeT4Home(config.baseDir)) === path.resolve(config.baseDir);
+      (yield* resolveWorktreeN9Home(config.baseDir)) === path.resolve(config.baseDir);
     for (const directory of isWorktreeDevHome
       ? [config.worktreesDir]
       : managedWorktreesDirectories(
@@ -2354,7 +2354,7 @@ const make = Effect.gen(function* () {
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
       // another N9 home can own refs in the same Git repository.
-      const prefixes = [`refs/t4/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
+      const prefixes = [`refs/n9/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
       if (row.scopeId !== null) {
         prefixes.push(
           (yield* checkpointRefForScopeOrdinal({
@@ -2402,7 +2402,7 @@ const make = Effect.gen(function* () {
         const patterns =
           prefixes.size <= 64
             ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-            : ["refs/t4/checkpoints/", "refs/t4/orchestration-v2/checkpoints/"];
+            : ["refs/n9/checkpoints/", "refs/n9/orchestration-v2/checkpoints/"];
         const result = yield* git.execute({
           operation: "StorageCleanup.listCheckpointRefs",
           cwd,

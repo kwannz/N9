@@ -37,8 +37,8 @@ import {
   type LinearReaction,
   type LinearTeamLabel,
   type LinearUser,
-  type T4Issue,
-  type T4Team,
+  type N9Issue,
+  type N9Team,
   type Template,
 } from "./LinearApi.graphql.ts";
 
@@ -57,7 +57,7 @@ export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
 
 const LinearApiConfig = Config.all({
-  apiUrl: Config.String("T4CODE_LINEAR_API_URL").pipe(Config.withDefault(DEFAULT_API_URL)),
+  apiUrl: Config.String("N9CODE_LINEAR_API_URL").pipe(Config.withDefault(DEFAULT_API_URL)),
 });
 
 const LinearTemplateData = Schema.Struct({
@@ -77,8 +77,8 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
   readonly templateData: LinearTemplateData;
 }
 
-type LinearTeamDetail = T4Team.Result["teams"]["nodes"][number];
-type LinearIssueDetail = Omit<NonNullable<T4Issue.Result["issue"]>, "allLabels">;
+type LinearTeamDetail = N9Team.Result["teams"]["nodes"][number];
+type LinearIssueDetail = Omit<NonNullable<N9Issue.Result["issue"]>, "allLabels">;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
 export interface LinearTeamScope {
@@ -295,7 +295,7 @@ export const make = Effect.gen(function* () {
       : Effect.fail(fail(operation, "failed", "Linear did not apply the change."));
 
   const viewer: LinearApi["Service"]["viewer"] = (token) =>
-    call("viewer", (linear) => linear.T4Viewer(), token).pipe(
+    call("viewer", (linear) => linear.N9Viewer(), token).pipe(
       Effect.map((data) => ({
         viewer: data.viewer,
         workspace: data.organization.urlKey,
@@ -305,7 +305,7 @@ export const make = Effect.gen(function* () {
 
   const listIssues: LinearApi["Service"]["listIssues"] = (input) =>
     call("listIssues", (linear) =>
-      linear.T4Issues({
+      linear.N9Issues({
         first: input.first,
         after: input.after ?? null,
         filter: input.filter,
@@ -319,7 +319,7 @@ export const make = Effect.gen(function* () {
     );
 
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
-    call("getIssue", (linear) => linear.T4Issue({ id: identifier, comments })).pipe(
+    call("getIssue", (linear) => linear.N9Issue({ id: identifier, comments })).pipe(
       // Label edits replace the whole set, so the detail carries every label, not the first 50.
       Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
       // Linear answers an unknown identifier with an error and no data, not with null.
@@ -331,7 +331,7 @@ export const make = Effect.gen(function* () {
 
   const getComments: LinearApi["Service"]["getComments"] = (input) =>
     call("getComments", (linear) =>
-      linear.T4Comments({ id: input.identifier, first: input.first, after: input.after }),
+      linear.N9Comments({ id: input.identifier, first: input.first, after: input.after }),
     ).pipe(
       Effect.flatMap((data) =>
         data.issue === null
@@ -344,7 +344,7 @@ export const make = Effect.gen(function* () {
     );
 
   const getTeam: LinearApi["Service"]["getTeam"] = (key) =>
-    call("getTeam", (linear) => linear.T4Team({ key })).pipe(
+    call("getTeam", (linear) => linear.N9Team({ key })).pipe(
       Effect.map((data) => {
         const team = data.teams.nodes[0];
         if (team === undefined) return null;
@@ -372,7 +372,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createIssue: LinearApi["Service"]["createIssue"] = (input) =>
-    call("createIssue", (linear) => linear.T4IssueCreate({ input })).pipe(
+    call("createIssue", (linear) => linear.N9IssueCreate({ input })).pipe(
       Effect.flatMap(({ issueCreate }) =>
         issueCreate.success && issueCreate.issue !== null
           ? Effect.succeed(issueCreate.issue)
@@ -381,18 +381,18 @@ export const make = Effect.gen(function* () {
     );
 
   const updateIssue: LinearApi["Service"]["updateIssue"] = (identifier, input) =>
-    call("updateIssue", (linear) => linear.T4IssueUpdate({ id: identifier, input })).pipe(
+    call("updateIssue", (linear) => linear.N9IssueUpdate({ id: identifier, input })).pipe(
       Effect.flatMap(({ issueUpdate }) => applied("updateIssue", issueUpdate)),
     );
 
   const createComment: LinearApi["Service"]["createComment"] = (input) =>
-    call("createComment", (linear) => linear.T4CommentCreate({ input })).pipe(
+    call("createComment", (linear) => linear.N9CommentCreate({ input })).pipe(
       Effect.flatMap(({ commentCreate }) => applied("createComment", commentCreate)),
     );
 
   const createReaction: LinearApi["Service"]["createReaction"] = (input) =>
     call("createReaction", (linear) =>
-      linear.T4ReactionCreate({
+      linear.N9ReactionCreate({
         input:
           input.commentId === undefined
             ? { issueId: input.issueId ?? null, emoji: input.emoji }
@@ -401,14 +401,14 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.flatMap(({ reactionCreate }) => applied("createReaction", reactionCreate)));
 
   const deleteReaction: LinearApi["Service"]["deleteReaction"] = (id) =>
-    call("deleteReaction", (linear) => linear.T4ReactionDelete({ id })).pipe(
+    call("deleteReaction", (linear) => linear.N9ReactionDelete({ id })).pipe(
       Effect.flatMap(({ reactionDelete }) => applied("deleteReaction", reactionDelete)),
     );
 
   const listReactions: LinearApi["Service"]["listReactions"] = (input) =>
     input.commentId === undefined
       ? call("listReactions", (linear) =>
-          linear.T4IssueReactions({ id: input.issueId ?? "" }),
+          linear.N9IssueReactions({ id: input.issueId ?? "" }),
         ).pipe(
           Effect.map((data) => ({
             issueId: input.issueId ?? null,
@@ -416,7 +416,7 @@ export const make = Effect.gen(function* () {
           })),
         )
       : call("listReactions", (linear) =>
-          linear.T4CommentReactions({ id: input.commentId ?? "" }),
+          linear.N9CommentReactions({ id: input.commentId ?? "" }),
         ).pipe(
           Effect.map((data) => ({
             issueId: data.comment.issue?.id ?? null,

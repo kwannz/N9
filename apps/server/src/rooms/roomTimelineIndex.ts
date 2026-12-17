@@ -28,11 +28,13 @@ export function timelineRowsAfter<Row extends RoomTimelineIndexRow>(
   return rows.filter((row) => row.eventSequence > afterSequence);
 }
 
-/** The highest message event sequence in a window; notices and proposals have synthetic orders. */
+/** The highest message or post event sequence in a window; notices and proposals have synthetic orders. */
 export function latestTimelineSequence(items: ReadonlyArray<RoomTimelineItem>, floor = 0): number {
   let latest = floor;
   for (const item of items) {
-    if (item.type === "message") latest = Math.max(latest, item.eventSequence);
+    if (item.type === "message" || item.type === "post") {
+      latest = Math.max(latest, item.eventSequence);
+    }
   }
   return latest;
 }

@@ -78,7 +78,7 @@ export function useProactivePanels(input: {
   > | null>(null);
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- opens proactive surfaces in the right panel store as runs, subagents, and linked PRs change
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- opens proactive surfaces in the right panel store as runs, subagents, and linked PRs change
   useEffect(() => {
     if (threadKey === null || threadRef === null) {
       proactivePanelObservationRef.current = null;

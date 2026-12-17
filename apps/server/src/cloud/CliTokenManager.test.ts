@@ -19,9 +19,9 @@ import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 
 const TEST_ENV = {
-  T4CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
-  T4CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
-  T4CODE_HOSTED_APP_URL: "https://hosted.example.test",
+  N9CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+  N9CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+  N9CODE_HOSTED_APP_URL: "https://hosted.example.test",
 };
 
 interface RecordedTokenRequest {

@@ -16,7 +16,7 @@ import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { m, type MessageResolver } from "../../i18n/messages";
 
-const T4_CONNECT_NAME = "N9 Connect";
+const N9_CONNECT_NAME = "N9 Connect";
 
 export function formatDesktopSshTarget(target: DesktopSshEnvironmentTarget): string {
   const host =
@@ -44,7 +44,7 @@ export function environmentTransportLabel(
       ? connectionRouteLabelText(routes[0]!, resolve)
       : resolve(msg`via ${{ route: connectionRouteLabelText(active, resolve) }}`);
   }
-  if (environment.relayManaged) return T4_CONNECT_NAME;
+  if (environment.relayManaged) return N9_CONNECT_NAME;
   if (isDesktopLocalConnectionTarget(entry.target)) return "WSL";
   if (
     entry.target._tag === "SshConnectionTarget" &&

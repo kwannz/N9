@@ -54,12 +54,12 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
   });
 
   it.effect(
-    "drops the launching Claude session and Electron's run-as-Node flag, and labels processes t4-code unless overridden, without reading settings while turned off",
+    "drops the launching Claude session and Electron's run-as-Node flag, and labels processes n9-code unless overridden, without reading settings while turned off",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-claude-home-" });
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-home-" });
         const host = {
           CLAUDE_CODE_ENTRYPOINT: "claude-desktop",
           CLAUDECODE: "1",
@@ -77,7 +77,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         expect(
           yield* mergeClaudeProcessEnvironment({ homePath, enabled: true }, undefined, host),
         ).toEqual({
-          CLAUDE_CODE_ENTRYPOINT: "t4-code",
+          CLAUDE_CODE_ENTRYPOINT: "n9-code",
           KEEP: "1",
         });
         expect(
@@ -109,7 +109,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
-          const homePath = path.resolve("/tmp/t4-claude-home-custom-endpoint");
+          const homePath = path.resolve("/tmp/n9-claude-home-custom-endpoint");
           const environment = {
             ANTHROPIC_BASE_URL: "  HTTPS://API.DEEPSEEK.COM:443/anthropic/v1  ",
             ANTHROPIC_MODEL: "deepseek-flash[1m]",
@@ -133,7 +133,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     it.effect("keeps first-party and unset endpoints on the exact legacy key format", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const homePath = path.resolve("/tmp/t4-claude-home-first-party");
+        const homePath = path.resolve("/tmp/n9-claude-home-first-party");
         const environment = {
           ANTHROPIC_BASE_URL: "https://api.anthropic.com/v1",
           ANTHROPIC_MODEL: "claude-opus-5-5",
@@ -158,7 +158,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     it.effect("keeps endpoint suffix isolation stable for arbitrary credentials and hosts", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const homePath = path.resolve("/tmp/t4-claude-home-endpoint-property");
+        const homePath = path.resolve("/tmp/n9-claude-home-endpoint-property");
         expect(
           yield* makeClaudeContinuationGroupKey(
             { homePath },
@@ -266,7 +266,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           expect(environment).toEqual({
             ANTHROPIC_BASE_URL: "https://gateway.example.test/anthropic",
             ANTHROPIC_AUTH_TOKEN: "instance-token",
-            CLAUDE_CODE_ENTRYPOINT: "t4-code",
+            CLAUDE_CODE_ENTRYPOINT: "n9-code",
             KEEP: "1",
           });
         }),
@@ -384,7 +384,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
               parsed.hostname !== "api.anthropic.com"
             );
           };
-          // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check 异步属性回调需要复用当前测试的服务上下文。
+          // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check 异步属性回调需要复用当前测试的服务上下文。
           const runPromise = Effect.runPromiseWith(
             yield* Effect.context<FileSystem.FileSystem | Path.Path>(),
           );

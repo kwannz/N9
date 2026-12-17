@@ -2,7 +2,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { hideVoicePill, showVoicePill } from "../../ui/uikit.ts";
 import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
 import { useGlobalVoiceInput } from "./voiceSession.ts";
@@ -48,7 +48,7 @@ export function GlobalVoiceInputControl() {
       onRetry: () => {
         if (openSettings) {
           voice.cancel();
-          t4Platform().openAppSettings();
+          n9Platform().openAppSettings();
           return;
         }
         voice.retry();

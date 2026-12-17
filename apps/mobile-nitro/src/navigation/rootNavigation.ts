@@ -22,7 +22,7 @@ import {
   resolvePendingThreadPromptLink,
   takeThreadPromptLink,
 } from "../features/prompt-links/threadPromptLink.ts";
-import { t4Platform } from "../platform/native.ts";
+import { n9Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
@@ -669,7 +669,7 @@ export function recordRootNavigationState(): void {
     route?.name === "Thread" && threadRef !== null
       ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
       : undefined;
-  t4Platform().setForegroundSuppressedDeepLink(onScreen);
+  n9Platform().setForegroundSuppressedDeepLink(onScreen);
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
   resolvePendingThreadPromptLink(isThreadOnActiveStack);
@@ -681,7 +681,7 @@ let installed = false;
 export function installAppLinks(): void {
   if (installed) return;
   installed = true;
-  const platform = t4Platform();
+  const platform = n9Platform();
   platform.setOpenURLListener((url) => {
     const link = parseAppLink(url);
     if (link !== null) openAppLink(link);

@@ -1,13 +1,13 @@
 import Constants from "expo-constants";
 import { relayClerkTokenOptions } from "@n9tools/shared/relayAuth";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { normalizeSecureRelayUrl } from "@n9tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
   {
-    key: Schema.Literal("T4CODE_CLERK_JWT_TEMPLATE"),
+    key: Schema.Literal("N9CODE_CLERK_JWT_TEMPLATE"),
   },
 ) {
   override get message(): string {
@@ -76,7 +76,7 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
 
 export function hasCloudPublicConfig(): boolean {
   // Personal build: N9 Connect is unavailable on mobile too.
-  if (!T4_HOSTED_SERVICES_ENABLED) return false;
+  if (!N9_HOSTED_SERVICES_ENABLED) return false;
   const config = resolveCloudPublicConfig();
   return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
 }
@@ -102,7 +102,7 @@ export function hasTracingPublicConfig(
 export function resolveRelayClerkTokenOptions() {
   const { jwtTemplate } = resolveCloudPublicConfig().clerk;
   if (!jwtTemplate) {
-    throw new CloudPublicConfigMissingError({ key: "T4CODE_CLERK_JWT_TEMPLATE" });
+    throw new CloudPublicConfigMissingError({ key: "N9CODE_CLERK_JWT_TEMPLATE" });
   }
   return relayClerkTokenOptions(jwtTemplate);
 }

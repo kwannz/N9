@@ -468,7 +468,7 @@ it.effect.each(["sqlite"] as const)(
           ...item,
           id: TurnItemId.make("attachment:recording"),
           type: "dynamic_tool",
-          toolName: "mcp__t4-code__preview_recording_stop",
+          toolName: "mcp__n9-code__preview_recording_stop",
           input: {},
           output: [
             { type: "text", text: JSON.stringify({ id: recordingId, mimeType: "video/webm" }) },

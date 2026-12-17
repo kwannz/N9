@@ -35,7 +35,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProjectService from "../project/ProjectService.ts";
 import { cutGraphemes } from "../project/WorktreeSetupTracker.ts";
 import { projectMutationOperation } from "../project/ProjectMutation.ts";
-import * as T4ProjectFileLoader from "../project/T4ProjectFileLoader.ts";
+import * as N9ProjectFileLoader from "../project/N9ProjectFileLoader.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { discoverFolders, mergeProjectFolders } from "../workspace/WorkspaceFolders.ts";
@@ -258,7 +258,7 @@ const makeProjectCliRuntimeLayer = (layerProjectService: typeof RuntimeLayer.lay
     Layer.provideMerge(
       ProjectFaviconResolver.layer.pipe(
         Layer.provide(WorkspacePaths.layer),
-        Layer.provide(T4ProjectFileLoader.layer),
+        Layer.provide(N9ProjectFileLoader.layer),
       ),
     ),
     Layer.provideMerge(WorkspacePaths.layer),

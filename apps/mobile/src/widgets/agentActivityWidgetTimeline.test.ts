@@ -16,7 +16,7 @@ function row(phase: Row["phase"], status: string): Row {
   return {
     environmentId: "env-1" as EnvironmentId,
     threadId: `thread-${phase}` as ThreadId,
-    projectTitle: "t4code",
+    projectTitle: "n9code",
     threadTitle: `Thread ${phase}`,
     modelTitle: "GPT-5.5",
     phase,

@@ -2,8 +2,8 @@
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { environmentId, rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { environmentId, rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 declare global {
   interface Window {
@@ -14,13 +14,13 @@ declare global {
 test(
   "A second SSH connection check keeps the pending status visible",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     const origin = app.baseUrl ?? "";
     const environment = await runPromise(environmentId(origin));
-    await t4.project("demo");
+    await n9.project("demo");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T4_HOME, origin);
+        const client = yield* rpcClient(N9_HOME, origin);
         yield* client["server.updateSettings"]({
           patch: {
             enableDeviceSupport: true,
@@ -60,7 +60,7 @@ test(
       };
     });
 
-    await t4.open(`/settings/devices?machine=${encodeURIComponent(environment)}#device-sources`);
+    await n9.open(`/settings/devices?machine=${encodeURIComponent(environment)}#device-sources`);
     const more = browser.locator("#device-sources").getByRole("button", "More", { exact: true });
     const testConnection = screen.getByRole("menuitem", "Test connection", { exact: true });
     const pending = screen.getByText("Testing connection", { exact: true });

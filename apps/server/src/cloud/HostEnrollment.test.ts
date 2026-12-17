@@ -33,7 +33,7 @@ function makeFakeRelay() {
         publicKey: String(claims.environmentPublicKey),
         token: proof,
         typ: RELAY_HOST_REQUEST_TYP,
-        issuer: `t4-env:${ENVIRONMENT_ID}`,
+        issuer: `n9-env:${ENVIRONMENT_ID}`,
         audience: RELAY,
       });
       const view = {
@@ -50,7 +50,7 @@ function makeFakeRelay() {
 
 function makeLayer(relay: ReturnType<typeof makeFakeRelay>) {
   const secrets = ServerSecretStore.layer.pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-host-enrollment-test-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-host-enrollment-test-" })),
   );
   return Layer.mergeAll(
     EnvironmentKeys.layer.pipe(Layer.provideMerge(secrets)),

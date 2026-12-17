@@ -322,7 +322,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const stats = yield* statEntries(input.root, paths);
     const restated = restatIndex(parsed, stats, { verify: input.verify });
     if (restated === null) return null;
-    const temporary = `${input.target}.t4-${NodeCrypto.randomUUID()}`;
+    const temporary = `${input.target}.n9-${NodeCrypto.randomUUID()}`;
     yield* Effect.uninterruptible(
       fileSystem
         .writeFile(temporary, restated)

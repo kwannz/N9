@@ -25,7 +25,7 @@ import {
   type VoiceTranscriptionDestination,
 } from "@n9tools/contracts";
 import { effectiveSpeechLanguage } from "@n9tools/shared/speech";
-import { T4Voice } from "app-t4voice";
+import { N9Voice } from "app-n9voice";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import * as Option from "effect/Option";
@@ -48,8 +48,8 @@ import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 
-let nativeVoice: T4Voice | undefined;
-export const getNativeVoice = (): T4Voice => (nativeVoice ??= new T4Voice());
+let nativeVoice: N9Voice | undefined;
+export const getNativeVoice = (): N9Voice => (nativeVoice ??= new N9Voice());
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(
   Atom.keepAlive,

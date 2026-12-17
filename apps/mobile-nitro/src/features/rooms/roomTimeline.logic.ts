@@ -10,6 +10,7 @@ import {
   type RoomTimelineItem,
   type ThreadId,
 } from "@n9tools/contracts";
+import { roomTimelineItemIdentity } from "@n9tools/client-runtime/state/rooms";
 
 /** 一次渲染的条目上限：房间很长时只画最新的一段，避免长列表拖慢首屏。 */
 export const ROOM_TIMELINE_RENDER_LIMIT = 300;
@@ -21,11 +22,12 @@ export interface RoomTimelineSnapshot {
   readonly epoch?: number | undefined;
 }
 
+// Same as the server's type name order: message, notice, post, proposal.
 const typeRank = (item: RoomTimelineItem): number =>
-  item.type === "message" ? 0 : item.type === "notice" ? 1 : 2;
+  item.type === "message" ? 0 : item.type === "notice" ? 1 : item.type === "post" ? 2 : 3;
 
 const itemSequence = (item: RoomTimelineItem): number =>
-  item.type === "message" ? item.eventSequence : item.order;
+  item.type === "message" || item.type === "post" ? item.eventSequence : item.order;
 
 // Two human utterances posted back to back can share an event sequence (nothing dispatched in
 // between). Their utterance numbers are the only authoritative order; a bot message has none.
@@ -34,19 +36,12 @@ const itemUtterance = (item: RoomTimelineItem): number =>
     ? item.utteranceNumber
     : Number.MAX_SAFE_INTEGER;
 
-const itemIdentity = (item: RoomTimelineItem): string =>
-  item.type === "message"
-    ? item.messageId
-    : item.type === "proposal"
-      ? item.delivery.deliveryId
-      : `notice:${item.kind}`;
-
 const compareTimelineItems = (left: RoomTimelineItem, right: RoomTimelineItem): number =>
   left.order - right.order ||
   typeRank(left) - typeRank(right) ||
   itemSequence(left) - itemSequence(right) ||
   itemUtterance(left) - itemUtterance(right) ||
-  itemIdentity(left).localeCompare(itemIdentity(right));
+  roomTimelineItemIdentity(left).localeCompare(roomTimelineItemIdentity(right));
 
 /**
  * The timeline as the phone should paint it: one copy of every item, in global order, ending with
@@ -73,9 +68,17 @@ export function mergeRoomTimeline(
       unique.push(item);
       continue;
     }
+    if (item.type === "post") {
+      if (seenMessages.has(item.messageId)) continue;
+      seenMessages.add(item.messageId);
+      unique.push(item);
+      continue;
+    }
     if (item.type === "notice") {
-      if (seenNotices.has(item.kind)) continue;
-      seenNotices.add(item.kind);
+      // Expired asks are history, one per ask; the stop notices are a single row each.
+      const identity = roomTimelineItemIdentity(item);
+      if (seenNotices.has(identity)) continue;
+      seenNotices.add(identity);
       unique.push(item);
       continue;
     }

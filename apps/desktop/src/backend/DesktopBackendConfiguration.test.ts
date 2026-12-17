@@ -91,14 +91,14 @@ function layerEnvironment(
         NodeServices.layer,
         NodeCrypto.layer,
         DesktopConfig.layerTest({
-          T4CODE_HOME: baseDir,
-          T4CODE_PORT: "9999",
-          T4CODE_MODE: "desktop",
-          T4CODE_DESKTOP_LAN_HOST: "192.168.1.50",
+          N9CODE_HOME: baseDir,
+          N9CODE_PORT: "9999",
+          N9CODE_MODE: "desktop",
+          N9CODE_DESKTOP_LAN_HOST: "192.168.1.50",
           VITE_DEV_SERVER_URL: options?.devServerUrl,
-          T4CODE_OTLP_TRACES_URL: options?.otlpTracesUrl,
-          T4CODE_OTLP_METRICS_URL: options?.otlpMetricsUrl,
-          T4CODE_OTLP_LOGS_URL: options?.otlpLogsUrl,
+          N9CODE_OTLP_TRACES_URL: options?.otlpTracesUrl,
+          N9CODE_OTLP_METRICS_URL: options?.otlpMetricsUrl,
+          N9CODE_OTLP_LOGS_URL: options?.otlpLogsUrl,
         }),
       ),
     ),
@@ -119,7 +119,7 @@ const withHarness = <A, E, R>(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t4-desktop-backend-config-test-",
+      prefix: "n9-desktop-backend-config-test-",
     });
 
     return yield* effect.pipe(
@@ -166,7 +166,7 @@ const withPackagedWslHarness = <A, E, R>(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t4-desktop-backend-config-test-",
+      prefix: "n9-desktop-backend-config-test-",
     });
     const archivePath = path.join(baseDir, "wsl-runtime.tar.gz");
     const hashPath = `${archivePath}.sha256`;
@@ -247,16 +247,16 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(first.cwd, environment.backendCwd);
         assert.equal(first.captureOutput, true);
         assert.equal(first.env.ELECTRON_RUN_AS_NODE, "1");
-        assert.equal(first.env.T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
-        assert.isUndefined(first.env.T4CODE_PORT);
-        assert.isUndefined(first.env.T4CODE_MODE);
-        assert.isUndefined(first.env.T4CODE_DESKTOP_LAN_HOST);
+        assert.equal(first.env.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
+        assert.isUndefined(first.env.N9CODE_PORT);
+        assert.isUndefined(first.env.N9CODE_MODE);
+        assert.isUndefined(first.env.N9CODE_DESKTOP_LAN_HOST);
 
         assert.equal(first.bootstrap.mode, "desktop");
         assert.equal(first.bootstrap.noBrowser, true);
         assert.equal(first.bootstrap.port, 4888);
         assert.equal(first.bootstrap.host, "0.0.0.0");
-        assert.equal(first.bootstrap.t4Home, environment.baseDir);
+        assert.equal(first.bootstrap.n9Home, environment.baseDir);
         assert.equal(first.bootstrap.tailscaleServeEnabled, true);
         assert.equal(first.bootstrap.tailscaleServePort, 8443);
         assert.match(first.bootstrap.desktopBootstrapSecret ?? "", /^[0-9a-f]{64}$/i);
@@ -284,7 +284,7 @@ describe("DesktopBackendConfiguration", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-desktop-backend-config-test-",
+        prefix: "n9-desktop-backend-config-test-",
       });
       const entryPath = path.join(baseDir, "apps/server/dist/bin.mjs");
       yield* fileSystem.makeDirectory(path.dirname(entryPath), { recursive: true });
@@ -317,7 +317,7 @@ describe("DesktopBackendConfiguration", () => {
                     ok: true,
                     nodePath: "/usr/bin/node",
                     resolvedPath: "/usr/bin:/bin",
-                    t4Home: null,
+                    n9Home: null,
                   };
                 },
                 getDistroIp: (distro) => {
@@ -349,12 +349,12 @@ describe("DesktopBackendConfiguration", () => {
       windowsArchivePath: string;
       runtimeId: string;
       sha256: string;
-      t4Home: string | null;
+      n9Home: string | null;
     }> = [];
     let probeCount = 0;
     let legacyCleanupCount = 0;
-    const t4Home = "/home/test/.config/t4";
-    const linuxAppRoot = `${t4Home}/wsl-runtime/1.2.3-x64`;
+    const n9Home = "/home/test/.config/n9";
+    const linuxAppRoot = `${n9Home}/wsl-runtime/1.2.3-x64`;
     const resolvedPath = "/home/test/.local/bin:/usr/bin:/bin";
 
     return withPackagedWslHarness(
@@ -365,18 +365,18 @@ describe("DesktopBackendConfiguration", () => {
           legacyCleanupCount += 1;
         }),
         wsl: () => ({
-          prepareRuntime: (_distro, archive, archiveT4Home) => {
+          prepareRuntime: (_distro, archive, archiveN9Home) => {
             observedArchives.push({
               windowsArchivePath: archive.windowsPath,
               runtimeId: archive.runtimeId,
               sha256: archive.sha256,
-              t4Home: archiveT4Home,
+              n9Home: archiveN9Home,
             });
             return { ok: true, linuxAppRoot };
           },
           probeRuntime: () => {
             probeCount += 1;
-            return { ok: true, resolvedPath, t4Home };
+            return { ok: true, resolvedPath, n9Home };
           },
           ensureNodePty: () => {
             throw new Error("the staged runtime must not probe for node-pty");
@@ -394,7 +394,7 @@ describe("DesktopBackendConfiguration", () => {
               windowsArchivePath: archivePath,
               runtimeId: `sha256-${archiveHash}`,
               sha256: archiveHash,
-              t4Home,
+              n9Home,
             },
           ]);
           assert.equal(probeCount, 1);
@@ -410,14 +410,14 @@ describe("DesktopBackendConfiguration", () => {
             "--exec",
             "env",
             `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
-            `T4CODE_HOME=${t4Home}`,
-            `${linuxAppRoot}/t4`,
+            `N9CODE_HOME=${n9Home}`,
+            `${linuxAppRoot}/n9`,
             "--bootstrap-fd",
             "0",
           ]);
           assert.notInclude(config.args, "/usr/bin/node");
           assert.equal(config.wslRuntimeId, `sha256-${archiveHash}`);
-          assert.equal(config.wslT4Home, t4Home);
+          assert.equal(config.wslN9Home, n9Home);
           assert.equal(legacyCleanupCount, 1);
           assert.isTrue(Option.isNone(config.preflightFailure));
         }),
@@ -440,7 +440,7 @@ describe("DesktopBackendConfiguration", () => {
             ok: true,
             nodePath: "/usr/bin/node",
             resolvedPath: "/usr/bin:/bin",
-            t4Home: null,
+            n9Home: null,
           }),
         }),
       },
@@ -456,9 +456,9 @@ describe("DesktopBackendConfiguration", () => {
 
           assert.deepEqual(observedRuntimeIds, [`sha256-${firstHash}`, `sha256-${secondHash}`]);
           assert.equal(first.wslRuntimeId, observedRuntimeIds[0]);
-          assert.include(first.args, `/runtime/sha256-${firstHash}/t4`);
+          assert.include(first.args, `/runtime/sha256-${firstHash}/n9`);
           assert.equal(second.wslRuntimeId, observedRuntimeIds[1]);
-          assert.include(second.args, `/runtime/sha256-${secondHash}/t4`);
+          assert.include(second.args, `/runtime/sha256-${secondHash}/n9`);
           assert.isUndefined(invalidIdentity.wslRuntimeId);
           assert.include(invalidIdentity.args, "/usr/bin/node");
           assert.include(invalidIdentity.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
@@ -479,7 +479,7 @@ describe("DesktopBackendConfiguration", () => {
               ok: true,
               nodePath: "/usr/bin/node",
               resolvedPath: "/usr/bin:/bin",
-              t4Home: null,
+              n9Home: null,
             };
           },
         }),
@@ -556,15 +556,15 @@ describe("DesktopBackendConfiguration", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-desktop-backend-config-test-",
+        prefix: "n9-desktop-backend-config-test-",
       });
       const launch = Effect.gen(function* () {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
         const primary = yield* configuration.resolvePrimary;
         const wsl = yield* configuration.resolveWsl({ port: 5050, distro: null });
-        assert.equal(wsl.env.T4CODE_DESKTOP_HOST_SCOPE, primary.env.T4CODE_DESKTOP_HOST_SCOPE);
-        assert.include((wsl.env.WSLENV ?? "").split(":"), "T4CODE_DESKTOP_HOST_SCOPE");
-        return primary.env.T4CODE_DESKTOP_HOST_SCOPE;
+        assert.equal(wsl.env.N9CODE_DESKTOP_HOST_SCOPE, primary.env.N9CODE_DESKTOP_HOST_SCOPE);
+        assert.include((wsl.env.WSLENV ?? "").split(":"), "N9CODE_DESKTOP_HOST_SCOPE");
+        return primary.env.N9CODE_DESKTOP_HOST_SCOPE;
       }).pipe(
         Effect.provide(
           layerBackendConfiguration().pipe(
@@ -593,7 +593,7 @@ describe("DesktopBackendConfiguration", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-desktop-backend-config-test-",
+        prefix: "n9-desktop-backend-config-test-",
       });
 
       yield* Effect.gen(function* () {
@@ -609,10 +609,10 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(config.httpBaseUrl.href, "http://172.27.0.99:5050/");
         assert.equal(config.env.OPENAI_API_KEY, "openai-key");
         assert.equal(config.env.ANTHROPIC_API_KEY, "anthropic-key");
-        assert.equal(config.env.T4CODE_OTLP_PROTOCOL, "http/protobuf");
+        assert.equal(config.env.N9CODE_OTLP_PROTOCOL, "http/protobuf");
         assert.equal(
           config.env.WSLENV,
-          "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:T4CODE_DESKTOP_HOST_SCOPE:ANTHROPIC_API_KEY:T4CODE_OTLP_HEADERS:T4CODE_OTLP_PROTOCOL",
+          "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:N9CODE_DESKTOP_HOST_SCOPE:ANTHROPIC_API_KEY:N9CODE_OTLP_HEADERS:N9CODE_OTLP_PROTOCOL",
         );
       }).pipe(
         Effect.provide(
@@ -634,15 +634,15 @@ describe("DesktopBackendConfiguration", () => {
           WSLENV: "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u",
           OPENAI_API_KEY: "openai-key",
           ANTHROPIC_API_KEY: "anthropic-key",
-          T4CODE_OTLP_HEADERS: 'authorization="Bearer%20my-token"',
-          T4CODE_OTLP_PROTOCOL: "http/protobuf",
+          N9CODE_OTLP_HEADERS: 'authorization="Bearer%20my-token"',
+          N9CODE_OTLP_PROTOCOL: "http/protobuf",
         }),
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it("resolvePrimaryLabel is runSync-safe against the real WSL availability probe", async () => {
-    // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- This test intentionally replicates the sync IPC handler's runSync path to catch a regression to async-only resolution; it.effect would mask it.
+    // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- This test intentionally replicates the sync IPC handler's runSync path to catch a regression to async-only resolution; it.effect would mask it.
     const runtime = ManagedRuntime.make(
       layerBackendConfiguration().pipe(
         Layer.provideMerge(layerServerExposure),
@@ -658,7 +658,7 @@ describe("DesktopBackendConfiguration", () => {
             ),
           ),
         ),
-        Layer.provideMerge(layerEnvironment("/tmp/t4-wsl-isavailable", { platform: "win32" })),
+        Layer.provideMerge(layerEnvironment("/tmp/n9-wsl-isavailable", { platform: "win32" })),
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     );
@@ -666,7 +666,7 @@ describe("DesktopBackendConfiguration", () => {
       const configuration = await runtime.runPromise(
         DesktopBackendConfiguration.DesktopBackendConfiguration,
       );
-      // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- Same reason: this is the synchronous resolution the IPC handler performs.
+      // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- Same reason: this is the synchronous resolution the IPC handler performs.
       const label = Effect.runSync(configuration.resolvePrimaryLabel);
       assert.equal(typeof label, "string");
     } finally {

@@ -1,4 +1,4 @@
-import { T4MarkdownView } from "app-t4markdown";
+import { N9MarkdownView } from "app-n9markdown";
 import { memo, type ReactNode, useCallback, useContext } from "react";
 import {
   registerView,
@@ -36,11 +36,11 @@ interface NativeMarkdownProps extends SharedViewProps {
 
 declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
-    T4MarkdownView: { view: T4MarkdownView; props: NativeMarkdownProps };
+    N9MarkdownView: { view: N9MarkdownView; props: NativeMarkdownProps };
   }
 }
 
-const NativeMarkdown = registerView("T4MarkdownView", () => new T4MarkdownView(), {
+const NativeMarkdown = registerView("N9MarkdownView", () => new N9MarkdownView(), {
   ...viewPropsSetters,
   styleJson: (view, styleJson) => {
     view.styleJson = styleJson ?? "";
@@ -71,7 +71,7 @@ const NativeMarkdown = registerView("T4MarkdownView", () => new T4MarkdownView()
   },
 });
 
-let prewarmHost: T4MarkdownView | null = null;
+let prewarmHost: N9MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
 export function prewarmMarkdown(
@@ -81,7 +81,7 @@ export function prewarmMarkdown(
   options?: { readonly splitImages?: boolean; readonly width?: number },
 ): void {
   if (text.trim().length === 0) return;
-  prewarmHost ??= new T4MarkdownView();
+  prewarmHost ??= new N9MarkdownView();
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const styleJson = markdownStyleJson(theme, m, typography);
   const fileColor = fileLinkColor(theme);
@@ -214,7 +214,7 @@ const MarkdownText = memo(function MarkdownText(props: {
     props;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
-    (view: T4MarkdownView | null) => {
+    (view: N9MarkdownView | null) => {
       if (view === null) return;
       // An image loading changes the height outside a commit, so the view asks for a layout pass.
       if (requestLayout !== undefined) view.setOnLayoutInvalidated(requestLayout);

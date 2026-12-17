@@ -82,7 +82,7 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-workflow-eval-" });
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-workflow-eval-" });
   const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
   yield* Effect.provide(
     WorkflowsMigration.pipe(

@@ -250,9 +250,9 @@ describe("resolveMarkdownFileLinkTarget", () => {
   it("normalizes slash-prefixed windows drive paths before resolving", () => {
     expect(
       resolveMarkdownFileLinkTarget(
-        "/D:/Programme/t4code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
+        "/D:/Programme/n9code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
       ),
-    ).toBe("D:/Programme/t4code/apps/web/src/components/chat/OpenInPicker.tsx:69");
+    ).toBe("D:/Programme/n9code/apps/web/src/components/chat/OpenInPicker.tsx:69");
   });
 });
 

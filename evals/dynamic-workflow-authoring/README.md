@@ -1,7 +1,7 @@
 # Dynamic workflow authoring
 
 Measures whether a model can write a runnable dynamic workflow script from the authoring guide
-alone. The model sees the exact guide `t4_dynamic_workflow` returns (`guide.ts`), not code or a
+alone. The model sees the exact guide `n9_dynamic_workflow` returns (`guide.ts`), not code or a
 worked example beyond that guide. The grader then runs the reply in the real isolated interpreter
 (`packages/dynamic-workflow`) with stand-in agents and checks the run finished, the script made the
 expected number of agent calls, and the returned value has the requested structure.
@@ -23,7 +23,7 @@ node --env-file-if-exists=../.env dynamic-workflow-authoring/run.ts --out runs/d
 - Flags: `--out <dir>` (required), `--model <id>`, `--case <id>` (repeatable), `--samples <n>`
   (default 3).
 - `--record-admission <providerStatusCacheDir> --instance-id <id>` writes the C11 verdict into a
-  server's provider status cache, which is what gates `t4_dynamic_workflow` for that instance and
+  server's provider status cache, which is what gates `n9_dynamic_workflow` for that instance and
   model. `--endpoint-base-url` and `--protocol` default to the model vendor's Messages endpoint.
 - A run writes `results.ndjson`, `summary.json` and `summary.md`. A case passes when at least half
   its samples pass, matching `evals/README.md`.

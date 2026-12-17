@@ -11,7 +11,7 @@ export function mcpAppRelayDocument(
   proof: string,
 ) {
   const scriptValue = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
-  // oxlint-disable-next-line t4code/no-untranslated-copy -- The relay contains only HTML and JavaScript.
+  // oxlint-disable-next-line n9code/no-untranslated-copy -- The relay contains only HTML and JavaScript.
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;display:block;width:100%;height:100%}</style></head>
 <body><script>(function(){
@@ -24,7 +24,7 @@ var dispose=function(){
   if(port){port.onmessage=null;port.close();port=undefined;}
   unconfirmed.clear();
 };
-var stop=function(reason){dispose();send({t4:reason});};
+var stop=function(reason){dispose();send({n9:reason});};
 window.addEventListener("pagehide",function(e){if(e.isTrusted&&live)stop(port?"navigated":"unlinked");});
 frame.addEventListener("load",function(){
   if(!live)return;
@@ -35,7 +35,7 @@ frame.addEventListener("load",function(){
 window.addEventListener("message",function(e){
   if(!live||e.source!==frame.contentWindow)return;
   if(!port){
-    if(!e.data||e.data.t4!==${scriptValue(MCP_APP_DOCUMENT_MESSAGE)}||e.data.proof!==proof||e.ports.length!==1){
+    if(!e.data||e.data.n9!==${scriptValue(MCP_APP_DOCUMENT_MESSAGE)}||e.data.proof!==proof||e.ports.length!==1){
       for(var candidate of e.ports)candidate.close();
       stop("unlinked");
       return;
@@ -57,7 +57,7 @@ window.addEventListener("message",function(e){
   unconfirmed.set(probe,e.data);
   port.postMessage({alive:probe++});
 });
-window.__t4McpAppReceive=function(m){if(live&&port)port.postMessage({message:m,origin:location.origin});};
+window.__n9McpAppReceive=function(m){if(live&&port)port.postMessage({message:m,origin:location.origin});};
 frame.setAttribute("sandbox","allow-scripts allow-forms");
 frame.setAttribute("allow",${scriptValue(allow)});
 frame.setAttribute("referrerpolicy","no-referrer");

@@ -91,7 +91,7 @@ export function SettingsLabsRouteScreen() {
         <MachineBetaSection
           title={gt`N9 Harness`}
           icon="bolt.circle"
-          setting="t4HarnessEnabled"
+          setting="n9HarnessEnabled"
           description={gt`Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.`}
         />
         <AgentFeedbackSection />
@@ -293,7 +293,7 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
-  | "t4HarnessEnabled";
+  | "n9HarnessEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;

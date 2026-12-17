@@ -1,9 +1,17 @@
-import type { EnvironmentId, UnifiedSettings } from "@n9tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  GATEWAY_ACCOUNT_IDS,
+  GATEWAY_ACCOUNTS,
+  type EnvironmentId,
+  type GatewayAccountId,
+  type UnifiedSettings,
+} from "@n9tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { serverEnvironment } from "../../state/server";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -15,7 +23,12 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
-import { NoexpBalanceSummary, useNoexpAccount } from "./NoexpAccountCard";
+import {
+  GatewayAccountIcon,
+  GatewayBalanceSummary,
+  isGatewaySignedIn,
+  useGatewayAccount,
+} from "./GatewayAccountCard";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -37,7 +50,12 @@ export function UsageProviderSettings({
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
   const entries = Object.entries(sources);
-  const noexp = useNoexpAccount(environmentId).account;
+  const instances = useEnvironmentSettings(environmentId).providerInstances;
+  // Balances need providers:manage; without it the empty-state row still shows.
+  const canReadBalance = useAtomValue(serverEnvironment.noexpLogin.permissionAtom(environmentId));
+  const signedIn = canReadBalance
+    ? GATEWAY_ACCOUNT_IDS.filter((gateway) => isGatewaySignedIn(instances, gateway))
+    : [];
 
   return (
     <>
@@ -58,11 +76,11 @@ export function UsageProviderSettings({
           ) : null
         }
       >
-        {noexp ? (
-          <SettingsRow title="NOEXP" description={<NoexpBalanceSummary account={noexp} />} />
-        ) : null}
+        {signedIn.map((gateway) => (
+          <GatewayBalanceRow key={gateway} environmentId={environmentId} gateway={gateway} />
+        ))}
         {entries.length === 0 ? (
-          noexp ? null : (
+          signedIn.length > 0 ? null : (
             <SettingsRow title={gt`No usage sources configured.`} />
           )
         ) : (
@@ -105,6 +123,28 @@ export function UsageProviderSettings({
         />
       ) : null}
     </>
+  );
+}
+
+function GatewayBalanceRow({
+  environmentId,
+  gateway,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly gateway: GatewayAccountId;
+}) {
+  const account = useGatewayAccount(environmentId, gateway).account;
+  if (!account) return null;
+  return (
+    <SettingsRow
+      title={
+        <span className="flex items-center gap-2">
+          <GatewayAccountIcon gateway={gateway} />
+          {GATEWAY_ACCOUNTS[gateway].label}
+        </span>
+      }
+      description={<GatewayBalanceSummary gateway={gateway} account={account} />}
+    />
   );
 }
 

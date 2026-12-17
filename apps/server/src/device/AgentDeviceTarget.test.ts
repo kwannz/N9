@@ -43,7 +43,7 @@ describe("host-bound agent commands", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t4-device-target-" });
+        const temp = yield* fs.makeTempDirectoryScoped({ prefix: "n9-device-target-" });
         const dir = path.join(temp, "quotes '\" $HOME `literal`");
         yield* fs.makeDirectory(dir);
         const desktopApp = path.join(dir, "N9");
@@ -92,7 +92,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-device-bound-" });
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-device-bound-" });
       const entryPath = path.join(dir, "cli.mjs");
       yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
       const target = [
@@ -103,12 +103,12 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         "--config",
         "/h.json",
         "--session",
-        "t4-a",
+        "n9-a",
       ];
       const command = yield* bindAgentDeviceLauncher({
         entryPath,
         stateDir: dir,
-        session: "t4-a",
+        session: "n9-a",
         targetArgs: target,
       });
       const shared = yield* ensureAgentDeviceShim({ entryPath, stateDir: dir });
@@ -156,12 +156,12 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       }
       expect(
         yield* Effect.promise(() =>
-          launch(shared, ["snapshot", "--config=/h.json", "--session=t4-a"]),
+          launch(shared, ["snapshot", "--config=/h.json", "--session=n9-a"]),
         ),
-      ).toEqual(["snapshot", "--config=/h.json", "--session=t4-a"]);
+      ).toEqual(["snapshot", "--config=/h.json", "--session=n9-a"]);
       yield* Effect.promise(() =>
         expect(
-          launch(shared, ["fill", "@e5", "--", "--config", "/h.json", "--session", "t4-a"]),
+          launch(shared, ["fill", "@e5", "--", "--config", "/h.json", "--session", "n9-a"]),
         ).rejects.toThrow("Call device_open first"),
       );
       for (const args of [["help", "gesture"], ["open", "--help"], ["record", "-h"], []]) {
@@ -204,14 +204,14 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-device-prune-" });
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-device-prune-" });
       const entryPath = path.join(stateDir, "cli.mjs");
       const shared = yield* ensureAgentDeviceShim({ entryPath, stateDir });
       const bind = (session: string) =>
         bindAgentDeviceLauncher({ entryPath, stateDir, session, targetArgs: [] });
-      const kept = yield* bind("t4-open");
-      const ended = yield* bind("t4-closed");
-      yield* pruneAgentDeviceLaunchers({ stateDir, live: new Set(["t4-open"]) });
+      const kept = yield* bind("n9-open");
+      const ended = yield* bind("n9-closed");
+      yield* pruneAgentDeviceLaunchers({ stateDir, live: new Set(["n9-open"]) });
       expect(yield* fs.exists(kept)).toBe(true);
       expect(yield* fs.exists(path.dirname(ended))).toBe(false);
       expect(yield* fs.exists(shared)).toBe(true);
@@ -229,7 +229,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t4-device-target-" });
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "n9-device-target-" });
       const platform = yield* HostProcess.Platform;
       const dir = path.join(
         temp,
@@ -305,7 +305,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.IsExecutable, true),
-      Effect.provideService(HostProcess.ExecutablePath, "/packaged/t4"),
+      Effect.provideService(HostProcess.ExecutablePath, "/packaged/n9"),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
   );

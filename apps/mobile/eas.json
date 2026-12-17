@@ -59,7 +59,7 @@
     "testflight": {
       "extends": "production",
       "env": {
-        "T4CODE_MOBILE_VERSION": "3.0.0"
+        "N9CODE_MOBILE_VERSION": "0.1.0"
       }
     },
     "production": {

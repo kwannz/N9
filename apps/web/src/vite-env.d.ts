@@ -1,6 +1,6 @@
 /// <reference types="vite-plus/client" />
 
-import type { DesktopBridge, ThreadId } from "@n9tools/contracts";
+import type { DesktopBridge } from "@n9tools/contracts";
 
 interface ImportMetaEnv {
   readonly VITE_HTTP_URL: string;
@@ -11,11 +11,11 @@ interface ImportMetaEnv {
   readonly VITE_CLERK_PUBLISHABLE_KEY: string;
   readonly VITE_CLERK_JWT_TEMPLATE: string;
   readonly VITE_CLERK_CLI_OAUTH_CLIENT_ID: string;
-  readonly VITE_T4CODE_RELAY_URL: string;
+  readonly VITE_N9CODE_RELAY_URL: string;
   readonly VITE_RELAY_OTLP_TRACES_URL: string;
   readonly VITE_RELAY_OTLP_TRACES_DATASET: string;
   readonly VITE_RELAY_OTLP_TRACES_TOKEN: string;
-  readonly T4CODE_DESKTOP_UPDATE_REPOSITORY: string;
+  readonly N9CODE_DESKTOP_UPDATE_REPOSITORY: string;
   readonly APP_VERSION: string;
 }
 
@@ -26,10 +26,5 @@ interface ImportMeta {
 declare global {
   interface Window {
     desktopBridge?: DesktopBridge;
-    /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
-    t4dev?: {
-      readonly replayScenarios: () => ReadonlyArray<string>;
-      readonly replay: (scenario?: string) => Promise<ThreadId>;
-    };
   }
 }

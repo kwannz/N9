@@ -48,9 +48,9 @@ export interface ApnsCredentials {
   readonly environment: ApnsEnvironment;
 }
 
-export interface T4ChatSettings {
+export interface N9ChatSettings {
   readonly baseUrl: string;
-  // Shared with T4 Chat: signs link tokens and authenticates relay calls.
+  // Shared with N9 Chat: signs link tokens and authenticates relay calls.
   readonly linkSecret: Redacted.Redacted<string>;
 }
 
@@ -73,9 +73,9 @@ export class RelayConfiguration extends Context.Service<
     readonly managedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyManagedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyTunnelGraceMinutes?: number;
-    readonly t4Chat?: T4ChatSettings;
+    readonly n9Chat?: N9ChatSettings;
   }
->()("t4code-relay/Config/RelayConfiguration") {}
+>()("n9code-relay/Config/RelayConfiguration") {}
 
 export const layer = (configuration: RelayConfiguration["Service"]) =>
   Layer.succeed(RelayConfiguration, RelayConfiguration.of(configuration));

@@ -99,7 +99,7 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { RemoveT4ConnectEnvironmentDialog } from "../clerk/RemoveT4ConnectEnvironmentDialog";
+import { RemoveN9ConnectEnvironmentDialog } from "../clerk/RemoveN9ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -785,11 +785,11 @@ function ConnectionsSettingsContent({
 
   // Removing an N9 Connect route preserves account registration; use a separate dialog pointing to
   // deregistration.
-  const [pendingT4ConnectRemoval, setPendingT4ConnectRemoval] =
+  const [pendingN9ConnectRemoval, setPendingN9ConnectRemoval] =
     useState<EnvironmentPresentation | null>(null);
   const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
     if (environment.relayManaged && hasCloudPublicConfig()) {
-      setPendingT4ConnectRemoval(environment);
+      setPendingN9ConnectRemoval(environment);
       return;
     }
     const confirmed = await requestConfirmDialog(
@@ -1960,14 +1960,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         )}
       </SettingsSection>
       {hasCloudPublicConfig() ? (
-        <RemoveT4ConnectEnvironmentDialog
-          environmentLabel={pendingT4ConnectRemoval?.label ?? null}
-          environmentId={pendingT4ConnectRemoval?.environmentId ?? null}
-          onCancel={() => setPendingT4ConnectRemoval(null)}
+        <RemoveN9ConnectEnvironmentDialog
+          environmentLabel={pendingN9ConnectRemoval?.label ?? null}
+          environmentId={pendingN9ConnectRemoval?.environmentId ?? null}
+          onCancel={() => setPendingN9ConnectRemoval(null)}
           onConfirm={() => {
-            if (!pendingT4ConnectRemoval) return;
-            setPendingT4ConnectRemoval(null);
-            void removeSavedBackend(pendingT4ConnectRemoval);
+            if (!pendingN9ConnectRemoval) return;
+            setPendingN9ConnectRemoval(null);
+            void removeSavedBackend(pendingN9ConnectRemoval);
           }}
         />
       ) : null}

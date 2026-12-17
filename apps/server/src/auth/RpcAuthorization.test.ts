@@ -61,7 +61,7 @@ describe("RPC authorization scopes", () => {
   });
 
   it("keeps admission probes, which spend the instance's endpoint key, behind operate scope", () => {
-    expect(requiredScopeForRpcMethod(WS_METHODS.t4HarnessConformanceRun)).toBe(
+    expect(requiredScopeForRpcMethod(WS_METHODS.n9HarnessConformanceRun)).toBe(
       AuthOrchestrationOperateScope,
     );
   });
@@ -964,5 +964,58 @@ it.effect("requires provider management to send /logout through chat", () =>
       "kept-attachments-edit",
       "manager",
     ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("refuses work, but not reads, until the required gateway account is signed in", () =>
+  Effect.gen(function* () {
+    const tested = [ORCHESTRATION_V2_WS_METHODS.dispatchCommand, WS_METHODS.serverProbe] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    let signedIn = false;
+    const handled: string[] = [];
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.serverProbe, () => Effect.succeed({})),
+          group.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) =>
+            Effect.sync(() => {
+              handled.push(command.commandId);
+              return { sequence: 1 };
+            }),
+          ),
+          RpcAuthorization.layer(
+            [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+            undefined,
+            Effect.sync(() => signedIn),
+          ),
+        ),
+      ),
+    );
+    const command = {
+      type: "message.dispatch" as const,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      commandId: CommandId.make("hello"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("hello"),
+      text: "hello",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" as const },
+    };
+    expect(yield* client[WS_METHODS.serverProbe]({})).toEqual({});
+    expect(
+      yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](command).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: RpcAuthorization.GATEWAY_ACCOUNT_REQUIRED_PERMISSION,
+    });
+    signedIn = true;
+    yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](command);
+    expect(handled).toEqual(["hello"]);
   }).pipe(Effect.scoped),
 );

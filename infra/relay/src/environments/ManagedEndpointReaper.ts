@@ -62,7 +62,7 @@ export class ManagedEndpointReaper extends Context.Service<
       | ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError
     >;
   }
->()("t4code-relay/environments/ManagedEndpointReaper") {}
+>()("n9code-relay/environments/ManagedEndpointReaper") {}
 
 function isExpiredManagedTunnel(input: {
   readonly tunnel: ManagedEndpointProvider.ManagedEndpointTunnel;

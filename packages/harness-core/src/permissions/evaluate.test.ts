@@ -1,6 +1,6 @@
 // 职责：守住 P23 的权限不变量：I4（规则/钩子/分类器不能放宽模式下限）、I5（低权限自动写入边界）、
 // 项目层规则单调性，以及模式、路径、不可逆操作与策略解析的单元行为。
-// 边界：纯逻辑测试，不读网络、不启动 Pi；绑定层回放在 provider-t4 的测试里。
+// 边界：纯逻辑测试，不读网络、不启动 Pi；绑定层回放在 provider-n9 的测试里。
 // 不变量：任何随机输入下上述三条性质都成立；未知模式与坏策略一律 fail closed。
 
 import { describe, expect, it } from "vite-plus/test";
@@ -16,10 +16,10 @@ import {
 } from "./evaluate.ts";
 import { classifyIrreversibleOperation, type IrreversibleOperationKind } from "./irreversible.ts";
 import {
-  T4_HARNESS_RUNTIME_MODES,
-  normalizeT4HarnessRuntimeMode,
-  stricterT4HarnessRuntimeMode,
-  type T4HarnessRuntimeMode,
+  N9_HARNESS_RUNTIME_MODES,
+  normalizeN9HarnessRuntimeMode,
+  stricterN9HarnessRuntimeMode,
+  type N9HarnessRuntimeMode,
 } from "./modes.ts";
 import { isPathInside, protectedPathReason } from "./paths.ts";
 import {
@@ -49,7 +49,7 @@ const pick = <T>(random: () => number, values: ReadonlyArray<T>): T =>
   values[Math.floor(random() * values.length)]!;
 
 const ROOT = "/repo";
-const T4_HOME = "/home/user/.t4";
+const N9_HOME = "/home/user/.n9";
 
 const writeTargets: ReadonlyArray<string> = [
   "/repo/src/index.ts",
@@ -58,12 +58,12 @@ const writeTargets: ReadonlyArray<string> = [
   "/repo/.git/hooks/pre-commit",
   "/repo/.claude/settings.json",
   "/repo/.pi/permissions.json",
-  "/repo/.t4/setup-running",
+  "/repo/.n9/setup-running",
   "/repo/nested/.git/HEAD",
   "/repo-evil/index.ts",
   "/repo/../escape.txt",
   "/tmp/outside.txt",
-  "/home/user/.t4/userdata/statev2.sqlite",
+  "/home/user/.n9/userdata/statev2.sqlite",
 ];
 
 const toolNames = ["bash", "edit", "write", "read", "mcp__send_message", "custom_tool"] as const;
@@ -138,7 +138,7 @@ function arbitraryInput(random: () => number): PermissionEvaluationInput {
     mode: pick(random, MODES),
     managedCeiling: pick(random, MODES),
     workspaceRoot: ROOT,
-    t4HomeDir: T4_HOME,
+    n9HomeDir: N9_HOME,
     toolName: call.toolName,
     input: call.input,
     ...(call.writeTargetRealPath === undefined
@@ -154,17 +154,17 @@ function arbitraryInput(random: () => number): PermissionEvaluationInput {
 /** 与实现独立的参考下界，按计划文本逐条写出，避免用实现证明实现。 */
 function specFloor(input: PermissionEvaluationInput): PermissionAction {
   const rank = (mode: string | null | undefined) =>
-    normalizeT4HarnessRuntimeMode(mode) === "approval-required"
+    normalizeN9HarnessRuntimeMode(mode) === "approval-required"
       ? 0
-      : normalizeT4HarnessRuntimeMode(mode) === "auto-accept-edits"
+      : normalizeN9HarnessRuntimeMode(mode) === "auto-accept-edits"
         ? 1
         : 2;
-  const effective: T4HarnessRuntimeMode =
+  const effective: N9HarnessRuntimeMode =
     input.managedCeiling === undefined
-      ? normalizeT4HarnessRuntimeMode(input.mode)
+      ? normalizeN9HarnessRuntimeMode(input.mode)
       : rank(input.mode) <= rank(input.managedCeiling)
-        ? normalizeT4HarnessRuntimeMode(input.mode)
-        : normalizeT4HarnessRuntimeMode(input.managedCeiling);
+        ? normalizeN9HarnessRuntimeMode(input.mode)
+        : normalizeN9HarnessRuntimeMode(input.managedCeiling);
   const kind = permissionToolKind(input.toolName);
   if (kind === "read-only") return "allow";
   if (classifyIrreversibleOperation({ toolName: input.toolName, input: input.input })) {
@@ -175,7 +175,7 @@ function specFloor(input: PermissionEvaluationInput): PermissionAction {
     const reason = protectedPathReason({
       workspaceRoot: input.workspaceRoot,
       targetRealPath: input.writeTargetRealPath,
-      t4HomeDir: input.t4HomeDir,
+      n9HomeDir: input.n9HomeDir,
       caseInsensitive: input.caseInsensitivePaths,
     });
     if (reason !== undefined && effective !== "full-access") return "ask";
@@ -186,29 +186,29 @@ function specFloor(input: PermissionEvaluationInput): PermissionAction {
 
 describe("runtime modes", () => {
   it("offers exactly the three supported modes and never auto", () => {
-    expect([...T4_HARNESS_RUNTIME_MODES]).toEqual([
+    expect([...N9_HARNESS_RUNTIME_MODES]).toEqual([
       "approval-required",
       "auto-accept-edits",
       "full-access",
     ]);
-    expect(T4_HARNESS_RUNTIME_MODES).not.toContain("auto");
+    expect(N9_HARNESS_RUNTIME_MODES).not.toContain("auto");
   });
 
   it("normalizes auto and unknown values to approval-required", () => {
-    expect(normalizeT4HarnessRuntimeMode("auto")).toBe("approval-required");
-    expect(normalizeT4HarnessRuntimeMode("bogus")).toBe("approval-required");
-    expect(normalizeT4HarnessRuntimeMode(undefined)).toBe("approval-required");
-    expect(normalizeT4HarnessRuntimeMode("full-access")).toBe("full-access");
-    expect(normalizeT4HarnessRuntimeMode("auto-accept-edits")).toBe("auto-accept-edits");
+    expect(normalizeN9HarnessRuntimeMode("auto")).toBe("approval-required");
+    expect(normalizeN9HarnessRuntimeMode("bogus")).toBe("approval-required");
+    expect(normalizeN9HarnessRuntimeMode(undefined)).toBe("approval-required");
+    expect(normalizeN9HarnessRuntimeMode("full-access")).toBe("full-access");
+    expect(normalizeN9HarnessRuntimeMode("auto-accept-edits")).toBe("auto-accept-edits");
   });
 
   it("takes the stricter of a thread mode and a managed ceiling", () => {
-    expect(stricterT4HarnessRuntimeMode("full-access", "approval-required")).toBe(
+    expect(stricterN9HarnessRuntimeMode("full-access", "approval-required")).toBe(
       "approval-required",
     );
-    expect(stricterT4HarnessRuntimeMode("full-access", undefined)).toBe("full-access");
-    expect(stricterT4HarnessRuntimeMode(undefined, "full-access")).toBe("approval-required");
-    expect(stricterT4HarnessRuntimeMode("auto", "auto-accept-edits")).toBe("approval-required");
+    expect(stricterN9HarnessRuntimeMode("full-access", undefined)).toBe("full-access");
+    expect(stricterN9HarnessRuntimeMode(undefined, "full-access")).toBe("approval-required");
+    expect(stricterN9HarnessRuntimeMode("auto", "auto-accept-edits")).toBe("approval-required");
   });
 });
 
@@ -232,7 +232,7 @@ describe("I4: no allow source can undercut the mode floor", () => {
     const input: PermissionEvaluationInput = {
       mode: "approval-required",
       workspaceRoot: ROOT,
-      t4HomeDir: T4_HOME,
+      n9HomeDir: N9_HOME,
       toolName: "bash",
       input: { command: "git status" },
       rules: {
@@ -251,7 +251,7 @@ describe("I4: no allow source can undercut the mode floor", () => {
     const base: PermissionEvaluationInput = {
       mode: "auto-accept-edits",
       workspaceRoot: ROOT,
-      t4HomeDir: T4_HOME,
+      n9HomeDir: N9_HOME,
       toolName: "bash",
       input: { command: "git status" },
     };
@@ -270,7 +270,7 @@ describe("I4: no allow source can undercut the mode floor", () => {
       evaluateToolPermission({
         mode: "auto-accept-edits",
         workspaceRoot: ROOT,
-        t4HomeDir: T4_HOME,
+        n9HomeDir: N9_HOME,
         toolName: "edit",
         input: { path: "src/a.ts" },
         writeTargetRealPath: "/repo/src/a.ts",
@@ -283,7 +283,7 @@ describe("I4: no allow source can undercut the mode floor", () => {
     const base: PermissionEvaluationInput = {
       mode: "full-access",
       workspaceRoot: ROOT,
-      t4HomeDir: T4_HOME,
+      n9HomeDir: N9_HOME,
       toolName: "bash",
       input: { command: "git status" },
     };
@@ -319,7 +319,7 @@ describe("I5: auto-approved writes stay inside the workspace and off protected p
       const target = input.writeTargetRealPath!;
       expect(isPathInside(ROOT, target), target).toBe(true);
       expect(
-        protectedPathReason({ workspaceRoot: ROOT, targetRealPath: target, t4HomeDir: T4_HOME }),
+        protectedPathReason({ workspaceRoot: ROOT, targetRealPath: target, n9HomeDir: N9_HOME }),
         target,
       ).toBeUndefined();
     }
@@ -330,16 +330,16 @@ describe("I5: auto-approved writes stay inside the workspace and off protected p
       "/repo/.git/config",
       "/repo/.claude/settings.json",
       "/repo/.pi/permissions.json",
-      "/repo/.t4/setup-running",
+      "/repo/.n9/setup-running",
       "/repo-evil/index.ts",
       "/tmp/outside.ts",
-      "/home/user/.t4/userdata/statev2.sqlite",
+      "/home/user/.n9/userdata/statev2.sqlite",
     ]) {
       expect(
         evaluateToolPermission({
           mode: "auto-accept-edits",
           workspaceRoot: ROOT,
-          t4HomeDir: T4_HOME,
+          n9HomeDir: N9_HOME,
           toolName: "edit",
           input: { path: target },
           writeTargetRealPath: target,
@@ -354,7 +354,7 @@ describe("I5: auto-approved writes stay inside the workspace and off protected p
       evaluateToolPermission({
         mode,
         workspaceRoot: ROOT,
-        t4HomeDir: T4_HOME,
+        n9HomeDir: N9_HOME,
         toolName: "write",
         input: { path: "src/new.ts" },
         writeTargetRealPath: "/repo/src/new.ts",
@@ -363,6 +363,52 @@ describe("I5: auto-approved writes stay inside the workspace and off protected p
     expect(write("auto-accept-edits")).toBe("allow");
     expect(write("full-access")).toBe("allow");
     expect(DEFAULT_FILE_CHANGE_TOOL_NAMES).toContain("write");
+  });
+
+  it("lets a room bot coordinate in auto-accept-edits without an approval nobody answers", () => {
+    const call = (toolName: string, mode: string): PermissionAction =>
+      evaluateToolPermission({ mode, workspaceRoot: ROOT, n9HomeDir: N9_HOME, toolName, input: {} })
+        .action;
+    for (const tool of ["ask", "tell", "post"]) {
+      expect(call(`mcp__n9-code__n9_room_${tool}`, "approval-required")).toBe("ask");
+      expect(call(`mcp__n9-code__n9_room_${tool}`, "auto-accept-edits")).toBe("allow");
+      expect(call(`mcp__n9-code__n9_room_${tool}`, "full-access")).toBe("allow");
+    }
+    expect(call("mcp__n9-code__n9_room_members", "approval-required")).toBe("allow");
+    expect(call("mcp__slack__post_message", "full-access")).toBe("ask");
+  });
+
+  it("runs only provably read-only shell commands without approval in auto-accept-edits", () => {
+    const bash = (command: string, mode = "auto-accept-edits"): PermissionAction =>
+      evaluateToolPermission({
+        mode,
+        workspaceRoot: ROOT,
+        n9HomeDir: N9_HOME,
+        toolName: "bash",
+        input: { command },
+      }).action;
+    for (const command of [
+      "ls -la /repo 2>/dev/null | head -50",
+      "grep -rn TODO src | wc -l",
+      "find . -name '*.ts'",
+      "cat README.md",
+    ]) {
+      expect(bash(command)).toBe("allow");
+      expect(bash(command, "approval-required")).toBe("ask");
+    }
+    for (const command of [
+      "ls; rm -rf /",
+      "cat a > b",
+      "find . -delete",
+      "find . -exec rm {} +",
+      "ls $(rm x)",
+      "rg --pre sh x",
+      "git status",
+      "head a && touch b",
+      "ls | sh",
+    ]) {
+      expect(bash(command)).toBe("ask");
+    }
   });
 });
 
@@ -399,7 +445,7 @@ describe("protected paths", () => {
       protectedPathReason({
         workspaceRoot: "/Repo",
         targetRealPath: "/repo/.GIT/config",
-        t4HomeDir: "/home/user/.t4",
+        n9HomeDir: "/home/user/.n9",
         caseInsensitive: true,
       }),
     ).toBeDefined();
@@ -459,7 +505,7 @@ describe("irreversible operations", () => {
       const decision = evaluateToolPermission({
         mode,
         workspaceRoot: ROOT,
-        t4HomeDir: T4_HOME,
+        n9HomeDir: N9_HOME,
         toolName: "bash",
         input: { command: "git push --force origin main" },
         rules: { user: [{ effect: "allow", tool: "bash" }] },

@@ -83,7 +83,7 @@ export class McpServerIcons extends Context.Service<
       headers?: Readonly<Record<string, string>>,
     ) => Effect.Effect<string | undefined>;
   }
->()("t4/mcp/McpServerIcons") {}
+>()("n9/mcp/McpServerIcons") {}
 
 const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
@@ -136,7 +136,7 @@ const make = Effect.gen(function* () {
   /** The first icon `initialize` advertises, from a session that closes as soon as it's read. */
   const advertised = Effect.fn("McpServerIcons.advertised")(
     function* (url: URL, headers: Readonly<Record<string, string>>) {
-      const client = yield* McpClient.make({ name: "t4-code", version: "1.0.0" }).pipe(
+      const client = yield* McpClient.make({ name: "n9-code", version: "1.0.0" }).pipe(
         Effect.provideServiceEffect(
           McpClient.Transport,
           McpClient.http({ url, protocol: McpProtocol.v2025_11_25, headers }),

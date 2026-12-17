@@ -13,14 +13,14 @@ import * as Effect from "effect/Effect";
 import { FetchHttpClient } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { environmentId, makeState, runPromise, test, WEB } from "./t4.ts";
+import { environmentId, makeState, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "A pull request line link finishes jumping after the connection returns",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     const path = "notes.txt";
     const original = Array.from({ length: 60 }, (_, index) => `Note ${index + 1}`);
     const changed = original.with(0, "Edited first note").with(59, "Edited last note");
@@ -46,7 +46,7 @@ test(
       "+Edited last note",
       "",
     ].join("\n");
-    const workspace = await t4.project("demo", { [path]: contents.oldContents });
+    const workspace = await n9.project("demo", { [path]: contents.oldContents });
     await runPromise(
       run("git", ["remote", "add", "origin", "https://github.com/scenario/demo.git"], {
         cwd: workspace,
@@ -56,7 +56,7 @@ test(
     const environment = await runPromise(environmentId(origin));
     const project = await runPromise(
       Effect.gen(function* () {
-        const { stdout } = yield* makeState(T4_HOME).cli([
+        const { stdout } = yield* makeState(N9_HOME).cli([
           "auth",
           "session",
           "issue",
@@ -199,7 +199,7 @@ test(
       selectedHost: "github.com",
       selectedUrl: `${detail.url}/files#diff-${digest}R30`,
     });
-    await t4.open(`/pull-requests?${query}`);
+    await n9.open(`/pull-requests?${query}`);
     await browser
       .locator("html[data-pr-connected-again][data-pr-patch-reloaded]")
       .waitFor({ state: "attached" });

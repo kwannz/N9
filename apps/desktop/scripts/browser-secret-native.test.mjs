@@ -4,15 +4,15 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-// oxlint-disable-next-line t4code/no-global-process-runtime -- Native compilation only runs on the actual Linux host.
+// oxlint-disable-next-line n9code/no-global-process-runtime -- Native compilation only runs on the actual Linux host.
 const hostPlatform = process.platform;
 
 describe.skipIf(hostPlatform !== "linux")("bundled libsecret helper", () => {
   let directory;
   let executable;
   beforeAll(() => {
-    directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-browser-secret-test-"));
-    executable = NodePath.join(directory, "t4-browser-secret");
+    directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-browser-secret-test-"));
+    executable = NodePath.join(directory, "n9-browser-secret");
     const root = NodeURL.fileURLToPath(new URL("../../../native/browser-secret/", import.meta.url));
     const flags = NodeChildProcess.execFileSync(
       "pkg-config",

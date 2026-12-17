@@ -64,8 +64,8 @@ export const ActorOther = Schema.Struct({
 })
 export interface ActorOther extends Schema.Struct.Type<typeof ActorOther.fields> {}
 
-/** `query T4ExpoViewer` */
-export const T4ExpoViewer = GraphQL.query("T4ExpoViewer", {
+/** `query N9ExpoViewer` */
+export const N9ExpoViewer = GraphQL.query("N9ExpoViewer", {
   document: {
     variables: [],
     selections: [
@@ -86,9 +86,9 @@ export const T4ExpoViewer = GraphQL.query("T4ExpoViewer", {
     ]))
   })
 })
-export declare namespace T4ExpoViewer {
-  export type Variables = typeof T4ExpoViewer.variables.Type
-  export type Result = typeof T4ExpoViewer.result.Type
+export declare namespace N9ExpoViewer {
+  export type Variables = typeof N9ExpoViewer.variables.Type
+  export type Result = typeof N9ExpoViewer.result.Type
 }
 
 export const CreateDeviceRunSessionDeviceRunSession = Schema.Struct({
@@ -96,14 +96,14 @@ export const CreateDeviceRunSessionDeviceRunSession = Schema.Struct({
 })
 export interface CreateDeviceRunSessionDeviceRunSession extends Schema.Struct.Type<typeof CreateDeviceRunSessionDeviceRunSession.fields> {}
 
-export const T4CreateEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation = Schema.Struct({
+export const N9CreateEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation = Schema.Struct({
   /** Create a device run session */
   createDeviceRunSession: CreateDeviceRunSessionDeviceRunSession
 })
-export interface T4CreateEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation extends Schema.Struct.Type<typeof T4CreateEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation.fields> {}
+export interface N9CreateEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation extends Schema.Struct.Type<typeof N9CreateEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation.fields> {}
 
-/** `mutation T4CreateEasSimulatorSession` */
-export const T4CreateEasSimulatorSession = GraphQL.mutation("T4CreateEasSimulatorSession", {
+/** `mutation N9CreateEasSimulatorSession` */
+export const N9CreateEasSimulatorSession = GraphQL.mutation("N9CreateEasSimulatorSession", {
   document: {
     variables: [
       { name: "input", body: "CreateDeviceRunSessionInput!" }
@@ -118,12 +118,12 @@ export const T4CreateEasSimulatorSession = GraphQL.mutation("T4CreateEasSimulato
   },
   result: Schema.Struct({
     /** Mutations that create, stop, update, and delete device run sessions */
-    deviceRunSession: T4CreateEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation
+    deviceRunSession: N9CreateEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation
   })
 })
-export declare namespace T4CreateEasSimulatorSession {
-  export type Variables = typeof T4CreateEasSimulatorSession.variables.Type
-  export type Result = typeof T4CreateEasSimulatorSession.result.Type
+export declare namespace N9CreateEasSimulatorSession {
+  export type Variables = typeof N9CreateEasSimulatorSession.variables.Type
+  export type Result = typeof N9CreateEasSimulatorSession.result.Type
 }
 
 export const AgentDeviceRunSessionRemoteConfig = Schema.Struct({
@@ -157,8 +157,8 @@ export const DeviceRunSessionQuery = Schema.Struct({
 })
 export interface DeviceRunSessionQuery extends Schema.Struct.Type<typeof DeviceRunSessionQuery.fields> {}
 
-/** `query T4EasSimulatorSession` */
-export const T4EasSimulatorSession = GraphQL.query("T4EasSimulatorSession", {
+/** `query N9EasSimulatorSession` */
+export const N9EasSimulatorSession = GraphQL.query("N9EasSimulatorSession", {
   document: {
     variables: [
       { name: "id", body: "ID!" }
@@ -175,9 +175,9 @@ export const T4EasSimulatorSession = GraphQL.query("T4EasSimulatorSession", {
     deviceRunSessions: DeviceRunSessionQuery
   })
 })
-export declare namespace T4EasSimulatorSession {
-  export type Variables = typeof T4EasSimulatorSession.variables.Type
-  export type Result = typeof T4EasSimulatorSession.result.Type
+export declare namespace N9EasSimulatorSession {
+  export type Variables = typeof N9EasSimulatorSession.variables.Type
+  export type Result = typeof N9EasSimulatorSession.result.Type
 }
 
 export const NodeDeviceRunSession = Schema.Struct({
@@ -213,8 +213,8 @@ export const AppQuery = Schema.Struct({
 })
 export interface AppQuery extends Schema.Struct.Type<typeof AppQuery.fields> {}
 
-/** `query T4ActiveEasSimulatorSessions` */
-export const T4ActiveEasSimulatorSessions = GraphQL.query("T4ActiveEasSimulatorSessions", {
+/** `query N9ActiveEasSimulatorSessions` */
+export const N9ActiveEasSimulatorSessions = GraphQL.query("N9ActiveEasSimulatorSessions", {
   document: {
     variables: [
       { name: "appId", body: "String!" },
@@ -233,9 +233,9 @@ export const T4ActiveEasSimulatorSessions = GraphQL.query("T4ActiveEasSimulatorS
     app: AppQuery
   })
 })
-export declare namespace T4ActiveEasSimulatorSessions {
-  export type Variables = typeof T4ActiveEasSimulatorSessions.variables.Type
-  export type Result = typeof T4ActiveEasSimulatorSessions.result.Type
+export declare namespace N9ActiveEasSimulatorSessions {
+  export type Variables = typeof N9ActiveEasSimulatorSessions.variables.Type
+  export type Result = typeof N9ActiveEasSimulatorSessions.result.Type
 }
 
 export const EnsureDeviceRunSessionStoppedDeviceRunSession = Schema.Struct({
@@ -244,7 +244,7 @@ export const EnsureDeviceRunSessionStoppedDeviceRunSession = Schema.Struct({
 })
 export interface EnsureDeviceRunSessionStoppedDeviceRunSession extends Schema.Struct.Type<typeof EnsureDeviceRunSessionStoppedDeviceRunSession.fields> {}
 
-export const T4StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation = Schema.Struct({
+export const N9StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation = Schema.Struct({
   /**
    * Ensure a device run session is stopped. Idempotent: if the session has already
    * finished, the existing session is returned unchanged (an ERRORED session stays
@@ -252,10 +252,10 @@ export const T4StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation =
    */
   ensureDeviceRunSessionStopped: EnsureDeviceRunSessionStoppedDeviceRunSession
 })
-export interface T4StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation extends Schema.Struct.Type<typeof T4StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation.fields> {}
+export interface N9StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation extends Schema.Struct.Type<typeof N9StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation.fields> {}
 
-/** `mutation T4StopEasSimulatorSession` */
-export const T4StopEasSimulatorSession = GraphQL.mutation("T4StopEasSimulatorSession", {
+/** `mutation N9StopEasSimulatorSession` */
+export const N9StopEasSimulatorSession = GraphQL.mutation("N9StopEasSimulatorSession", {
   document: {
     variables: [
       { name: "id", body: "ID!" }
@@ -270,13 +270,13 @@ export const T4StopEasSimulatorSession = GraphQL.mutation("T4StopEasSimulatorSes
   },
   result: Schema.Struct({
     /** Mutations that create, stop, update, and delete device run sessions */
-    deviceRunSession: T4StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation
+    deviceRunSession: N9StopEasSimulatorSessionDeviceRunSessionDeviceRunSessionMutation
   })
 })
-export declare namespace T4StopEasSimulatorSession {
-  export type Variables = typeof T4StopEasSimulatorSession.variables.Type
-  export type Result = typeof T4StopEasSimulatorSession.result.Type
+export declare namespace N9StopEasSimulatorSession {
+  export type Variables = typeof N9StopEasSimulatorSession.variables.Type
+  export type Result = typeof N9StopEasSimulatorSession.result.Type
 }
 
 /** Every operation in ExpoApi.graphql. */
-export const ExpoApiGraphQLGroup = GraphQLGroup.make(T4ExpoViewer, T4CreateEasSimulatorSession, T4EasSimulatorSession, T4ActiveEasSimulatorSessions, T4StopEasSimulatorSession)
+export const ExpoApiGraphQLGroup = GraphQLGroup.make(N9ExpoViewer, N9CreateEasSimulatorSession, N9EasSimulatorSession, N9ActiveEasSimulatorSessions, N9StopEasSimulatorSession)

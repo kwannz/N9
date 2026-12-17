@@ -1,6 +1,6 @@
-// t4-apple-speech available                      -> {"value":"en-US,fr-FR,..."}
-// t4-apple-speech prepare <locale>               -> {"value":"en-US"}  (resolved locale)
-// t4-apple-speech transcribe <locale> <wav-path> -> {"value":"..."}    (transcript)
+// n9-apple-speech available                      -> {"value":"en-US,fr-FR,..."}
+// n9-apple-speech prepare <locale>               -> {"value":"en-US"}  (resolved locale)
+// n9-apple-speech transcribe <locale> <wav-path> -> {"value":"..."}    (transcript)
 // Exit codes are consumed by AppleSpeech.ts; failures print one message line to stderr.
 
 import Foundation

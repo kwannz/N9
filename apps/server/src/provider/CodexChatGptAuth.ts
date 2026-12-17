@@ -456,7 +456,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       .pipe(
         Effect.mapError(
           () =>
-            // oxlint-disable-next-line t4code/require-error-cause -- the transport error holds the token request, whose body carries the authorization code or refresh token
+            // oxlint-disable-next-line n9code/require-error-cause -- the transport error holds the token request, whose body carries the authorization code or refresh token
             new TransientExchangeError({
               detail: "ChatGPT sign-in is temporarily unavailable. Try again.",
             }),

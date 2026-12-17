@@ -47,18 +47,18 @@ describe("partitionOnboardingProjects", () => {
 
 describe("groupOnboardingProjects", () => {
   it("groups clones by origin, keeps local repos separate, and folds non-git folders away", () => {
-    const main = candidate("/code/t4code", {
-      git: github("pingdotgg/t4code"),
+    const main = candidate("/code/n9code", {
+      git: github("pingdotgg/n9code"),
       threadCount: 79,
       lastActiveAt: "2026-08-21T12:00:00.000Z",
     });
-    const clone = candidate("/code/clones/t4code-2", {
-      git: github("pingdotgg/t4code"),
+    const clone = candidate("/code/clones/n9code-2", {
+      git: github("pingdotgg/n9code"),
       threadCount: 13,
       lastActiveAt: "2026-08-10T12:00:00.000Z",
     });
     const older = candidate("/code/fleet", {
-      git: github("t4dotgg/fleet"),
+      git: github("n9dotgg/fleet"),
       threadCount: 295,
       lastActiveAt: "2026-08-22T00:00:00.000Z",
     });
@@ -77,14 +77,14 @@ describe("groupOnboardingProjects", () => {
       })),
     ).toEqual([
       {
-        label: "t4dotgg/fleet",
+        label: "n9dotgg/fleet",
         paths: ["/code/fleet"],
         threadCount: 295,
         lastActiveAt: "2026-08-22T00:00:00.000Z",
       },
       {
-        label: "pingdotgg/t4code",
-        paths: ["/code/t4code", "/code/clones/t4code-2"],
+        label: "pingdotgg/n9code",
+        paths: ["/code/n9code", "/code/clones/n9code-2"],
         threadCount: 92,
         lastActiveAt: "2026-08-21T12:00:00.000Z",
       },

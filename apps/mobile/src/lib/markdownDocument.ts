@@ -515,7 +515,7 @@ interface DestinationToken {
 }
 
 /**
- * Markdown reads `C:\work\.t4` as `C:\work.t4`. Web keeps authored Windows destinations
+ * Markdown reads `C:\work\.n9` as `C:\work.n9`. Web keeps authored Windows destinations
  * literally (see `remarkKeepWindowsPaths` in shared), so escape their backslashes to give
  * both parsers here the same path.
  * Expects authored Markdown: already escaped output would be escaped twice.

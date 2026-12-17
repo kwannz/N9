@@ -41,7 +41,7 @@ export function Chip(props: {
         className={cn(
           "shrink",
           !small && "max-w-[180px]",
-          !small && "font-t4-medium",
+          !small && "font-n9-medium",
           props.selected ? "text-primary-foreground" : "text-foreground-muted",
         )}
       >

@@ -24,7 +24,7 @@ it.each([
   "signs $clientPath and streamed assets for the same desktop connection",
   async ({ bundledDev, clientPath }) => {
     await using temp = await NodeFSP.mkdtempDisposable(
-      NodePath.join(NodeOS.tmpdir(), "t4-frontend-"),
+      NodePath.join(NodeOS.tmpdir(), "n9-frontend-"),
     );
     const root = NodePath.join(temp.path, "web");
     await NodeFSP.mkdir(NodePath.join(root, "public"), { recursive: true });

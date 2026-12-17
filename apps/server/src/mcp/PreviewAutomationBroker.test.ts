@@ -186,7 +186,7 @@ it.effect.each([
 );
 
 it.effect.each([
-  { reason: 'No element matches ".definitely-no-such-t4-target".' },
+  { reason: 'No element matches ".definitely-no-such-n9-target".' },
   { reason: longReason, displayedReason: reasonPrefix },
 ])("preserves the reason when the server browser times out", ({ reason, displayedReason }) =>
   Effect.gen(function* () {
@@ -212,7 +212,7 @@ it.effect.each([
       .invoke<void>({
         scope,
         operation: "click",
-        input: { selector: ".definitely-no-such-t4-target", timeoutMs: 15_000 },
+        input: { selector: ".definitely-no-such-n9-target", timeoutMs: 15_000 },
       })
       .pipe(Effect.flip);
 

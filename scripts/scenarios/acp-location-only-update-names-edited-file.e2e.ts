@@ -4,8 +4,8 @@ import * as NodePath from "node:path";
 
 import { expect } from "e2e";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { makeState, runPromise, test, WEB } from "./n9.ts";
 
 const FILE = "location-proof.ts";
 const ACP = `
@@ -42,11 +42,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "A running ACP edit names the file a location-only tool_call_update reports",
   WEB,
-  async ({ t4, app, screen }) => {
-    const project = await t4.project("demo", { [`src/${FILE}`]: "export {};\n" });
+  async ({ n9, app, screen }) => {
+    const project = await n9.project("demo", { [`src/${FILE}`]: "export {};\n" });
     const script = NodePath.join(project, "location-acp.mjs");
     const gate = NodePath.join(project, "release-edit");
-    const settingsPath = NodePath.join(T4_HOME, "userdata/settings.json");
+    const settingsPath = NodePath.join(N9_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
     await NodeFSP.writeFile(script, ACP);
@@ -62,7 +62,7 @@ test(
     };
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
-      const { cli } = makeState(T4_HOME);
+      const { cli } = makeState(N9_HOME);
       // The watcher reloads settings asynchronously. Retry only before a thread was created.
       let threadId: string | undefined;
       for (let attempt = 0; attempt < 8 && threadId === undefined; attempt++) {
@@ -89,7 +89,7 @@ test(
       }
       if (threadId === undefined) throw new Error("Could not start the location agent's turn.");
 
-      await t4.open({ threadId });
+      await n9.open({ threadId });
       await screen.getByText("Working for", { exact: false }).first().waitFor({ timeout: 60_000 });
       try {
         await expect(screen.getByRole("button", /^demo\/src\/location-proof\.ts$/)).toBeVisible({

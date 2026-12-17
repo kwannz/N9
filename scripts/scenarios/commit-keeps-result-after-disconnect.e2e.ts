@@ -4,13 +4,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 test(
   "A commit reported complete stays successful when its connection drops",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const project = await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    const project = await n9.project("demo");
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
     await git("config", "user.name", "Scenario");
     await git("config", "user.email", "scenario@example.invalid");
@@ -73,7 +73,7 @@ test(
       } as typeof WebSocket.prototype.addEventListener;
     });
 
-    await t4.open("/");
+    await n9.open("/");
     const actions = screen.getByRole("button", "Git action options");
     await actions.tap();
     await screen.getByRole("menuitem", "Commit", { exact: true }).tap();

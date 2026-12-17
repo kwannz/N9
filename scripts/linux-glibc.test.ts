@@ -83,12 +83,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
   it.each([62])(
     "checks executable, addon and extensionless ELF requirements for machine %s",
     async (machine) => {
-      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-glibc-"));
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-glibc-"));
       try {
         const app = NodePath.join(root, "app");
         const native = NodePath.join(app, "resources/app.asar.unpacked/node_modules/addon");
         await NodeFSP.mkdir(native, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(app, "t4code"), elfFixture(machine, "2.25"));
+        await NodeFSP.writeFile(NodePath.join(app, "n9code"), elfFixture(machine, "2.25"));
         await NodeFSP.writeFile(NodePath.join(native, "pty.node"), elfFixture(machine, "2.34"));
         await NodeFSP.writeFile(NodePath.join(app, "not-elf"), "GLIBC_2.99");
         await NodeFSP.writeFile(NodePath.join(root, "outside"), elfFixture(machine, "2.99"));

@@ -93,7 +93,7 @@ const terminal = {
   text: "Build failed",
 };
 const clipboard = {
-  text: "![Checkout](t4-context://v1/image/image-source) [Build](t4-context://v1/terminal/terminal-source)",
+  text: "![Checkout](n9-context://v1/image/image-source) [Build](n9-context://v1/terminal/terminal-source)",
   fragment: encodeComposerContextFragment({
     version: 1,
     source: { environmentId: EnvironmentId.make("source") },
@@ -255,8 +255,8 @@ describe("mobile context clipboard imports", () => {
 
   it("pastes a thread link as a chip only where the destination's agent reads its machine", async () => {
     const text = [
-      "https://app.t4.codes/threads/destination/local-thread",
-      "<t4-thread://v2/source/foreign-thread>",
+      "https://app.n9.codes/threads/destination/local-thread",
+      "<n9-thread://v2/source/foreign-thread>",
     ].join(" ");
     const result = await importComposerContextClipboard(
       { text, fragment: "", html: "" },
@@ -272,7 +272,7 @@ describe("mobile context clipboard imports", () => {
       threadId: "local-thread",
     });
     expect(result!.text).toBe(
-      `[Thread](t4-context://v1/thread/${record!.contextId}) <t4-thread://v2/source/foreign-thread>`,
+      `[Thread](n9-context://v1/thread/${record!.contextId}) <n9-thread://v2/source/foreign-thread>`,
     );
     expect(
       await importComposerContextClipboard(

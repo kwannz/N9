@@ -674,7 +674,7 @@ it("readThread returns the newest items that fit the response budget", async () 
         thread: undefined,
         client: {
           sessionId: "laptop",
-          label: "T4 · laptop",
+          label: "N9 · laptop",
           access: "auto",
           linked: true,
         },
@@ -1102,7 +1102,7 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
     readonly requestKey: string;
     readonly value: string;
   }> = [];
-  const file = "/home/user/.t4/userdata/secrets/files/0123456789abcdef0123456789abcdef";
+  const file = "/home/user/.n9/userdata/secrets/files/0123456789abcdef0123456789abcdef";
 
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
@@ -1147,7 +1147,7 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
     Effect.map((snapshots) => {
       const found = snapshots.find(
         (snapshot) =>
-          snapshot.id === "t4_secret_requests_total" &&
+          snapshot.id === "n9_secret_requests_total" &&
           snapshot.attributes?.status === "saved_pasted",
       );
       return found?.type === "Counter" ? Number(found.state.count) : 0;
@@ -1380,8 +1380,8 @@ it("requestSecret delivers a fields card as one file per field", async () => {
     readonly secretStatus?: string;
   }> = [];
   const files = {
-    email: "/home/user/.t4/userdata/secrets/files/0123456789abcdef0123456789abcdef",
-    password: "/home/user/.t4/userdata/secrets/files/fedcba9876543210fedcba9876543210",
+    email: "/home/user/.n9/userdata/secrets/files/0123456789abcdef0123456789abcdef",
+    password: "/home/user/.n9/userdata/secrets/files/fedcba9876543210fedcba9876543210",
   };
   const projection = () => {
     const card = dispatched.find((command) => command.type === "secret_request.record");

@@ -2,13 +2,13 @@
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 test(
   "The scheduled-task base picker waits for search results before reporting no refs",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const project = await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    const project = await n9.project("demo");
     const names = Array.from(
       { length: 110 },
       (_, index) => `feature-${String(index).padStart(3, "0")}`,
@@ -44,7 +44,7 @@ test(
       };
     });
 
-    await t4.open("/settings/scheduled-tasks");
+    await n9.open("/settings/scheduled-tasks");
     const newTask = screen.getByRole("button", "New task");
     await newTask.waitFor({ timeout: 60_000 });
     await newTask.click();

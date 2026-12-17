@@ -31,7 +31,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   GitCommandError,
   type GitCommandFailureReason,
-  T4_PROJECT_FILE_NAME,
   type ReviewBranchCommitsInput,
   type ReviewDiffChangeType,
   type ReviewDiffFileContentsInput,
@@ -41,6 +40,7 @@ import {
   trimAsciiWhitespace,
   type VcsCreateWorktreeInput,
   type VcsRef,
+  PROJECT_FILE_NAME,
 } from "@n9tools/contracts";
 import { createLegacyTextEncodingDetector } from "@n9tools/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@n9tools/shared/git";
@@ -49,7 +49,7 @@ import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import { compactTraceAttributes } from "@n9tools/shared/observability";
 import { decodeJsonResult } from "@n9tools/shared/schemaJson";
 import { resolveSpawnCommand, runsGitWithoutConsole } from "@n9tools/shared/shell";
-import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
+import { parseN9ProjectFile } from "@n9tools/shared/n9ProjectFile";
 import { resolveProjectFileBackedSetting } from "@n9tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
@@ -100,7 +100,7 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** N9's record of the branch, named as on the host, that a branch was cut from. */
-const branchBaseConfigKey = (branch: string) => `branch.${branch}.t4-merge-base`;
+const branchBaseConfigKey = (branch: string) => `branch.${branch}.n9-merge-base`;
 /**
  * Where N9 kept that record before it had a key of its own, for every host alike: the GitHub
  * CLI's key, which branches cut before then still carry instead.
@@ -912,7 +912,7 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const traceFilePath = yield* fs.makeTempFileScoped({
-    prefix: `t4code-git-trace2-${process.pid}-`,
+    prefix: `n9code-git-trace2-${process.pid}-`,
     suffix: ".json",
   });
   const hookStartByChildKey = new Map<string, { hookName: string; startedAtMs: number }>();
@@ -2015,7 +2015,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         .filter(Boolean)
         .map((name) => name.toLowerCase()),
     );
-    // A branch nested under a name (`t4-fix/child`) blocks it as surely as one with the name.
+    // A branch nested under a name (`n9-fix/child`) blocks it as surely as one with the name.
     const blockedNames = new Set(branches);
     for (const branch of branches) {
       const segments = branch.split("/");
@@ -2368,7 +2368,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // named like Git's own quarantine so `git gc` prunes one a crash left. A dry run downloads
     // without moving refs, which must not point at objects the repository does not hold yet.
     const isolatedFetch = Effect.acquireUseRelease(
-      fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t4code-" }),
+      fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-n9code-" }),
       Effect.fnUntraced(function* (privateObjects) {
         const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
         const objectDirectories = yield* runGitStdout(
@@ -3263,7 +3263,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     options?: { readonly allowRemoteOfCurrent?: boolean },
     trace?: { dependsOnRemoteOfCurrent: boolean; degraded: boolean },
   ) {
-    const configuredBaseRef = yield* readConfigValue(cwd, `branch.${refName}.t4-merge-base-ref`);
+    const configuredBaseRef = yield* readConfigValue(cwd, `branch.${refName}.n9-merge-base-ref`);
     if (
       configuredBaseRef?.startsWith("refs/heads/") ||
       configuredBaseRef?.startsWith("refs/remotes/")
@@ -3765,7 +3765,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
       const branchConfig = new Map(configRows.filter(([key]) => isCurrentBranchKey(key)));
       const configValue = (key: string) => trimAsciiWhitespace(branchConfig.get(key) ?? "");
-      const configuredBaseRef = configValue(`${branchPrefix}t4-merge-base-ref`);
+      const configuredBaseRef = configValue(`${branchPrefix}n9-merge-base-ref`);
       const configuredBase =
         configValue(branchBaseConfigKey(branch ?? "")) ||
         configValue(legacyBranchBaseConfigKey(branch ?? ""));
@@ -4058,7 +4058,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.tryPromise({
         try: async () => {
           const original = stamp(indexPath);
-          const copyPath = `${indexPath}.t4-refresh-${process.pid}-${++indexRefreshCopies}`;
+          const copyPath = `${indexPath}.n9-refresh-${process.pid}-${++indexRefreshCopies}`;
           await NodeFS.promises.copyFile(indexPath, copyPath, NodeFS.constants.COPYFILE_EXCL);
           return { copyPath, original };
         },
@@ -4745,7 +4745,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const physicalCwd = yield* fileSystem.realPath(cwd);
           const indexPath = path.resolve(physicalCwd, indexValue.trim());
           const directory = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "t4code-commit-index-",
+            prefix: "n9code-commit-index-",
           });
           const tempIndexPath = path.join(directory, "index");
           // Staging writes blobs; put them in the temp directory so a draft leaves nothing behind.
@@ -4883,7 +4883,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : path.join(yield* fileSystem.realPath(path.dirname(indexLink)), path.basename(indexLink));
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         directory: path.dirname(indexPath),
-        prefix: "t4code-commit-index-",
+        prefix: "n9code-commit-index-",
       });
       const backup = path.join(directory, "index");
       if (hasIndex) {
@@ -4991,7 +4991,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const lockPath = `${indexPath}.lock`;
         const directory = yield* fileSystem.makeTempDirectoryScoped({
           directory: path.dirname(indexPath),
-          prefix: "t4code-commit-index-",
+          prefix: "n9code-commit-index-",
         });
         const copy = path.join(directory, "index");
         // Git owns writes to the scratch index. Hold the real lock across the snapshot and install.
@@ -5570,10 +5570,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           key: branchBaseConfigKey(branch),
           value: upstream.branchName,
         });
-        if (!(yield* readConfigValue(cwd, `branch.${branch}.t4-merge-base-ref`))) {
+        if (!(yield* readConfigValue(cwd, `branch.${branch}.n9-merge-base-ref`))) {
           yield* writeConfigValue({
             cwd,
-            key: `branch.${branch}.t4-merge-base-ref`,
+            key: `branch.${branch}.n9-merge-base-ref`,
             value:
               upstream.remoteName === "."
                 ? `refs/heads/${upstream.branchName}`
@@ -5947,7 +5947,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const omitted = pathsToAdd.length < candidates.length;
     if (pathsToAdd.length === 0 || (omitted && !allowPartial)) return { env: undefined, omitted };
 
-    const prefix = `t4code-review-index-${process.pid}-`;
+    const prefix = `n9code-review-index-${process.pid}-`;
     // The pathspec excludes every other entry, so an index holding only the added paths diffs
     // the same as a copy of the real one. Git reads the missing file as an empty index.
     const tempIndexPath = isolated
@@ -8470,7 +8470,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  // A new worktree has no files yet, so t4.json and its pattern file come from the ref itself.
+  // A new worktree has no files yet, so n9.json and its pattern file come from the ref itself.
   const readWorktreeSparsePatterns = Effect.fn("readWorktreeSparsePatterns")(function* (
     cwd: string,
     refName: string,
@@ -8480,13 +8480,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const projectFile = yield* executeGit(
       "GitVcsDriver.createWorktree.readProjectFile",
       cwd,
-      ["show", `${ref}:${T4_PROJECT_FILE_NAME}`],
+      ["show", `${ref}:${PROJECT_FILE_NAME}`],
       { allowNonZeroExit: true },
-    );
-    if (projectFile.exitCode !== 0) return null;
-    const file = parseT4ProjectFile(projectFile.stdout);
+    ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)));
+    if (projectFile === null) return null;
+    const file = parseN9ProjectFile(projectFile);
     if (file === null) {
-      yield* Effect.logWarning("t4.json is invalid; checking out the full worktree", { cwd, ref });
+      yield* Effect.logWarning("The project file is invalid; checking out the full worktree", {
+        cwd,
+        ref,
+      });
       return null;
     }
     if (file.worktreeSparsePatternsPath === undefined) return null;
@@ -8505,7 +8508,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         operation: "GitVcsDriver.createWorktree",
         command: "git worktree add",
         cwd,
-        detail: `t4.json names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${refName}.`,
+        detail: `The project file names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${refName}.`,
       });
     }
     return patterns.stdout;
@@ -8564,7 +8567,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Waiting here would hold up the thread's agent, and refreshing in place later would hold the
     // index lock while its setup script and agent run Git. So refresh a copy in the background and
     // take the lock only to swap it in, unless Git holds it or the index changed since the copy.
-    const copyPath = `${indexPath}.t4-refresh`;
+    const copyPath = `${indexPath}.n9-refresh`;
     const lockPath = `${indexPath}.lock`;
     const stamp = () => {
       const info = NodeFS.statSync(indexPath);
@@ -8668,20 +8671,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           options?.submodules ?? null,
           options?.submodules != null
             ? null
-            : // Read HEAD for the same reason: sparse patterns can leave t4.json out too.
+            : // Read HEAD for the same reason: sparse patterns can leave the project file out too.
               yield* executeGit(
                 "GitVcsDriver.createWorktree.readProjectFile",
                 worktreePath,
-                ["show", `HEAD:${T4_PROJECT_FILE_NAME}`],
+                ["show", `HEAD:${PROJECT_FILE_NAME}`],
                 { allowNonZeroExit: true },
               ).pipe(
-                Effect.flatMap((result) => {
-                  if (result.exitCode !== 0) return Effect.succeed(null);
-                  const file = parseT4ProjectFile(result.stdout);
+                Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)),
+                Effect.flatMap((contents) => {
+                  if (contents === null) return Effect.succeed(null);
+                  const file = parseN9ProjectFile(contents);
                   return file === null
-                    ? Effect.logWarning("t4.json is invalid; initializing submodules recursively", {
-                        worktreePath,
-                      }).pipe(Effect.as(null))
+                    ? Effect.logWarning(
+                        "The project file is invalid; initializing submodules recursively",
+                        { worktreePath },
+                      ).pipe(Effect.as(null))
                     : Effect.succeed(file);
                 }),
                 Effect.orElseSucceed(() => null),
@@ -8689,7 +8694,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
     if (hasSubmodules && submoduleMode.value === "none" && progress?.onSubmodulesDisabled) {
       yield* progress.onSubmodulesDisabled({
-        source: submoduleMode.source === "t4.json" ? "t4.json" : "settings",
+        source: submoduleMode.source === "n9.json" ? "n9.json" : "settings",
       });
     }
     if (submoduleMode.value !== "none") {
@@ -8968,7 +8973,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     const lockReason =
       addHelp && `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason")
-        ? `t4-create-${yield* random.uuidV4()}`
+        ? `n9-create-${yield* random.uuidV4()}`
         : undefined;
 
     const checkoutRef = newRefName ?? input.refName;
@@ -9190,7 +9195,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // The base key names a branch on the host; this one keeps the remote it came from.
           yield* writeConfigValue({
             cwd: input.cwd,
-            key: `branch.${newRefName}.t4-merge-base-ref`,
+            key: `branch.${newRefName}.n9-merge-base-ref`,
             value: base.baseRef,
           });
         }
@@ -9353,7 +9358,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           yield* executeGit(
             "GitVcsDriver.refreshCheckedOutBranch.keepPrevious",
             input.cwd,
-            ["update-ref", "refs/t4code/pre-refresh", headCommit],
+            ["update-ref", "refs/n9code/pre-refresh", headCommit],
             { fallbackErrorDetail: "git failed to record the previous checkout commit" },
           );
         }

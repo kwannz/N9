@@ -503,7 +503,7 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
     /** Set when N9 closed the session because this thread detached from it, not the provider. */
     detachedThreadId: Schema.optional(ThreadId),
     /** Set when N9 raised this itself; unset when the adapter reported its runtime failing. */
-    raisedByT3: Schema.optional(Schema.Boolean),
+    raisedByN9: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {

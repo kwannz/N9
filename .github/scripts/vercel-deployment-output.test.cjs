@@ -18,11 +18,11 @@ const steps = [
 ];
 assert.equal(steps.length, 3, "Expected both release steps and the preview step");
 
-const url = "https://t4code-fixture-pinglabs.vercel.app";
-const warning = 'Error while parsing config file: "/runner/t4code/pnpm-lock.yaml"';
+const url = "https://n9code-fixture-pinglabs.vercel.app";
+const warning = 'Error while parsing config file: "/runner/n9code/pnpm-lock.yaml"';
 
 function runStep(script, stdout, exitCode = 0) {
-  const directory = mkdtempSync(join(tmpdir(), "t4-vercel-output-"));
+  const directory = mkdtempSync(join(tmpdir(), "n9-vercel-output-"));
   const outputFile = join(directory, "output");
   try {
     const result = spawnSync(

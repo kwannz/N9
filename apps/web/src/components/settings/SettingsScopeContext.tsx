@@ -1,5 +1,5 @@
-import { type EnvironmentId, T4_PROJECT_FILE_NAME, type T4ProjectFile } from "@n9tools/contracts";
-import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
+import { type EnvironmentId, PROJECT_FILE_NAME, type N9ProjectFile } from "@n9tools/contracts";
+import { parseN9ProjectFile } from "@n9tools/shared/n9ProjectFile";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
@@ -28,21 +28,15 @@ type ProjectFileMember = readonly [
 const memberProjectFilesAtom = Atom.family((membersKey: string) => {
   const members = JSON.parse(membersKey) as ReadonlyArray<ProjectFileMember>;
   return Atom.make((get) => {
-    const files = new Map<string, T4ProjectFile | null>();
+    const files = new Map<string, N9ProjectFile | null>();
     for (const [environmentId, workspaceRoot, physicalProjectKey] of members) {
-      const result = get(
-        getProjectFileQueryAtom(environmentId, workspaceRoot, T4_PROJECT_FILE_NAME),
-      );
+      const result = get(getProjectFileQueryAtom(environmentId, workspaceRoot, PROJECT_FILE_NAME));
       if (result.waiting) continue;
       const data =
-        get(optimisticFileAtom(environmentId, workspaceRoot, T4_PROJECT_FILE_NAME))?.data ??
+        get(optimisticFileAtom(environmentId, workspaceRoot, PROJECT_FILE_NAME))?.data ??
         AsyncResult.getOrElse(result, () => null);
-      files.set(
-        physicalProjectKey,
-        data === null || data.exists === false || data.truncated
-          ? null
-          : parseT4ProjectFile(data.contents),
-      );
+      const found = data !== null && data.exists !== false && !data.truncated;
+      files.set(physicalProjectKey, found ? parseN9ProjectFile(data.contents) : null);
     }
     return files;
   }).pipe(Atom.withLabel(`web-settings-member-project-files:${membersKey}`));

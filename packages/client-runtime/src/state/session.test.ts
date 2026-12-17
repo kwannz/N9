@@ -42,7 +42,7 @@ const SESSION = {
     policy: "remote-reachable",
     bootstrapMethods: [],
     sessionMethods: [],
-    sessionCookieName: "t4_session",
+    sessionCookieName: "n9_session",
   },
   scopes: ["orchestration:read"],
 } satisfies AuthSessionState;

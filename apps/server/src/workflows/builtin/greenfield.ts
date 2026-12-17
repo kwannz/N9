@@ -2,7 +2,7 @@
 // 边界：模型/文件/入队/子工作流都走可注入执行器或 workflow 原语；集成 worktree 仅创建在工作区父目录。
 // 核心不变量：Spec 取消时零 git 副作用；未合入时保留已验证的 worktree 与分支；仅合入成功后安全删分支。
 
-import { type RuntimeMode, T4_PROJECT_FILE_SCHEMA_URL } from "@n9tools/contracts";
+import { PROJECT_FILE_NAME, PROJECT_FILE_SCHEMA_URL, type RuntimeMode } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -54,7 +54,7 @@ export class WorkflowProjectBridge extends Context.Service<
       readonly text: string;
     }) => Effect.Effect<void>;
   }
->()("t4/workflows/builtin/greenfield/WorkflowProjectBridge") {}
+>()("n9/workflows/builtin/greenfield/WorkflowProjectBridge") {}
 
 export interface GreenfieldProbe {
   readonly hasGitHead: boolean;
@@ -182,9 +182,9 @@ export const greenfieldIntegrationLocation = (
   return {
     path: path.join(
       path.dirname(workspaceRoot),
-      `${path.basename(workspaceRoot)}.t4-integration-${shortRunId}`,
+      `${path.basename(workspaceRoot)}.n9-integration-${shortRunId}`,
     ),
-    branch: `t4/greenfield/${shortRunId}`,
+    branch: `n9/greenfield/${shortRunId}`,
   };
 };
 
@@ -203,10 +203,10 @@ const scriptIconOf = (id: string): string | undefined => {
     : undefined;
 };
 
-export const greenfieldT4Json = (scripts: ReadonlyArray<ProposedScript>): string =>
+export const greenfieldN9Json = (scripts: ReadonlyArray<ProposedScript>): string =>
   `${JSON.stringify(
     {
-      $schema: T4_PROJECT_FILE_SCHEMA_URL,
+      $schema: PROJECT_FILE_SCHEMA_URL,
       scripts: scripts.map((script) => {
         const icon = scriptIconOf(script.id);
         return {
@@ -225,14 +225,14 @@ export const greenfieldBootstrapFiles = (
   approvedScripts: ReadonlyArray<ProposedScript>,
 ): Readonly<Record<string, string>> => ({
   [specPathOf(spec)]: spec.specMarkdown,
-  "t4.json": greenfieldT4Json(approvedScripts),
+  [PROJECT_FILE_NAME]: greenfieldN9Json(approvedScripts),
 });
 
 export const greenfieldBootstrapBrief = (input: GreenfieldBootstrapInput): string =>
   [
     "You are bootstrapping a brand-new project from its approved specification.",
     "Create a minimal compilable and testable project skeleton in the workspace root.",
-    "The specification and t4.json are already written in the workspace root; keep them intact.",
+    "The specification and n9.json are already written in the workspace root; keep them intact.",
     "Do not commit or change git history; N9 commits the baseline after verifying the approved scripts.",
     "Run every approved script in the workspace root and return structured results with passed and each script's id, command, exitCode, and summary.",
     "passed must be true only when every approved script exited 0.",
@@ -647,7 +647,8 @@ const PROJECT_MANIFEST_FILES = [
   "Cargo.toml",
   "pyproject.toml",
   "go.mod",
-  "t4.json",
+  "n9.json",
+  "n9.json",
 ] as const;
 const BOOTSTRAP_ATTEMPTS = 3;
 
@@ -826,7 +827,7 @@ export const bootstrapWorkspace = Effect.fn("workflow.greenfield.bootstrap")(fun
           "-c",
           "user.name=N9",
           "-c",
-          "user.email=t4@t4.codes",
+          "user.email=n9@n9.codes",
           "commit",
           "-m",
           "Initial greenfield baseline",
@@ -910,7 +911,7 @@ export const ensureGreenfieldIntegrationSpec = Effect.fn(
       "-c",
       "user.name=N9",
       "-c",
-      "user.email=t4@t4.codes",
+      "user.email=n9@n9.codes",
       "commit",
       "-m",
       `Update approved specification: ${input.spec.title}`,

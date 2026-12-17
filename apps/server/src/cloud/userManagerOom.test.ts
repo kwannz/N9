@@ -21,7 +21,7 @@ it.each([
     undefined,
   ],
 ])("%s", (_name, system, expected) => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-oomd-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-oomd-"));
   try {
     const calls = NodePath.join(root, "calls");
     NodeFS.writeFileSync(

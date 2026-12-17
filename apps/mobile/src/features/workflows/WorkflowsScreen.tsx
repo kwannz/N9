@@ -77,7 +77,7 @@ export function WorkflowChip(props: { readonly name: string }) {
   const [surface, text] = (CHIP_CLASS[chip.tone % CHIP_CLASS.length] ?? CHIP_CLASS[0]).split(" ");
   return (
     <View className={cn("h-5 w-6 items-center justify-center rounded-md", surface)}>
-      <Text className={cn("font-t4-bold text-3xs", text)}>{chip.letters}</Text>
+      <Text className={cn("font-n9-bold text-3xs", text)}>{chip.letters}</Text>
     </View>
   );
 }
@@ -103,11 +103,11 @@ function RunRow(props: {
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
           {run.workflow}
         </Text>
-        <Text className={cn("font-t4-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
+        <Text className={cn("font-n9-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
           {state.word}
         </Text>
       </View>
-      <Text className="font-t4-medium text-base text-foreground" numberOfLines={1}>
+      <Text className="font-n9-medium text-base text-foreground" numberOfLines={1}>
         {run.title}
       </Text>
       {run.subject === undefined ? null : (
@@ -173,7 +173,7 @@ function EnvironmentRuns(props: {
   return (
     <View>
       {props.label === null ? null : (
-        <Text className="px-5 pb-1 pt-3 font-t4-medium text-xs text-foreground-muted">
+        <Text className="px-5 pb-1 pt-3 font-n9-medium text-xs text-foreground-muted">
           {props.label}
         </Text>
       )}

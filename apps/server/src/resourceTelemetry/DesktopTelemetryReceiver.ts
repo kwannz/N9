@@ -214,7 +214,7 @@ export class DesktopTelemetryReceiver extends Context.Service<
       Scope.Scope
     >;
   }
->()("t4/resourceTelemetry/DesktopTelemetryReceiver") {}
+>()("n9/resourceTelemetry/DesktopTelemetryReceiver") {}
 
 class DesktopShellCertificatesUpdateFailed extends Schema.TaggedError<DesktopShellCertificatesUpdateFailed>()(
   "DesktopShellCertificatesUpdateFailed",
@@ -276,7 +276,7 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
         ),
       );
     }
-    if (message.discovered) delete environment.T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+    if (message.discovered) delete environment.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
   });
 }
 

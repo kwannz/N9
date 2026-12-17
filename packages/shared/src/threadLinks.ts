@@ -12,7 +12,7 @@ import { shareableAppLink } from "./promptLinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
 
-export const THREAD_LINK_PROTOCOL = "t4-thread";
+export const THREAD_LINK_PROTOCOL = "n9-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
 const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
@@ -20,7 +20,7 @@ const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
 const APP_LINK_PREFIX = "n9://threads/";
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
 const HOSTED_LINK = `(?:${[HOSTED_PREFIX, APP_LINK_PREFIX].map((prefix) => prefix.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|")})${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
-const THREAD_HREF = String.raw`t4-thread:\/\/v[12]\/`;
+const THREAD_HREF = String.raw`n9-thread:\/\/v[12]\/`;
 // Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
 // Code spans and autolinks bind tighter than brackets, so a label holding ` or < is left to the parser.
 const LABEL = String.raw`(?:\\[^\n]|[^\\[\]\n<\`])*`;

@@ -20,7 +20,7 @@ import { PROJECT_FAVICON_EXTENSIONS } from "@n9tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@n9tools/shared/editor";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@n9tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -152,7 +152,7 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
         handler: () =>
           shellEnvironment.discoveryFinished.pipe(
             Effect.map((known) =>
-              !T4_HOSTED_SERVICES_ENABLED || !policyAllows || !isRelayTracingEnabled(env)
+              !N9_HOSTED_SERVICES_ENABLED || !policyAllows || !isRelayTracingEnabled(env)
                 ? false
                 : known
                   ? true

@@ -55,7 +55,7 @@ export interface ManagedRelaySnapshotState<A> {
 }
 
 export interface ManagedRelayQueryEvent {
-  readonly operation: "environments" | "devices" | "t4chat-link" | "host-requests";
+  readonly operation: "environments" | "devices" | "n9chat-link" | "host-requests";
   readonly stage: "clerk-token" | "relay-request";
   readonly phase: "start" | "success" | "failure";
   readonly accountId: string;
@@ -210,8 +210,8 @@ function readSessionClerkToken(
 
 const SIGN_IN_BEFORE = {
   deregister: msg("Sign in to N9 Connect before deregistering an environment."),
-  "link-t4chat": msg("Sign in to N9 Connect before linking T4 Chat."),
-  "unlink-t4chat": msg("Sign in to N9 Connect before unlinking T4 Chat."),
+  "link-n9chat": msg("Sign in to N9 Connect before linking N9 Chat."),
+  "unlink-n9chat": msg("Sign in to N9 Connect before unlinking N9 Chat."),
   "decide-host-request": msg("Sign in to N9 Connect before adding or rejecting a machine."),
 };
 
@@ -238,20 +238,20 @@ export const deregisterManagedRelayEnvironment = Effect.fn(
   yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
 });
 
-/** Returns the T4 Chat page URL where the signed-in user confirms the link. */
-export const createManagedRelayT4ChatLinkRequest = Effect.fn(
-  "clientRuntime.managedRelaySession.createT4ChatLinkRequest",
+/** Returns the N9 Chat page URL where the signed-in user confirms the link. */
+export const createManagedRelayN9ChatLinkRequest = Effect.fn(
+  "clientRuntime.managedRelaySession.createN9ChatLinkRequest",
 )(function* (registry: AtomRegistry.AtomRegistry, input: { readonly accountId: string }) {
-  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "link-t4chat");
+  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "link-n9chat");
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  return (yield* relay.createT4ChatLinkRequest({ clerkToken })).url;
+  return (yield* relay.createN9ChatLinkRequest({ clerkToken })).url;
 });
 
-export const unlinkManagedRelayT4Chat = Effect.fn("clientRuntime.managedRelaySession.unlinkT4Chat")(
+export const unlinkManagedRelayN9Chat = Effect.fn("clientRuntime.managedRelaySession.unlinkN9Chat")(
   function* (registry: AtomRegistry.AtomRegistry, input: { readonly accountId: string }) {
-    const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "unlink-t4chat");
+    const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "unlink-n9chat");
     const relay = yield* ManagedRelay.ManagedRelayClient;
-    yield* relay.unlinkT4Chat({ clerkToken });
+    yield* relay.unlinkN9Chat({ clerkToken });
   },
 );
 
@@ -326,7 +326,7 @@ const logListingFailure =
       Effect.tapCause((cause) => {
         if (Cause.hasInterruptsOnly(cause)) return Effect.void;
         const { message, traceId } = describeManagedRelayFailure(cause);
-        return Effect.logError(`[t4-cloud] Relay ${label} listing failed`).pipe(
+        return Effect.logError(`[n9-cloud] Relay ${label} listing failed`).pipe(
           Effect.annotateLogs({ message, traceId }),
         );
       }),
@@ -414,11 +414,11 @@ export function createManagedRelayQueryManager(
       ),
   );
 
-  const t4ChatLinkAtom = Atom.family((accountId: string) =>
+  const n9ChatLinkAtom = Atom.family((accountId: string) =>
     runtime
       .atom((get) =>
         Effect.gen(function* () {
-          const base = { operation: "t4chat-link" as const, accountId };
+          const base = { operation: "n9chat-link" as const, accountId };
           const clerkToken = yield* observe(
             { ...base, stage: "clerk-token" },
             requireClerkToken(get, accountId),
@@ -426,14 +426,14 @@ export function createManagedRelayQueryManager(
           const relay = yield* ManagedRelay.ManagedRelayClient;
           return yield* observe(
             { ...base, stage: "relay-request" },
-            relay.getT4ChatLink({ clerkToken }),
+            relay.getN9ChatLink({ clerkToken }),
           );
         }),
       )
       .pipe(
         Atom.swr({ staleTime, revalidateOnMount: true }),
         Atom.setIdleTTL(idleTtl),
-        Atom.withLabel(`managed-relay:t4chat-link:${accountId}`),
+        Atom.withLabel(`managed-relay:n9chat-link:${accountId}`),
       ),
   );
 
@@ -522,7 +522,7 @@ export function createManagedRelayQueryManager(
   return {
     environmentsAtom,
     devicesAtom,
-    t4ChatLinkAtom,
+    n9ChatLinkAtom,
     hostRequestsAtom,
     decideHostRequest,
     refreshHostRequests(registry: AtomRegistry.AtomRegistry, accountId: string): void {
@@ -534,8 +534,8 @@ export function createManagedRelayQueryManager(
     refreshDevices(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(devicesAtom(accountId));
     },
-    refreshT4ChatLink(registry: AtomRegistry.AtomRegistry, accountId: string): void {
-      registry.refresh(t4ChatLinkAtom(accountId));
+    refreshN9ChatLink(registry: AtomRegistry.AtomRegistry, accountId: string): void {
+      registry.refresh(n9ChatLinkAtom(accountId));
     },
   };
 }

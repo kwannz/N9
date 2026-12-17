@@ -18,7 +18,7 @@ const resolved = await Effect.gen(function* () {
   const path = yield* Path.Path;
   const env = yield* HostProcess.Environment;
   const scripts = yield* path.fromFileUrl(new URL(".", import.meta.url));
-  const home = path.resolve(scripts, "../.t4/scenarios");
+  const home = path.resolve(scripts, "../.n9/scenarios");
   // A pooled device reaches this machine over the tailnet, not localhost.
   const host = yield* run("tailscale", ["ip", "-4"]).pipe(
     Effect.map((result) => result.stdout.trim().split("\n")[0] ?? ""),
@@ -28,28 +28,28 @@ const resolved = await Effect.gen(function* () {
     node: yield* HostProcess.ExecutablePath,
     scripts,
     /** The checkout whose app runs. `prove-scenario.ts` points it at a base or head worktree. */
-    appDir: path.resolve(scripts, env.T4_SCENARIO_APP_DIR ?? ".."),
+    appDir: path.resolve(scripts, env.N9_SCENARIO_APP_DIR ?? ".."),
     home,
     startApp: path.join(scripts, "scenarios/start-app.ts"),
     // e2e gives the app only PATH, HOME and the temp directory. A scenario that needs more names
     // it here: exact names or prefixes ending in `*`, separated by commas.
-    inheritEnv: (env.T4_SCENARIO_INHERIT_ENV ?? "")
+    inheritEnv: (env.N9_SCENARIO_INHERIT_ENV ?? "")
       .split(",")
       .map((name) => name.trim())
       .filter((name) => name !== ""),
     mobile: {
       host: host || "127.0.0.1",
       // A mobile target has no `app.url`, so e2e cannot pick these ports.
-      serverPort: Number(env.T4_SCENARIO_SERVER_PORT ?? 13_990),
-      metroPort: Number(env.T4_SCENARIO_METRO_PORT ?? 8_190),
+      serverPort: Number(env.N9_SCENARIO_SERVER_PORT ?? 13_990),
+      metroPort: Number(env.N9_SCENARIO_METRO_PORT ?? 8_190),
     },
   };
 }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
 
 export const APP_DIR = resolved.appDir;
-/** N9 homes only scenarios use, recreated on every run. `.t4` is gitignored. */
-export const T4_HOME = resolved.home;
-export const MOBILE_T4_HOME = `${T4_HOME}-mobile`;
+/** N9 homes only scenarios use, recreated on every run. `.n9` is gitignored. */
+export const N9_HOME = resolved.home;
+export const MOBILE_N9_HOME = `${N9_HOME}-mobile`;
 export const MOBILE = resolved.mobile;
 const startApp = resolved.startApp;
 /**
@@ -95,7 +95,7 @@ const simlock = (device: string): DeviceProvider => {
         cwd: APP_DIR,
       },
     );
-    const scope = { tenant: "t4-scenarios", runId: `${request.runId}-${request.slot}` };
+    const scope = { tenant: "n9-scenarios", runId: `${request.runId}-${request.slot}` };
     // Simlock takes the lease id from the caller: 32 hex characters.
     const leaseId = (yield* (yield* SecureRandom.SecureRandom).uuidV4()).replaceAll("-", "");
     const lease = yield* call(`The pool leased no ${device}`, () =>
@@ -158,7 +158,7 @@ export default {
         // key is filled, so a language a scenario picks in Settings stays.
         initScripts: [
           () => {
-            const key = "t4code:client-settings:v1";
+            const key = "n9code:client-settings:v1";
             try {
               if (localStorage.getItem(key) === null) {
                 localStorage.setItem(key, JSON.stringify({ language: "en" }));
@@ -174,10 +174,10 @@ export default {
         // Lets a scenario put an image on the clipboard for a real keyboard paste.
         permissions: { "clipboard-write": "grant" },
         // Vite answers before the server does; this path is proxied to the server.
-        readyUrl: `http://${LOOPBACK}:{port}/.well-known/t4/environment`,
+        readyUrl: `http://${LOOPBACK}:{port}/.well-known/n9/environment`,
         command: {
           executable: resolved.node,
-          args: [startApp, "web", T4_HOME, LOOPBACK, "{port}"],
+          args: [startApp, "web", N9_HOME, LOOPBACK, "{port}"],
           cwd: APP_DIR,
           inheritEnv: resolved.inheritEnv,
           startupTimeout: 300_000,
@@ -190,7 +190,7 @@ export default {
       engine: mobile({
         platform: "ios",
         device: simlock("iPhone 18 Pro"),
-        session: "t4-scenarios",
+        session: "n9-scenarios",
       }),
       app: {
         bundleId: "com.n9tools.n9.dev",
@@ -201,7 +201,7 @@ export default {
           args: [
             startApp,
             "mobile",
-            MOBILE_T4_HOME,
+            MOBILE_N9_HOME,
             String(MOBILE.serverPort),
             String(MOBILE.metroPort),
             MOBILE.host,

@@ -40,7 +40,7 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-doctor-dry-run-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-doctor-dry-run-" });
     const stateDir = path.join(baseDir, "userdata");
     const attachmentsDir = path.join(stateDir, "attachments");
     const upload = path.join(attachmentsDir, "upload.part");
@@ -63,8 +63,8 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
         ConfigProvider.layer(
           ConfigProvider.fromEnv({
             env: {
-              T4CODE_PORT: "3773",
-              T4CODE_TRACE_FILE: path.join(baseDir, "trace", "trace.ndjson"),
+              N9CODE_PORT: "3773",
+              N9CODE_TRACE_FILE: path.join(baseDir, "trace", "trace.ndjson"),
             },
           }),
         ),
@@ -84,7 +84,7 @@ it.effect("doctor names a settings file the server rejects, and why", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-doctor-settings-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-doctor-settings-" });
     const stateDir = path.join(baseDir, "userdata");
     const settingsPath = path.join(stateDir, "settings.json");
     yield* fs.makeDirectory(stateDir, { recursive: true });
@@ -103,8 +103,8 @@ it.effect("doctor names a settings file the server rejects, and why", () =>
         ConfigProvider.layer(
           ConfigProvider.fromEnv({
             env: {
-              T4CODE_PORT: "3773",
-              T4CODE_TRACE_FILE: path.join(baseDir, "trace", "trace.ndjson"),
+              N9CODE_PORT: "3773",
+              N9CODE_TRACE_FILE: path.join(baseDir, "trace", "trace.ndjson"),
             },
           }),
         ),
@@ -127,7 +127,7 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-doctor-" });
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-doctor-" });
       const serverRuntimeStatePath = path.join(stateDir, "server-runtime.json");
       const calls: string[] = [];
       const services =
@@ -217,7 +217,7 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-doctor-space-" });
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-doctor-space-" });
       const calls: string[] = [];
       const hugeLiveBytes = 1024 ** 5;
       const refused = yield* runDoctor(

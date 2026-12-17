@@ -14,7 +14,7 @@ import { symlinksSupported } from "@n9tools/shared/testing/symlinks";
 const binPath = NodeURL.fileURLToPath(new URL("./bin.ts", import.meta.url));
 const isLinux = HostProcess.Platform.defaultValue() === "linux";
 
-const makeTempDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-entrypoint-test-"));
+const makeTempDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-entrypoint-test-"));
 
 describe("isEntrypoint", () => {
   it("matches the entrypoint path when the runtime has no import.meta.main", () => {
@@ -37,7 +37,7 @@ describe("isEntrypoint", () => {
     () => {
       const dir = makeTempDir();
       const real = NodePath.join(dir, "bin.mjs");
-      const link = NodePath.join(dir, "t4");
+      const link = NodePath.join(dir, "n9");
       NodeFS.writeFileSync(real, "");
       NodeFS.symlinkSync(real, link);
 
@@ -52,7 +52,7 @@ describe("isEntrypoint", () => {
     },
   );
 
-  it.skipIf(!isLinux)("sets /proc/<pid>/comm to t4 without overwriting /proc/<pid>/cmdline", () => {
+  it.skipIf(!isLinux)("sets /proc/<pid>/comm to n9 without overwriting /proc/<pid>/cmdline", () => {
     const dir = makeTempDir();
     try {
       const probePath = NodePath.join(dir, "probe.mjs");
@@ -63,7 +63,7 @@ describe("isEntrypoint", () => {
           'import * as NodeFS from "node:fs";',
           'process.on("exit", () => {',
           "  NodeFS.writeFileSync(",
-          "    process.env.T4_ENTRYPOINT_PROBE_OUT,",
+          "    process.env.N9_ENTRYPOINT_PROBE_OUT,",
           "    JSON.stringify({",
           '      comm: NodeFS.readFileSync(`/proc/${process.pid}/comm`, "utf8").trim(),',
           '      cmdline: NodeFS.readFileSync(`/proc/${process.pid}/cmdline`, "utf8")',
@@ -83,7 +83,7 @@ describe("isEntrypoint", () => {
           encoding: "utf8",
           env: {
             ...process.env,
-            T4_ENTRYPOINT_PROBE_OUT: outputPath,
+            N9_ENTRYPOINT_PROBE_OUT: outputPath,
           },
         },
       );
@@ -93,7 +93,7 @@ describe("isEntrypoint", () => {
         comm: string;
         cmdline: string[];
       };
-      expect(proc.comm).toBe("t4");
+      expect(proc.comm).toBe("n9");
       expect(proc.cmdline.slice(-cliArgs.length - 1)).toEqual([binPath, ...cliArgs]);
       expect(proc.cmdline.join(" ")).toMatch(/ serve --host 127\.0\.0\.1 --port \d+/);
     } finally {
@@ -102,7 +102,7 @@ describe("isEntrypoint", () => {
   });
 });
 
-describe("t4 CLI", () => {
+describe("n9 CLI", () => {
   it("reports an unexpected failure on stderr, so --json stdout stays empty", () => {
     const dir = makeTempDir();
     try {

@@ -149,7 +149,7 @@ describe("learned routes", () => {
     expect(ids(routes)).toEqual([`learned:${ENVIRONMENT_ID}:http://192.168.1.10:3773`, "relay"]);
     expect(profileOf(routes![0]!)).toMatchObject({
       learned: true,
-      authorization: "t4-connect",
+      authorization: "n9-connect",
       wsBaseUrl: "ws://192.168.1.10:3773/",
     });
   });
@@ -247,7 +247,7 @@ describe("learned routes", () => {
     });
     // The stale route is gone; the address is learned again with N9 Connect's credential.
     expect(ids(routes)).toEqual([`learned:${ENVIRONMENT_ID}:${lanOrigin}`, "public", "relay"]);
-    expect(profileOf(routes![0]!)).toMatchObject({ authorization: "t4-connect" });
+    expect(profileOf(routes![0]!)).toMatchObject({ authorization: "n9-connect" });
   });
 
   it("learns plain HTTP LAN addresses over a token paired over plain HTTP", () => {
@@ -346,7 +346,7 @@ describe("learned routes", () => {
       allowInsecure: true,
     })!;
     for (const route of next.filter((candidate) => connectionRouteKind(candidate) !== "relay")) {
-      expect(profileOf(route)).toMatchObject({ authorization: "t4-connect" });
+      expect(profileOf(route)).toMatchObject({ authorization: "n9-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
   });

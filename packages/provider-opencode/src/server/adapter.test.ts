@@ -157,7 +157,7 @@ const setUserTools = Effect.fn("setUserTools")(function* (
     threadId,
     providerSessionId: `mcp-${threadId}`,
     providerInstanceId: ProviderInstanceId.make("opencode-test"),
-    endpoint: "http://t4.invalid/mcp",
+    endpoint: "http://n9.invalid/mcp",
     authorizationHeader: "Bearer test",
     browserToolsAvailable: false,
     tools: { ...EMPTY_MCP_PROVIDER_SESSION_TOOLS, ...tools },
@@ -1089,7 +1089,7 @@ describe("OpenCodeAdapterV2", () => {
         );
         return added;
       });
-      assert.deepEqual(yield* register("user-mcp-owned", true), ["t4-code", "reports"]);
+      assert.deepEqual(yield* register("user-mcp-owned", true), ["n9-code", "reports"]);
       // Another thread in the same directory would reach a server added to a shared one.
       assert.deepEqual(yield* register("user-mcp-external", false), []);
     }).pipe(Effect.provide(layerSession)),
@@ -3912,7 +3912,7 @@ describe("OpenCodeAdapterV2", () => {
                 type: "text",
                 text: "since",
                 synthetic: true,
-                metadata: { t4CompactedFrom: source },
+                metadata: { n9CompactedFrom: source },
               },
             ],
           },

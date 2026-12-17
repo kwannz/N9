@@ -61,7 +61,7 @@ const makeNativeSessionFixture = Effect.fn("makeNativeSessionFixture")(function*
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-agy-session-files-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-session-files-" });
   const profileDirectory = path.join(root, "profile");
   const acpDirectory = path.join(profileDirectory, "antigravity-acp");
   const conversations = path.join(acpDirectory, "conversations");
@@ -97,7 +97,7 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-antigravity-setup-" });
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-antigravity-setup-" });
         const realCwd = yield* fs.realPath(cwd);
         const fixture = yield* makeNativeSessionFixture({
           workspacePaths: [realCwd, cwd],
@@ -121,8 +121,8 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
   it.effect("keeps a 1.5+ session DB whose metadata belongs to a different workspace", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const projectCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-agy-project-" });
-      const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-agy-helper-" });
+      const projectCwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-project-" });
+      const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-helper-" });
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [projectCwd],
       });
@@ -142,8 +142,8 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
   it.effect("keeps a 1.5+ session DB that also includes an additional workspace", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-agy-helper-" });
-      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-agy-attachments-" });
+      const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-helper-" });
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-attachments-" });
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [helperCwd, attachmentsDir],
       });

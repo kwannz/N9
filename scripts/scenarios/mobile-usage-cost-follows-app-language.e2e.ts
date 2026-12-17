@@ -5,17 +5,17 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { MOBILE, MOBILE_T4_HOME } from "../e2e.config.ts";
-import { IOS, test } from "./t4-mobile.ts";
-import { rpcClient, runPromise } from "./t4.ts";
+import { MOBILE, MOBILE_N9_HOME } from "../e2e.config.ts";
+import { IOS, test } from "./n9-mobile.ts";
+import { rpcClient, runPromise } from "./n9.ts";
 
-test("Mobile Usage formats costs in German", IOS, async ({ t4, app, screen, device }) => {
-  const project = await t4.project("demo");
+test("Mobile Usage formats costs in German", IOS, async ({ n9, app, screen, device }) => {
+  const project = await n9.project("demo");
   await runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const sessionDir = path.join(MOBILE_T4_HOME, "pi-history");
+      const sessionDir = path.join(MOBILE_N9_HOME, "pi-history");
       const timestamp = DateTime.formatIso(yield* DateTime.now);
       yield* fs.makeDirectory(sessionDir, { recursive: true });
       yield* fs.writeFileString(
@@ -38,7 +38,7 @@ test("Mobile Usage formats costs in German", IOS, async ({ t4, app, screen, devi
           .map((entry) => JSON.stringify(entry))
           .join("\n") + "\n",
       );
-      const client = yield* rpcClient(MOBILE_T4_HOME, `http://127.0.0.1:${MOBILE.serverPort}`);
+      const client = yield* rpcClient(MOBILE_N9_HOME, `http://127.0.0.1:${MOBILE.serverPort}`);
       yield* client["server.updateSettings"]({
         patch: {},
         providerInstanceMutation: {
@@ -48,7 +48,7 @@ test("Mobile Usage formats costs in German", IOS, async ({ t4, app, screen, devi
             driver: ProviderDriverKind.make("pi"),
             enabled: true,
             usageAccess: "allowed",
-            config: { binaryPath: path.join(MOBILE_T4_HOME, "bin", "no-model") },
+            config: { binaryPath: path.join(MOBILE_N9_HOME, "bin", "no-model") },
             environment: [
               { name: "PI_CODING_AGENT_SESSION_DIR", value: sessionDir, sensitive: false },
             ],
@@ -59,13 +59,13 @@ test("Mobile Usage formats costs in German", IOS, async ({ t4, app, screen, devi
   );
 
   await app.clearState().catch(() => {});
-  await t4.open();
+  await n9.open();
   await screen.getByText("demo", { exact: false }).first().waitFor({ timeout: 120_000 });
-  await device.openLink("t4code-dev://settings/language", { app: "com.n9tools.n9.dev" });
+  await device.openLink("n9code-dev://settings/language", { app: "com.n9tools.n9.dev" });
   await device.alert("accept").catch(() => {});
   await screen.getByLabel("Deutsch", { exact: true }).tap();
   await screen.getByText("Sprache", { exact: true }).first().waitFor();
-  await device.openLink("t4code-dev://settings/usage?tab=usage", { app: "com.n9tools.n9.dev" });
+  await device.openLink("n9code-dev://settings/usage?tab=usage", { app: "com.n9tools.n9.dev" });
   await device.alert("accept").catch(() => {});
   const cost = screen.getByText(/^(?:\$0\.02|0,02\s?\$)\*$/);
   await cost.waitFor();

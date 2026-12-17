@@ -7,13 +7,13 @@ import type {
 } from "@n9tools/contracts";
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "A late Load more response does not restore rows removed by Refresh",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
     await browser.addInitScript(() => {
       const cursorKey = "github.com example/demo";
       let refreshed = false;
@@ -98,7 +98,7 @@ test(
       };
     });
 
-    await t4.open("/issues");
+    await n9.open("/issues");
     const loadMore = screen.getByRole("button", "Load more", { exact: true });
     await loadMore.tap();
     await screen.getByText("Older issue", { exact: true }).waitFor();

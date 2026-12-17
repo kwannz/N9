@@ -77,12 +77,12 @@ describe("readEnvironmentFromLoginShell", () => {
       ) => string
     >(() =>
       [
-        "__T4CODE_ENV_PATH_START__",
+        "__N9CODE_ENV_PATH_START__",
         "/a:/b",
-        "__T4CODE_ENV_PATH_END__",
-        "__T4CODE_ENV_SSH_AUTH_SOCK_START__",
+        "__N9CODE_ENV_PATH_END__",
+        "__N9CODE_ENV_SSH_AUTH_SOCK_START__",
         "/tmp/secretive.sock",
-        "__T4CODE_ENV_SSH_AUTH_SOCK_END__",
+        "__N9CODE_ENV_SSH_AUTH_SOCK_END__",
       ].join("\n"),
     );
 
@@ -132,7 +132,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          "__T4CODE_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__T4CODE_ENV_PATH_END__\n",
+          "__N9CODE_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__N9CODE_ENV_PATH_END__\n",
       );
 
       expect(
@@ -163,7 +163,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          "__T4CODE_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__T4CODE_ENV_FNM_DIR_END__\r\n",
+          "__N9CODE_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__N9CODE_ENV_FNM_DIR_END__\r\n",
       );
 
       expect(
@@ -180,7 +180,7 @@ describe("readEnvironmentFromWindowsShell", () => {
     "reads a non-ASCII value from the real shell",
     () =>
       Effect.gen(function* () {
-        const name = "T4CODE_TEST_NON_ASCII_PATH";
+        const name = "N9CODE_TEST_NON_ASCII_PATH";
         const value = "C:\\Users\\Jürgen\\Grüße";
         vi.stubEnv(name, value);
         try {
@@ -203,7 +203,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         if (file === "pwsh.exe") {
           throw new Error("spawn pwsh.exe ENOENT");
         }
-        return "__T4CODE_ENV_PATH_START__\nC:\\Tools\n__T4CODE_ENV_PATH_END__\n";
+        return "__N9CODE_ENV_PATH_START__\nC:\\Tools\n__N9CODE_ENV_PATH_END__\n";
       });
 
       expect(
@@ -244,7 +244,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-listed-casing-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-listed-casing-" });
       const executable = path.join(cwd, "audit-command.cmd");
       yield* fs.writeFileString(executable, "@echo off\n");
 
@@ -438,7 +438,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-spawn-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "n9-spawn-" });
         const fixture = NodePath.join(directory, "tool.EXE");
         yield* fs.writeFileString(fixture, "");
         const stat = yield* Effect.promise(() => NodeFS.promises.stat(fixture));
@@ -783,10 +783,10 @@ describe("pathSetupCommand", () => {
       `mkdir -p ~/.config/fish && printf '\\n%s\\n' 'fish_add_path --append --path $HOME/.local/bin' >> ~/.config/fish/config.fish`,
     ],
     [
-      "/opt/t4/bin",
+      "/opt/n9/bin",
       "/bin/zsh",
       "linux",
-      `printf '\\n%s\\n' 'export PATH="$PATH:/opt/t4/bin"' >> ~/.zshrc`,
+      `printf '\\n%s\\n' 'export PATH="$PATH:/opt/n9/bin"' >> ~/.zshrc`,
     ],
     ["C:\\Users\\theo\\.local\\bin", "pwsh", "win32", undefined],
     ["/Users/theo/it's here", "/bin/zsh", "darwin", undefined],

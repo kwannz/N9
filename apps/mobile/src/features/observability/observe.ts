@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { Observe } from "expo-observe";
 
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
@@ -8,7 +8,7 @@ const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
 
 // Personal build: crash reports are never uploaded, even when a relay URL is configured.
 export const crashReportingAvailable =
-  T4_HOSTED_SERVICES_ENABLED && typeof relayUrl === "string" && relayUrl.trim() !== "";
+  N9_HOSTED_SERVICES_ENABLED && typeof relayUrl === "string" && relayUrl.trim() !== "";
 
 interface PromiseRejectionTracker {
   readonly enablePromiseRejectionTracker?: (options: {

@@ -855,7 +855,7 @@ it.effect.each(["shutdown", "close"] as const)(
         stopAgent: Effect.void,
         stop: Effect.void,
       };
-      const launchers = new Set(["t4-from-a-previous-run"]);
+      const launchers = new Set(["n9-from-a-previous-run"]);
       const released: Array<[string, boolean]> = [];
       // Whether the device was still on when each session was released.
       const releasedWhileBooted: Array<boolean> = [];
@@ -1216,7 +1216,7 @@ it.effect(
 it.effect("reconciles SSH host settings without publishing no-op changes", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-device-reconcile-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-device-reconcile-" });
     const settings = yield* ServerSettings.ServerSettingsService;
     // Each change is acknowledged after reconciliation consumed it, so no-ops are observable.
     const changes = yield* Queue.unbounded<{ value: Settings; done: Deferred.Deferred<void> }>();
@@ -1400,7 +1400,7 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
       Layer.mergeAll(
         ServerSettings.layerTest({ enableDeviceSupport: true }),
         layerSecretResolver,
-        ServerConfig.layerTest(process.cwd(), { prefix: "t4-device-update-" }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "n9-device-update-" }),
         NodeCrypto.layer,
         NetService.layer,
       ).pipe(Layer.provideMerge(NodeServices.layer)),
@@ -1682,13 +1682,13 @@ describe("locating a device id across hosts", () => {
 
   it.effect("opens a running emulator by its AVD name when it booted before open refreshed", () =>
     withHosts(
-      [listingHost(macMini, [{ id: "emulator-5554", name: "T4_Agent_Fold_API37" }])],
+      [listingHost(macMini, [{ id: "emulator-5554", name: "N9_Agent_Fold_API37" }])],
       (service) =>
         Effect.gen(function* () {
           const opened = yield* service.open({
             threadId,
             hostId: "mac-mini",
-            deviceId: DeviceId.make("T4_Agent_Fold_API37"),
+            deviceId: DeviceId.make("N9_Agent_Fold_API37"),
             platform: "android",
           });
           expect(opened).toMatchObject({

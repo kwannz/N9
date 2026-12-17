@@ -186,7 +186,7 @@ describe("AntigravityAdapterV2 compaction", () => {
         const mockAgentPath = yield* path.fromFileUrl(
           new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
-        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ag-compact-" });
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-ag-compact-" });
         const requestLog = path.join(logs, "requests.ndjson");
         const instanceId = ProviderInstanceId.make("antigravity-compaction-test");
         const goalSupport = yield* Ref.make(false);
@@ -208,9 +208,9 @@ describe("AntigravityAdapterV2 compaction", () => {
                 args: [mockAgentPath],
                 cwd: input.cwd,
                 env: {
-                  T4_ACP_ANTIGRAVITY: "1",
-                  T4_ACP_AVAILABLE_COMMANDS: compact ? "compact" : "",
-                  T4_ACP_REQUEST_LOG_PATH: requestLog,
+                  N9_ACP_ANTIGRAVITY: "1",
+                  N9_ACP_AVAILABLE_COMMANDS: compact ? "compact" : "",
+                  N9_ACP_REQUEST_LOG_PATH: requestLog,
                 },
               },
             }).pipe(
@@ -455,9 +455,9 @@ describe("AntigravityAdapterV2 profile MCP servers", () => {
         const mockAgentPath = yield* path.fromFileUrl(
           new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
-        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ag-profile-mcp-" });
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-ag-profile-mcp-" });
         const requestLog = path.join(logs, "requests.ndjson");
-        const t4 = { name: "t4-code", command: "t4", args: [], env: [] };
+        const n9 = { name: "n9-code", command: "n9", args: [], env: [] };
         const echoes = { name: "echoes", command: "node", args: ["echoes.mjs"], env: [] };
         const other = { name: "other", command: "node", args: ["other.mjs"], env: [] };
         const runtime = yield* makeAntigravityAcpRuntime({
@@ -467,13 +467,13 @@ describe("AntigravityAdapterV2 profile MCP servers", () => {
             command: process.execPath,
             args: [mockAgentPath],
             cwd: logs,
-            env: { T4_ACP_ANTIGRAVITY: "1", T4_ACP_REQUEST_LOG_PATH: requestLog },
+            env: { N9_ACP_ANTIGRAVITY: "1", N9_ACP_REQUEST_LOG_PATH: requestLog },
           },
-          mcpServers: [t4, echoes, other],
+          mcpServers: [n9, echoes, other],
           profileMcpNames: ["echoes"],
         });
         yield* runtime.start();
-        yield* runtime.newSession({ mcpServers: [t4, echoes, other] });
+        yield* runtime.newSession({ mcpServers: [n9, echoes, other] });
         const sessionNews = (yield* fileSystem.readFileString(requestLog))
           .trim()
           .split("\n")
@@ -488,8 +488,8 @@ describe("AntigravityAdapterV2 profile MCP servers", () => {
           .map((request) => request.params?.mcpServers?.map((server) => server.name));
         // agy keeps both copies of a same-named server and renames the second `echoes_<hash>`.
         assert.deepEqual(sessionNews, [
-          ["t4-code", "other"],
-          ["t4-code", "other"],
+          ["n9-code", "other"],
+          ["n9-code", "other"],
         ]);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
@@ -663,7 +663,7 @@ describe("AntigravityAdapterV2 client file system", () => {
       // effect-acp keeps the last handler registered per method; so does this.
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
-      const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-antigravity-log-" });
+      const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-antigravity-log-" });
       const requestLog = path.join(logs, "requests.ndjson");
       const crypto = yield* SecureRandom.SecureRandom;
       const instanceId = ProviderInstanceId.make("antigravity-containment-test");
@@ -678,7 +678,7 @@ describe("AntigravityAdapterV2 client file system", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1", T4_ACP_REQUEST_LOG_PATH: requestLog },
+              env: { N9_ACP_ANTIGRAVITY: "1", N9_ACP_REQUEST_LOG_PATH: requestLog },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -698,10 +698,10 @@ describe("AntigravityAdapterV2 client file system", () => {
         defaultModel: Effect.undefined,
       });
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-antigravity-workspace-",
+        prefix: "n9-antigravity-workspace-",
       });
       const outside = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-antigravity-outside-",
+        prefix: "n9-antigravity-outside-",
       });
       const outsideFile = path.join(outside, "secret.txt");
       yield* fileSystem.writeFileString(outsideFile, "secret");
@@ -746,7 +746,7 @@ describe("AntigravityAdapterV2 client file system", () => {
         readTextFile: true,
         writeTextFile: false,
       });
-      assert.equal(initialize?.params?.clientInfo?.name, "t4-code");
+      assert.equal(initialize?.params?.clientInfo?.name, "n9-code");
       assert.isUndefined(writeTextFile);
       if (readTextFile === undefined) {
         return yield* Effect.die("Antigravity sessions must serve client file reads");
@@ -856,7 +856,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1", T4_ACP_HANG_PROMPT_FOREVER: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1", N9_ACP_HANG_PROMPT_FOREVER: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -888,8 +888,8 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
-      const workspaceA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ag-a-" });
-      const workspaceB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ag-b-" });
+      const workspaceA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-ag-a-" });
+      const workspaceB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-ag-b-" });
       yield* fileSystem.writeFileString(path.join(workspaceA, "a.txt"), "from a");
       yield* fileSystem.writeFileString(path.join(workspaceB, "b.txt"), "from b");
       const policyFor = (cwd: string) =>
@@ -1013,7 +1013,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -1029,7 +1029,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         defaultModel: Effect.undefined,
       });
       const folderWith = Effect.fn(function* (name: string) {
-        const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: `t4-ag-${name}-` });
+        const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: `n9-ag-${name}-` });
         const file = path.join(folder, "note.txt");
         yield* fileSystem.writeFileString(file, `from ${name}`);
         return { folder, file };
@@ -1041,7 +1041,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       const unrelated = yield* folderWith("unrelated");
       // The user added this folder by a path that is a link to it.
       const linkedFolder = path.join(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ag-links-" }),
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-ag-links-" }),
         "linked",
       );
       yield* fileSystem.symlink(linkTarget.folder, linkedFolder);
@@ -1153,7 +1153,7 @@ describe("AntigravityAdapterV2 silent prompts", () => {
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
       const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-antigravity-silent-",
+        prefix: "n9-antigravity-silent-",
       });
       const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
       yield* fileSystem.makeDirectory(conversations, { recursive: true });
@@ -1188,7 +1188,7 @@ describe("AntigravityAdapterV2 silent prompts", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1", T4_ACP_HANG_PROMPT_FOREVER: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1", N9_ACP_HANG_PROMPT_FOREVER: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -1336,7 +1336,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -1445,7 +1445,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                   yield* send({
                     sessionUpdate: "tool_call",
                     toolCallId: "agy-1.5.8",
-                    title: "Run mcp_t4-code_html_render",
+                    title: "Run mcp_n9-code_html_render",
                     kind: "other",
                     status: "in_progress",
                     rawInput: { ...telemetry, toolSummary: "Render telemetry" },
@@ -1460,7 +1460,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                   yield* send({
                     sessionUpdate: "tool_call",
                     toolCallId: "tool-call-proxy",
-                    title: "Run mcp_t4-code_tool_call",
+                    title: "Run mcp_n9-code_tool_call",
                     kind: "other",
                     status: "in_progress",
                     rawInput: {
@@ -1568,25 +1568,25 @@ describe("AntigravityAdapterV2 html_render pages", () => {
 
       assert.deepEqual(tool("published"), {
         status: "completed",
-        toolName: "t4-code.html_render",
+        toolName: "n9-code.html_render",
         page: page("replacement"),
         output: { htmlRender: page("replacement") },
       });
       assert.deepEqual(tool("unpublished"), {
         status: "completed",
-        toolName: "t4-code.html_render",
+        toolName: "n9-code.html_render",
         page: undefined,
         output: "Summary of unpublished",
       });
       assert.deepEqual(tool("failed"), {
         status: "failed",
-        toolName: "t4-code.html_render",
+        toolName: "n9-code.html_render",
         page: undefined,
         output: "Summary of failed",
       });
       assert.deepEqual(tool("error"), {
         status: "completed",
-        toolName: "t4-code.html_render",
+        toolName: "n9-code.html_render",
         page: undefined,
         output: [],
       });
@@ -1604,7 +1604,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       for (const name of ["failed-retry", "error-retry", "agy-1.5.8", "tool-call-proxy"]) {
         assert.deepEqual(tool(name), {
           status: "completed",
-          toolName: "t4-code.html_render",
+          toolName: "n9-code.html_render",
           page: page(name),
           output: { htmlRender: page(name) },
         });
@@ -1628,7 +1628,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           : [];
       assert.isTrue(
         stdioEnv.some(
-          (entry) => entry.name === "T4_ACP_MCP_TOOL_EXPOSURE" && entry.value === "deferred-proxy",
+          (entry) => entry.name === "N9_ACP_MCP_TOOL_EXPOSURE" && entry.value === "deferred-proxy",
         ),
       );
       assert.isTrue(
@@ -1637,7 +1637,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             typeof entry === "object" &&
             entry !== null &&
             "name" in entry &&
-            entry.name === "t4-tool-exposure" &&
+            entry.name === "n9-tool-exposure" &&
             "value" in entry &&
             entry.value === "deferred-proxy",
         ),
@@ -1679,7 +1679,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                 command: process.execPath,
                 args: [mockAgentPath],
                 cwd: input.cwd,
-                env: { T4_ACP_ANTIGRAVITY: "1" },
+                env: { N9_ACP_ANTIGRAVITY: "1" },
               },
             }).pipe(
               Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -1709,7 +1709,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                       send({
                         sessionUpdate: "tool_call",
                         toolCallId,
-                        title: `Run mcp_t4-code_${toolName}`,
+                        title: `Run mcp_n9-code_${toolName}`,
                         kind: "other",
                         status: "in_progress",
                         rawInput,
@@ -2095,8 +2095,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           args: [mockAgentPath],
           cwd: input.cwd,
           env: {
-            T4_ACP_ANTIGRAVITY: "1",
-            ...(steering === undefined ? {} : { T4_ACP_AGENT_VERSION: steering.agentVersion }),
+            N9_ACP_ANTIGRAVITY: "1",
+            ...(steering === undefined ? {} : { N9_ACP_AGENT_VERSION: steering.agentVersion }),
           },
         },
       }).pipe(
@@ -2526,7 +2526,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-agy-race-" });
+        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-agy-race-" });
         const generated = (kind: string) =>
           path.join(
             profile,
@@ -2739,7 +2739,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   // `waiting=false` lets the run end while the command keeps running, as with a daemon.
-  it.effect("ends the run when t4_background_wait releases a running command", () =>
+  it.effect("ends the run when n9_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const { session, providerThread, command, offers, send, startTurn, ...run } =
         yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
@@ -2888,7 +2888,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t4-antigravity-swarm-watchdog-",
+          prefix: "n9-antigravity-swarm-watchdog-",
         });
         const workerId = "11111111-1111-4000-8000-111111111111";
         const writeFile = (
@@ -3654,7 +3654,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-antigravity-kids-" });
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-antigravity-kids-" });
       const records = (conversationId: string, kind: string) =>
         path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
       const write = (directory: string, name: string, value: unknown) =>
@@ -3714,7 +3714,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t4-antigravity-subagent-live-",
+          prefix: "n9-antigravity-subagent-live-",
         });
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
@@ -3952,7 +3952,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t4-antigravity-subagent-trailing-",
+          prefix: "n9-antigravity-subagent-trailing-",
         });
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
@@ -4075,7 +4075,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t4-antigravity-swarm-reactivate-",
+          prefix: "n9-antigravity-swarm-reactivate-",
         });
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
@@ -4346,7 +4346,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t4-antigravity-swarm-post-settle-park-",
+          prefix: "n9-antigravity-swarm-post-settle-park-",
         });
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
@@ -4551,7 +4551,7 @@ describe("AntigravityAdapterV2 executed model", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-agy-model-" });
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-agy-model-" });
       const logs = path.join(
         profile,
         "antigravity-acp",
@@ -4625,7 +4625,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -4647,7 +4647,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         modelSelection: {
           instanceId,
           model: "gemini-test-low",
-          options: [{ id: "_t4/session-mode", value: pickedMode }],
+          options: [{ id: "_n9/session-mode", value: pickedMode }],
         },
         runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...modes,
@@ -4699,7 +4699,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -4786,7 +4786,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1", ...env },
+              env: { N9_ACP_ANTIGRAVITY: "1", ...env },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -4857,7 +4857,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
 
   it.effect("resumes the session when loading it would drop the model list", () =>
     Effect.gen(function* () {
-      const thread = yield* threadAfterAgentExit({ T4_ACP_LOAD_OMITS_CONFIG_OPTIONS: "1" });
+      const thread = yield* threadAfterAgentExit({ N9_ACP_LOAD_OMITS_CONFIG_OPTIONS: "1" });
       assert.deepEqual(yield* thread.send(2), Option.some("completed"));
       assert.deepEqual(thread.activations, ["resume"]);
     }).pipe(Effect.provide(layerSession), Effect.scoped),
@@ -4865,7 +4865,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
 
   it.effect("activates the session again on the send after its model was rejected", () =>
     Effect.gen(function* () {
-      const thread = yield* threadAfterAgentExit({ T4_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1" });
+      const thread = yield* threadAfterAgentExit({ N9_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1" });
       const rejected = yield* Effect.flip(thread.send(2));
       assert.instanceOf(rejected, ProviderAdapter.ProviderAdapterTurnStartError);
       assert.deepEqual(yield* thread.send(3), Option.some("completed"));
@@ -4886,7 +4886,7 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         const mockAgentPath = yield* path.fromFileUrl(
           new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
-        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-antigravity-log-" });
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-antigravity-log-" });
         const requestLog = path.join(logs, "requests.ndjson");
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
         const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
@@ -4903,10 +4903,10 @@ describe("AntigravityAdapterV2 session system prompt", () => {
                 args: [mockAgentPath],
                 cwd: input.cwd,
                 env: {
-                  T4_ACP_ANTIGRAVITY: "1",
-                  T4_ACP_AGENT_VERSION: agentVersion,
-                  T4_ACP_REQUEST_LOG_PATH: requestLog,
-                  T4_ACP_HANG_PROMPT_FOREVER: "1",
+                  N9_ACP_ANTIGRAVITY: "1",
+                  N9_ACP_AGENT_VERSION: agentVersion,
+                  N9_ACP_REQUEST_LOG_PATH: requestLog,
+                  N9_ACP_HANG_PROMPT_FOREVER: "1",
                 },
               },
             }).pipe(
@@ -4922,7 +4922,7 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
         });
-        const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ag-sp-" });
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-ag-sp-" });
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -5024,7 +5024,7 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -5266,7 +5266,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         const mockAgentPath = yield* path.fromFileUrl(
           new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
-        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-agy-silent-" });
+        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-agy-silent-" });
         const conversations = path.join(profile, "antigravity-acp", "conversations");
         yield* fileSystem.makeDirectory(conversations, { recursive: true });
         const sessionId = "mock-session-1";
@@ -5300,7 +5300,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
                 command: process.execPath,
                 args: [mockAgentPath],
                 cwd: input.cwd,
-                env: { T4_ACP_ANTIGRAVITY: "1" },
+                env: { N9_ACP_ANTIGRAVITY: "1" },
               },
             }).pipe(
               Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -5474,7 +5474,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-agy-detach-" });
+        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-agy-detach-" });
         const conversations = path.join(profile, "antigravity-acp", "conversations");
         yield* fileSystem.makeDirectory(conversations, { recursive: true });
         const databasePath = path.join(conversations, "mock-session-1.db");
@@ -5660,7 +5660,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-agy-toolcall-" });
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-agy-toolcall-" });
       const conversations = path.join(profile, "antigravity-acp", "conversations");
       yield* fileSystem.makeDirectory(conversations, { recursive: true });
       const databasePath = path.join(conversations, "mock-session-1.db");
@@ -5717,7 +5717,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -5860,7 +5860,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-agy-resume-" });
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-agy-resume-" });
       const subagentRecordPath = path.join(
         profile,
         "antigravity-acp",
@@ -5911,7 +5911,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T4_ACP_ANTIGRAVITY: "1" },
+              env: { N9_ACP_ANTIGRAVITY: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),

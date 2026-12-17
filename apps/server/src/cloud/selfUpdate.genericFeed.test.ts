@@ -29,7 +29,7 @@ import * as ServerSelfUpdate from "./selfUpdate.ts";
 
 const feedVersion = "1.1.0";
 const baseVersion = "1.0.0";
-const archiveName = `t4-${feedVersion}-linux-x64.tar.gz`;
+const archiveName = `n9-${feedVersion}-linux-x64.tar.gz`;
 
 const runtimeScript = (
   version: string,
@@ -43,8 +43,8 @@ if (args[0] === "__service-preflight") {
   process.exit(0);
 }
 if (args[0] !== "serve") process.exit(2);
-const context = process.env.T4_SERVICE_LAUNCHER_CONTEXT
-  ? JSON.parse(process.env.T4_SERVICE_LAUNCHER_CONTEXT)
+const context = process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT
+  ? JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT)
   : undefined;
 const pending = context && context.update && context.update.status === "pending" ? context.update : undefined;
 if (pending && ${JSON.stringify(version)} === pending.targetVersion && ${JSON.stringify(mode)} !== "active") {
@@ -73,7 +73,7 @@ const writeRuntime = (
   Effect.gen(function* () {
     const dir = path.join(baseDir, "runtime", "versions", version);
     yield* fs.makeDirectory(dir, { recursive: true });
-    const scriptPath = path.join(dir, "t4");
+    const scriptPath = path.join(dir, "n9");
     yield* fs.writeFileString(scriptPath, runtimeScript(version, mode), { mode: 0o755 });
     yield* fs.writeFileString(path.join(dir, ".install-complete"), `${version}\n`);
   });
@@ -134,16 +134,16 @@ const runScenario = (scenario: "commit" | "rollback") =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-generic-feed-e2e-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-generic-feed-e2e-" });
     const baseConfig = yield* ServerConfig.ServerConfig.pipe(
       Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
     );
     const archiveRoot = path.join(baseDir, "archive-root");
-    const stem = `t4-${feedVersion}-linux-x64`;
+    const stem = `n9-${feedVersion}-linux-x64`;
     const runtimeDir = path.join(archiveRoot, stem);
     yield* fs.makeDirectory(runtimeDir, { recursive: true });
     yield* fs.writeFileString(
-      path.join(runtimeDir, "t4"),
+      path.join(runtimeDir, "n9"),
       runtimeScript(feedVersion, scenario === "commit" ? "commit" : "rollback"),
       { mode: 0o755 },
     );
@@ -232,7 +232,7 @@ const runScenario = (scenario: "commit" | "rollback") =>
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Architecture, "x64"),
       Effect.provideService(HostProcess.Environment, {
-        T4CODE_RELEASE_BASE_URL: origin,
+        N9CODE_RELEASE_BASE_URL: origin,
       }),
       Effect.provide(
         Layer.mergeAll(

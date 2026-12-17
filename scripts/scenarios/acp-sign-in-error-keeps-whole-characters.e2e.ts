@@ -3,8 +3,8 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 const DETAIL = "Could not reach the demo sign-in server.";
 // The key emoji straddles the 500-unit limit on the agent's diagnostic.
@@ -32,13 +32,13 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "ACP sign-in errors keep whole characters when shortened",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     const instanceId = ProviderInstanceId.make("demo-sign-in-agent");
-    const project = await t4.project("demo", { "sign-in-agent.mjs": ACP });
+    const project = await n9.project("demo", { "sign-in-agent.mjs": ACP });
     await runPromise(
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -60,7 +60,7 @@ test(
     );
 
     try {
-      await t4.open(`/settings/providers?instanceId=${instanceId}`);
+      await n9.open(`/settings/providers?instanceId=${instanceId}`);
       // The NOEXP account card above the provider list has its own "Sign in".
       await browser
         .locator("[data-provider-detail]")
@@ -80,7 +80,7 @@ test(
     } finally {
       await runPromise(
         Effect.gen(function* () {
-          const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+          const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
           yield* client["server.updateSettings"]({
             patch: {},
             providerInstanceMutation: { operation: "remove", instanceId },

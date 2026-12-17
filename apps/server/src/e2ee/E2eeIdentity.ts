@@ -18,7 +18,7 @@ export class E2eeIdentity extends Context.Service<
     /** The public key as the pairing-URL fragment value. */
     readonly hostKeyParam: string;
   }
->()("t4/e2ee/E2eeIdentity") {}
+>()("n9/e2ee/E2eeIdentity") {}
 
 const fromSecretKey = (secretKey: Uint8Array) => {
   const keyPair = keyPairFromSecretKey(secretKey);

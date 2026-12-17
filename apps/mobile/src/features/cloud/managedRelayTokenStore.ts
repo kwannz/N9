@@ -3,12 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SecureStore from "expo-secure-store";
 
-const MANAGED_RELAY_TOKEN_CACHE_KEY = "t4code.cloud.relay-access-tokens";
+const MANAGED_RELAY_TOKEN_CACHE_KEY = "n9code.cloud.relay-access-tokens";
 const MANAGED_RELAY_TOKEN_CACHE_VERSION = 1;
 
 const ManagedRelayAccessTokenCacheEntrySchema = Schema.Struct({
   accountId: Schema.String,
-  clientId: Schema.Literals(["t4-mobile", "t4-web"]),
+  clientId: Schema.Literals(["n9-mobile", "n9-web"]),
   relayUrl: Schema.String,
   thumbprint: Schema.String,
   scopes: Schema.Array(

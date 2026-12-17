@@ -2,7 +2,7 @@ import {
   clerkFrontendApiHostnameFromPublishableKey,
   relayClerkTokenOptions,
 } from "@n9tools/shared/relayAuth";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { normalizeSecureRelayUrl } from "@n9tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
@@ -11,7 +11,7 @@ import { isHostedStaticApp } from "../hostedPairing";
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
   {
-    key: Schema.Literal("T4CODE_CLERK_JWT_TEMPLATE"),
+    key: Schema.Literal("N9CODE_CLERK_JWT_TEMPLATE"),
   },
 ) {
   override get message(): string {
@@ -46,7 +46,7 @@ function normalizeSecureUrl(value: string): string | null {
 function resolveConnectConfig() {
   const clerkPublishableKey = trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY);
   const clerkJwtTemplate = trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE);
-  const relayUrl = trimNonEmpty(import.meta.env.VITE_T4CODE_RELAY_URL);
+  const relayUrl = trimNonEmpty(import.meta.env.VITE_N9CODE_RELAY_URL);
 
   // Keep each deployment's Clerk identity and relay together, even with a partial override.
   if (!clerkPublishableKey && !clerkJwtTemplate && !relayUrl && typeof window !== "undefined") {
@@ -83,7 +83,7 @@ export function setServerRelayTelemetry(allowed: boolean | null): void {
 
 export function relayTelemetryEnabled(): boolean | null {
   // Personal build: relay tracing never leaves this machine.
-  if (!T4_HOSTED_SERVICES_ENABLED) return false;
+  if (!N9_HOSTED_SERVICES_ENABLED) return false;
   if (typeof window === "undefined") return true;
   if (window.desktopBridge) {
     desktopRelayTelemetry ??= window.desktopBridge.getRelayTelemetryEnabled();
@@ -94,7 +94,7 @@ export function relayTelemetryEnabled(): boolean | null {
 
 export function resolveRelayTracingConfig() {
   // The relay exporter is created during module initialization, so this must be synchronous.
-  if (!T4_HOSTED_SERVICES_ENABLED || relayTelemetryEnabled() === false) {
+  if (!N9_HOSTED_SERVICES_ENABLED || relayTelemetryEnabled() === false) {
     return null;
   }
   const { relayTracing } = resolveCloudPublicConfig();
@@ -109,7 +109,7 @@ export function resolveRelayTracingConfig() {
 
 export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
   // Personal build: N9 Connect is unavailable, so every cloud entry point stays hidden.
-  if (!T4_HOSTED_SERVICES_ENABLED) return false;
+  if (!N9_HOSTED_SERVICES_ENABLED) return false;
   if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
     return false;
   }
@@ -143,7 +143,7 @@ export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boole
 export function resolveRelayClerkTokenOptions() {
   const { clerkJwtTemplate } = resolveCloudPublicConfig();
   if (!clerkJwtTemplate) {
-    throw new CloudPublicConfigMissingError({ key: "T4CODE_CLERK_JWT_TEMPLATE" });
+    throw new CloudPublicConfigMissingError({ key: "N9CODE_CLERK_JWT_TEMPLATE" });
   }
   return relayClerkTokenOptions(clerkJwtTemplate);
 }

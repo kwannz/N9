@@ -8,14 +8,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { BotId, MessageId, ProviderInstanceId, RoomId, RoomMemberId } from "@n9tools/contracts";
 import { McpProviderSessions } from "@n9tools/provider-core/server/McpProviderSessions";
 import {
-  T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T4_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  T4_CODE_ORCHESTRATION_INSTRUCTIONS,
-  t4AcpPromptWithInstructions,
-  t4CodeOrchestrationSections,
-  t4OrchestrationPrompt,
-  t4OrchestrationSystemPrompt,
+  N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  N9_CODE_DEVICE_TOOL_INSTRUCTIONS,
+  N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  N9_CODE_ORCHESTRATION_INSTRUCTIONS,
+  n9AcpPromptWithInstructions,
+  n9CodeOrchestrationSections,
+  n9OrchestrationPrompt,
+  n9OrchestrationSystemPrompt,
 } from "@n9tools/provider-core/server/orchestrationInstructions";
 import {
   buildBranchNamePrompt,
@@ -36,17 +36,17 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-// oxlint-disable-next-line t4code/no-raw-mcp-registration -- read-only inspection of McpHttpServer's registered tool schemas for model-visible snapshots.
+// oxlint-disable-next-line n9code/no-raw-mcp-registration -- read-only inspection of McpHttpServer's registered tool schemas for model-visible snapshots.
 import { McpSchema, McpServer } from "effect/ai";
 
 import { WORKER_CONTRACT } from "@n9tools/pstack/workerContract";
-import { PI_T4_MCP_EXTENSION_SOURCE } from "@n9tools/provider-pi/server";
+import { PI_N9_MCP_EXTENSION_SOURCE } from "@n9tools/provider-pi/server";
 import { buildSummaryRequest, serializeMessagesForSummary } from "@n9tools/harness-core/compaction";
 import {
   renderInstructionSections,
   renderPathRulesReminder,
   renderSystemReminder,
-  T4_HARNESS_IDENTITY,
+  N9_HARNESS_IDENTITY,
 } from "@n9tools/harness-core/context";
 import { deniedByPolicyMessage } from "@n9tools/harness-core/permissions";
 import { toolContractModelVisibleText } from "../../../../packages/harness-core/src/tools/modelVisible.ts";
@@ -314,7 +314,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SecretRequests)({}),
   Layer.mock(FeedbackStore)({}),
   NodeSqliteClient.layer({ filename: ":memory:" }),
-  ServerConfig.layerTest("/repo", { prefix: "t4-agent-context-budget-" }),
+  ServerConfig.layerTest("/repo", { prefix: "n9-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),
   Layer.mock(ServerSettingsService)({}),
@@ -353,7 +353,7 @@ const claudeSystemAppendText = (
     nativeThreadId: "context-budget",
     resume: false,
     cwd: null,
-    mcpServers: { "t4-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+    mcpServers: { "n9-code": { type: "http", url: "http://127.0.0.1/mcp" } },
     ...tools,
   });
   return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
@@ -600,27 +600,27 @@ const roomContextOmittedText = (): string =>
 
 const orchestrationInstructionsText = (): string =>
   [
-    ...t4CodeOrchestrationSections(true, { themeRouting: false }),
-    ...t4CodeOrchestrationSections(false, { themeRouting: true }),
-    T4_CODE_ORCHESTRATION_INSTRUCTIONS,
-    T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
-    T4_CODE_DEVICE_TOOL_INSTRUCTIONS,
-    T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    t4AcpPromptWithInstructions({
+    ...n9CodeOrchestrationSections(true, { themeRouting: false }),
+    ...n9CodeOrchestrationSections(false, { themeRouting: true }),
+    N9_CODE_ORCHESTRATION_INSTRUCTIONS,
+    N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
+    N9_CODE_DEVICE_TOOL_INSTRUCTIONS,
+    N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+    n9AcpPromptWithInstructions({
       prompt: "task",
       state: {
         interactionMode: "default",
-        hasT4Mcp: true,
+        hasN9Mcp: true,
         hasDeviceTools: true,
         hasBrowserTools: true,
         toolExposure: "deferred-proxy",
       },
     }),
-    t4AcpPromptWithInstructions({
+    n9AcpPromptWithInstructions({
       prompt: "task",
       state: {
         interactionMode: "plan",
-        hasT4Mcp: true,
+        hasN9Mcp: true,
         hasDeviceTools: false,
         hasBrowserTools: false,
       },
@@ -654,9 +654,9 @@ const orchestrationInstructionsText = (): string =>
     taskPrompt({ task: "Implement feature", role: "implementation" }),
     // Cursor rides its instructions on the user prompt; these samples pin the wrapper tags and
     // the order in which provider instructions join the first turn.
-    t4OrchestrationPrompt({
+    n9OrchestrationPrompt({
       prompt: "task",
-      hasT4Mcp: true,
+      hasN9Mcp: true,
       hasDeviceTools: true,
       hasBrowserTools: true,
       orchestrationDelivered: false,
@@ -665,9 +665,9 @@ const orchestrationInstructionsText = (): string =>
       providerInstructions: "Provider-specific guidance.",
       providerInstructionsDelivered: false,
     }),
-    t4OrchestrationPrompt({
+    n9OrchestrationPrompt({
       prompt: "task",
-      hasT4Mcp: true,
+      hasN9Mcp: true,
       hasDeviceTools: true,
       hasBrowserTools: true,
       orchestrationDelivered: true,
@@ -675,8 +675,8 @@ const orchestrationInstructionsText = (): string =>
       browserInstructionsDelivered: false,
       providerInstructionsDelivered: true,
     }),
-    t4OrchestrationSystemPrompt(true, true, true),
-    t4OrchestrationSystemPrompt(true, false, false),
+    n9OrchestrationSystemPrompt(true, true, true),
+    n9OrchestrationSystemPrompt(true, false, false),
   ].join("\n---\n");
 
 /** The fixed sentences and data envelope that `buildSummaryRequest` adds around the summary. */
@@ -872,13 +872,13 @@ export interface ModelVisibleTexts {
   readonly "process-verifier-brief": string;
   readonly "provider-background-wait-instructions": string;
   readonly "room-context-block": string;
-  readonly "skill-t4-workflows": string;
-  readonly "t4-harness-denied-by-policy": string;
-  readonly "t4-harness-identity-prefix": string;
-  readonly "t4-harness-reminder-and-instruction-envelopes": string;
-  readonly "t4-harness-role-model-declarations": string;
-  readonly "t4-harness-tool-contract": string;
-  readonly "t4-harness-worker-contract": string;
+  readonly "skill-n9-workflows": string;
+  readonly "n9-harness-denied-by-policy": string;
+  readonly "n9-harness-identity-prefix": string;
+  readonly "n9-harness-reminder-and-instruction-envelopes": string;
+  readonly "n9-harness-role-model-declarations": string;
+  readonly "n9-harness-tool-contract": string;
+  readonly "n9-harness-worker-contract": string;
   readonly "text-generation-prompts": string;
   readonly "ultracode-workflows-off-notice": string;
   readonly "workflow-builtin-briefs": string;
@@ -900,7 +900,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     openCodeSource,
     verificationRunnerSource,
   ] = yield* Effect.all([
-    fs.readFileString(path.join(repoRoot, "skills/t4-workflows/SKILL.md")),
+    fs.readFileString(path.join(repoRoot, "skills/n9-workflows/SKILL.md")),
     fs.readFileString(path.join(repoRoot, "packages/harness-core/src/compaction/prompt.ts")),
     fs.readFileString(path.join(repoRoot, "apps/server/src/mcp/OrchestratorMcpService.ts")),
     fs.readFileString(
@@ -914,10 +914,10 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
   // The generated bundle is what Pi actually loads; reading the source file missed every
   // model-visible string inside the extension after P10 moved it.
   const piInstructions = [
-    T4_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+    N9_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
     PULL_REQUEST_LINKING_INSTRUCTIONS,
-    T4_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
-    PI_T4_MCP_EXTENSION_SOURCE,
+    N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+    PI_N9_MCP_EXTENSION_SOURCE,
   ].join("\n\n");
 
   return {
@@ -975,13 +975,13 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
       extractQuotedTextContaining(openCodeSource, "To wait for a background shell you started"),
     ].join("\n---\n"),
     "room-context-block": [roomContextBlockText(), roomContextOmittedText()].join("\n---\n"),
-    "skill-t4-workflows": workflowSkill,
-    "t4-harness-denied-by-policy": deniedByPolicyMessage("bash"),
-    "t4-harness-identity-prefix": T4_HARNESS_IDENTITY,
-    "t4-harness-reminder-and-instruction-envelopes": harnessContextEnvelopeText(),
-    "t4-harness-role-model-declarations": extractRoleModelDeclarations(orchestratorMcpSource),
-    "t4-harness-tool-contract": toolContractModelVisibleText(),
-    "t4-harness-worker-contract": WORKER_CONTRACT.text,
+    "skill-n9-workflows": workflowSkill,
+    "n9-harness-denied-by-policy": deniedByPolicyMessage("bash"),
+    "n9-harness-identity-prefix": N9_HARNESS_IDENTITY,
+    "n9-harness-reminder-and-instruction-envelopes": harnessContextEnvelopeText(),
+    "n9-harness-role-model-declarations": extractRoleModelDeclarations(orchestratorMcpSource),
+    "n9-harness-tool-contract": toolContractModelVisibleText(),
+    "n9-harness-worker-contract": WORKER_CONTRACT.text,
     "text-generation-prompts": textGenerationPromptsText(),
     "ultracode-workflows-off-notice": ULTRACODE_WORKFLOWS_OFF_NOTICE,
     "workflow-builtin-briefs": [

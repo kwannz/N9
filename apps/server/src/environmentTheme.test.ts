@@ -57,7 +57,7 @@ const withEnvironmentThemes = <A, E>(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4code-environment-theme-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9code-environment-theme-" });
     const themesDir = path.join(baseDir, "userdata", "themes");
     yield* fs.makeDirectory(themesDir, { recursive: true });
     for (const [filename, contents] of Object.entries(seeds)) {
@@ -233,7 +233,7 @@ describe("environment theme", () => {
       Effect.gen(function* () {
         const themes = yield* EnvironmentTheme.EnvironmentThemeService;
         yield* themes.apply({ themeId: "agent-look", theme: NIGHTFALL_THEME });
-        yield* themes.apply({ themeId: "t4-code" });
+        yield* themes.apply({ themeId: "n9-code" });
         assert.deepEqual(selected, [{ theme: "agent-look" }, { theme: "" }]);
       }),
       { selected },

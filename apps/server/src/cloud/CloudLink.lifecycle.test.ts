@@ -255,11 +255,11 @@ describe("releaseManagedTunnelOnShutdown", () => {
         ),
 
         Effect.provide([
-          ServerConfigModule.layerTest("/", { prefix: "t4-http-release-test-" }).pipe(
+          ServerConfigModule.layerTest("/", { prefix: "n9-http-release-test-" }).pipe(
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
           ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { T4CODE_RELAY_URL: "https://relay.example.test" } }),
+            ConfigProvider.fromEnv({ env: { N9CODE_RELAY_URL: "https://relay.example.test" } }),
           ),
         ]),
         Effect.scoped,
@@ -278,7 +278,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         );
         const challenge = yield* signRelayJwt({
           privateKey: relayKeys.privateKey,
-          typ: "t4-link-challenge+jwt",
+          typ: "n9-link-challenge+jwt",
           payload: {
             kind: "environment_link_challenge",
             iss: relayIssuer,
@@ -311,7 +311,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           publicKey: environmentKeys.publicKey,
           token: proof,
           typ: RELAY_LINK_PROOF_TYP,
-          issuer: "t4-env:env_123",
+          issuer: "n9-env:env_123",
           audience: relayIssuer,
         });
 
@@ -609,7 +609,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const result = yield* relink.pipe(
         Effect.provide(
           ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { T4CODE_RELAY_URL: "https://relay.example.test" } }),
+            ConfigProvider.fromEnv({ env: { N9CODE_RELAY_URL: "https://relay.example.test" } }),
           ),
         ),
         Effect.flip,

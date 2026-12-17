@@ -12,6 +12,7 @@ import {
   useNavigation,
 } from "@react-navigation/native";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
+import { GATEWAY_ACCOUNTS, REQUIRED_GATEWAY_ACCOUNT } from "@n9tools/contracts";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
@@ -110,6 +111,7 @@ import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThrea
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
+import { SettingsBerserkAccountRouteScreen } from "./features/settings/BerserkAccount";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsGlobalInstructionsRouteScreen } from "./features/settings/SettingsGlobalInstructionsRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
@@ -216,6 +218,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsDiagnostics: msg("Diagnostics"),
   SettingsUsageAccount: msg("Account"),
   SettingsUsage: msg("Usage"),
+  SettingsBerserkAccount: msg`${{ label: GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT].label }} account`,
   ComponentCatalog: msg("UI components"),
   NewTaskProject: msg("Choose project"),
   NewTaskEnvironment: msg("Environment"),
@@ -449,6 +452,11 @@ const SETTINGS_SCREENS = {
     linking: "settings/usage",
     options: settingsPage(),
   }),
+  SettingsBerserkAccount: createNativeStackScreen({
+    screen: SettingsBerserkAccountRouteScreen,
+    linking: "settings/berserk-account",
+    options: settingsPage(),
+  }),
   SettingsAuth: createNativeStackScreen({
     screen: SettingsAuthRouteScreen,
     linking: "settings/auth",
@@ -561,14 +569,14 @@ function NotFoundScreen() {
       }}
       style={[{ flex: 1 }, screenBgStyle]}
     >
-      <Text className="text-3xl font-t4-bold text-foreground" selectable>
+      <Text className="text-3xl font-n9-bold text-foreground" selectable>
         <T>Route not found</T>
       </Text>
       <Pressable
         style={returnHomeButtonStyle}
         onPress={() => navigation.dispatch(StackActions.replace("Home"))}
       >
-        <Text className="text-base font-t4-bold text-primary-foreground">
+        <Text className="text-base font-n9-bold text-primary-foreground">
           <T>Return home</T>
         </Text>
       </Pressable>

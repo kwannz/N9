@@ -1,10 +1,10 @@
-import { T4Voice } from "app-t4voice";
+import { N9Voice } from "app-n9voice";
 import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
-import { t4Platform } from "../platform/native.ts";
+import { n9Platform } from "../platform/native.ts";
 import { setAndroidNavigationStyle } from "../ui/uikit.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
@@ -36,9 +36,9 @@ export const preferencesLoadedAtom = Atom.make(false).pipe(
 function systemLocales(): ReadonlyArray<string> {
   const locales: string[] = [];
   try {
-    locales.push(...new T4Voice().preferredLocales());
+    locales.push(...new N9Voice().preferredLocales());
   } catch {}
-  // Android's T4Voice lists none; Hermes reports the device locale.
+  // Android's N9Voice lists none; Hermes reports the device locale.
   try {
     locales.push(Intl.DateTimeFormat().resolvedOptions().locale);
   } catch {}
@@ -51,7 +51,7 @@ let writes: Promise<void> = Promise.resolve();
 function applyAndroidNav(preference: Preferences["androidNavigationStyle"]): void {
   if (Platform.OS !== "android") return;
   try {
-    const manufacturer = t4Platform().deviceManufacturer();
+    const manufacturer = n9Platform().deviceManufacturer();
     setAndroidNavigationStyle(resolveAndroidNavigationStyle(preference, manufacturer));
   } catch {
     // Non-fatal on stub or non-Android runtimes.
@@ -68,7 +68,7 @@ export function loadPreferences(): void {
   loaded = true;
   let raw: string | undefined;
   try {
-    raw = t4Platform().readCacheFileSync(PREFERENCES_FILE);
+    raw = n9Platform().readCacheFileSync(PREFERENCES_FILE);
   } catch {
     raw = undefined;
   }
@@ -99,6 +99,6 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   }
   writes = writes
     .catch(() => undefined)
-    .then(() => t4Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+    .then(() => n9Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
   return writes;
 }

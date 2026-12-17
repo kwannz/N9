@@ -19,7 +19,7 @@ const resolveStandalone = Effect.fn(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-pi-maintenance-" });
+  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-pi-maintenance-" });
   const releaseBinary = path.join(root, "pi release", "pi");
   yield* fileSystem.makeDirectory(path.join(root, "pi release", "export-html"), {
     recursive: true,

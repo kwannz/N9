@@ -83,9 +83,9 @@ export const redactEvalSecrets = (
 };
 
 export const readConfiguredEvalSecrets = Effect.gen(function* () {
-  // oxlint-disable-next-line t4code/prefer-redacted-config -- eval runner collects raw strings solely to scrub outgoing logs and files
+  // oxlint-disable-next-line n9code/prefer-redacted-config -- eval runner collects raw strings solely to scrub outgoing logs and files
   const anthropicKey = yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
-  // oxlint-disable-next-line t4code/prefer-redacted-config -- eval runner collects raw strings solely to scrub outgoing logs and files
+  // oxlint-disable-next-line n9code/prefer-redacted-config -- eval runner collects raw strings solely to scrub outgoing logs and files
   const deepseekKey = yield* Config.String("DEEPSEEK_API_KEY").pipe(Config.withDefault(""));
   return [anthropicKey, deepseekKey].filter((value) => value.length > 0);
 });
@@ -100,7 +100,7 @@ export const resolveMessagesTarget = Effect.fn("evals.resolveMessagesTarget")(fu
   model: string,
 ): Effect.fn.Return<ResolvedMessagesTarget, EvalMessagesGuardError | Config.ConfigError> {
   if (isDeepSeekModel(model)) {
-    // oxlint-disable-next-line t4code/prefer-redacted-config -- validated for invisible chars and scrubbed via redactEvalSecrets
+    // oxlint-disable-next-line n9code/prefer-redacted-config -- validated for invisible chars and scrubbed via redactEvalSecrets
     const apiKey = yield* Config.String("DEEPSEEK_API_KEY").pipe(Config.withDefault(""));
     if (apiKey === "") {
       return yield* new EvalMessagesGuardError({
@@ -119,27 +119,47 @@ export const resolveMessagesTarget = Effect.fn("evals.resolveMessagesTarget")(fu
           "DEEPSEEK_API_KEY starts with an Anthropic key prefix; refusing to send an Anthropic key to DeepSeek.",
       });
     }
+    const configuredUrl = yield* Config.String("N9CODE_EVAL_DEEPSEEK_URL").pipe(
+      Config.withDefault(DEEPSEEK_MESSAGES_BASE_URL),
+    );
+    const parsedUrl = yield* Effect.try({
+      try: () => new URL(configuredUrl),
+      catch: () =>
+        new EvalMessagesGuardError({
+          message: `N9CODE_EVAL_DEEPSEEK_URL is not a valid URL: "${configuredUrl}".`,
+        }),
+    });
+    if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+      return yield* new EvalMessagesGuardError({
+        message: `N9CODE_EVAL_DEEPSEEK_URL must use http or https, got "${parsedUrl.protocol}".`,
+      });
+    }
+    if (isAnthropicOfficialHost(parsedUrl.hostname)) {
+      return yield* new EvalMessagesGuardError({
+        message: `Refusing to send DeepSeek model "${model}" and DEEPSEEK_API_KEY to Anthropic host "${parsedUrl.hostname}".`,
+      });
+    }
     return {
-      baseUrl: DEEPSEEK_MESSAGES_BASE_URL,
+      baseUrl: configuredUrl.replace(/\/+$/, ""),
       apiKey,
       keyEnvName: "DEEPSEEK_API_KEY",
     };
   }
 
   if (isClaudeModel(model)) {
-    const configuredUrl = yield* Config.String("T4CODE_EVAL_ANTHROPIC_URL").pipe(
+    const configuredUrl = yield* Config.String("N9CODE_EVAL_ANTHROPIC_URL").pipe(
       Config.withDefault(DEFAULT_ANTHROPIC_MESSAGES_BASE_URL),
     );
     const parsedUrl = yield* Effect.try({
       try: () => new URL(configuredUrl),
       catch: () =>
         new EvalMessagesGuardError({
-          message: `T4CODE_EVAL_ANTHROPIC_URL is not a valid URL: "${configuredUrl}".`,
+          message: `N9CODE_EVAL_ANTHROPIC_URL is not a valid URL: "${configuredUrl}".`,
         }),
     });
     if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
       return yield* new EvalMessagesGuardError({
-        message: `T4CODE_EVAL_ANTHROPIC_URL must use http or https, got "${parsedUrl.protocol}".`,
+        message: `N9CODE_EVAL_ANTHROPIC_URL must use http or https, got "${parsedUrl.protocol}".`,
       });
     }
     if (isDeepSeekHost(parsedUrl.hostname)) {
@@ -147,7 +167,7 @@ export const resolveMessagesTarget = Effect.fn("evals.resolveMessagesTarget")(fu
         message: `Refusing to send Claude model "${model}" to DeepSeek host "${parsedUrl.hostname}" because DeepSeek silently remaps claude-* model IDs.`,
       });
     }
-    // oxlint-disable-next-line t4code/prefer-redacted-config -- validated for invisible chars and scrubbed via redactEvalSecrets
+    // oxlint-disable-next-line n9code/prefer-redacted-config -- validated for invisible chars and scrubbed via redactEvalSecrets
     const apiKey = yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
     if (apiKey === "") {
       return yield* new EvalMessagesGuardError({

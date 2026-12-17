@@ -35,7 +35,7 @@ const EXPORT_WORKSPACES = [
   "packages/provider-acp-registry",
   "packages/provider-testing",
   "packages/provider-pi",
-  "packages/provider-t4",
+  "packages/provider-n9",
   "packages/provider-muse",
   "packages/provider-opencode",
   "packages/provider-cursor",

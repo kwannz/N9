@@ -31,37 +31,37 @@ describe("mergeLegacyLocalStorage", () => {
   it("copies V1 keys into an empty profile, except the per-install client id", () => {
     const storage = memoryStorage();
     mergeLegacyLocalStorage(storage, {
-      "t4code:theme": "dark",
-      "t4code:prompt-stash:v2": stash("a"),
-      "t4.backgroundActivity.clientId": "v1-client",
+      "n9code:theme": "dark",
+      "n9code:prompt-stash:v2": stash("a"),
+      "n9.backgroundActivity.clientId": "v1-client",
     });
-    assert.equal(storage.getItem("t4code:theme"), "dark");
-    assert.equal(storage.getItem("t4code:prompt-stash:v2"), stash("a"));
-    assert.equal(storage.getItem("t4.backgroundActivity.clientId"), null);
+    assert.equal(storage.getItem("n9code:theme"), "dark");
+    assert.equal(storage.getItem("n9code:prompt-stash:v2"), stash("a"));
+    assert.equal(storage.getItem("n9.backgroundActivity.clientId"), null);
   });
 
   it("keeps V2 values for plain keys", () => {
-    const storage = memoryStorage({ "t4code:theme": "light" });
-    mergeLegacyLocalStorage(storage, { "t4code:theme": "dark" });
-    assert.equal(storage.getItem("t4code:theme"), "light");
+    const storage = memoryStorage({ "n9code:theme": "light" });
+    mergeLegacyLocalStorage(storage, { "n9code:theme": "dark" });
+    assert.equal(storage.getItem("n9code:theme"), "light");
   });
 
   it("adds V1 drafts for other threads and keeps V2's draft for the same thread", () => {
     const storage = memoryStorage({
-      "t4code:composer-drafts:v1": drafts(9, "env:shared", "v2 text"),
+      "n9code:composer-drafts:v1": drafts(9, "env:shared", "v2 text"),
     });
     const legacy = JSON.parse(drafts(9, "env:shared", "v1 text"));
     legacy.state.draftsByThreadKey["env:old"] = { prompt: "v1 only" };
-    mergeLegacyLocalStorage(storage, { "t4code:composer-drafts:v1": JSON.stringify(legacy) });
-    const merged = JSON.parse(storage.getItem("t4code:composer-drafts:v1")!);
+    mergeLegacyLocalStorage(storage, { "n9code:composer-drafts:v1": JSON.stringify(legacy) });
+    const merged = JSON.parse(storage.getItem("n9code:composer-drafts:v1")!);
     assert.equal(merged.state.draftsByThreadKey["env:shared"].prompt, "v2 text");
     assert.equal(merged.state.draftsByThreadKey["env:old"].prompt, "v1 only");
   });
 
   it("leaves V2 drafts alone when the stored shapes differ in version", () => {
     const current = drafts(10, "env:a", "v2");
-    const storage = memoryStorage({ "t4code:composer-drafts:v1": current });
-    mergeLegacyLocalStorage(storage, { "t4code:composer-drafts:v1": drafts(9, "env:b", "v1") });
-    assert.equal(storage.getItem("t4code:composer-drafts:v1"), current);
+    const storage = memoryStorage({ "n9code:composer-drafts:v1": current });
+    mergeLegacyLocalStorage(storage, { "n9code:composer-drafts:v1": drafts(9, "env:b", "v1") });
+    assert.equal(storage.getItem("n9code:composer-drafts:v1"), current);
   });
 });

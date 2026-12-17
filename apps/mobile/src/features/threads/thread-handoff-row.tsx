@@ -77,7 +77,7 @@ export function ThreadMovedDivider(props: {
         size={12}
         tintColorClassName="accent-foreground-muted"
       />
-      <Text numberOfLines={1} className="shrink font-t4-medium text-xs text-foreground-muted">
+      <Text numberOfLines={1} className="shrink font-n9-medium text-xs text-foreground-muted">
         {environment.label}
       </Text>
     </View>

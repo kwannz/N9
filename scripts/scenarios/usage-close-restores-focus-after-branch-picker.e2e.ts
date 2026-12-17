@@ -1,13 +1,13 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "Closing Usage by shortcut restores focus after dismissing a branch picker",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
-    await t4.open("/");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
+    await n9.open("/");
     const trigger = browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first();

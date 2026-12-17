@@ -60,7 +60,7 @@ describe("incoming native shares", () => {
     };
     const removeOwnedFile = vi.fn(() => Promise.resolve());
     const readBase64 = vi.fn(async () => "YWJj");
-    const persistedUri = "file:///documents/t4-composer-attachments/Screenshot.png";
+    const persistedUri = "file:///documents/n9-composer-attachments/Screenshot.png";
     const persistFile = vi.fn(async () => persistedUri);
 
     const result = await buildIncomingShareDraft({
@@ -105,7 +105,7 @@ describe("incoming native shares", () => {
     header.set([0x49, 0x48, 0x44, 0x52], 12);
     header.writeUInt32BE(3000, 16);
     header.writeUInt32BE(1500, 20);
-    const persistedUri = "file:///documents/t4-composer-attachments/screenshot.png";
+    const persistedUri = "file:///documents/n9-composer-attachments/screenshot.png";
     const persistFile = vi.fn(async () => persistedUri);
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
 
@@ -144,7 +144,7 @@ describe("incoming native shares", () => {
   it("compresses oversized shared images without metadata when resizeImages is false", async () => {
     nativeImage.resize.mockClear();
     const oversizedBase64 = "A".repeat(Math.ceil((PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1) / 3) * 4);
-    const persistedUri = "file:///documents/t4-composer-attachments/large.jpg";
+    const persistedUri = "file:///documents/n9-composer-attachments/large.jpg";
     const persistFile = vi.fn(async () => persistedUri);
 
     const draft = await buildIncomingShareDraft({
@@ -412,7 +412,7 @@ describe("share cleanup ownership", () => {
   });
 
   it("deletes only the resolver's share copies on Android", () => {
-    const data = "file:///data/user/0/codes.t4.app";
+    const data = "file:///data/user/0/codes.n9.app";
     const owned = (uri: string, platform = "android") =>
       isOwnedShareFileUri(uri, {
         platform,
@@ -423,11 +423,11 @@ describe("share cleanup ownership", () => {
     expect(owned(`file:${copy.slice("file://".length)}/report.pdf`)).toBe(true);
     expect(
       owned(
-        "file:///data/data/codes.t4.app/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
+        "file:///data/data/codes.n9.app/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
       ),
     ).toBe(true);
     for (const uri of [
-      `${data}/files/t4-composer-attachments/id-report.pdf`,
+      `${data}/files/n9-composer-attachments/id-report.pdf`,
       `${data}/files/SQLite/state.db`,
       `${data}/cache/http-cache/journal`,
       `${data}/cache/expo-sharing/notes/notes.txt`,

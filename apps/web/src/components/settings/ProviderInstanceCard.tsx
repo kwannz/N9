@@ -111,8 +111,8 @@ import {
   type CustomModelWithWindow,
 } from "./customModelEditor.logic";
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
-import { T4HarnessConformanceSection } from "./T4HarnessConformanceSection";
-import { showsT4HarnessConformance } from "./T4HarnessConformanceSection.logic";
+import { N9HarnessConformanceSection } from "./N9HarnessConformanceSection";
+import { showsN9HarnessConformance } from "./N9HarnessConformanceSection.logic";
 import {
   getProviderReinstallCommand,
   getProviderVersionAdvisoryPresentation,
@@ -964,7 +964,7 @@ function ProviderRelayModelSync(props: {
     : { baseUrl: "", hasApiKey: false };
 
   const [open, setOpen] = useState(
-    props.driverKind === "t4" || (isCliRelay && storedCliRelay.baseUrl.length > 0),
+    props.driverKind === "n9" || (isCliRelay && storedCliRelay.baseUrl.length > 0),
   );
   const [temporaryApiKey, setTemporaryApiKey] = useState("");
   const [cliBaseUrlDraft, setCliBaseUrlDraft] = useState(storedCliRelay.baseUrl);
@@ -1479,7 +1479,7 @@ export function ProviderInstanceCard({
     readConfigString(instance.config, "protocol") ?? undefined,
   );
   const relayDiscoveryBaseUrl =
-    driverKind === "t4"
+    driverKind === "n9"
       ? (readConfigString(instance.config, "baseUrl") ?? "")
       : readCliRelayEnvironment(driverKind, instance.environment).baseUrl;
   const relayEnvironmentNames =
@@ -1493,7 +1493,7 @@ export function ProviderInstanceCard({
     relayEnvironmentNames.some((name) => instanceLocks?.environmentNames.has(name) === true);
   const relayLocked =
     instanceLocks?.configKeys.has("customModels") === true ||
-    (driverKind === "t4" && instanceLocks?.configKeys.has("baseUrl") === true) ||
+    (driverKind === "n9" && instanceLocks?.configKeys.has("baseUrl") === true) ||
     relayEnvironmentLocked;
   const relayManagedReason = relayLocked ? instanceLocks?.reason : undefined;
   const updateDisplayName = (value: string) => {
@@ -1965,8 +1965,8 @@ export function ProviderInstanceCard({
             }
           />
         ) : null}
-        {showsT4HarnessConformance(instance) ? (
-          <T4HarnessConformanceSection
+        {showsN9HarnessConformance(instance) ? (
+          <N9HarnessConformanceSection
             instanceId={instanceId}
             config={instance.config}
             environmentId={environmentId}
@@ -2149,7 +2149,7 @@ export function ProviderInstanceCard({
                 baseUrl={relayDiscoveryBaseUrl}
                 environment={instance.environment}
                 usesSecretReference={
-                  driverKind === "t4" &&
+                  driverKind === "n9" &&
                   isSecretReference(
                     instance.config !== null && typeof instance.config === "object"
                       ? (instance.config as Record<string, unknown>).apiKey

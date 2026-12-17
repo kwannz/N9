@@ -3,12 +3,12 @@ interface MergeStorage {
   setItem(key: string, value: string): void;
 }
 
-const PROMPT_STASH_KEY = "t4code:prompt-stash:v2";
-const COMPOSER_DRAFTS_KEY = "t4code:composer-drafts:v1";
+const PROMPT_STASH_KEY = "n9code:prompt-stash:v2";
+const COMPOSER_DRAFTS_KEY = "n9code:composer-drafts:v1";
 const NOT_IMPORTED_KEYS = new Set([
   // Identifies one running install to the server; two apps must not share it.
-  "t4.backgroundActivity.clientId",
-  "t4code:snap-shot-setup-resume:v1",
+  "n9.backgroundActivity.clientId",
+  "n9code:snap-shot-setup-resume:v1",
 ]);
 /** Matches MAX_STASH_ENTRIES in apps/web/src/promptStashStore.ts. */
 const MAX_STASH_ENTRIES = 20;

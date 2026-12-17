@@ -91,7 +91,7 @@ export class McpSignIn extends Context.Service<
       readonly config: McpServerConfig | null;
     }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
->()("t4/mcpApps/McpSignIn") {}
+>()("n9/mcpApps/McpSignIn") {}
 
 /** How long a server may take to say whether it takes a sign-in before the page shows none. */
 const GATEWAY_STATUS_WAIT = "10 seconds";
@@ -162,7 +162,7 @@ const make = Effect.gen(function* () {
    * Who runs each sign-in, fixed when it starts, so completion can't switch owners. Each start
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
    */
-  const owners = new Map<string, { readonly owner: "t4" | "agent" }>();
+  const owners = new Map<string, { readonly owner: "n9" | "agent" }>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
@@ -319,7 +319,7 @@ const make = Effect.gen(function* () {
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
         if (started._tag === "Success") {
-          owners.set(key, { owner: "t4" });
+          owners.set(key, { owner: "n9" });
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
         }
         // N9 refused where the server sends its sign-in: nothing else may sign it in either.
@@ -402,7 +402,7 @@ const make = Effect.gen(function* () {
       const forget = () => {
         if (owners.get(key) === attempt) owners.delete(key);
       };
-      if (attempt?.owner === "t4") {
+      if (attempt?.owner === "n9") {
         // Labs, the provider instance and the server must all still route through N9.
         const target = yield* gatewayTarget(input);
         if (target === undefined) {

@@ -6,9 +6,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 const peer = `
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -49,20 +49,20 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Provider settings show a Codex CLI login after its home is created",
   WEB,
-  async ({ t4, app, screen }) => {
-    await t4.project("demo");
+  async ({ n9, app, screen }) => {
+    await n9.project("demo");
     const instanceId = ProviderInstanceId.make("codex-login-demo");
     const binaryPath = await runPromise(
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const homePath = path.join(T4_HOME, "fresh-codex-home");
+        const homePath = path.join(N9_HOME, "fresh-codex-home");
         const binaryPath = writeFakeCli({
-          directory: path.join(T4_HOME, "bin"),
+          directory: path.join(N9_HOME, "bin"),
           name: "codex-login-demo",
           source: peer,
           env: { CODEX_HOME: homePath },
         });
-        const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {
             backgroundActivity: {
@@ -87,7 +87,7 @@ test(
     );
 
     try {
-      await t4.open(`/settings/providers?instanceId=${instanceId}`);
+      await n9.open(`/settings/providers?instanceId=${instanceId}`);
       await screen.getByText("Unavailable", { exact: true }).first().waitFor();
       await runPromise(run(binaryPath, ["login"]));
       try {
@@ -102,8 +102,8 @@ test(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const home = path.join(T4_HOME, "fresh-codex-home");
-          yield* fs.rename(home, path.join(T4_HOME, "previous-codex-home"));
+          const home = path.join(N9_HOME, "fresh-codex-home");
+          yield* fs.rename(home, path.join(N9_HOME, "previous-codex-home"));
           yield* fs.makeDirectory(home);
         }),
       );
@@ -118,7 +118,7 @@ test(
     } finally {
       await runPromise(
         Effect.gen(function* () {
-          const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+          const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
           yield* client["server.updateSettings"]({
             patch: { backgroundActivity: { profile: "balanced", overrides: {} } },
             providerInstanceMutation: { operation: "remove", instanceId },

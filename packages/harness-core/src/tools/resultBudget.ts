@@ -17,7 +17,7 @@ const MAX_RESULT_BUDGET_BYTES = 64 * 1024;
 const WINDOW_SHARE = 0.3;
 /** 共享估算器对非 ASCII 按 2 字节/token 计保守权重；字节预算按此上限换算，保证 CJK 不越 token 预算。 */
 const BYTES_PER_TOKEN = 2;
-const T4_TOOL_RESULT_SPILL_DIRECTORY = "tool-results";
+const N9_TOOL_RESULT_SPILL_DIRECTORY = "tool-results";
 
 /** 单条工具结果的预算：窗口 token 的 30% 按共享估算换算成字节，钳在 8–64 KiB；窗口未知时用默认值。 */
 export function toolResultBudgetBytes(contextWindow: number | undefined): number {
@@ -98,7 +98,7 @@ export function toolResultOverflowNotice(input: OverflowNoticeInput): string {
     input.spillPath === undefined
       ? "full output not saved"
       : `full output saved to ${input.spillPath}`;
-  return `[t4 tool result truncated: showing ${shown} of ${input.totalLines}; ${saved}]`;
+  return `[n9 tool result truncated: showing ${shown} of ${input.totalLines}; ${saved}]`;
 }
 
 export async function applyToolResultBudget(
@@ -122,7 +122,7 @@ export async function applyToolResultBudget(
   const stateDir = input.stateDir?.trim();
   let spillPath: string | undefined;
   if (validBudget && stateDir !== undefined && stateDir.length > 0) {
-    const directory = NodePath.join(stateDir, T4_TOOL_RESULT_SPILL_DIRECTORY);
+    const directory = NodePath.join(stateDir, N9_TOOL_RESULT_SPILL_DIRECTORY);
     const fileName = `${safeFileStem(input.fileStem)}-${contentHash(input.text).slice(0, 16)}.txt`;
     const candidate = NodePath.join(directory, fileName);
     const io = input.io ?? nodeToolResultSpillIo;

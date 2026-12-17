@@ -31,7 +31,7 @@
     },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and
-      // worktree setup (from t4.json) run directly. release-desktop.yml bundles the
+      // worktree setup (from n9.json) run directly. release-desktop.yml bundles the
       // Windows verify script with esbuild through a path knip does not trace,
       // electron-builder loads the macOS signer and the Linux afterPack hook by path, and mobile-e2e.ts runs
       // agent-device's CLI by path, and mobile-behavior.ts spawns its runner by path.
@@ -57,14 +57,14 @@
         "build-pi-extension.ts",
       ],
       "ignoreDependencies": ["esbuild"],
-      // The `t4` npm package's files: copied into the package, never imported.
+      // The `n9` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },
     "packages/provider-pi": {
       // The extension is bundled by scripts/build-pi-extension.ts, not imported at runtime.
       "entry": ["src/extension/index.ts"],
     },
-    "packages/provider-t4": {
+    "packages/provider-n9": {
       // The harness extension modules are bundled by scripts/build-pi-extension.ts by
       // path, not imported at runtime.
       "entry": [
@@ -84,7 +84,7 @@
         "scripts/cli.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
-        "scripts/record-t4-harness-replay-fixture.ts",
+        "scripts/record-n9-harness-replay-fixture.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
@@ -171,11 +171,11 @@
         "@n9tools/mobile-terminal-native",
       ],
     },
-    "apps/mobile/modules/t4-highlights": {
+    "apps/mobile/modules/n9-highlights": {
       // Nitrogen discovers HybridObject specifications by filename.
       "entry": ["src/*.nitro.ts!"],
     },
-    "apps/mobile/modules/t4-source-text": {
+    "apps/mobile/modules/n9-source-text": {
       // React Native codegen discovers component specifications by filename.
       "entry": ["src/*NativeComponent.ts!"],
     },

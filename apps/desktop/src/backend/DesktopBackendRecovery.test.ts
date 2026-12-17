@@ -104,7 +104,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
   () => {
     it("skips the recovery worker only for a missing or empty owner-only directory", async () => {
       await using appData = await NodeFSP.mkdtempDisposable(
-        NodePath.join(NodeOS.tmpdir(), "t4-backend-records-"),
+        NodePath.join(NodeOS.tmpdir(), "n9-backend-records-"),
       );
       const records = recoveryDirectory(appData.path);
       assert.isTrue(await records.hasNoPendingRecords());
@@ -120,7 +120,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
     it("releases a frozen orphan's port and leaves a backend with a live launcher running", async () => {
       await using cleanup = new AsyncDisposableStack();
       const appDataDirectory = await NodeFSP.mkdtemp(
-        NodePath.join(NodeOS.tmpdir(), "t4-backend-recovery-"),
+        NodePath.join(NodeOS.tmpdir(), "n9-backend-recovery-"),
       );
       cleanup.defer(() => NodeFSP.rm(appDataDirectory, { recursive: true, force: true }));
       // The first launcher records ownership before the home exists.
@@ -158,7 +158,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       await otherHome.recover();
       assert.deepEqual(recovered, []);
 
-      const records = NodePath.join(appDataDirectory, "t4code-backend-recovery");
+      const records = NodePath.join(appDataDirectory, "n9code-backend-recovery");
       for (const name of await NodeFSP.readdir(records))
         await NodeFSP.chmod(NodePath.join(records, name), 0o644);
       await recovery.recover();

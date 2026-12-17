@@ -342,7 +342,7 @@ export function ThreadRowLayoutLanes(props: {
             <LayoutChip token={dragged} content={props.sample} />
           </View>
           <View className="rounded-full bg-foreground px-2.5 py-1 shadow-md">
-            <Text className="text-xs font-t4-bold text-screen">{itemLabel(dragged)}</Text>
+            <Text className="text-xs font-n9-bold text-screen">{itemLabel(dragged)}</Text>
           </View>
         </Reanimated.View>
       ) : null}
@@ -435,7 +435,7 @@ function LayoutChip(props: {
         style={{ maxWidth: token.id === "title" ? 170 : 150 }}
       >
         {token.id === "title" ? (
-          <Text className="shrink font-t4-medium text-foreground" numberOfLines={1}>
+          <Text className="shrink font-n9-medium text-foreground" numberOfLines={1}>
             {content.title}
           </Text>
         ) : (

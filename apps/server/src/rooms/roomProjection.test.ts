@@ -86,7 +86,7 @@ const humanMarker = (utteranceNumber: number) => ({
       version: 1 as const,
       contextId: "room-marker",
       label: "Timeline",
-      kind: "t4-room",
+      kind: "n9-room",
       payload: {
         roomId,
         epoch: 0,
@@ -106,7 +106,7 @@ const botMarker = (sourceMessageId: string, authorName = "blue") => ({
       version: 1 as const,
       contextId: "room-marker",
       label: "Timeline",
-      kind: "t4-room",
+      kind: "n9-room",
       payload: {
         roomId,
         epoch: 0,
@@ -534,5 +534,108 @@ describe("room projection", () => {
           { numRuns: 80, seed: 0x51a7_0507 },
         );
       }),
+  );
+});
+
+describe("room projection of server-authored deliveries", () => {
+  const marker = (kind: "heartbeat" | "ask_expired") => ({
+    version: 1 as const,
+    records: [
+      {
+        version: 1 as const,
+        contextId: "room-marker",
+        label: "Timeline",
+        kind: "n9-room",
+        payload: {
+          roomId,
+          epoch: 0,
+          kind,
+          author:
+            kind === "heartbeat"
+              ? { kind: "human" as const, name: "You" }
+              : { kind: "bot" as const, botId: "bot-id:blue", name: "blue" },
+        },
+      },
+    ],
+  });
+
+  it.effect("hides heartbeats and NO_REPLY answers, and marks an expired ask", () =>
+    Effect.sync(() => {
+      const items = projectRoomTimeline({
+        room: {
+          id: roomId,
+          name: "Timeline",
+          projectId: "project" as never,
+          folders: [],
+          hostThreadId: hostThread,
+          replyPolicy: "mentions",
+          handoffLimit: 3,
+          epoch: 0,
+          paused: false,
+          archivedAt: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        members,
+        state: emptyRoomRouteState(roomId, 3),
+        rows: [
+          {
+            eventSequence: 1,
+            message: message({
+              id: "room:heartbeat",
+              threadId: redThread,
+              role: "user",
+              text: "look around",
+              runId: "run:1",
+              minute: 1,
+              context: marker("heartbeat") as never,
+            }),
+          },
+          {
+            eventSequence: 2,
+            message: message({
+              id: "assistant:quiet",
+              threadId: redThread,
+              role: "assistant",
+              text: "All clear.\nNO_REPLY",
+              runId: "run:1",
+              minute: 2,
+            }),
+          },
+          {
+            eventSequence: 3,
+            message: message({
+              id: "room:expired",
+              threadId: redThread,
+              role: "user",
+              text: "expired",
+              runId: "run:2",
+              minute: 3,
+              context: marker("ask_expired") as never,
+            }),
+          },
+          {
+            eventSequence: 4,
+            message: message({
+              id: "assistant:after",
+              threadId: redThread,
+              role: "assistant",
+              text: "Continuing without blue.",
+              runId: "run:2",
+              minute: 4,
+            }),
+          },
+        ],
+      });
+      assert.deepStrictEqual(
+        items.map((item) =>
+          item.type === "message" ? [item.type, item.messageId] : [item.type, item.order],
+        ),
+        [
+          ["notice", 3],
+          ["message", "assistant:after"],
+        ],
+      );
+    }),
   );
 });

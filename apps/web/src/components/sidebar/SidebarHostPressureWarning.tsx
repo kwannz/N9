@@ -40,7 +40,7 @@ type Strained = {
   readonly kinds: ReadonlyArray<HostPressureKind>;
 };
 
-const DISMISSALS_KEY = "t4code:host-pressure-dismissals";
+const DISMISSALS_KEY = "n9code:host-pressure-dismissals";
 
 /** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {

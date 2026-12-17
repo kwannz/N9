@@ -37,7 +37,7 @@ const unscopedEnvironmentIdsAtom = Atom.make((get) =>
 ).pipe(Atom.withLabel("web-unscoped-permission-environment-ids"));
 
 const dismissalKey = (environmentId: EnvironmentId) =>
-  `t4code:permission-update:v1:${environmentId}`;
+  `n9code:permission-update:v1:${environmentId}`;
 
 /** Shows the notice and returns a withdraw that closes it without recording a dismissal. */
 function showPermissionNotice(

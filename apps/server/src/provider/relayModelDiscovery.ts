@@ -56,12 +56,12 @@ const RESERVED_HEADERS = new Set([
 
 const ANTHROPIC_BEARER_FALLBACK_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 
-const T4RelayInstanceSettings = Schema.Struct({
+const N9RelayInstanceSettings = Schema.Struct({
   baseUrl: Schema.optionalKey(Schema.String),
   apiKey: Schema.optionalKey(Schema.Unknown),
 });
 
-const decodeT4RelayInstanceSettings = Schema.decodeUnknownOption(T4RelayInstanceSettings);
+const decodeN9RelayInstanceSettings = Schema.decodeUnknownOption(N9RelayInstanceSettings);
 const decodeJsonBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 export interface RelayModelsEndpoint {
@@ -369,7 +369,7 @@ export const isIpLiteralHostname = (rawHostname: string): boolean => {
 /**
  * 归一化端点并推导 `/models` 地址；只收无 query 的 http(s) 地址。
  * Anthropic 会自己补 `/v1/messages`，所以其 `normalizedBaseUrl` 剥掉尾部 `/v1`，
- * 与 `normalizeT4HarnessBaseUrl` 保持同一套端点身份，且三种协议均严格幂等。
+ * 与 `normalizeN9HarnessBaseUrl` 保持同一套端点身份，且三种协议均严格幂等。
  */
 export function resolveRelayModelsEndpoint(
   baseUrl: string,
@@ -464,7 +464,7 @@ const causeDescription = (cause: unknown): string => {
   return "the request failed before the endpoint answered";
 };
 
-/** 实例上可用的凭证来源：t4 读 config，claudeAgent/codex 读环境变量。 */
+/** 实例上可用的凭证来源：n9 读 config，claudeAgent/codex 读环境变量。 */
 interface RelayInstanceCredentialSource {
   readonly baseUrl: string | undefined;
   readonly apiKey: string | SecretReference | undefined;
@@ -502,8 +502,8 @@ export function relayInstanceCredentialSource(
   instance: ProviderInstanceConfig,
 ): RelayInstanceCredentialSource {
   switch (String(instance.driver)) {
-    case "t4": {
-      const decoded = decodeT4RelayInstanceSettings(instance.config);
+    case "n9": {
+      const decoded = decodeN9RelayInstanceSettings(instance.config);
       if (Option.isNone(decoded)) return { baseUrl: undefined, apiKey: undefined };
       const apiKey = decoded.value.apiKey;
       return {

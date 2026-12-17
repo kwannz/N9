@@ -17,7 +17,7 @@ const FILE_CONTENT_MIN_WIDTH = 256;
 export function FileExplorerPane({
   resizable,
   children,
-  storageKey = "t4code.fileExplorerWidth",
+  storageKey = "n9code.fileExplorerWidth",
   defaultWidth = 256,
   defaultWidthFraction,
   minWidth = MIN_WIDTH,

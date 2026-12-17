@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
-import type { NetworkPath } from "app-t4platform";
+import type { NetworkPath } from "app-n9platform";
 
 import { m as mNow } from "../i18n/messages.ts";
 import {
@@ -181,7 +181,7 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.ClientPresentation,
       ClientCapabilities.ClientPresentation.of({
         metadata: {
-          // oxlint-disable-next-line t4code/no-untranslated-copy -- product name, stored by the server
+          // oxlint-disable-next-line n9code/no-untranslated-copy -- product name, stored by the server
           label: "N9 Nitro",
           deviceType: "mobile",
           os: Platform.OS === "android" ? "Android" : "iOS",

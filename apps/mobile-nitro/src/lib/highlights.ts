@@ -1,5 +1,5 @@
 // apps/mobile's src/lib/highlights.ts, reduced to the tokenizer the review diff uses.
-import { T4Highlights } from "app-t4highlights";
+import { N9Highlights } from "app-n9highlights";
 
 import { highlightLanguageId } from "./highlightLanguage.ts";
 import { HIGHLIGHTS_THEME_STYLES } from "./highlights.generated.ts";
@@ -17,12 +17,12 @@ const LINE_END = 0xffffffff;
 // thousands of native text runs.
 const MAX_HIGHLIGHTED_LINE_LENGTH = 1_000;
 
-// @pierre/highlights compiled to native code (Modules/T4Highlights) on iOS and Android.
-let nativeHighlights: T4Highlights | null | undefined;
-function highlighter(): T4Highlights | null {
+// @pierre/highlights compiled to native code (Modules/N9Highlights) on iOS and Android.
+let nativeHighlights: N9Highlights | null | undefined;
+function highlighter(): N9Highlights | null {
   if (nativeHighlights === undefined) {
     try {
-      nativeHighlights = new T4Highlights();
+      nativeHighlights = new N9Highlights();
     } catch {
       nativeHighlights = null;
     }

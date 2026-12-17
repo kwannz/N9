@@ -25,7 +25,7 @@ import {
   toolGroupAction,
   workEntryViewedImagePath,
 } from "@n9tools/client-runtime/work-log/presentation";
-import { t4ToolResultIndicatesFailure } from "@n9tools/client-runtime/t4ToolSummary";
+import { n9ToolResultIndicatesFailure } from "@n9tools/client-runtime/n9ToolSummary";
 import {
   threadReadTarget,
   turnItemDetailRevision,
@@ -154,7 +154,7 @@ function threadReadStatus(
 ): ThreadReadStatus | null {
   const payload = entry.structuredPayload;
   if (payload?.type !== "dynamic_tool") return null;
-  if (t4ToolResultIndicatesFailure(payload.output)) return "failed";
+  if (n9ToolResultIndicatesFailure(payload.output)) return "failed";
   for (const resolver of [resolve, undefined]) {
     for (const status of THREAD_READ_STATUSES) {
       const presentation = resolveWorkEntryToolPresentation(
@@ -454,7 +454,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- only layout knows whether the label fits on one line
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- only layout knows whether the label fits on one line
   useLayoutEffect(() => {
     const label = labelRef.current;
     const measures = labelOnly ? !expanded : opensFileName && !labelCutOff;

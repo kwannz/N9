@@ -85,7 +85,7 @@ import {
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@n9tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
-import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
+import { N9_HARNESS_DRIVER_KIND } from "@n9tools/provider-n9/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -298,7 +298,7 @@ import {
   WS_RPC_SERVER_OPTIONS,
 } from "./ws.ts";
 
-// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-built live auth service.
+// oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-built live auth service.
 const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches real and legacy snapshot changes", () => {
@@ -1791,7 +1791,7 @@ const layerConfigSources = Layer.mergeAll(
   Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
   Layer.provideMerge(
     Layer.fresh(
-      ServerConfigModule.layerTest(process.cwd(), { prefix: "t3-config-subscription-test-" }),
+      ServerConfigModule.layerTest(process.cwd(), { prefix: "n9-config-subscription-test-" }),
     ),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
@@ -1871,7 +1871,7 @@ it.live.each([
             new WebSocket(
               `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
               {
-                origin: "t4code://app",
+                origin: "n9code://app",
               },
             ),
         ),
@@ -1931,7 +1931,7 @@ const layerRealAuthWsServices = (prefix: string) => {
 
 it.live("keeps a credential-free open-access socket connected past invalidation", () =>
   Effect.gen(function* () {
-    const services = layerRealAuthWsServices("t4-open-access-ws-test-");
+    const services = layerRealAuthWsServices("n9-open-access-ws-test-");
     const context = yield* Layer.build(
       HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -2074,7 +2074,7 @@ it.live("tunnels HTTP and /ws RPC through /ws/e2ee and drops the connection on a
           NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
         ),
         Layer.provide(E2eeIdentity.layerTest(e2eeHostSecretKey)),
-        Layer.provide(layerRealAuthWsServices("t4-e2ee-ws-test-")),
+        Layer.provide(layerRealAuthWsServices("n9-e2ee-ws-test-")),
         Layer.provide(layerConfigSources),
       ),
     );
@@ -2200,7 +2200,7 @@ const serveE2eeTunnel = (requireE2ee: boolean) =>
         ),
         Layer.provide(E2eeIdentity.layerTest(e2eeHostSecretKey)),
         Layer.provide(
-          ServerConfigModule.layerTest(process.cwd(), { prefix: "t4-e2ee-body-test-" }),
+          ServerConfigModule.layerTest(process.cwd(), { prefix: "n9-e2ee-body-test-" }),
         ),
         Layer.provide(NodeServices.layer),
       ),
@@ -2296,7 +2296,7 @@ it.live("enforces loopback open access and session boundaries on HTTP and socket
       Layer.provide(ServerSecretStore.layer),
       Layer.provide(ServerEnvironment.layerIdentity),
       Layer.provide(
-        ServerConfigModule.layerTest(process.cwd(), { prefix: "t4-ws-auth-boundary-test-" }),
+        ServerConfigModule.layerTest(process.cwd(), { prefix: "n9-ws-auth-boundary-test-" }),
       ),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
@@ -2349,7 +2349,7 @@ it.live("enforces loopback open access and session boundaries on HTTP and socket
         })),
       fc
         .tuple(
-          fc.constantFrom("box.example.ts.net", "app.t4.codes", "203.0.113.7"),
+          fc.constantFrom("box.example.ts.net", "app.n9.codes", "203.0.113.7"),
           fc.integer({ min: 1, max: 65_535 }),
         )
         .map(([hostname, port]) => ({
@@ -2979,7 +2979,7 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
       }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
-        settledScratchRoot: Deferred.await(gitAnswers).pipe(Effect.as(Option.some("/t3/scratch"))),
+        settledScratchRoot: Deferred.await(gitAnswers).pipe(Effect.as(Option.some("/n9/scratch"))),
         namedProjectsRoot: process.cwd(),
       }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -3043,7 +3043,7 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
     yield* Deferred.succeed(gitAnswers, undefined);
     const recovered = yield* Queue.take(responses);
     if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
-    assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+    assert.equal(recovered.config.scratchWorkspaceRoot, "/n9/scratch");
 
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
   }).pipe(
@@ -4586,7 +4586,7 @@ it.effect(
       const t1 = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
       const t2 = DateTime.makeUnsafe("2026-10-13T00:00:02.000Z");
       const t3 = DateTime.makeUnsafe("2026-10-13T00:00:03.000Z");
-      const t4 = DateTime.makeUnsafe("2026-10-13T00:00:04.000Z");
+      const n9 = DateTime.makeUnsafe("2026-10-13T00:00:04.000Z");
       const threadId = ThreadId.make("thread:text-deltas-resume");
       const projectId = ProjectId.make("project:text-deltas-resume");
       const messageId = MessageId.make("message:text-deltas-resume");
@@ -4804,8 +4804,8 @@ it.effect(
             id: EventId.make("resume-delta:live-msg"),
             threadId,
             type: "message.updated",
-            occurredAt: t4,
-            payload: makeMessage("Hello, world!", false, t4),
+            occurredAt: n9,
+            payload: makeMessage("Hello, world!", false, n9),
           },
         },
         {
@@ -4815,8 +4815,8 @@ it.effect(
             id: EventId.make("resume-delta:live-item"),
             threadId,
             type: "turn-item.updated",
-            occurredAt: t4,
-            payload: makeReplyItem("Hello, world!", false, t4),
+            occurredAt: n9,
+            payload: makeReplyItem("Hello, world!", false, n9),
           },
         },
       ];
@@ -5066,11 +5066,11 @@ it.effect.each([
       `;
       const identity = isRepository
         ? ({
-            canonicalKey: "github.com/t3/idle",
+            canonicalKey: "github.com/n9/idle",
             locator: {
               source: "git-remote",
               remoteName: "origin",
-              remoteUrl: "git@github.com:t3/idle",
+              remoteUrl: "git@github.com:n9/idle",
             },
           } as const)
         : null;
@@ -5282,7 +5282,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
     const complete = yield* seedAcpThread("complete", { imported: true, ran: false });
     const ran = yield* seedAcpThread("ran", { imported: false, ran: true });
-    const owned = yield* seedAcpThread("existing-t3-thread", {
+    const owned = yield* seedAcpThread("existing-n9-thread", {
       imported: false,
       ran: true,
       nativeId: "owned-session",
@@ -6030,7 +6030,7 @@ it.effect(
               requirementsModelSelection: input.requirementsModelSelection,
               providerInstances: {
                 [harnessId]: {
-                  driver: T4_HARNESS_DRIVER_KIND,
+                  driver: N9_HARNESS_DRIVER_KIND,
                   enabled: true,
                   config: harnessConfig,
                 },
@@ -6487,7 +6487,7 @@ it.effect("launchThread strips an explicit /greenfield prefix and starts the pro
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t4-launch-greenfield-",
+      prefix: "n9-launch-greenfield-",
     });
     yield* fileSystem.writeFileString(path.join(workspaceRoot, "package.json"), "{}");
     const projectId = ProjectId.make("project:greenfield-explicit");
@@ -6561,7 +6561,7 @@ it.effect(
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-auto-route-fallback-",
+        prefix: "n9-auto-route-fallback-",
       });
       yield* fileSystem.writeFileString(path.join(workspaceRoot, "package.json"), "{}");
       const projectId = ProjectId.make("project:auto-route-fallback");
@@ -6787,7 +6787,7 @@ it.effect(
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-auto-route-unlisted-",
+        prefix: "n9-auto-route-unlisted-",
       });
       yield* fileSystem.writeFileString(path.join(workspaceRoot, "package.json"), "{}");
       const projectId = ProjectId.make("project:auto-route-unlisted");
@@ -7263,7 +7263,7 @@ it.effect("workflows.start runs the shipped process-bug-fix playbook for its thr
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-ws-process-" });
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-ws-process-" });
     const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
     yield* Effect.provide(
       Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
@@ -8825,7 +8825,7 @@ it.effect(
         parentCheckpointId: null,
         ordinalWithinScope: 1,
         appRunOrdinal: 1,
-        ref: CheckpointRef.make("refs/t3/1"),
+        ref: CheckpointRef.make("refs/n9/1"),
         status: "ready",
         files: [{ path: "src/index.ts", kind: "modified", additions: 10, deletions: 2 }],
         capturedAt: now,

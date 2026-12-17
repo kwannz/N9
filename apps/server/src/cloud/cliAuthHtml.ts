@@ -1,9 +1,9 @@
 export type LoopbackAuthorizationStage = "dev" | "nightly" | "latest";
 
-declare const __T4CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
+declare const __N9CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 
 function resolveLoopbackAuthorizationStage(): LoopbackAuthorizationStage {
-  return typeof __T4CODE_BUILD_CHANNEL__ === "undefined" ? "dev" : __T4CODE_BUILD_CHANNEL__;
+  return typeof __N9CODE_BUILD_CHANNEL__ === "undefined" ? "dev" : __N9CODE_BUILD_CHANNEL__;
 }
 
 const stageBrands = {

@@ -2,9 +2,9 @@ import { PullRequestContextMetadata } from "@n9tools/contracts";
 import { serializeComposerFileLink } from "@n9tools/shared/composerTrigger";
 import { Option, Schema } from "effect";
 
-export const COMPOSER_MENTION_DRAG_TYPE = "application/x-t4code-composer-mention";
+export const COMPOSER_MENTION_DRAG_TYPE = "application/x-n9code-composer-mention";
 
-export const COMPOSER_PULL_REQUEST_DRAG_TYPE = "application/x-t4code-pull-request";
+export const COMPOSER_PULL_REQUEST_DRAG_TYPE = "application/x-n9code-pull-request";
 
 const PullRequestDragPayload = Schema.fromJsonString(PullRequestContextMetadata);
 const decodePullRequestPayload = Schema.decodeUnknownOption(PullRequestDragPayload);

@@ -8,17 +8,17 @@ const load = (env: Record<string, string>) =>
   OtelEnvironment.load.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
 
 const SPEC_OFF =
-  "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set T4CODE_OTEL_SDK_DISABLED=false to export anyway";
-const T4_OFF =
-  "T4CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it";
+  "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set N9_OTEL_SDK_DISABLED=false to export anyway";
+const N9_OFF =
+  "N9CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it";
 
 describe("OtelEnvironment", () => {
   it.effect.each([
     { name: "spec true", env: { OTEL_SDK_DISABLED: "true" }, disabled: true, warnings: [SPEC_OFF] },
-    { name: "t4 1", env: { T4CODE_OTEL_SDK_DISABLED: "1" }, disabled: true, warnings: [T4_OFF] },
+    { name: "n9 1", env: { N9CODE_OTEL_SDK_DISABLED: "1" }, disabled: true, warnings: [N9_OFF] },
     {
-      name: "t4 false overrides spec true",
-      env: { T4CODE_OTEL_SDK_DISABLED: "false", OTEL_SDK_DISABLED: "true" },
+      name: "n9 false overrides spec true",
+      env: { N9CODE_OTEL_SDK_DISABLED: "false", OTEL_SDK_DISABLED: "true" },
       disabled: false,
       warnings: [],
     },
@@ -75,13 +75,13 @@ describe("OtelEnvironment", () => {
       {
         name: "the kill switch wins outright over a valid endpoint",
         env: {
-          T4CODE_OTEL_SDK_DISABLED: "true",
+          N9CODE_OTEL_SDK_DISABLED: "true",
           OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector:4318/base",
         },
         traces: "Unset",
         metrics: "Unset",
         logs: "Unset",
-        warnings: [T4_OFF],
+        warnings: [N9_OFF],
       },
       {
         name: "an exporter of none turns off only its signal",
@@ -136,9 +136,9 @@ describe("OtelEnvironment", () => {
   });
 
   describe("resolveSignalEndpoint", () => {
-    const t4Export = {
+    const n9Export = {
       protocol: "http/json",
-      headers: { "x-key": "t4" },
+      headers: { "x-key": "n9" },
       exportIntervalMs: 5_000,
     } as const;
     const withLogs = (logs: OtelEnvironment.OtelSignal, disabled = false) => ({
@@ -154,20 +154,20 @@ describe("OtelEnvironment", () => {
     });
     it.each([
       {
-        name: "T4CODE_OTLP_*_URL wins over a signal the OTEL variables turned off",
+        name: "N9CODE_OTLP_*_URL wins over a signal the OTEL variables turned off",
         otel: withLogs(OtelEnvironment.OtelSignal.Off()),
-        t4Url: "http://t4:4318/v1/logs",
+        n9Url: "http://n9:4318/v1/logs",
         expected: {
-          url: "http://t4:4318/v1/logs",
-          export: t4Export,
+          url: "http://n9:4318/v1/logs",
+          export: n9Export,
           source: "environment" as const,
-          variable: "T4CODE_OTLP_LOGS_URL",
+          variable: "N9CODE_OTLP_LOGS_URL",
         },
       },
       {
         name: "an OTEL endpoint brings its headers and protocol over the fallback",
         otel: withLogs(otelExport),
-        t4Url: " ",
+        n9Url: " ",
         expected: {
           url: "http://otel:4318/v1/logs",
           export: {
@@ -182,36 +182,36 @@ describe("OtelEnvironment", () => {
       {
         name: "a signal the OTEL variables turned off does not fall through",
         otel: withLogs(OtelEnvironment.OtelSignal.Off()),
-        t4Url: undefined,
+        n9Url: undefined,
         expected: undefined,
       },
       {
-        name: "an unset signal takes the first non-blank fallback, without the T4CODE_OTLP_HEADERS",
+        name: "an unset signal takes the first non-blank fallback, without the N9CODE_OTLP_HEADERS",
         otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
-        t4Url: undefined,
+        n9Url: undefined,
         expected: {
           url: "http://settings:4318/v1/logs",
-          export: { ...t4Export, headers: undefined },
+          export: { ...n9Export, headers: undefined },
           source: "settings" as const,
         },
       },
       {
         name: "a desktop bootstrap URL that differs from the setting wins as the desktop's own",
         otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
-        t4Url: undefined,
+        n9Url: undefined,
         bootstrapUrl: "http://desktop:4318/v1/logs",
         expected: {
           url: "http://desktop:4318/v1/logs",
-          export: t4Export,
+          export: n9Export,
           source: "bootstrap" as const,
         },
       },
-    ])("$name", ({ otel, t4Url, bootstrapUrl = "", expected }) => {
+    ])("$name", ({ otel, n9Url, bootstrapUrl = "", expected }) => {
       assert.deepStrictEqual(
         OtelEnvironment.resolveSignalEndpoint(
           otel,
           "logs",
-          { url: t4Url, export: t4Export },
+          { url: n9Url, export: n9Export },
           { bootstrapUrl, settingsUrl: "http://settings:4318/v1/logs" },
         ),
         expected,
@@ -226,26 +226,26 @@ describe("isRelayTracingEnabled", () => {
     assert.isFalse(
       OtelEnvironment.isRelayTracingEnabled({
         DO_NOT_TRACK: "true",
-        T4CODE_TELEMETRY_ENABLED: "1",
+        N9CODE_TELEMETRY_ENABLED: "1",
       }),
     );
     assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "0" }));
     assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "" }));
   });
 
-  it("defaults on and respects the T4CODE SDK override of the standard kill switch", () => {
+  it("defaults on and respects the N9CODE SDK override of the standard kill switch", () => {
     assert.isTrue(OtelEnvironment.isRelayTracingEnabled({}));
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ OTEL_SDK_DISABLED: "true" }));
     assert.isTrue(
       OtelEnvironment.isRelayTracingEnabled({
         OTEL_SDK_DISABLED: "true",
-        T4CODE_OTEL_SDK_DISABLED: "false",
+        N9CODE_OTEL_SDK_DISABLED: "false",
       }),
     );
     assert.isFalse(
       OtelEnvironment.isRelayTracingEnabled({
         OTEL_SDK_DISABLED: "false",
-        T4CODE_OTEL_SDK_DISABLED: "true",
+        N9CODE_OTEL_SDK_DISABLED: "true",
       }),
     );
   });
@@ -253,8 +253,8 @@ describe("isRelayTracingEnabled", () => {
   it.effect("product opt-out beats SDK enable without disabling user-configured tracing", () =>
     Effect.gen(function* () {
       const env = {
-        T4CODE_TELEMETRY_ENABLED: "false",
-        T4CODE_OTEL_SDK_DISABLED: "false",
+        N9CODE_TELEMETRY_ENABLED: "false",
+        N9CODE_OTEL_SDK_DISABLED: "false",
         OTEL_SDK_DISABLED: "true",
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://user.example.test/v1/traces",
       };

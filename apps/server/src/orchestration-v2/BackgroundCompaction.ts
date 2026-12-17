@@ -64,13 +64,13 @@ export function preparedCompactionSummary(
   const summary = typeof record.summary === "string" ? record.summary : undefined;
   const details =
     typeof record.details === "object" && record.details !== null
-      ? (record.details as { readonly t4Compaction?: unknown })
+      ? (record.details as { readonly n9Compaction?: unknown })
       : undefined;
-  const t4Compaction =
-    typeof details?.t4Compaction === "object" && details.t4Compaction !== null
-      ? (details.t4Compaction as { readonly summarySource?: unknown })
+  const n9Compaction =
+    typeof details?.n9Compaction === "object" && details.n9Compaction !== null
+      ? (details.n9Compaction as { readonly summarySource?: unknown })
       : undefined;
-  const rawSource = record.summarySource ?? t4Compaction?.summarySource;
+  const rawSource = record.summarySource ?? n9Compaction?.summarySource;
   const summarySource =
     rawSource === "model" || rawSource === "deterministic" ? rawSource : undefined;
   return {

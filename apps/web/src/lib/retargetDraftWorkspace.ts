@@ -1,7 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
-  type T4ProjectFile,
+  type N9ProjectFile,
 } from "@n9tools/contracts";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n9tools/shared/projectSettings";
 
@@ -10,7 +10,7 @@ import { readProject, readThreadShells } from "../state/entities";
 import { readEnvironment } from "../state/environments";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveNewDraftStartFromOrigin } from "./chatThreadActions";
-import { peekT4ProjectFile, readT4ProjectFile } from "./t4ProjectFileDefaults";
+import { peekN9ProjectFile, readN9ProjectFile } from "./n9ProjectFileDefaults";
 
 function readWorkspaceContext(projectRef: ScopedProjectRef) {
   const project = readProject(projectRef);
@@ -20,17 +20,17 @@ function readWorkspaceContext(projectRef: ScopedProjectRef) {
 
 async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSignal) {
   let { project, serverConfig, settings } = readWorkspaceContext(projectRef);
-  let projectFile: T4ProjectFile | null = null;
+  let projectFile: N9ProjectFile | null = null;
   const workspaceRoot = project?.workspaceRoot;
   if (
     workspaceRoot &&
     resolveProjectSettings(settings, projectRef.projectId, project).settings
       .defaultThreadEnvMode === null
   ) {
-    const cached = peekT4ProjectFile(projectRef.environmentId, workspaceRoot);
+    const cached = peekN9ProjectFile(projectRef.environmentId, workspaceRoot);
     if (cached === undefined) {
       // A paired project can appear before its connection summary reports connected.
-      projectFile = await readT4ProjectFile(projectRef.environmentId, workspaceRoot, signal);
+      projectFile = await readN9ProjectFile(projectRef.environmentId, workspaceRoot, signal);
       ({ project, serverConfig, settings } = readWorkspaceContext(projectRef));
     } else {
       projectFile = cached;

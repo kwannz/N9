@@ -1,4 +1,4 @@
-import { ContextMenuView, type MenuItem } from "app-t4uikit";
+import { ContextMenuView, type MenuItem } from "app-n9uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 

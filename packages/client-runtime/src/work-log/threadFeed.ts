@@ -44,11 +44,11 @@ import {
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@n9tools/contracts/settings";
 import {
-  resolveT4McpToolDefinition,
-  type T4McpToolLogo,
-  type T4McpToolPresentation,
-} from "@n9tools/shared/t4McpToolPresentation";
-import { resolveT4McpToolPresentation } from "@n9tools/shared/t4McpToolPresentationCopy";
+  resolveN9McpToolDefinition,
+  type N9McpToolLogo,
+  type N9McpToolPresentation,
+} from "@n9tools/shared/n9McpToolPresentation";
+import { resolveN9McpToolPresentation } from "@n9tools/shared/n9McpToolPresentationCopy";
 import type {
   ChatAttachment,
   MessageId,
@@ -126,7 +126,7 @@ export interface ThreadFeedActivity {
     | "warning"
     | "wrench"
     | "zap";
-  readonly logo: T4McpToolLogo | null;
+  readonly logo: N9McpToolLogo | null;
   readonly toolLike: boolean;
   readonly prominent: boolean;
   readonly status: "success" | "failure" | "neutral" | null;
@@ -249,7 +249,7 @@ type ThreadFeedEntryContent =
       readonly toolIcon?: WorkLogPresentationEntry["toolIcon"];
       /** The group's tool source, so a client can show an icon the provider didn't send. */
       readonly toolSourceKey?: string;
-      readonly summaryToolIcon?: "browser" | "device" | "t4-code" | "pull-request";
+      readonly summaryToolIcon?: "browser" | "device" | "n9-code" | "pull-request";
       readonly hasFailure: boolean;
       readonly live: boolean;
       readonly shimmer: boolean;
@@ -663,19 +663,19 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
 function itemToolPresentation(
   item: OrchestrationV2TurnItem,
   resolve: M,
-): T4McpToolPresentation | null {
+): N9McpToolPresentation | null {
   if (item.type !== "dynamic_tool") {
     return null;
   }
   return (
-    resolveT4McpToolPresentation(item.toolName, item.input, resolve) ??
-    resolveT4McpToolPresentation(item.title, item.input, resolve)
+    resolveN9McpToolPresentation(item.toolName, item.input, resolve) ??
+    resolveN9McpToolPresentation(item.title, item.input, resolve)
   );
 }
 
 function itemSummary(
   item: OrchestrationV2TurnItem,
-  toolPresentation: T4McpToolPresentation | null,
+  toolPresentation: N9McpToolPresentation | null,
   resolve: M,
 ): string {
   if (item.type === "notification") return item.summary;
@@ -1236,7 +1236,7 @@ function groupAdjacentActivities(
         item.type === "dynamic_tool" &&
         item.runId !== null &&
         (item.status === "running" || item.status === "completed") &&
-        resolveT4McpToolDefinition(item.toolName)?.summaryAction === "delegate" &&
+        resolveN9McpToolDefinition(item.toolName)?.summaryAction === "delegate" &&
         !workEntryDisplayIndicatesToolFailure(entry.activity.workEntry)
       ) {
         const output = compactDynamicToolOutput(item.output);

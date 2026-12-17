@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 const SEARCH_KEPT = "a".repeat(198);
 const AUTHOR_KEPT = "b".repeat(198);
@@ -13,8 +13,8 @@ const FLAG_SEARCH = `${SEARCH_KEPT}🇺🇸 rest`;
 test(
   "Long Pull Requests URL and saved filters keep a flag intact",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
     const showSearchEnd = () =>
       browser.evaluate(() => {
         const input = document.querySelector<HTMLInputElement>('[role="searchbox"]')!;
@@ -22,7 +22,7 @@ test(
         return null;
       });
 
-    await t4.open(
+    await n9.open(
       `/pull-requests?${new URLSearchParams({
         q: FLAG_SEARCH,
         author: `${AUTHOR_KEPT}🇺🇸`,
@@ -44,10 +44,10 @@ test(
     await browser.keyboard.press("Escape");
     await browser.keyboard.press("Escape");
 
-    // Writing a long search saves t4.pullRequests.preferences through the same grapheme cap.
+    // Writing a long search saves n9.pullRequests.preferences through the same grapheme cap.
     await searchbox.fill(`${SAVED_KEPT}🇺🇸 rest`);
     const saved = await browser.evaluate(() =>
-      JSON.parse(window.localStorage.getItem("t4.pullRequests.preferences") ?? "null"),
+      JSON.parse(window.localStorage.getItem("n9.pullRequests.preferences") ?? "null"),
     );
     expect(saved).toMatchObject({
       q: SAVED_KEPT,
@@ -55,7 +55,7 @@ test(
       labels: [LABEL_KEPT],
     });
 
-    await t4.open();
+    await n9.open();
     await screen.getByRole("button", "Pull requests").tap();
     await searchbox.waitFor({ timeout: 60_000 });
     await expect(searchbox).toHaveValue(SAVED_KEPT);

@@ -33,26 +33,26 @@ function titles(entries: Record<string, ThreadLinkTitle>) {
 describe("thread link chips", () => {
   it("writes a link with its thread's current title and gives that link a chip entry", () => {
     const live = liveThreadLinkMarkdown(
-      "See [old name](t4-thread://v1/t1) and <t4-thread://v1/t2>.",
+      "See [old name](n9-thread://v1/t1) and <n9-thread://v1/t2>.",
       environmentId,
       titles({ t1: "Fix the build", t2: "Ship it" }),
       resolve as never,
     );
-    expect(live).toBe("See [Fix the build](t4-thread://v1/t1) and [Ship it](t4-thread://v1/t2).");
+    expect(live).toBe("See [Fix the build](n9-thread://v1/t1) and [Ship it](n9-thread://v1/t2).");
     expect(threadLinkEntries(live, look).map((entry) => entry.url)).toEqual([
-      "t4-thread://v1/t1",
-      "t4-thread://v1/t2",
+      "n9-thread://v1/t1",
+      "n9-thread://v1/t2",
     ]);
   });
 
   it("leaves a thread nobody can name as plain text, with no chip", () => {
     const live = liveThreadLinkMarkdown(
-      "Gone: <t4-thread://v1/t9> and [docs](https://example.com).",
+      "Gone: <n9-thread://v1/t9> and [docs](https://example.com).",
       environmentId,
       titles({}),
       resolve as never,
     );
-    expect(live).not.toContain("t4-thread://");
+    expect(live).not.toContain("n9-thread://");
     expect(threadLinkEntries(live, look)).toEqual([]);
   });
 });
@@ -118,16 +118,16 @@ describe("mention links", () => {
   });
 
   it("draws an N9 Harness model pill with its own logo and accent", () => {
-    const t4Models = [
+    const n9Models = [
       {
-        source: "model:t4/muse-spark",
+        source: "model:n9/muse-spark",
         label: "Muse Spark",
         providerLabel: "N9 Harness",
-        driver: "t4",
+        driver: "n9",
       },
     ];
     const entries = (
-      JSON.parse(mentionLinksJson([], t4Models, mentionLook)) as ReadonlyArray<{
+      JSON.parse(mentionLinksJson([], n9Models, mentionLook)) as ReadonlyArray<{
         readonly url?: string;
         readonly color?: string;
         readonly icon?: string;
@@ -136,9 +136,9 @@ describe("mention links", () => {
     ).filter((entry) => entry.url !== undefined);
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
-      url: "model:t4/muse-spark",
+      url: "model:n9/muse-spark",
       color: "#006B50",
-      icon: "context-chip-icons/provider-t4.png",
+      icon: "context-chip-icons/provider-n9.png",
     });
     expect(entries[0]!.iconTint).toBeUndefined();
   });

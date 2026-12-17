@@ -65,7 +65,7 @@ export function codexCallbackUrl(value: string, redirectUri: string, state: stri
 }
 
 export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false) {
-  const url = new URL(`${development ? "t4code-dev" : "t4code"}://auth/codex`);
+  const url = new URL(`${development ? "n9code-dev" : "n9code"}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
 }
@@ -75,7 +75,7 @@ export function readCodexAuthHandoff(value: string, development: boolean) {
     const url = new URL(value);
     if (
       value.length > 32_768 ||
-      url.protocol !== (development ? "t4code-dev:" : "t4code:") ||
+      url.protocol !== (development ? "n9code-dev:" : "n9code:") ||
       url.host !== "auth" ||
       url.pathname !== "/codex" ||
       url.username ||

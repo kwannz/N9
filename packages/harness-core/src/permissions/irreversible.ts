@@ -116,6 +116,8 @@ const hasWordSequence = (
 };
 
 function toolNameOperation(toolName: string): IrreversibleOperationKind | undefined {
+  // N9's own room tools (e.g. n9_room_post) write to the room timeline, not anywhere external.
+  if (toolName.startsWith("mcp__n9-code__n9_room_")) return undefined;
   const words = toolNameWords(toolName);
   if (FORCE_PUSH_SEQUENCES.some((sequence) => hasWordSequence(words, sequence))) {
     return "force-push";

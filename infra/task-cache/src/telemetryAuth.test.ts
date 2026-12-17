@@ -9,8 +9,8 @@ it("accepts signed stacked PR telemetry without granting cache writes or trustin
   try {
     const { publicKey, privateKey } = await generateKeyPair("RS256");
     const scope = {
-      scope_id: "t4code",
-      endpoint: "https://cache.example/projects/t4code",
+      scope_id: "n9code",
+      endpoint: "https://cache.example/projects/n9code",
       repository_id: "123",
       repository_owner_id: "456",
       branch: "refs/heads/main",
@@ -48,14 +48,14 @@ it("accepts signed stacked PR telemetry without granting cache writes or trustin
     };
     expect(
       await authorizeCacheWrite(
-        request(await token("123", "https://ci-reader:secret@cache.example/projects/t4code")),
+        request(await token("123", "https://ci-reader:secret@cache.example/projects/n9code")),
         allowed,
         keys,
       ),
     ).toMatchObject({ repository_id: "123" });
     await expect(
       authorizeCacheWrite(
-        request(await token("123", "https://ci-reader:secret@other.example/projects/t4code")),
+        request(await token("123", "https://ci-reader:secret@other.example/projects/n9code")),
         allowed,
         keys,
       ),

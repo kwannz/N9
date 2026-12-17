@@ -1,8 +1,9 @@
-// 职责：Nitro 设置「智能体提供方」里的 NOEXP 账号卡片：登录（含两步验证）、余额与当月花费、退出。
-// 边界：只调 serverEnvironment.noexpLogin / noexpLogout / noexpStatus；网关调用与实例写入都在服务端。
-// 不变量：账号与密码只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态。
+// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
+// 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / noexpLogin / noexpKeyLogin / noexpLogout / noexpSetCustomModels / noexpStatus；网关调用与实例写入都在服务端。
+// 不变量：账号、密码与 API 密钥只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态；只有网关地址留在状态里。
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { pollGatewayDeviceLogin } from "@n9tools/client-runtime/gateway-device-login";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -10,16 +11,24 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
-  NOEXP_TOP_UP_URL,
+  GATEWAY_ACCOUNTS,
+  GatewayOrigin,
+  gatewayInstancePrefix,
+  hasGatewayAccount,
+  type GatewayAccountId,
+  type GatewayDeviceStartResult,
+  type NoexpAccountStatus,
+  type NoexpGroupStatus,
   NoexpLoginError,
   type NoexpLoginInput,
+  type NoexpStatusResult,
 } from "@n9tools/contracts";
-import { formatUsd } from "@n9tools/shared/usageFormat";
-import { AsyncResult } from "effect/reactivity";
+import { formatCurrency } from "@n9tools/shared/usageFormat";
+import { AsyncResult, Atom } from "effect/reactivity";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
@@ -27,30 +36,79 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecrets } from "../../ui/uikit.ts";
-import { ActionRow, TextBlock } from "./controls.tsx";
+import { prompt, promptSecret, promptSecrets } from "../../ui/uikit.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { ActionRow, ConfirmRow, TextBlock } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
 const isNoexpLoginError = Schema.is(NoexpLoginError);
+const isGatewayOrigin = Schema.is(GatewayOrigin);
+const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
+const NO_STATUS = Atom.make(AsyncResult.initial<NoexpStatusResult>());
 
-export function NoexpAccountSection(props: { readonly target: SettingsTarget }) {
+/** Signed in with an account or a pasted key: some enabled instance came from this gateway. */
+export function gatewaySignedIn(
+  gateway: GatewayAccountId,
+  instances: Readonly<Record<string, { readonly enabled?: boolean | undefined }>>,
+): boolean {
+  const prefix = gatewayInstancePrefix(gateway);
+  return Object.entries(instances).some(
+    ([id, instance]) => id.startsWith(prefix) && instance.enabled !== false,
+  );
+}
+
+/** Share of the bar a balance fills: full from five times the low-balance threshold up. */
+export function gatewayQuotaFraction(balance: number): number {
+  return Math.min(1, Math.max(0, balance / (GATEWAY_ACCOUNTS.berserk.lowBalance * 5)));
+}
+
+export function GatewayAccountSection(props: {
+  readonly target: SettingsTarget;
+  readonly gateway: GatewayAccountId;
+  /** Email and password only: no API key mode, and a pasted key does not count as signed in. */
+  readonly accountOnly?: boolean;
+}) {
   const m = useMessages();
   const theme = useTheme();
+  const { gateway } = props;
+  const accountOnly = props.accountOnly === true;
+  const info = GATEWAY_ACCOUNTS[gateway];
+  const label = info.label;
   const { environmentId } = props.target;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const signedIn = Object.entries(props.target.serverConfig.settings.providerInstances).some(
-    ([id, instance]) => id.startsWith("noexp-") && instance.enabled !== false,
-  );
+  const [originDraft, setOriginDraft] = useState<string | null>(null);
+  const [device, setDevice] = useState<GatewayDeviceStartResult | null>(null);
+  const deviceAbort = useRef<AbortController | null>(null);
+  // Stops polling the gateway when the section unmounts.
+  useEffect(() => () => deviceAbort.current?.abort(), []);
+  const instances = props.target.serverConfig.settings.providerInstances;
+  const signedIn = accountOnly
+    ? hasGatewayAccount(gateway, instances)
+    : gatewaySignedIn(gateway, instances);
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const status = useAtomValue(
+    signedIn && canManage
+      ? serverEnvironment.noexpStatus({ environmentId, input: { gateway } })
+      : NO_STATUS,
+  );
+  const account = signedIn ? (AsyncResult.getOrElse(status, () => null)?.account ?? null) : null;
+  // Until edited here, the address follows the one the account last signed in with.
+  const origin = originDraft ?? account?.origin ?? info.origin;
+  const originInput = origin === info.origin ? {} : { origin };
 
-  const failureText = (failure: unknown) => {
+  const failureText = (failure: unknown, withKey: boolean) => {
     if (isNoexpLoginError(failure)) {
       if (failure.reason === "invalid_credentials")
-        return m(msg("Wrong email, username or password."));
+        return withKey ? m(msg("Wrong API key.")) : m(msg("Wrong email, username or password."));
       if (failure.reason === "invalid_totp") return m(msg("Wrong two-factor code."));
-      if (failure.reason === "network_error") return m(msg("Couldn’t reach NOEXP. Try again."));
-      return m(msg("NOEXP couldn’t finish signing in. Try again."));
+      if (failure.reason === "network_error")
+        return m(msg`Couldn’t reach ${{ label }}. Try again.`);
+      if (failure.reason === "unsupported")
+        return m(
+          msg`${{ label }} doesn't offer browser sign-in yet. Sign in with your password instead.`,
+        );
+      return m(msg`${{ label }} couldn’t finish signing in. Try again.`);
     }
     return failure instanceof Error
       ? (errorDisplayMessage(failure, m) ?? failure.message)
@@ -62,12 +120,12 @@ export function NoexpAccountSection(props: { readonly target: SettingsTarget }) 
       appAtomRegistry,
       serverEnvironment.noexpLogin,
       { environmentId, input },
-      { reportFailure: false, reportDefect: false },
+      COMMAND_OPTIONS,
     );
 
   const signIn = async () => {
     const values = await promptSecrets({
-      title: m(msg("NOEXP account")),
+      title: m(msg`${{ label }} account`),
       message: "",
       fields: [
         {
@@ -84,7 +142,8 @@ export function NoexpAccountSection(props: { readonly target: SettingsTarget }) 
     if (!email || !password) return;
     setPending(true);
     setError(null);
-    let result = await login({ email, password: Redacted.make(password) });
+    const credentials = { gateway, ...originInput, email, password: Redacted.make(password) };
+    let result = await login(credentials);
     if (result._tag === "Success" && result.value._tag === "needs_2fa") {
       const { tempToken, emailMasked } = result.value;
       const code = await promptSecrets({
@@ -98,11 +157,99 @@ export function NoexpAccountSection(props: { readonly target: SettingsTarget }) 
         setPending(false);
         return;
       }
-      result = await login({ email, password: Redacted.make(password), tempToken, totpCode });
+      result = await login({ ...credentials, tempToken, totpCode });
     }
     setPending(false);
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
-      setError(failureText(squashAtomCommandFailure(result)));
+      setError(failureText(squashAtomCommandFailure(result), false));
+  };
+
+  const signInWithBrowser = async () => {
+    setPending(true);
+    setError(null);
+    const target = { gateway, ...originInput };
+    const started = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.gatewayDeviceStart,
+      { environmentId, input: target },
+      COMMAND_OPTIONS,
+    );
+    if (started._tag !== "Success") {
+      setPending(false);
+      if (!isAtomCommandInterrupted(started))
+        setError(failureText(squashAtomCommandFailure(started), false));
+      return;
+    }
+    setDevice(started.value);
+    openUrl(started.value.verificationUrl);
+    deviceAbort.current?.abort();
+    const abort = new AbortController();
+    deviceAbort.current = abort;
+    const outcome = await pollGatewayDeviceLogin({
+      started: started.value,
+      signal: abort.signal,
+      poll: async () => {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.gatewayDevicePoll,
+          { environmentId, input: { ...target, deviceCode: started.value.deviceCode } },
+          COMMAND_OPTIONS,
+        );
+        return result._tag === "Success"
+          ? { ok: true, value: result.value }
+          : { ok: false, failure: squashAtomCommandFailure(result) };
+      },
+    });
+    if (outcome._tag === "cancelled") return;
+    setDevice(null);
+    setPending(false);
+    if (outcome._tag === "denied") setError(m(msg("Sign-in was declined in the browser.")));
+    if (outcome._tag === "expired") setError(m(msg("The sign-in code expired. Try again.")));
+    if (outcome._tag === "failed") setError(failureText(outcome.failure, false));
+  };
+
+  const cancelBrowser = () => {
+    deviceAbort.current?.abort();
+    setDevice(null);
+    setPending(false);
+  };
+
+  const signInWithKey = async () => {
+    const apiKey = (
+      await promptSecret({
+        title: m(msg`${{ label }} account`),
+        placeholder: m(msg("API key")),
+        confirmText: m(msg("Use API key")),
+      })
+    )?.trim();
+    if (!apiKey) return;
+    setPending(true);
+    setError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.noexpKeyLogin,
+      { environmentId, input: { gateway, ...originInput, apiKey: Redacted.make(apiKey) } },
+      COMMAND_OPTIONS,
+    );
+    setPending(false);
+    if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
+      setError(failureText(squashAtomCommandFailure(result), true));
+  };
+
+  const editOrigin = async () => {
+    const value = await prompt({
+      title: m(msg("Gateway address")),
+      initialValue: origin,
+      confirmText: m(msg("Save")),
+    });
+    if (value === undefined) return;
+    const next = value.trim().replace(/\/+$/u, "") || info.origin;
+    if (!isGatewayOrigin(next)) {
+      setError(m(msg`Enter an address like ${{ example: info.origin }}.`));
+      return;
+    }
+    setError(null);
+    setOriginDraft(next);
   };
 
   const signOut = async () => {
@@ -111,28 +258,106 @@ export function NoexpAccountSection(props: { readonly target: SettingsTarget }) 
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.noexpLogout,
-      { environmentId, input: {} },
-      { reportFailure: false, reportDefect: false },
+      { environmentId, input: { gateway } },
+      COMMAND_OPTIONS,
     );
     setPending(false);
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
-      setError(failureText(squashAtomCommandFailure(result)));
+      setError(failureText(squashAtomCommandFailure(result), false));
+  };
+
+  const saveCustomModels = async (groupId: number, models: ReadonlyArray<string>) => {
+    setPending(true);
+    setError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.noexpSetCustomModels,
+      { environmentId, input: { gateway, groupId, models } },
+      COMMAND_OPTIONS,
+    );
+    setPending(false);
+    if (result._tag === "Success") {
+      appAtomRegistry.refresh(serverEnvironment.noexpStatus({ environmentId, input: { gateway } }));
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const failure = squashAtomCommandFailure(result);
+    setError(
+      failure instanceof Error
+        ? (errorDisplayMessage(failure, m) ?? failure.message)
+        : m(msg("Couldn’t update custom models.")),
+    );
   };
 
   return (
-    <GroupedSection title={m(msg("NOEXP account"))}>
+    <GroupedSection title={m(msg`${{ label }} account`)}>
+      {device === null ? (
+        <ActionRow
+          icon="safari"
+          leading={<ProviderIcon driver={gateway} size={22} />}
+          title={m(msg("Sign in or sign up in the browser"))}
+          busyTitle={m(msg("Signing in…"))}
+          busy={pending}
+          onPress={() => void signInWithBrowser()}
+        />
+      ) : (
+        <>
+          <TextBlock
+            title={device.userCode}
+            lines={[
+              m(
+                msg(
+                  "Finish signing in or creating your account in the browser, then come back here. Check that the page shows this code.",
+                ),
+              ),
+            ]}
+          />
+          <GroupedRow
+            icon="safari"
+            title={m(msg("Open sign-in page"))}
+            chevron
+            onPress={() => openUrl(device.verificationUrl)}
+          />
+          <GroupedRow icon="xmark" title={m(msg("Cancel"))} onPress={cancelBrowser} />
+        </>
+      )}
       <ActionRow
         icon="person.crop.circle"
-        title={m(msg("Sign in"))}
+        title={m(msg("Use password instead"))}
         busyTitle={m(msg("Signing in…"))}
         busy={pending}
         onPress={() => void signIn()}
       />
-      {signedIn && canManage ? <NoexpBalanceRows environmentId={environmentId} /> : null}
+      {accountOnly ? null : (
+        <ActionRow
+          icon="key"
+          title={m(msg("Use API key"))}
+          busy={pending}
+          onPress={() => void signInWithKey()}
+        />
+      )}
+      <GroupedRow
+        icon="network"
+        title={m(msg("Gateway address"))}
+        subtitle={origin}
+        chevron
+        disabled={pending}
+        onPress={() => void editOrigin()}
+      />
+      {account === null ? null : <GatewayBalanceRows account={account} gateway={gateway} />}
+      {account?.groups.map((group) => (
+        <GatewayGroupModelRows
+          key={group.groupId}
+          group={group}
+          canManage={canManage}
+          pending={pending}
+          onSave={(models) => void saveCustomModels(group.groupId, models)}
+        />
+      ))}
       {signedIn ? (
         <GroupedRow
           icon="rectangle.portrait.and.arrow.right"
-          title={m(msg("Sign out of NOEXP"))}
+          title={m(msg`Sign out of ${{ label }}`)}
           tint={theme.danger}
           disabled={pending}
           onPress={() => void signOut()}
@@ -143,22 +368,93 @@ export function NoexpAccountSection(props: { readonly target: SettingsTarget }) 
   );
 }
 
-function NoexpBalanceRows(props: { readonly environmentId: SettingsTarget["environmentId"] }) {
+const COLLAPSED_MODEL_COUNT = 8;
+
+function GatewayGroupModelRows(props: {
+  readonly group: NoexpGroupStatus;
+  readonly canManage: boolean;
+  readonly pending: boolean;
+  readonly onSave: (models: ReadonlyArray<string>) => void;
+}) {
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+  const { group } = props;
+  const models = group.models ?? [];
+  const custom = group.customModels ?? [];
+  const listed = models.filter((model) => !custom.includes(model));
+  const shown = expanded ? listed : listed.slice(0, COLLAPSED_MODEL_COUNT);
+  const customLabel = m(msg({ context: "model id added by the user" })`Custom`);
+
+  const addModel = async () => {
+    const value = await prompt({
+      title: m(msg("Custom model ID")),
+      initialValue: "",
+      confirmText: m(msg("Add model")),
+    });
+    const model = value?.trim();
+    if (!model || models.includes(model) || custom.includes(model)) return;
+    props.onSave([...custom, model]);
+  };
+
+  return (
+    <>
+      <TextBlock title={group.label} lines={[shown.join("\n")]} />
+      {listed.length > COLLAPSED_MODEL_COUNT ? (
+        <ActionRow
+          icon={expanded ? "chevron.up" : "chevron.down"}
+          title={expanded ? m(msg("Show less")) : m(msg`Show all (${{ count: listed.length }})`)}
+          onPress={() => setExpanded(!expanded)}
+        />
+      ) : null}
+      {custom.map((model) =>
+        props.canManage ? (
+          <ConfirmRow
+            key={model}
+            icon="minus.circle"
+            title={model}
+            confirmTitle={m(msg`Remove ${{ model }}`)}
+            detail={customLabel}
+            destructive
+            disabled={props.pending}
+            onConfirm={() => props.onSave(custom.filter((id) => id !== model))}
+          />
+        ) : (
+          <GroupedRow key={model} icon="cpu" title={model} detail={customLabel} />
+        ),
+      )}
+      {props.canManage ? (
+        <ActionRow
+          icon="plus"
+          title={m(msg("Add custom model"))}
+          disabled={props.pending}
+          onPress={() => void addModel()}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function GatewayBalanceRows(props: {
+  readonly account: NoexpAccountStatus;
+  readonly gateway: GatewayAccountId;
+}) {
   const m = useMessages();
   const locale = useFormattingLocale();
   const theme = useTheme();
-  const status = useAtomValue(
-    serverEnvironment.noexpStatus({ environmentId: props.environmentId, input: {} }),
-  );
-  const account = AsyncResult.getOrElse(status, () => null)?.account ?? null;
-  if (account === null) return null;
+  const { account } = props;
+  const info = GATEWAY_ACCOUNTS[props.gateway];
+  const label = info.label;
   const detail = [
     account.balance === null
       ? null
-      : m(msg`Balance ${{ amount: formatUsd(account.balance, locale) }}`),
+      : m(
+          msg`Balance ${{ amount: formatCurrency(account.balance, GATEWAY_ACCOUNTS[props.gateway].currency, locale) }}`,
+        ),
     account.monthSpend === null
       ? null
-      : m(msg`This month ${{ amount: formatUsd(account.monthSpend, locale) }}`),
+      : m(
+          msg`This month ${{ amount: formatCurrency(account.monthSpend, GATEWAY_ACCOUNTS[props.gateway].currency, locale) }}`,
+        ),
   ]
     .filter((part) => part !== null)
     .join(" · ");
@@ -170,11 +466,13 @@ function NoexpBalanceRows(props: { readonly environmentId: SettingsTarget["envir
         {...(detail === "" ? {} : { subtitle: detail })}
         {...(account.lowBalance ? { tint: theme.danger } : {})}
         chevron
-        onPress={() => openUrl(NOEXP_TOP_UP_URL)}
+        onPress={() => openUrl(info.topUpUrl)}
       />
       {account.lowBalance ? (
         <TextBlock
-          lines={[m(msg("Your NOEXP balance is low. Top up to keep using NOEXP models."))]}
+          lines={[
+            m(msg`Your ${{ label }} balance is low. Top up to keep using ${{ label }} models.`),
+          ]}
           tone="danger"
         />
       ) : null}

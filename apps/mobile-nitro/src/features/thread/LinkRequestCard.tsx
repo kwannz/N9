@@ -28,7 +28,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
 } from "@n9tools/contracts";
-import { T4UIKit } from "app-t4uikit";
+import { N9UIKit } from "app-n9uikit";
 import { msg } from "gt-i18n";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -218,9 +218,9 @@ const sheetTargetAtom = Atom.make<(SheetTarget & { readonly session: number }) |
   Atom.keepAlive,
 );
 let sheet: ViewController | undefined;
-let native: T4UIKit | undefined;
+let native: N9UIKit | undefined;
 let sessions = 0;
-const uikit = () => (native ??= new T4UIKit());
+const uikit = () => (native ??= new N9UIKit());
 
 function openLinkRequestSheet(target: SheetTarget) {
   const session = ++sessions;

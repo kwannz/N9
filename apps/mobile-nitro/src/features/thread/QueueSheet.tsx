@@ -21,7 +21,7 @@ import {
   restoreTrailingTokenSpace,
 } from "@n9tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@n9tools/shared/markdownMath";
-import { T4UIKit } from "app-t4uikit";
+import { N9UIKit } from "app-n9uikit";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
@@ -237,7 +237,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "t4code" ? (
+                  {attribution === "n9code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                       {m(msg("Sent by N9"))}
                     </Text>
@@ -340,8 +340,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
 }
 
-let native: T4UIKit | undefined;
-const uikit = () => (native ??= new T4UIKit());
+let native: N9UIKit | undefined;
+const uikit = () => (native ??= new N9UIKit());
 let sheet: ViewController | undefined;
 
 /** Opens the native "Queued" sheet for a thread. Its React root is created once and reused. */

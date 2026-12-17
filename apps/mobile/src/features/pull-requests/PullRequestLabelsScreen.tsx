@@ -66,7 +66,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
   const candidates = matchingPullRequestLabels(result.data?.candidates ?? [], query);
   const latest = result.data?.candidates;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
       navigation.addListener("beforeRemove", () => {

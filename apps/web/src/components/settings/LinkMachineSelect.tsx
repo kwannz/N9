@@ -17,7 +17,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
-const T4_CONNECT_NAME = "N9 Connect";
+const N9_CONNECT_NAME = "N9 Connect";
 
 /**
  * Shown wherever a link goes to an address this app does not already have for a
@@ -114,7 +114,7 @@ export function LinkMachineBadge({ machine }: { readonly machine: LinkableMachin
   if (machine.connected) return null;
   return (
     <Badge variant="outline" size="sm">
-      {machine.connectOnly ? T4_CONNECT_NAME : gt`Not connected`}
+      {machine.connectOnly ? N9_CONNECT_NAME : gt`Not connected`}
     </Badge>
   );
 }

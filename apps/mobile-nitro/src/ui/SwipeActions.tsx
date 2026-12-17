@@ -1,4 +1,4 @@
-import { type SwipeAction, SwipeActionsView } from "app-t4uikit";
+import { type SwipeAction, SwipeActionsView } from "app-n9uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 

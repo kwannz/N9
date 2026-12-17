@@ -111,7 +111,7 @@ function categoryLabel(
       return resolve(msg("Electron utility"));
     case "resource-monitor":
       return resolve(msg("Monitor"));
-    case "unknown-t4":
+    case "unknown-n9":
       return resolve(msg("N9 process"));
   }
 }
@@ -915,7 +915,7 @@ function ResourceTelemetryDiagnosticsBody({
   const signalingKeysRef = useRef<ReadonlySet<string>>(new Set());
   const [isRetrying, setIsRetrying] = useState(false);
   const snapshot = telemetry.data;
-  const allT3 = snapshot?.groups.allT3;
+  const allN9 = snapshot?.groups.allN9;
 
   const signalProcess = async (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => {
     const targetEnvironmentId = environmentId;
@@ -1113,40 +1113,40 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
-              value={allT3 ? `${formatCpuPercent(allT3.currentCpuPercent)}%` : "..."}
+              value={allN9 ? `${formatCpuPercent(allN9.currentCpuPercent)}%` : "..."}
               detail={
-                allT3
-                  ? gt`${{ time: formatCpuTime(allT3.cpuTimeMs / 1_000, messages) }} observed CPU time`
+                allN9
+                  ? gt`${{ time: formatCpuTime(allN9.cpuTimeMs / 1_000, messages) }} observed CPU time`
                   : undefined
               }
             />
             <IconStat
               icon={<MemoryStickIcon className="size-3.5" />}
               label={gt`Resident memory`}
-              value={allT3 ? formatBytes(allT3.currentRssBytes) : "..."}
+              value={allN9 ? formatBytes(allN9.currentRssBytes) : "..."}
               detail={
-                allT3
-                  ? gt`${{ bytes: formatBytes(allT3.peakRssBytes) }} combined process peaks`
+                allN9
+                  ? gt`${{ bytes: formatBytes(allN9.peakRssBytes) }} combined process peaks`
                   : undefined
               }
             />
             <IconStat
               icon={<ActivityIcon className="size-3.5" />}
               label={gt`Process count`}
-              value={allT3 ? String(allT3.processCount) : "..."}
+              value={allN9 ? String(allN9.processCount) : "..."}
               detail={
-                allT3
+                allN9
                   ? gt`${plural(
-                      { processStarts: allT3.processStarts },
+                      { processStarts: allN9.processStarts },
                       {
-                        one: part`${{ processStarts: allT3.processStarts }} start`,
-                        other: part`${{ processStarts: allT3.processStarts }} starts`,
+                        one: part`${{ processStarts: allN9.processStarts }} start`,
+                        other: part`${{ processStarts: allN9.processStarts }} starts`,
                       },
                     )} · ${plural(
-                      { processExits: allT3.processExits },
+                      { processExits: allN9.processExits },
                       {
-                        one: part`${{ processExits: allT3.processExits }} exit`,
-                        other: part`${{ processExits: allT3.processExits }} exits`,
+                        one: part`${{ processExits: allN9.processExits }} exit`,
+                        other: part`${{ processExits: allN9.processExits }} exits`,
                       },
                     )}`
                   : undefined
@@ -1155,20 +1155,20 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<HardDriveIcon className="size-3.5" />}
               label={gt`Read throughput`}
-              value={allT3 ? formatRate(allT3.ioReadBytesPerSecond) : "..."}
-              detail={allT3 ? gt`${{ bytes: formatBytes(allT3.ioReadBytes) }} observed` : undefined}
+              value={allN9 ? formatRate(allN9.ioReadBytesPerSecond) : "..."}
+              detail={allN9 ? gt`${{ bytes: formatBytes(allN9.ioReadBytes) }} observed` : undefined}
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}
               label={gt`Write throughput`}
-              value={allT3 ? formatRate(allT3.ioWriteBytesPerSecond) : "..."}
+              value={allN9 ? formatRate(allN9.ioWriteBytesPerSecond) : "..."}
               detail={
-                allT3 ? gt`${{ bytes: formatBytes(allT3.ioWriteBytes) }} observed` : undefined
+                allN9 ? gt`${{ bytes: formatBytes(allN9.ioWriteBytes) }} observed` : undefined
               }
               tone={
-                allT3 && allT3.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
+                allN9 && allN9.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
                   ? "danger"
-                  : allT3 && allT3.ioWriteBytesPerSecond >= 1_024 * 1_024
+                  : allN9 && allN9.ioWriteBytesPerSecond >= 1_024 * 1_024
                     ? "warning"
                     : "default"
               }

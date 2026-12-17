@@ -34,13 +34,13 @@ export class RelayUrlUnavailableError extends Schema.TaggedError<RelayUrlUnavail
 
 const relayClientConfigEnv = (config: RelayClientConfig & { readonly url: string }) =>
   ({
-    T4CODE_RELAY_URL: config.url,
-    T4CODE_MOBILE_OTLP_TRACES_URL: config.mobileTracingUrl,
-    T4CODE_MOBILE_OTLP_TRACES_DATASET: config.mobileTracingDataset,
-    T4CODE_MOBILE_OTLP_TRACES_TOKEN: Redacted.value(config.mobileTracingToken),
-    T4CODE_RELAY_CLIENT_OTLP_TRACES_URL: config.clientTracingUrl,
-    T4CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: config.clientTracingDataset,
-    T4CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: Redacted.value(config.clientTracingToken),
+    N9CODE_RELAY_URL: config.url,
+    N9CODE_MOBILE_OTLP_TRACES_URL: config.mobileTracingUrl,
+    N9CODE_MOBILE_OTLP_TRACES_DATASET: config.mobileTracingDataset,
+    N9CODE_MOBILE_OTLP_TRACES_TOKEN: Redacted.value(config.mobileTracingToken),
+    N9CODE_RELAY_CLIENT_OTLP_TRACES_URL: config.clientTracingUrl,
+    N9CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: config.clientTracingDataset,
+    N9CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: Redacted.value(config.clientTracingToken),
   }) as const;
 
 export class EnvValueNotSingleLineError extends Schema.TaggedError<EnvValueNotSingleLineError>()(
@@ -101,7 +101,7 @@ export const PublishClientConfig = Alchemy.Action(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const override = yield* Config.String("T4CODE_RELAY_CLIENT_CONFIG_ENV").pipe(Config.option);
+    const override = yield* Config.String("N9CODE_RELAY_CLIENT_CONFIG_ENV").pipe(Config.option);
     const repoRootEnv = path.fromFileUrl(new URL("../../../.env", import.meta.url));
     const target = Option.isSome(override) ? override.value : yield* repoRootEnv;
     return Effect.fn(function* (input: RelayClientConfig) {

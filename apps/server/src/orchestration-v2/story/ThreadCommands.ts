@@ -578,10 +578,10 @@ export const Thread = {
         commandId: ctx.nextCommandId("watch-pr"),
         threadId: tid,
         host: "github.com",
-        repository: "pingdotgg/t4code",
+        repository: "pingdotgg/n9code",
         number,
         watching: true,
-        link: { url: `https://github.com/pingdotgg/t4code/pull/${number}`, source: "agent" },
+        link: { url: `https://github.com/pingdotgg/n9code/pull/${number}`, source: "agent" },
       }),
   }),
 

@@ -281,7 +281,7 @@ export class AgentMcpServers extends Context.Service<
      */
     readonly list: Effect.Effect<{ readonly servers: ReadonlyArray<AgentMcpServer> }>;
   }
->()("t4/mcp/AgentMcpServers") {}
+>()("n9/mcp/AgentMcpServers") {}
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;

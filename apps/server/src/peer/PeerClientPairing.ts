@@ -58,7 +58,7 @@ export class PeerClientPairingIssuer extends Context.Service<
       PeerClientPairingRefused | EnvironmentAuth.ServerAuthInternalError
     >;
   }
->()("t4/peer/PeerClientPairing/PeerClientPairingIssuer") {}
+>()("n9/peer/PeerClientPairing/PeerClientPairingIssuer") {}
 
 /**
  * The linking side: gets a client of this environment a pairing credential for an environment
@@ -83,7 +83,7 @@ export class PeerClientPairing extends Context.Service<
       client: { readonly sessionId: AuthSessionId },
     ) => Effect.Effect<PeerLinkClientPairingResult, PeerLinkError>;
   }
->()("t4/peer/PeerClientPairing") {}
+>()("n9/peer/PeerClientPairing") {}
 
 const makeIssuer = Effect.gen(function* () {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -110,11 +110,9 @@ const makeIssuer = Effect.gen(function* () {
         message: "Only a full-access link may pair a client here.",
       });
     }
-    const prefix = [
-      PeerLinks.LINK_CLIENT_NAME_PREFIX,
-      PeerLinks.LEGACY_LINK_CLIENT_NAME_PREFIX,
-    ].find((candidate) => caller.label.startsWith(candidate));
-    const via = prefix === undefined ? caller.label : caller.label.slice(prefix.length);
+    const via = caller.label.startsWith(PeerLinks.LINK_CLIENT_NAME_PREFIX)
+      ? caller.label.slice(PeerLinks.LINK_CLIENT_NAME_PREFIX.length)
+      : caller.label;
     const refusedByPolicy = (error: { readonly message: string }) =>
       Effect.fail(new PeerClientPairingRefused({ reason: "policy", message: error.message }));
     if (request.link !== undefined) {

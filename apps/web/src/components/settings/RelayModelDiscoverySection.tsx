@@ -290,12 +290,12 @@ export function RelayModelDiscoverySection({
   const requestSeqRef = useRef(0);
   const latestRequestKeyRef = useRef(currentRequestKey);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- publishes the committed endpoint key before an async discovery response checks it
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- publishes the committed endpoint key before an async discovery response checks it
   useLayoutEffect(() => {
     latestRequestKeyRef.current = currentRequestKey;
   }, [currentRequestKey]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- tracks this section's mount lifecycle so a late discovery response cannot update state or parent callbacks
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks this section's mount lifecycle so a late discovery response cannot update state or parent callbacks
   useEffect(() => {
     mountedRef.current = true;
     return () => {

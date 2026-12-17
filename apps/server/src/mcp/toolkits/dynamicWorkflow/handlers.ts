@@ -1,4 +1,4 @@
-// 职责：把 t4_dynamic_workflow 的调用转成 DynamicWorkflowService 的启动/续跑，并返回作者指南。
+// 职责：把 n9_dynamic_workflow 的调用转成 DynamicWorkflowService 的启动/续跑，并返回作者指南。
 // 边界：不执行脚本、不读取脚本路径；路径与预检规则全部由服务负责（scriptPath 优先于 script）。
 // 不变量：非线程、子代理或准入未通过的调用一律拒绝；guide 调用不产生运行。
 
@@ -57,7 +57,7 @@ const toFailure = (
 /** 调用前置检查：线程、非子代理、准入通过。可见性注解只是发现，调用仍在这里拦住。 */
 const requireAdmission = Effect.fn("dynamicWorkflow.requireAdmission")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
-  const thread = yield* McpInvocationContext.requireThreadScope(scope, "t4_dynamic_workflow");
+  const thread = yield* McpInvocationContext.requireThreadScope(scope, "n9_dynamic_workflow");
   if (scope.thread?.subagent === true || scope.dynamicWorkflows !== true) {
     return yield* unavailable();
   }
@@ -69,7 +69,7 @@ const targetThread = (input: { readonly thread?: ThreadId | undefined }, calling
   input.thread ?? calling;
 
 const handlers = {
-  t4_dynamic_workflow: McpToolAccess.either(
+  n9_dynamic_workflow: McpToolAccess.either(
     // The guide and result reads keep read-only clients and plan mode working.
     (input) => input.guide === true || input.getRunId !== undefined,
     McpToolAccess.readsAsCaller((input) =>

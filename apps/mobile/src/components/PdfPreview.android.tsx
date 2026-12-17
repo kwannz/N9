@@ -77,7 +77,7 @@ function PdfPreviewSession(props: {
   const refresh = useAtomRefresh(atom);
   const [retrying, setRetrying] = useState(false);
   const closed = useRef(false);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a retry that settles after the viewer closes must not start another download
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a retry that settles after the viewer closes must not start another download
   useEffect(() => {
     closed.current = false;
     return () => {

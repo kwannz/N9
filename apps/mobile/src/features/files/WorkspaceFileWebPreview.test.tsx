@@ -84,7 +84,7 @@ it("renders an E2EE route's HTML copy only inside the sandboxed frame", () => {
     tunneled.html = null;
   });
   tunneled.html = "<script>alert(document.domain)</script>";
-  act(() => root.render(<WorkspaceFileWebPreview uri="file:///cache/t4-e2ee-tunnel/1.txt" />));
+  act(() => root.render(<WorkspaceFileWebPreview uri="file:///cache/n9-e2ee-tunnel/1.txt" />));
   const source = webView.source as { readonly uri?: string; readonly html?: string };
   expect(source.uri).toBeUndefined();
   expect(source.html).toContain('sandbox="allow-scripts allow-forms allow-popups allow-downloads"');

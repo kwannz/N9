@@ -48,8 +48,8 @@ const config = {
 } satisfies RelayConfiguration.RelayConfiguration["Service"];
 const input = {
   token: "device-token",
-  packageName: "com.t4tools.t4code.dev",
-  data: { t4_kind: "agent_activity", active: "true" },
+  packageName: "com.n9tools.n9code.dev",
+  data: { n9_kind: "agent_activity", active: "true" },
   alert: false,
 };
 
@@ -133,7 +133,7 @@ describe("FCM delivery", () => {
             android: {
               priority: "HIGH",
               ttl: "300s",
-              collapse_key: "t4-agent-activity",
+              collapse_key: "n9-agent-activity",
               restricted_package_name: input.packageName,
             },
           },

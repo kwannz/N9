@@ -56,7 +56,7 @@ function layerEnvironment(baseDir: string, appVersion = "0.0.17") {
       Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
-        DesktopConfig.layerTest({ T4CODE_HOME: baseDir }),
+        DesktopConfig.layerTest({ N9CODE_HOME: baseDir }),
       ),
     ),
   );
@@ -73,7 +73,7 @@ const withSettings = <A, E, R>(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t4-desktop-settings-test-",
+      prefix: "n9-desktop-settings-test-",
     });
     return yield* effect.pipe(
       Effect.provide(

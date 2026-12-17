@@ -146,7 +146,7 @@ export function useThreadListShelfAnchor(input: {
     });
   };
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- subscribes to LegendList size changes so the shelf spacer tracks viewport and content height without per-frame scroll work
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to LegendList size changes so the shelf spacer tracks viewport and content height without per-frame scroll work
   useLayoutEffect(() => {
     if (!listMounted || !hasShelves) {
       store.setHeight(0);

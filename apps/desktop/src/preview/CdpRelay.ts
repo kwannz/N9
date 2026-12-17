@@ -76,9 +76,9 @@ const fitsPayloadBudget = (message: unknown) => {
   return visit(message);
 };
 
-const BROWSER_CONTEXT_ID = "t4-preview";
+const BROWSER_CONTEXT_ID = "n9-preview";
 const ANNOUNCE = Symbol("announce");
-const PAGE_SESSION_ID = "t4-preview-page";
+const PAGE_SESSION_ID = "n9-preview-page";
 
 const ACKNOWLEDGED = new Set([
   "Target.setDiscoverTargets",
@@ -175,7 +175,7 @@ export function createCdpRelayConnection(
   };
   let sessionSequence = 0;
   const newSession = (kind: "browser" | "page") => {
-    const sessionId = `t4-preview-${kind}-${++sessionSequence}`;
+    const sessionId = `n9-preview-${kind}-${++sessionSequence}`;
     sessions.set(sessionId, kind);
     return sessionId;
   };

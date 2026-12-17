@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   BUILT_IN_THEMES,
-  T4_CHAT_THEME,
-  T4_CODE_LIGHT_THEME_COLORS,
-  T4_CODE_DARK_THEME_COLORS,
+  N9_CHAT_THEME,
+  N9_CODE_LIGHT_THEME_COLORS,
+  N9_CODE_DARK_THEME_COLORS,
   MOBILE_THEME_IDS,
   getThemeColorsForAppearance,
 } from "@n9tools/shared/themePalettes";
@@ -43,7 +43,7 @@ function contrastRatio(first: string, second: string): number {
 
 describe("mobile themes", () => {
   it("declares every runtime theme variable in the static stylesheet", () => {
-    const generatedVariables = createMobileThemeVariables(T4_CHAT_THEME.colors, "light");
+    const generatedVariables = createMobileThemeVariables(N9_CHAT_THEME.colors, "light");
     expect(Object.keys(readDefaultMobileThemeVariables("light")).sort()).toEqual(
       Object.keys(generatedVariables).sort(),
     );
@@ -58,8 +58,8 @@ describe("mobile themes", () => {
       const colors = theme
         ? getThemeColorsForAppearance(theme, appearance)!
         : appearance === "dark"
-          ? T4_CODE_DARK_THEME_COLORS
-          : T4_CODE_LIGHT_THEME_COLORS;
+          ? N9_CODE_DARK_THEME_COLORS
+          : N9_CODE_LIGHT_THEME_COLORS;
       const variables =
         themeId === DEFAULT_MOBILE_THEME_ID
           ? readDefaultMobileThemeVariables(appearance)

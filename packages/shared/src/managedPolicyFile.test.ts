@@ -342,7 +342,7 @@ describe("readManagedPolicy", () => {
         const product = value("ProductName");
         assert.match(product?.type === "REG_SZ" ? product.data : "", /Windows/);
         assert.equal(value("CurrentMajorVersionNumber")?.type, "REG_DWORD");
-        assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\T4CodeNoSuchKey"));
+        assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\N9CodeNoSuchKey"));
         const windows = yield* registry.readMachineKey(
           "SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
         );

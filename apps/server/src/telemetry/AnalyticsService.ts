@@ -1,7 +1,7 @@
 // N9 ingest retains events and deduplicates retries by UUID.
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { isCiEnvironment, isDoNotTrackSet } from "@n9tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import type { ClientOs } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -70,11 +70,11 @@ function retryDelayMs(failures: number, random: number): number {
 
 const TelemetryEnvConfig = Config.all({
   // No N9 ingest target is baked into this build; there is nothing to send to by default.
-  ingestKey: Config.String("T4CODE_TELEMETRY_KEY").pipe(Config.withDefault("")),
-  ingestHost: Config.String("T4CODE_TELEMETRY_HOST").pipe(Config.withDefault("")),
-  enabled: Config.Boolean("T4CODE_TELEMETRY_ENABLED").pipe(Config.option),
-  flushBatchSize: Config.Number("T4CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
-  maxBufferedEvents: Config.Number("T4CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
+  ingestKey: Config.String("N9CODE_TELEMETRY_KEY").pipe(Config.withDefault("")),
+  ingestHost: Config.String("N9CODE_TELEMETRY_HOST").pipe(Config.withDefault("")),
+  enabled: Config.Boolean("N9CODE_TELEMETRY_ENABLED").pipe(Config.option),
+  flushBatchSize: Config.Number("N9CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
+  maxBufferedEvents: Config.Number("N9CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
     Config.withDefault(1_000),
   ),
   wslDistroName: Config.String("WSL_DISTRO_NAME").pipe(Config.option),
@@ -127,7 +127,7 @@ export class AnalyticsService extends Context.Service<
       observedBy: "server" | "client",
     ) => Effect.Effect<void>;
   }
->()("t4/telemetry/AnalyticsService") {}
+>()("n9/telemetry/AnalyticsService") {}
 
 function serverOsFromNodePlatform(platform: string): ClientOs {
   switch (platform) {
@@ -153,10 +153,10 @@ const disabledService = AnalyticsService.of({
 
 /** @public */
 export const make = Effect.gen(function* () {
-  if (!T4_HOSTED_SERVICES_ENABLED) return disabledService;
+  if (!N9_HOSTED_SERVICES_ENABLED) return disabledService;
   const telemetryConfig = yield* TelemetryEnvConfig;
   const hostEnvironment = yield* HostProcess.Environment;
-  const awaitingShellConsent = hostEnvironment.T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
+  const awaitingShellConsent = hostEnvironment.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
   const enabledByDefault = !isCiEnvironment(hostEnvironment);
   const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
@@ -167,15 +167,15 @@ export const make = Effect.gen(function* () {
     if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
       return Effect.succeed(false);
     if (!awaitingShellConsent) return Effect.succeed(true);
-    if (hostEnvironment.T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
+    if (hostEnvironment.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
       return Effect.succeed(false);
-    const preference = hostEnvironment.T4CODE_TELEMETRY_ENABLED;
-    return Config.Boolean("T4CODE_TELEMETRY_ENABLED").pipe(
+    const preference = hostEnvironment.N9CODE_TELEMETRY_ENABLED;
+    return Config.Boolean("N9CODE_TELEMETRY_ENABLED").pipe(
       Config.withDefault(enabledByDefault),
       Effect.provideService(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromEnv({
-          env: preference === undefined ? {} : { T4CODE_TELEMETRY_ENABLED: preference },
+          env: preference === undefined ? {} : { N9CODE_TELEMETRY_ENABLED: preference },
         }),
       ),
       Effect.orElseSucceed(() => false),
@@ -256,7 +256,7 @@ export const make = Effect.gen(function* () {
           ? {
               ...event.properties,
               $process_person_profile: false,
-              t4CodeVersion: packageJson.version,
+              n9CodeVersion: packageJson.version,
               telemetryChannel: ServerConfig.telemetryChannel,
             }
           : {
@@ -266,7 +266,7 @@ export const make = Effect.gen(function* () {
               platform: hostPlatform,
               wsl: wslDistro,
               arch: hostArchitecture,
-              t4CodeVersion: packageJson.version,
+              n9CodeVersion: packageJson.version,
               telemetryChannel: ServerConfig.telemetryChannel,
               clientType,
               serverOs: serverOsFromNodePlatform(hostPlatform),

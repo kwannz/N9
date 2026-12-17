@@ -54,7 +54,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
   options: { readonly statusSaysSignedOut?: boolean } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-claude-auth-" });
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-claude-auth-" });
   const binaryPath = `${dir}/claude`;
   const script = fakeClaude(dir);
   yield* fs.writeFileString(

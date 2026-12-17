@@ -32,7 +32,7 @@ it.each([
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t4.codes lists it.
+  // Copied thread links open this app only while app.n9.codes lists it.
   const host = new URL(DEFAULT_HOSTED_APP_URL).host;
   expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
   expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
@@ -49,9 +49,9 @@ it.each([
   ["preview", "n9-preview"],
   ["production", "n9"],
 ])(
-  "registers the N9 scheme first and keeps the T4 one for APP_VARIANT=%j",
+  "registers the N9 scheme first and keeps the N9 one for APP_VARIANT=%j",
   async (value, scheme) => {
     const config = await loadConfig(value);
-    expect(config.scheme).toEqual([scheme, scheme.replace(/^n9/, "t4code")]);
+    expect(config.scheme).toEqual([scheme, scheme.replace(/^n9/, "n9code")]);
   },
 );

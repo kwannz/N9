@@ -199,7 +199,7 @@ export function ThreadWorkflowGroup(props: {
           <>
             <Text
               textRole="label"
-              className={cn("shrink-0 font-t4-medium", SUBAGENT_TONE_TEXT_CLASS[tone])}
+              className={cn("shrink-0 font-n9-medium", SUBAGENT_TONE_TEXT_CLASS[tone])}
             >
               {shownStatusLabel}
             </Text>
@@ -252,7 +252,7 @@ export function ThreadWorkflowGroup(props: {
             accessibilityRole="button"
             accessibilityLabel={gt`Undo the stop`}
             onPress={stopUndo.undo}
-            className="font-t4-medium text-primary-text"
+            className="font-n9-medium text-primary-text"
           >
             {gt`Undo`}
           </Text>
@@ -261,7 +261,7 @@ export function ThreadWorkflowGroup(props: {
             accessibilityRole="button"
             accessibilityLabel={gt`Stop the workflow now`}
             onPress={stopUndo.stopNow}
-            className="font-t4-medium text-danger-foreground"
+            className="font-n9-medium text-danger-foreground"
           >
             {gt`Stop now`}
           </Text>
@@ -503,7 +503,7 @@ function WorkflowMemberRow(props: {
         <>
           <Text
             textRole="label"
-            className={cn("shrink-0 font-t4-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
+            className={cn("shrink-0 font-n9-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
           >
             {presentation.statusLabel}
           </Text>
@@ -564,7 +564,7 @@ function WorkflowMemberRow(props: {
                     accessibilityLabel={gt`Stop agent ${{ title: presentation.title }}`}
                     onPress={() => void actOnAgent("stop")}
                     className={cn(
-                      "font-t4-medium",
+                      "font-n9-medium",
                       agentAction === null ? "text-danger-foreground" : "text-foreground-muted",
                     )}
                   >
@@ -579,7 +579,7 @@ function WorkflowMemberRow(props: {
                     accessibilityLabel={gt`Restart agent ${{ title: presentation.title }}`}
                     onPress={() => void actOnAgent("restart")}
                     className={cn(
-                      "font-t4-medium",
+                      "font-n9-medium",
                       agentAction === null ? "text-primary-text" : "text-foreground-muted",
                     )}
                   >
@@ -679,7 +679,7 @@ function WorkflowApprovalCard(props: {
   }));
 
   // 定住期间就被卸载（别处批准/停止）：撤掉这一击，不再发请求。
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 50ms 的 hitstop 计时器是外部资源，随组件卸载一同清掉
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 50ms 的 hitstop 计时器是外部资源，随组件卸载一同清掉
   useEffect(
     () => () => {
       if (hitstop.current === null) return;
@@ -746,10 +746,10 @@ function WorkflowApprovalCard(props: {
           borderTopWidth: StyleSheet.hairlineWidth,
         }}
       >
-        <Text textRole="label" className="pt-2 font-t4-medium text-warning-foreground">
+        <Text textRole="label" className="pt-2 font-n9-medium text-warning-foreground">
           {gt({ context: "workflow run status: it waits on a person" })`Needs you`}
         </Text>
-        <Text textRole="body" className="font-t4-medium text-foreground">
+        <Text textRole="body" className="font-n9-medium text-foreground">
           {approval.name}
         </Text>
         <Text textRole="footnote" className="text-foreground-secondary">
@@ -785,7 +785,7 @@ function WorkflowApprovalCard(props: {
             accessibilityRole="button"
             accessibilityState={{ expanded }}
             onPress={() => setExpanded(!expanded)}
-            className="font-t4-medium text-primary-text"
+            className="font-n9-medium text-primary-text"
           >
             {expanded
               ? gt`Show fewer phases`

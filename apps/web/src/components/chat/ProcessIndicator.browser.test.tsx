@@ -35,7 +35,7 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<{ readonly command: string; readonly input: unknown }>,
 }));
 
-// oxlint-disable t4code/no-mock-soup-in-tests -- 本切片验证 ProcessIndicator 在 server/query/command 原子接缝下的空闲菜单与启动动作，故用最小替身隔离运行时。
+// oxlint-disable n9code/no-mock-soup-in-tests -- 本切片验证 ProcessIndicator 在 server/query/command 原子接缝下的空闲菜单与启动动作，故用最小替身隔离运行时。
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   return {

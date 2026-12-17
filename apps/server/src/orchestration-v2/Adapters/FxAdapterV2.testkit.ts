@@ -47,7 +47,7 @@ function layerFxProviderAdapterRegistryReplay(
       const replayGate = options.replayGate;
       const replayDir = yield* fileSystem
         .makeTempDirectoryScoped({
-          prefix: `t4-orchestration-v2-fx-replay-${transcript.scenario}-`,
+          prefix: `n9-orchestration-v2-fx-replay-${transcript.scenario}-`,
         })
         .pipe(Effect.orDie);
       const statusPath = path.join(replayDir, "status.json");

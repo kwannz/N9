@@ -160,7 +160,7 @@ export interface CreateWorktreeProgress {
   }) => Effect.Effect<void, never>;
   readonly onSubmodulesStarted?: () => Effect.Effect<void, never>;
   readonly onSubmodulesDisabled?: (input: {
-    source: "settings" | "t4.json";
+    source: "settings" | "n9.json";
   }) => Effect.Effect<void, never>;
   readonly onSubmoduleLine?: (line: string) => Effect.Effect<void, never>;
   readonly onSubmodulesFinished?: (input: {
@@ -171,7 +171,7 @@ export interface CreateWorktreeProgress {
 
 export interface CreateWorktreeOptions {
   readonly progress?: CreateWorktreeProgress;
-  /** Null or omitted defers to the checkout's t4.json. */
+  /** Null or omitted defers to the checkout's n9.json. */
   readonly submodules?: WorktreeSubmodules | null;
   readonly worktreesDirectory?: string;
   /** Clone the checkout from the macOS worktree checkout cache. */
@@ -363,7 +363,7 @@ export interface GitRemoteStatusOptions {
  * slow status fetch land. Its status read waits for a running fetch instead of using the last
  * fetched references after five seconds. The fetch keeps its own safety limit.
  */
-export const AwaitStatusFetch = Context.Reference<boolean>("t4/vcs/AwaitStatusFetch", {
+export const AwaitStatusFetch = Context.Reference<boolean>("n9/vcs/AwaitStatusFetch", {
   defaultValue: () => false,
 });
 
@@ -411,12 +411,12 @@ export type RepositoryHooksPolicy =
   | { readonly _tag: "none" }
   | { readonly _tag: "approved-push"; readonly digest: string | null };
 
-export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("t4/vcs/RepositoryHooks", {
+export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("n9/vcs/RepositoryHooks", {
   defaultValue: () => ({ _tag: "all" }),
 });
 
 /** Set by background discovery so its Git commands run in their own small lane, not the user's. */
-export const BackgroundGitWork = Context.Reference<boolean>("t4/vcs/BackgroundGitWork", {
+export const BackgroundGitWork = Context.Reference<boolean>("n9/vcs/BackgroundGitWork", {
   defaultValue: () => false,
 });
 
@@ -932,7 +932,7 @@ export class GitVcsDriver extends Context.Service<
       input: GitMergeInput,
     ) => Effect.Effect<GitMergeResult, GitCommandError | GitMergeRefusedError>;
   }
->()("t4/vcs/GitVcsDriver") {}
+>()("n9/vcs/GitVcsDriver") {}
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
@@ -1071,7 +1071,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 );
 
 const HEAD_MOVES_SCAN_LIMIT = 512;
-const HEAD_MARK_TRAILER = "T4-Head-Moved-At";
+const HEAD_MARK_TRAILER = "N9-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
@@ -1590,9 +1590,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   const checkpointIdentity: NodeJS.ProcessEnv = {
     GIT_AUTHOR_NAME: "N9",
-    GIT_AUTHOR_EMAIL: "t4code@users.noreply.github.com",
+    GIT_AUTHOR_EMAIL: "n9code@users.noreply.github.com",
     GIT_COMMITTER_NAME: "N9",
-    GIT_COMMITTER_EMAIL: "t4code@users.noreply.github.com",
+    GIT_COMMITTER_EMAIL: "n9code@users.noreply.github.com",
   };
 
   // Index files known to hold no assume-unchanged or skip-worktree entry, by their stat. Setting
@@ -1717,7 +1717,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
           : undefined;
       const indexId = yield* random.uuidV4();
-      const tempIndexPath = path.join(gitCommonDir, `t4-checkpoint-index-${indexId}`);
+      const tempIndexPath = path.join(gitCommonDir, `n9-checkpoint-index-${indexId}`);
       const hostEnv = yield* HostProcess.Environment;
       // VcsProcess clears inherited object selectors, so every other command uses this store.
       const sharedObjects = path.join(gitCommonDir, "objects");
@@ -1725,7 +1725,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // Isolate bulk-checkin packs so cleanup cannot remove another Git writer's objects.
       const privateObjects = yield* Effect.acquireRelease(
         fileSystem
-          .makeTempDirectory({ directory: sharedObjects, prefix: "tmp_objdir-t4-checkpoint-" })
+          .makeTempDirectory({ directory: sharedObjects, prefix: "tmp_objdir-n9-checkpoint-" })
           .pipe(
             Effect.mapError(
               (cause) =>
@@ -1823,9 +1823,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? quotedObjects
           : `"${quotedObjects}"`,
         GIT_AUTHOR_NAME: "N9",
-        GIT_AUTHOR_EMAIL: "t4code@users.noreply.github.com",
+        GIT_AUTHOR_EMAIL: "n9code@users.noreply.github.com",
         GIT_COMMITTER_NAME: "N9",
-        GIT_COMMITTER_EMAIL: "t4code@users.noreply.github.com",
+        GIT_COMMITTER_EMAIL: "n9code@users.noreply.github.com",
         // Any command on the scratch index can run the clean filter, not just add.
         ...VcsProcess.gitConfigEnv(hostEnv, "lfs.storage", privateLfs, hostPlatform),
       };
@@ -2350,7 +2350,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     "-p",
                     commit,
                     "-m",
-                    `t4 checkpoint turn start ref=${input.checkpointRef}`,
+                    `n9 checkpoint turn start ref=${input.checkpointRef}`,
                   ],
                   // listAuthoredPaths reads commits newer than the start as the turn's own.
                   env: { ...commitEnv, GIT_COMMITTER_DATE: `${capturedAt} +0000` },
@@ -2367,7 +2367,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t4 checkpoint ref=${input.checkpointRef}${
+        const message = `n9 checkpoint ref=${input.checkpointRef}${
           headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
         }`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
@@ -2614,7 +2614,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-p",
             input.head,
             "-m",
-            `t4 checkpoint ref=${input.checkpointRef}${
+            `n9 checkpoint ref=${input.checkpointRef}${
               headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
             }`,
           ],

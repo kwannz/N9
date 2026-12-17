@@ -111,7 +111,7 @@ const server = createServer((request, response) => {
 });
 server.listen(0, "127.0.0.1", () => {
   process.stdout.write("server listening on http://127.0.0.1:" + server.address().port + "\\n");
-  process.stdout.write("server password not-the-t4-password\\n");
+  process.stdout.write("server password not-the-n9-password\\n");
 });
 `;
 
@@ -121,7 +121,7 @@ describe("OpenCode2Server spawned server", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const platform = yield* HostProcess.Platform;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-opencode2-fake-" });
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "n9-opencode2-fake-" });
       const isWindows = platform === "win32";
       const binaryPath = path.join(directory, isWindows ? "opencode.cmd" : "opencode");
       const scriptPath = path.join(directory, "opencode.mjs");

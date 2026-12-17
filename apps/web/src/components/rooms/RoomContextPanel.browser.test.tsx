@@ -15,7 +15,7 @@ import {
   type RoomTimelineItem,
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
-// oxlint-disable t4code/no-mock-soup-in-tests -- 本切片要求验证面板在最小 query/command 原子替身下的统计展示、权限禁用与命令载荷，隔离 WebSocket 运行时。
+// oxlint-disable n9code/no-mock-soup-in-tests -- 本切片要求验证面板在最小 query/command 原子替身下的统计展示、权限禁用与命令载荷，隔离 WebSocket 运行时。
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -78,6 +78,10 @@ vi.mock(
       roomEnvironment: {
         bots: () => ({ __key: "bots" }),
         updateBot: { __key: "updateBot", permissionAtom: () => Atom.make(true) },
+        updateMemberHeartbeat: {
+          __key: "updateMemberHeartbeat",
+          permissionAtom: () => Atom.make(true),
+        },
       },
     }) as never,
 );
@@ -88,6 +92,10 @@ vi.mock(import("./BotNotesEditor"), () => ({ BotNotesEditor: () => null }) as ne
 vi.mock(import("./RoomFoldersSection"), () => ({ RoomFoldersSection: () => null }) as never);
 vi.mock(import("./RoomPinsEditor"), () => ({ RoomPinsEditor: () => null }) as never);
 vi.mock(import("./RoomWorkLedgerSection"), () => ({ RoomWorkLedgerSection: () => null }) as never);
+vi.mock(
+  import("./RoomScheduledTasksSection"),
+  () => ({ RoomScheduledTasksSection: () => null }) as never,
+);
 
 import { RoomContextPanel } from "./RoomContextPanel";
 
@@ -212,4 +220,33 @@ it("disables summary rebuild and member rotation without edit permission", async
   );
   await expect.element(screen.getByRole("button", { name: "Rebuild summary" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Rotate session" })).toBeDisabled();
+});
+
+it("turns a bot's heartbeat on with the default weekday schedule", async () => {
+  state.overview = overview();
+  state.calls = [];
+  await using screen = await render(
+    <RoomContextPanel
+      environmentId={environmentId}
+      roomId={roomId}
+      room={{ id: roomId, projectId: ProjectId.make("project"), folders: [] }}
+      members={[host, bot]}
+      items={[message]}
+      canEdit
+      onClose={() => {}}
+      onJumpToTimeline={() => {}}
+      onOpenThread={() => {}}
+    />,
+  );
+  await screen.getByRole("switch", { name: "red: Heartbeat" }).click();
+  await expect
+    .poll(() => state.calls.find((call) => call.command === "updateMemberHeartbeat")?.value)
+    .toEqual({
+      environmentId,
+      input: {
+        roomId,
+        memberId: bot.memberId,
+        heartbeat: { enabled: true, preset: "every-4h", weekdaysOnly: true },
+      },
+    });
 });

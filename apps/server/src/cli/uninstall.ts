@@ -13,8 +13,7 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
 import {
-  CLI_LAUNCHER_NAMES,
-  classifyCliLauncherSlot,
+  CLI_LAUNCHER_NAME,
   findPosixLauncher,
   generatedWindowsShimTarget,
   isVersionExecutable,
@@ -64,7 +63,7 @@ export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(functi
   return yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir: input.versionsDir });
 });
 
-/** Whether `launcher` is a link, unedited `t4` script, or unedited `t4.cmd` into this home's runtime/versions. */
+/** Whether `launcher` is a link, unedited `n9` script, or unedited `n9.cmd` into this home's runtime/versions. */
 const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
   launcher: string,
   versionsDir: string,
@@ -128,7 +127,7 @@ export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_laun
 });
 
 /**
- * The `n9` and `t4` launchers in the install bin dir and on PATH that point into this home's
+ * The `n9` launchers in the install bin dir and on PATH that point into this home's
  * runtime/versions. Installs from before launchers were recorded left them unrecorded.
  */
 const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launchers")(function* (
@@ -140,15 +139,16 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
   const home = yield* HostProcess.HomeDirectory;
   const candidates = [
     // Resolved as `n9 install` resolves it.
-    path.resolve(environment["T4CODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
+    path.resolve(environment["N9CODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
     // A relative PATH entry names a different folder in every working directory.
     ...(environment["PATH"] ?? environment["Path"] ?? "")
       .split(platform === "win32" ? ";" : ":")
       .filter((directory) => path.isAbsolute(directory)),
   ]
-    .flatMap((directory) =>
-      (platform === "win32" ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix).map((name) =>
-        path.join(directory, name),
+    .map((directory) =>
+      path.join(
+        directory,
+        platform === "win32" ? CLI_LAUNCHER_NAME.win32 : CLI_LAUNCHER_NAME.posix,
       ),
     )
     // A version's own entry on PATH goes with the runtime directory.
@@ -158,28 +158,6 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
     if (yield* ownsLauncher(launcher, versionsDir)) owned.push(launcher);
   }
   return owned;
-});
-
-/** The `t4` beside an `n9` launcher (or `n9` beside a `t4` one) that only forwards to it. */
-const findForwardingSiblings = Effect.fn("cli.uninstall.find_forwarding_siblings")(function* (
-  launchers: ReadonlyArray<string>,
-  versionsDir: string,
-) {
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const names: ReadonlyArray<string> =
-    platform === "win32" ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix;
-  const siblings: Array<string> = [];
-  for (const launcher of launchers) {
-    if (!names.includes(path.basename(launcher).toLowerCase())) continue;
-    for (const name of names) {
-      const sibling = path.join(path.dirname(launcher), name);
-      if ((yield* classifyCliLauncherSlot({ slot: sibling, versionsDir })) === "forward") {
-        siblings.push(sibling);
-      }
-    }
-  }
-  return siblings;
 });
 
 // cmd.exe needs verbatim quoting and literal paths, with delayed expansion disabled. The shell
@@ -195,15 +173,15 @@ export function spawnWindowsRemoval(environment: NodeJS.ProcessEnv, dir: string)
       "/v:off",
       "/s",
       "/c",
-      '"start "" /wait "%T4_UNINSTALL_CONHOST%" --headless "%T4_UNINSTALL_PING%" -n 3 127.0.0.1 >nul & rmdir /s /q "%T4_UNINSTALL_RUNTIME%""',
+      '"start "" /wait "%N9_UNINSTALL_CONHOST%" --headless "%N9_UNINSTALL_PING%" -n 3 127.0.0.1 >nul & rmdir /s /q "%N9_UNINSTALL_RUNTIME%""',
     ],
     {
       cwd: NodePath.win32.dirname(ping),
       env: {
         ...process.env,
-        T4_UNINSTALL_CONHOST: conhost,
-        T4_UNINSTALL_PING: ping,
-        T4_UNINSTALL_RUNTIME: dir,
+        N9_UNINSTALL_CONHOST: conhost,
+        N9_UNINSTALL_PING: ping,
+        N9_UNINSTALL_RUNTIME: dir,
       },
       windowsVerbatimArguments: true,
       detached: true,
@@ -242,7 +220,7 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
         ? status.unitPath
         : undefined,
     versionsDir,
-    launchers: [...new Set([...owned, ...(yield* findForwardingSiblings(owned, versionsDir))])],
+    launchers: owned,
     runtimeDir: (yield* fs.exists(runtimeDir).pipe(Effect.orElseSucceed(() => false)))
       ? runtimeDir
       : undefined,
@@ -300,7 +278,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     yield* Console.log(`Nothing to remove: N9 is not installed for ${input.baseDir}.`);
     if (!(yield* HostProcess.IsExecutable)) {
       yield* Console.log(
-        "  This N9 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t4`, or delete the checkout).",
+        "  This N9 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g n9`, or delete the checkout).",
       );
     }
     yield* logLeftService(plan);
@@ -341,11 +319,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     yield* Console.log("Removed the background service.");
   }
   for (const launcher of plan.launchers) {
-    if (
-      !(yield* ownsLauncher(launcher, plan.versionsDir)) &&
-      (yield* classifyCliLauncherSlot({ slot: launcher, versionsDir: plan.versionsDir })) !==
-        "forward"
-    ) {
+    if (!(yield* ownsLauncher(launcher, plan.versionsDir))) {
       yield* Console.log(`Left ${launcher}: it no longer runs this N9.`);
       continue;
     }

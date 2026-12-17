@@ -86,7 +86,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@n9tools/desktop... --filter=t4... --filter=@n9tools/scripts...
+          install-args: --filter=@n9tools/desktop... --filter=n9... --filter=@n9tools/scripts...
 
       - name: Align package versions
         shell: bash
@@ -113,7 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
-          binary="t4-resource-monitor"
+          binary="n9-resource-monitor"
           if [[ "${{ matrix.platform }}" == "win" ]]; then binary="${binary}.exe"; fi
           mkdir -p "release-resource-monitor/${{ matrix.resource_key }}"
           cp "native/resource-monitor/target/${{ matrix.rust_target }}/release/${binary}" "release-resource-monitor/${{ matrix.resource_key }}/${binary}"
@@ -121,8 +121,8 @@ jobs:
       - name: Build desktop artifact
         shell: bash
         env:
-          T4CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.T4CODE_DESKTOP_UPDATE_FEED_URL || 'https://t4.codes/t4' }}
-          T4CODE_DESKTOP_UNTRUSTED_BUNDLE: "false"
+          N9CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || 'https://n9.codes/n9' }}
+          N9CODE_DESKTOP_UNTRUSTED_BUNDLE: "false"
           # Without CSC_LINK / notarization secrets macOS Desktop is ad-hoc signed only; Squirrel.Mac
           # refuses automatic replacement, so macOS Desktop users reinstall from the new DMG manually.
           # Server boot-service and Linux AppImage update automatically without a commercial certificate.
@@ -223,12 +223,12 @@ jobs:
           for archive in feed-cli/*/*.tar.gz feed-cli/*/*.zip; do
             cp "$archive" "$version_dir/"
           done
-          archives=( "$version_dir"/t4-*.tar.gz "$version_dir"/t4-*.zip )
+          archives=( "$version_dir"/n9-*.tar.gz "$version_dir"/n9-*.zip )
           if [[ ${#archives[@]} -ne 3 ]]; then
             echo "::error::expected 3 CLI archives (darwin-arm64/linux-x64/win32-x64), got ${#archives[@]}" >&2
             exit 1
           fi
-          (cd "$version_dir" && sha256sum t4-*.tar.gz t4-*.zip > SHA256SUMS && cat SHA256SUMS)
+          (cd "$version_dir" && sha256sum n9-*.tar.gz n9-*.zip > SHA256SUMS && cat SHA256SUMS)
           migration="$(node --input-type=module -e '
             import fs from "node:fs";
             const dir = "apps/server/src/persistence/Migrations";

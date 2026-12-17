@@ -32,7 +32,7 @@ import {
 } from "./linkEnvironmentAtoms";
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t4ConnectState";
+import { cloudChangeReplacesLink, isManagedTunnelActive } from "./n9ConnectState";
 
 export interface CloudLinkDesiredState {
   readonly managedTunnel: boolean;
@@ -78,7 +78,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const reportUpdateFailure = (cause: unknown, reason?: string) => {
     const message = thrownErrorMessage(cause, m) ?? m(msg("Could not update N9 Connect access."));
     const traceId = findErrorTraceId(cause);
-    console.error("[t4-connect] Could not update N9 Connect", { message, traceId, cause });
+    console.error("[n9-connect] Could not update N9 Connect", { message, traceId, cause });
     setOperationError(traceId ? m(msg`${{ message }} Trace ID: ${{ traceId }}`) : message);
     toastManager.add(
       stackedThreadToast({

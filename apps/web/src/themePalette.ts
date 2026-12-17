@@ -13,9 +13,9 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   OCEAN_THEME,
-  T4_CHAT_THEME,
-  T4_CODE_LIGHT_THEME_COLORS,
-  T4_CODE_DARK_THEME_COLORS,
+  N9_CHAT_THEME,
+  N9_CODE_LIGHT_THEME_COLORS,
+  N9_CODE_DARK_THEME_COLORS,
   RESERVED_THEME_IDS,
   THEME_COLOR_ROLES,
   type ThemeAppearance,
@@ -37,22 +37,22 @@ import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
-export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T4_CHAT_THEME, THEME_COLOR_ROLES };
+export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, N9_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 
-const T4_CHAT_THEME_ID = "t4-chat" as const;
+const N9_CHAT_THEME_ID = "n9-chat" as const;
 const GROVE_THEME_ID = "grove" as const;
 const OCEAN_THEME_ID = "ocean" as const;
 const EMBER_THEME_ID = "ember" as const;
 const IRIS_THEME_ID = "iris" as const;
 export const THEME_FILE_VERSION = 1 as const;
-export const CUSTOM_THEMES_STORAGE_KEY = "t4code:themes:v1";
-export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t4code:theme-follow-system";
-export const THEME_APPEARANCE_MODE_STORAGE_KEY = "t4code:theme-appearance-mode";
-export const THEME_HALVES_STORAGE_KEY = "t4code:theme-halves:v1";
-const ENVIRONMENT_THEMES_STORAGE_KEY = "t4code:environment-themes:v1";
+export const CUSTOM_THEMES_STORAGE_KEY = "n9code:themes:v1";
+export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "n9code:theme-follow-system";
+export const THEME_APPEARANCE_MODE_STORAGE_KEY = "n9code:theme-appearance-mode";
+export const THEME_HALVES_STORAGE_KEY = "n9code:theme-halves:v1";
+const ENVIRONMENT_THEMES_STORAGE_KEY = "n9code:environment-themes:v1";
 
-const LEGACY_T4_CHAT_DARK_THEME_ID = "t4-chat-dark";
+const LEGACY_N9_CHAT_DARK_THEME_ID = "n9-chat-dark";
 
 export const ThemePreference = Schema.String;
 export type ThemePreference = typeof ThemePreference.Type;
@@ -354,7 +354,7 @@ function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
 
 /**
  * Published palettes this client can render. Reserved ids are dropped here rather
- * than rendered: a published `t4-iris.json` would show this palette on its
+ * than rendered: a published `n9-iris.json` would show this palette on its
  * card while "Use" resolved the built-in, and a published `dark.json` would
  * capture everyone whose stored preference is the stock `"dark"`.
  */
@@ -457,11 +457,11 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
 }
 
 const LEGACY_THEME_ID_ALIASES: Readonly<Record<string, string>> = {
-  [LEGACY_T4_CHAT_DARK_THEME_ID]: T4_CHAT_THEME_ID,
-  "t4-grove": GROVE_THEME_ID,
-  "t4-ocean": OCEAN_THEME_ID,
-  "t4-ember": EMBER_THEME_ID,
-  "t4-iris": IRIS_THEME_ID,
+  [LEGACY_N9_CHAT_DARK_THEME_ID]: N9_CHAT_THEME_ID,
+  "n9-grove": GROVE_THEME_ID,
+  "n9-ocean": OCEAN_THEME_ID,
+  "n9-ember": EMBER_THEME_ID,
+  "n9-iris": IRIS_THEME_ID,
 };
 
 function normalizeThemeId(themeId: string): string {
@@ -471,7 +471,7 @@ function normalizeThemeId(themeId: string): string {
 }
 
 export function canonicalThemePreference(theme: string): string {
-  return theme === LEGACY_T4_CHAT_DARK_THEME_ID ? theme : normalizeThemeId(theme);
+  return theme === LEGACY_N9_CHAT_DARK_THEME_ID ? theme : normalizeThemeId(theme);
 }
 
 function themeIdFromPreference(theme: ThemePreference): string {
@@ -479,17 +479,17 @@ function themeIdFromPreference(theme: ThemePreference): string {
 }
 
 function legacyThemeMode(theme: ThemePreference): ThemeAppearance | null {
-  return theme === LEGACY_T4_CHAT_DARK_THEME_ID ? "dark" : null;
+  return theme === LEGACY_N9_CHAT_DARK_THEME_ID ? "dark" : null;
 }
 
 export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors {
   if (appearance === "dark") {
     return (standardDarkThemeColors ??= decodeThemeColors({
-      ...T4_CODE_DARK_THEME_COLORS,
+      ...N9_CODE_DARK_THEME_COLORS,
       canvas: "#000000",
     }));
   }
-  return (standardLightThemeColors ??= decodeThemeColors(T4_CODE_LIGHT_THEME_COLORS));
+  return (standardLightThemeColors ??= decodeThemeColors(N9_CODE_LIGHT_THEME_COLORS));
 }
 
 // index.css paints the light bubble a step darker than the shared palette mobile uses.
@@ -1073,7 +1073,7 @@ function standardMutedThemeText(
 }
 
 function getDefaultThemeColors(appearance: ThemeAppearance): ThemeColors {
-  return appearance === "dark" ? T4_CHAT_THEME.variants!.dark! : T4_CHAT_THEME.colors;
+  return appearance === "dark" ? N9_CHAT_THEME.variants!.dark! : N9_CHAT_THEME.colors;
 }
 
 export function updateThemeColorFamily(

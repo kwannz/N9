@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@n9tools/contracts";
 import type { HtmlRenderReference } from "@n9tools/shared/htmlRender";
 import { stableStringify } from "@n9tools/shared/relaySigning";
-import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolId } from "@n9tools/shared/n9McpToolPresentation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -43,7 +43,7 @@ interface KeptToolResult {
 }
 
 /** What one of N9's own MCP tools is asking the person behind a thread to approve. */
-export interface T4ApprovalRequest {
+export interface N9ApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
@@ -52,7 +52,7 @@ export interface T4ApprovalRequest {
 }
 
 /** A request N9 is waiting on, and what the person answered once an adapter has shown it. */
-export interface KeptApprovalRequest extends T4ApprovalRequest {
+export interface KeptApprovalRequest extends N9ApprovalRequest {
   readonly id: string;
   readonly approved?: boolean | undefined;
 }
@@ -118,7 +118,7 @@ export class McpProviderSessions extends Context.Service<
     // forgets it: two calls may ask the same thing at once, and one may outlive its session.
     readonly recordApprovalRequest: (
       threadId: ThreadId,
-      request: T4ApprovalRequest,
+      request: N9ApprovalRequest,
     ) => Effect.Effect<string>;
     readonly findApprovalRequest: (
       threadId: ThreadId,
@@ -370,7 +370,7 @@ const make = Effect.gen(function* () {
     recordToolResult: Effect.fn("McpProviderSessions.recordToolResult")(
       function (threadId, toolName, input, output, options) {
         const providerSessionId = options?.providerSessionId;
-        const canonicalTool = resolveT4McpToolId(toolName) ?? toolName;
+        const canonicalTool = resolveN9McpToolId(toolName) ?? toolName;
         const entry: KeptToolResult = {
           toolName: canonicalTool,
           inputHash: hashToolInput(input),
@@ -407,7 +407,7 @@ const make = Effect.gen(function* () {
     ),
     takeToolResult: Effect.fn("McpProviderSessions.takeToolResult")(
       function (threadId, toolName, input, reported) {
-        const canonicalTool = resolveT4McpToolId(toolName) ?? toolName;
+        const canonicalTool = resolveN9McpToolId(toolName) ?? toolName;
         return Ref.modify(store, (current) => {
           const state = current.toolResultState;
           const kept = state.entries.get(threadId) ?? [];

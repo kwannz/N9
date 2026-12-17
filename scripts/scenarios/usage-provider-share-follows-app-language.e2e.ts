@@ -5,21 +5,21 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "A provider's token share follows the Usage page language",
   WEB,
-  async ({ t4, app, screen }) => {
-    const project = await t4.project("usage-demo");
+  async ({ n9, app, screen }) => {
+    const project = await n9.project("usage-demo");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const timestamp = DateTime.formatIso(yield* DateTime.now);
-        const piSessions = path.join(T4_HOME, "pi-history");
-        const codexHome = path.join(T4_HOME, "usage-codex");
+        const piSessions = path.join(N9_HOME, "pi-history");
+        const codexHome = path.join(N9_HOME, "usage-codex");
         const codexSessions = path.join(codexHome, "sessions");
         const jsonLines = (entries: readonly unknown[]) =>
           entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
@@ -58,8 +58,8 @@ test(
             },
           ]),
         );
-        const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
-        const binaryPath = path.join(T4_HOME, "bin", "no-model");
+        const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
+        const binaryPath = path.join(N9_HOME, "bin", "no-model");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -91,11 +91,11 @@ test(
         });
       }).pipe(Effect.scoped),
     );
-    await t4.open("/settings/general");
+    await n9.open("/settings/general");
     await screen.getByLabel("Language", { exact: true }).tap();
     await screen.getByText("Français", { exact: true }).tap();
     await screen.getByLabel("Langue", { exact: true }).waitFor();
-    await t4.open("/usage");
+    await n9.open("/usage");
     const usage = screen.getByRole("dialog", "Utilisation");
     await usage.getByRole("button", "Tokens", { exact: true }).tap();
     const share = usage.getByText(/^12[.,]5\s?% des tokens · 0,02\s?\$/);

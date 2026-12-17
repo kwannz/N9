@@ -158,7 +158,7 @@ export default function SideThreadPane(props: {
     environmentThreadStateAtom(parentRef.environmentId, threadId),
   );
   const poppedOut = useThreadPopout(threadRef) !== undefined;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
   useEffect(() => {
     // A popped-out thread is not shown here, so its panel actions stay its own.
     if (poppedOut) return;
@@ -205,9 +205,9 @@ export default function SideThreadPane(props: {
       ? scopeThreadRef(parentRef.environmentId, ownerParentId)
       : parentRef;
   const ownerParentProjection = useQuietThreadProjection(ownerParentRef)?.projection;
-  const panelHasT4BotsSurface = useRightPanelStore((state) =>
+  const panelHasN9BotsSurface = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(parentRef)).surfaces.some(
-      (surface) => surface.kind === "t4-bots",
+      (surface) => surface.kind === "n9-bots",
     ),
   );
   const panelHasSubagentsSurface = useRightPanelStore((state) =>
@@ -218,7 +218,7 @@ export default function SideThreadPane(props: {
   const sideThreadKind = sideThreadKindOf(threadMeta);
   const isSideChat = sideThreadKind === "side-chat";
   const isSubagent = sideThreadKind === "subagent" || sideThreadKind === "provider-subagent";
-  const needsRoomMembership = !isSideChat && !isSubagent && !panelHasT4BotsSurface;
+  const needsRoomMembership = !isSideChat && !isSubagent && !panelHasN9BotsSurface;
   const rooms = useEnvironmentQueryData(
     needsRoomMembership
       ? roomEnvironment.list({ environmentId: parentRef.environmentId, input: {} })
@@ -228,10 +228,10 @@ export default function SideThreadPane(props: {
     rooms?.rooms.some((summary) =>
       summary.members.some((member) => member.threadId === threadId),
     ) ?? false;
-  const isT4BotsThread =
+  const isN9BotsThread =
     threadMeta === null
-      ? panelHasT4BotsSurface
-      : !isSideChat && !isSubagent && (panelHasT4BotsSurface || isRoomMemberThread);
+      ? panelHasN9BotsSurface
+      : !isSideChat && !isSubagent && (panelHasN9BotsSurface || isRoomMemberThread);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
@@ -380,15 +380,15 @@ export default function SideThreadPane(props: {
         : isSubagent
           ? formatSubagentDisplayTitle(thread.title)
           : thread.title;
-  const backToT4Bots = isT4BotsThread
+  const backToN9Bots = isN9BotsThread
     ? () => {
         const hostRef = rightPanelHostRef(parentRef);
         const store = useRightPanelStore.getState();
         const panel = selectThreadRightPanelState(store.byThreadKey, hostRef);
-        if (panel.surfaces.some((current) => current.kind === "t4-bots")) {
-          store.activateSurface(hostRef, "t4-bots");
+        if (panel.surfaces.some((current) => current.kind === "n9-bots")) {
+          store.activateSurface(hostRef, "n9-bots");
         } else {
-          store.open(hostRef, "t4-bots");
+          store.open(hostRef, "n9-bots");
         }
       }
     : undefined;
@@ -443,10 +443,10 @@ export default function SideThreadPane(props: {
       ) : (
         <SubagentPaneHeader
           title={title}
-          backLabel={isT4BotsThread ? gt`Back to N9 Bots` : undefined}
+          backLabel={isN9BotsThread ? gt`Back to N9 Bots` : undefined}
           onBackToSubagents={
-            isT4BotsThread
-              ? backToT4Bots
+            isN9BotsThread
+              ? backToN9Bots
               : isSubagent || (threadMeta === null && panelHasSubagentsSurface)
                 ? props.onBackToSubagents
                 : undefined

@@ -1,5 +1,5 @@
 ---
-# Publishes this page at t4.codes/docs.
+# Publishes this page at n9.codes/docs.
 slug: index
 ---
 
@@ -9,7 +9,7 @@ Welcome to N9. This guide explains how N9 works, what you need before starting, 
 
 ## How N9 works
 
-N9 is an open-source control plane for coding agents. It gives the coding agents already installed on your computer (or server) one fast, unified interface across **desktop**, **web** (`app.t4.codes` or local), and **mobile** (iOS and Android).
+N9 is an open-source control plane for coding agents. It gives the coding agents already installed on your computer (or server) one fast, unified interface across **desktop**, **web** (`app.n9.codes` or local), and **mobile** (iOS and Android).
 
 ![Desktop, web, and phone clients connect to the N9 server on your host, which drives the coding agents installed there; agents talk directly to your provider](./images/how-it-works.svg)
 
@@ -23,9 +23,9 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 
 ## Prerequisites and expectations
 
-- **Bring your own subscription, or use NOEXP**: You need at least **one installed, authenticated provider** on the host machine before starting a thread (Codex via ChatGPT and Google Antigravity can install and sign in directly from N9). No subscription? [Sign in to NOEXP](./noexp.md), a prepaid model gateway, and N9 sets the providers up for you.
-- **Code stays on your machine**: Your code and prompts go directly from your host machine to your chosen provider (NOEXP's gateway, if you use NOEXP)—never through N9 servers.
-- **Your host must stay awake**: Your phone and `app.t4.codes` are remote controls. If the host machine sleeps or shuts down, agents pause until it wakes. Use the [background service](./background-service.md) for always-on hosts.
+- **Bring your own subscription, or use Berserk**: You need at least **one installed, authenticated provider** on the host machine before starting a thread (Codex via ChatGPT and Google Antigravity can install and sign in directly from N9). No subscription? [Sign in to Berserk](./berserk.md), a prepaid model gateway, and N9 sets the providers up for you. [NOEXP](./noexp.md) works the same way.
+- **Code stays on your machine**: Your code and prompts go directly from your host machine to your chosen provider (Berserk's or NOEXP's gateway, if you use one)—never through N9 servers.
+- **Your host must stay awake**: Your phone and `app.n9.codes` are remote controls. If the host machine sleeps or shuts down, agents pause until it wakes. Use the [background service](./background-service.md) for always-on hosts.
 - **Git is optional but unlocks the best features**: Branching, isolated worktrees, turn diffs, and one-click PRs require a Git repository (and a signed-in host CLI or token for PRs/issues).
 - **No local-model focus**: N9 is designed for frontier coding agents (though OpenAI-compatible local endpoints like Ollama can be used for lightweight [text generation](./text-generation.md) like thread titles).
 - **Device vs. server settings**: Appearance, keybinding preferences, and saved PR views live per device; provider configs, thread rules, worktree cleanup, and scheduled tasks live on each server environment (with per-project overrides).
@@ -33,7 +33,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 ## Quickstart
 
 1. **Install N9** on the machine where your agents will run ([Install N9](./install.md)).
-2. **Set up at least one agent** via the [Welcome page](./welcome-page.md) or **Settings → Providers** (for example, `claude auth login` or `codex login`), or [sign in to NOEXP](./noexp.md).
+2. **Set up at least one agent** via the [Welcome page](./welcome-page.md) or **Settings → Providers** (for example, `claude auth login` or `codex login`), or [sign in to Berserk](./berserk.md).
 3. **Open or clone a project** and start a thread ([Working with threads](./thread-sidebar.md)).
 4. **Optional — connect your phone or another computer**: Run `n9 up` on the host or enable **N9 Connect** in **Settings → Sharing & access** ([Remote access](./remote-access.md)).
 
@@ -75,7 +75,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 ### Projects, automation & customization
 
 - [Settings and project overrides](./project-settings.md) — Scope inheritance, pinning/archiving projects, worktree cleanup, scheduled tasks, and webhooks.
-- [Project configuration (`t4.json`) and actions](./t4-json.md) — Checked-in repo config, setup/dev/settle scripts, and schema reference.
+- [Project configuration (`n9.json`) and actions](./n9-json.md) — Checked-in repo config, setup/dev/settle scripts, and schema reference.
 - [Projects with several repositories](./multi-repo-projects.md) — Multi-repo folders, external folders, submodules, and custom worktree layouts.
 - [Workflows](./workflows.md) — Durable multi-stage TypeScript workflows (Labs) with schedules, webhooks, and approvals.
 - [Text generation models](./text-generation.md) — Fast/cheap API models for titles, commits, PR descriptions, and voice cleanup.
@@ -87,7 +87,8 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 
 ### Providers
 
-- [NOEXP](./noexp.md) — Recommended prepaid models: sign in once and N9 sets up Claude Code, Codex, and N9 Harness per group.
+- [Berserk](./berserk.md) — Recommended prepaid models: sign in once and N9 sets up Claude Code, Codex, and N9 Harness per group.
+- [NOEXP](./noexp.md) — An alternative prepaid gateway that works the same way.
 - [Codex](./providers-codex.md) — ChatGPT sign-in, CLI/shadow-home multi-account, image generation, async questions, Daybreak.
 - [Claude](./providers-claude.md) — Multi-account `CLAUDE_CONFIG_DIR`, idle compaction, skills, MCP OAuth, Claude in Chrome, OpenRouter.
 - [Grok Build](./providers-grok.md) — SDK sign-in, existing threads, MCP/plugins, and permissions.
@@ -95,7 +96,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 - [OpenCode](./providers-opencode.md) — OpenCode 1.x/2.x, local vs. external servers, compaction, and approvals.
 - [Kiro](./providers-kiro.md) — Kiro CLI V3, custom agents, and permissions.
 - [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
-- [N9 Harness](./providers-t4.md) — Run a custom OpenAI- or Anthropic-compatible endpoint on the Pi runtime (Labs).
+- [N9 Harness](./providers-n9.md) — Run a custom OpenAI- or Anthropic-compatible endpoint on the Pi runtime (Labs).
 - [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
 - [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.
@@ -103,7 +104,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 ### Remote, mobile & integrations
 
 - [Remote access](./remote-access.md) — N9 Connect, LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
-- [N9 Connect troubleshooting](./t4-connect-troubleshooting.md) — Diagnosing tunnel, port 7844, DNS, clock, and account errors.
+- [N9 Connect troubleshooting](./n9-connect-troubleshooting.md) — Diagnosing tunnel, port 7844, DNS, clock, and account errors.
 - [Mobile notifications](./mobile-notifications.md) — Push alerts, iOS Live Activities/widgets, and Android Live Updates.
 - [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to N9 over MCP, plus `n9 thread` host scripting.

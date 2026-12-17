@@ -84,7 +84,7 @@ const AUTH = {
   policy: "remote-reachable",
   bootstrapMethods: ["one-time-token"],
   sessionMethods: ["dpop-access-token"],
-  sessionCookieName: "t4_session",
+  sessionCookieName: "n9_session",
 } satisfies AuthSessionState["auth"];
 const SESSION = {
   authenticated: true,

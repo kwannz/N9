@@ -26,7 +26,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
 /** Machines asking to join this account through `n9 connect --for`. Hidden when there are none. */
-export function T4ConnectHostRequests() {
+export function N9ConnectHostRequests() {
   const gt = useGT();
   const m = useMessages();
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
@@ -52,8 +52,8 @@ export function T4ConnectHostRequests() {
   const list = requests.data ?? [];
   if (list.length === 0 && !requests.error) return null;
   return (
-    <section className="border-t py-4" aria-labelledby="t4-connect-host-requests">
-      <h3 id="t4-connect-host-requests" className="text-sm font-medium text-foreground">
+    <section className="border-t py-4" aria-labelledby="n9-connect-host-requests">
+      <h3 id="n9-connect-host-requests" className="text-sm font-medium text-foreground">
         <T>Machines waiting to join</T>
       </h3>
       {requests.error ? (

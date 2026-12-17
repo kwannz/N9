@@ -346,7 +346,7 @@ describe("MCP app tool output", () => {
   it("shows the tool result, not the app wrapper", () => {
     const text = "Notice\nview\tcount\n/home\t42";
     const item = toolItem({
-      t4McpApp: {
+      n9McpApp: {
         attachmentId: "app-html",
         server: "repro",
         tool: "aggregate_rum_events",

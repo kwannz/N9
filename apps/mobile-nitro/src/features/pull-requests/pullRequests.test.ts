@@ -36,7 +36,7 @@ import {
 
 const projectId = ProjectId.make("project");
 
-function entry(number: number, updatedAt: string, repository = "t4/code"): PullRequestListEntry {
+function entry(number: number, updatedAt: string, repository = "n9/code"): PullRequestListEntry {
   return {
     provider: SourceControlProviderKind.make("github"),
     host: "github.com",
@@ -183,13 +183,13 @@ describe("pull request list pagination and stats cache", () => {
     const pr2 = entry(2, "2026-11-01T00:00:00Z");
     const listed = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, [pr1, pr2]);
     const statsInput = {
-      refs: [{ projectId, host: "github.com", repository: "t4/code", number: 1 }],
+      refs: [{ projectId, host: "github.com", repository: "n9/code", number: 1 }],
     };
     const cached = withAnsweredPullRequestStats(listed.cache, statsInput, [
       {
         projectId,
         host: "github.com",
-        repository: "t4/code",
+        repository: "n9/code",
         number: 1,
         additions: 12,
         deletions: 4,

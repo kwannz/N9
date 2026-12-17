@@ -66,7 +66,7 @@ export function createOlderSettledShelfHooks(bindings: OlderSettledShelfBindings
     );
     const shelfKey = JSON.stringify(shelfScopes);
     const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
-    // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown
+    // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown
     useEffect(() => {
       const releases = (JSON.parse(shelfKey) as typeof shelfScopes).flatMap(({ scope, pages }) =>
         pages === 0
@@ -134,7 +134,7 @@ export function createOlderSettledShelfHooks(bindings: OlderSettledShelfBindings
       visibleCount: shelf.visibleCount,
     });
     const { grow, pages } = shelf;
-    // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- requests more older settled pages when the listed threads cannot fill the visible count
+    // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- requests more older settled pages when the listed threads cannot fill the visible count
     useEffect(() => {
       if (wanted !== pages) grow(wanted);
     }, [wanted, pages, grow]);

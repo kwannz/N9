@@ -13,7 +13,7 @@ import {
   useRightPanelStore,
 } from "./rightPanelStore";
 
-const ROOMS_LABS_STORAGE_KEY = "t4code:rooms-labs-enabled";
+const ROOMS_LABS_STORAGE_KEY = "n9code:rooms-labs-enabled";
 
 function roomsLabsEnabled(): boolean {
   return readLocalStorageValue(ROOMS_LABS_STORAGE_KEY, true, Schema.Boolean);
@@ -35,7 +35,7 @@ export function planNextReopen(
 ): { drop: ClosedViewEntry[]; restore: ClosedViewEntry | null } {
   const drop: ClosedViewEntry[] = [];
   for (const entry of entries) {
-    if (entry.kind === "panel-tab" && entry.surface.kind === "t4-bots" && !roomsLabsEnabled()) {
+    if (entry.kind === "panel-tab" && entry.surface.kind === "n9-bots" && !roomsLabsEnabled()) {
       drop.push(entry);
       continue;
     }
@@ -180,9 +180,9 @@ export async function reopenClosedView(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
-    case "t4-bots":
+    case "n9-bots":
       if (!roomsLabsEnabled()) return false;
-      panels.open(ref, "t4-bots");
+      panels.open(ref, "n9-bots");
       break;
     case "workflow-run":
       return false;

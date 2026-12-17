@@ -29,8 +29,8 @@ const passing: ProbeObservations = {
   },
   C2: {
     submitAttempts: [
-      { tool: "t4_submit_output", valid: false },
-      { tool: "t4_submit_output", valid: true },
+      { tool: "n9_submit_output", valid: false },
+      { tool: "n9_submit_output", valid: true },
     ],
     usage: { durationMs: 20, tokens: 8 },
   },

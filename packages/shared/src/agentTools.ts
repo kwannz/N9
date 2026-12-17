@@ -10,7 +10,7 @@ export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: str
 }
 
 /** Whether N9 itself gives agents a server named `name`, on the environment or in any project. */
-export function isT4McpServer(
+export function isN9McpServer(
   settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
   name: string,
 ): boolean {
@@ -33,7 +33,7 @@ export function isAgentMcpServerOff(
   >,
   name: string,
 ): boolean {
-  return settings.disabledAgentMcpServers.includes(name) && !isT4McpServer(settings, name);
+  return settings.disabledAgentMcpServers.includes(name) && !isN9McpServer(settings, name);
 }
 
 function switchesEqual(

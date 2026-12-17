@@ -18,8 +18,8 @@ describe("add project shared logic", () => {
     expect(normalizePastedCloneUrl("imputnet/helium")).toBe(
       "https://github.com/imputnet/helium.git",
     );
-    expect(normalizePastedCloneUrl("  pingdotgg/t4code  ")).toBe(
-      "https://github.com/pingdotgg/t4code.git",
+    expect(normalizePastedCloneUrl("  pingdotgg/n9code  ")).toBe(
+      "https://github.com/pingdotgg/n9code.git",
     );
   });
 
@@ -45,12 +45,12 @@ describe("add project shared logic", () => {
 
   it("clones the repository when given a page URL copied from the browser", () => {
     for (const [pageUrl, pageRoute, repository] of [
-      ["https://github.com/pingdotgg/t4code/tree/main", "/tree/", "t4code"],
+      ["https://github.com/pingdotgg/n9code/tree/main", "/tree/", "n9code"],
       ["https://gitlab.com/gitlab-org/gitlab-runner/-/tree/main", "/-/", "gitlab-runner"],
-      ["https://git.cafe/pingdotgg/t4code/tree/main", "/tree/", "t4code"],
+      ["https://git.cafe/pingdotgg/n9code/tree/main", "/tree/", "n9code"],
       ["https://gitlab.example.test/g/p/-/blob/main/src/branch/x", "/-/", "p"],
       ["https://code.company.test/g/p/-/tree/main", "/-/", "p"],
-      ["https://github.com/pingdotgg/t4code/tree/release.git", "/tree/", "t4code"],
+      ["https://github.com/pingdotgg/n9code/tree/release.git", "/tree/", "n9code"],
     ] as const) {
       const cloneUrl = normalizePastedCloneUrl(pageUrl);
       expect(cloneUrl).not.toContain(pageRoute);

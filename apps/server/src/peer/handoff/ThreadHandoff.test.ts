@@ -109,7 +109,7 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
 const makeRepos = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-thread-handoff-" });
+  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-thread-handoff-" });
   const origin = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
   yield* fileSystem.makeDirectory(seed);
@@ -313,7 +313,7 @@ const makeLaptop = (
       Layer.provideMerge(
         ServerSecretStore.layer.pipe(
           Layer.provideMerge(
-            ServerConfig.layerTest(process.cwd(), { prefix: "t4-handoff-laptop-" }),
+            ServerConfig.layerTest(process.cwd(), { prefix: "n9-handoff-laptop-" }),
           ),
         ),
       ),
@@ -332,7 +332,7 @@ const makeLaptop = (
                 call: (scope, tool, environmentId, input) =>
                   peer.call(scope, tool, environmentId, input).pipe(
                     Effect.tap(() =>
-                      tool.name === "t4_thread_import"
+                      tool.name === "n9_thread_import"
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -769,7 +769,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       );
       expect(reports?.role).toBe("assistant");
       expect(reports?.text).toContain("(interrupted)");
-      const branch = `t4code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
+      const branch = `n9code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
       expect(there.thread.movedSubagentBranches).toEqual([branch]);
       const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
       expect(first?.text).toContain(`${branch} (Git LFS pointers)`);
@@ -793,7 +793,7 @@ it.live("a thread outside git does not arrive without its files", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-thread-handoff-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-thread-handoff-" });
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");
       yield* fileSystem.makeDirectory(laptopFolder);
@@ -918,8 +918,8 @@ it.live("a worktree thread is held to its own task folder's repositories", () =>
       const taskRoot = path.join(root, "task");
       const taskApp = path.join(taskRoot, "app");
       const taskLib = path.join(taskRoot, "lib");
-      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "t4/task", taskApp]);
-      yield* git(laptopLib, ["worktree", "add", "--quiet", "-b", "t4/task", taskLib]);
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "n9/task", taskApp]);
+      yield* git(laptopLib, ["worktree", "add", "--quiet", "-b", "n9/task", taskLib]);
       const taskFolder: TaskFolder = {
         root: taskRoot,
         projectId: ProjectId.make("project:laptop"),
@@ -1623,7 +1623,7 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-thread-handoff-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-thread-handoff-" });
       // A folder with no commit: the move is refused only once it departs.
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");

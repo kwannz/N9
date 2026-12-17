@@ -1,9 +1,8 @@
 {
-  "name": "t4",
-  "version": "0.1.16",
+  "name": "n9",
+  "version": "0.1.0",
   "bin": {
-    "n9": "./dist/bin.mjs",
-    "t4": "./dist/bin.mjs"
+    "n9": "./dist/bin.mjs"
   },
   "files": [
     "dist"
@@ -47,9 +46,9 @@
     "@n9tools/provider-fx": "workspace:*",
     "@n9tools/provider-kiro": "workspace:*",
     "@n9tools/provider-muse": "workspace:*",
+    "@n9tools/provider-n9": "workspace:*",
     "@n9tools/provider-opencode": "workspace:*",
     "@n9tools/provider-pi": "workspace:*",
-    "@n9tools/provider-t4": "workspace:*",
     "@n9tools/pstack": "workspace:*",
     "@n9tools/source-control-azure-devops": "workspace:*",
     "@n9tools/source-control-bitbucket": "workspace:*",

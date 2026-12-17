@@ -68,17 +68,17 @@ const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntr
  * No thread's own MCP servers are allowed, since these threads have none.
  */
 const mcpRules = (name: string) => [
-  { action: "t4-code-*", resource: "*", effect: "deny" },
+  { action: "n9-code-*", resource: "*", effect: "deny" },
   {
-    action: `t4-code-${NodeCrypto.createHash("sha256").update(`thread:${name}`).digest("hex").slice(0, 16)}_*`,
+    action: `n9-code-${NodeCrypto.createHash("sha256").update(`thread:${name}`).digest("hex").slice(0, 16)}_*`,
     resource: "*",
     effect: "allow",
   },
-  { action: "t4u-*", resource: "*", effect: "deny" },
+  { action: "n9u-*", resource: "*", effect: "deny" },
 ];
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
 
-const t4Rules = (name: string) => [...FULL_ACCESS, ...mcpRules(name)];
+const n9Rules = (name: string) => [...FULL_ACCESS, ...mcpRules(name)];
 
 const BUILD_PATHS = [
   {
@@ -150,7 +150,7 @@ const sessionInfo = (directory: string, permissions: ReadonlyArray<unknown>, tit
 });
 
 const instructionsWritten: ReadonlyArray<ProviderReplayEntry> = [
-  out("session.instructions.entry.put", { sessionID: SESSION, key: "t4-code", value: "<any>" }),
+  out("session.instructions.entry.put", { sessionID: SESSION, key: "n9-code", value: "<any>" }),
   reply("session.instructions.entry.put", null),
 ];
 
@@ -196,7 +196,7 @@ const catalogModel = (id: string, name: string) => ({
 const createdSession = (
   directory: string,
   name: string,
-  permissions: ReadonlyArray<unknown> = t4Rules(name),
+  permissions: ReadonlyArray<unknown> = n9Rules(name),
 
   narrows = false,
 ): ReadonlyArray<ProviderReplayEntry> => [
@@ -322,7 +322,7 @@ describe("OpenCode 2 through the orchestrator", () => {
             ...answeredPrompt("FIRST"),
 
             out("session.get", { sessionID: SESSION }),
-            reply("session.get", sessionInfo(cwd, t4Rules(name), name)),
+            reply("session.get", sessionInfo(cwd, n9Rules(name), name)),
             out("session.switchModel", {
               sessionID: SESSION,
               model: { providerID: "opencode", id: "mimo-v2.6-flash-free" },
@@ -381,7 +381,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           ...answeredPrompt("FIRST"),
 
           out("session.get", { sessionID: SESSION }),
-          reply("session.get", sessionInfo(cwd, t4Rules(name), name)),
+          reply("session.get", sessionInfo(cwd, n9Rules(name), name)),
           out("agent.list", "<any>"),
           reply("agent.list", agentList(cwd)),
           out("session.update", { sessionID: SESSION, permissions: autoEditRules(name) }),
@@ -390,7 +390,7 @@ describe("OpenCode 2 through the orchestrator", () => {
 
           out("session.get", { sessionID: SESSION }),
           reply("session.get", sessionInfo(cwd, autoEditRules(name), name)),
-          out("session.update", { sessionID: SESSION, permissions: t4Rules(name) }),
+          out("session.update", { sessionID: SESSION, permissions: n9Rules(name) }),
           reply("session.update", null),
           ...answeredPrompt("THIRD"),
         ],
@@ -428,7 +428,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           ...answeredPrompt("PLANNED"),
           out("session.get", { sessionID: SESSION }),
           reply("session.get", sessionInfo(cwd, planRules(name), name)),
-          out("session.update", { sessionID: SESSION, permissions: t4Rules(name) }),
+          out("session.update", { sessionID: SESSION, permissions: n9Rules(name) }),
           reply("session.update", null),
           out("session.switchAgent", { sessionID: SESSION, agent: "build" }),
           reply("session.switchAgent", null),

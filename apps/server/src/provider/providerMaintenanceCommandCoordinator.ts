@@ -24,7 +24,7 @@ class MachineLockError extends Schema.TaggedError<MachineLockError>()("MachineLo
   cause: Schema.Defect(),
 }) {}
 
-const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "t4code-provider-updates");
+const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "n9code-provider-updates");
 
 const machineLockFile = (lockKey: string) =>
   NodePath.join(
@@ -60,7 +60,7 @@ const withMachineLock = <A, E, R>(
     // A compromised lease rejects on release; the update has already finished by then.
     (release) => Effect.promise(() => release().catch(() => undefined)),
   ).pipe(
-    // oxlint-disable-next-line t4code/no-unbounded-retry -- lock wait: retries only while another server holds the update lock; ends when it is released or its lease goes stale
+    // oxlint-disable-next-line n9code/no-unbounded-retry -- lock wait: retries only while another server holds the update lock; ends when it is released or its lease goes stale
     Effect.retry({ while: (error) => error.held, schedule: Schedule.spaced("1 second") }),
     Effect.catch((error) =>
       Effect.logWarning("Could not lock provider update across servers", {

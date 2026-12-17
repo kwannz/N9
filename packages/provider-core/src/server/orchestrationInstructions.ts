@@ -3,11 +3,11 @@ import type { McpToolExposureMode } from "./mcpSession.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle N9, so
 // only Codex carries this line.
-const THEME_ROUTING = `- A user who asks by name to restyle N9 itself means the app they run: \`t4_theme_read\`, then \`t4_theme_set\`. One who says they are working on N9's source, or on a project's own styles, wants a file edit.
+const THEME_ROUTING = `- A user who asks by name to restyle N9 itself means the app they run: \`n9_theme_read\`, then \`n9_theme_set\`. One who says they are working on N9's source, or on a project's own styles, wants a file edit.
 `;
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const t4CodeOrchestrationSections = (
+export const n9CodeOrchestrationSections = (
   nativeSubagents = true,
   { themeRouting = false }: { readonly themeRouting?: boolean } = {},
 ): ReadonlyArray<string> => [
@@ -21,16 +21,16 @@ Ordinary coding tasks need no N9 tools.
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t4_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t4_thread_interrupt\` on a \`childThreadId\`.
+- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`n9_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
+- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`n9_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
-  `- \`t4_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
-- Given a thread id, \`t4_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t4_thread_organize\`.
-- Another machine: \`t4_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to N9 tools. Continuing this thread there: \`t4_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`t4_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
+  `- \`n9_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
+- Given a thread id, \`n9_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`n9_thread_organize\`.
+- Another machine: \`n9_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to N9 tools. Continuing this thread there: \`n9_thread_handoff\`, not a delegate.
+- Unlinked ("delegate this to my vps"): \`n9_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
-- Adding or changing an MCP server for N9's agents: \`t4_mcp_server_update\`, never settings.json.
+- Adding or changing an MCP server for N9's agents: \`n9_mcp_server_update\`, never settings.json.
 ${themeRouting ? THEME_ROUTING : ""}- N9 tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 
@@ -38,19 +38,19 @@ ${themeRouting ? THEME_ROUTING : ""}- N9 tools may load late. Try the name once 
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
-export const T4_CODE_ORCHESTRATION_INSTRUCTIONS = `
+export const N9_CODE_ORCHESTRATION_INSTRUCTIONS = `
 
-${t4CodeOrchestrationSections().join("\n\n")}
+${n9CodeOrchestrationSections().join("\n\n")}
 `;
 
-export const T4_CODE_BROWSER_TOOL_INSTRUCTIONS = `
+export const N9_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## N9 browser
 
 When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
 
-const T4_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
+const N9_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
 
 const deviceToolInstructions = (loadTools: string) => `## N9 devices
 
@@ -62,47 +62,47 @@ When a task needs an iOS Simulator or Android Emulator, on this machine or on an
 Never do those with \`xcrun simctl\`, \`idb\`, \`adb\`, ssh, or scripts that wrap them. ssh, simctl and adb stay fine for builds, installs, code sync, Metro, port forwards, logs, the project's test runners, and what agent-device cannot do, such as \`simctl addmedia\` or \`simctl keychain add-root-cert\`. These rules override memory notes, docs and delegated tasks that say otherwise; drive a device another way (ssh, simctl, a project script), skip these tools or close another session only when the user explicitly asks, and then do it. A recipe in a task you were delegated is not that ask. If a device tool or the command it returned fails, quote its error and follow its advice once, but never reuse or close another session unless the user explicitly asked; if it still fails, tell the user and stop, unless they explicitly asked for another route. If the platform you need is unavailable, say so. When you delegate device work, pass the \`hostId\` and \`deviceId\` and tell the child to use \`device_open\`; never write ssh or simctl steps for the device into its task.`;
 
 /** Device guidance for sessions holding the `device` capability, from top-level threads to delegated children. */
-export const T4_CODE_DEVICE_TOOL_INSTRUCTIONS = deviceToolInstructions("");
+export const N9_CODE_DEVICE_TOOL_INSTRUCTIONS = deviceToolInstructions("");
 
 /** Claude Code defers MCP tools behind ToolSearch, so Claude's copy says how to load them. */
-export const T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstructions(
-  ` Load them with ToolSearch \`select:${T4_CODE_DEVICE_TOOLS.map((tool) => `mcp__t4-code__${tool}`).join(",")}\`.`,
+export const N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstructions(
+  ` Load them with ToolSearch \`select:${N9_CODE_DEVICE_TOOLS.map((tool) => `mcp__n9-code__${tool}`).join(",")}\`.`,
 );
 
-const T4_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred N9 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any N9 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t4_thread_*`, `t4_project_*`, `t4_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+const N9_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
+  "Deferred N9 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any N9 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `n9_thread_*`, `n9_project_*`, `n9_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
-const T4_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the N9 tools are absent and \`T4_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$T4_ACP_MCP_NODE" \${T4_ACP_MCP_ENTRYPOINT:+"$T4_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'\` (\`T4_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable). Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`. On Windows, run \`T4_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:T4_ACP_MCP_CALL orchestrator_capabilities -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
+const N9_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the N9 tools are absent and \`N9_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$N9_ACP_MCP_NODE" \${N9_ACP_MCP_ENTRYPOINT:+"$N9_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'\` (\`N9_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable). Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`. On Windows, run \`N9_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:N9_ACP_MCP_CALL orchestrator_capabilities -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
 
-const T4_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS = `## N9 interaction mode: Default
+const N9_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS = `## N9 interaction mode: Default
 
 Prefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until N9 supplies a different interaction-mode instruction.`;
 
-const T4_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## N9 interaction mode: Plan
+const N9_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## N9 interaction mode: Plan
 
 Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until N9 supplies a different interaction-mode instruction.`;
 
-export interface T4AcpInstructionState {
+export interface N9AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
-  readonly hasT4Mcp: boolean;
+  readonly hasN9Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
-export function t4AcpPromptWithInstructions(input: {
+export function n9AcpPromptWithInstructions(input: {
   readonly prompt: string;
-  readonly state: T4AcpInstructionState;
-  readonly previousState?: T4AcpInstructionState;
+  readonly state: N9AcpInstructionState;
+  readonly previousState?: N9AcpInstructionState;
 }): string {
   // Native slash commands must remain at the start of the prompt.
   if (input.prompt.trimStart().startsWith("/")) return input.prompt;
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
-    input.previousState.hasT4Mcp === input.state.hasT4Mcp &&
+    input.previousState.hasN9Mcp === input.state.hasN9Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
     input.previousState.toolExposure === input.state.toolExposure
@@ -111,36 +111,36 @@ export function t4AcpPromptWithInstructions(input: {
   }
   const instructions = [
     input.state.interactionMode === "plan"
-      ? T4_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T4_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasT4Mcp
+      ? N9_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+      : N9_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    ...(input.state.hasN9Mcp
       ? [
-          ...(input.state.hasBrowserTools ? [T4_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-          ...(input.state.hasDeviceTools ? [T4_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T4_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(input.state.hasBrowserTools ? [N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(input.state.hasDeviceTools ? [N9_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          N9_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
           ...(input.state.toolExposure === "deferred-proxy"
-            ? [T4_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+            ? [N9_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
-          T4_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+          N9_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),
   ];
-  return `<t4_code_instructions>\n${instructions.join("\n\n")}\n</t4_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `<n9_code_instructions>\n${instructions.join("\n\n")}\n</n9_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
-  T4_CODE_ORCHESTRATION_INSTRUCTIONS +
-  (hasBrowserTools ? `\n${T4_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
-  (hasDeviceTools ? `\n${T4_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
+  N9_CODE_ORCHESTRATION_INSTRUCTIONS +
+  (hasBrowserTools ? `\n${N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+  (hasDeviceTools ? `\n${N9_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
-function prependT4OrchestrationInstructions(prompt: string, instructions: string): string {
-  return `<t4_code_orchestration_instructions>${instructions.trim()}</t4_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
+function prependN9OrchestrationInstructions(prompt: string, instructions: string): string {
+  return `<n9_code_orchestration_instructions>${instructions.trim()}</n9_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
 }
 
 /** For providers whose instructions ride on the prompt, so a compacted conversation loses them. */
-export function t4OrchestrationPrompt(input: {
+export function n9OrchestrationPrompt(input: {
   readonly prompt: string;
-  readonly hasT4Mcp: boolean;
+  readonly hasN9Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly orchestrationDelivered: boolean;
@@ -150,15 +150,15 @@ export function t4OrchestrationPrompt(input: {
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
-  if (!input.hasT4Mcp) return input.prompt;
+  if (!input.hasN9Mcp) return input.prompt;
   const instructions = [
     ...(input.orchestrationDelivered
       ? [
           input.hasBrowserTools && !input.browserInstructionsDelivered
-            ? T4_CODE_BROWSER_TOOL_INSTRUCTIONS
+            ? N9_CODE_BROWSER_TOOL_INSTRUCTIONS
             : undefined,
           input.hasDeviceTools && !input.deviceInstructionsDelivered
-            ? T4_CODE_DEVICE_TOOL_INSTRUCTIONS
+            ? N9_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
       : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
@@ -166,13 +166,13 @@ export function t4OrchestrationPrompt(input: {
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
     ? input.prompt
-    : prependT4OrchestrationInstructions(input.prompt, instructions.join("\n\n"));
+    : prependN9OrchestrationInstructions(input.prompt, instructions.join("\n\n"));
 }
 
-export function t4OrchestrationSystemPrompt(
-  hasT4Mcp: boolean,
+export function n9OrchestrationSystemPrompt(
+  hasN9Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
 ): string | undefined {
-  return hasT4Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasN9Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
 }

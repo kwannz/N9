@@ -185,11 +185,11 @@ describe("pull request list answers across a reload", () => {
       provider: SourceControlProviderKind.make("github"),
       host: "github.com",
       projectId: ProjectId.make("project-1"),
-      projectTitle: "t4code",
-      repository: "pingdotgg/t4code",
+      projectTitle: "n9code",
+      repository: "pingdotgg/n9code",
       number,
       title: `Pull request ${number}`,
-      url: `https://github.com/pingdotgg/t4code/pull/${number}`,
+      url: `https://github.com/pingdotgg/n9code/pull/${number}`,
       author: { login: "octocat", name: null, avatarUrl: null },
       headBranch: `feat/branch-${number}`,
       baseBranch: "main",
@@ -217,9 +217,9 @@ describe("pull request list answers across a reload", () => {
           detail: null,
         },
       ],
-      errors: [{ projectId: ProjectId.make("project-1"), projectTitle: "t4code", message: "boom" }],
+      errors: [{ projectId: ProjectId.make("project-1"), projectTitle: "n9code", message: "boom" }],
       truncated: true,
-      nextCursors: { "pingdotgg/t4code": "cursor-1" },
+      nextCursors: { "pingdotgg/n9code": "cursor-1" },
     }) as PullRequestListResult;
   const local = EnvironmentId.make("env-local");
   const remote = EnvironmentId.make("env-remote");
@@ -230,7 +230,7 @@ describe("pull request list answers across a reload", () => {
     ...listEntry(7),
     provider: SourceControlProviderKind.make("gitlab"),
     host: "gitlab.com",
-    url: "https://gitlab.com/pingdotgg/t4code/-/merge_requests/7",
+    url: "https://gitlab.com/pingdotgg/n9code/-/merge_requests/7",
     workspaceRoot: "/repo",
     body: "",
     changedFiles: 1,
@@ -273,14 +273,14 @@ describe("pull request list answers across a reload", () => {
   const project: EnvironmentProject = {
     id: checkout.projectId,
     environmentId: gitlabEnvironment,
-    title: "t4code",
+    title: "n9code",
     workspaceRoot: "/repo",
     repositoryIdentity: {
-      canonicalKey: "gitlab.com/pingdotgg/t4code",
+      canonicalKey: "gitlab.com/pingdotgg/n9code",
       locator: {
         source: "git-remote",
         remoteName: "origin",
-        remoteUrl: "https://gitlab.com/pingdotgg/t4code.git",
+        remoteUrl: "https://gitlab.com/pingdotgg/n9code.git",
       },
       provider: openMergeRequest.provider,
     },

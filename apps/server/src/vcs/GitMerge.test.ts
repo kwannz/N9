@@ -16,7 +16,7 @@ import { git as workflowGit, makeWorkflowGit, WorkflowGit } from "../workflows/g
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t4-git-merge-test-",
+  prefix: "n9-git-merge-test-",
 });
 const layerTest = GitVcsDriver.layer.pipe(
   Layer.provideMerge(layerServerConfig),

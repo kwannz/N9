@@ -28,7 +28,7 @@ export default function PreviewImageContent(props: {
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
   useLayoutEffect(() => {
     if (error) return;
     const node = ref.current;

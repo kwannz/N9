@@ -7,7 +7,7 @@ import {
   openNewChatWithDraft,
 } from "../../navigation/rootNavigation.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
@@ -61,7 +61,7 @@ async function applyShareToTarget(
 }
 
 async function cleanupShareFiles(uris: ReadonlyArray<string>): Promise<void> {
-  const platform = t4Platform();
+  const platform = n9Platform();
   await Promise.all(uris.map((uri) => platform.removeFileAtUri(uri).catch(() => undefined)));
 }
 
@@ -97,7 +97,7 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
 }
 
 async function ingestOnce(): Promise<void> {
-  const platform = t4Platform();
+  const platform = n9Platform();
   let payloads;
   try {
     payloads = platform.getIncomingSharePayloads();
@@ -165,7 +165,7 @@ export function installIncomingShareRuntime(): () => void {
   if (installed) return () => {};
   installed = true;
 
-  const platform = t4Platform();
+  const platform = n9Platform();
   try {
     platform.setIncomingShareListener(() => triggerIngest());
   } catch {}

@@ -192,7 +192,7 @@ function SourceHighlightStatusView(props: { readonly status: SourceHighlightStat
   if (props.status === "error") {
     return (
       <View className="border-b border-border bg-card px-4 py-2">
-        <Text className="text-2xs font-t4-medium uppercase text-foreground-muted">
+        <Text className="text-2xs font-n9-medium uppercase text-foreground-muted">
           <T>Plain text</T>
         </Text>
       </View>
@@ -296,7 +296,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const usesTextSelection = props.selectable === true && !usesWebSelection;
 
   // Layout effect so a pending jump is cancelled in the commit that swaps the file.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- scrolls the list to the target line and cancels a pending jump when the file changes
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- scrolls the list to the target line and cancels a pending jump when the file changes
   useLayoutEffect(() => {
     if (targetIndex === null || !usesLineList) {
       return;

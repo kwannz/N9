@@ -17,7 +17,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import * as T4ProjectFileLoader from "./T4ProjectFileLoader.ts";
+import * as N9ProjectFileLoader from "./N9ProjectFileLoader.ts";
 
 const FAVICON_CACHE_CAPACITY = 512;
 const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
@@ -188,7 +188,7 @@ export class ProjectFaviconResolver extends Context.Service<
     /** Forgets cached lookups for a workspace whose files changed, such as a finished clone. */
     readonly invalidate: (cwd: string) => Effect.Effect<void>;
   }
->()("t4/project/ProjectFaviconResolver") {}
+>()("n9/project/ProjectFaviconResolver") {}
 
 export function decodeHtmlAttribute(value: string, html: boolean): string {
   return value.replace(
@@ -425,7 +425,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-  const projectFileLoader = yield* T4ProjectFileLoader.T4ProjectFileLoader;
+  const projectFileLoader = yield* N9ProjectFileLoader.N9ProjectFileLoader;
 
   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.

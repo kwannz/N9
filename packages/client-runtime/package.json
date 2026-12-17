@@ -281,9 +281,9 @@
       "types": "./src/voice-input/index.ts",
       "default": "./src/voice-input/index.ts"
     },
-    "./t4ToolSummary": {
-      "types": "./src/t4ToolSummary.ts",
-      "default": "./src/t4ToolSummary.ts"
+    "./n9ToolSummary": {
+      "types": "./src/n9ToolSummary.ts",
+      "default": "./src/n9ToolSummary.ts"
     },
     "./relay": {
       "types": "./src/relay/index.ts",
@@ -821,6 +821,10 @@
       "types": "./src/pullRequestSelection.ts",
       "default": "./src/pullRequestSelection.ts"
     },
+    "./gateway-device-login": {
+      "types": "./src/gatewayDeviceLogin.ts",
+      "default": "./src/gatewayDeviceLogin.ts"
+    },
     "./provider-clients": {
       "types": "./src/providerClients.ts",
       "default": "./src/providerClients.ts"
@@ -858,9 +862,9 @@
     "@n9tools/provider-fx": "workspace:*",
     "@n9tools/provider-kiro": "workspace:*",
     "@n9tools/provider-muse": "workspace:*",
+    "@n9tools/provider-n9": "workspace:*",
     "@n9tools/provider-opencode": "workspace:*",
     "@n9tools/provider-pi": "workspace:*",
-    "@n9tools/provider-t4": "workspace:*",
     "@n9tools/secret-provider-definitions": "workspace:*",
     "@n9tools/shared": "workspace:*",
     "@n9tools/source-control-core": "workspace:*",

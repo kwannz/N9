@@ -21,7 +21,7 @@ export class McpClientInput extends Context.Service<
     /** Where a thread's adapter finds what N9 asks through the thread's own client. */
     readonly sessions?: McpProviderSessions.McpProviderSessions["Service"] | undefined;
   }
->()("t4/mcp/McpClientInput") {}
+>()("n9/mcp/McpClientInput") {}
 
 /**
  * "asked": the request went out with this call's answer, so the handler ends now and runs again

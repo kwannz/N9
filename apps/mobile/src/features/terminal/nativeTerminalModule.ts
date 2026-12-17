@@ -4,7 +4,7 @@ import { requireNativeView, requireOptionalNativeModule } from "expo";
 
 import { NativeViewResolutionError } from "../../native/nativeViewResolutionError";
 
-const NATIVE_TERMINAL_MODULE_NAME = "T4TerminalSurface";
+const NATIVE_TERMINAL_MODULE_NAME = "N9TerminalSurface";
 
 interface ExpoGlobalWithViewConfig {
   readonly expo?: {

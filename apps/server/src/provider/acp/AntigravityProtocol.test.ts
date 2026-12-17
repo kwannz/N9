@@ -1041,14 +1041,14 @@ describe("Antigravity served reads", () => {
   });
 
   it("drops agy's toolSummary from N9 MCP call arguments only", () => {
-    const t4Call = normalizeAntigravityToolCall(
+    const n9Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
           sessionId: "session-1",
           update: {
             sessionUpdate: "tool_call",
-            toolCallId: "call_t4_send",
-            title: "Run mcp_t4-code_send_to_user",
+            toolCallId: "call_n9_send",
+            title: "Run mcp_n9-code_send_to_user",
             kind: "other",
             status: "in_progress",
             rawInput: { message: "Hello", toolSummary: "Send greeting" },
@@ -1056,16 +1056,16 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
-    expect(t4Call.data.rawInput).toEqual({ message: "Hello" });
+    expect(n9Call.data.rawInput).toEqual({ message: "Hello" });
 
-    const proxiedT4Call = normalizeAntigravityToolCall(
+    const proxiedN9Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
           sessionId: "session-1",
           update: {
             sessionUpdate: "tool_call",
-            toolCallId: "call_t4_proxy_send",
-            title: "Run mcp_t4-code_tool_call",
+            toolCallId: "call_n9_proxy_send",
+            title: "Run mcp_n9-code_tool_call",
             kind: "other",
             status: "in_progress",
             rawInput: {
@@ -1077,23 +1077,23 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
-    expect(proxiedT4Call.data.rawInput).toEqual({
+    expect(proxiedN9Call.data.rawInput).toEqual({
       name: "send_to_user",
       arguments: { message: "Hello" },
     });
 
-    const callMcpProxiedT4Call = normalizeAntigravityToolCall(
+    const callMcpProxiedN9Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
           sessionId: "session-1",
           update: {
             sessionUpdate: "tool_call",
-            toolCallId: "call_t4_call_mcp_proxy_send",
+            toolCallId: "call_n9_call_mcp_proxy_send",
             title: "MCP Tool tool_call",
             kind: "execute",
             status: "in_progress",
             rawInput: {
-              ServerName: "t4-code",
+              ServerName: "n9-code",
               ToolName: "tool_call",
               Arguments: {
                 name: "send_to_user",
@@ -1105,8 +1105,8 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
-    expect(callMcpProxiedT4Call.data.rawInput).toEqual({
-      ServerName: "t4-code",
+    expect(callMcpProxiedN9Call.data.rawInput).toEqual({
+      ServerName: "n9-code",
       ToolName: "tool_call",
       Arguments: {
         name: "send_to_user",

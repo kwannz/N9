@@ -5,8 +5,8 @@ import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 const ACP = `
 import { createInterface } from "node:readline";
@@ -51,12 +51,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Load more opens the next ACP session page when its cursor is long",
   WEB,
-  async ({ t4, app, screen }) => {
-    const project = await t4.project("demo", { "session-agent.mjs": ACP });
+  async ({ n9, app, screen }) => {
+    const project = await n9.project("demo", { "session-agent.mjs": ACP });
     const instanceId = ProviderInstanceId.make("scenario-long-session-cursor");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -77,7 +77,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t4.open(`/settings/providers?instanceId=${instanceId}`);
+    await n9.open(`/settings/providers?instanceId=${instanceId}`);
     await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
     await screen.getByRole("button", "Load more", { exact: true }).tap();
     await screen.getByRole("button", "Refresh", { exact: true }).waitFor();

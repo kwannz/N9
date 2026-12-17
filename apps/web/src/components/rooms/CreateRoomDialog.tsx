@@ -77,11 +77,11 @@ export function CreateRoomDialog(props: {
   const resetForm = () => setStoredForm({ scope: scopeKey, form: EMPTY_FORM });
   const activeScopeRef = useRef(scopeKey);
   const mountedRef = useRef(true);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- guards late create callbacks after the dialog closes or switches environment
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- guards late create callbacks after the dialog closes or switches environment
   useEffect(() => {
     activeScopeRef.current = scopeKey;
   }, [scopeKey]);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- ignores async command results after unmount
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores async command results after unmount
   useEffect(() => {
     mountedRef.current = true;
     return () => {

@@ -207,7 +207,7 @@ it.effect.each(["read", "decode"] as const)(
 );
 
 it.effect.each([
-  { headSelector: "octocat:feature/fix", source: undefined, sourceProject: "octocat/t4code" },
+  { headSelector: "octocat:feature/fix", source: undefined, sourceProject: "octocat/n9code" },
 ])("creates a fork MR from $sourceProject into the current project", (testCase) =>
   Effect.gen(function* () {
     const requests: ReadonlyArray<string>[] = [];
@@ -216,7 +216,7 @@ it.effect.each([
         run: (input) => {
           requests.push(input.args);
           if (input.args[1] === "projects/:fullpath") {
-            return Effect.succeed(processOutput(JSON.stringify({ id: 100, path: "t4code" })));
+            return Effect.succeed(processOutput(JSON.stringify({ id: 100, path: "n9code" })));
           }
           assert.deepStrictEqual(input.args, [
             "api",

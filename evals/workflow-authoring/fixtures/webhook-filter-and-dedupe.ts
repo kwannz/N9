@@ -1,6 +1,6 @@
 // Written the way an agent with only the skill would write it.
 // oxlint-disable effecttsgo/global-json-in-effect
-const { workflow, agent, stop, webhook, WebhookRequest } = T4;
+const { workflow, agent, stop, webhook, WebhookRequest } = N9;
 
 export default [
   workflow(

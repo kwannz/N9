@@ -142,8 +142,8 @@ function fileFindHighlights() {
     fileHighlights = { all: new Highlight(), active: new Highlight() };
     // The active match is in both, and must show as active.
     fileHighlights.active.priority = 1;
-    CSS.highlights.set("t4-file-find", fileHighlights.all);
-    CSS.highlights.set("t4-file-find-active", fileHighlights.active);
+    CSS.highlights.set("n9-file-find", fileHighlights.all);
+    CSS.highlights.set("n9-file-find-active", fileHighlights.active);
   }
   return fileHighlights;
 }
@@ -219,7 +219,7 @@ export function RenderedMarkdownFind(props: {
   const latest = useEffectEvent(() => ({ active: search.active, showRow: props.showRow }));
   const readRowText = useEffectEvent((row: number) => props.rowText?.(row) ?? "");
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Paints CSS Highlight ranges for the query over the mounted rows, follows their DOM mutations, and scrolls the list to the active match.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Paints CSS Highlight ranges for the query over the mounted rows, follows their DOM mutations, and scrolls the list to the active match.
   useEffect(() => {
     if (!surface || !searching) return;
     const highlights = fileFindHighlights();
@@ -359,7 +359,7 @@ export function RenderedMarkdownFind(props: {
     indexes,
   ]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Counts matches in rows outside the DOM in time slices; a new query or new text cancels the count.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Counts matches in rows outside the DOM in time slices; a new query or new text cancels the count.
   useEffect(() => {
     if (!searching || !indexes) return;
     let cancelled = false;
@@ -391,7 +391,7 @@ export function RenderedMarkdownFind(props: {
     indexes,
   ]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Moves the active CSS Highlight and the scroll position to the selected match.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Moves the active CSS Highlight and the scroll position to the selected match.
   useEffect(() => {
     controller.current?.sync();
   }, [
@@ -400,7 +400,7 @@ export function RenderedMarkdownFind(props: {
     search.revealId,
   ]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Focuses and selects the Find input when it mounts and each time the shortcut fires again.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Focuses and selects the Find input when it mounts and each time the shortcut fires again.
   useLayoutEffect(() => {
     if (!open) return;
     inputRef.current?.focus({ preventScroll: true });
@@ -442,7 +442,7 @@ export function RenderedMarkdownFind(props: {
   };
 
   const openFromShortcut = useEffectEvent(openFind);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Registers the find shortcut for this surface while it is mounted.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Registers the find shortcut for this surface while it is mounted.
   useEffect(() => {
     if (!surface) return;
     return registerCommands(

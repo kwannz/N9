@@ -31,7 +31,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "subagents",
-  "t4-bots",
+  "n9-bots",
   "issue",
   "thread",
   "linked-thread",
@@ -96,7 +96,7 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
-  | { id: "t4-bots"; kind: "t4-bots" }
+  | { id: "n9-bots"; kind: "n9-bots" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -146,7 +146,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
   return threadId === "" ? null : threadSurface(ThreadId.make(threadId));
 }
 
-const RIGHT_PANEL_STORAGE_KEY = "t4code:right-panel-state:v2";
+const RIGHT_PANEL_STORAGE_KEY = "n9code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 17;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
@@ -353,8 +353,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "subagents":
       return { id: "subagents", kind };
-    case "t4-bots":
-      return { id: "t4-bots", kind };
+    case "n9-bots":
+      return { id: "n9-bots", kind };
     case "device":
       return { id: "device", kind };
   }
@@ -770,8 +770,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
                     }
-                    if (surface.kind === "t4-bots") {
-                      return surface.id === "t4-bots" ? [surface] : [];
+                    if (surface.kind === "n9-bots") {
+                      return surface.id === "n9-bots" ? [surface] : [];
                     }
                     if (
                       (surface.kind === "file" || surface.kind === "files") &&
@@ -1793,7 +1793,7 @@ useRightPanelStore.subscribe((next, previous) => {
 
 function isConversationSurface(surface: RightPanelSurface) {
   return (
-    surface.kind === "thread" || surface.kind === "linked-thread" || surface.kind === "t4-bots"
+    surface.kind === "thread" || surface.kind === "linked-thread" || surface.kind === "n9-bots"
   );
 }
 

@@ -260,7 +260,7 @@ export class AgentSessionScanner extends Context.Service<
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
->()("t4/project/AgentSessionScanner") {}
+>()("n9/project/AgentSessionScanner") {}
 
 type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
 
@@ -923,7 +923,7 @@ function normalizeForWorktreeMatch(value: string, caseFold: boolean): string {
   return caseFold ? normalized.toLowerCase() : normalized;
 }
 
-function isT4ManagedWorktree(
+function isN9ManagedWorktree(
   candidatePath: string,
   worktreesDir: string,
   caseFold: boolean,
@@ -931,7 +931,7 @@ function isT4ManagedWorktree(
   const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
   return (
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
-    normalized.includes("/.t4/worktrees/")
+    normalized.includes("/.n9/worktrees/")
   );
 }
 
@@ -1019,16 +1019,16 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
-  const configuredT4Dirs = {
+  const configuredN9Dirs = {
     baseDir: path.resolve(serverConfig.baseDir),
     worktreesDir: path.resolve(serverConfig.worktreesDir),
   };
   // Resolved candidates are compared with N9's folders as resolved too, so a symlinked base still matches.
   const realPathOf = (directory: string) =>
     fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => directory));
-  const realT4Dirs = {
-    baseDir: yield* realPathOf(configuredT4Dirs.baseDir),
-    worktreesDir: yield* realPathOf(configuredT4Dirs.worktreesDir),
+  const realN9Dirs = {
+    baseDir: yield* realPathOf(configuredN9Dirs.baseDir),
+    worktreesDir: yield* realPathOf(configuredN9Dirs.worktreesDir),
   };
   const platform = yield* HostProcess.Platform;
   const isWindows = platform === "win32";
@@ -1053,12 +1053,12 @@ export const make = Effect.gen(function* () {
         normalizeForWorktreeMatch(ancestor, foldWorktreeCase),
       ),
     );
-  const isT4OwnedPath = (candidatePath: string, t4Dirs = configuredT4Dirs) =>
+  const isN9OwnedPath = (candidatePath: string, n9Dirs = configuredN9Dirs) =>
     normalizeForWorktreeMatch(candidatePath, foldWorktreeCase).startsWith(
-      normalizeForWorktreeMatch(t4Dirs.baseDir, foldWorktreeCase),
-    ) || isT4ManagedWorktree(candidatePath, t4Dirs.worktreesDir, foldWorktreeCase);
-  const isExcludedProjectPath = (candidatePath: string, t4Dirs = configuredT4Dirs) =>
-    isScratchPath(candidatePath) || isT4OwnedPath(candidatePath, t4Dirs);
+      normalizeForWorktreeMatch(n9Dirs.baseDir, foldWorktreeCase),
+    ) || isN9ManagedWorktree(candidatePath, n9Dirs.worktreesDir, foldWorktreeCase);
+  const isExcludedProjectPath = (candidatePath: string, n9Dirs = configuredN9Dirs) =>
+    isScratchPath(candidatePath) || isN9OwnedPath(candidatePath, n9Dirs);
 
   const listDirectory = (directory: string) =>
     fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
@@ -1119,7 +1119,7 @@ export const make = Effect.gen(function* () {
       .realPath(directory)
       .pipe(Effect.orElseSucceed(() => directory));
     // Symlinks can disguise excluded worktree paths; re-check their targets.
-    return isExcludedProjectPath(realPath, realT4Dirs) ? Option.none() : stats;
+    return isExcludedProjectPath(realPath, realN9Dirs) ? Option.none() : stats;
   });
 
   // Paths whose own read outlived the deadline, mapped to when they may be read
@@ -1749,9 +1749,9 @@ export const make = Effect.gen(function* () {
   ) {
     if (projectRoots === undefined) return cwd;
     const resolved = path.resolve(expandHomePath(cwd.trim(), homeDir));
-    if (!isScratchPath(resolved) || isT4OwnedPath(resolved)) return cwd;
+    if (!isScratchPath(resolved) || isN9OwnedPath(resolved)) return cwd;
     const realCwd = yield* realPathOf(resolved);
-    return isT4OwnedPath(realCwd, realT4Dirs) ? cwd : projectRoots[0]!;
+    return isN9OwnedPath(realCwd, realN9Dirs) ? cwd : projectRoots[0]!;
   });
 
   const discoverCodexTranscripts = Effect.fn("AgentSessionScanner.discoverCodexTranscripts")(
@@ -2232,7 +2232,7 @@ export const make = Effect.gen(function* () {
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot, realT4Dirs)) {
+    if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot, realN9Dirs)) {
       return Stream.empty;
     }
     const rootIdentity = yield* directoryIdentity(root);

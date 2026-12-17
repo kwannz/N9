@@ -48,7 +48,7 @@ import {
   environmentStatusText,
   phaseColor,
 } from "./environmentStatus.ts";
-import { openAccount } from "./T4ConnectProfilePage.tsx";
+import { openAccount } from "./N9ConnectProfilePage.tsx";
 
 export const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
@@ -771,7 +771,7 @@ export function CloudEnvironmentRows(props: {
     <View layout={{ gap: 12, paddingTop: showHeader ? 20 : 0 }}>
       {showHeader ? (
         <Text fontSize={14} fontWeight="bold" color={theme.secondary} layout={{ paddingLeft: 4 }}>
-          {/* oxlint-disable-next-line t4code/no-untranslated-copy -- product name */}
+          {/* oxlint-disable-next-line n9code/no-untranslated-copy -- product name */}
           N9 CONNECT
         </Text>
       ) : null}

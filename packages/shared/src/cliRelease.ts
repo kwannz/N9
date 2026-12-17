@@ -6,14 +6,14 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t4code";
+const CLI_RELEASE_REPOSITORY = "pingdotgg/n9code";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
-export const CLI_RELEASE_BASE_URL_ENV = "T4CODE_RELEASE_BASE_URL";
-export const T4CODE_DESKTOP_UPDATE_FEED_URL_ENV = "T4CODE_DESKTOP_UPDATE_FEED_URL";
+export const CLI_RELEASE_BASE_URL_ENV = "N9CODE_RELEASE_BASE_URL";
+export const N9CODE_DESKTOP_UPDATE_FEED_URL_ENV = "N9CODE_DESKTOP_UPDATE_FEED_URL";
 /** 统一 Generic HTTPS 静态更新源默认根地址；fork 可在受信域名常量中替换。 */
-export const DEFAULT_RELEASE_FEED_URL = "https://t4.codes/t4";
-const TRUSTED_RELEASE_FEED_HOSTS = ["t4.codes", "releases.t4.codes"] as const;
+export const DEFAULT_RELEASE_FEED_URL = "https://n9.codes/n9";
+const TRUSTED_RELEASE_FEED_HOSTS = ["n9.codes", "releases.n9.codes"] as const;
 const LATEST_RELEASE_MANIFEST_FILE = "latest-release.json";
 const RELEASE_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
@@ -42,7 +42,7 @@ export function cliArchiveTarCommand(
 }
 
 export function cliArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {
-  return `t4-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
+  return `n9-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
 const CLI_RELEASE_DEFAULT_BASE_URL = DEFAULT_RELEASE_FEED_URL;
@@ -292,7 +292,7 @@ export function newestCliReleaseVersion(
 
 const NpmReleaseMigrationManifest = Schema.Struct({
   databaseMigration: Schema.optionalKey(Schema.Int),
-  t4code: Schema.optionalKey(Schema.Struct({ databaseMigration: Schema.optionalKey(Schema.Int) })),
+  n9code: Schema.optionalKey(Schema.Struct({ databaseMigration: Schema.optionalKey(Schema.Int) })),
 });
 const decodeNpmReleaseMigrationManifest = Schema.decodeUnknownOption(NpmReleaseMigrationManifest);
 
@@ -305,13 +305,13 @@ function extractDatabaseMigration(value: unknown): number | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const decoded = Option.getOrUndefined(decodeNpmReleaseMigrationManifest(value));
   if (decoded === undefined) return undefined;
-  const migration = decoded.databaseMigration ?? decoded.t4code?.databaseMigration;
+  const migration = decoded.databaseMigration ?? decoded.n9code?.databaseMigration;
   return typeof migration === "number" && Number.isInteger(migration) && migration >= 0
     ? migration
     : undefined;
 }
 
-/** Parses `latest-release.json` in either flat or legacy `t4code.databaseMigration` shape. */
+/** Parses `latest-release.json` in either flat or legacy `n9code.databaseMigration` shape. */
 export function parseLatestReleaseMetadata(value: unknown): LatestReleaseMetadata | undefined {
   let input = value;
   if (typeof input === "string") {

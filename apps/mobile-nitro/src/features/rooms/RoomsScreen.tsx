@@ -9,6 +9,7 @@ import {
   mergeRoomTimelineIncrement,
   partitionArchivedRooms,
   roomTimelineAfterSequence,
+  roomTimelineItemIdentity,
   roomTimelineSignature,
   shouldRefreshRoomTimeline,
 } from "@n9tools/client-runtime/state/rooms";
@@ -877,14 +878,34 @@ function RoomTimelineScreen(props: {
       ) : (
         items.map((item) => {
           if (item.type === "notice") {
-            // 归档房间不能“回复以继续”，标题下已有归档说明。
-            if (archived) return null;
+            // 归档房间不能“回复以继续”，标题下已有归档说明；过期提问是历史记录，照常显示。
+            if (archived && item.kind !== "ask_expired") return null;
             return (
-              <Text key={`notice:${item.kind}`} fontSize={13} color={theme.muted} numberOfLines={0}>
+              <Text
+                key={roomTimelineItemIdentity(item)}
+                fontSize={13}
+                color={theme.muted}
+                numberOfLines={0}
+              >
                 {item.kind === "handoff_limit"
                   ? m(msg`Handed off ${{ count: item.handoffCount }} times. Reply to continue.`)
-                  : m(msg("The room is stopped. Reply to continue."))}
+                  : item.kind === "ask_expired"
+                    ? m(msg("A question expired without an answer."))
+                    : m(msg("The room is stopped. Reply to continue."))}
               </Text>
+            );
+          }
+          if (item.type === "post") {
+            // A status post is information only: quieter than a message, nothing to answer.
+            return (
+              <View key={roomTimelineItemIdentity(item)} layout={{ gap: 2 }}>
+                <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+                  {`@${item.author.name} · ${m(msg("posted a status"))}`}
+                </Text>
+                <Text fontSize={13} color={theme.muted} numberOfLines={0}>
+                  {item.text}
+                </Text>
+              </View>
             );
           }
           if (item.type === "proposal") {

@@ -86,7 +86,7 @@ const payload = (overrides: Partial<RecursivePayload> = {}): RecursivePayload =>
     { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
   ],
   approvedScripts: [{ id: "test", command: "pnpm test" }],
-  integration: { cwd: "/work/integration", branch: "t4/integration", humanApproved: true },
+  integration: { cwd: "/work/integration", branch: "n9/integration", humanApproved: true },
   destination: { cwd: "/work/destination", branch: "main" },
   ...overrides,
 });
@@ -743,7 +743,7 @@ it.effect("asks before merging verified tasks into the caller's integration chec
 
     const failure = yield* Effect.flip(
       runRecursiveDev(
-        payload({ integration: { cwd: "/work/integration", branch: "t4/integration" } }),
+        payload({ integration: { cwd: "/work/integration", branch: "n9/integration" } }),
         executor,
       ),
     );
@@ -829,7 +829,7 @@ it.effect("auto-lands a verified leaf under full-access without asking for land 
     assert.deepStrictEqual(calls.merges[1], {
       name: "land",
       cwd: "/work/destination",
-      source: "t4/integration",
+      source: "n9/integration",
       commit: "head-1",
       target: "main",
       message: `Land recursive-dev: ${payload().task}`,
@@ -848,7 +848,7 @@ it.effect("rejects a full-access landing into the integration branch", () =>
       runRecursiveDev(
         payload({
           runtimeMode: "full-access",
-          destination: { cwd: "/work/destination", branch: "t4/integration" },
+          destination: { cwd: "/work/destination", branch: "n9/integration" },
         }),
         executor,
       ),
@@ -920,7 +920,7 @@ it.effect("property: runtime mode decides whether terminal landing needs approva
         runtimeMode,
         destination: {
           cwd: "/work/destination",
-          branch: sameBranch ? "t4/integration" : "main",
+          branch: sameBranch ? "n9/integration" : "main",
         },
       });
       if (sameBranch) {
@@ -1168,7 +1168,7 @@ const fakeGit = () => {
 const engineHarness = Effect.fn("engineHarness")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-recursive-dev-" });
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-recursive-dev-" });
   const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
   yield* Effect.provide(
     Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(

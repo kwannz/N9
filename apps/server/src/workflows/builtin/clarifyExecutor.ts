@@ -117,7 +117,8 @@ const MANIFEST_NAMES = [
   "Cargo.toml",
   "pyproject.toml",
   "go.mod",
-  "t4.json",
+  "n9.json",
+  "n9.json",
   "README.md",
 ] as const;
 const TOP_ENTRY_LIMIT = 50;

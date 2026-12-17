@@ -111,7 +111,7 @@ export const acquireThemePublishLock = Effect.fn("EnvironmentTheme.acquirePublis
     Effect.tryPromise({
       try: () =>
         lock(themesDir, {
-          lockfilePath: NodePath.join(themesDir, ".t4-theme-publish.lock"),
+          lockfilePath: NodePath.join(themesDir, ".n9-theme-publish.lock"),
           stale: 60_000,
           onCompromised: () => {
             compromised = true;
@@ -183,7 +183,7 @@ export class EnvironmentThemeService extends Context.Service<
     /** Subscribes before reading to retain changes during connection. */
     readonly streamChanges: Stream.Stream<ReadonlyArray<EnvironmentTheme>>;
   }
->()("t4/environmentTheme/EnvironmentThemeService") {}
+>()("n9/environmentTheme/EnvironmentThemeService") {}
 
 /** True when anything, a dangling symlink included, is at the path. */
 const pathIsTaken = (filePath: string): boolean => {

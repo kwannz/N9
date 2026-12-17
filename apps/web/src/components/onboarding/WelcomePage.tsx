@@ -25,6 +25,9 @@ import {
   AuthTerminalOperateScope,
   CommandId,
   AuthOrchestrationOperateScope,
+  GATEWAY_ACCOUNT_IDS,
+  GATEWAY_ACCOUNTS,
+  gatewayOfInstanceId,
   isManagedDriverAllowed,
   ProviderDriverKind,
   ThreadId,
@@ -52,7 +55,7 @@ import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
-import { useT4ConnectAuthPrompt } from "../clerk/useT4ConnectAuthPrompt";
+import { useN9ConnectAuthPrompt } from "../clerk/useN9ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
   groupOnboardingProjects,
@@ -102,7 +105,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
-import { NoexpAccountCard } from "../settings/NoexpAccountCard";
+import { GatewayAccountCard, GatewayAccountIcon } from "../settings/GatewayAccountCard";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -438,15 +441,20 @@ function TelemetryNotice() {
 // Each part of the page is one band: its label on the left, its rows on the right.
 function WelcomeSection({
   title,
+  icon,
   children,
 }: {
   readonly title: string;
+  readonly icon?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
     <section className="grid gap-x-10 border-b border-border/60 py-4 sm:grid-cols-[6rem_minmax(0,1fr)]">
       <div className="flex items-center justify-between gap-2 sm:flex-col sm:items-start sm:justify-start">
-        <h2 className="text-sm leading-10 text-muted-foreground">{title}</h2>
+        <h2 className="flex items-center gap-2 text-sm leading-10 text-muted-foreground">
+          {icon}
+          {title}
+        </h2>
       </div>
       <div className="min-w-0">{children}</div>
     </section>
@@ -510,7 +518,7 @@ function AgentsSection({
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
 }) {
-  const { serverConfig, checking, readyCount, noexp, firstClass, found, available } =
+  const { serverConfig, checking, readyCount, gateway, firstClass, found, available } =
     useWelcomeAgents(environmentId);
   const gt = useGT();
   const m = useMessages();
@@ -525,7 +533,7 @@ function AgentsSection({
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
   const [addingProvider, setAddingProvider] = useState(false);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
   useEffect(() => {
     void refreshProviders({ environmentId, input: {} });
   }, [environmentId, refreshProviders]);
@@ -535,7 +543,7 @@ function AgentsSection({
   if (
     moreOpen === null &&
     !checking &&
-    noexp.length === 0 &&
+    gateway.length === 0 &&
     found.length === 0 &&
     firstClass.length === 0
   ) {
@@ -643,7 +651,7 @@ function AgentsSection({
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
   const bannerSetupStartedRef = useRef(false);
   const bannerAgentListed = firstClass.some((provider) => provider.instanceId === setupInstanceId);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- starts the Set up a chat banner asked for once the agent's status has loaded
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- starts the Set up a chat banner asked for once the agent's status has loaded
   useEffect(() => {
     if (bannerSetupStartedRef.current || setupInstanceId === undefined) return;
     if (!canSetUp || !bannerAgentListed) return;
@@ -744,40 +752,52 @@ function AgentsSection({
         }
       />
       <div className="mt-10 border-t border-border/60">
-        {/* NOEXP leads: one sign-in and the server sets up Claude Code, Codex, and N9 Harness. */}
-        <WelcomeSection title="NOEXP">
-          <div className="space-y-2 py-1">
-            <p className="text-sm text-foreground">
-              <T>Sign in to NOEXP to start chatting right away.</T>{" "}
-              <a
-                href="https://ai.noexp.net"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-              >
-                <T>Create a NOEXP account</T>
-              </a>
-            </p>
-            {canManageProviders ? (
-              <NoexpAccountCard
-                environmentId={environmentId}
-                onConfigured={() => void refreshProviders({ environmentId, input: {} })}
-              />
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {gt`This connection cannot manage agents.`}
-              </p>
-            )}
-            {noexp.map((provider) => (
-              <AgentRow
-                key={provider.instanceId}
-                provider={provider}
-                state={stateOf(provider)}
-                action={settingsAction(provider, gt`Details`)}
-              />
-            ))}
-          </div>
-        </WelcomeSection>
+        {/* Gateway accounts lead: one sign-in and the server sets up Claude Code, Codex, and N9 Harness. */}
+        {GATEWAY_ACCOUNT_IDS.map((id) => {
+          const { label, topUpUrl } = GATEWAY_ACCOUNTS[id];
+          return (
+            <WelcomeSection key={id} title={label} icon={<GatewayAccountIcon gateway={id} />}>
+              <div className="space-y-2 py-1">
+                <p className="text-sm text-foreground">
+                  <T>
+                    Sign in to <Var>{label}</Var> to start chatting right away.
+                  </T>{" "}
+                  <a
+                    href={topUpUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    <T>
+                      Create a <Var>{label}</Var> account
+                    </T>
+                  </a>
+                </p>
+                {canManageProviders ? (
+                  <GatewayAccountCard
+                    environmentId={environmentId}
+                    gateway={id}
+                    onConfigured={() => void refreshProviders({ environmentId, input: {} })}
+                  />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {gt`This connection cannot manage agents.`}
+                  </p>
+                )}
+                {gateway
+                  .filter((provider) => gatewayOfInstanceId(provider.instanceId) === id)
+                  .map((provider) => (
+                    <AgentRow
+                      key={provider.instanceId}
+                      provider={provider}
+                      state={stateOf(provider)}
+                      action={settingsAction(provider, gt`Details`)}
+                    />
+                  ))}
+              </div>
+            </WelcomeSection>
+          );
+        })}
         <WelcomeSection title={gt`Agents`}>
           <p className="text-sm leading-10 text-muted-foreground">
             <T>Or use agents already on this computer</T>
@@ -1257,11 +1277,11 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
   const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
   const gt = useGT();
   const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT4ConnectAuthPrompt();
+  const { openAuthPrompt } = useN9ConnectAuthPrompt();
   const linkState = useCloudLinkState(environmentId);
   const refreshLinkState = useEffectEvent(linkState.refresh);
   // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
   useEffect(() => {
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
     return () => window.clearInterval(interval);
@@ -1453,7 +1473,7 @@ function AgentInstallTerminal({
   const commandStartedRef = useRef(false);
   const handleCommandFinished = useEffectEvent(onCommandFinished);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the shell stays open after an install or sign-in, so its command exiting is the only signal to check the agent again
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- the shell stays open after an install or sign-in, so its command exiting is the only signal to check the agent again
   useEffect(() => {
     if (commandRunning) {
       commandStartedRef.current = true;
@@ -1465,7 +1485,7 @@ function AgentInstallTerminal({
 
   // StrictMode can finish a cancelled open after replacement setup; it must not close or pre-type into that
   // session.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- opens the setup PTY, types the command into it, and closes it on cleanup
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- opens the setup PTY, types the command into it, and closes it on cleanup
   useEffect(() => {
     const generation = setupGenerationRef.current + 1;
     setupGenerationRef.current = generation;
@@ -1640,7 +1660,7 @@ function useProjectImport({
   );
   const importGenerationRef = useRef(0);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- bumps the import generation on mount and unmount so in-flight imports drop stale results
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- bumps the import generation on mount and unmount so in-flight imports drop stale results
   useEffect(() => {
     importGenerationRef.current += 1;
     return () => {

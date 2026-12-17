@@ -29,7 +29,7 @@ const blue = BotId.make("bot:blue");
 const withDatabase = <A, E>(
   use: Effect.Effect<A, E, SqlClient.SqlClient>,
 ): Effect.Effect<A, E | Error> => {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-bot-notes-"));
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-bot-notes-"));
   const file = NodePath.join(dir, "statev2.sqlite");
   const database = NodeSqliteClient.layer({ filename: file });
   return Effect.gen(function* () {

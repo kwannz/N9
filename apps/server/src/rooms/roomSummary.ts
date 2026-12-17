@@ -49,7 +49,7 @@ export interface RoomSummaryMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly createdAt: string;
-  /** 源线程：指针带上它才能被 t4_thread_read 解析（I41）。 */
+  /** 源线程：指针带上它才能被 n9_thread_read 解析（I41）。 */
   readonly threadId?: ThreadId;
   /** Present on a delivered tell; conclusions and open questions read these fields directly. */
   readonly handoff?: RoomTellHandoff;
@@ -418,7 +418,7 @@ function buildRoomSummaryFromDigest(
     humanCount: 0,
     lastHumanMessageId: null,
   };
-  // 指针必须能直接交给 t4_thread_read：只给消息 id 不够，调用方还需要源线程。后缀放在行首
+  // 指针必须能直接交给 n9_thread_read：只给消息 id 不够，调用方还需要源线程。后缀放在行首
   // 指针 id 与 `at <id>` 之外，客户端既有的标签解析规则才能继续解析出同一个指针。
   const threadSuffix = (messageId: string): string => {
     const threadId = threadOf.get(messageId);
@@ -613,7 +613,7 @@ function buildRoomSummaryFromDigest(
       units.push({
         section: "excerpt",
         priority: 4,
-        text: `- omitted message pointers: ${omitted.map((itemId) => `${itemId}${threadSuffix(itemId)}`).join(", ")}; fetch with t4_thread_read.`,
+        text: `- omitted message pointers: ${omitted.map((itemId) => `${itemId}${threadSuffix(itemId)}`).join(", ")}; fetch with n9_thread_read.`,
         pointers: omitted,
       });
     }

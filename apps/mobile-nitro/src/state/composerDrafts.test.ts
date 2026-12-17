@@ -7,7 +7,7 @@ import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("../platform/native.ts", () => ({
-  t4Platform: () => ({ readCacheFile: async () => undefined, writeCacheFile: async () => {} }),
+  n9Platform: () => ({ readCacheFile: async () => undefined, writeCacheFile: async () => {} }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 

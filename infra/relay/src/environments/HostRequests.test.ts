@@ -41,12 +41,12 @@ const config = RelayConfiguration.RelayConfiguration.of({
     teamId: "team-id",
     keyId: "key-id",
     privateKey: Redacted.make("private-key"),
-    bundleId: "com.t4tools.t4code.dev",
+    bundleId: "com.n9tools.n9code.dev",
   },
   apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
   clerkSecretKey: Redacted.make("clerk-secret"),
   clerkPublishableKey: "pk_test_test",
-  clerkJwtAudience: "t4-code-relay",
+  clerkJwtAudience: "n9-code-relay",
   cloudMintPrivateKey: Redacted.make(relayKeys.privateKey),
   cloudMintPublicKey: relayKeys.publicKey,
   managedEndpointBaseDomain: undefined,
@@ -64,7 +64,7 @@ const signed = (keys: Keys, typ: string, extra: object) =>
   Effect.map(DateTime.now, (now) => {
     const iat = Math.floor(now.epochMilliseconds / 1_000);
     const base = {
-      iss: `t4-env:${ENV}`,
+      iss: `n9-env:${ENV}`,
       aud: RELAY,
       sub: ENV,
       jti: NodeCrypto.randomUUID(),
@@ -210,7 +210,7 @@ function makeHarness() {
                 providerKind: "cloudflare_tunnel" as const,
               },
               endpointRuntime: null,
-              environmentCredential: "t4env_secret",
+              environmentCredential: "n9env_secret",
             };
           }),
       });

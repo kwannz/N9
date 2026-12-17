@@ -95,12 +95,28 @@ it.effect(
       const okDs = yield* runCaptured("deepseek-flash", {
         DEEPSEEK_API_KEY: dsKey,
         ANTHROPIC_API_KEY: antKey,
-        T4CODE_EVAL_ANTHROPIC_URL: "https://custom-proxy.example/v1",
+        N9CODE_EVAL_ANTHROPIC_URL: "https://custom-proxy.example/v1",
       });
       expect(Exit.isSuccess(okDs.exit)).toBe(true);
       expect(okDs.requests).toHaveLength(1);
       expect(okDs.requests[0]!.url).toBe("https://api.deepseek.com/anthropic/v1/messages");
       expect(okDs.requests[0]!.headers["x-api-key"]).toBe(dsKey);
+
+      const proxiedDs = yield* runCaptured("deepseek-flash", {
+        DEEPSEEK_API_KEY: dsKey,
+        N9CODE_EVAL_DEEPSEEK_URL: "https://deepseek-proxy.example/anthropic/v1/",
+      });
+      expect(Exit.isSuccess(proxiedDs.exit)).toBe(true);
+      expect(proxiedDs.requests[0]!.url).toBe(
+        "https://deepseek-proxy.example/anthropic/v1/messages",
+      );
+
+      const dsToAnt = yield* runCaptured("deepseek-flash", {
+        DEEPSEEK_API_KEY: dsKey,
+        N9CODE_EVAL_DEEPSEEK_URL: "https://api.anthropic.com/v1",
+      });
+      expect(Exit.isFailure(dsToAnt.exit)).toBe(true);
+      expect(dsToAnt.requests).toHaveLength(0);
 
       const missingDs = yield* runCaptured("deepseek-v4-pro", { ANTHROPIC_API_KEY: antKey });
       expect(Exit.isFailure(missingDs.exit)).toBe(true);
@@ -122,7 +138,7 @@ it.effect(
 
       const claudeToDs = yield* runCaptured("claude-opus-5-5", {
         ANTHROPIC_API_KEY: antKey,
-        T4CODE_EVAL_ANTHROPIC_URL: "https://api.deepseek.com/anthropic/v1",
+        N9CODE_EVAL_ANTHROPIC_URL: "https://api.deepseek.com/anthropic/v1",
       });
       expect(Exit.isFailure(claudeToDs.exit)).toBe(true);
       expect(claudeToDs.requests).toHaveLength(0);

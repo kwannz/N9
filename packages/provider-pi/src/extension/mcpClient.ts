@@ -7,21 +7,21 @@ import { Type } from "typebox";
 
 const PROTOCOL = "2025-06-18";
 
-export type T4McpJsonValue =
+export type N9McpJsonValue =
   | string
   | number
   | boolean
   | null
-  | T4McpJsonValue[]
-  | { [key: string]: T4McpJsonValue };
+  | N9McpJsonValue[]
+  | { [key: string]: N9McpJsonValue };
 
 type JsonRpcResponse = {
   readonly id?: number | string;
-  readonly result?: T4McpJsonValue;
+  readonly result?: N9McpJsonValue;
   readonly error?: { readonly message?: string };
 };
 
-export type T4McpTool = {
+export type N9McpTool = {
   readonly name: string;
   readonly description?: string;
   readonly inputSchema?: Record<string, unknown>;
@@ -29,7 +29,7 @@ export type T4McpTool = {
   readonly outputSchema?: Record<string, unknown>;
 };
 
-export type T4McpModelContent =
+export type N9McpModelContent =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string };
 
@@ -48,7 +48,7 @@ function parseSseOrJson(body: string, contentType: string): JsonRpcResponse {
   return JSON.parse(body) as JsonRpcResponse;
 }
 
-export function t4McpJsonSchemaToTypebox(schema: Record<string, unknown> | undefined) {
+export function n9McpJsonSchemaToTypebox(schema: Record<string, unknown> | undefined) {
   const unsafe = (Type as { Unsafe?: (value: unknown) => unknown }).Unsafe;
   if (typeof unsafe === "function" && schema !== undefined) {
     // Zero-argument MCP tools may omit "properties", which some OpenAI-compatible
@@ -62,7 +62,7 @@ export function t4McpJsonSchemaToTypebox(schema: Record<string, unknown> | undef
   return Type.Object({}, { additionalProperties: true });
 }
 
-export function t4McpModelContent(result: unknown): T4McpModelContent[] {
+export function n9McpModelContent(result: unknown): N9McpModelContent[] {
   if (result === null || result === undefined) return [];
   if (typeof result !== "object") return [{ type: "text", text: String(result) }];
   const record = result as {
@@ -74,7 +74,7 @@ export function t4McpModelContent(result: unknown): T4McpModelContent[] {
     }>;
     readonly structuredContent?: unknown;
   };
-  const content: T4McpModelContent[] = [];
+  const content: N9McpModelContent[] = [];
   if (Array.isArray(record.content)) {
     for (const part of record.content) {
       if (part?.type === "text" && typeof part.text === "string") {
@@ -96,14 +96,14 @@ export function t4McpModelContent(result: unknown): T4McpModelContent[] {
   return content;
 }
 
-export function t4McpScriptResult(result: T4McpJsonValue | undefined) {
+export function n9McpScriptResult(result: N9McpJsonValue | undefined) {
   if (typeof result !== "object" || result === null || Array.isArray(result)) return result;
   const { _meta: _ignored, ...scriptResult } = result;
   return scriptResult;
 }
 
-export function t4McpOutputSchema(tool: T4McpTool) {
-  return t4McpJsonSchemaToTypebox({
+export function n9McpOutputSchema(tool: N9McpTool) {
+  return n9McpJsonSchemaToTypebox({
     type: "object",
     properties: {
       content: { type: "array", items: { type: "object" } },
@@ -115,13 +115,13 @@ export function t4McpOutputSchema(tool: T4McpTool) {
   });
 }
 
-export function isT4McpToolError(result: unknown): boolean {
+export function isN9McpToolError(result: unknown): boolean {
   return (
     typeof result === "object" && result !== null && "isError" in result && result.isError === true
   );
 }
 
-export function createT4McpClient(endpoint: string, token: string) {
+export function createN9McpClient(endpoint: string, token: string) {
   let nextId = 1;
   let sessionId: string | undefined;
 
@@ -177,21 +177,21 @@ export function createT4McpClient(endpoint: string, token: string) {
         {
           protocolVersion: PROTOCOL,
           capabilities: {},
-          clientInfo: { name: "t4-pi-mcp", version: "1.0.0" },
+          clientInfo: { name: "n9-pi-mcp", version: "1.0.0" },
         },
         signal,
       );
       await notify("notifications/initialized", {}, signal).catch(() => undefined);
     },
     async listTools(signal?: AbortSignal) {
-      const tools: T4McpTool[] = [];
+      const tools: N9McpTool[] = [];
       let cursor: string | undefined;
       do {
         const result = (await request(
           "tools/list",
           cursor === undefined ? {} : { cursor },
           signal,
-        )) as { tools?: T4McpTool[]; nextCursor?: string } | undefined;
+        )) as { tools?: N9McpTool[]; nextCursor?: string } | undefined;
         tools.push(...(result?.tools ?? []));
         cursor = result?.nextCursor;
       } while (cursor);

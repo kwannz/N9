@@ -68,7 +68,7 @@ describe("RunExecutionService appContext delivery", () => {
       "codex",
       "acp",
       "acpRegistry",
-      "t4",
+      "n9",
       "pi",
       "cursor",
       "opencode",

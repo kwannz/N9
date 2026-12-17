@@ -340,7 +340,7 @@ const closeReason = (setup: PreviewStreamHostSetup) => {
   const reason = encodeHostSetup(setup);
   return Buffer.byteLength(reason) <= 123
     ? reason
-    : encodeHostSetup({ need: setup.need, command: "sudo npx t4 browser setup" });
+    : encodeHostSetup({ need: setup.need, command: "sudo npx n9 browser setup" });
 };
 
 // The request span already covers this download route.

@@ -254,7 +254,7 @@ export function readAloudFileParts(code: string) {
 
 const WEB_URL =
   /^https?:\/\/(?:[^@/?#]*@)?(\[[0-9a-f.]*:[0-9a-f:.]*\]|[^/?#:[\]]+)(?::\d*)?(\/[^?#]*)?([?#].*)?$/i;
-// A host and one short path segment, such as `t4.codes/docs`, is read whole.
+// A host and one short path segment, such as `n9.codes/docs`, is read whole.
 const SHORT_URL = 32;
 
 /** A bare web address as words: a place on a code host, a short address, or else its host. */

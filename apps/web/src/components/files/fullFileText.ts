@@ -352,7 +352,7 @@ export function useFullFileMarkdown(src: string, text: string): FullFileMarkdown
     readonly text: string;
     readonly result: SplitMarkdown;
   } | null>(null);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- subscribes to the split-markdown worker and stores its async result
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to the split-markdown worker and stores its async result
   useEffect(() => {
     if (!requestWorker) return;
     let active = true;

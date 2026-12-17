@@ -1,6 +1,6 @@
 import type { DpopFailureReason } from "@n9tools/contracts";
 import {
-  T4CHAT_PLAN_TUNNEL_LIMITS,
+  N9CHAT_PLAN_TUNNEL_LIMITS,
   type RelayEnvironmentStatusResponse,
   type RelayProtectedError,
 } from "@n9tools/contracts/relay";
@@ -87,9 +87,9 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
           ]
         : [msg`Relay cannot provision the managed endpoint (${{ reason: error.reason }}).`];
     case "RelayEnvironmentLinkLimitExceededError":
-      return error.maxTunnels < T4CHAT_PLAN_TUNNEL_LIMITS.premier
+      return error.maxTunnels < N9CHAT_PLAN_TUNNEL_LIMITS.premier
         ? [
-            msg`Relay refused the link: this account already has its maximum of ${{ maxTunnels: error.maxTunnels }} managed tunnels. Unlink an environment, or link a paid T4 Chat account in your N9 Connect account settings on web or desktop. Pro raises the default limit to ${{ pro: T4CHAT_PLAN_TUNNEL_LIMITS.pro }} and Premier to ${{ premier: T4CHAT_PLAN_TUNNEL_LIMITS.premier }}.`,
+            msg`Relay refused the link: this account already has its maximum of ${{ maxTunnels: error.maxTunnels }} managed tunnels. Unlink an environment, or link a paid N9 Chat account in your N9 Connect account settings on web or desktop. Pro raises the default limit to ${{ pro: N9CHAT_PLAN_TUNNEL_LIMITS.pro }} and Premier to ${{ premier: N9CHAT_PLAN_TUNNEL_LIMITS.premier }}.`,
           ]
         : [
             msg`Relay refused the link: this account already has its maximum of ${{ maxTunnels: error.maxTunnels }} managed tunnels. Unlink an environment to free one up.`,

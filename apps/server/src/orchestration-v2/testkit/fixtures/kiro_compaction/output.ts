@@ -30,7 +30,7 @@ export function assertKiroCompactionOutput(
   );
   // Compaction drops N9's instructions from Kiro's context, so the next prompt carries them again.
   assert.deepEqual(
-    prompts.map((frame) => promptText(frame).startsWith("<t4_code_instructions>")),
+    prompts.map((frame) => promptText(frame).startsWith("<n9_code_instructions>")),
     [true, true],
   );
 

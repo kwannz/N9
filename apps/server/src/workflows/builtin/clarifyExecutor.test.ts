@@ -206,7 +206,7 @@ const withClarifyEngine = <A, E>(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t4-clarify-executor-",
+      prefix: "n9-clarify-executor-",
     });
     const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
     yield* Effect.provide(

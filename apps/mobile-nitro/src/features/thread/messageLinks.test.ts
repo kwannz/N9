@@ -20,28 +20,28 @@ const known = (...refs: ReadonlyArray<ScopedThreadRef>) => ({
 
 describe("messageLinkTarget", () => {
   it("opens a thread route on the environment's own server as a thread", () => {
-    const origins = ["https://t4.example.com:8443/"];
+    const origins = ["https://n9.example.com:8443/"];
     expect(
-      messageLinkTarget("https://t4.example.com:8443/env-there/thread-1", false, origins),
+      messageLinkTarget("https://n9.example.com:8443/env-there/thread-1", false, origins),
     ).toMatchObject({ kind: "thread", link: { environmentId: there } });
     expect(
-      messageLinkTarget("https://t4.example.com:8443/api/environment", false, origins).kind,
+      messageLinkTarget("https://n9.example.com:8443/api/environment", false, origins).kind,
     ).toBe("web");
   });
 
   it("routes each kind of link a message can hold", () => {
     expect(
       [
-        "t4-thread://v2/env-there/thread-1",
-        "https://app.t4.codes/threads/env-there/thread-1",
-        "https://github.com/pingdotgg/t4code/pull/49508",
+        "n9-thread://v2/env-there/thread-1",
+        "https://app.n9.codes/threads/env-there/thread-1",
+        "https://github.com/pingdotgg/n9code/pull/49508",
         "//example.com/docs",
         "http://localhost:3000/page",
         "http://0.0.0.0:5173",
         "mailto:hello@example.com",
         "/repo/src/http.ts:42",
         "src/http.ts",
-        "t4-settings://general",
+        "n9-settings://general",
         "/workflows?env=env-there&run=run-1",
         "/workflows?env=%20&run=run-1",
       ].map((href) => {
@@ -59,7 +59,7 @@ describe("messageLinkTarget", () => {
     ).toEqual([
       "thread env-there thread-1",
       "thread env-there thread-1",
-      "web https://github.com/pingdotgg/t4code/pull/49508",
+      "web https://github.com/pingdotgg/n9code/pull/49508",
       "web https://example.com/docs",
       "loopback http://localhost:3000/page",
       "loopback http://localhost:5173/",

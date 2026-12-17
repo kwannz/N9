@@ -69,14 +69,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         link.desired = input.prior !== null;
         link.mode = input.prior ?? "managed";
         const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-up-connect-test-" });
-        yield* fs.writeFileString(`${baseDir}/service.env`, "T4CODE_LAN=false\n");
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-up-connect-test-" });
+        yield* fs.writeFileString(`${baseDir}/service.env`, "N9CODE_LAN=false\n");
         const status = {
           supported: true,
           installed: true,
           current: true,
-          unitPath: "/home/me/.config/systemd/user/t4code.service",
-          logPath: "/home/me/.t4/userdata/logs/boot-service.log",
+          unitPath: "/home/me/.config/systemd/user/n9.service",
+          logPath: "/home/me/.n9/userdata/logs/boot-service.log",
         };
         vi.spyOn(BootService, "layer").mockReturnValue(
           Layer.succeed(
@@ -119,7 +119,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             ? { desired: false, mode: "managed" }
             : { desired: true, mode: input.prior },
         );
-        expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe("T4CODE_LAN=false\n");
+        expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe("N9CODE_LAN=false\n");
       }),
     );
   },

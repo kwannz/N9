@@ -49,12 +49,12 @@ function mockProcess(exit: number | PlatformError.PlatformError) {
 }
 
 // The runner locks its home on disk, so tests never point it at a shared path.
-const devServerHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4code-dev-runner-"));
+const devServerHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9code-dev-runner-"));
 afterAll(() => NodeFS.rmSync(devServerHome, { recursive: true, force: true }));
 
 const devServerInput = {
   mode: "dev:server",
-  t4Home: devServerHome,
+  n9Home: devServerHome,
   browser: undefined,
   autoBootstrapProjectFromCwd: undefined,
   logWebSocketEvents: undefined,
@@ -76,10 +76,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           // An inherited value, like one from .env, must not move Vite's bind.
           const env = yield* createDevRunnerEnv({
             mode,
-            baseEnv: { T4CODE_DEV_WEB_HOST: "::1" },
+            baseEnv: { N9CODE_DEV_WEB_HOST: "::1" },
             serverOffset: 0,
             webOffset: 0,
-            t4Home: undefined,
+            n9Home: undefined,
             browser: undefined,
             autoBootstrapProjectFromCwd: undefined,
             logWebSocketEvents: undefined,
@@ -87,7 +87,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             port: undefined,
             devUrl: undefined,
           });
-          assert.equal(env.T4CODE_DEV_WEB_HOST, "127.0.0.1");
+          assert.equal(env.N9CODE_DEV_WEB_HOST, "127.0.0.1");
           assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
         }),
     );
@@ -98,7 +98,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           mode: "dev",
           serverOffset: 0,
           webOffset: 0,
-          t4Home: undefined,
+          n9Home: undefined,
           browser: undefined,
           autoBootstrapProjectFromCwd: undefined,
           logWebSocketEvents: undefined,
@@ -109,11 +109,11 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         const byDefault = yield* createDevRunnerEnv({ ...input, baseEnv: {} });
         const optedIn = yield* createDevRunnerEnv({
           ...input,
-          baseEnv: { T4CODE_TELEMETRY_ENABLED: "true" },
+          baseEnv: { N9CODE_TELEMETRY_ENABLED: "true" },
         });
 
-        assert.equal(byDefault.T4CODE_TELEMETRY_ENABLED, "false");
-        assert.equal(optedIn.T4CODE_TELEMETRY_ENABLED, "true");
+        assert.equal(byDefault.N9CODE_TELEMETRY_ENABLED, "false");
+        assert.equal(optedIn.N9CODE_TELEMETRY_ENABLED, "true");
       }),
     );
 
@@ -127,7 +127,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           },
           serverOffset: 0,
           webOffset: 0,
-          t4Home: undefined,
+          n9Home: undefined,
           browser: undefined,
           autoBootstrapProjectFromCwd: undefined,
           logWebSocketEvents: undefined,
@@ -138,23 +138,23 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
         assert.equal(env.VITE_HTTP_URL, undefined);
         assert.equal(env.VITE_WS_URL, undefined);
-        assert.equal(env.T4CODE_PORT, "13773");
+        assert.equal(env.N9CODE_PORT, "13773");
         // Vite binds 127.0.0.1; a `localhost` pairing link could open another account's ::1.
         assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
         // Vite binds this even when a HOST from .env would point it elsewhere.
-        assert.equal(env.T4CODE_DEV_WEB_HOST, "127.0.0.1");
-        assert.equal(env.T4CODE_SINGLE_ORIGIN_DEV, "1");
+        assert.equal(env.N9CODE_DEV_WEB_HOST, "127.0.0.1");
+        assert.equal(env.N9CODE_SINGLE_ORIGIN_DEV, "1");
       }),
     );
 
-    it.effect("drops an inherited T4CODE_HOST and T4CODE_LAN from a parent N9 server", () =>
+    it.effect("drops an inherited N9CODE_HOST and N9CODE_LAN from a parent N9 server", () =>
       Effect.gen(function* () {
         const env = yield* createDevRunnerEnv({
           mode: "dev",
-          baseEnv: { T4CODE_PORT: "3773", T4CODE_HOST: "0.0.0.0", T4CODE_LAN: "true" },
+          baseEnv: { N9CODE_PORT: "3773", N9CODE_HOST: "0.0.0.0", N9CODE_LAN: "true" },
           serverOffset: 0,
           webOffset: 0,
-          t4Home: undefined,
+          n9Home: undefined,
           browser: undefined,
           autoBootstrapProjectFromCwd: undefined,
           logWebSocketEvents: undefined,
@@ -163,9 +163,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           devUrl: undefined,
         });
 
-        assert.equal(env.T4CODE_PORT, "13773");
-        assert.equal(env.T4CODE_HOST, undefined);
-        assert.equal(env.T4CODE_LAN, undefined);
+        assert.equal(env.N9CODE_PORT, "13773");
+        assert.equal(env.N9CODE_HOST, undefined);
+        assert.equal(env.N9CODE_LAN, undefined);
       }),
     );
   });
@@ -191,13 +191,13 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("expands a home-relative N9 home the way the server does", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const homeFor = (t4Home: string) =>
+        const homeFor = (n9Home: string) =>
           createDevRunnerEnv({
             mode: "dev",
             baseEnv: {},
             serverOffset: 0,
             webOffset: 0,
-            t4Home,
+            n9Home,
             browser: undefined,
             autoBootstrapProjectFromCwd: undefined,
             logWebSocketEvents: undefined,
@@ -206,26 +206,26 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             devUrl: undefined,
           }).pipe(
             Effect.provideService(HostProcess.HomeDirectory, "/home/dev"),
-            Effect.map((env) => env.T4CODE_HOME),
+            Effect.map((env) => env.N9CODE_HOME),
           );
 
-        assert.equal(yield* homeFor("~/t4-dev"), path.join("/home/dev", "t4-dev"));
+        assert.equal(yield* homeFor("~/n9-dev"), path.join("/home/dev", "n9-dev"));
         assert.equal(yield* homeFor("~"), "/home/dev");
-        assert.equal(yield* homeFor("~\\t4-dev"), path.join("/home/dev", "t4-dev"));
-        assert.equal(yield* homeFor("  ~/t4-dev  "), path.join("/home/dev", "t4-dev"));
-        assert.equal(yield* homeFor("~someone/t4-dev"), path.resolve("~someone/t4-dev"));
-        assert.equal(yield* homeFor("relative/t4-dev"), path.resolve("relative/t4-dev"));
-        assert.equal(yield* homeFor("/tmp/t4-dev"), path.resolve("/tmp/t4-dev"));
-        // An explicit ~/.t4 would put state in the live userdata; leaving it implicit selects ~/.t4/dev.
-        assert.equal(yield* homeFor("~/.t4"), undefined);
-        assert.equal(yield* homeFor("/home/dev/.t4/"), undefined);
+        assert.equal(yield* homeFor("~\\n9-dev"), path.join("/home/dev", "n9-dev"));
+        assert.equal(yield* homeFor("  ~/n9-dev  "), path.join("/home/dev", "n9-dev"));
+        assert.equal(yield* homeFor("~someone/n9-dev"), path.resolve("~someone/n9-dev"));
+        assert.equal(yield* homeFor("relative/n9-dev"), path.resolve("relative/n9-dev"));
+        assert.equal(yield* homeFor("/tmp/n9-dev"), path.resolve("/tmp/n9-dev"));
+        // An explicit ~/.n9 would put state in the live userdata; leaving it implicit selects ~/.n9/dev.
+        assert.equal(yield* homeFor("~/.n9"), undefined);
+        assert.equal(yield* homeFor("/home/dev/.n9/"), undefined);
       }),
     );
 
     // A shared origin means a remote browser, where unbundled dev's
     // per-module waterfall pays a tailnet round trip per import level. The
     // runner defaults bundled dev on for the spawned stack, but only
-    // defaults: an explicit T4CODE_BUNDLED_DEV (even "0") must pass through.
+    // defaults: an explicit N9CODE_BUNDLED_DEV (even "0") must pass through.
     describe("--share spawn wiring", () => {
       const shareSpawned = (input: {
         readonly ambientBundledDev?: string | undefined;
@@ -292,7 +292,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
               HostProcess.Environment,
               input.ambientBundledDev === undefined
                 ? {}
-                : { T4CODE_BUNDLED_DEV: input.ambientBundledDev },
+                : { N9CODE_BUNDLED_DEV: input.ambientBundledDev },
             ),
           );
 
@@ -303,7 +303,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "::" });
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://[::1]:${env?.T4CODE_PORT}`);
+          assert.equal(serve?.at(-1), `http://[::1]:${env?.N9CODE_PORT}`);
         }),
       );
 
@@ -312,15 +312,15 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "localhost" });
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.T4CODE_PORT}`);
+          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.N9CODE_PORT}`);
         }),
       );
     });
 
-    describe("t4 home precedence", () => {
+    describe("n9 home precedence", () => {
       const makeWorktree = Effect.acquireRelease(
         Effect.sync(() => {
-          const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-devrunner-"));
+          const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-devrunner-"));
           NodeFS.writeFileSync(
             NodePath.join(root, ".git"),
             "gitdir: /elsewhere/.git/worktrees/x\n",
@@ -331,7 +331,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       );
 
       const spawnedHome = (input: {
-        readonly t4Home: string | undefined;
+        readonly n9Home: string | undefined;
         readonly cwd: string;
         readonly ambientHome: string | undefined;
       }) =>
@@ -349,41 +349,41 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             }),
           );
 
-          yield* runDevRunnerWithInput({ ...devServerInput, t4Home: input.t4Home }).pipe(
+          yield* runDevRunnerWithInput({ ...devServerInput, n9Home: input.n9Home }).pipe(
             Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
             Effect.provideService(HostProcess.Platform, "linux"),
             Effect.provideService(HostProcess.WorkingDirectory, input.cwd),
-            // No ~/.t4 here, so these runs never seed from this machine's install.
+            // No ~/.n9 here, so these runs never seed from this machine's install.
             Effect.provideService(HostProcess.HomeDirectory, NodePath.join(input.cwd, "home")),
             Effect.provideService(
               HostProcess.Environment,
-              input.ambientHome === undefined ? {} : { T4CODE_HOME: input.ambientHome },
+              input.ambientHome === undefined ? {} : { N9CODE_HOME: input.ambientHome },
             ),
           );
 
-          return captured?.T4CODE_HOME;
+          return captured?.N9CODE_HOME;
         });
 
-      it.effect("prefers the worktree .t4 over an ambient T4CODE_HOME", () =>
+      it.effect("prefers the worktree .n9 over an ambient N9CODE_HOME", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
           const home = yield* spawnedHome({
-            t4Home: undefined,
+            n9Home: undefined,
             cwd: root,
             ambientHome: path.join(root, "ambient-home"),
           });
-          assert.equal(home, path.join(path.resolve(root), ".t4"));
+          assert.equal(home, path.join(path.resolve(root), ".n9"));
         }).pipe(Effect.scoped),
       );
 
-      it.effect("seeds a worktree database from ~/.t4 only when it has none", () =>
+      it.effect("seeds a worktree database from ~/.n9 only when it has none", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
           const home = path.join(root, "home");
-          NodeFS.mkdirSync(path.join(home, ".t4", "userdata"), { recursive: true });
-          NodeFS.writeFileSync(path.join(home, ".t4", "userdata", "statev2.sqlite"), "");
+          NodeFS.mkdirSync(path.join(home, ".n9", "userdata"), { recursive: true });
+          NodeFS.writeFileSync(path.join(home, ".n9", "userdata", "statev2.sqlite"), "");
 
           const spawnedArgs = (seed: boolean | undefined) =>
             Effect.gen(function* () {
@@ -397,7 +397,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
                   return Effect.succeed(mockProcess(0));
                 }),
               );
-              yield* runDevRunnerWithInput({ ...devServerInput, t4Home: undefined, seed }).pipe(
+              yield* runDevRunnerWithInput({ ...devServerInput, n9Home: undefined, seed }).pipe(
                 Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
                 Effect.provideService(HostProcess.Platform, "linux"),
                 Effect.provideService(HostProcess.WorkingDirectory, root),
@@ -413,11 +413,11 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
           assert.deepStrictEqual(yield* spawnedArgs(false), []);
           const [seedArgs] = yield* spawnedArgs(undefined);
-          assert.includeMembers([...(seedArgs ?? [])], ["--base-dir", path.join(root, ".t4")]);
+          assert.includeMembers([...(seedArgs ?? [])], ["--base-dir", path.join(root, ".n9")]);
 
           // Either database means the worktree already has data.
           for (const name of ["state.sqlite", "statev2.sqlite"]) {
-            const file = path.join(root, ".t4", "userdata", name);
+            const file = path.join(root, ".n9", "userdata", name);
             NodeFS.mkdirSync(path.dirname(file), { recursive: true });
             NodeFS.writeFileSync(file, "");
             assert.deepStrictEqual(yield* spawnedArgs(undefined), []);

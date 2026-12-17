@@ -9,7 +9,7 @@ optional mobile notifications and Live Activities.
 
 The relay is intentionally not in the hot path for normal N9 traffic. After a client connects,
 regular API and WebSocket traffic goes directly between that client and the selected environment.
-See the [N9 Connect architecture note](../../docs/internals/06_t4-connect.md) for the larger system
+See the [N9 Connect architecture note](../../docs/internals/06_n9-connect.md) for the larger system
 design.
 
 ## Responsibilities
@@ -74,11 +74,11 @@ dependencies represented at their boundary rather than mocking internal behavior
 
 ## Deployment
 
-The relay deploys with the Alchemy CLI (`vp run --filter t4code-relay deploy` is `alchemy deploy`
+The relay deploys with the Alchemy CLI (`vp run --filter n9code-relay deploy` is `alchemy deploy`
 in this directory):
 
 ```sh
-vp run --filter t4code-relay deploy
+vp run --filter n9code-relay deploy
 ```
 
 The stack provisions the Cloudflare Worker and queues, managed endpoint resources, database
@@ -95,8 +95,8 @@ PlanetScale branch and runtime role for local development, so deploy `prod` befo
 developer stages:
 
 ```sh
-vp run --filter t4code-relay deploy -- --stage prod
-vp run --filter t4code-relay deploy -- --env-file .env.local
+vp run --filter n9code-relay deploy -- --stage prod
+vp run --filter n9code-relay deploy -- --env-file .env.local
 ```
 
 Alchemy defaults personal deployments to the `dev_$USER` stage. Relay custom domains apply the same
@@ -111,7 +111,7 @@ domain override.
 The stack's `PublishClientConfig` action ([`src/clientConfig.ts`](./src/clientConfig.ts)) writes the
 deployed relay URL and tracing configuration into the repository-root `.env`, so subsequent source
 builds point at the relay that was just deployed without copying values manually. It runs only when
-one of those outputs changed, and `T4CODE_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
+one of those outputs changed, and `N9CODE_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
 
 ### Deployment CI
 
@@ -158,9 +158,9 @@ The `production` GitHub environment must define these Actions secrets:
 - `CLERK_SECRET_KEY`
 - `APNS_PRIVATE_KEY`
 - `FCM_SERVICE_ACCOUNT` when Android push is enabled
-- `T4CHAT_LINK_SECRET`, optional, shared with T4 Chat's `T4CODE_LINK_SECRET`. Without it the
-  T4 Chat account link is off. Local and preview stages can set `T4CHAT_URL` to point
-  at another T4 Chat deployment; production uses `https://t4.chat`.
+- `N9CHAT_LINK_SECRET`, optional, shared with N9 Chat's `N9CODE_LINK_SECRET`. Without it the
+  N9 Chat account link is off. Local and preview stages can set `N9CHAT_URL` to point
+  at another N9 Chat deployment; production uses `https://n9.chat`.
 
 The account-scoped repository credentials are consumed by Alchemy while provisioning relay stages; they
 are not bound into the relay Worker. The production deployment uses an Axiom personal access token,
@@ -172,4 +172,4 @@ See:
 
 - [N9 Connect setup](../../docs/operations/02_connect-setup.md) for Clerk keys, JWT templates, and sign-up restrictions.
 - [Relay Observability](../../docs/operations/05_relay-observability.md) for deployment tracing and diagnostics.
-- [N9 Connect architecture](../../docs/internals/06_t4-connect.md) for environment linking and trust boundaries.
+- [N9 Connect architecture](../../docs/internals/06_n9-connect.md) for environment linking and trust boundaries.

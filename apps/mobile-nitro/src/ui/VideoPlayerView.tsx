@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { VideoPlayerView as NativeVideoPlayerView } from "app-t4uikit";
+import { VideoPlayerView as NativeVideoPlayerView } from "app-n9uikit";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 

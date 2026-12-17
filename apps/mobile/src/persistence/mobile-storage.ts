@@ -8,10 +8,10 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as MobileSecureStorage from "./mobile-secure-storage";
 
-const AGENT_AWARENESS_DEVICE_ID_KEY = "t4code.agent-awareness.device-id";
-const ANALYTICS_DEVICE_ID_KEY = "t4code.analytics.device-id";
-const AGENT_AWARENESS_REGISTRATION_KEY = "t4code.agent-awareness.registration";
-const RECENT_THREAD_SHORTCUTS_KEY = "t4code.recent-thread-shortcuts";
+const AGENT_AWARENESS_DEVICE_ID_KEY = "n9code.agent-awareness.device-id";
+const ANALYTICS_DEVICE_ID_KEY = "n9code.analytics.device-id";
+const AGENT_AWARENESS_REGISTRATION_KEY = "n9code.agent-awareness.registration";
+const RECENT_THREAD_SHORTCUTS_KEY = "n9code.recent-thread-shortcuts";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export class MobileStorageDecodeError extends Schema.TaggedError<MobileStorageDecodeError>()(

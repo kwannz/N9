@@ -270,10 +270,10 @@ describe("ultracode routing", () => {
 });
 
 describe("delegation validation", () => {
-  const model = "t4-harness/deepseek-flash";
+  const model = "n9-harness/deepseek-flash";
   const provider: ServerProvider = {
-    instanceId: ProviderInstanceId.make("t4-harness"),
-    driver: ProviderDriverKind.make("t4"),
+    instanceId: ProviderInstanceId.make("n9-harness"),
+    driver: ProviderDriverKind.make("n9"),
     enabled: true,
     installed: true,
     version: "test",

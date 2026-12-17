@@ -47,7 +47,7 @@ const layerConfig = Layer.effect(
       devAuthToken: Redacted.make(DEV_TOKEN),
     } satisfies ServerConfig.ServerConfig["Service"];
   }),
-).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-auth-http-test-" })));
+).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-auth-http-test-" })));
 
 const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ManagedPolicy.layerTest()),
@@ -125,11 +125,11 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
           expect(await retiredScopeResponse.json()).toMatchObject({ reason: "invalid_scope" });
 
           const devCookies = devResponse.headers.getSetCookie();
-          const devCookie = devCookies.find((cookie) => cookie.startsWith("t4_dev_session_"));
+          const devCookie = devCookies.find((cookie) => cookie.startsWith("n9_dev_session_"));
           expect(devCookie).toContain("HttpOnly");
           expect(devCookie).toContain(`=${DEV_TOKEN};`);
           expect(devCookies).toContainEqual(
-            expect.stringMatching(/^t4_session_[^=]*=;.*Max-Age=0/),
+            expect.stringMatching(/^n9_session_[^=]*=;.*Max-Age=0/),
           );
           expect(devCookies.filter((cookie) => /;\s*Secure/i.test(cookie))).toEqual([]);
           const httpsResponse = await environmentA.handler(
@@ -194,8 +194,8 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
           expect(restrictedResponse.status).toBe(200);
           const restrictedCookies = restrictedResponse.headers.getSetCookie();
           expect(restrictedCookies).toHaveLength(1);
-          expect(restrictedCookies[0]).toMatch(/^t4_session_/);
-          expect(restrictedCookies[0]).not.toContain("t4_dev_session_");
+          expect(restrictedCookies[0]).toMatch(/^n9_session_/);
+          expect(restrictedCookies[0]).not.toContain("n9_dev_session_");
         }),
       ([environmentA, environmentB]) =>
         Effect.promise(() => Promise.all([environmentA.dispose(), environmentB.dispose()])),

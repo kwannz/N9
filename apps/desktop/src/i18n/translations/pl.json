@@ -38,7 +38,7 @@
   "bc591349dc46f66c": "N9 użyje backendu Windows przy tym uruchomieniu i ponowi próbę WSL przy następnym starcie aplikacji.",
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
   "cc9d37d7e6b321ea": "Przełączanie na backend Windows, aby N9 mogło się otworzyć. Po naprawie dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
-  "22070d95c4c48a61": "Inny serwer N9, np. usługa w tle, używa tego katalogu danych albo skonfigurowano dla niego starszą usługę w tle. Zatrzymaj ten serwer lub spróbuj `n9 update`. Jeśli starszego launchera nie da się zaktualizować, uruchom `n9 service uninstall` i opcjonalnie zainstaluj ponownie poleceniem `n9 service install` z aktualnego CLI. Użyj `npx t4@latest`, jeśli brakuje `n9` lub jest nieaktualne, i przekaż każdemu poleceniu `--base-dir` z katalogiem N9 usługi. Następnie ponownie otwórz N9. Możesz też ustawić osobny N9_HOME i sparować z działającym serwerem.",
+  "1fb8f2496c554c19": "Inny serwer N9, np. usługa w tle, używa tego katalogu danych albo skonfigurowano dla niego starszą usługę w tle. Zatrzymaj ten serwer lub spróbuj `n9 update`. Jeśli starszego launchera nie da się zaktualizować, uruchom `n9 service uninstall` i opcjonalnie zainstaluj ponownie poleceniem `n9 service install` z aktualnego CLI. Użyj `npx n9@latest`, jeśli brakuje `n9` lub jest nieaktualne, i przekaż każdemu poleceniu `--base-dir` z katalogiem N9 usługi. Następnie ponownie otwórz N9. Możesz też ustawić osobny N9_HOME i sparować z działającym serwerem.",
   "9e2cae1cf0540360": [
     "Usługa w tle N9 używa tego katalogu N9 (PID ",
     ["pid"],

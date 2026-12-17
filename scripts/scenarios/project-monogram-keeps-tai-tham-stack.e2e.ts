@@ -1,13 +1,13 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "An automatic project monogram keeps a Tai Tham stacked initial intact",
   WEB,
-  async ({ t4, app, browser }) => {
-    await t4.project("ᨠ᩠ᨠ Alpha");
-    await t4.open();
+  async ({ n9, app, browser }) => {
+    await n9.project("ᨠ᩠ᨠ Alpha");
+    await n9.open();
 
     // The monogram tile is aria-hidden, so it has no accessible role or name.
     const monogram = browser.locator("[data-slot=project-monogram] text").first();

@@ -167,7 +167,7 @@ const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEna
       Layer.provide(ServerSettings.layerTest(settings)),
       Layer.provide(
         Layer.mock(SessionStore.SessionStore)({
-          cookieName: "t4-session",
+          cookieName: "n9-session",
           legacyCookieName: undefined,
           awaitInvalidation: (sessionId) =>
             sessionId === "client-session" ? Deferred.await(revoked) : Effect.never,

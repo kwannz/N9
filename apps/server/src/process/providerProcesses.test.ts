@@ -121,7 +121,7 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t4-restart-ownership-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "n9-restart-ownership-" }).pipe(
           Layer.provideMerge(NodeServices.layer),
         ),
       ),
@@ -169,7 +169,7 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t4-register-launcher-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "n9-register-launcher-" }).pipe(
           Layer.provideMerge(ProcessLauncher.layerServer),
           Layer.provideMerge(NodeServices.layer),
         ),

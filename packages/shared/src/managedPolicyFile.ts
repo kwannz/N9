@@ -36,13 +36,13 @@ export class ManagedPolicyFileError extends Schema.TaggedError<ManagedPolicyFile
 export function managedPolicyPath(platform: NodeJS.Platform): string {
   switch (platform) {
     case "darwin":
-      return "/Library/Application Support/T4Code/policy.json";
+      return "/Library/Application Support/N9Code/policy.json";
     case "win32":
       // Not ProgramData, where a user can create the folder first and own it; and not
       // %ProgramFiles%, which a user can point somewhere they write.
-      return "C:\\Program Files\\T4Code\\policy.json";
+      return "C:\\Program Files\\N9Code\\policy.json";
     default:
-      return "/etc/t4code/policy.json";
+      return "/etc/n9code/policy.json";
   }
 }
 
@@ -96,8 +96,8 @@ export const readManagedPolicyFile = Effect.fn("readManagedPolicyFile")(function
 
 /** Where a configuration profile's managed preferences land on macOS. */
 export const MACOS_MANAGED_PREFERENCES_PATH =
-  "/Library/Managed Preferences/com.t4tools.t4code.plist";
-const WINDOWS_POLICY_SUBKEY = "SOFTWARE\\Policies\\T4Tools\\T4Code";
+  "/Library/Managed Preferences/com.n9tools.n9code.plist";
+const WINDOWS_POLICY_SUBKEY = "SOFTWARE\\Policies\\N9Tools\\N9Code";
 /**
  * The registry key Group Policy and Intune write to on Windows. It holds either the Group Policy
  * template's values, one per control, or a `Policy` string with the whole policy as JSON.
@@ -216,14 +216,14 @@ export const layerWindowsRegistry = (loadFfi: () => Promise<typeof import("ffi-r
               throw new Error(`no registry access on ${architecture}`);
             }
             const { DataType, load, open } = await loadFfi();
-            open({ library: "t4-advapi32", path: "advapi32.dll" });
+            open({ library: "n9-advapi32", path: "advapi32.dll" });
             const call = (
               funcName: string,
               paramsType: Array<(typeof DataType)[keyof typeof DataType]>,
               paramsValue: Array<unknown>,
             ): number =>
               load({
-                library: "t4-advapi32",
+                library: "n9-advapi32",
                 funcName,
                 retType: DataType.I32,
                 paramsType,

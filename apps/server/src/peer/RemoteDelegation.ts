@@ -62,7 +62,7 @@ const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 const FOLLOW_MAX_DEFECTS = 3;
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
-  "t4/peer/RemoteDelegation/FollowRetrySchedule",
+  "n9/peer/RemoteDelegation/FollowRetrySchedule",
   {
     defaultValue: () =>
       Schedule.exponential(Duration.seconds(2)).pipe(
@@ -101,7 +101,7 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * A `t4_thread_send` there that started or queued a run on the thread of
+     * A `n9_thread_send` there that started or queued a run on the thread of
      * one of this thread's tasks that has its result: like a follow-up to a
      * finished child here, that run is a new task, whose id the send returns.
      * Any other send is returned as it came.
@@ -139,7 +139,7 @@ export class RemoteDelegation extends Context.Service<
      */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
->()("t4/peer/RemoteDelegation") {}
+>()("n9/peer/RemoteDelegation") {}
 
 /** The other side refused because the thread there runs above this caller's modes. */
 const isModeRefusal = (error: OrchestratorMcpFailure) =>
@@ -194,7 +194,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     // The project's own identity is a one-minute cache that reads blank when
-    // cold, so resolve it here, as the other side's t4_project_list does.
+    // cold, so resolve it here, as the other side's n9_project_list does.
     const key =
       here === undefined
         ? undefined
@@ -208,8 +208,8 @@ const make = Effect.gen(function* () {
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const listed: Tool.Success<typeof ProjectToolkit.tools.t4_project_list> =
-        yield* forwarding.call(scope, ProjectToolkit.tools.t4_project_list, environmentId, {
+      const listed: Tool.Success<typeof ProjectToolkit.tools.n9_project_list> =
+        yield* forwarding.call(scope, ProjectToolkit.tools.n9_project_list, environmentId, {
           cursor,
           limit: 100,
         });
@@ -223,7 +223,7 @@ const make = Effect.gen(function* () {
       code: "invalid_request",
       message:
         matches.length === 0
-          ? `No project there has this repository (${key}). Pass target.projectId; t4_project_list with this environmentId lists them. To bring the repository there, use t4_project_clone and then t4_project_create with this environmentId.`
+          ? `No project there has this repository (${key}). Pass target.projectId; n9_project_list with this environmentId lists them. To bring the repository there, use n9_project_clone and then n9_project_create with this environmentId.`
           : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
   });
@@ -272,7 +272,7 @@ const make = Effect.gen(function* () {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
         Effect.mapError(
           () =>
-            // oxlint-disable-next-line t4code/require-error-cause -- MCP wire failure with no cause field; any failed read is reported as thread not found
+            // oxlint-disable-next-line n9code/require-error-cause -- MCP wire failure with no cause field; any failed read is reported as thread not found
             new OrchestratorMcpFailure({
               code: "thread_not_found",
               message: "The calling thread was not found.",
@@ -300,7 +300,7 @@ const make = Effect.gen(function* () {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
-            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t4_thread_launch with environmentId and a worktree workspaceStrategy.',
+            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use n9_thread_launch with environmentId and a worktree workspaceStrategy.',
         });
       }
       // The provider and model inherit as they do for a task here. Another
@@ -370,7 +370,7 @@ const make = Effect.gen(function* () {
       const title = input.title ?? parent.thread.title;
       const launched = yield* forwarding.call(
         scope,
-        ProjectToolkit.tools.t4_thread_launch,
+        ProjectToolkit.tools.n9_thread_launch,
         target.environmentId,
         {
           projectId,

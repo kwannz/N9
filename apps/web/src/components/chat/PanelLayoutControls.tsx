@@ -25,18 +25,18 @@ import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
-import { preloadThreadT4BotsPanel } from "./rightPanelSurfacePreload";
+import { preloadThreadN9BotsPanel } from "./rightPanelSurfacePreload";
 import {
   pickHostThreadRoom,
   preferredRoomIdForThread,
   roomBotActivityStatus,
   summarizeRoomBotActivity,
-} from "./threadT4BotsPanel.logic";
+} from "./threadN9BotsPanel.logic";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
 
-interface T4BotsHeaderControlProps {
+interface N9BotsHeaderControlProps {
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId;
   readonly open: boolean;
@@ -44,12 +44,12 @@ interface T4BotsHeaderControlProps {
 }
 
 /** Leaf header control: stays independent of ChatView so room/shell ticks never rerender the chat tree. */
-const T4BotsHeaderControl = memo(function T4BotsHeaderControl({
+const N9BotsHeaderControl = memo(function N9BotsHeaderControl({
   threadRef,
   projectId,
   open,
   onToggle,
-}: T4BotsHeaderControlProps) {
+}: N9BotsHeaderControlProps) {
   const gt = useGT();
   const roomsLabsEnabled = useRoomsLabsEnabled();
   const rooms = useEnvironmentQueryData(
@@ -78,7 +78,7 @@ const T4BotsHeaderControl = memo(function T4BotsHeaderControl({
   const badgeCount = activity.total;
   return (
     <SharedTooltipTrigger
-      render={<span className="flex shrink-0" data-t4-bots-toggle-wrapper />}
+      render={<span className="flex shrink-0" data-n9-bots-toggle-wrapper />}
       label={
         badgeCount > 0
           ? gt`Toggle N9 Bots side chat (${{ count: badgeCount }} active)`
@@ -89,11 +89,11 @@ const T4BotsHeaderControl = memo(function T4BotsHeaderControl({
       <Toggle
         className="relative shrink-0 [-webkit-app-region:no-drag]"
         pressed={open}
-        onPointerEnter={preloadThreadT4BotsPanel}
-        onFocus={preloadThreadT4BotsPanel}
+        onPointerEnter={preloadThreadN9BotsPanel}
+        onFocus={preloadThreadN9BotsPanel}
         onPressedChange={onToggle}
         aria-label={gt`Toggle N9 Bots side chat`}
-        data-t4-bots-toggle
+        data-n9-bots-toggle
         variant="ghost"
         size="sm"
       >
@@ -120,11 +120,11 @@ export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
-  showT4BotsControl?: boolean;
-  t4BotsThreadRef?: ScopedThreadRef | null;
-  t4BotsProjectId?: ProjectId | null;
-  t4BotsOpen?: boolean;
-  onToggleT4Bots?: () => void;
+  showN9BotsControl?: boolean;
+  n9BotsThreadRef?: ScopedThreadRef | null;
+  n9BotsProjectId?: ProjectId | null;
+  n9BotsOpen?: boolean;
+  onToggleN9Bots?: () => void;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
@@ -145,11 +145,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
-  showT4BotsControl = false,
-  t4BotsThreadRef = null,
-  t4BotsProjectId = null,
-  t4BotsOpen = false,
-  onToggleT4Bots,
+  showN9BotsControl = false,
+  n9BotsThreadRef = null,
+  n9BotsProjectId = null,
+  n9BotsOpen = false,
+  onToggleN9Bots,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
@@ -204,12 +204,12 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
-      {showT4BotsControl && t4BotsThreadRef && t4BotsProjectId && onToggleT4Bots ? (
-        <T4BotsHeaderControl
-          threadRef={t4BotsThreadRef}
-          projectId={t4BotsProjectId}
-          open={t4BotsOpen}
-          onToggle={onToggleT4Bots}
+      {showN9BotsControl && n9BotsThreadRef && n9BotsProjectId && onToggleN9Bots ? (
+        <N9BotsHeaderControl
+          threadRef={n9BotsThreadRef}
+          projectId={n9BotsProjectId}
+          open={n9BotsOpen}
+          onToggle={onToggleN9Bots}
         />
       ) : null}
       {showTerminalControl ? (
@@ -332,7 +332,7 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
     >
       <PanelLayoutControls
         {...props}
-        showT4BotsControl={false}
+        showN9BotsControl={false}
         showTerminalControl={false}
         showRightPanelControl={false}
       />
@@ -353,7 +353,7 @@ export function WorkspaceTitlebarControls(props: {
   const { rightPanelOpen, maximized } = props;
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const previous = useRef({ rightPanelOpen, maximized });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- starts the toggle's slide before the commit that swapped it in paints; the animation is cancelled on change or unmount.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- starts the toggle's slide before the commit that swapped it in paints; the animation is cancelled on change or unmount.
   useLayoutEffect(() => {
     const { rightPanelOpen: wasOpen, maximized: wasMaximized } = previous.current;
     previous.current = { rightPanelOpen, maximized };

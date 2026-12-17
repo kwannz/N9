@@ -29,7 +29,7 @@ const layerServerConfig = (
   ).pipe(
     Layer.provide(
       ServerConfig.layerTest(process.cwd(), {
-        prefix: "t4-auth-control-plane-test-",
+        prefix: "n9-auth-control-plane-test-",
       }),
     ),
   );

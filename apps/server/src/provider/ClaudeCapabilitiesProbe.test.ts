@@ -187,7 +187,7 @@ describe("Claude pending custom endpoint models", () => {
   it.effect("puts custom models first with the matched primary default before probing", () =>
     Effect.gen(function* () {
       const homePath = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
-        prefix: "t4-claude-pending-primary-",
+        prefix: "n9-claude-pending-primary-",
       });
       const settings = yield* decodeClaudeSettings({
         homePath,
@@ -224,7 +224,7 @@ describe("Claude pending custom endpoint models", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const homePath = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-claude-pending-endpoint-",
+        prefix: "n9-claude-pending-endpoint-",
       });
       yield* fileSystem.writeFileString(
         path.join(homePath, "settings.json"),
@@ -250,7 +250,7 @@ describe("Claude pending custom endpoint models", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const homePath = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-claude-pending-first-party-",
+        prefix: "n9-claude-pending-first-party-",
       });
       const settings = yield* decodeClaudeSettings({
         homePath,

@@ -32,6 +32,7 @@ import {
   type OrchestratorMcpListScheduledTasksResult,
   type OrchestratorMcpScheduledTask,
   type OrchestratorMcpScheduleTaskInput,
+  type RoomId,
   type OrchestratorMcpScheduleTaskResult,
   type OrchestratorMcpTarget,
   type OrchestratorMcpTaskCancelInput,
@@ -133,6 +134,7 @@ import * as Workflows from "../workflows/Workflows.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as RoomService from "../rooms/RoomService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   clientModeCeiling,
@@ -287,7 +289,7 @@ export interface OrchestratorMcpServiceShape {
 export class OrchestratorMcpService extends Context.Service<
   OrchestratorMcpService,
   OrchestratorMcpServiceShape
->()("t4/mcp/OrchestratorMcpService") {}
+>()("n9/mcp/OrchestratorMcpService") {}
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
@@ -340,6 +342,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     enabled: task.enabled,
     projectId: task.projectId,
     boundThreadId: task.threadId,
+    ...(task.roomId == null ? {} : { roomId: task.roomId }),
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
@@ -1693,6 +1696,7 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const rooms = yield* Effect.serviceOption(RoomService.RoomService);
 
   /** P32：Labs → Workflows 关掉后，历史 process-* 线程不再算流程模式。 */
   const threadProcessMode = (thread: {
@@ -3060,15 +3064,63 @@ const make = Effect.gen(function* () {
     return task;
   });
 
+  /**
+   * The home folder of a room a task posts into. A run posts as the user, so an agent in a
+   * thread may only target a room that thread belongs to.
+   */
+  const requireScheduledTaskRoom = Effect.fn("OrchestratorMcpService.requireScheduledTaskRoom")(
+    function* (
+      parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
+      input: OrchestratorMcpScheduleTaskInput & { readonly roomId: RoomId },
+    ) {
+      if (input.bindToCurrentThread === true || input.freshSession === true) {
+        return yield* failure(
+          "invalid_request",
+          "A room task posts into its room. Leave out bindToCurrentThread and freshSession.",
+        );
+      }
+      if (Option.isNone(rooms)) {
+        return yield* failure("invalid_request", "Rooms are not available on this server.");
+      }
+      const { room, members } = yield* rooms.value
+        .getRoom(input.roomId)
+        .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      const callerId = parent?.thread.id;
+      if (
+        callerId !== undefined &&
+        room.hostThreadId !== callerId &&
+        !members.some(
+          (member) =>
+            member.threadId === callerId ||
+            member.threads.some((thread) => thread.threadId === callerId),
+        )
+      ) {
+        return yield* failure("invalid_request", "You can only schedule into a room you are in.");
+      }
+      if (input.projectId !== undefined && input.projectId !== room.projectId) {
+        return yield* failure(
+          "invalid_request",
+          "A room task runs in the room's home folder. Leave out projectId.",
+        );
+      }
+      return room.projectId;
+    },
+  );
+
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-      const projectId = yield* resolveProjectTarget(parent, input.projectId);
+      const roomId = input.roomId;
+      const projectId =
+        roomId === undefined
+          ? yield* resolveProjectTarget(parent, input.projectId)
+          : yield* requireScheduledTaskRoom(parent, { ...input, roomId });
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
       const bindToCurrentThread =
-        input.bindToCurrentThread ??
-        (parent !== undefined && parent.thread.projectId === projectId);
+        roomId === undefined &&
+        (input.bindToCurrentThread ??
+          (parent !== undefined && parent.thread.projectId === projectId));
       if (bindToCurrentThread && (parent === undefined || parent.thread.projectId !== projectId)) {
         return yield* failure(
           "invalid_request",
@@ -3099,12 +3151,16 @@ const make = Effect.gen(function* () {
         schedule: input.schedule,
         projectId,
         threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
+        ...(roomId === undefined ? {} : { roomId }),
         threadMode: input.freshSession
           ? "fresh_session"
           : bindToCurrentThread
             ? "continue"
             : "new_thread",
-        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
+        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(
+          bindToCurrentThread || roomId !== undefined,
+          projectId,
+        ),
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,

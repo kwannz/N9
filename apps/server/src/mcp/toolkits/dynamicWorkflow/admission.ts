@@ -1,5 +1,5 @@
-// 职责：t4_dynamic_workflow 的准入：Labs 开关、驱动类型与 C11 结论，以及 C11 结论的实例级缓存。
-// 边界：只读 provider 状态缓存目录；缓存路径、编解码与端点身份全部来自 provider-t4，本模块不重复实现。
+// 职责：n9_dynamic_workflow 的准入：Labs 开关、驱动类型与 C11 结论，以及 C11 结论的实例级缓存。
+// 边界：只读 provider 状态缓存目录；缓存路径、编解码与端点身份全部来自 provider-n9，本模块不重复实现。
 // 不变量：N9 Harness 模型只有显式通过 C11 才准入；缓存只在实例、端点与模型都匹配时复用。
 
 import {
@@ -14,18 +14,18 @@ import {
   type DynamicWorkflowProbeVerdict,
 } from "@n9tools/harness-core/conformance/dynamicWorkflow";
 import {
-  readT4HarnessAdmissionEntry,
-  t4HarnessAdmissionCachePath,
-  t4HarnessEndpointIdentity,
-  writeT4HarnessAdmissionEntry,
-  type T4HarnessAdmissionCache,
-  type T4HarnessAdmissionEntry,
-} from "@n9tools/provider-t4/server";
+  readN9HarnessAdmissionEntry,
+  n9HarnessAdmissionCachePath,
+  n9HarnessEndpointIdentity,
+  writeN9HarnessAdmissionEntry,
+  type N9HarnessAdmissionCache,
+  type N9HarnessAdmissionEntry,
+} from "@n9tools/provider-n9/server";
 import {
-  T4_HARNESS_DRIVER_KIND,
-  T4_HARNESS_PI_PROVIDER_ID,
-  T4HarnessSettings,
-} from "@n9tools/provider-t4/settings";
+  N9_HARNESS_DRIVER_KIND,
+  N9_HARNESS_PI_PROVIDER_ID,
+  N9HarnessSettings,
+} from "@n9tools/provider-n9/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -37,19 +37,19 @@ import * as Schema from "effect/Schema";
 
 import { deriveProviderInstanceConfigMap } from "../../../provider/ProviderInstanceRegistryHydration.ts";
 
-/** 一个实例一份文件的 C11 缓存；路径与读写实现由 provider-t4 统一提供。 */
-export type DynamicWorkflowAdmissionEntry = T4HarnessAdmissionEntry;
-export type DynamicWorkflowAdmissionCache = T4HarnessAdmissionCache;
+/** 一个实例一份文件的 C11 缓存；路径与读写实现由 provider-n9 统一提供。 */
+export type DynamicWorkflowAdmissionEntry = N9HarnessAdmissionEntry;
+export type DynamicWorkflowAdmissionCache = N9HarnessAdmissionCache;
 
-const decodeHarnessSettings = Schema.decodeUnknownOption(T4HarnessSettings);
+const decodeHarnessSettings = Schema.decodeUnknownOption(N9HarnessSettings);
 
 /**
  * The admission cache key and endpoint identity both use the configured model slug. A thread
- * selects the provider-visible `t4-harness/<slug>`, so the gate strips that prefix; the writer
+ * selects the provider-visible `n9-harness/<slug>`, so the gate strips that prefix; the writer
  * already stores the bare slug.
  */
 export function dynamicWorkflowModelKey(model: string): string {
-  const prefix = `${T4_HARNESS_PI_PROVIDER_ID}/`;
+  const prefix = `${N9_HARNESS_PI_PROVIDER_ID}/`;
   return model.startsWith(prefix) ? model.slice(prefix.length) : model;
 }
 
@@ -66,7 +66,7 @@ export function dynamicWorkflowEndpointIdentityFromConfig(input: {
   if (Option.isNone(settings)) return undefined;
   const baseUrl = settings.value.baseUrl.trim();
   if (baseUrl.length === 0) return undefined;
-  return t4HarnessEndpointIdentity({
+  return n9HarnessEndpointIdentity({
     baseUrl,
     protocol: settings.value.protocol,
     model: input.model,
@@ -79,7 +79,7 @@ export const dynamicWorkflowAdmissionCachePath = Effect.fn("dynamicWorkflowAdmis
     readonly providerStatusCacheDir: string;
     readonly instanceId: ProviderInstanceId;
   }): Effect.fn.Return<string, never, Path.Path> {
-    return yield* t4HarnessAdmissionCachePath(input);
+    return yield* n9HarnessAdmissionCachePath(input);
   },
 );
 
@@ -91,7 +91,7 @@ export const readDynamicWorkflowAdmission = Effect.fn("readDynamicWorkflowAdmiss
     readonly endpoint: string;
     readonly model: string;
   }) {
-    return yield* readT4HarnessAdmissionEntry(input);
+    return yield* readN9HarnessAdmissionEntry(input);
   },
 );
 
@@ -103,7 +103,7 @@ export const writeDynamicWorkflowAdmission = Effect.fn("writeDynamicWorkflowAdmi
     readonly model: string;
     readonly entry: DynamicWorkflowAdmissionEntry;
   }) {
-    yield* writeT4HarnessAdmissionEntry(input);
+    yield* writeN9HarnessAdmissionEntry(input);
   },
 );
 
@@ -137,7 +137,7 @@ export function dynamicWorkflowGate(input: DynamicWorkflowGateInput): DynamicWor
   if (input.driver === undefined) {
     return { admitted: false, reason: "The calling thread's provider is unknown." };
   }
-  if (input.driver !== T4_HARNESS_DRIVER_KIND) return { admitted: true, reason: "" };
+  if (input.driver !== N9_HARNESS_DRIVER_KIND) return { admitted: true, reason: "" };
   const admission = admitDynamicWorkflow(input.verdict);
   return { admitted: admission.admitted, reason: admission.reason };
 }
@@ -162,7 +162,7 @@ export function dynamicWorkflowInstanceConfigDigest(config: unknown): string {
 /**
  * 线程 provider 实例的解析后配置。内置默认实例（Claude、Codex、Pi…）通常不写进
  * `settings.providerInstances`，必须按默认实例规则补出来；未知实例仍返回 undefined，
- * 没有默认实例的驱动（`t4`、`acpRegistry`）也不会被凭空造出来。
+ * 没有默认实例的驱动（`n9`、`acpRegistry`）也不会被凭空造出来。
  */
 export const dynamicWorkflowInstanceConfig = (
   settings: ServerSettings,
@@ -174,7 +174,7 @@ export interface DynamicWorkflowThreadFacts {
   readonly workflowsEnabled: boolean;
   readonly driver: ProviderDriverKind | undefined;
   readonly config: unknown;
-  /** 线程当前选择的模型（可以是 `t4-harness/<slug>`）。 */
+  /** 线程当前选择的模型（可以是 `n9-harness/<slug>`）。 */
   readonly model: string;
   readonly instanceId: ProviderInstanceId;
   /** provider 状态缓存目录；缺失时 N9 Harness 拿不到探针结论。 */
@@ -198,8 +198,8 @@ export const dynamicWorkflowThreadAdmission = Effect.fn("dynamicWorkflowThreadAd
     }
     const cacheDirectory = input.providerStatusCacheDir;
     let verdict: DynamicWorkflowProbeVerdict | undefined;
-    if (input.driver === T4_HARNESS_DRIVER_KIND && cacheDirectory !== undefined) {
-      // The cache stores the configured model slug; the thread carries `t4-harness/<slug>`.
+    if (input.driver === N9_HARNESS_DRIVER_KIND && cacheDirectory !== undefined) {
+      // The cache stores the configured model slug; the thread carries `n9-harness/<slug>`.
       const model = dynamicWorkflowModelKey(input.model);
       const endpoint = dynamicWorkflowEndpointIdentityFromConfig({
         config: input.config,
@@ -245,7 +245,7 @@ export class DynamicWorkflowAdmissionRevision extends Context.Service<
     readonly current: Effect.Effect<number>;
     readonly bump: Effect.Effect<void>;
   }
->()("t4/mcp/toolkits/dynamicWorkflow/admission/DynamicWorkflowAdmissionRevision") {}
+>()("n9/mcp/toolkits/dynamicWorkflow/admission/DynamicWorkflowAdmissionRevision") {}
 
 export const layerDynamicWorkflowAdmissionRevision = Layer.effect(
   DynamicWorkflowAdmissionRevision,

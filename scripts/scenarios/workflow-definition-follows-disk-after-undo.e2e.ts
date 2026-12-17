@@ -3,32 +3,32 @@ import { afterEach, expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./n9.ts";
 
-const FILE = `${T4_HOME}/workflows/notes.ts`;
+const FILE = `${N9_HOME}/workflows/notes.ts`;
 let workflowsEnabled: boolean | undefined;
 afterEach(({ app }) =>
   runPromise(
     Effect.gen(function* () {
       yield* (yield* FileSystem.FileSystem).remove(FILE, { force: true });
       if (workflowsEnabled === undefined) return;
-      const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+      const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
       yield* client["server.updateSettings"]({ patch: { workflowsEnabled } });
       workflowsEnabled = undefined;
     }).pipe(Effect.scoped),
   ),
 );
 const definition = (comment: string) => `// ${comment}
-export default T4.workflow("notes", { version: 1, payload: Schema.Struct({}) },
+export default N9.workflow("notes", { version: 1, payload: Schema.Struct({}) },
   Effect.fn(function* () { return "Done"; }));
 `;
 
 test(
   "Undoing all edits shows the current workflow definition from disk",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
     const write = (comment: string) =>
       runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -37,18 +37,18 @@ test(
       );
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
-        fs.makeDirectory(`${T4_HOME}/workflows`, { recursive: true }),
+        fs.makeDirectory(`${N9_HOME}/workflows`, { recursive: true }),
       ),
     );
     await write("Original notes");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
         workflowsEnabled = (yield* client["server.getSettings"]({})).workflowsEnabled;
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
       }).pipe(Effect.scoped),
     );
-    await t4.open("/workflows?definitions=true&file=notes.ts");
+    await n9.open("/workflows?definitions=true&file=notes.ts");
     await screen.getByRole("button", "Save", { exact: true }).waitFor();
     const focusEditor = () =>
       browser.evaluate(() => {

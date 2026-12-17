@@ -108,9 +108,9 @@ const layerConfig = Config.layerTest(process.cwd(), { prefix: "host-resources-" 
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
-const cgroup = "/sys/fs/cgroup/t4.slice/server.scope";
+const cgroup = "/sys/fs/cgroup/n9.slice/server.scope";
 const unlimitedCgroup = {
-  "/proc/self/cgroup": ["0::/t4.slice/server.scope\n"],
+  "/proc/self/cgroup": ["0::/n9.slice/server.scope\n"],
   "/proc/meminfo": [`MemTotal: ${4 * 1024 * 1024} kB\nMemAvailable: ${2 * 1024 * 1024} kB\n`],
   [`${cgroup}/cpu.max`]: ["max 100000\n"],
   [`${cgroup}/cpu.stat`]: ["usage_usec 5000000\n"],
@@ -220,7 +220,7 @@ describe("HostResources.layer", () => {
           Layer.provide(
             Layer.succeed(AgentScope.AgentScope, {
               ...AgentScope.AgentScope.defaultValue(),
-              controlGroups: Effect.succeed({ slice: "/t4-agents.slice", scopes: [] }),
+              controlGroups: Effect.succeed({ slice: "/n9-agents.slice", scopes: [] }),
             }),
           ),
         ),
@@ -255,8 +255,8 @@ describe("HostResources.layer", () => {
         },
       };
       host.realPaths = {
-        [config.baseDir]: "/work/.t4",
-        [config.worktreesDir]: "/work/.t4/worktrees",
+        [config.baseDir]: "/work/.n9",
+        [config.worktreesDir]: "/work/.n9/worktrees",
       };
       const mountInfo = [
         "34 48 0:30 / /run rw,nosuid,nodev - tmpfs tmpfs rw",
@@ -271,7 +271,7 @@ describe("HostResources.layer", () => {
       );
 
       expect(snapshot.disks).toEqual([
-        { mount: "/work", freeBytes: 750 * GiB, totalBytes: 1500 * GiB, isT4Storage: true },
+        { mount: "/work", freeBytes: 750 * GiB, totalBytes: 1500 * GiB, isN9Storage: true },
         { mount: "/run/media/theo/Backup", freeBytes: 1000 * GiB, totalBytes: 2000 * GiB },
         { mount: "/", freeBytes: 20 * GiB, totalBytes: 100 * GiB },
       ]);
@@ -334,7 +334,7 @@ describe("HostResources.layer", () => {
       const snapshot = yield* Fiber.join(sampleFiber);
       expect(snapshot.diskFreeBytes).toBe(2 * GiB);
       expect(snapshot.disks).toEqual([
-        { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isT4Storage: true },
+        { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isN9Storage: true },
       ]);
       const pressure = yield* hostResources.readPressure;
       expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
@@ -450,7 +450,7 @@ describe("host mount parsers", () => {
       "60 48 7:0 / /snap/core/1 ro,nodev - squashfs /dev/loop0 ro",
       "62 48 8:16 / /mnt/readonly ro,relatime - ext4 /dev/sdb1 ro",
       "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
-      "395 48 252:4 /.t4 /home/theo/.t4 rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
+      "395 48 252:4 /.n9 /home/theo/.n9 rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
       "410 48 0:45 / /run/media/theo/My\\040Drive rw,relatime - exfat /dev/sdc1 rw",
       "420 48 0:51 /@ /mnt/btrfs rw,relatime - btrfs /dev/nvme1n1p1 rw",
       "421 48 0:52 /@home /mnt/btrfs/home rw,relatime - btrfs /dev/nvme1n1p1 rw",
@@ -460,13 +460,13 @@ describe("host mount parsers", () => {
     ].join("\n");
 
     expect(
-      HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.t4", "/home/theo/.t4/worktrees"]),
+      HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.n9", "/home/theo/.n9/worktrees"]),
     ).toEqual([
-      { mount: "/", isT4Storage: false },
-      { mount: "/work", isT4Storage: true },
-      { mount: "/run/media/theo/My Drive", isT4Storage: false },
-      { mount: "/mnt/btrfs", isT4Storage: false },
-      { mount: "/mnt/c", isT4Storage: false },
+      { mount: "/", isN9Storage: false },
+      { mount: "/work", isN9Storage: true },
+      { mount: "/run/media/theo/My Drive", isN9Storage: false },
+      { mount: "/mnt/btrfs", isN9Storage: false },
+      { mount: "/mnt/c", isN9Storage: false },
     ]);
   });
 
@@ -483,12 +483,12 @@ describe("host mount parsers", () => {
 
     expect(
       HostResources.parseDarwinMounts(mountOutput, [
-        "/System/Volumes/Data/Users/theo/.t4",
+        "/System/Volumes/Data/Users/theo/.n9",
         "/Volumes/Samsung T7/worktrees",
       ]),
     ).toEqual([
-      { mount: "/", isT4Storage: true },
-      { mount: "/Volumes/Samsung T7", label: "Samsung T7", isT4Storage: true },
+      { mount: "/", isN9Storage: true },
+      { mount: "/Volumes/Samsung T7", label: "Samsung T7", isN9Storage: true },
     ]);
   });
 });
@@ -600,7 +600,7 @@ describe("pressure levels", () => {
 });
 
 describe("HostResources pressure on Linux", () => {
-  const scope = "/agents/owned/t4code-claude-0123abcd.scope";
+  const scope = "/agents/owned/n9code-claude-0123abcd.scope";
   const pressured = (overrides: Record<string, ReadonlyArray<string>>) =>
     linuxHost({
       "/proc/pressure/memory": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],

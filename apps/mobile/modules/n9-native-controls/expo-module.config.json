@@ -1,0 +1,20 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["N9NativeControlsModule", "N9KeyboardCommandsModule"],
+    "appDelegateSubscribers": [
+      "N9WorkspaceOrientationSubscriber",
+      "N9MenuDismissTouchGateSubscriber",
+      "N9BackgroundGraceSubscriber"
+    ]
+  },
+  "android": {
+    "modules": [
+      "expo.modules.n9nativecontrols.N9NativeControlsModule",
+      "expo.modules.n9nativecontrols.N9WorkspaceNavigationModule",
+      "expo.modules.n9nativecontrols.N9KeyboardCommandsModule",
+      "expo.modules.n9nativecontrols.N9FoldPostureModule",
+      "expo.modules.n9nativecontrols.N9SecretInputModule"
+    ]
+  }
+}

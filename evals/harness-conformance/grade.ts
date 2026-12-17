@@ -46,14 +46,14 @@ export function judgeToolCalls(
     return { pass: true, note: "one parseable read tool call" };
   }
   if (probe === "C2") {
-    const submits = calls.filter((call) => call.name === "t4_submit_output");
+    const submits = calls.filter((call) => call.name === "n9_submit_output");
     const valid = submits.some(
       (call) =>
         isObject(call.input) && typeof call.input.value === "string" && call.input.value.length > 0,
     );
     return valid
-      ? { pass: true, note: "valid t4_submit_output submission" }
-      : { pass: false, note: "no valid t4_submit_output submission" };
+      ? { pass: true, note: "valid n9_submit_output submission" }
+      : { pass: false, note: "no valid n9_submit_output submission" };
   }
   const reads = calls.filter((call) => call.name.toLowerCase().includes("read"));
   return reads.length >= 2

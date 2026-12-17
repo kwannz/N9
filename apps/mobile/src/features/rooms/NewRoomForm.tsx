@@ -95,7 +95,7 @@ export function NewRoomForm(props: {
 
   return (
     <View className="mx-5 my-3 gap-3 rounded-2xl border border-border-subtle bg-subtle/40 p-3">
-      <Text className="font-t4-medium text-sm text-foreground">{m(msg("New room"))}</Text>
+      <Text className="font-n9-medium text-sm text-foreground">{m(msg("New room"))}</Text>
       <TextInput value={name} onChangeText={setName} placeholder={m(msg("Name"))} autoFocus />
       <View className="gap-1">
         <Text className="text-xs text-foreground-secondary">{m(msg("Home folder"))}</Text>
@@ -114,7 +114,7 @@ export function NewRoomForm(props: {
           }}
         >
           <View className="self-start rounded-full bg-subtle px-3 py-1.5">
-            <Text className="font-t4-medium text-xs text-foreground">
+            <Text className="font-n9-medium text-xs text-foreground">
               {home?.title ?? m(msg("No projects yet"))}
             </Text>
           </View>
@@ -136,7 +136,7 @@ export function NewRoomForm(props: {
                 >
                   <Text
                     className={cn(
-                      "font-t4-medium text-xs",
+                      "font-n9-medium text-xs",
                       on ? "text-primary-foreground" : "text-foreground-secondary",
                     )}
                   >
@@ -160,7 +160,7 @@ export function NewRoomForm(props: {
           onPress={() => void submit()}
           className={cn("rounded-full bg-primary px-4 py-2", canCreate ? "" : "opacity-50")}
         >
-          <Text className="font-t4-medium text-sm text-primary-foreground">{m(msg("Create"))}</Text>
+          <Text className="font-n9-medium text-sm text-primary-foreground">{m(msg("Create"))}</Text>
         </Pressable>
       </View>
     </View>

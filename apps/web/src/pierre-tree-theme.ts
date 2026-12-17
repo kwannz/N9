@@ -12,7 +12,7 @@ export const PIERRE_TREE_UNSAFE_CSS = `
   [data-truncate-content='visible'] { overflow: hidden; text-overflow: ellipsis; }
   [data-truncate-marker] { display: none; }
   button[data-type='item'], button[data-type='item']::before { border-radius: var(--radius-md); }
-  svg[data-icon-name='t4-tree-icon-loading'] { opacity: 0.6; }
+  svg[data-icon-name='n9-tree-icon-loading'] { opacity: 0.6; }
   @media (forced-colors: active) {
     :host {
       --trees-selected-bg-override: Highlight;
@@ -23,9 +23,9 @@ export const PIERRE_TREE_UNSAFE_CSS = `
     button[data-item-selected='true'] * { color: HighlightText; }
   }
   @media (prefers-reduced-motion: no-preference) {
-    svg[data-icon-name='t4-tree-icon-loading'] { animation: t4-tree-spin 1s linear infinite; }
+    svg[data-icon-name='n9-tree-icon-loading'] { animation: n9-tree-spin 1s linear infinite; }
   }
-  @keyframes t4-tree-spin { to { transform: rotate(360deg); } }
+  @keyframes n9-tree-spin { to { transform: rotate(360deg); } }
 `;
 
 export function pierreTreeStyle(colorScheme: "light" | "dark"): CSSProperties {

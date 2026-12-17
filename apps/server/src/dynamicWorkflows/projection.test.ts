@@ -180,7 +180,7 @@ it("keeps the projected record app-owned and attached to the initiating thread",
   assert.strictEqual(record?.workflow?.runHandles?.scriptPath, SCRIPT_PATH);
 });
 
-it("inlines a small result and points at t4_dynamic_workflow(getRunId) for a large one", () => {
+it("inlines a small result and points at n9_dynamic_workflow(getRunId) for a large one", () => {
   const small = resultEnvelope({
     runId: "run-1",
     name: "audit",
@@ -198,7 +198,7 @@ it("inlines a small result and points at t4_dynamic_workflow(getRunId) for a lar
   });
   assert.isFalse(large.inline);
   assert.include(large.text, '"resultOmitted":true');
-  assert.include(large.text, '"tool":"t4_dynamic_workflow"');
+  assert.include(large.text, '"tool":"n9_dynamic_workflow"');
   assert.include(large.text, '"getRunId":"run-1"');
   assert.notInclude(large.text, "dynamicWorkflow.get");
   assert.notInclude(large.text, "xxxxxxxxxxxxxxxxxxxxxxxx");
@@ -225,7 +225,7 @@ it("∀ large payloads: the fetch pointer names the real tool and omits the body
           };
         };
         assert.isTrue(parsed.resultOmitted);
-        assert.strictEqual(parsed.fetch?.tool, "t4_dynamic_workflow");
+        assert.strictEqual(parsed.fetch?.tool, "n9_dynamic_workflow");
         assert.strictEqual(parsed.fetch?.arguments?.getRunId, `run:${runId}`);
         assert.notInclude(result.text, payload.slice(0, 64));
       },

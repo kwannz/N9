@@ -186,7 +186,7 @@ describe("threadLifecycle convergence modelRun", () => {
 });
 
 const runWithoutScope = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> =>
-  // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- intentionally omits the test Scope to exercise the fallback timer cleanup; fast-check owns the async property loop.
+  // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- intentionally omits the test Scope to exercise the fallback timer cleanup; fast-check owns the async property loop.
   Effect.runPromise(effect);
 
 const trackedRegistry = (registry: AtomRegistry.AtomRegistry) => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
-  compactT4McpToolOutput,
+  compactN9McpToolOutput,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
@@ -36,18 +36,18 @@ describe("compactDynamicToolOutput", () => {
     // OpenCode 2 Code Mode reports a script's nested send_to_user call as one `execute` item.
     const output = JSON.stringify({ sentMessage: "Draft", message: "Shown to the user." });
     expect(sentMessageFromToolItem({ toolName: "execute", output })).toBe("Draft");
-    expect(compactT4McpToolOutput("t4-code.send_to_user", output)).toEqual({
+    expect(compactN9McpToolOutput("n9-code.send_to_user", output)).toEqual({
       sentMessage: "Draft",
     });
     expect(
-      compactT4McpToolOutput("t4-code.preview_recording_stop", {
+      compactN9McpToolOutput("n9-code.preview_recording_stop", {
         structuredContent: { id: "thread-rec-1", path: "/tmp/rec.webm" },
       }),
     ).toEqual({ id: "thread-rec-1" });
     expect(
-      compactT4McpToolOutput("t4-code.preview_recording_stop", { isError: true, id: "ignored" }),
+      compactN9McpToolOutput("n9-code.preview_recording_stop", { isError: true, id: "ignored" }),
     ).toEqual({ isError: true });
-    expect(compactT4McpToolOutput("other.send_to_user", output)).toBeUndefined();
+    expect(compactN9McpToolOutput("other.send_to_user", output)).toBeUndefined();
   });
 
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {

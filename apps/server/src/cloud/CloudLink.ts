@@ -526,7 +526,7 @@ export class CloudLink extends Context.Service<
       | HttpClientError.HttpClientError
     >;
   }
->()("t4/cloud/CloudLink") {}
+>()("n9/cloud/CloudLink") {}
 
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -634,7 +634,7 @@ const make = Effect.gen(function* () {
     );
     const descriptor = yield* environment.getDescriptor;
     const payload = {
-      iss: `t4-env:${descriptor.environmentId}`,
+      iss: `n9-env:${descriptor.environmentId}`,
       aud: normalizeRelayIssuer(request.relayIssuer),
       sub: descriptor.environmentId,
       jti: yield* random.uuidV4(),
@@ -714,7 +714,7 @@ const make = Effect.gen(function* () {
     const activate = activateManagedTunnel(input);
     return retryRuntimeFailures
       ? activate.pipe(
-          // oxlint-disable-next-line t4code/no-unbounded-retry -- startup recovery waits for a cloudflared that is missing or failed to spawn; the while predicate or interruption ends it
+          // oxlint-disable-next-line n9code/no-unbounded-retry -- startup recovery waits for a cloudflared that is missing or failed to spawn; the while predicate or interruption ends it
           Effect.retry({
             while: (error) =>
               error._tag === "CloudLinkEndpointUnavailableError" &&
@@ -1039,7 +1039,7 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const issuedAt = Math.floor(now.epochMilliseconds / 1_000);
     const claims = {
-      iss: `t4-env:${input.environmentId}`,
+      iss: `n9-env:${input.environmentId}`,
       aud: normalizeRelayIssuer(
         Option.isSome(configuredIssuer) ? bytesToString(configuredIssuer.value) : input.relayUrl,
       ),
@@ -1625,7 +1625,7 @@ const make = Effect.gen(function* () {
         token: request.proof,
         typ: RELAY_HEALTH_REQUEST_TYP,
         issuer: normalizeRelayIssuer(relayIssuer),
-        audience: `t4-env:${environmentId}`,
+        audience: `n9-env:${environmentId}`,
       }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
       if (
         Option.isNone(proofOption) ||
@@ -1652,7 +1652,7 @@ const make = Effect.gen(function* () {
       const descriptor = yield* environment.getDescriptor;
       const responseExpiresAt = DateTime.add(now, { minutes: 5 });
       const responsePayload = {
-        iss: `t4-env:${environmentId}`,
+        iss: `n9-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayIssuer),
         sub: environmentId,
         jti: yield* random.uuidV4(),
@@ -1727,7 +1727,7 @@ const make = Effect.gen(function* () {
         token: request.proof,
         typ: RELAY_MINT_REQUEST_TYP,
         issuer: normalizeRelayIssuer(relayIssuer),
-        audience: `t4-env:${environmentId}`,
+        audience: `n9-env:${environmentId}`,
       }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
       if (
         Option.isNone(proofOption) ||
@@ -1760,7 +1760,7 @@ const make = Effect.gen(function* () {
         requireApproval: settings.requireConnectDeviceApproval,
       });
       const responsePayload = {
-        iss: `t4-env:${environmentId}`,
+        iss: `n9-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayIssuer),
         sub: environmentId,
         jti: yield* random.uuidV4(),

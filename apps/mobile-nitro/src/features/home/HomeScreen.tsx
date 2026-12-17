@@ -135,6 +135,7 @@ import {
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { GatewayAccountGate } from "./GatewayAccountGate.tsx";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -500,10 +501,10 @@ function useConnectionStatus() {
 
 export function HomeScreen() {
   return (
-    <>
+    <GatewayAccountGate>
       <ChatsContent />
       <ChatsStartupTrace />
-    </>
+    </GatewayAccountGate>
   );
 }
 

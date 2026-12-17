@@ -38,7 +38,7 @@ export const make = Effect.gen(function* () {
               ...request.headers,
               // The bytes are streamed straight through, so never let an encoding layer in.
               "accept-encoding": "identity",
-              "user-agent": "t4code",
+              "user-agent": "n9code",
             }),
             credential === null
               ? (built) => built

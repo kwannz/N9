@@ -52,7 +52,7 @@ const layerFor = (project?: {
     Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-workspace-folders-" })),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-workspace-folders-" })),
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
@@ -83,7 +83,7 @@ const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = fals
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.realPath(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4code-workspace-folders-" }),
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9code-workspace-folders-" }),
   );
 });
 
@@ -294,7 +294,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       // A link to a repository elsewhere is not inside the project.
       yield* fileSystem.symlink(outside, path.join(workspaceRoot, "linked"));
       yield* fileSystem.writeFileString(
-        path.join(workspaceRoot, "t4.json"),
+        path.join(workspaceRoot, "n9.json"),
         JSON.stringify({ ignoreRepositories: ["vendor/big"] }),
       );
       // The stored list is only trusted for what someone added.
@@ -325,7 +325,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "skips a FIFO t4.json or .gitmodules instead of blocking discovery",
+    "skips a FIFO n9.json or .gitmodules instead of blocking discovery",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -334,7 +334,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         yield* fileSystem.makeDirectory(path.join(workspaceRoot, "api", ".git"), {
           recursive: true,
         });
-        for (const name of ["t4.json", ".gitmodules"]) {
+        for (const name of ["n9.json", ".gitmodules"]) {
           NodeChildProcess.execFileSync("mkfifo", [path.join(workspaceRoot, name)]);
         }
 
@@ -347,7 +347,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }),
   );
 
-  it.effect("leaves out the git dependencies Mix clones into deps/ without a t4.json", () =>
+  it.effect("leaves out the git dependencies Mix clones into deps/ without a n9.json", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

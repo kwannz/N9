@@ -8,16 +8,16 @@ import * as Jwt from "effect/jose/Jwt";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-export const RELAY_LINK_PROOF_TYP = "t4-env-link+jwt";
-export const RELAY_MINT_REQUEST_TYP = "t4-cloud-mint+jwt";
-export const RELAY_HEALTH_REQUEST_TYP = "t4-cloud-health+jwt";
-export const RELAY_MINT_RESPONSE_TYP = "t4-env-mint+jwt";
-export const RELAY_HEALTH_RESPONSE_TYP = "t4-env-health+jwt";
-export const RELAY_ACTIVITY_PUBLISH_TYP = "t4-env-activity+jwt";
-export const RELAY_MANAGED_TUNNEL_RECOVERY_TYP = "t4-env-managed-tunnel-recovery+jwt";
-export const RELAY_HOOK_DELIVERY_TYP = "t4-relay-hook-delivery+jwt";
-export const RELAY_HOST_REQUEST_TYP = "t4-env-host-request+jwt";
-export const RELAY_HOOK_DELIVERY_HEADER = "x-t4-relay-delivery";
+export const RELAY_LINK_PROOF_TYP = "n9-env-link+jwt";
+export const RELAY_MINT_REQUEST_TYP = "n9-cloud-mint+jwt";
+export const RELAY_HEALTH_REQUEST_TYP = "n9-cloud-health+jwt";
+export const RELAY_MINT_RESPONSE_TYP = "n9-env-mint+jwt";
+export const RELAY_HEALTH_RESPONSE_TYP = "n9-env-health+jwt";
+export const RELAY_ACTIVITY_PUBLISH_TYP = "n9-env-activity+jwt";
+export const RELAY_MANAGED_TUNNEL_RECOVERY_TYP = "n9-env-managed-tunnel-recovery+jwt";
+export const RELAY_HOOK_DELIVERY_TYP = "n9-relay-hook-delivery+jwt";
+export const RELAY_HOST_REQUEST_TYP = "n9-env-host-request+jwt";
+export const RELAY_HOOK_DELIVERY_HEADER = "x-n9-relay-delivery";
 
 export class RelayJwtError extends Schema.TaggedError<RelayJwtError>()("RelayJwtError", {
   operation: Schema.Literals(["sign", "verify", "decode"]),

@@ -47,16 +47,16 @@ const sameWindowsPath = (left: string, right: string) =>
 // Failed reads must exit nonzero to prevent replacing PATH wholesale.
 const WINDOWS_USER_PATH_SCRIPT = `
 $ErrorActionPreference = 'Stop'
-if ($env:T4_SET -eq '1') {
+if ($env:N9_SET -eq '1') {
   $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
   $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
   if ($key.GetValueNames() -contains 'Path' -and $key.GetValueKind('Path') -eq 'String') {
     $kind = [Microsoft.Win32.RegistryValueKind]::String
   }
-  $key.SetValue('Path', $env:T4_PATH, $kind)
-  Add-Type -Namespace T4 -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint Msg, System.UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out System.UIntPtr lpdwResult);'
+  $key.SetValue('Path', $env:N9_PATH, $kind)
+  Add-Type -Namespace N9 -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint Msg, System.UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out System.UIntPtr lpdwResult);'
   $result = [System.UIntPtr]::Zero
-  [void][T4.Env]::SendMessageTimeout([System.IntPtr]0xffff, 0x1A, [System.UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+  [void][N9.Env]::SendMessageTimeout([System.IntPtr]0xffff, 0x1A, [System.UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
 } else {
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
   $value = if ($key) { $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') } else { '' }
@@ -87,8 +87,6 @@ export const make = Effect.gen(function* () {
   const path = environment.path;
   const windows = environment.platform === "win32";
   const launcher = DesktopCliShim.launcherPath(environment);
-  // Links made by builds from before `n9` lead here; the app keeps it forwarding to `launcher`.
-  const legacyLauncher = DesktopCliShim.legacyLauncherPath(environment);
   const binDirectory = path.dirname(launcher);
   const ownedPathMarker = path.join(environment.stateDir, "cli-command-path-entry");
   // Written before PATH changes, so a retry can claim an entry whose record failed.
@@ -101,9 +99,7 @@ export const make = Effect.gen(function* () {
   // settings. Its user may have removed the command or chosen another, so only Settings installs
   // there.
   const freshInstall =
-    !(yield* exists(launcher)) &&
-    !(yield* exists(legacyLauncher)) &&
-    !(yield* exists(environment.desktopSettingsPath));
+    !(yield* exists(launcher)) && !(yield* exists(environment.desktopSettingsPath));
   const writableDirectory = (directory: string) =>
     fs.access(directory, { writable: true }).pipe(
       Effect.as(true),
@@ -113,11 +109,11 @@ export const make = Effect.gen(function* () {
   const isOurLink = Effect.fn("DesktopCliCommand.isOurLink")(
     function* (link: string) {
       yield* fs.readLink(link);
-      // The launcher is a few KB; never read a large binary another `t4` links to.
+      // The launcher is a few KB; never read a large binary another `n9` links to.
       const info = yield* fs.stat(link);
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
       const content = yield* fs.readFileString(link);
-      return content.includes(DesktopCliShim.MARKER);
+      return DesktopCliShim.isAppWritten(content);
     },
     Effect.orElseSucceed(() => false),
   );
@@ -130,7 +126,7 @@ export const make = Effect.gen(function* () {
       if (resolved !== ours) return false;
       const info = yield* fs.stat(candidate);
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
-      return (yield* fs.readFileString(candidate)).includes(DesktopCliShim.MARKER);
+      return DesktopCliShim.isAppWritten(yield* fs.readFileString(candidate));
     },
     Effect.orElseSucceed(() => false),
   );
@@ -154,13 +150,13 @@ export const make = Effect.gen(function* () {
         return stdout;
       }),
     );
-  // Explicit, so an inherited T4_SET=1 can never turn a read into a PATH write.
-  const readUserPath = powershell({ T4_SET: "0" }).pipe(
+  // Explicit, so an inherited N9_SET=1 can never turn a read into a PATH write.
+  const readUserPath = powershell({ N9_SET: "0" }).pipe(
     Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
     Effect.mapError(() => fail("Could not read your PATH, so it was left unchanged.")),
   );
   const writeUserPath = (value: string) =>
-    powershell({ T4_SET: "1", T4_PATH: value }).pipe(
+    powershell({ N9_SET: "1", N9_PATH: value }).pipe(
       Effect.asVoid,
       Effect.mapError(() => fail("Could not update your PATH.")),
     );
@@ -192,10 +188,10 @@ export const make = Effect.gen(function* () {
     return first;
   });
 
-  /** A link to this home's launcher (or its `t4` from older builds); another home's is marked too. */
+  /** A link to this home's launcher; another home's is marked too. */
   const leadsHere = (link: string) =>
     fs.readLink(link).pipe(
-      Effect.map((target) => target === launcher || target === legacyLauncher),
+      Effect.map((target) => target === launcher),
       Effect.orElseSucceed(() => false),
     );
 
@@ -224,28 +220,6 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
   });
-  /**
-   * The per-launch migration: in a folder where `n9` or `t4` already leads into this app's home,
-   * point both at the launcher, creating a missing one. A link into another N9 home is left to
-   * an explicit Install.
-   */
-  const syncOwnLinks = Effect.fn("DesktopCliCommand.syncOwnLinks")(function* (directory: string) {
-    const links = ["n9", "t4"].map((name) => path.join(directory, name));
-    const ours = yield* Effect.forEach(links, leadsHere);
-    if (!ours.some(Boolean)) return;
-    for (const [index, link] of links.entries()) {
-      const target = yield* fs.readLink(link).pipe(Effect.option);
-      if (Option.getOrUndefined(target) === launcher) continue;
-      if (ours[index]) {
-        yield* swapLink(link);
-      } else if (Option.isNone(target) && !(yield* exists(link))) {
-        yield* fs.symlink(launcher, link).pipe(Effect.ignore);
-      }
-    }
-  });
-  /** `t4` beside `n9`, for scripts from before the rename; another program's `t4` stays. */
-  const linkLegacy = (directory: string) =>
-    placeLink(path.join(directory, "t4")).pipe(Effect.asVoid);
   const removeOurs = Effect.fn("DesktopCliCommand.removeOurs")(function* (link: string) {
     if (yield* isOurLink(link)) yield* fs.remove(link);
   });
@@ -259,10 +233,8 @@ export const make = Effect.gen(function* () {
         : Option.none<string>();
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-      for (const name of ["n9", "t4"]) {
-        const link = path.join(directory, name);
-        if (yield* isOurLink(link)) return Option.some(link);
-      }
+      const link = path.join(directory, "n9");
+      if (yield* isOurLink(link)) return Option.some(link);
     }
     return Option.none<string>();
   });
@@ -398,15 +370,8 @@ export const make = Effect.gen(function* () {
       return yield* state;
     }
     const candidates = userCandidates(environment.homeDirectory);
-    // An `n9` link, or a `t4` one from a build before `n9`, which this install turns into both.
     const replaced = Option.getOrUndefined(yield* installedAt);
-    if (replaced !== undefined && path.basename(replaced) === "n9") {
-      const target = yield* fs.readLink(replaced).pipe(Effect.option);
-      if (Option.getOrUndefined(target) === launcher) {
-        yield* linkLegacy(path.dirname(replaced));
-        return yield* state;
-      }
-    }
+    if (replaced !== undefined && (yield* leadsHere(replaced))) return yield* state;
     const shadowedBy = yield* foreignFirstOnPath;
     // Our own link into another N9 home runs first too; it is the one this install updates.
     if (Option.isSome(shadowedBy) && shadowedBy.value !== replaced) {
@@ -432,11 +397,8 @@ export const make = Effect.gen(function* () {
       // Our own link is swapped in place; anything else there makes symlink fail and stays.
       if (!(yield* placeLink(path.join(directory, "n9")))) continue;
       if (replaced !== undefined && path.dirname(replaced) !== directory) {
-        for (const name of ["n9", "t4"]) {
-          yield* removeOurs(path.join(path.dirname(replaced), name)).pipe(Effect.ignore);
-        }
+        yield* removeOurs(replaced).pipe(Effect.ignore);
       }
-      yield* linkLegacy(directory);
       return yield* state;
     }
     return yield* fail(
@@ -458,10 +420,8 @@ export const make = Effect.gen(function* () {
       return yield* state;
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-      for (const name of ["n9", "t4"]) {
-        const link = path.join(directory, name);
-        yield* removeOurs(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
-      }
+      const link = path.join(directory, "n9");
+      yield* removeOurs(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
     }
     return yield* state;
   }).pipe(Effect.withSpan("desktop.cliCommand.uninstall"));
@@ -493,19 +453,6 @@ export const make = Effect.gen(function* () {
   const installOnFirstLaunch: DesktopCliCommand["Service"]["installOnFirstLaunch"] = Effect.gen(
     function* () {
       if (!environment.isPackaged) return;
-      // Links to this app from before `n9` become an `n9` link with `t4` beside it.
-      if (!windows) {
-        // Without a working `n9` launcher, links that run today's `t4` stay as they are.
-        const launcherReady = yield* ensureLauncher.pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (launcherReady) {
-          for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-            yield* syncOwnLinks(directory).pipe(Effect.ignore);
-          }
-        }
-      }
       if (yield* exists(firstLaunchMarker)) return;
       // Mark first so a failed or removed install is never retried behind the user's back.
       yield* fs.writeFileString(firstLaunchMarker, "");

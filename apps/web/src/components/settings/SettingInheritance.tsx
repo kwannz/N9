@@ -33,7 +33,7 @@ import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface InheritanceLayer {
-  readonly key: "project" | "environment" | "t4.json" | "built-in";
+  readonly key: "project" | "environment" | "n9.json" | "built-in";
   readonly label: string;
   readonly value: string;
   readonly effective: boolean;
@@ -216,14 +216,14 @@ export function settingInheritanceLayers(
   });
   if (fileBacked && target.projectId !== null) {
     layers.push({
-      key: "t4.json",
-      label: "t4.json",
+      key: "n9.json",
+      label: "n9.json",
       value:
-        source === "t4.json"
+        source === "n9.json"
           ? formatValue(key, pick(target.settings[key]), resolve)
           : resolve(msg("Inherits")),
-      effective: source === "t4.json",
-      set: source === "t4.json",
+      effective: source === "n9.json",
+      set: source === "n9.json",
     });
   }
   // File-backed defaults come from the resolver, not the schema's decoded null.

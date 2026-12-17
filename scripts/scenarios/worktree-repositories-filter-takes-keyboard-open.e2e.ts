@@ -3,24 +3,24 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t4.ts";
+import { makeState, runPromise, test, WEB } from "./n9.ts";
 
 const AUTHOR = ["-c", "user.name=Scenario", "-c", "user.email=scenario@example.invalid"];
 
 test(
   "Worktree Repositories filter takes typing after a keyboard open",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     // A plain folder holding more repositories than the checklist shows without a filter.
     const folder = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        yield* fs.makeDirectory(path.join(T4_HOME, "workspaces"), { recursive: true });
+        yield* fs.makeDirectory(path.join(N9_HOME, "workspaces"), { recursive: true });
         const parent = yield* fs.makeTempDirectory({
-          directory: path.join(T4_HOME, "workspaces"),
+          directory: path.join(N9_HOME, "workspaces"),
           prefix: "w-",
         });
         const folder = path.join(parent, "services");
@@ -34,18 +34,18 @@ test(
           yield* git([...AUTHOR, "commit", "--quiet", "--message", "Initial commit"]);
         }
         yield* fs.writeFileString(
-          path.join(folder, "t4.json"),
+          path.join(folder, "n9.json"),
           '{ "defaultThreadEnvMode": "worktree" }',
         );
         return folder;
       }),
     );
-    const added = await runPromise(makeState(T4_HOME).cli(["project", "add", folder]));
+    const added = await runPromise(makeState(N9_HOME).cli(["project", "add", folder]));
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!projectId) throw new Error("The fixture project was not added.");
-    t4.trackProject(projectId);
+    n9.trackProject(projectId);
 
-    await t4.open();
+    await n9.open();
     await screen.getByRole("button", /^Repositories in the new worktree/).focus();
     await browser.keyboard.press("Enter");
     const filter = browser.locator('[placeholder="Filter repositories"]');

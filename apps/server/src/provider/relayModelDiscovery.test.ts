@@ -140,12 +140,12 @@ const instance = (input: {
   ...(input.environment === undefined ? {} : { environment: input.environment }),
 });
 
-const t4Instance = (input: {
+const n9Instance = (input: {
   readonly baseUrl?: string;
   readonly apiKey?: string | SecretReference;
 }) =>
   instance({
-    driver: "t4",
+    driver: "n9",
     config: {
       enabled: true,
       protocol: "openai-chat",
@@ -180,13 +180,13 @@ const testLayer = (
 
 /** 按驱动的真实存储位置写入已存密钥与（可选的）已存 Base URL。 */
 const storedCredentialInstance = (input: {
-  readonly driver: "t4" | "claudeAgent" | "codex";
+  readonly driver: "n9" | "claudeAgent" | "codex";
   readonly savedBaseUrl: string | undefined;
   readonly credential: string | SecretReference;
 }): ProviderInstanceConfig => {
   switch (input.driver) {
-    case "t4":
-      return t4Instance({
+    case "n9":
+      return n9Instance({
         baseUrl: input.savedBaseUrl ?? "",
         apiKey: input.credential,
       });
@@ -592,13 +592,13 @@ describe("relay models endpoint normalization", () => {
 describe("relay model discovery credentials", () => {
   it.effect("uses an explicit API key without reading the instance's stored origin", () =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("t4-instance");
+      const instanceId = ProviderInstanceId.make("n9-instance");
       const recorded: Array<RecordedRequest> = [];
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
       // 实例保存的是另一个 origin：若读到设置就会 origin_mismatch，成功则证明根本没读。
       const layer = testLayer(
         {
-          [instanceId]: t4Instance({
+          [instanceId]: n9Instance({
             baseUrl: "https://saved.example.com/v1",
             apiKey: secretReference,
           }),
@@ -620,14 +620,14 @@ describe("relay model discovery credentials", () => {
     }),
   );
 
-  it.effect("reads a t4 instance's stored key and keeps the request on its saved origin", () =>
+  it.effect("reads a n9 instance's stored key and keeps the request on its saved origin", () =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("t4-stored");
+      const instanceId = ProviderInstanceId.make("n9-stored");
       const recorded: Array<RecordedRequest> = [];
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
       const layer = testLayer(
         {
-          [instanceId]: t4Instance({
+          [instanceId]: n9Instance({
             baseUrl: "https://api.deepseek.com/v1",
             apiKey: secretReference,
           }),
@@ -650,7 +650,7 @@ describe("relay model discovery credentials", () => {
 
   it.effect("refuses to spend a stored key on a different origin, without fetching", () =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("t4-mismatch");
+      const instanceId = ProviderInstanceId.make("n9-mismatch");
       const recorded: Array<RecordedRequest> = [];
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
       const error = yield* runFlip(
@@ -658,7 +658,7 @@ describe("relay model discovery credentials", () => {
         { fetch },
         testLayer(
           {
-            [instanceId]: t4Instance({
+            [instanceId]: n9Instance({
               baseUrl: "https://api.deepseek.com",
               apiKey: secretReference,
             }),
@@ -674,7 +674,7 @@ describe("relay model discovery credentials", () => {
 
   it.effect("fails closed when the saved base URL cannot be parsed", () =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("t4-unparseable");
+      const instanceId = ProviderInstanceId.make("n9-unparseable");
       const recorded: Array<RecordedRequest> = [];
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
       const error = yield* runFlip(
@@ -682,7 +682,7 @@ describe("relay model discovery credentials", () => {
         { fetch },
         testLayer(
           {
-            [instanceId]: t4Instance({ baseUrl: "api.deepseek.com", apiKey: "sk-literal" }),
+            [instanceId]: n9Instance({ baseUrl: "api.deepseek.com", apiKey: "sk-literal" }),
           },
           {},
         ),
@@ -697,7 +697,7 @@ describe("relay model discovery credentials", () => {
       const recorded: Array<RecordedRequest> = [];
       const reads: Array<ReadonlyArray<SecretReference>> = [];
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
-      for (const driver of ["t4", "claudeAgent", "codex"] as const) {
+      for (const driver of ["n9", "claudeAgent", "codex"] as const) {
         const instanceId = ProviderInstanceId.make(`no-base-url-${driver}`);
         const layer = testLayer(
           {
@@ -752,7 +752,7 @@ describe("relay model discovery credentials", () => {
       "https://relay.example.com:9443/v1",
     );
     const scenario = fc.tuple(
-      fc.constantFrom<"t4" | "claudeAgent" | "codex">("t4", "claudeAgent", "codex"),
+      fc.constantFrom<"n9" | "claudeAgent" | "codex">("n9", "claudeAgent", "codex"),
       savedBaseUrl,
       fc.constantFrom<string>("secret", "literal"),
       request,
@@ -774,7 +774,7 @@ describe("relay model discovery credentials", () => {
           { [secretReference.reference]: "sk-stored" },
           reads,
         );
-        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 SecretResolver 计数。
+        // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 SecretResolver 计数。
         const error = await Effect.runPromise(
           runFlip(
             {
@@ -803,8 +803,8 @@ describe("relay model discovery credentials", () => {
       const recorded: Array<RecordedRequest> = [];
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
       const unknown = ProviderInstanceId.make("missing-instance");
-      const empty = ProviderInstanceId.make("t4-empty");
-      const layer = testLayer({ [empty]: t4Instance({ baseUrl: "https://api.deepseek.com" }) });
+      const empty = ProviderInstanceId.make("n9-empty");
+      const layer = testLayer({ [empty]: n9Instance({ baseUrl: "https://api.deepseek.com" }) });
       for (const instanceId of [unknown, empty, undefined]) {
         const error = yield* runFlip(
           {
@@ -933,14 +933,14 @@ describe("relay model discovery credentials", () => {
 
   it.effect("fails closed when a referenced secret cannot be read", () =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("t4-locked");
+      const instanceId = ProviderInstanceId.make("n9-locked");
       const recorded: Array<RecordedRequest> = [];
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
       const error = yield* runFlip(
         { protocol: "openai-chat", baseUrl: "https://api.deepseek.com/v1", instanceId },
         { fetch },
         testLayer({
-          [instanceId]: t4Instance({
+          [instanceId]: n9Instance({
             baseUrl: "https://api.deepseek.com",
             apiKey: secretReference,
           }),
@@ -954,10 +954,10 @@ describe("relay model discovery credentials", () => {
   it("extracts credential sources per driver without guessing", () => {
     expect(
       relayInstanceCredentialSource(
-        t4Instance({ baseUrl: " https://api.deepseek.com/v1 ", apiKey: " sk-literal " }),
+        n9Instance({ baseUrl: " https://api.deepseek.com/v1 ", apiKey: " sk-literal " }),
       ),
     ).toEqual({ baseUrl: "https://api.deepseek.com/v1", apiKey: " sk-literal " });
-    expect(relayInstanceCredentialSource(t4Instance({ apiKey: secretReference }))).toEqual({
+    expect(relayInstanceCredentialSource(n9Instance({ apiKey: secretReference }))).toEqual({
       baseUrl: undefined,
       apiKey: secretReference,
     });
@@ -1010,7 +1010,7 @@ describe("relay model discovery credentials", () => {
       relayInstanceCredentialSource(instance({ driver: "antigravity", config: { apiKey: "x" } })),
     ).toEqual({ baseUrl: undefined, apiKey: undefined });
     expect(
-      relayInstanceCredentialSource(instance({ driver: "t4", config: "not a config" })),
+      relayInstanceCredentialSource(instance({ driver: "n9", config: "not a config" })),
     ).toEqual({ baseUrl: undefined, apiKey: undefined });
   });
 });
@@ -1284,7 +1284,7 @@ describe("relay model discovery requests", () => {
           ],
           lookupCalls,
         );
-        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
+        // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
         const error = await Effect.runPromise(
           runFlip(
             {
@@ -2008,7 +2008,7 @@ describe("relay model discovery DNS rebinding hardening", () => {
           ],
           lookupCalls,
         );
-        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
+        // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
         const error = await Effect.runPromise(
           runFlip(
             {
@@ -2079,7 +2079,7 @@ describe("relay model discovery DNS rebinding hardening", () => {
           ],
           lookupCalls,
         );
-        // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
+        // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个属性样本需要独立的 fetch 与 lookup 记录器。
         const result = await Effect.runPromise(
           run(
             {

@@ -1,4 +1,4 @@
-// 职责：守住 NOEXP 一键登录：分组到实例映射的全称性质，以及对假网关的完整登录/退出流程。
+// 职责：守住网关账号一键登录：分组到实例映射的全称性质，以及对假网关的密码/浏览器授权/密钥登录、退出与多网关隔离。
 // 边界：不触网络；注入 fetch 与测试设置层。
 // 不变量：实例 id 稳定唯一、合并幂等、只有 anthropic/openai 映射到 CLI 驱动；密码与 JWT 永不落盘。
 import { assert, describe, it } from "@effect/vitest";
@@ -20,6 +20,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as NoexpAccount from "./NoexpAccount.ts";
 import {
   buildNoexpInstances,
+  keyPlatformOf,
   mergeNoexpCustomModels,
   mergeNoexpInstance,
   type NoexpGroupAccess,
@@ -30,6 +31,7 @@ const ORIGIN = "https://noexp.test";
 const PASSWORD = "hunter2-password";
 const JWT = "jwt-access-token-value";
 const REFRESH = "jwt-refresh-token-value";
+const REJECTED_KEY = "sk-revoked";
 
 const platformArb = fc.constantFrom("anthropic", "openai", "deepseek", "gemini", "antigravity");
 const groupArb = fc.record({
@@ -50,14 +52,14 @@ describe("buildNoexpInstances", () => {
       fc.property(
         fc.uniqueArray(groupArb, { selector: (group) => group.groupId, maxLength: 8 }),
         (groups) => {
-          const plan = buildNoexpInstances(ORIGIN, groups);
+          const plan = buildNoexpInstances("noexp", ORIGIN, groups);
           const ids = plan.instances.map(([id]) => id);
           assert.equal(new Set(ids).size, ids.length);
-          assert.deepEqual(buildNoexpInstances(ORIGIN, groups), plan);
+          assert.deepEqual(buildNoexpInstances("noexp", ORIGIN, groups), plan);
 
           const keyByGroup = new Map(groups.map((group) => [group.groupId, group.apiKey]));
           for (const configured of plan.configured) {
-            const cli = configured.instances.filter((instance) => instance.driver !== "t4");
+            const cli = configured.instances.filter((instance) => instance.driver !== "n9");
             const expectedCli =
               configured.platform === "anthropic"
                 ? ["claudeAgent"]
@@ -71,7 +73,7 @@ describe("buildNoexpInstances", () => {
             for (const { instanceId } of configured.instances) {
               assert.match(
                 instanceId,
-                new RegExp(`^noexp-(claude|codex|t4)-${configured.groupId}$`),
+                new RegExp(`^noexp-(claude|codex|n9)-${configured.groupId}$`),
               );
             }
           }
@@ -79,7 +81,7 @@ describe("buildNoexpInstances", () => {
             const groupId = Number(id.split("-").at(-1));
             const secrets = [
               ...(instance.environment ?? []).filter((variable) => variable.sensitive),
-              ...(instance.driver === "t4"
+              ...(instance.driver === "n9"
                 ? [{ value: (instance.config as { apiKey: string }).apiKey }]
                 : []),
             ];
@@ -102,7 +104,7 @@ describe("buildNoexpInstances", () => {
   });
 
   it("keeps the user's own name and variables when logging in again", () => {
-    const [[id, fresh]] = buildNoexpInstances(ORIGIN, [
+    const [[id, fresh]] = buildNoexpInstances("noexp", ORIGIN, [
       { groupId: 7, groupName: "Claude", platform: "anthropic", apiKey: "sk-new", models: [] },
     ]).instances as [[ProviderInstanceId, ProviderInstanceConfig]];
     const existing: ProviderInstanceConfig = {
@@ -126,13 +128,26 @@ describe("buildNoexpInstances", () => {
         ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"],
       ],
     );
-    assert.deepEqual(noexpInstancesToDisable({ [id]: merged, codex: { driver: fresh.driver } }), [
-      id,
-    ]);
+    assert.deepEqual(
+      noexpInstancesToDisable("noexp", { [id]: merged, codex: { driver: fresh.driver } }),
+      [id],
+    );
+  });
+});
+
+describe("keyPlatformOf", () => {
+  it("routes a pasted key by the models it lists", () => {
+    const of = (...ids: string[]) => keyPlatformOf(ids.map((id) => ({ id })));
+    assert.equal(of("claude-sonnet-4", "Claude-Haiku"), "anthropic");
+    assert.equal(of("claude-sonnet-4", "gpt-5"), "openai");
+    assert.equal(of("o3", "deepseek-chat"), "openai");
+    assert.equal(of("deepseek-chat", "glm-4"), "openai_compatible");
+    assert.equal(of(), "openai_compatible");
   });
 });
 
 interface Recorded {
+  readonly origin: string;
   readonly method: string;
   readonly path: string;
   readonly body: unknown;
@@ -149,8 +164,12 @@ const fakeGateway = (options: {
   readonly totp?: boolean;
   readonly existingKeys?: ReadonlyArray<{ key: string; name: string; group_id: number }>;
   readonly usage?: (apiKey: string) => Response;
+  /** Serves `/api/v1/auth/device/*`: one pending poll, then the user's answer. */
+  readonly device?: "approve" | "deny" | "foreign-page";
 }) => {
   const recorded: Recorded[] = [];
+  let devicePolls = 0;
+  let deviceRedeemed = false;
   let models = ["model-a", "model-b"];
   const keys = [...(options.existingKeys ?? [])];
   let created = 0;
@@ -160,6 +179,7 @@ const fakeGateway = (options: {
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const method = init?.method ?? "GET";
     recorded.push({
+      origin: url.origin,
       method,
       path: url.pathname,
       body,
@@ -182,6 +202,30 @@ const fakeGateway = (options: {
           : json({ code: 400, message: "Invalid or expired 2FA session" }, 400);
     }
     if (route === "POST /api/v1/auth/logout") return json({ message: "ok" });
+    if (route === "POST /api/v1/auth/device/code" && options.device) {
+      const page = options.device === "foreign-page" ? "https://elsewhere.test" : url.origin;
+      return json({
+        device_code: "dev-1",
+        user_code: "WDJB-MJHT",
+        verification_uri: `${page}/device`,
+        verification_uri_complete: `${page}/device?user_code=WDJB-MJHT`,
+        expires_in: 600,
+        interval: 5,
+      });
+    }
+    if (route === "POST /api/v1/auth/device/token" && options.device) {
+      if (body.device_code !== "dev-1" || deviceRedeemed) return json({ status: "expired" });
+      devicePolls += 1;
+      if (devicePolls === 1) return json({ status: "slow_down", interval: 7 });
+      if (options.device === "deny") return json({ status: "denied" });
+      deviceRedeemed = true;
+      return json({
+        status: "approved",
+        access_token: JWT,
+        refresh_token: REFRESH,
+        user: { email: "u@x.com" },
+      });
+    }
     if (route === "GET /api/v1/groups/available") {
       return json([
         { id: 1, name: "Claude", platform: "anthropic" },
@@ -205,6 +249,13 @@ const fakeGateway = (options: {
       return json(key);
     }
     if (route === "GET /v1/models") {
+      const key =
+        headers.get("x-api-key") ?? headers.get("authorization")?.replace(/^Bearer /u, "");
+      if (key === REJECTED_KEY) {
+        return new Response(JSON.stringify({ error: { message: "invalid api key" } }), {
+          status: 401,
+        });
+      }
       return new Response(JSON.stringify({ data: models.map((id) => ({ id })) }), {
         status: 200,
       });
@@ -311,8 +362,8 @@ describe("NoexpAccount", () => {
       assert.deepEqual(
         result.configured.map((group) => group.instances.map((instance) => instance.instanceId)),
         [
-          ["noexp-claude-1", "noexp-t4-1"],
-          ["noexp-codex-2", "noexp-t4-2"],
+          ["noexp-claude-1", "noexp-n9-1"],
+          ["noexp-codex-2", "noexp-n9-2"],
         ],
       );
       assert.deepEqual(result.skipped, [
@@ -372,6 +423,76 @@ describe("NoexpAccount", () => {
     }),
   );
 
+  it.effect("a browser sign-in polls until approved, configures the account, then is spent", () =>
+    Effect.gen(function* () {
+      const gateway = fakeGateway({ device: "approve" });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const started = yield* account.deviceStart({});
+          assert.deepEqual(started, {
+            deviceCode: "dev-1",
+            userCode: "WDJB-MJHT",
+            verificationUrl: `${ORIGIN}/device?user_code=WDJB-MJHT`,
+            expiresInSeconds: 600,
+            intervalSeconds: 5,
+          });
+          const poll = () => account.devicePoll({ deviceCode: started.deviceCode });
+          assert.deepEqual(yield* poll(), { _tag: "pending", intervalSeconds: 7 });
+          const done = yield* poll();
+          assert.deepEqual(yield* poll(), { _tag: "expired" });
+          return done;
+        }),
+      );
+      assert.equal(result._tag === "done" && result.email, "u@x.com");
+      assert.deepEqual(
+        result._tag === "done" &&
+          result.configured.flatMap((group) => group.instances.map((i) => String(i.instanceId))),
+        ["noexp-claude-1", "noexp-n9-1", "noexp-codex-2", "noexp-n9-2"],
+      );
+      const code = gateway.recorded.find((request) => request.path === "/api/v1/auth/device/code");
+      assert.equal((code?.body as { client_id?: string } | undefined)?.client_id, "n9");
+      const logout = gateway.recorded.find((request) => request.path === "/api/v1/auth/logout");
+      assert.equal(logout?.authorization, `Bearer ${JWT}`);
+      const persisted = JSON.stringify(settings);
+      for (const leaked of [JWT, REFRESH, "dev-1"]) assert.notInclude(persisted, leaked);
+    }),
+  );
+
+  it.effect("browser sign-in: unsupported gateway, foreign page and a denial write nothing", () =>
+    Effect.gen(function* () {
+      const without = yield* run(fakeGateway({}), (account) =>
+        Effect.flip(account.deviceStart({})),
+      );
+      assert.equal(without.result.reason, "unsupported");
+      const foreign = yield* run(fakeGateway({ device: "foreign-page" }), (account) =>
+        Effect.flip(account.deviceStart({})),
+      );
+      assert.equal(foreign.result.reason, "gateway_error");
+      const denied = yield* run(fakeGateway({ device: "deny" }), (account) =>
+        Effect.gen(function* () {
+          const started = yield* account.deviceStart({});
+          yield* account.devicePoll({ deviceCode: started.deviceCode });
+          return yield* account.devicePoll({ deviceCode: started.deviceCode });
+        }),
+      );
+      assert.deepEqual(denied.result, { _tag: "denied" });
+      assert.isFalse(
+        Object.keys(denied.settings.providerInstances).some((id) => id.startsWith("noexp-")),
+      );
+    }),
+  );
+
+  it.effect("a Berserk API key alone fills an unset default model, so rooms can start", () =>
+    Effect.gen(function* () {
+      const gateway = fakeGateway({});
+      gateway.setModels(["deepseek-v4.1-flash"]);
+      const { settings } = yield* run(gateway, (account) =>
+        account.keyLogin({ gateway: "berserk", apiKey: Redacted.make("sk-pasted") }),
+      );
+      assert.equal(settings.defaultModelSelection?.model, "deepseek-v4.1-flash");
+    }),
+  );
+
   it.effect("logging in twice updates the same instances; logging out turns them off", () =>
     Effect.gen(function* () {
       const gateway = fakeGateway({});
@@ -379,7 +500,7 @@ describe("NoexpAccount", () => {
         Effect.gen(function* () {
           yield* account.login(input());
           yield* account.login(input());
-          return yield* account.logout;
+          return yield* account.logout();
         }),
       );
       const noexpIds = Object.keys(settings.providerInstances).filter((id) =>
@@ -393,7 +514,124 @@ describe("NoexpAccount", () => {
       }
     }),
   );
+
+  it.effect("a pasted key configures group 0 without displacing the account's groups", () =>
+    Effect.gen(function* () {
+      const gateway = fakeGateway({});
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const rejected = yield* Effect.flip(
+            account.keyLogin({ apiKey: Redacted.make(REJECTED_KEY) }),
+          );
+          assert.equal(
+            rejected._tag === "NoexpLoginError" && rejected.reason,
+            "invalid_credentials",
+          );
+          const service = yield* ServerSettings.ServerSettingsService;
+          assert.deepEqual(
+            enabledIds((yield* service.getSettings).providerInstances, "noexp-"),
+            [],
+          );
+
+          gateway.setModels(["claude-sonnet-4", "claude-haiku-4"]);
+          const pasted = yield* account.keyLogin({ apiKey: Redacted.make(" sk-pasted ") });
+          assert.deepEqual(
+            pasted._tag === "done" &&
+              pasted.configured.map((group) => [
+                group.platform,
+                ...group.instances.map((instance) => String(instance.instanceId)),
+              ]),
+            [["anthropic", "noexp-claude-0", "noexp-n9-0"]],
+          );
+          yield* account.login(input());
+          assert.deepEqual(enabledIds((yield* service.getSettings).providerInstances, "noexp-"), [
+            "noexp-claude-0",
+            "noexp-claude-1",
+            "noexp-codex-2",
+            "noexp-n9-0",
+            "noexp-n9-1",
+            "noexp-n9-2",
+          ]);
+
+          gateway.setModels(["gpt-5", "gpt-5-mini"]);
+          return yield* account.keyLogin({ apiKey: Redacted.make("sk-pasted-2") });
+        }),
+      );
+      assert.equal(result._tag, "done");
+      assert.deepEqual(enabledIds(settings.providerInstances, "noexp-"), [
+        "noexp-claude-1",
+        "noexp-codex-0",
+        "noexp-codex-2",
+        "noexp-n9-0",
+        "noexp-n9-1",
+        "noexp-n9-2",
+      ]);
+      const harness = settings.providerInstances[ProviderInstanceId.make("noexp-n9-0")];
+      assert.equal((harness?.config as { apiKey?: string } | undefined)?.apiKey, "sk-pasted-2");
+    }),
+  );
+
+  it.effect("each gateway keeps its own instances, origin and status", () =>
+    Effect.gen(function* () {
+      const custom = "https://custom-berserk.test:20898";
+      const gateway = fakeGateway({
+        usage: () => usageJson({ isValid: true, balance: 3, unit: "USD" }),
+      });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          const done = yield* account.login(input({ gateway: "berserk", origin: custom }));
+          assert.equal(done._tag, "done");
+          const usageOrigins = () => [
+            ...new Set(
+              gateway.recorded
+                .filter((request) => request.path === "/v1/usage")
+                .map((request) => request.origin),
+            ),
+          ];
+          assert.equal((yield* account.status("berserk")).account?.balance, 3);
+          assert.deepEqual(usageOrigins(), [custom]);
+          assert.equal((yield* account.status()).account?.balance, 3);
+          assert.deepEqual(usageOrigins().sort(), [custom, ORIGIN].sort());
+          return yield* account.logout("berserk");
+        }),
+      );
+      assert.deepEqual(result.disabled.map(String).sort(), [
+        "berserk-claude-1",
+        "berserk-codex-2",
+        "berserk-n9-1",
+        "berserk-n9-2",
+      ]);
+      assert.deepEqual(enabledIds(settings.providerInstances, "noexp-"), [
+        "noexp-claude-1",
+        "noexp-codex-2",
+        "noexp-n9-1",
+        "noexp-n9-2",
+      ]);
+      const berserk = settings.providerInstances[ProviderInstanceId.make("berserk-claude-1")];
+      assert.equal(berserk?.displayName, "Berserk · Claude");
+      assert.deepEqual(
+        berserk?.environment?.find((variable) => variable.name === "ANTHROPIC_BASE_URL")?.value,
+        custom,
+      );
+      assert.deepEqual(
+        gateway.recorded
+          .filter((request) => request.path === "/api/v1/auth/login")
+          .map((request) => request.origin),
+        [ORIGIN, custom],
+      );
+    }),
+  );
 });
+
+const enabledIds = (
+  instances: Readonly<Record<string, ProviderInstanceConfig>>,
+  prefix: string,
+): string[] =>
+  Object.entries(instances)
+    .filter(([id, instance]) => id.startsWith(prefix) && instance.enabled !== false)
+    .map(([id]) => id)
+    .sort();
 
 const usageJson = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -417,14 +655,14 @@ describe("NoexpAccount.status", () => {
       const { result } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           yield* account.login(input());
-          const first = yield* account.status;
-          const cached = yield* account.status;
+          const first = yield* account.status();
+          const cached = yield* account.status();
           assert.deepEqual(cached, first);
           const usageCalls = () =>
             gateway.recorded.filter((request) => request.path === "/v1/usage").length;
           assert.equal(usageCalls(), 2);
           yield* TestClock.adjust("61 seconds");
-          yield* account.status;
+          yield* account.status();
           assert.equal(usageCalls(), 4);
           return first;
         }),
@@ -436,6 +674,8 @@ describe("NoexpAccount.status", () => {
       assert.equal(account.currency, "USD");
       assert.isTrue(account.lowBalance);
       assert.equal(account.monthSpend, 0.75);
+      assert.equal(account.todaySpend, 0.75);
+      assert.equal(account.email, "u***@x.com");
       assert.deepEqual(
         account.groups.map((group) => [group.groupId, group.state, group.monthSpend]),
         [
@@ -445,7 +685,7 @@ describe("NoexpAccount.status", () => {
       );
       assert.deepEqual(account.groups[0]?.instanceIds.map(String), [
         "noexp-claude-1",
-        "noexp-t4-1",
+        "noexp-n9-1",
       ]);
       assert.notInclude(JSON.stringify(result), "sk-");
       assert.isTrue(
@@ -467,9 +707,9 @@ describe("NoexpAccount.status", () => {
       const { result } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           yield* account.login(input());
-          const signedIn = yield* account.status;
-          yield* account.logout;
-          return { signedIn, signedOut: yield* account.status };
+          const signedIn = yield* account.status();
+          yield* account.logout();
+          return { signedIn, signedOut: yield* account.status() };
         }),
       );
       assert.deepEqual(
@@ -492,7 +732,7 @@ describe("NoexpAccount.refreshModels", () => {
         Effect.gen(function* () {
           yield* account.login(input());
           const service = yield* ServerSettings.ServerSettingsService;
-          const id = ProviderInstanceId.make("noexp-t4-1");
+          const id = ProviderInstanceId.make("noexp-n9-1");
           const instance = (yield* service.getSettings).providerInstances[id];
           assert.isDefined(instance);
           if (instance === undefined) return [];
@@ -517,8 +757,8 @@ describe("NoexpAccount.refreshModels", () => {
       assert.deepEqual(result.map(String).sort(), [
         "noexp-claude-1",
         "noexp-codex-2",
-        "noexp-t4-1",
-        "noexp-t4-2",
+        "noexp-n9-1",
+        "noexp-n9-2",
       ]);
       const models = (id: string) => {
         const config = settings.providerInstances[ProviderInstanceId.make(id)]?.config as
@@ -526,8 +766,79 @@ describe("NoexpAccount.refreshModels", () => {
           | undefined;
         return config?.customModels;
       };
-      assert.deepEqual(models("noexp-t4-1"), [{ slug: "model-b", name: "Mine" }, "model-c"]);
+      assert.deepEqual(models("noexp-n9-1"), [{ slug: "model-b", name: "Mine" }, "model-c"]);
       assert.deepEqual(models("noexp-claude-1"), ["model-b", "model-c"]);
+    }),
+  );
+
+  it.effect("a Berserk account sign-in fills only the unset default and role models", () =>
+    Effect.gen(function* () {
+      const gateway = fakeGateway({});
+      const { settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          const chosen = { instanceId: ProviderInstanceId.make("mine"), model: "picked" };
+          yield* service.updateSettings({ interrogateModelSelection: chosen });
+          yield* account.login(input());
+          yield* account.login({ ...input(), gateway: "berserk" });
+        }),
+      );
+      const berserk = { instanceId: ProviderInstanceId.make("berserk-claude-1"), model: "model-a" };
+      assert.deepEqual(settings.defaultModelSelection, berserk);
+      // Without the gateway's flash model, text generation falls back to the group's first model.
+      assert.deepEqual(settings.textGenerationModelSelection, berserk);
+      assert.deepEqual(settings.builderModelSelection, berserk);
+      assert.deepEqual(settings.interrogateModelSelection, {
+        instanceId: ProviderInstanceId.make("mine"),
+        model: "picked",
+      });
+    }),
+  );
+
+  it.effect("a Berserk account sign-in writes titles with its DeepSeek flash model", () =>
+    Effect.gen(function* () {
+      const gateway = fakeGateway({});
+      const { settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          gateway.setModels(["model-a", "DeepSeek-V4.1-Flash"]);
+          yield* account.login({ ...input(), gateway: "berserk" });
+        }),
+      );
+      assert.deepEqual(settings.textGenerationModelSelection, {
+        instanceId: ProviderInstanceId.make("berserk-claude-1"),
+        model: "DeepSeek-V4.1-Flash",
+      });
+      assert.deepEqual(settings.defaultModelSelection, {
+        instanceId: ProviderInstanceId.make("berserk-claude-1"),
+        model: "model-a",
+      });
+    }),
+  );
+
+  it.effect("keeps user-added models through refreshes and re-sign-in until removed", () =>
+    Effect.gen(function* () {
+      const gateway = fakeGateway({ usage: () => usageJson({ isValid: true, balance: 5 }) });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          const set = yield* account.setCustomModels({ groupId: 1, models: ["my-model"] });
+          gateway.setModels(["model-b"]);
+          yield* account.refreshModels;
+          yield* account.login(input());
+          const listed = (yield* account.status()).account?.groups.find(
+            (group) => group.groupId === 1,
+          );
+          yield* account.setCustomModels({ groupId: 1, models: [] });
+          return { set, listed };
+        }),
+      );
+      assert.deepEqual(result.set.updated.map(String).sort(), ["noexp-claude-1", "noexp-n9-1"]);
+      assert.deepEqual(result.listed?.models, ["model-b", "my-model"]);
+      assert.deepEqual(result.listed?.customModels, ["my-model"]);
+      const config = settings.providerInstances[ProviderInstanceId.make("noexp-n9-1")]?.config as
+        | { readonly customModels?: unknown }
+        | undefined;
+      assert.deepEqual(config?.customModels, ["model-b"]);
     }),
   );
 });

@@ -7,7 +7,7 @@ The rest of this file is for agents and maintainers auditing N9 or triaging
 reports. It defines who is trusted with what, which boundaries a real finding
 crosses, and what is intended. The reasoning behind each boundary lives in
 [environment auth](docs/internals/04_environment-auth.md),
-[N9 Connect](docs/internals/06_t4-connect.md), and
+[N9 Connect](docs/internals/06_n9-connect.md), and
 [remote environments](docs/internals/05_remote.md); read those before reporting
 in their area.
 
@@ -29,7 +29,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Full-scope client (desktop, paired browser or phone, `n9 auth session issue`, N9 Connect device) | Pairing, token exchange, Connect mint                                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
 | Narrow client                                                                                    | Pairing link with explicit scopes                                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
 | MCP client (outside agent, subject `mcp-client`)                                                 | OAuth on `/mcp`                                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
-| Linked environment (peer link)                                                                   | OAuth client `t4code-peer-link`                                          | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
+| Linked environment (peer link)                                                                   | OAuth client `n9code-peer-link`                                          | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
 | Agent run by N9                                                                                  | Thread's runtime mode and thread credential                              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
 | Guest link                                                                                       | HMAC token for one share                                                 | Read one thread and propose messages. Never a session; no RPC, WebSocket, or MCP path accepts it.                                                                                                                        |
 | Signed asset URL                                                                                 | Minted with `filesystem:read`                                            | One file, by device and inode identity, until it expires.                                                                                                                                                                |
@@ -48,7 +48,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    `mcp-client` session reaching a non-`/mcp` route; a read-only MCP grant
    calling a write tool.
 3. **Mode or policy escalation.** An agent, MCP client, or peer link acting
-   above its runtime-mode ceiling, `linkOrigin`, `T4-Mode-Limit`, or managed
+   above its runtime-mode ceiling, `linkOrigin`, `N9-Mode-Limit`, or managed
    policy.
 4. **Guest escape.** A guest token reading another thread, acting beyond
    proposing messages, or surviving a closed or replaced share.
@@ -101,16 +101,16 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - A full-access agent can do whatever the user can. Prompt injection that stays
   within the agent's mode is the provider's concern; one that lets it act above
   that mode is in scope (see 3).
-- Turn-end acceptance gates. `runOnTurnEnd` in `t4.json` only selects an action
+- Turn-end acceptance gates. `runOnTurnEnd` in `n9.json` only selects an action
   already saved in the project, by name and an equal command digest; the server
   executes the saved command, never the file's text. Only Full access threads
   run a gate; below that mode it is skipped and only a status row appears. An
-  agent cannot enable the trigger through MCP (`t4_project_update` has no such
+  agent cannot enable the trigger through MCP (`n9_project_update` has no such
   field), and a full-access agent could already run the command directly, so
   the gate adds no authority.
 - A compromised relay signing key can mint for linked environments. That is
   the stated trust assumption; device approval is the mitigation.
-- `T4CODE_DEV_AUTH_TOKEN` and dev startup URLs are administrative by design and
+- `N9CODE_DEV_AUTH_TOKEN` and dev startup URLs are administrative by design and
   ignored outside development servers.
 - A webhook URL is a credential for one task. Unless the task requires a
   signature, whoever holds the URL can start that task's run, and the request's
@@ -207,7 +207,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Check the reported commit against `main`. Reports often trail fixes.
 - Prove a finding with a failing test at the lowest layer that shows it, as
   [Verifying](AGENTS.md#verifying) describes. Do not run a PoC against
-  `~/.t4/userdata` or any live environment; use a dev server on seeded data.
+  `~/.n9/userdata` or any live environment; use a dev server on seeded data.
 - Treat report attachments as untrusted. Extract them into an empty directory
   outside the worktree and read PoCs before running anything.
 - Fix confirmed findings rather than filing them. Keep advisory details out of

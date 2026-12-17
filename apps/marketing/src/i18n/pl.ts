@@ -26,7 +26,7 @@ export const pl: Messages = {
     description: "N9. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
     heroTitle: ["Open source'owa", "płaszczyzna sterowania", "dla agentów kodujących."],
     heroSub:
-      "Orkiestruj Claude Code, Codex, Antigravity, OpenCode, Grok Build i Muse Code z jednego miejsca. Używaj własnej subskrypcji albo zaloguj się do NOEXP. Sforkuj całość.",
+      "Orkiestruj Claude Code, Codex, Antigravity, OpenCode, Grok Build i Muse Code z jednego miejsca. Używaj własnej subskrypcji albo zaloguj się do Berserk. Sforkuj całość.",
     downloadForMac: "Pobierz na macOS",
     downloadForWindows: "Pobierz na Windows",
     downloadForLinux: "Pobierz na Linuksa",
@@ -39,13 +39,13 @@ export const pl: Messages = {
     endorsementsSub: "Niektórzy nawet tweetowali o tym.",
     endorsementsLabel: "Opinie programistów",
     readPost: "Przeczytaj post {handle} na X",
-    harnessTitle: "Twoja subskrypcja albo NOEXP",
+    harnessTitle: "Twoja subskrypcja albo Berserk",
     harnessBody:
-      "Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. Nie masz subskrypcji? Zaloguj się do NOEXP w N9, a N9 skonfiguruje za Ciebie Claude Code, Codex i N9 Harness.",
+      "Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. Nie masz subskrypcji? Zaloguj się do Berserk w N9, a N9 skonfiguruje za Ciebie Claude Code, Codex i N9 Harness.",
     noexpCta: "Doładuj NOEXP na ai.noexp.net",
     googleSignIn: "Logowanie Google",
     harnessPoints: [
-      "Twój plan albo przedpłacone środki NOEXP.",
+      "Twój plan albo przedpłacone środki Berserk lub NOEXP.",
       "Zmieniaj modele w trakcie wątku.",
       "Kolejne harnessy wypuszczamy co tydzień.",
     ],
@@ -91,7 +91,7 @@ export const pl: Messages = {
       },
       {
         title: "Zaloguj się do jednego agenta",
-        body: "N9 steruje agentami, które już masz na swojej maszynie. Zaloguj się do dowolnego z nich raz albo do NOEXP w Settings → Providers.",
+        body: "N9 steruje agentami, które już masz na swojej maszynie. Zaloguj się do dowolnego z nich raz albo do Berserk w Settings → Providers.",
         code: "claude auth login",
       },
       {
@@ -145,7 +145,7 @@ export const pl: Messages = {
           },
           {
             q: "Ile kosztuje N9?",
-            a: "Samo N9 jest darmowe. Dalej płacisz swojemu dostawcy agenta lub modelu albo doładowujesz przedpłacone konto NOEXP na ai.noexp.net.",
+            a: "Samo N9 jest darmowe. Dalej płacisz swojemu dostawcy agenta lub modelu albo doładowujesz przedpłacone konto Berserk pod api.berserkapi.com:20898 (lub NOEXP pod ai.noexp.net).",
           },
           {
             q: "Po co N9 zamiast własnej aplikacji agenta?",
@@ -157,8 +157,12 @@ export const pl: Messages = {
         title: "Agenci i konta",
         items: [
           {
+            q: "Czym jest Berserk?",
+            a: "Zalecany sposób na modele w N9: przedpłacona bramka modeli pod api.berserkapi.com:20898. Zaloguj się w Settings → Providers, a N9 skonfiguruje Claude Code, Codex i N9 Harness dla każdej grupy na Twoim koncie i użyje Berserk w nowych wątkach. Doładowaniami i rozliczeniami zajmuje się Berserk.",
+          },
+          {
             q: "Czym jest NOEXP?",
-            a: "Zalecany sposób na modele w N9: przedpłacona bramka modeli pod ai.noexp.net. Zaloguj się w Settings → Providers, a N9 skonfiguruje Claude Code, Codex i N9 Harness dla każdej grupy na Twoim koncie. Doładowania, zwroty i prywatność podlegają warunkom NOEXP pod ai.noexp.net/legal.",
+            a: "Alternatywna przedpłacona bramka modeli pod ai.noexp.net, działająca tak samo jak Berserk: zaloguj się w Settings → Providers, a N9 skonfiguruje Claude Code, Codex i N9 Harness dla każdej grupy. Doładowania, zwroty i prywatność podlegają warunkom NOEXP pod ai.noexp.net/legal.",
           },
           {
             q: "Czy mogę używać subskrypcji Claude Code lub Codex?",

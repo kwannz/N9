@@ -16,7 +16,7 @@ export const layer = Layer.effect(
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (environment.platform !== "linux") return undefined;
     const fileSystem = yield* FileSystem.FileSystem;
-    const relative = environment.path.join("browser-secret", "t4-browser-secret");
+    const relative = environment.path.join("browser-secret", "n9-browser-secret");
     const candidates = environment.isPackaged
       ? [environment.path.join(environment.resourcesPath, relative)]
       : [
@@ -26,7 +26,7 @@ export const layer = Layer.effect(
             "browser-secret",
             "build",
             environment.processArch,
-            "t4-browser-secret",
+            "n9-browser-secret",
           ),
           ...environment.resolveResourcePathCandidates(relative),
         ];

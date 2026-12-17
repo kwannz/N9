@@ -21,7 +21,7 @@ import * as Headers from "effect/http/Headers";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import { AGENT_DEVICE_VERSION } from "./DeviceToolchain.ts";
-import { ExpoApiGraphQLGroup, type T4EasSimulatorSession } from "./ExpoApi.graphql.ts";
+import { ExpoApiGraphQLGroup, type N9EasSimulatorSession } from "./ExpoApi.graphql.ts";
 import type { DeviceRunSessionStatus } from "../../schema/expo.graphql.ts";
 
 const EXPO_GRAPHQL_URL = "https://api.expo.dev/graphql";
@@ -154,7 +154,7 @@ export interface CreateEasSessionInput {
 }
 
 /** Sends every operation with the resolved credential. */
-class ExpoAuth extends GraphQLMiddleware.Service<ExpoAuth>()("t4/server/device/ExpoApi/ExpoAuth") {}
+class ExpoAuth extends GraphQLMiddleware.Service<ExpoAuth>()("n9/server/device/ExpoApi/ExpoAuth") {}
 
 const ExpoGroup = ExpoApiGraphQLGroup.middleware(ExpoAuth);
 
@@ -224,7 +224,7 @@ const toExpoApiError = (
 };
 
 const toSession = (
-  session: T4EasSimulatorSession.Result["deviceRunSessions"]["byId"],
+  session: N9EasSimulatorSession.Result["deviceRunSessions"]["byId"],
 ): EasSession => {
   const remote = session.remoteConfig;
   return {
@@ -288,7 +288,7 @@ export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredent
 
   return {
     credential,
-    viewer: call("read the signed-in account", (expo) => expo.T4ExpoViewer()).pipe(
+    viewer: call("read the signed-in account", (expo) => expo.N9ExpoViewer()).pipe(
       Effect.flatMap(({ meActor }) =>
         meActor === null
           ? Effect.fail(
@@ -312,7 +312,7 @@ export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredent
     ),
     create: (input: CreateEasSessionInput) =>
       call("start a simulator session", (expo) =>
-        expo.T4CreateEasSimulatorSession({
+        expo.N9CreateEasSimulatorSession({
           input: {
             appId: input.appId,
             platform: input.platform === "ios" ? "IOS" : "ANDROID",
@@ -329,12 +329,12 @@ export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredent
         }),
       ).pipe(Effect.map(({ deviceRunSession }) => deviceRunSession.createDeviceRunSession.id)),
     session: (id: string) =>
-      call("read a simulator session", (expo) => expo.T4EasSimulatorSession({ id })).pipe(
+      call("read a simulator session", (expo) => expo.N9EasSimulatorSession({ id })).pipe(
         Effect.map(({ deviceRunSessions }) => toSession(deviceRunSessions.byId)),
       ),
     activeSessions: (appId: string) =>
       call("list simulator sessions", (expo) =>
-        expo.T4ActiveEasSimulatorSessions({
+        expo.N9ActiveEasSimulatorSessions({
           appId,
           filter: { statuses: ["NEW", "QUEUED", "STARTING", "IN_PROGRESS"] },
         }),
@@ -342,7 +342,7 @@ export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredent
         Effect.map(({ app }) => app.byId.deviceRunSessionsPaginated.edges.map(({ node }) => node)),
       ),
     stop: (id: string) =>
-      call("stop a simulator session", (expo) => expo.T4StopEasSimulatorSession({ id })).pipe(
+      call("stop a simulator session", (expo) => expo.N9StopEasSimulatorSession({ id })).pipe(
         Effect.map(({ deviceRunSession }) => deviceRunSession.ensureDeviceRunSessionStopped.status),
       ),
   };

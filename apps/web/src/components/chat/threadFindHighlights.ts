@@ -4,8 +4,8 @@ import { THREAD_FIND_BLOCK_TAGS } from "@n9tools/shared/threadFindBlockTags";
 
 import { observeResize } from "~/lib/observeResize";
 
-const THREAD_FIND_HIGHLIGHT_NAME = "t4-thread-find";
-const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t4-thread-find-active";
+const THREAD_FIND_HIGHLIGHT_NAME = "n9-thread-find";
+const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "n9-thread-find-active";
 
 const THREAD_FIND_TEXT_SELECTOR = "[data-thread-find-text]";
 const THREAD_FIND_IGNORE_SELECTOR = "[data-thread-find-ignore]";
@@ -221,7 +221,7 @@ export function useThreadFindHighlights(input: {
     onActiveRange,
   }));
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- paints CSS Highlight ranges for the query, repainting on DOM mutations, and clears them on cleanup
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- paints CSS Highlight ranges for the query, repainting on DOM mutations, and clears them on cleanup
   useEffect(() => {
     const view = container?.ownerDocument.defaultView;
     const highlights = view?.CSS.highlights;
@@ -313,7 +313,7 @@ export function useThreadFindHighlights(input: {
 
   // onActiveRange is read at paint time: its identity follows the caller's
   // layout inputs, and repainting the active highlight for those is wasted work.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- repaints the active CSS Highlight range when the selected match changes
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- repaints the active CSS Highlight range when the selected match changes
   useEffect(() => {
     paintRef.current?.select({
       activeRowId,

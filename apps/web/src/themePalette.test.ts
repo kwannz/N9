@@ -13,7 +13,7 @@ import {
   resolveDesktopTheme,
   resolveThemeAppearance,
   serializeThemeFile,
-  T4_CHAT_THEME,
+  N9_CHAT_THEME,
   updateCustomTheme,
   CUSTOM_THEMES_STORAGE_KEY,
   createVividThemeColors,
@@ -141,11 +141,11 @@ describe("theme files", () => {
       canvas: canonical("#101827"),
       text: canonical("#eef5ff"),
     });
-    expect(getThemeModes(T4_CHAT_THEME)).toEqual(["light", "dark"]);
-    expect(resolveThemeAppearance(T4_CHAT_THEME.id, true, true)).toBe("dark");
-    expect(resolveDesktopTheme(T4_CHAT_THEME.id, true)).toBe("system");
-    expect(resolveThemeAppearance(T4_CHAT_THEME.id, false, false, "dark")).toBe("dark");
-    expect(resolveDesktopTheme(T4_CHAT_THEME.id, false, "dark")).toBe("dark");
+    expect(getThemeModes(N9_CHAT_THEME)).toEqual(["light", "dark"]);
+    expect(resolveThemeAppearance(N9_CHAT_THEME.id, true, true)).toBe("dark");
+    expect(resolveDesktopTheme(N9_CHAT_THEME.id, true)).toBe("system");
+    expect(resolveThemeAppearance(N9_CHAT_THEME.id, false, false, "dark")).toBe("dark");
+    expect(resolveDesktopTheme(N9_CHAT_THEME.id, false, "dark")).toBe("dark");
     expect(JSON.parse(serializeThemeFile(theme)).variants.dark).toMatchObject({
       canvas: canonical("#101827"),
       text: canonical("#eef5ff"),

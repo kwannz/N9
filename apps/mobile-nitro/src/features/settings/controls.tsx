@@ -257,6 +257,8 @@ export function ConfirmRow(props: {
 /** An action row; `busy` swaps its title for progress text and ignores taps. */
 export function ActionRow(props: {
   readonly icon: string;
+  /** Drawn instead of the symbol `icon`, e.g. a provider mark. */
+  readonly leading?: ReactNode;
   readonly title: string;
   readonly busyTitle?: string;
   readonly busy?: boolean;
@@ -276,7 +278,9 @@ export function ActionRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : theme.icon} />
+      {props.leading ?? (
+        <Icon name={props.icon} size={22} color={inert ? theme.tertiary : theme.icon} />
+      )}
       <Text
         fontSize={17}
         color={inert ? theme.tertiary : theme.foreground}

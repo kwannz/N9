@@ -237,7 +237,7 @@ const compactionItem = (afterTokenCount?: number) => ({
   },
 });
 
-const t4Harness = ProviderInstanceId.make("t4-harness");
+const n9Harness = ProviderInstanceId.make("n9-harness");
 
 const customModelSettings = (contextWindow: number): Pick<ServerSettings, "providerInstances"> =>
   ({
@@ -339,7 +339,7 @@ describe("context window model configuration and missing measurements", () => {
     expect(compactionWithKnown?.usageSource).toBe("compaction");
   });
 
-  it("∀ t4-harness custom models: bare and prefixed model slugs resolve the configured window", () => {
+  it("∀ n9-harness custom models: bare and prefixed model slugs resolve the configured window", () => {
     fc.assert(
       fc.property(
         fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}$/u),
@@ -347,23 +347,23 @@ describe("context window model configuration and missing measurements", () => {
         (slug, contextWindow) => {
           const settings = {
             providerInstances: {
-              [t4Harness]: {
-                driver: ProviderDriverKind.make("t4"),
+              [n9Harness]: {
+                driver: ProviderDriverKind.make("n9"),
                 config: {
                   customModels: [{ slug, contextWindow }],
                 },
               },
             },
           } as Pick<ServerSettings, "providerInstances">;
-          expect(customModelContextWindow(settings, t4Harness, slug)).toBe(contextWindow);
-          expect(customModelContextWindow(settings, t4Harness, `t4-harness/${slug}`)).toBe(
+          expect(customModelContextWindow(settings, n9Harness, slug)).toBe(contextWindow);
+          expect(customModelContextWindow(settings, n9Harness, `n9-harness/${slug}`)).toBe(
             contextWindow,
           );
           expect(
-            customModelContextWindow(settings, t4Harness, `t4-harness/${slug}-other`),
+            customModelContextWindow(settings, n9Harness, `n9-harness/${slug}-other`),
           ).toBeNull();
-          expect(customModelContextWindow(settings, t4Harness, `unprefixed-${slug}`)).toBeNull();
-          expect(customModelContextWindow(settings, codex, `t4-harness/${slug}`)).toBeNull();
+          expect(customModelContextWindow(settings, n9Harness, `unprefixed-${slug}`)).toBeNull();
+          expect(customModelContextWindow(settings, codex, `n9-harness/${slug}`)).toBeNull();
         },
       ),
       { numRuns: 100 },

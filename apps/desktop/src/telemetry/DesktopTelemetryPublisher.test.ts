@@ -132,7 +132,7 @@ describe("DesktopRendererHistory", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-renderer-rotation-",
+        prefix: "n9-renderer-rotation-",
       });
       const filePath = `${directory}/renderer-history.ndjson`;
       const maxBytes = 256 * 1_024;

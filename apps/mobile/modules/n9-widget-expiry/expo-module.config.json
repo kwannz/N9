@@ -1,0 +1,4 @@
+{
+  "platforms": ["android"],
+  "android": { "modules": ["expo.modules.n9widgetexpiry.N9WidgetExpiryModule"] }
+}

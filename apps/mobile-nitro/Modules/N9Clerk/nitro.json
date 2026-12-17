@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "n9clerk"],
+  "apple": {
+    "moduleName": "N9Clerk"
+  },
+  "android": {
+    "namespace": ["app", "n9clerk"],
+    "cxxLibName": "N9Clerk"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

@@ -1,8 +1,8 @@
 import {
   BUILT_IN_THEMES,
-  T4_CHAT_THEME,
-  T4_CODE_LIGHT_THEME_COLORS,
-  T4_CODE_DARK_THEME_COLORS,
+  N9_CHAT_THEME,
+  N9_CODE_LIGHT_THEME_COLORS,
+  N9_CODE_DARK_THEME_COLORS,
   getThemeColorsForAppearance,
   MOBILE_DEFAULT_THEME_ID,
   MOBILE_THEME_IDS as SHARED_MOBILE_THEME_IDS,
@@ -453,9 +453,9 @@ export function getMobileThemeColors(
   appearance: MobileThemeAppearance,
 ): ThemeColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID) {
-    return appearance === "dark" ? T4_CODE_DARK_THEME_COLORS : T4_CODE_LIGHT_THEME_COLORS;
+    return appearance === "dark" ? N9_CODE_DARK_THEME_COLORS : N9_CODE_LIGHT_THEME_COLORS;
   }
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T4_CHAT_THEME;
+  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? N9_CHAT_THEME;
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
 }
 
@@ -470,7 +470,7 @@ export function getMobileThemeVariables(
       ? appearance === "light"
         ? colors.toolbarControlHover
         : colors.sidebarRowActive
-      : themeId === "t4-chat"
+      : themeId === "n9-chat"
         ? appearance === "light"
           ? colors.toolbarControl
           : colors.surface
@@ -492,9 +492,9 @@ export function getMobileThemeVariables(
     mobileColors,
     appearance,
     groupedCard,
-    themeId === "t4-chat" && appearance === "dark"
+    themeId === "n9-chat" && appearance === "dark"
       ? [colors.messageActionForeground, colors.messageAction]
-      : themeId !== DEFAULT_MOBILE_THEME_ID && themeId !== "t4-chat"
+      : themeId !== DEFAULT_MOBILE_THEME_ID && themeId !== "n9-chat"
         ? [colors.messageAction, colors.messageActionForeground]
         : undefined,
   );
@@ -508,7 +508,7 @@ export function getMobileThemePreviewColors(
 ): ThemePreviewColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T4_CHAT_THEME;
+  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? N9_CHAT_THEME;
   const colors = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
   return {
     canvas: themeColorToNativeColor(colors.canvas),

@@ -46,46 +46,46 @@ export interface McpClientCaller {
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
    */
   readonly linked?: boolean | undefined;
-  /** When a peer link's session ends unless it is used again, answered as `T4-Link-Expires-At`. */
+  /** When a peer link's session ends unless it is used again, answered as `N9-Link-Expires-At`. */
   readonly linkExpiresAt?: DateTime.Utc | undefined;
   /**
-   * Narrower modes the client asked for on this request (`T4-Mode-Limit`):
+   * Narrower modes the client asked for on this request (`N9-Mode-Limit`):
    * another environment passing on the limits of the agent it calls for.
    */
   readonly narrowedTo?: ClientModes | undefined;
-  /** A linked environment's thread this request is made for (`T4-Sender-Thread`). */
+  /** A linked environment's thread this request is made for (`N9-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
 
 /**
- * `T4-Mode-Limit: <runtimeMode>/<interactionMode>` lets an OAuth client cap
+ * `N9-Mode-Limit: <runtimeMode>/<interactionMode>` lets an OAuth client cap
  * a request below what it was approved with: another environment passes on
  * the limits of the agent it calls for. It can only narrow (see
  * `clientModeCeiling`), so a client gains nothing by sending a broad one.
  */
-export const MODE_LIMIT_HEADER = "t4-mode-limit";
+export const MODE_LIMIT_HEADER = "n9-mode-limit";
 
 /**
- * `T4-Link-Expires-At: <ISO time>` answers a peer link's request with when its
+ * `N9-Link-Expires-At: <ISO time>` answers a peer link's request with when its
  * session now ends. Using a link renews it, so the linking side keeps this.
  */
-export const LINK_EXPIRES_AT_HEADER = "t4-link-expires-at";
+export const LINK_EXPIRES_AT_HEADER = "n9-link-expires-at";
 
 /**
- * `T4-Sender-Thread: <environmentId>/<threadId>/<title>`, each URI-encoded: the
+ * `N9-Sender-Thread: <environmentId>/<threadId>/<title>`, each URI-encoded: the
  * thread another environment makes a request for, so what it sends here can name
  * it. Read only from a linked client.
  */
-export const SENDER_THREAD_HEADER = "t4-sender-thread";
+export const SENDER_THREAD_HEADER = "n9-sender-thread";
 
 /**
- * `T4-Link-Label: <URI-encoded name>`: a linked environment's current name. The
+ * `N9-Link-Label: <URI-encoded name>`: a linked environment's current name. The
  * session keeps the name it had when it paired, so a rename reaches here this way.
  * Read only from a linked client.
  */
-export const LINK_LABEL_HEADER = "t4-link-label";
+export const LINK_LABEL_HEADER = "n9-link-label";
 
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;
@@ -186,12 +186,12 @@ export interface McpInvocationScope {
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge N9 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
-  /** Set from `t4-tool-exposure` when an ACP client defers optional N9 MCP tools. */
+  /** Set from `n9-tool-exposure` when an ACP client defers optional N9 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
 /**
- * N9 renders `t4-thread://` links as thread chips. Other MCP clients cannot open them, so
+ * N9 renders `n9-thread://` links as thread chips. Other MCP clients cannot open them, so
  * they get the hosted link Copy thread copies, which opens the thread in either app or a browser.
  * A known `title` labels the chip for clients that cannot load this environment's threads.
  */
@@ -210,7 +210,7 @@ export const threadLinkFor = (
 export class McpInvocationContext extends Context.Service<
   McpInvocationContext,
   McpInvocationScope
->()("t4/mcp/McpInvocationContext") {}
+>()("n9/mcp/McpInvocationContext") {}
 
 export const pendingUploadOwner = (scope: McpInvocationScope): string =>
   scope.thread?.threadId ?? scope.requestNamespace;

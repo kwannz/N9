@@ -49,7 +49,7 @@ import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
-import { t4Platform } from "./platform/native.ts";
+import { n9Platform } from "./platform/native.ts";
 import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
@@ -197,7 +197,7 @@ function NativeChromeSync() {
   );
   useEffect(() => {
     try {
-      const manufacturer = t4Platform().deviceManufacturer();
+      const manufacturer = n9Platform().deviceManufacturer();
       const style = resolveAndroidNavigationStyle(navPreference, manufacturer);
       setAndroidNavigationStyle(
         buildAndroidChromeConfigJson({
@@ -235,7 +235,7 @@ function TabsScreen() {
   const cancelTitle = m(msg("Cancel"));
   const okTitle = m(msg("OK"));
 
-  // The compose button floats beside the native tab bar (T4UIKit), like apps/mobile's. Installing
+  // The compose button floats beside the native tab bar (N9UIKit), like apps/mobile's. Installing
   // it decides whether the system tab bar shows, which has to be settled before UIKit first lays
   // the tabs out: decided later, the iPhone Duo's rail comes up without its tabs. A layout effect
   // is queued before that first pass; a passive effect lands on either side of it.

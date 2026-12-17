@@ -25,7 +25,7 @@ it.each([1])("blocks legacy launcher protocol %i with exact recovery steps", (la
   const reason = result.status === "blocked" ? result.reason : "";
   expect(reason).toMatch(new RegExp(`\\b${launcherProtocol}\\b`));
   expect(reason).toMatch(new RegExp(`\\b${SERVICE_LAUNCHER_PROTOCOL}\\b`));
-  expect(reason).toContain("curl -fsSL https://t4.codes/install.sh | N9_VERSION=9.8.7 sh");
+  expect(reason).toContain("curl -fsSL https://n9.codes/install.sh | N9_VERSION=9.8.7 sh");
   expect(reason).toContain("~/.local/bin/n9 service install");
   expect(reason).toContain("n9 --version");
   expect(reason).toContain("which -a n9");
@@ -52,7 +52,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const databasePath = path.join(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t4-preflight-" }),
+        yield* fs.makeTempDirectoryScoped({ prefix: "n9-preflight-" }),
         "state.sqlite",
       );
       const db = new NodeSqlite.DatabaseSync(databasePath);
@@ -112,12 +112,12 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const forkFuture = preflight(
         makeForkDatabase("fork-future", [
           [1, "F001_ForkLedgerBaseline"],
-          [13, "F013_FromNightly"],
+          [16, "F016_FromNightly"],
         ]),
       );
       expect(forkFuture.status).toBe("blocked");
       expect(forkFuture.status === "blocked" ? forkFuture.reason : "").toContain(
-        "13_F013_FromNightly",
+        "16_F016_FromNightly",
       );
       const forkHole = preflight(
         makeForkDatabase("fork-hole", [
@@ -138,14 +138,14 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
           "fork-max-renamed",
           forkMigrationManifest.map(([id, name]) =>
             id === forkMigrationManifest.at(-1)![0]
-              ? ([id, "F012_OldRenamed"] as const)
+              ? ([id, "F015_OldRenamed"] as const)
               : ([id, name] as const),
           ),
         ),
       );
       expect(forkMaxRenamed.status).toBe("blocked");
       expect(forkMaxRenamed.status === "blocked" ? forkMaxRenamed.reason : "").toContain(
-        "12_F012_RoomArchive",
+        "15_F015_RoomPosts",
       );
       expect(
         preflight(

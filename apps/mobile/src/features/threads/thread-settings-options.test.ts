@@ -182,34 +182,34 @@ describe("N9 Harness provider visibility", () => {
   it("names the driver N9 Harness", () => {
     expect(
       resolveProviderInstanceDisplayName({
-        instanceId: ProviderInstanceId.make("t4"),
-        driver: ProviderDriverKind.make("t4"),
+        instanceId: ProviderInstanceId.make("n9"),
+        driver: ProviderDriverKind.make("n9"),
       }),
     ).toBe("N9 Harness");
   });
 
-  it("only offers t4 while Labs enables it, keeping the current or draft selection", () => {
+  it("only offers n9 while Labs enables it, keeping the current or draft selection", () => {
     fc.assert(
       fc.property(
-        fc.constantFrom("t4", "codex", "claudeAgent", "pi", "antigravity"),
+        fc.constantFrom("n9", "codex", "claudeAgent", "pi", "antigravity"),
         fc.stringMatching(/^[a-z0-9-]{1,8}$/u),
         fc.option(fc.stringMatching(/^[a-z0-9-]{1,8}$/u), { nil: undefined }),
         fc.option(fc.stringMatching(/^[a-z0-9-]{1,8}$/u), { nil: undefined }),
         fc.boolean(),
-        (driver, instanceId, currentInstanceId, fallbackInstanceId, t4HarnessEnabled) => {
+        (driver, instanceId, currentInstanceId, fallbackInstanceId, n9HarnessEnabled) => {
           const offered = isProviderOffered({
             driver,
             instanceId,
-            t4HarnessEnabled,
+            n9HarnessEnabled,
             ...(currentInstanceId === undefined ? {} : { currentInstanceId }),
             ...(fallbackInstanceId === undefined ? {} : { fallbackInstanceId }),
           });
-          if (driver !== "t4") {
+          if (driver !== "n9") {
             expect(offered).toBe(true);
             return;
           }
           expect(offered).toBe(
-            t4HarnessEnabled ||
+            n9HarnessEnabled ||
               instanceId === currentInstanceId ||
               instanceId === fallbackInstanceId,
           );

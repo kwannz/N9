@@ -11,11 +11,11 @@ import {
 } from "@n9tools/contracts";
 import type { ToolCallVisibility } from "@n9tools/contracts/settings";
 import {
-  resolveT4McpSummaryAction,
-  resolveT4McpToolDefinition,
-  type T4McpToolDefinition,
-  type T4McpToolSummaryAction,
-} from "@n9tools/shared/t4McpToolPresentation";
+  resolveN9McpSummaryAction,
+  resolveN9McpToolDefinition,
+  type N9McpToolDefinition,
+  type N9McpToolSummaryAction,
+} from "@n9tools/shared/n9McpToolPresentation";
 import { classifyMarkdownImageSource } from "@n9tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@n9tools/client-runtime/media-source";
 import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
@@ -29,13 +29,13 @@ import {
 import { toolOutputIndicatesFailure } from "@n9tools/shared/toolOutput";
 
 import {
-  summarizeT4ToolCalls,
-  t4ToolOutcomeLabel,
-  t4ToolResultIndicatesFailure,
-  type T4ToolSummaryCall,
-} from "@n9tools/client-runtime/t4ToolSummary";
+  summarizeN9ToolCalls,
+  n9ToolOutcomeLabel,
+  n9ToolResultIndicatesFailure,
+  type N9ToolSummaryCall,
+} from "@n9tools/client-runtime/n9ToolSummary";
 import { mFallback, msg, plural, part } from "gt-i18n";
-import { t4ToolSentence } from "./t4ToolSentences.ts";
+import { n9ToolSentence } from "./n9ToolSentences.ts";
 import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
@@ -153,7 +153,7 @@ function workEntryToolName(
     return `${data.server}.${data.tool}`;
   }
   if (typeof data?.toolName === "string") return data.toolName;
-  return resolveT4McpToolDefinition(entry.toolTitle) ? entry.toolTitle : entry.label;
+  return resolveN9McpToolDefinition(entry.toolTitle) ? entry.toolTitle : entry.label;
 }
 
 function workEntryToolInput(
@@ -176,7 +176,7 @@ function workEntryToolOutput(
     : (data?.output ?? data?.result ?? data?.rawOutput ?? data?.content);
 }
 
-function t4ToolStatusKey(status: string | undefined) {
+function n9ToolStatusKey(status: string | undefined) {
   return status === "inProgress" ||
     status === "completed" ||
     status === "failed" ||
@@ -186,8 +186,8 @@ function t4ToolStatusKey(status: string | undefined) {
     : "other";
 }
 
-function resolveT4McpToolPresentation(
-  definition: T4McpToolDefinition | null,
+function resolveN9McpToolPresentation(
+  definition: N9McpToolDefinition | null,
   status: string | undefined,
   data: unknown,
   resolve: M,
@@ -219,9 +219,9 @@ function resolveT4McpToolPresentation(
     number > 0
       ? number
       : null;
-  const sentence = t4ToolSentence(definition.labels);
-  const statusKey = t4ToolStatusKey(status);
-  // A tool added to the shared table after `t4ToolSentences.ts` was generated.
+  const sentence = n9ToolSentence(definition.labels);
+  const statusKey = n9ToolStatusKey(status);
+  // A tool added to the shared table after `n9ToolSentences.ts` was generated.
   const [action, running, completed] = definition.labels;
   const fallbackVerb =
     status === "inProgress"
@@ -307,14 +307,14 @@ export function resolveWorkEntryToolPresentation(
   fallbackStatus?: "inProgress" | "completed",
   resolve: M = mFallback,
 ) {
-  const definition = resolveT4McpToolDefinition(
+  const definition = resolveN9McpToolDefinition(
     workEntryToolName(entry),
     workEntryToolInput(entry),
   );
   const output = workEntryToolOutput(entry);
-  const failed = definition !== null && t4ToolResultIndicatesFailure(output);
+  const failed = definition !== null && n9ToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
-  const presentation = resolveT4McpToolPresentation(
+  const presentation = resolveN9McpToolPresentation(
     definition,
     failed ? "failed" : status,
     entry.toolData,
@@ -323,7 +323,7 @@ export function resolveWorkEntryToolPresentation(
   if (definition === null || presentation === null || failed || status !== "completed") {
     return presentation;
   }
-  const outcomeLabel = t4ToolOutcomeLabel(
+  const outcomeLabel = n9ToolOutcomeLabel(
     definition.summaryAction,
     { input: workEntryToolInput(entry), output, outcome: "completed" },
     resolve,
@@ -360,8 +360,8 @@ function workEntryIndicatesToolFailureFromOutput(
   // "that exit code 2 is expected" as a failed tool.
   if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
   if (
-    resolveT4McpToolDefinition(workEntryToolName(entry)) &&
-    t4ToolResultIndicatesFailure(workEntryToolOutput(entry))
+    resolveN9McpToolDefinition(workEntryToolName(entry)) &&
+    n9ToolResultIndicatesFailure(workEntryToolOutput(entry))
   ) {
     return true;
   }
@@ -771,7 +771,7 @@ function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
   return resolve(msg`${{ items: items.slice(0, -1).join(", ") }}, and ${{ last: items.at(-1)! }}`);
 }
 
-function t4ToolSummaryCall(entry: WorkLogPresentationEntry): T4ToolSummaryCall {
+function n9ToolSummaryCall(entry: WorkLogPresentationEntry): N9ToolSummaryCall {
   return {
     input: workEntryToolInput(entry),
     output: workEntryToolOutput(entry),
@@ -786,7 +786,7 @@ function t4ToolSummaryCall(entry: WorkLogPresentationEntry): T4ToolSummaryCall {
   };
 }
 
-function summaryActionPriority(action: ToolGroupAction | T4McpToolSummaryAction): number {
+function summaryActionPriority(action: ToolGroupAction | N9McpToolSummaryAction): number {
   switch (action) {
     case "command":
     case "edit":
@@ -860,35 +860,35 @@ export function summarizeToolGroup(
   }
   entries = summarizedSteps(toolEntries);
   const groups = new Map<
-    ToolGroupAction | T4McpToolSummaryAction,
+    ToolGroupAction | N9McpToolSummaryAction,
     {
       action: ToolGroupAction;
-      t4Action: T4McpToolSummaryAction | null;
+      n9Action: N9McpToolSummaryAction | null;
       entries: WorkLogPresentationEntry[];
     }
   >();
   const sources = new Map<string, ToolActivitySource>();
   for (const entry of entries) {
-    const t4Action = resolveT4McpSummaryAction(
+    const n9Action = resolveN9McpSummaryAction(
       workEntryToolName(entry),
-      t4ToolSummaryCall(entry).input,
+      n9ToolSummaryCall(entry).input,
     );
-    if (entry.toolSource && t4Action === null) {
+    if (entry.toolSource && n9Action === null) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;
     }
     const action = toolGroupAction(entry);
-    const key = t4Action ?? action;
+    const key = n9Action ?? action;
     const group = groups.get(key);
     if (group) group.entries.push(entry);
-    else groups.set(key, { action, t4Action, entries: [entry] });
+    else groups.set(key, { action, n9Action, entries: [entry] });
   }
   const summaries = [...groups].map(([action, group], index) => ({
     index,
     count: group.entries.length,
     priority: summaryActionPriority(action),
-    ...(group.t4Action
-      ? summarizeT4ToolCalls(group.t4Action, group.entries.map(t4ToolSummaryCall), resolve)
+    ...(group.n9Action
+      ? summarizeN9ToolCalls(group.n9Action, group.entries.map(n9ToolSummaryCall), resolve)
       : {
           label: toolGroupActionLabel(
             group.action,
@@ -925,7 +925,7 @@ export function summarizeToolGroup(
   const sourcedCount = entries.filter(
     (entry) =>
       entry.toolSource !== undefined &&
-      resolveT4McpToolDefinition(workEntryToolName(entry)) === null,
+      resolveN9McpToolDefinition(workEntryToolName(entry)) === null,
   ).length;
   const remainingCount =
     entries.length - sourcedCount - selected.reduce((count, group) => count + group.count, 0);

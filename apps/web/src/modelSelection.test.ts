@@ -761,15 +761,15 @@ describe("composer fallback to another instance of the same driver", () => {
 });
 
 describe("N9 Harness model slugs", () => {
-  const driver = ProviderDriverKind.make("t4");
-  const instanceId = ProviderInstanceId.make("t4-harness");
+  const driver = ProviderDriverKind.make("n9");
+  const instanceId = ProviderInstanceId.make("n9-harness");
 
-  // The server snapshot names harness models `t4-harness/<slug>`; settings keep the bare slug.
+  // The server snapshot names harness models `n9-harness/<slug>`; settings keep the bare slug.
   const harnessProvider = (slug: string): ServerProvider => ({
     ...provider({ provider: driver, instanceId }),
     models: [
       {
-        slug: `t4-harness/${slug}`,
+        slug: `n9-harness/${slug}`,
         name: slug,
         isCustom: true,
         aliases: [slug],
@@ -789,12 +789,12 @@ describe("N9 Harness model slugs", () => {
       fc.property(
         fc
           .stringMatching(/^[a-z][a-z0-9/-]{0,20}$/u)
-          .filter((slug) => !slug.startsWith("t4-harness/")),
+          .filter((slug) => !slug.startsWith("n9-harness/")),
         (slug) => {
           const providers = [harnessProvider(slug)];
           const settings = harnessSettings(slug);
           const entry = deriveProviderInstanceEntries(providers)[0]!;
-          const prefixed = `t4-harness/${slug}`;
+          const prefixed = `n9-harness/${slug}`;
           for (const asked of [slug, prefixed]) {
             const options = getAppModelOptionsForInstance(settings, entry, asked, {
               keepHiddenSelection: true,

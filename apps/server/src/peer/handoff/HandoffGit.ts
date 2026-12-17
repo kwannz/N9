@@ -1,13 +1,13 @@
 import {
   MAX_HANDOFF_SUBAGENT_BRANCHES,
-  T4_PROJECT_FILE_NAME,
   VcsProcessTimeoutError,
   type WorktreeSubmodules,
+  PROJECT_FILE_NAME,
 } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import { resolveProjectFileBackedSetting } from "@n9tools/shared/projectSettings";
-import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
+import { parseN9ProjectFile } from "@n9tools/shared/n9ProjectFile";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -78,7 +78,7 @@ export interface HandoffExtra {
 }
 
 /** Branches a move makes there for work that came from a subagent's own checkout. */
-export const MOVED_BRANCH_PREFIX = "t4code/moved/";
+export const MOVED_BRANCH_PREFIX = "n9code/moved/";
 
 /** `cwd` has no commit to hand off. */
 export class HandoffNotARepositoryError extends Schema.TaggedError<HandoffNotARepositoryError>()(
@@ -189,7 +189,7 @@ export class HandoffGit extends Context.Service<
       readonly branch: string | null;
       readonly tip: string;
       readonly snapshot: string;
-      /** Project's saved worktreeSubmodules setting; null falls back to repoRoot's HEAD:t4.json. */
+      /** Project's saved worktreeSubmodules setting; null falls back to repoRoot's HEAD:n9.json. */
       readonly submodules?: WorktreeSubmodules | null | undefined;
       /** True when the move arrived over a non-full-access peer link. */
       readonly fenced?: boolean | undefined;
@@ -203,13 +203,13 @@ export class HandoffGit extends Context.Service<
       HandoffGitError
     >;
   }
->()("t4/peer/handoff/HandoffGit") {}
+>()("n9/peer/handoff/HandoffGit") {}
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "N9",
-  GIT_AUTHOR_EMAIL: "t4code@users.noreply.github.com",
+  GIT_AUTHOR_EMAIL: "n9code@users.noreply.github.com",
   GIT_COMMITTER_NAME: "N9",
-  GIT_COMMITTER_EMAIL: "t4code@users.noreply.github.com",
+  GIT_COMMITTER_EMAIL: "n9code@users.noreply.github.com",
 };
 
 interface SubmoduleDeclaration {
@@ -359,7 +359,7 @@ const withGitConfigs = (
   return env;
 };
 
-const handoffRef = (handoffId: string, name: string) => `refs/t4code/handoff/${handoffId}/${name}`;
+const handoffRef = (handoffId: string, name: string) => `refs/n9code/handoff/${handoffId}/${name}`;
 
 /**
  * The checkout holds what another machine sent, and a repository can keep its hooks in the
@@ -367,7 +367,7 @@ const handoffRef = (handoffId: string, name: string) => `refs/t4code/handoff/${h
  */
 const NO_HOOKS_ARGS = ["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false"];
 
-const SUBMODULE_PROBE_BRANCH = "t4-handoff-init";
+const SUBMODULE_PROBE_BRANCH = "n9-handoff-init";
 
 /** Git 2.55+ event-level switches that shut off hooks even from unseen conditional includes. */
 const HOOK_EVENT_DISABLES: ReadonlyArray<readonly [string, string]> = [
@@ -1300,7 +1300,7 @@ const make = Effect.gen(function* () {
     const taken = yield* snapshotWorkingTree({
       topLevel,
       tip,
-      indexPath: path.join(gitDir, `t4-handoff-index-${indexName}`),
+      indexPath: path.join(gitDir, `n9-handoff-index-${indexName}`),
       message: "Uncommitted work when its thread moved",
       extra: true,
       env: yield* noHooksEnvFor(topLevel),
@@ -1355,7 +1355,7 @@ const make = Effect.gen(function* () {
     const branch = branchName.exitCode === 0 ? branchNameFromHeadRef(branchName.stdout) : null;
     const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
     const packNoHooksEnv = yield* noHooksEnvFor(topLevel);
-    const indexPath = path.join(gitDir, `t4-handoff-index-${input.handoffId}`);
+    const indexPath = path.join(gitDir, `n9-handoff-index-${input.handoffId}`);
     const { snapshot, staged, indexTree, tree, tipTree } = yield* snapshotWorkingTree({
       topLevel,
       tip,
@@ -1558,14 +1558,13 @@ const make = Effect.gen(function* () {
         savedSetting != null
           ? null
           : // Read repoRoot's own HEAD so incoming bundle content cannot override destination policy.
-            yield* git(repoRoot, ["show", `HEAD:${T4_PROJECT_FILE_NAME}`], {
+            yield* git(repoRoot, ["show", `HEAD:${PROJECT_FILE_NAME}`], {
               allowNonZeroExit: true,
             }).pipe(
               Effect.map((result) =>
-                result.exitCode === 0 && !result.stdoutTruncated
-                  ? parseT4ProjectFile(result.stdout)
-                  : null,
+                result.exitCode === 0 && !result.stdoutTruncated ? result.stdout : null,
               ),
+              Effect.map((contents) => (contents === null ? null : parseN9ProjectFile(contents))),
               Effect.orElseSucceed(() => null),
             );
       return resolveProjectFileBackedSetting(

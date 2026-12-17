@@ -32,8 +32,8 @@ const layerEnvironment = (input: {
       Layer.mergeAll(
         NodeServices.layer,
         DesktopConfig.layerTest({
-          T4CODE_HOME: input.baseDir,
-          T4CODE_MODE: "desktop",
+          N9CODE_HOME: input.baseDir,
+          N9CODE_MODE: "desktop",
         }),
       ),
     ),
@@ -43,7 +43,7 @@ const withTempDir = <A, E, R>(run: (tempDir: string) => Effect.Effect<A, E, R>) 
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const tempDir = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t4-wsl-server-tree-test-",
+      prefix: "n9-wsl-server-tree-test-",
     });
     return yield* run(tempDir);
   });
@@ -96,7 +96,7 @@ describe("DesktopWslServerTree", () => {
         const dep = yield* fileSystem.exists(path.join(root, "node_modules/effect/package.json"));
         assert.isTrue(dep);
         const marker = yield* fileSystem.readFileString(
-          path.join(root, "t4code-wsl-server-tree.json"),
+          path.join(root, "n9code-wsl-server-tree.json"),
         );
         assert.include(marker, '"version":"1.2.3"');
       }),

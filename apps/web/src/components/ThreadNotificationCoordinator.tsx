@@ -65,7 +65,7 @@ import {
   displayedRoomMembersForThread,
   pickHostThreadRoom,
   preferredRoomIdForThread,
-} from "./chat/threadT4BotsPanel.logic";
+} from "./chat/threadN9BotsPanel.logic";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -164,7 +164,7 @@ export function startThreadNotifications(
     const surface = panel.surfaces.find((entry) => entry.id === panel.activeSurfaceId) ?? null;
     if (surface === null) return false;
     if (surface.kind === "thread") return surface.threadId === threadId;
-    if (surface.kind !== "t4-bots") return false;
+    if (surface.kind !== "n9-bots") return false;
     const hostKey = scopedThreadKey(hostRef);
     const displayedMembers = displayedRoomMembersForThread(hostKey);
     if (displayedMembers !== null) return displayedMembers.includes(threadId);

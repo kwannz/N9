@@ -38,14 +38,14 @@ describe("parseNewThreadLink", () => {
   it("reads a repository by GitHub short form or by any known host's URL", () => {
     expect(
       parseNewThreadLink(
-        "?prompt=Rate+me&repo=https://github.com/pingdotgg/t4code.git&provider=Codex&model=gpt-5",
+        "?prompt=Rate+me&repo=https://github.com/pingdotgg/n9code.git&provider=Codex&model=gpt-5",
       ),
     ).toEqual({
       ok: true,
       value: {
         kind: "new",
         prompt: { text: "Rate me", hiddenCharacters: 0 },
-        repository: github("pingdotgg/t4code"),
+        repository: github("pingdotgg/n9code"),
         provider: "codex",
         model: "gpt-5",
       },
@@ -139,11 +139,11 @@ describe("parseNewThreadLink", () => {
   });
 
   it("reads a pull request by GitHub short form or by any known host's URL", () => {
-    const t4code = { repository: github("pingdotgg/t4code"), number: 42 };
+    const n9code = { repository: github("pingdotgg/n9code"), number: 42 };
     for (const [pr, pullRequest] of [
-      ["pingdotgg/t4code/42", t4code],
-      ["pingdotgg/t4code#42", t4code],
-      ["https://github.com/pingdotgg/t4code/pull/42/files", t4code],
+      ["pingdotgg/n9code/42", n9code],
+      ["pingdotgg/n9code#42", n9code],
+      ["https://github.com/pingdotgg/n9code/pull/42/files", n9code],
       [
         "https://bitbucket.org/atlassian/python-bitbucket/pull-requests/7/overview",
         {
@@ -212,16 +212,16 @@ describe("findPromptLinkProjects", () => {
     const projects = [
       {
         id: "fork",
-        repositoryIdentity: identity("github.com/pingdotgg/t4code", "github.com/me/t4code"),
+        repositoryIdentity: identity("github.com/pingdotgg/n9code", "github.com/me/n9code"),
       },
       { id: "none", repositoryIdentity: null },
-      { id: "recent", repositoryIdentity: identity("github.com/PingDotGG/T4Code") },
-      { id: "older", repositoryIdentity: identity("github.com/pingdotgg/t4code") },
+      { id: "recent", repositoryIdentity: identity("github.com/PingDotGG/N9Code") },
+      { id: "older", repositoryIdentity: identity("github.com/pingdotgg/n9code") },
     ];
     const ids = (path: string) =>
       findPromptLinkProjects(projects, github(path)).map((project) => project.id);
-    expect(ids("pingdotgg/t4code")).toEqual(["recent", "older"]);
-    expect(ids("me/t4code")).toEqual(["fork"]);
+    expect(ids("pingdotgg/n9code")).toEqual(["recent", "older"]);
+    expect(ids("me/n9code")).toEqual(["fork"]);
     expect(ids("gitlab/x")).toEqual([]);
   });
 

@@ -2,8 +2,8 @@
 // 边界：只读取连接状态/错误与 relay 健康结果；结构化 code 面向 web/mobile，展示文案通过 resolve 注入。
 // 不变量：每个失败态映射到确定且非空的降级级别与恢复动作；不新增未翻译英文展示文案。
 import {
-  t4ConnectTroubleshootingUrl,
-  type T4ConnectTroubleshootingSection,
+  n9ConnectTroubleshootingUrl,
+  type N9ConnectTroubleshootingSection,
 } from "@n9tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@n9tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
@@ -381,12 +381,12 @@ function steps(
 function helpSection(
   located: Located,
   failure: ConnectionAttemptError | null,
-): T4ConnectTroubleshootingSection {
+): N9ConnectTroubleshootingSection {
   switch (located.cause) {
     case "offline":
-      return "this-device-cant-reach-t4-connect";
+      return "this-device-cant-reach-n9-connect";
     case "outdated":
-      return "the-host-runs-an-older-t4-code";
+      return "the-host-runs-an-older-n9-code";
     case "clock_skew":
       return "the-clock-is-off";
     case "session_pending":
@@ -399,20 +399,20 @@ function helpSection(
     case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";
     case "relay_error":
-      return "t4-connect-returned-an-error";
+      return "n9-connect-returned-an-error";
     case "released":
     case "tunnel_down":
     case "tunnel_pending":
       return "the-hosts-tunnel-is-offline";
     case "origin_unreachable":
     case "invalid_response":
-      return "the-tunnel-works-but-t4-code-does-not-answer";
+      return "the-tunnel-works-but-n9-code-does-not-answer";
     case "dns":
     case "tls":
     case "refused":
     case "timeout":
     case "unknown":
-      return "the-t4-connect-address-does-not-resolve-or-answer";
+      return "the-n9-connect-address-does-not-resolve-or-answer";
     case null:
       break;
   }
@@ -422,17 +422,17 @@ function helpSection(
     failure?.reason === "timeout";
   switch (located.hop) {
     case "device":
-      return "this-device-cant-reach-t4-connect";
+      return "this-device-cant-reach-n9-connect";
     case "relay":
       return failure?.reason === "authentication"
         ? "sign-in-account-or-link-problems"
-        : "this-device-cant-reach-t4-connect";
+        : "this-device-cant-reach-n9-connect";
     case "tunnel":
-      return onThisDevice ? "this-device-cant-reach-t4-connect" : "the-hosts-tunnel-is-offline";
+      return onThisDevice ? "this-device-cant-reach-n9-connect" : "the-hosts-tunnel-is-offline";
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
         ? "sign-in-account-or-link-problems"
-        : "the-tunnel-works-but-t4-code-does-not-answer";
+        : "the-tunnel-works-but-n9-code-does-not-answer";
   }
 }
 
@@ -561,7 +561,7 @@ function recoveryActions(
   }
 }
 
-const T4_CONNECT_NAME = "N9 Connect";
+const N9_CONNECT_NAME = "N9 Connect";
 
 const HOP_ORDER = {
   relay: ["device", "relay", "tunnel", "server"],
@@ -573,7 +573,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
     case "device":
       return resolve(msg("This device"));
     case "relay":
-      return T4_CONNECT_NAME;
+      return N9_CONNECT_NAME;
     case "tunnel":
       return resolve(msg`${{ host }} tunnel`);
     case "server":
@@ -649,7 +649,7 @@ export function presentConnectionDiagnosis(
     facts,
     moreInfoUrl:
       relayPath || located.cause === "session_pending"
-        ? t4ConnectTroubleshootingUrl(helpSection(located, failure))
+        ? n9ConnectTroubleshootingUrl(helpSection(located, failure))
         : null,
     degradedLevel: degradedLevel(located, failure),
     recoveryActions: actions,

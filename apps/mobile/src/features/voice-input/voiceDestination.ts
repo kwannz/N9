@@ -91,7 +91,7 @@ export function pendingCloudVoiceChoice(
 
 const native = requireOptionalNativeModule<{
   decodeRecording?: (uri: string) => Promise<Uint8Array>;
-}>("T4VoiceTranscription");
+}>("N9VoiceTranscription");
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
 
 const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>

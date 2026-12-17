@@ -58,14 +58,14 @@ describe("buildThreadTerminalMenu", () => {
     {
       id: "setup",
       name: "Setup Worktree",
-      command: "bash scripts/t4-setup.sh",
+      command: "bash scripts/n9-setup.sh",
       icon: "configure",
       runOnWorktreeCreate: true,
     },
     {
       id: "archive",
       name: "Archive Worktree",
-      command: "bash scripts/t4-archive.sh",
+      command: "bash scripts/n9-archive.sh",
       icon: "configure",
       runOnWorktreeCreate: false,
       runOnSettle: true,

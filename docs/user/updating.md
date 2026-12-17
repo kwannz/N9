@@ -15,7 +15,6 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 In the desktop app, change **Settings → About → Update track** to switch connected machines together.
 
 - Moving a background service to an older Stable release requires running `n9 update --channel stable --allow-downgrade` on that host.
-- On Windows, after a downgrade to a release from before the `n9` command, that release cannot repoint the `n9` and `t4` commands when it updates. Rerun the install script, or `n9 update` from a current release, to repoint them.
 - A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
 
 ## Continue threads after restarts
@@ -32,7 +31,7 @@ In the desktop app, change **Settings → About → Update track** to switch con
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
 | Installed `n9` CLI                  | Run `n9 update <version>` on the host (then `n9 service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx t4@<version>` and your usual flags.                            |
+| `npx` server                        | Stop the server and relaunch with `npx n9@<version>` and your usual flags.                            |
 | Package manager (Nix, AUR)          | Update via your package manager.                                                                      |
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
@@ -50,5 +49,5 @@ Open **Settings → Providers** and click **Update now** on individual providers
 
 - **Version mismatch**: Update whichever side (app or server) the connection notice names.
 - **Failed update**: Retry once; confirm you updated the host machine (not just the client) and that only one server owns the N9 home directory.
-- **macOS Alpha → Beta**: Open `/Applications/T4 (Beta).app` manually and re-pin it to the Dock.
+- **macOS Alpha → Beta**: Open `/Applications/N9.app` manually and re-pin it to the Dock.
 - **Desktop won't start**: Use the recovery window's **Update** button, install the linked last-working version, or **Copy details** for a bug report.

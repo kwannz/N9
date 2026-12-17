@@ -49,7 +49,7 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const applied = new Set(detail?.labels.map((label) => label.name));
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
   const candidates = matchingIssueLabels(result.data?.labels ?? [], query);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
       navigation.addListener("beforeRemove", () => {

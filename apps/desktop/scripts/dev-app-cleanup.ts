@@ -10,7 +10,7 @@ const killWait = Duration.seconds(1);
 const pollInterval = Duration.millis(100);
 
 export const devAppPattern = (desktopDir: string) =>
-  `(^| )--t4code-dev-root=${desktopDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`;
+  `(^| )--n9code-dev-root=${desktopDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`;
 
 // Every Electron main process for this checkout, including copies no child handle points at,
 // such as one left running by an earlier supervisor.

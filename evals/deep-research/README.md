@@ -46,7 +46,7 @@ node --env-file-if-exists=../.env deep-research/run.ts --out runs/deep-research 
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `australia-capital` | Canberra is the capital; Sydney is not; the exact population is unsettled.                                             |
 | `saturn-moons`      | Saturn has more confirmed moons than Jupiter; the reverse is false; the 2030 count is unknown.                         |
-| `t4-server`         | The WebSocket server wraps provider CLIs and agents; it is not only a chat website; the user count is not in the pack. |
+| `n9-server`         | The WebSocket server wraps provider CLIs and agents; it is not only a chat website; the user count is not in the pack. |
 
 The documents are fabricated fixtures under `example.org`; they exist only to give the model a
 fixed, citable corpus. The grader deliberately checks structural resolution against that corpus, not
@@ -56,7 +56,7 @@ live HTTP reachability.
 
 `deepseek-flash` is the only required model (D16). Baseline recorded on 2026-12-13: three cases ×
 three samples, 7/9 samples passed, all three cases pass by the at-least-half rule (australia-capital
-2/3, saturn-moons 2/3, t4-server 3/3); 388,434 tokens, about $0.145. Store later runs' `summary.json`
+2/3, saturn-moons 2/3, n9-server 3/3); 388,434 tokens, about $0.145. Store later runs' `summary.json`
 and pass it back with `--baseline`:
 
 ```sh

@@ -47,7 +47,7 @@ export function InlineAudioPreview(props: {
         : `${asset.url}${asset.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(fileRevision)}`;
   const failed = asset._tag === "Failure" || (src !== undefined && failedSrc === src);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
   useEffect(() => {
     const element = container.current;
     if (!element) return;

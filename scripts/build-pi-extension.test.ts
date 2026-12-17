@@ -4,16 +4,16 @@
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { PI_HARNESS_EXTENSION_BUNDLES } from "../packages/provider-t4/src/extension/harnessExtensions.generated.ts";
+import { PI_HARNESS_EXTENSION_BUNDLES } from "../packages/provider-n9/src/extension/harnessExtensions.generated.ts";
 
 import { bundleHarnessExtension } from "./build-pi-extension.ts";
 
 describe("Pi harness extension bundling", () => {
   it("inlines the permissions constant instead of the third-party server graph", async () => {
     const bundle = await bundleHarnessExtension(
-      "packages/provider-t4/src/extension/permissions.ts",
+      "packages/provider-n9/src/extension/permissions.ts",
     );
-    expect(bundle).toContain("__t4HarnessPermissionsActive");
+    expect(bundle).toContain("__n9HarnessPermissionsActive");
     expect(bundle).not.toMatch(/^\/\/ node_modules\//mu);
     expect(bundle).not.toMatch(/^import .*@n9tools\//mu);
     expect(bundle.length).toBeLessThan(100_000);

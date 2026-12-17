@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
+import { GATEWAY_ACCOUNTS, REQUIRED_GATEWAY_ACCOUNT } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
 import { Platform } from "nitro-ui-core";
@@ -19,6 +20,7 @@ import { AboutScreen, ClientStorageScreen, DiagnosticsScreen } from "./AboutScre
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
+import { BerserkAccountScreen } from "./BerserkAccountScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
@@ -73,6 +75,7 @@ const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardProvidersScreen = standardSettings(ProvidersScreen);
+const StandardBerserkAccountScreen = standardSettings(BerserkAccountScreen);
 const StandardGlobalInstructionsScreen = standardSettings(GlobalInstructionsScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
@@ -191,6 +194,14 @@ export function SettingsTab() {
         component={StandardProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
+      />
+      <SettingsStack.Screen
+        name="BerserkAccount"
+        component={StandardBerserkAccountScreen}
+        getId={() => "BerserkAccount"}
+        options={{
+          title: m(msg`${{ label: GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT].label }} account`),
+        }}
       />
       <SettingsStack.Screen
         name="GlobalInstructions"

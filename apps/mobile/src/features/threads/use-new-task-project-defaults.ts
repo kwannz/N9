@@ -2,9 +2,9 @@ import { resolveFilesystemReadAccess } from "@n9tools/client-runtime/state/files
 import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import type { ProjectReadFileResult } from "@n9tools/contracts";
-import { DEFAULT_SERVER_SETTINGS, T4_PROJECT_FILE_NAME } from "@n9tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, PROJECT_FILE_NAME } from "@n9tools/contracts";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@n9tools/shared/projectSettings";
-import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
+import { parseN9ProjectFile } from "@n9tools/shared/n9ProjectFile";
 
 import { m } from "../../i18n/messages";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -15,8 +15,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession } from "../../state/session";
 
 /**
- * A project's new-task defaults: server settings merged with its t4.json. The
- * new-task flow and the home pending-drafts list both read the default
+ * A project's new-task defaults: server settings merged with its n9.json. The new-task flow and the home pending-drafts list both read the default
  * workspace mode here, so a draft that never picked one shows what it sends.
  * Every read is a shared per-environment or per-project atom.
  */
@@ -39,28 +38,29 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     m,
   );
   const fileAccessPending = hasWorkspace && fileAccess.isPending;
-  const t4ProjectFileQuery = useEnvironmentQuery(
+  const projectFileQuery = useEnvironmentQuery(
     fileAccess.canReadFiles && hasWorkspace
       ? projectEnvironment.readFile({
           environmentId: project.environmentId,
           input: {
             cwd: project.workspaceRoot,
-            relativePath: T4_PROJECT_FILE_NAME,
+            relativePath: PROJECT_FILE_NAME,
             allowMissing: true,
           },
         })
       : null,
   );
-  const t4ProjectFileData = t4ProjectFileQuery.data as ProjectReadFileResult | null;
-  const t4ProjectFile =
-    t4ProjectFileData === null || t4ProjectFileData.exists === false || t4ProjectFileData.truncated
-      ? null
-      : parseT4ProjectFile(t4ProjectFileData.contents);
+  const contentsOf = (data: ProjectReadFileResult | null) =>
+    data === null || data.exists === false || data.truncated ? null : data.contents;
+  const projectFileContents = contentsOf(projectFileQuery.data as ProjectReadFileResult | null);
+  const projectFilePending = projectFileQuery.isPending;
+  const n9ProjectFile =
+    projectFileContents === null ? null : parseN9ProjectFile(projectFileContents);
   const projectSettings = resolveProjectSettings(
     serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
     project?.id ?? null,
     project,
-    t4ProjectFile,
+    n9ProjectFile,
   );
   const projectHasThreads = useProjectHasThreads(project);
   const defaultWorkspaceMode = isScratch
@@ -71,10 +71,10 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
         newProjectsRoot: serverConfig?.newProjectsRoot,
         projectHasThreads,
       });
-  // While t4.json loads, the environment default is provisional; t4.json may replace it.
+  // While the project file loads, the environment default is provisional; the file may replace it.
   const defaultWorkspaceModeSettled =
     projectSettings.sources.defaultThreadEnvMode !== "environment" ||
-    (!t4ProjectFileQuery.isPending && !fileAccessPending);
+    (!projectFilePending && !fileAccessPending);
   return {
     serverConfig,
     isScratch,

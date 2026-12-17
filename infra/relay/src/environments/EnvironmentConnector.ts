@@ -149,7 +149,7 @@ export class EnvironmentConnector extends Context.Service<
       readonly environmentId: string;
     }) => Effect.Effect<RelayEnvironmentStatusResponse, EnvironmentConnectorError>;
   }
->()("t4code-relay/environments/EnvironmentConnector") {}
+>()("n9code-relay/environments/EnvironmentConnector") {}
 
 const isEnvironmentHealthError = Schema.is(
   Schema.Union([
@@ -224,7 +224,7 @@ function verifyEnvironmentResponse(input: {
   return verifyWithEnvironmentKeys({
     token: input.response.proof,
     typ: RELAY_MINT_RESPONSE_TYP,
-    issuer: `t4-env:${input.environmentId}`,
+    issuer: `n9-env:${input.environmentId}`,
     audience: normalizeRelayIssuer(input.relayIssuer),
     environmentPublicKeys: input.environmentPublicKeys,
     schema: RelayEnvironmentMintResponseProofPayload,
@@ -256,7 +256,7 @@ function verifyEnvironmentHealthResponse(input: {
   return verifyWithEnvironmentKeys({
     token: input.response.proof,
     typ: RELAY_HEALTH_RESPONSE_TYP,
-    issuer: `t4-env:${input.environmentId}`,
+    issuer: `n9-env:${input.environmentId}`,
     audience: normalizeRelayIssuer(input.relayIssuer),
     environmentPublicKeys: input.environmentPublicKeys,
     schema: RelayEnvironmentHealthResponseProofPayload,
@@ -445,7 +445,7 @@ const make = Effect.gen(function* () {
       );
       const payload = {
         iss: relayIssuer,
-        aud: `t4-env:${link.environmentId}`,
+        aud: `n9-env:${link.environmentId}`,
         sub: input.userId,
         jti: yield* random.uuidV4().pipe(
           Effect.mapError(
@@ -608,7 +608,7 @@ const make = Effect.gen(function* () {
       );
       const payload = {
         iss: relayIssuer,
-        aud: `t4-env:${link.environmentId}`,
+        aud: `n9-env:${link.environmentId}`,
         sub: input.userId,
         jti: yield* random.uuidV4().pipe(
           Effect.mapError(
@@ -646,7 +646,7 @@ const make = Effect.gen(function* () {
         );
       const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
       const decoded = yield* environmentClient.connect
-        .t4MintCredential({ payload: { proof } })
+        .n9MintCredential({ payload: { proof } })
         .pipe(
           withoutRedirects,
           Effect.catch((cause) =>

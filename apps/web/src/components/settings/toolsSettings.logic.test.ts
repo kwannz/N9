@@ -5,7 +5,7 @@ import {
 } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.logic";
+import { isAgentMcpServerInN9 } from "./toolsSettings.logic";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
@@ -17,17 +17,17 @@ const agentServer = (name: string): AgentMcpServer => ({
 });
 const saved: McpServerConfig = { enabled: true, transport };
 
-describe("isAgentMcpServerInT3", () => {
+describe("isAgentMcpServerInN9", () => {
   it("recognizes the numbered name an import picks for a long or reserved name", () => {
     for (const [name, taken] of [
       ["a".repeat(60), new Set(["a".repeat(48)])],
-      ["t4-code", new Set(["t4-code-2"])],
+      ["n9-code", new Set(["n9-code-2"])],
     ] as const) {
       const server = agentServer(name);
       const imported = suggestMcpServerName(name, taken);
-      expect(isAgentMcpServerInT3(server, { [imported]: saved })).toBe(true);
+      expect(isAgentMcpServerInN9(server, { [imported]: saved })).toBe(true);
       expect(
-        isAgentMcpServerInT3(server, {
+        isAgentMcpServerInN9(server, {
           [imported]: { ...saved, transport: { ...transport, url: "https://other.example/mcp" } },
         }),
       ).toBe(false);

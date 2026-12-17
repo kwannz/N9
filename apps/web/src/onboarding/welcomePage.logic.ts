@@ -1,10 +1,10 @@
 import {
-  isNoexpInstanceId,
+  isGatewayInstanceId,
   isProviderAvailable,
   managedCapabilityDenial,
   type ManagedPolicySummary,
   ProviderDriverKind,
-  ProviderInstanceId,
+  type ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings,
@@ -21,9 +21,6 @@ type FoundState = keyof typeof FOUND_ORDER;
 const isFoundState = (state: string): state is FoundState => state in FOUND_ORDER;
 
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
-// Dev servers register this free agent (see ProviderInstanceRegistryHydration.ts). It is always
-// ready, so it would tell a new machine it is set up; it waits under More agents instead.
-const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
 /**
  * An agent's state for new threads on this computer. The server also lists agents that only some
@@ -50,9 +47,10 @@ export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
 export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
   (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
 
-// NOEXP instances share Claude Code's and Codex's drivers but are set up by signing in, not here.
+// Gateway account instances (NOEXP, Berserk) share Claude Code's and Codex's drivers but are set
+// up by signing in, not here.
 const firstClassAgents = (providers: ReadonlyArray<ServerProvider>) => {
-  const allowed = providers.filter((provider) => !isNoexpInstanceId(provider.instanceId));
+  const allowed = providers.filter((provider) => !isGatewayInstanceId(provider.instanceId));
   return FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
     const pick =
       allowed.find((provider) => provider.instanceId === driver && provider.driver === driver) ??
@@ -71,9 +69,9 @@ export const welcomeGuidesInstance = (
 ) => firstClassAgents(allowed).some((provider) => provider.instanceId === instanceId);
 
 /**
- * Splits allowed providers into NOEXP instances (on ones, server order), first-class agents, other
- * agents on the computer (by state, then name), and agents to add (by name). Agents still being
- * checked go with the ones to add; `readyCount` leaves out the dev-only replay agent.
+ * Splits allowed providers into gateway account instances (on ones, server order), first-class
+ * agents, other agents on the computer (by state, then name), and agents to add (by name). Agents still being
+ * checked go with the ones to add.
  */
 export function groupWelcomeAgents(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
@@ -81,7 +79,7 @@ export function groupWelcomeAgents(
   nameOf: (provider: ServerProvider) => string,
   isAllowed: (provider: ServerProvider) => boolean,
 ) {
-  const noexp: ServerProvider[] = [];
+  const gateway: ServerProvider[] = [];
   const found: Array<{ readonly provider: ServerProvider; readonly state: FoundState }> = [];
   const available: ServerProvider[] = [];
   const allowed = (providers ?? []).filter(isAllowed);
@@ -90,14 +88,13 @@ export function groupWelcomeAgents(
   let readyCount = 0;
   for (const provider of allowed) {
     const state = welcomeAgentState(provider, settings);
-    const devReplay = provider.instanceId === DEV_REPLAY_INSTANCE_ID;
-    if (state === "ready" && !devReplay) readyCount += 1;
+    if (state === "ready") readyCount += 1;
     if (state === "checking") checking = true;
     if (firstClass.includes(provider)) continue;
-    if (isNoexpInstanceId(provider.instanceId)) {
+    if (isGatewayInstanceId(provider.instanceId)) {
       // Signing out turns these off; signing in again, not Turn on, brings them back.
-      if (state !== "disabled") noexp.push(provider);
-    } else if (isFoundState(state) && !devReplay) found.push({ provider, state });
+      if (state !== "disabled") gateway.push(provider);
+    } else if (isFoundState(state)) found.push({ provider, state });
     else available.push(provider);
   }
   const byName = (a: ServerProvider, b: ServerProvider) => nameOf(a).localeCompare(nameOf(b));
@@ -108,7 +105,7 @@ export function groupWelcomeAgents(
   return {
     checking,
     readyCount,
-    noexp,
+    gateway,
     firstClass,
     found: found.map((entry) => entry.provider),
     available,

@@ -1,14 +1,14 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "Escape reports the sidebar drag canceled before the mouse is released",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
-    await t4.open("/settings/appearance");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
+    await n9.open("/settings/appearance");
     await screen.getByRole("button", "Customize", { exact: true }).tap();
     const dialog = screen.getByRole("dialog", "Sidebar thread rows");
     await dialog.getByRole("button", "Move Thread title", { exact: true }).waitFor();

@@ -4,17 +4,17 @@ import { fileBreadcrumbChildren, fileBreadcrumbs } from "./filePath";
 
 describe("fileBreadcrumbs", () => {
   it("starts host paths outside the workspace at the filesystem root", () => {
-    expect(fileBreadcrumbs("t4code", "/tmp/t4-cleanup/report.md")).toEqual([
+    expect(fileBreadcrumbs("n9code", "/tmp/n9-cleanup/report.md")).toEqual([
       { label: "tmp", path: "/tmp", kind: "directory" },
-      { label: "t4-cleanup", path: "/tmp/t4-cleanup", kind: "directory" },
-      { label: "report.md", path: "/tmp/t4-cleanup/report.md", kind: "file" },
+      { label: "n9-cleanup", path: "/tmp/n9-cleanup", kind: "directory" },
+      { label: "report.md", path: "/tmp/n9-cleanup/report.md", kind: "file" },
     ]);
-    expect(fileBreadcrumbs("t4code", "C:\\Temp\\report.md")).toEqual([
+    expect(fileBreadcrumbs("n9code", "C:\\Temp\\report.md")).toEqual([
       { label: "C:", path: "C:\\", kind: "directory" },
       { label: "Temp", path: "C:\\Temp", kind: "directory" },
       { label: "report.md", path: "C:\\Temp\\report.md", kind: "file" },
     ]);
-    expect(fileBreadcrumbs("t4code", "\\\\server\\share\\report.md").map((c) => c.path)).toEqual([
+    expect(fileBreadcrumbs("n9code", "\\\\server\\share\\report.md").map((c) => c.path)).toEqual([
       "\\\\server",
       "\\\\server\\share",
       "\\\\server\\share\\report.md",

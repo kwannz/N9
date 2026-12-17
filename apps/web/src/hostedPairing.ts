@@ -1,5 +1,5 @@
 import { DEFAULT_HOSTED_APP_URL } from "@n9tools/shared/connectAuth";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 
 import { getPairingTokenFromUrl } from "@n9tools/shared/remote";
 
@@ -13,7 +13,7 @@ export type HostedAppChannel = "latest" | "nightly";
 
 export function configuredHostedAppUrl(): string {
   // Personal build: links point at whatever origin serves this app, never at a hosted site.
-  if (!T4_HOSTED_SERVICES_ENABLED) {
+  if (!N9_HOSTED_SERVICES_ENABLED) {
     return typeof window === "undefined" ? "" : window.location.origin;
   }
   return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
@@ -38,7 +38,7 @@ function originFromUrl(value: string): string | null {
 
 export function isHostedStaticApp(url?: URL): boolean {
   // Personal build: this app is never the hosted static app.
-  if (!T4_HOSTED_SERVICES_ENABLED) {
+  if (!N9_HOSTED_SERVICES_ENABLED) {
     return false;
   }
 
@@ -81,7 +81,7 @@ export function hasHostedPairingRequest(url: URL = new URL(window.location.href)
 export function buildHostedChannelSelectionUrl(input: {
   readonly channel: HostedAppChannel;
 }): string {
-  const url = new URL("/__t4code/channel", configuredHostedAppUrl());
+  const url = new URL("/__n9code/channel", configuredHostedAppUrl());
   url.searchParams.set("channel", input.channel);
   return url.toString();
 }

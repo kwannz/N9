@@ -29,7 +29,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { randomUUID, t4Platform } from "../../platform/native.ts";
+import { randomUUID, n9Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { mcpAppEnvironment } from "../../state/mcpApps.ts";
@@ -87,7 +87,7 @@ function storedToolCall(
 }
 
 function hostVersion(): string {
-  return t4Platform().getAppBuild().version || "0.0.0";
+  return n9Platform().getAppBuild().version || "0.0.0";
 }
 
 function CenteredNote(props: { readonly text: string; readonly bordered?: boolean }) {
@@ -299,7 +299,7 @@ export function McpAppFrame(props: {
         platform: "mobile",
         locale: Intl.DateTimeFormat().resolvedOptions().locale,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        userAgent: `t4-code/${hostVersion()}`,
+        userAgent: `n9-code/${hostVersion()}`,
         deviceCapabilities: { touch: true, hover: false },
         safeAreaInsets: isFullscreen
           ? { top: 0, right: insets.right, bottom: 0, left: insets.left }
@@ -312,7 +312,7 @@ export function McpAppFrame(props: {
     const documentHost: McpAppHost = makeMcpAppHost({
       app,
       hostVersion: hostVersion(),
-      post: (message) => post({ t4Host: message }),
+      post: (message) => post({ n9Host: message }),
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
@@ -369,7 +369,7 @@ export function McpAppFrame(props: {
           );
           return;
         }
-        if (!(await t4Platform().openURL(url))) {
+        if (!(await n9Platform().openURL(url))) {
           throw new McpAppHostRefusal({ message: "The link could not be opened." });
         }
       },
@@ -594,11 +594,11 @@ export function McpAppFrame(props: {
             const message = envelope.message;
             if (
               Predicate.isObject(message) &&
-              (message.t4 === "navigated" || message.t4 === "unlinked")
+              (message.n9 === "navigated" || message.n9 === "unlinked")
             ) {
               currentHost.current = null;
               documentHost.dispose();
-              if (message.t4 === "navigated") setNavigatedAway(true);
+              if (message.n9 === "navigated") setNavigatedAway(true);
               else setBridgeMissing(true);
               return;
             }

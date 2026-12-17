@@ -71,12 +71,12 @@ struct Bounds {
     height: u32,
 }
 
-const REPLY: &str = "/com/t4tools/KdeCapture";
+const REPLY: &str = "/com/n9tools/KdeCapture";
 
 /// KWin's bus name and the channel of the script call in flight. `None` between calls.
 #[derive(Default)]
 struct ScriptReply(Option<(String, mpsc::SyncSender<String>)>);
-#[zbus::interface(name = "com.t4tools.KdeCapture")]
+#[zbus::interface(name = "com.n9tools.KdeCapture")]
 impl ScriptReply {
     fn reply(
         &self,
@@ -120,7 +120,7 @@ fn script(connection: &Connection, directory: &Path, body: &str) -> Result<Strin
         .interface::<_, ScriptReply>(REPLY)?;
     reply.get_mut().0 = Some((owner, send));
     let path = directory.join("window.js");
-    let name = format!("t4-capture-{}", std::process::id());
+    let name = format!("n9-capture-{}", std::process::id());
     let destination = serde_json::to_string(
         connection
             .unique_name()
@@ -128,7 +128,7 @@ fn script(connection: &Connection, directory: &Path, body: &str) -> Result<Strin
             .as_str(),
     )?;
     let source = format!(
-        "function reply(value) {{ callDBus({destination}, '/com/t4tools/KdeCapture', 'com.t4tools.KdeCapture', 'Reply', JSON.stringify(value)); }}\ntry {{ {body} }} catch (error) {{ reply({{error: String(error)}}); }}"
+        "function reply(value) {{ callDBus({destination}, '/com/n9tools/KdeCapture', 'com.n9tools.KdeCapture', 'Reply', JSON.stringify(value)); }}\ntry {{ {body} }} catch (error) {{ reply({{error: String(error)}}); }}"
     );
     std::fs::write(&path, source)?;
     let scripting = Proxy::new(
@@ -202,7 +202,7 @@ fn check(connection: &Connection) -> Result<()> {
     let reply: zbus::Result<HashMap<String, OwnedValue>> = proxy.call(
         "CaptureWindow",
         &(
-            "t4-permission-check-not-a-window",
+            "n9-permission-check-not-a-window",
             HashMap::<&str, Value<'_>>::new(),
             Fd::from(sink.as_fd()),
         ),

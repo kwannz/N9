@@ -290,7 +290,7 @@ export function ThreadRowStatus(props: {
         />
         <Text
           className={cn(
-            "text-xs font-t4-bold",
+            "text-xs font-n9-bold",
             selected ? selectedThreadRowColors.foregroundClassName : "text-warning-foreground",
           )}
         >
@@ -313,7 +313,7 @@ export function ThreadRowStatus(props: {
       />
       <Text
         className={cn(
-          "text-xs font-t4-bold",
+          "text-xs font-n9-bold",
           selected ? selectedThreadRowColors.foregroundClassName : label.className,
         )}
       >
@@ -392,7 +392,7 @@ function ThreadListV2Section(props: {
     >
       <Text
         className={cn(
-          "text-xs font-t4-medium",
+          "text-xs font-n9-medium",
           sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-tertiary",
         )}
       >
@@ -484,7 +484,7 @@ function ThreadListV2ShelfHeader(
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <Text
-        className={cn("min-w-0 flex-1 text-xs font-t4-medium", textToneClassName)}
+        className={cn("min-w-0 flex-1 text-xs font-n9-medium", textToneClassName)}
         numberOfLines={1}
       >
         {m(copy.label)}
@@ -577,7 +577,7 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
         />
         <Text
           className={cn(
-            "min-w-0 flex-1 text-base font-t4-medium",
+            "min-w-0 flex-1 text-base font-n9-medium",
             sidebarPane ? "text-drawer-foreground" : "text-foreground",
           )}
           numberOfLines={1}
@@ -887,7 +887,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         ) : null}
         <Text
           className={cn(
-            "flex-1 text-base font-t4-medium",
+            "flex-1 text-base font-n9-medium",
             selected
               ? selectedThreadRowColors.foregroundClassName
               : rowAppearance.foregroundClassName,
@@ -921,7 +921,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
             />
             <Text
               className={cn(
-                "text-xs font-t4-bold",
+                "text-xs font-n9-bold",
                 selected
                   ? selectedThreadRowColors.foregroundClassName
                   : "text-adaptive-amber-700-300",
@@ -1840,7 +1840,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     title: thread.title,
     titleClassName: cn(
       "text-base",
-      !recede && "font-t4-medium",
+      !recede && "font-n9-medium",
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
       isRegeneratingTitle && "opacity-55",
     ),
@@ -1976,7 +1976,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       {props.outline.heading ? (
         <Text
           className={cn(
-            "mb-2 font-t4-medium text-sm",
+            "mb-2 font-n9-medium text-sm",
             selected
               ? selectedThreadRowColors.foregroundClassName
               : rowAppearance.foregroundClassName,
@@ -2194,7 +2194,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             <Text
               className={cn(
                 "text-base",
-                inFolder && !recede && "font-t4-medium",
+                inFolder && !recede && "font-n9-medium",
                 selected
                   ? selectedThreadRowColors.foregroundClassName
                   : inFolder

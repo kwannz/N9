@@ -15,7 +15,7 @@ build/
 .logs/
 release/
 release-mock/
-.t4
+.n9
 .idea/
 apps/web/.playwright
 apps/web/playwright-report
@@ -62,3 +62,6 @@ brain/
 
 # Unrelated local toy project, kept out of the repo
 /tetris-game/
+
+# Sim harness lane outputs (scripts/sim)
+/runs/

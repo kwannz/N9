@@ -51,7 +51,7 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
   const { token } = yield* appAccess.credentialFor(input.host, input.repository);
   const first = input.layers[0];
   if (first === undefined) return 0;
-  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-stack-rebase-" }).pipe(
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-stack-rebase-" }).pipe(
     Effect.mapError(
       (cause) =>
         new GitHubStackRebaseGitError({
@@ -73,7 +73,7 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
     GIT_CONFIG_KEY_1: "user.name",
     GIT_CONFIG_VALUE_1: "N9",
     GIT_CONFIG_KEY_2: "user.email",
-    GIT_CONFIG_VALUE_2: "noreply@t4.codes",
+    GIT_CONFIG_VALUE_2: "noreply@n9.codes",
   };
   const git = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
     process.run({

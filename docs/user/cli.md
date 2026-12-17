@@ -1,8 +1,8 @@
 # CLI reference (`n9`)
 
-The `n9` command runs and manages N9 servers, background services, remote access, threads, workflows, and diagnostics. Run `n9 --help` or `n9 <command> --help` for full flags. Installs from before the rename also answer to `t4`, which still works.
+The `n9` command runs and manages N9 servers, background services, remote access, threads, workflows, and diagnostics. Run `n9 --help` or `n9 <command> --help` for full flags.
 
-See [Install N9](./install.md#command-line) for installation (`curl -fsSL https://t4.codes/install.sh | sh`, `irm https://t4.codes/install.ps1 | iex`, or `npx t4@latest`).
+See [Install N9](./install.md#command-line) for installation (`curl -fsSL https://n9.codes/install.sh | sh`, `irm https://n9.codes/install.ps1 | iex`, or `npx n9@latest`).
 
 ## Running and connecting
 
@@ -29,7 +29,7 @@ See [Install N9](./install.md#command-line) for installation (`curl -fsSL https:
 
 | Command       | Description                                                                                                                                                                                                                |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `n9 thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t4-thread). |
+| `n9 thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-n9-thread). |
 | `n9 project`  | Manage projects on the host (e.g. `n9 project add <path> --track <folder>`).                                                                                                                                               |
 | `n9 workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                     |
 

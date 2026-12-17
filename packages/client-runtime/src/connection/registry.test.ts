@@ -711,7 +711,7 @@ describe("EnvironmentRegistry", () => {
         httpBaseUrl: "https://fixture.tail1234.ts.net/",
         wsBaseUrl: "wss://fixture.tail1234.ts.net/",
         learned: true,
-        authorization: "t4-connect",
+        authorization: "n9-connect",
       });
       const rejection = yield* Ref.make<ConnectionBlockedError | undefined>(
         new ConnectionBlockedError({
@@ -1015,7 +1015,7 @@ describe("EnvironmentRegistry", () => {
         const profile = new BearerConnectionProfile({
           ...BEARER_PROFILE,
           learned: true,
-          authorization: "t4-connect",
+          authorization: "n9-connect",
         });
         const harness = yield* makeHarness(
           learned ? [relay, BEARER_TARGET] : [relay],
@@ -1942,7 +1942,7 @@ describe("EnvironmentRegistry routes", () => {
             label: pairedOverConnect.label,
             httpBaseUrl: "http://192.168.1.11:3773/",
             wsBaseUrl: "ws://192.168.1.11:3773/",
-            pairedOver: "t4-connect",
+            pairedOver: "n9-connect",
           }),
         ],
         [
@@ -2000,7 +2000,7 @@ describe("EnvironmentRegistry routes", () => {
 
           const late = lanRegistration(
             LAN_TARGET,
-            new BearerConnectionProfile({ ...LAN_PROFILE, pairedOver: "t4-connect" }),
+            new BearerConnectionProfile({ ...LAN_PROFILE, pairedOver: "n9-connect" }),
           );
           expect(yield* Effect.flip(registry.register(late, { directPairing }))).toBeInstanceOf(
             ConnectionBlockedError,

@@ -34,10 +34,10 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-owner-boot-service-" });
-  const t4Home = path.join(root, ".t4");
-  const serviceHome = input.unitServesOtherHome ? path.join(root, "other") : t4Home;
-  for (const home of [t4Home, serviceHome]) {
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-owner-boot-service-" });
+  const n9Home = path.join(root, ".n9");
+  const serviceHome = input.unitServesOtherHome ? path.join(root, "other") : n9Home;
+  for (const home of [n9Home, serviceHome]) {
     yield* fs.makeDirectory(path.join(home, "userdata"), { recursive: true });
   }
   yield* fs.makeDirectory(path.join(serviceHome, "runtime"));
@@ -63,7 +63,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   }
   if (input.npmRuntime) {
     const versionDir = path.join(serviceHome, "runtime", "versions", activeVersion);
-    const entryPath = path.join(versionDir, "node_modules", "t4", "dist", "bin.mjs");
+    const entryPath = path.join(versionDir, "node_modules", "n9", "dist", "bin.mjs");
     yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
     yield* fs.writeFileString(entryPath, "");
   }
@@ -85,13 +85,10 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   const [unitPath, unit] =
     input.platform === "darwin"
       ? [
-          path.join(root, "Library", "LaunchAgents", "com.t4tools.t4code.service.plist"),
+          path.join(root, "Library", "LaunchAgents", "com.n9tools.n9.service.plist"),
           renderBootServicePlist(plan, { homeDir: root, environmentPath: "" }),
         ]
-      : [
-          path.join(root, ".config", "systemd", "user", "t4code.service"),
-          renderBootServiceUnit(plan),
-        ];
+      : [path.join(root, ".config", "systemd", "user", "n9.service"), renderBootServiceUnit(plan)];
   yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
   yield* fs.writeFileString(unitPath, unit);
 
@@ -123,7 +120,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
       }),
   });
   const result = yield* Effect.scoped(
-    ServerOwnership.acquireServerOwnership(path.join(t4Home, "userdata", "server-runtime.json")),
+    ServerOwnership.acquireServerOwnership(path.join(n9Home, "userdata", "server-runtime.json")),
   ).pipe(
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(HostProcess.Platform, input.platform),
@@ -142,7 +139,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
     ["launchctl print", "launchctl print-disabled", "systemctl is-active", "systemctl is-enabled"],
     probes,
   );
-  return { result, t4Home };
+  return { result, n9Home };
 });
 
 describe("server ownership", () => {
@@ -166,7 +163,7 @@ describe("server ownership", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-owner-race-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-owner-race-" });
       const statePath = path.join(root, "server-runtime.json");
       const attempts = yield* Effect.all(
         [
@@ -185,7 +182,7 @@ describe("server ownership", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-owner-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-owner-" });
       const statePath = path.join(root, "server-runtime.json");
       const state = yield* makeState;
       yield* Effect.scoped(
@@ -210,7 +207,7 @@ describe("server ownership", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-owner-legacy-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-owner-legacy-" });
       const statePath = path.join(root, "server-runtime.json");
       const state = yield* makeState;
       yield* ServerRuntimeState.persistServerRuntimeState({
@@ -259,7 +256,7 @@ describe("server ownership", () => {
               "launchctl print": { code: 113 },
               "launchctl print-disabled": {
                 code: 0,
-                stdout: '"com.t4tools.t4code.service" => false',
+                stdout: '"com.n9tools.n9.service" => false',
               },
             },
           },
@@ -284,12 +281,12 @@ describe("server ownership", () => {
             environment: { [SERVICE_LAUNCHER_CONTEXT_ENV]: "{}" },
           },
         ] as const) {
-          const { result, t4Home } = yield* startBesideBootService(fixture);
+          const { result, n9Home } = yield* startBesideBootService(fixture);
           assert.equal(result._tag, "Failure");
           if (result._tag !== "Failure") return;
           assert.equal(result.failure._tag, "OlderBootServiceError");
           assert.equal(Runtime.getErrorExitCode(result.failure), 78);
-          assert.include(result.failure.message, t4Home);
+          assert.include(result.failure.message, n9Home);
           assert.include(result.failure.message, "n9 update");
           assert.include(result.failure.message, "n9 service restart");
           assert.include(result.failure.message, "No server was stopped");
@@ -345,7 +342,7 @@ describe("server ownership", () => {
               "launchctl print": { code: 113 },
               "launchctl print-disabled": {
                 code: 0,
-                stdout: '"com.t4tools.t4code.service" => disabled',
+                stdout: '"com.n9tools.n9.service" => disabled',
               },
             },
           },

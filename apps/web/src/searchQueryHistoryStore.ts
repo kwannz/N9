@@ -6,7 +6,7 @@ import {
 
 import { subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 
-const STORAGE_KEY = "t4code:thread-search-history:v1";
+const STORAGE_KEY = "n9code:thread-search-history:v1";
 let lastStoredValue: string | null | undefined;
 
 function readQueries(fallback: ReadonlyArray<string>): ReadonlyArray<string> {

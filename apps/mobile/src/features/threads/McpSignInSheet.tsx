@@ -7,7 +7,7 @@ import {
 } from "@n9tools/contracts";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { writeAgentMcpServerOff } from "@n9tools/client-runtime/state/server";
-import { isT4McpServer } from "@n9tools/shared/agentTools";
+import { isN9McpServer } from "@n9tools/shared/agentTools";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -63,7 +63,7 @@ export function McpSignInSheet(props: {
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server N9 gives agents is switched in Settings; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
-  const ownServer = settings != null && !isT4McpServer(settings, server) && !server.includes(".");
+  const ownServer = settings != null && !isN9McpServer(settings, server) && !server.includes(".");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "stop MCP sign-in notices",
     reportFailure: false,

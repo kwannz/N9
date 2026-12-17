@@ -40,7 +40,7 @@ import { issueCommandError } from "./issuePresentation";
 function MenuTrigger(props: { readonly label: string }) {
   return (
     <View className="flex-row items-center gap-1 rounded-full bg-subtle px-3 py-1.5">
-      <Text className="min-w-0 text-xs font-t4-medium text-foreground-secondary" numberOfLines={1}>
+      <Text className="min-w-0 text-xs font-n9-medium text-foreground-secondary" numberOfLines={1}>
         {props.label}
       </Text>
       <SymbolView name="chevron.down" size={9} tintColorClassName="accent-icon-muted" />
@@ -228,7 +228,7 @@ export function IssueCreateScreen({ route }: StaticScreenProps<IssueCreateParams
         style={{ textAlignVertical: "top" }}
       />
       <View className="gap-2">
-        <Text className="text-xs font-t4-medium text-foreground-secondary">
+        <Text className="text-xs font-n9-medium text-foreground-secondary">
           {gt`Blocked by (optional)`}
         </Text>
         <TextInput

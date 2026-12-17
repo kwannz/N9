@@ -18,17 +18,19 @@ import {
   type RoomFolderInput,
   type RoomListBotsResult,
   type RoomMember,
-  type RoomMessageAuthor,
+  RoomMessageAuthor,
   type RoomPendingDelivery,
   type RoomPin,
   type RoomPinBoard,
   type RoomPostMessageInput,
   type RoomPostMessageResult,
+  type RoomRunHeartbeatNowInput,
   type RoomSummary,
   type RoomTellInput,
   type RoomTimeline,
   type RoomToolResult,
   type RoomUpdateBotInput,
+  type RoomUpdateMemberHeartbeatInput,
   type RoomSummonInput,
   type RoomSummonResult,
   ModelSelection,
@@ -51,6 +53,7 @@ import {
   RoomHumanUtterance,
   RoomErrorCode,
   RoomBotNote,
+  RoomMemberHeartbeat,
   roomContextBlockRecord,
   roomEnvelopePayload,
   roomEnvelopeText,
@@ -76,12 +79,14 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run the real git binary in the project worktree and resolve the fallback bots path.
 import * as NodeChildProcess from "node:child_process";
-import * as NodePath from "node:path";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   acceptProposal,
   applyAnswer,
+  applyAskExpiry,
+  applyAskNudge,
   applyBotDelivery,
+  applyHeartbeat,
   applyHumanUtterance,
   commitDelivery,
   demoteToProposal,
@@ -102,20 +107,32 @@ import {
   memberThreadIds,
   projectRoomTimeline,
   tailRoomTimeline,
+  type RoomPostRow,
   type RoomTimelineRow,
 } from "./roomProjection.ts";
 import { deriveWorkLedger } from "./workLedger.ts";
+import {
+  askDeadlineAction,
+  askDeadlineMs,
+  deriveMemberHealth,
+  dueHeartbeatSlot,
+  heartbeatText,
+  isNoReply,
+  nextHeartbeatAt,
+  ROOM_ASK_DEFAULT_DEADLINE_MS,
+} from "./roomHeartbeat.ts";
 import { appendBotNote, deleteBotNote, readBotNotes } from "./botNotes.ts";
 import {
-  createT4BotFilesOnDisk,
-  createT4BotFileSyncState,
-  normalizeT4BotNoteText,
-  resolveDefaultT4BotsRootDir,
-  syncT4BotsFromDisk,
-  updateT4BotFilesOnDisk,
-  withT4BotMetadata,
-  writeT4BotMemoryFile,
-} from "./t4BotFiles.ts";
+  botsDirIn,
+  createN9BotFilesOnDisk,
+  createN9BotFileSyncState,
+  normalizeN9BotNoteText,
+  resolveDefaultN9BotsRootDir,
+  syncN9BotsFromDisk,
+  updateN9BotFilesOnDisk,
+  withN9BotMetadata,
+  writeN9BotMemoryFile,
+} from "./n9BotFiles.ts";
 import {
   readMemberSessionCounters,
   recordDelivery,
@@ -209,6 +226,8 @@ interface MemberRow {
   readonly bot_name: string | null;
   readonly joined_at: string;
   readonly thread_runtime_mode: string | null;
+  /** Absent until F014 adds the column. */
+  readonly heartbeat_json?: string | null;
 }
 
 interface SummaryMetaRow {
@@ -413,6 +432,23 @@ function decodeRecord(
   return Option.getOrElse(decoder(parseJson(raw)), () => ({}));
 }
 
+const heartbeatDecode = Schema.decodeUnknownOption(RoomMemberHeartbeat);
+const messageAuthorDecode = Schema.decodeUnknownOption(RoomMessageAuthor);
+
+/** A status post is a short note, about as long as a bot note. */
+export const ROOM_POST_MAX_LENGTH = 2_000;
+
+function decodeHeartbeat(raw: string | null | undefined): RoomMemberHeartbeat | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  return Option.getOrUndefined(heartbeatDecode(parseJson(raw)));
+}
+
+const isoAfter = (iso: string, ms: number): string =>
+  DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(iso), { milliseconds: ms }));
+
+/** Heartbeat slots follow the server's own wall clock. */
+const serverLocal = (now: DateTime.DateTime) => DateTime.setZone(now, DateTime.zoneMakeLocal());
+
 function decodeModelSelection(raw: string): ModelSelection {
   const parsed = parseJson(raw);
   const decoded = parsed === undefined ? Option.none() : modelSelectionDecode(parsed);
@@ -526,11 +562,27 @@ export interface RoomServiceShape {
   readonly observeMemberMessage: (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) => Effect.Effect<void, RoomError>;
+  /** Only bot members carry one; turning it off keeps the preset and focus for later. */
+  readonly updateMemberHeartbeat: (
+    input: RoomUpdateMemberHeartbeatInput,
+  ) => Effect.Effect<RoomSummary, RoomError>;
+  /** One heartbeat for a bot member now, ignoring its slots; for testing a bot's check-in. */
+  readonly runHeartbeatNow: (
+    input: RoomRunHeartbeatNowInput,
+  ) => Effect.Effect<RoomSummary, RoomError>;
+  /** A bot's status update on the timeline. It wakes nobody and is allowed while stopped. */
+  readonly post: (input: {
+    readonly room: string;
+    readonly text: string;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<{ readonly roomId: RoomId; readonly messageId: MessageId }, RoomError>;
+  /** Due heartbeats and ask deadlines in running rooms; a shared scheduler calls it every tick. */
+  readonly runDueWork: () => Effect.Effect<void, RoomError>;
   readonly start: () => Effect.Effect<void, RoomError, Scope.Scope>;
 }
 
 export class RoomService extends Context.Service<RoomService, RoomServiceShape>()(
-  "t4/rooms/RoomService",
+  "n9/rooms/RoomService",
 ) {}
 
 const fail = (code: RoomErrorCode, message: string) =>
@@ -568,7 +620,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const locks = yield* KeyedLock.make<string>();
   const serviceScope = yield* Effect.scope;
   const botsRootDir = options.botsRootDir;
-  const t4Files = createT4BotFileSyncState();
+  const n9Files = createN9BotFileSyncState();
   // 不合格的移交单按（房间，线程）计纠正次数；进程内足够，条数有界。
   const tellCorrections = new Map<string, number>();
   const pendingSessionRotations = new Set<string>();
@@ -638,24 +690,24 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const provideSql = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
     effect.pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
-  const syncBotsFromDisk = Effect.fn("RoomService.syncT4BotsFromDisk")(function* () {
+  const syncBotsFromDisk = Effect.fn("RoomService.syncN9BotsFromDisk")(function* () {
     if (botsRootDir === null) return;
     const now = yield* nowIso;
-    yield* provideSql(syncT4BotsFromDisk({ botsRootDir, state: t4Files, now })).pipe(
+    yield* provideSql(syncN9BotsFromDisk({ botsRootDir, state: n9Files, now })).pipe(
       Effect.mapError(toRoomError("sync N9 bots from disk")),
     );
   });
 
   const syncBotNotesToDisk = Effect.fn("RoomService.syncBotNotesToDisk")(function* (botId: BotId) {
     if (botsRootDir === null) return;
-    const metadata = t4Files.metadata.get(botId);
+    const metadata = n9Files.metadata.get(botId);
     if (metadata === undefined) return;
     const notes = yield* provideSql(readBotNotes({ botId })).pipe(
       Effect.mapError(toRoomError("read bot notes for disk sync")),
     );
-    yield* writeT4BotMemoryFile({
+    yield* writeN9BotMemoryFile({
       botsRootDir,
-      state: t4Files,
+      state: n9Files,
       sourceDir: metadata.sourceDir,
       notesNewestFirst: notes.toReversed().map((note) => note.text),
     });
@@ -668,7 +720,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
 
   const botOfRow = (row: BotRow): RoomBot =>
-    withT4BotMetadata(
+    withN9BotMetadata(
       {
         id: BotId.make(row.bot_id),
         name: row.name,
@@ -679,7 +731,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       },
-      t4Files,
+      n9Files,
     );
 
   const loadBot = Effect.fn("RoomService.loadBot")(function* (botId: BotId) {
@@ -747,16 +799,20 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       ORDER BY m.joined_at, m.member_id
     `.pipe(Effect.mapError(toRoomError("read room members")));
 
-  const memberOfRow = (row: MemberRow): RoomMember => ({
-    roomId: RoomId.make(row.room_id),
-    memberId: RoomMemberId.make(row.member_id),
-    kind: row.kind as RoomMember["kind"],
-    botId: row.bot_id === null ? null : BotId.make(row.bot_id),
-    threadId: ThreadId.make(row.thread_id),
-    threads: decodeMemberThreads(row.threads_json),
-    name: row.bot_name ?? row.name,
-    joinedAt: row.joined_at,
-  });
+  const memberOfRow = (row: MemberRow): RoomMember => {
+    const heartbeat = row.kind === "bot" ? decodeHeartbeat(row.heartbeat_json) : undefined;
+    return {
+      roomId: RoomId.make(row.room_id),
+      memberId: RoomMemberId.make(row.member_id),
+      kind: row.kind as RoomMember["kind"],
+      botId: row.bot_id === null ? null : BotId.make(row.bot_id),
+      threadId: ThreadId.make(row.thread_id),
+      threads: decodeMemberThreads(row.threads_json),
+      name: row.bot_name ?? row.name,
+      joinedAt: row.joined_at,
+      ...(heartbeat === undefined ? {} : { heartbeat }),
+    };
+  };
 
   const readRouteRow = (roomId: string) =>
     sql<RouteStateRow>`SELECT * FROM room_route_state WHERE room_id = ${roomId}`.pipe(
@@ -1019,6 +1075,60 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return true;
   });
 
+  /**
+   * Status posts for a timeline read. Like human utterances they take the event high-water mark,
+   * so a cursor read includes posts at the cursor; clients drop repeats by message id.
+   */
+  const readRoomPosts = Effect.fn("RoomService.readRoomPosts")(function* (
+    roomId: RoomId,
+    options: {
+      readonly afterSequence?: number;
+      readonly limit?: number;
+      readonly ceiling?: number;
+    },
+  ) {
+    const ceiling = options.ceiling ?? Number.MAX_SAFE_INTEGER;
+    type PostRow = {
+      readonly message_id: string;
+      readonly author_json: string;
+      readonly text: string;
+      readonly event_sequence: number;
+      readonly created_at: string;
+    };
+    const rows = yield* (
+      options.afterSequence === undefined
+        ? sql<PostRow>`
+            SELECT message_id, author_json, text, event_sequence, created_at
+            FROM room_posts
+            WHERE room_id = ${roomId}
+            ORDER BY event_sequence DESC, message_id DESC
+            LIMIT ${options.limit ?? -1}
+          `
+        : sql<PostRow>`
+            SELECT message_id, author_json, text, event_sequence, created_at
+            FROM room_posts
+            WHERE room_id = ${roomId}
+              AND event_sequence >= ${options.afterSequence}
+              AND event_sequence <= ${ceiling}
+            ORDER BY event_sequence ASC, message_id ASC
+            LIMIT ${options.limit ?? -1}
+          `
+    ).pipe(Effect.mapError(toRoomError("read room posts")));
+    return rows.flatMap((row): RoomPostRow[] => {
+      const author = messageAuthorDecode(parseJson(row.author_json));
+      if (Option.isNone(author)) return [];
+      return [
+        {
+          messageId: MessageId.make(row.message_id),
+          author: author.value,
+          text: row.text,
+          eventSequence: row.event_sequence,
+          createdAt: row.created_at,
+        },
+      ];
+    });
+  });
+
   /** The room timeline plus each delivered tell's structured handoff, read from its marker. */
   const readRoomTimeline = Effect.fn("RoomService.readRoomTimeline")(function* (
     loaded: LoadedRoom,
@@ -1135,6 +1245,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const runIds = new Set(
       decoded.flatMap(({ message }) => (message.runId === null ? [] : [message.runId])),
     );
+    const posts = yield* readRoomPosts(loaded.room.id, {
+      ...options,
+      // A truncated cursor page must not move the cursor past the messages it left out.
+      ...(afterSequence !== undefined &&
+      options.limit !== undefined &&
+      rows.length >= options.limit &&
+      rows.length > 0
+        ? { ceiling: rows[rows.length - 1]!.event_sequence }
+        : {}),
+    });
     const items = projectRoomTimeline({
       room: loaded.room,
       members: loaded.members,
@@ -1143,6 +1263,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       runIds,
       ringUtteranceNumbers,
       seenBotSourceIds,
+      posts,
     });
     return {
       items,
@@ -1227,7 +1348,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const markerRecord = recordOf(packed[5]);
         const threadId = ThreadId.make(row.thread_id);
         if (payloadRole === "assistant") {
-          if (row.streaming !== 0 || payloadRunId === null) continue;
+          if (row.streaming !== 0 || payloadRunId === null || isNoReply(rawText)) continue;
           const member = memberByThread.get(threadId);
           if (member === undefined) continue;
           projected.push({
@@ -1248,7 +1369,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           });
           continue;
         }
-        if (stringOf(markerRecord?.["kind"]) !== "t4-room") continue;
+        if (stringOf(markerRecord?.["kind"]) !== "n9-room") continue;
         const markerPayload = recordOf(markerRecord?.["payload"]);
         if (markerPayload === null) continue;
         if (stringOf(markerPayload["roomId"]) !== loaded.room.id) continue;
@@ -1301,6 +1422,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           continue;
         }
         if (markerAuthorKind !== "bot" || target.kind !== "bot") continue;
+        if (deliveryKind !== "ask" && deliveryKind !== "tell" && deliveryKind !== "answer")
+          continue;
         const markerBotId = stringOf(markerAuthor["botId"]);
         if (markerBotId === null) continue;
         const author =
@@ -2332,6 +2455,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           epoch: loaded.state.epoch,
           projectId,
           allowSelf: self,
+          ...(tool === "ask"
+            ? {
+                deadlineAt: isoAfter(
+                  createdAt,
+                  (input as RoomAskInput).deadlineMinutes === undefined
+                    ? ROOM_ASK_DEFAULT_DEADLINE_MS
+                    : (input as RoomAskInput).deadlineMinutes! * 60_000,
+                ),
+              }
+            : {}),
         });
         if (routed.refusal === "paused") {
           return yield* fail("paused", "This room is paused. Reply in the room to continue.");
@@ -2455,16 +2588,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           )
         `.pipe(Effect.mapError(toRoomError("create a bot")));
         if (botsRootDir !== null) {
-          yield* createT4BotFilesOnDisk({
+          yield* createN9BotFilesOnDisk({
             botsRootDir,
-            state: t4Files,
+            state: n9Files,
             botId,
             name,
             persona: input.persona,
             defaultModel: input.defaultModel,
           });
         }
-        return withT4BotMetadata(
+        return withN9BotMetadata(
           {
             id: botId,
             name,
@@ -2475,7 +2608,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             createdAt: now,
             updatedAt: now,
           } satisfies RoomBot,
-          t4Files,
+          n9Files,
         );
       }),
     );
@@ -2556,11 +2689,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           WHERE bot_id = ${input.botId}
         `.pipe(Effect.mapError(toRoomError("update a bot")));
         if (botsRootDir !== null) {
-          const metadata = t4Files.metadata.get(input.botId);
+          const metadata = n9Files.metadata.get(input.botId);
           if (metadata !== undefined) {
-            yield* updateT4BotFilesOnDisk({
+            yield* updateN9BotFilesOnDisk({
               botsRootDir,
-              state: t4Files,
+              state: n9Files,
               sourceDir: metadata.sourceDir,
               botId: input.botId,
               name,
@@ -2572,7 +2705,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             });
           }
         }
-        return withT4BotMetadata(
+        return withN9BotMetadata(
           {
             ...current,
             name,
@@ -2582,7 +2715,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             admin,
             updatedAt: now,
           } satisfies RoomBot,
-          t4Files,
+          n9Files,
         );
       }),
     );
@@ -3135,7 +3268,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       input.roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
-        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.archivedAt !== null) {
+          return yield* input.ifRunning === true
+            ? fail("paused", "The room is archived.")
+            : archivedFailure;
+        }
         const receipt =
           input.commandId !== undefined &&
           Object.hasOwn(loaded.state.commandReceipts, input.commandId)
@@ -3148,6 +3285,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             queued: [],
             paused: loaded.state.paused,
           } satisfies RoomPostMessageResult;
+        }
+        // A person's post resumes a stopped room; an automated one must not.
+        if (input.ifRunning === true && loaded.state.paused) {
+          return yield* fail("paused", "The room is stopped.");
         }
         if (yield* homeDeleted(loaded.room)) {
           return yield* fail(
@@ -3242,6 +3383,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               for (const table of [
                 "room_timeline_run_owners",
                 "room_timeline_messages",
+                "room_posts",
                 "room_summaries",
                 "room_pins",
                 "room_member_sessions",
@@ -3313,7 +3455,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           yield* saveRouteState(pruned, yield* nowIso);
           return yield* fail("not_found", "That proposal's author is no longer in this room.");
         }
-        const accepted = acceptProposal(loaded.state, input.deliveryId);
+        const accepted = acceptProposal(
+          loaded.state,
+          input.deliveryId,
+          isoAfter(yield* nowIso, ROOM_ASK_DEFAULT_DEADLINE_MS),
+        );
         if (accepted.refusal !== null) {
           if (accepted.refusal === "limit") {
             return yield* fail(
@@ -3357,7 +3503,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     });
     return {
       room: loaded.room,
-      members: loaded.members,
+      members: yield* membersWithStatus(loaded),
       state: summaryOf(loaded).state,
       // Cursor pages are already bounded oldest-first; tailing them would skip the oldest rows.
       items:
@@ -3366,6 +3512,356 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           : tailRoomTimeline(items, limit),
       latestSequence,
     } satisfies RoomTimeline;
+  });
+
+  /** Health, last activity and next heartbeat, derived per read for the open room only. */
+  const membersWithStatus = Effect.fn("RoomService.membersWithStatus")(function* (
+    loaded: LoadedRoom,
+  ) {
+    const nowUtc = yield* DateTime.now;
+    const nowMs = DateTime.toEpochMillis(nowUtc);
+    const threadIds = loaded.members
+      .filter((member) => member.kind === "bot")
+      .flatMap(memberThreadIds);
+    if (threadIds.length === 0) return loaded.members;
+    const runs = yield* sql<{
+      readonly thread_id: string;
+      readonly status: string;
+      readonly requested_at: string;
+    }>`
+      SELECT r.thread_id, r.status, r.requested_at
+      FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id IN ${sql.in(threadIds)}
+        AND r.ordinal = (
+          SELECT MAX(latest.ordinal) FROM orchestration_v2_projection_runs latest
+          WHERE latest.thread_id = r.thread_id
+        )
+    `.pipe(Effect.mapError(toRoomError("read member runs")));
+    const activity = yield* sql<{ readonly stream_id: string; readonly occurred_at: string }>`
+      SELECT e.stream_id, e.occurred_at
+      FROM orchestration_events e
+      JOIN (
+        SELECT stream_id, MAX(sequence) AS sequence FROM orchestration_events
+        WHERE stream_id IN ${sql.in(threadIds)}
+        GROUP BY stream_id
+      ) latest ON latest.sequence = e.sequence
+    `.pipe(Effect.mapError(toRoomError("read member activity")));
+    const awaiting = yield* sql<{ readonly thread_id: string }>`
+      SELECT DISTINCT thread_id FROM orchestration_v2_projection_runtime_requests
+      WHERE thread_id IN ${sql.in(threadIds)} AND status = 'pending'
+    `.pipe(Effect.mapError(toRoomError("read member approvals")));
+    const awaitingThreads = new Set(awaiting.map((row) => row.thread_id));
+    const runByThread = new Map(runs.map((run) => [run.thread_id, run]));
+    const activityByThread = new Map(activity.map((row) => [row.stream_id, row.occurred_at]));
+    const now = serverLocal(nowUtc);
+    return loaded.members.map((member): RoomMember => {
+      if (member.kind !== "bot") return member;
+      const memberThreads = memberThreadIds(member);
+      const memberRuns = memberThreads.flatMap((threadId) => {
+        const run = runByThread.get(threadId);
+        return run === undefined ? [] : [run];
+      });
+      const latestRun = memberRuns.toSorted((left, right) =>
+        right.requested_at.localeCompare(left.requested_at),
+      )[0];
+      const busyRun = memberRuns.find((run) => busyRunStatuses.has(run.status));
+      const lastActivityAt =
+        memberThreads
+          .flatMap((threadId) => {
+            const at = activityByThread.get(threadId);
+            return at === undefined ? [] : [at];
+          })
+          .toSorted()
+          .at(-1) ?? null;
+      const lastActivity =
+        lastActivityAt === null ? null : Option.getOrNull(DateTime.make(lastActivityAt));
+      const lastActivityMs = lastActivity === null ? null : DateTime.toEpochMillis(lastActivity);
+      // A run waiting on a person or in a queue is not expected to show provider activity.
+      const stallable =
+        busyRun !== undefined && busyRun.status !== "waiting" && busyRun.status !== "queued";
+      const next = member.heartbeat === undefined ? null : nextHeartbeatAt(member.heartbeat, now);
+      return {
+        ...member,
+        health: deriveMemberHealth({
+          busy: busyRun !== undefined,
+          awaitingApproval: memberThreads.some((threadId) => awaitingThreads.has(threadId)),
+          latestRunFailed: latestRun?.status === "failed",
+          lastActivityMs: stallable ? lastActivityMs : null,
+          nowMs,
+        }),
+        lastActivityAt: lastActivity === null ? null : DateTime.formatIso(lastActivity),
+        ...(next === null ? {} : { nextHeartbeatAt: DateTime.formatIso(next) }),
+      };
+    });
+  });
+
+  const updateMemberHeartbeat = (input: RoomUpdateMemberHeartbeatInput) =>
+    lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
+        if (member === undefined) {
+          return yield* fail("not_found", "That member is not in this room.");
+        }
+        if (member.kind !== "bot") {
+          return yield* fail("invalid_request", "Only a bot member has a heartbeat.");
+        }
+        const focus = input.heartbeat.focus?.trim() ?? "";
+        const heartbeat: RoomMemberHeartbeat = {
+          enabled: input.heartbeat.enabled,
+          preset: input.heartbeat.preset,
+          weekdaysOnly: input.heartbeat.weekdaysOnly,
+          ...(focus.length === 0 ? {} : { focus }),
+        };
+        yield* sql`
+          UPDATE room_members SET heartbeat_json = ${json(heartbeat)}
+          WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
+        `.pipe(Effect.mapError(toRoomError("save a member's heartbeat")));
+        return yield* getRoom(input.roomId);
+      }),
+    );
+
+  const runHeartbeatNow = (input: RoomRunHeartbeatNowInput) =>
+    lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
+        if (member === undefined) {
+          return yield* fail("not_found", "That member is not in this room.");
+        }
+        if (member.kind !== "bot") {
+          return yield* fail("invalid_request", "Only a bot member has a heartbeat.");
+        }
+        const createdAt = yield* nowIso;
+        const routed = applyHeartbeat(loaded.state, {
+          memberId: member.memberId,
+          slotKey: `now:${yield* random.uuidV4()}`,
+          text: heartbeatText({ roomName: loaded.room.name, focus: member.heartbeat?.focus }),
+          author: {
+            kind: "human",
+            name: loaded.members.find((candidate) => candidate.kind === "human")?.name ?? "User",
+          },
+          createdAt,
+        });
+        if (routed.refusal === "paused") {
+          return yield* fail("paused", "This room is stopped. Resume it first.");
+        }
+        if (routed.refusal === "busy") {
+          return yield* fail(
+            "conflict",
+            "This bot already has work queued. Try again when it is idle.",
+          );
+        }
+        if (routed.refusal !== null) {
+          return yield* fail("limit", "The room could not queue a heartbeat now.");
+        }
+        const next = { ...loaded, state: routed.state };
+        yield* ensureSummaryBeforeDelivery(next);
+        yield* drainRoom(next, createdAt);
+        return yield* getRoom(input.roomId);
+      }),
+    );
+
+  let postCounter = 0;
+  const post = Effect.fn("RoomService.post")(function* (input: {
+    readonly room: string;
+    readonly text: string;
+    readonly threadId: ThreadId;
+  }) {
+    const text = input.text.trim();
+    if (text.length === 0) return yield* fail("invalid_request", "A status post needs text.");
+    if (text.length > ROOM_POST_MAX_LENGTH) {
+      return yield* fail(
+        "invalid_request",
+        `A status post is at most ${ROOM_POST_MAX_LENGTH} characters. Shorten it.`,
+      );
+    }
+    const memberships = yield* membershipsOfThread(input.threadId);
+    const wanted = input.room.trim().toLowerCase();
+    const byId = memberships.find((membership) => membership.room_id === input.room.trim());
+    const byName = memberships.filter((membership) => membership.name.toLowerCase() === wanted);
+    const membership = byId ?? (byName.length === 1 ? byName[0] : undefined);
+    if (membership === undefined) {
+      return yield* fail(
+        byName.length > 1 ? "conflict" : "not_found",
+        byName.length > 1
+          ? "Two rooms have that name. Name the room by id."
+          : "This thread is not a member of that room.",
+      );
+    }
+    const roomId = RoomId.make(membership.room_id);
+    return yield* lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        const author = loaded.routeMembers.find(
+          (member) => member.memberId === membership.member_id,
+        );
+        if (author === undefined) {
+          return yield* fail("not_found", "This thread is not an active member of that room.");
+        }
+        if (author.kind === "human") {
+          return yield* fail(
+            "invalid_request",
+            "The room's host thread speaks through room messages, not room tools. Post in the room instead.",
+          );
+        }
+        // Information only: no delivery, no handoff count, no drain, so no member wakes.
+        // Posts often share an event sequence; a time-ordered id keeps them in posting order.
+        const createdAt = yield* DateTime.now;
+        postCounter = (postCounter + 1) % 1_000_000;
+        const stamp = `${String(DateTime.toEpochMillis(createdAt)).padStart(15, "0")}.${String(postCounter).padStart(6, "0")}`;
+        const messageId = MessageId.make(`room:post:${stamp}:${yield* random.uuidV4()}`);
+        const eventSequence = yield* currentEventSequence;
+        yield* sql`
+          INSERT INTO room_posts (
+            room_id, message_id, member_id, author_json, text, event_sequence, created_at
+          ) VALUES (
+            ${roomId}, ${messageId}, ${author.memberId}, ${json(botAuthorOf(author))},
+            ${text}, ${eventSequence}, ${DateTime.formatIso(createdAt)}
+          )
+        `.pipe(Effect.mapError(toRoomError("save a status post")));
+        return { roomId, messageId };
+      }),
+    );
+  });
+
+  const botAuthorOf = (member: RoomRouteMember): RoomMessageAuthor => ({
+    kind: "bot",
+    botId: member.botId ?? BotId.make(member.memberId),
+    name: member.name,
+  });
+
+  /**
+   * Asks still open when this server started. The restart killed any turn answering them, and
+   * orchestration marks those runs interrupted only after rooms start, so due work reminds them.
+   */
+  const asksOpenAtStart = new Set<string>();
+
+  /**
+   * One minute's due work for a running room: ask reminders and expiries first, then heartbeat
+   * slots. A member that is busy or has anything queued is skipped, never stacked.
+   */
+  const runDueWorkInRoom = Effect.fn("RoomService.runDueWorkInRoom")(function* (
+    roomId: RoomId,
+    now: DateTime.Utc,
+  ) {
+    const nowMs = DateTime.toEpochMillis(now);
+    const loaded = yield* loadRoom(roomId);
+    if (loaded.room.archivedAt !== null || loaded.state.paused) return;
+    if (yield* homeDeleted(loaded.room)) return;
+    const createdAt = DateTime.formatIso(now);
+    const publicMember = (memberId: RoomMemberId) =>
+      loaded.members.find((member) => member.memberId === memberId);
+    let state = loaded.state;
+    for (const ask of loaded.state.openAsks) {
+      if (!asksOpenAtStart.has(ask.askId) || ask.nudged === true) continue;
+      const asker = loaded.routeMembers.find((member) => member.memberId === ask.askerMemberId);
+      const target = publicMember(ask.targetMemberId);
+      if (asker === undefined || target === undefined) {
+        asksOpenAtStart.delete(ask.askId);
+        continue;
+      }
+      if (!(yield* memberReady(target))) continue;
+      const routed = applyAskNudge(state, {
+        askId: ask.askId,
+        author: botAuthorOf(asker),
+        text: `[Room ${loaded.room.name}] N9 restarted before you answered ${asker.name}'s question in this room. Answer it now; your next reply is routed back to them.`,
+        createdAt,
+      });
+      asksOpenAtStart.delete(ask.askId);
+      if (routed.refusal === null) state = routed.state;
+    }
+    for (const ask of state.openAsks) {
+      const action = askDeadlineAction(ask, nowMs);
+      if (action === null) continue;
+      const asker = loaded.routeMembers.find((member) => member.memberId === ask.askerMemberId);
+      const askee = loaded.routeMembers.find((member) => member.memberId === ask.targetMemberId);
+      if (action === "expire") {
+        const minutes = Math.round((askDeadlineMs(ask) - Date.parse(ask.createdAt)) / 60_000);
+        const askeeName = askee?.name ?? "the other bot";
+        state = applyAskExpiry(state, {
+          askId: ask.askId,
+          askerPresent: asker !== undefined && askee !== undefined,
+          author: askee === undefined ? { kind: "human", name: askeeName } : botAuthorOf(askee),
+          text: `[Room ${loaded.room.name}] Your question to ${askeeName} expired: no answer within ${minutes} minutes. Continue without it, or ask again.`,
+          createdAt,
+        }).state;
+        continue;
+      }
+      if (asker === undefined || askee === undefined) continue;
+      const routed = applyAskNudge(state, {
+        askId: ask.askId,
+        author: botAuthorOf(asker),
+        text: `[Room ${loaded.room.name}] Reminder: ${asker.name} is still waiting for your answer to their question in this room. Your next reply is routed back to them.`,
+        createdAt,
+      });
+      if (routed.refusal !== null) continue;
+      const target = publicMember(askee.memberId);
+      if (target === undefined || !(yield* memberReady(target))) continue;
+      state = routed.state;
+    }
+    const local = serverLocal(now);
+    const hostName = loaded.members.find((member) => member.kind === "human")?.name ?? "User";
+    for (const member of loaded.members) {
+      if (member.kind !== "bot" || member.heartbeat === undefined) continue;
+      const slot = dueHeartbeatSlot(member.heartbeat, local);
+      if (slot === null) continue;
+      if (!loaded.routeMembers.some((candidate) => candidate.memberId === member.memberId)) {
+        continue;
+      }
+      const routed = applyHeartbeat(state, {
+        memberId: member.memberId,
+        slotKey: slot.key,
+        text: heartbeatText({ roomName: loaded.room.name, focus: member.heartbeat.focus }),
+        author: { kind: "human", name: hostName },
+        createdAt,
+      });
+      if (routed.refusal !== null) continue;
+      if (!(yield* memberReady(member))) continue;
+      state = routed.state;
+    }
+    if (state === loaded.state) return;
+    const next = { ...loaded, state };
+    yield* ensureSummaryBeforeDelivery(next);
+    yield* drainRoom(next, createdAt);
+  });
+
+  let lastDueMinute = -1;
+  const runDueWork = Effect.fn("RoomService.runDueWork")(function* () {
+    const now = yield* DateTime.now;
+    const nowMs = DateTime.toEpochMillis(now);
+    // Slots and deadlines are minute-grained; the scheduler ticks far more often.
+    const minute = Math.floor(nowMs / 60_000);
+    if (minute === lastDueMinute) return;
+    lastDueMinute = minute;
+    const rows = yield* sql<{ readonly room_id: string }>`
+      SELECT r.room_id FROM rooms r
+      WHERE r.archived_at IS NULL AND r.paused = 0 AND (
+        EXISTS (
+          SELECT 1 FROM room_members m
+          WHERE m.room_id = r.room_id AND m.heartbeat_json IS NOT NULL
+        )
+        OR EXISTS (
+          SELECT 1 FROM room_route_state s
+          WHERE s.room_id = r.room_id AND s.open_asks_json <> '[]'
+        )
+      )
+    `.pipe(Effect.mapError(toRoomError("list rooms with due work")));
+    for (const row of rows) {
+      const roomId = RoomId.make(row.room_id);
+      yield* lockRoom(roomId, runDueWorkInRoom(roomId, now)).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Room due work failed", { roomId, message: error.message }),
+        ),
+        Effect.ignore,
+      );
+    }
   });
 
   const ask = (input: RoomAskInput & { readonly threadId: ThreadId }) => roomTool(input, "ask");
@@ -3603,7 +4099,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return yield* lockBots(
       Effect.gen(function* () {
         yield* syncBotsBeforeNoteMutation();
-        const text = normalizeT4BotNoteText(input.text);
+        const text = normalizeN9BotNoteText(input.text);
         if (text === null) {
           return yield* fail("invalid_request", "A bot note needs some text.");
         }
@@ -3638,7 +4134,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return yield* lockBots(
       Effect.gen(function* () {
         yield* syncBotsBeforeNoteMutation();
-        const text = normalizeT4BotNoteText(input.text);
+        const text = normalizeN9BotNoteText(input.text);
         if (text === null) return yield* fail("invalid_request", "A bot note needs some text.");
         const updated = yield* sql
           .withTransaction(
@@ -3920,6 +4416,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       const recovered = yield* loadRoom(RoomId.make(row.room_id)).pipe(Effect.option);
       if (Option.isNone(recovered)) continue;
       const now = yield* nowIso;
+      for (const ask of recovered.value.state.openAsks) asksOpenAtStart.add(ask.askId);
       yield* ensureSummaryBeforeDelivery(recovered.value).pipe(Effect.ignore);
       yield* drainRoom(recovered.value, now).pipe(Effect.ignore);
     }
@@ -3988,6 +4485,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     updateBotNote,
     removeBotNote,
     observeMemberMessage,
+    updateMemberHeartbeat,
+    runHeartbeatNow,
+    post,
+    runDueWork,
     start,
   });
 });
@@ -4028,7 +4529,7 @@ const resolveBotsRootDir = (
   options: { readonly baseDir?: string; readonly fallbackRootDir?: string } = {},
 ): string | null => {
   if (value === null) return null;
-  if (value === undefined) return resolveDefaultT4BotsRootDir(options);
+  if (value === undefined) return resolveDefaultN9BotsRootDir(options);
   const trimmed = value.trim();
   return trimmed.length === 0 ? null : trimmed;
 };
@@ -4043,7 +4544,7 @@ export const makeWithOptions = Effect.fn("RoomService.makeWithOptions")(function
       ? {}
       : config.value.devUrl === undefined
         ? { baseDir: config.value.baseDir }
-        : { fallbackRootDir: NodePath.join(config.value.stateDir, "t4-bots") };
+        : { fallbackRootDir: botsDirIn(config.value.stateDir) };
   return yield* make({ botsRootDir: resolveBotsRootDir(options.botsRootDir, rootOptions) });
 });
 

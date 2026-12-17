@@ -16,7 +16,7 @@ import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
-import * as T4ChatAccounts from "../t4chat/T4ChatAccounts.ts";
+import * as N9ChatAccounts from "../n9chat/N9ChatAccounts.ts";
 import * as AccountDeletion from "./AccountDeletion.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 
@@ -29,7 +29,7 @@ const config = {
 } as unknown as RelayConfiguration.RelayConfiguration["Service"];
 
 const SIGNED_AT_SECONDS = 1_800_000_000;
-const OWN_TUNNEL = "t4coderelay-managedendpoint-dev-0123456789abcdef";
+const OWN_TUNNEL = "n9coderelay-managedendpoint-dev-0123456789abcdef";
 
 const clerkRequest = Effect.fn(function* (
   event: unknown,
@@ -124,18 +124,18 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
         Layer.succeed(RelayDb.RelayDb, fakeDb),
         Layer.succeed(RelayDb.RelayTransactions, { withTransaction: (effect) => effect }),
         Layer.succeed(RelayConfiguration.RelayConfiguration, config),
-        Layer.mock(T4ChatAccounts.T4ChatAccounts, {
+        Layer.mock(N9ChatAccounts.N9ChatAccounts, {
           available: true,
           getLink: () => Effect.succeed({} as never),
           unlink: ({ userId }) =>
             userId === "user_broken"
               ? Effect.fail(
-                  new T4ChatAccounts.T4ChatRequestFailed({
+                  new N9ChatAccounts.N9ChatRequestFailed({
                     operation: "unlink",
                     cause: new Error("unavailable"),
                   }),
                 )
-              : Effect.sync(() => void calls.push(`unlink-t4chat ${userId}`)),
+              : Effect.sync(() => void calls.push(`unlink-n9chat ${userId}`)),
         }),
         Layer.mock(EnvironmentLinks.EnvironmentLinks, {
           getForUser: () => Effect.succeed(null),
@@ -231,7 +231,7 @@ describe("AccountDeletion", () => {
           "delete relay_mobile_devices user_1",
           "delete relay_delivery_attempts user_1",
           "delete relay_managed_tunnel_limits user_1",
-          "unlink-t4chat user_1",
+          "unlink-n9chat user_1",
         ]);
 
         // A link with a new key committed after the identities were read: the pass rolls back

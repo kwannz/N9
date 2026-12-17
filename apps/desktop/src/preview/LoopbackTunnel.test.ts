@@ -594,7 +594,7 @@ it.effect.each([{ case: "the environment reports nothing on the probe port", ref
   ({ refused }) =>
     Effect.gen(function* () {
       const endpoint = yield* listenRefusingEndpoint(
-        refused ? { "x-t4-tunnel-port-refused": "1" } : {},
+        refused ? { "x-n9-tunnel-port-refused": "1" } : {},
       );
       const remotePort = yield* unusedPort;
       const tunnel = yield* makeTunnel(

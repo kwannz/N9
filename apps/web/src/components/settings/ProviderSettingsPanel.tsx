@@ -4,6 +4,7 @@ import {
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
+  GATEWAY_ACCOUNT_IDS,
 } from "@n9tools/contracts";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -103,7 +104,7 @@ import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
-import { NoexpAccountCard } from "./NoexpAccountCard";
+import { GatewayAccountCard } from "./GatewayAccountCard";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
@@ -226,7 +227,7 @@ function ProviderLastChecked({ environmentId }: { environmentId: EnvironmentId }
   );
 }
 
-const T4_CONNECT_NAME = "N9 Connect";
+const N9_CONNECT_NAME = "N9 Connect";
 
 function providerEnvironmentDetail(
   environment: EnvironmentPresentation,
@@ -234,7 +235,7 @@ function providerEnvironmentDetail(
 ): string {
   if (environment.entry.target._tag === "PrimaryConnectionTarget")
     return resolve(msg("Primary device"));
-  if (environment.relayManaged) return T4_CONNECT_NAME;
+  if (environment.relayManaged) return N9_CONNECT_NAME;
   if (environment.entry.target._tag === "SshConnectionTarget") return "SSH";
   if (isDesktopLocalConnectionTarget(environment.entry.target)) return resolve(msg("Local device"));
   return environment.displayUrl ?? resolve(msg("Remote device"));
@@ -668,7 +669,7 @@ export function EnvironmentProviderSettings({
             provider.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make("cursor")),
         )) &&
       // Labs gates the empty row; an existing N9 Harness instance still lists below.
-      (providerSettings.provider !== "t4" || settings.t4HarnessEnabled === true),
+      (providerSettings.provider !== "n9" || settings.n9HarnessEnabled === true),
   );
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
   const providerHealthPreset = getBackgroundActivityPresetSettings(
@@ -1136,9 +1137,16 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
-        {canManageProviders && !readOnly ? (
-          <NoexpAccountCard environmentId={environmentId} onConfigured={setSelectedInstanceId} />
-        ) : null}
+        {canManageProviders && !readOnly
+          ? GATEWAY_ACCOUNT_IDS.map((gateway) => (
+              <GatewayAccountCard
+                key={gateway}
+                environmentId={environmentId}
+                gateway={gateway}
+                onConfigured={setSelectedInstanceId}
+              />
+            ))
+          : null}
         {localAgentRows.length > 0 ? (
           <LocalAgentsDetected
             rows={localAgentRows}

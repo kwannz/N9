@@ -45,7 +45,7 @@
   "bc591349dc46f66c": "N9 verwendet für diesen Start das Windows-Backend und versucht WSL beim nächsten App-Start erneut.",
   "1d2cdba7f33a334f": "Das WSL-Backend konnte nicht starten",
   "cc9d37d7e6b321ea": "Es wird auf das Windows-Backend zurückgegriffen, damit N9 starten kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
-  "22070d95c4c48a61": "Ein anderer N9-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Beende diesen Server oder versuche `n9 update`. Wenn sich der ältere Launcher nicht aktualisieren lässt, führe `n9 service uninstall` aus und installiere optional mit `n9 service install` aus einer aktuellen CLI neu. Verwende `npx t4@latest`, wenn `n9` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem N9-Home des Dienstes. Öffne N9 dann erneut. Du kannst auch ein separates N9_HOME setzen und mit dem laufenden Server koppeln.",
+  "1fb8f2496c554c19": "Ein anderer N9-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Beende diesen Server oder versuche `n9 update`. Wenn sich der ältere Launcher nicht aktualisieren lässt, führe `n9 service uninstall` aus und installiere optional mit `n9 service install` aus einer aktuellen CLI neu. Verwende `npx n9@latest`, wenn `n9` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem N9-Home des Dienstes. Öffne N9 dann erneut. Du kannst auch ein separates N9_HOME setzen und mit dem laufenden Server koppeln.",
   "9e2cae1cf0540360": [
     "Der N9-Hintergrunddienst verwendet dieses N9-Home (PID ",
     ["pid"],

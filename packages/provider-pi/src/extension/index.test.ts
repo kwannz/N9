@@ -5,23 +5,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 // typebox 与 Pi 本身都由用户的 Pi 安装提供，测试里只替换被同步调用的极小表面。
-// oxlint-disable-next-line t4code/no-mock-soup-in-tests -- These packages only exist inside a user's Pi install.
+// oxlint-disable-next-line n9code/no-mock-soup-in-tests -- These packages only exist inside a user's Pi install.
 vi.mock("typebox", () => ({ Type: { Object: () => ({}) } }));
-// oxlint-disable-next-line t4code/no-mock-soup-in-tests -- Same: the extension's Pi import is runtime-only.
+// oxlint-disable-next-line n9code/no-mock-soup-in-tests -- Same: the extension's Pi import is runtime-only.
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   stripFrontmatter: (text: string) => ({ body: text, frontmatter: {} }),
 }));
 
 import {
-  PI_T4_PREPARED_COMPACTION_COMMAND,
-  T4_PERMISSIONS_ACTIVE_GLOBAL,
-  T4_PREPARED_COMPACTION_USED_GLOBAL,
+  PI_N9_PREPARED_COMPACTION_COMMAND,
+  N9_PERMISSIONS_ACTIVE_GLOBAL,
+  N9_PREPARED_COMPACTION_USED_GLOBAL,
 } from "./constants.ts";
-import t4McpExtension from "./index.ts";
+import n9McpExtension from "./index.ts";
 
 const signal = globalThis as Record<string, unknown>;
 
-type ExtensionApi = Parameters<typeof t4McpExtension>[0];
+type ExtensionApi = Parameters<typeof n9McpExtension>[0];
 type Handler = (event: never, ctx: never) => unknown;
 
 interface ConfirmCall {
@@ -72,26 +72,26 @@ async function dispatchToolCall(
 }
 
 const savedEnv = {
-  url: process.env.T4_MCP_URL,
-  token: process.env.T4_MCP_BEARER_TOKEN,
-  mode: process.env.T4_PI_RUNTIME_MODE,
+  url: process.env.N9_MCP_URL,
+  token: process.env.N9_MCP_BEARER_TOKEN,
+  mode: process.env.N9_PI_RUNTIME_MODE,
 };
 
 beforeEach(() => {
-  delete process.env.T4_MCP_URL;
-  delete process.env.T4_MCP_BEARER_TOKEN;
-  process.env.T4_PI_RUNTIME_MODE = "approval-required";
-  delete signal[T4_PERMISSIONS_ACTIVE_GLOBAL];
-  delete signal[T4_PREPARED_COMPACTION_USED_GLOBAL];
+  delete process.env.N9_MCP_URL;
+  delete process.env.N9_MCP_BEARER_TOKEN;
+  process.env.N9_PI_RUNTIME_MODE = "approval-required";
+  delete signal[N9_PERMISSIONS_ACTIVE_GLOBAL];
+  delete signal[N9_PREPARED_COMPACTION_USED_GLOBAL];
 });
 
 afterEach(() => {
-  delete signal[T4_PERMISSIONS_ACTIVE_GLOBAL];
-  delete signal[T4_PREPARED_COMPACTION_USED_GLOBAL];
+  delete signal[N9_PERMISSIONS_ACTIVE_GLOBAL];
+  delete signal[N9_PREPARED_COMPACTION_USED_GLOBAL];
   for (const [name, value] of [
-    ["T4_MCP_URL", savedEnv.url],
-    ["T4_MCP_BEARER_TOKEN", savedEnv.token],
-    ["T4_PI_RUNTIME_MODE", savedEnv.mode],
+    ["N9_MCP_URL", savedEnv.url],
+    ["N9_MCP_BEARER_TOKEN", savedEnv.token],
+    ["N9_PI_RUNTIME_MODE", savedEnv.mode],
   ] as const) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -100,8 +100,8 @@ afterEach(() => {
 
 describe("prepared compaction hand-off", () => {
   const prepared = {
-    sessionFile: "/tmp/t4-session.jsonl",
-    model: "t4-harness/deepseek-flash",
+    sessionFile: "/tmp/n9-session.jsonl",
+    model: "n9-harness/deepseek-flash",
     leafId: "e2",
     summary: "## Goal\nkeep it short",
     firstKeptEntryId: "e0",
@@ -113,41 +113,41 @@ describe("prepared compaction hand-off", () => {
     preparation: { tokensBefore: 120, settings: { reserveTokens: 10 } },
   };
   const ctx = {
-    model: { provider: "t4-harness", id: "deepseek-flash", contextWindow: 1_000 },
+    model: { provider: "n9-harness", id: "deepseek-flash", contextWindow: 1_000 },
     sessionManager: { getSessionFile: () => prepared.sessionFile },
   };
   const encoded = Buffer.from(JSON.stringify(prepared), "utf8").toString("base64");
 
   it("marks the emit as used only when the prepared copy fits", async () => {
     const { api, handlers, commands } = makeApi();
-    await t4McpExtension(api);
-    await commands.get(PI_T4_PREPARED_COMPACTION_COMMAND)!(encoded);
+    await n9McpExtension(api);
+    await commands.get(PI_N9_PREPARED_COMPACTION_COMMAND)!(encoded);
 
     const result = await handlers.get("session_before_compact")!(event as never, ctx as never);
     expect(result).toMatchObject({ compaction: { summary: prepared.summary } });
-    expect(signal[T4_PREPARED_COMPACTION_USED_GLOBAL]).toBe(true);
+    expect(signal[N9_PREPARED_COMPACTION_USED_GLOBAL]).toBe(true);
   });
 
   it("clears the mark on every emit that cannot use the prepared copy", async () => {
     const { api, handlers, commands } = makeApi();
-    await t4McpExtension(api);
-    await commands.get(PI_T4_PREPARED_COMPACTION_COMMAND)!(encoded);
-    signal[T4_PREPARED_COMPACTION_USED_GLOBAL] = true;
+    await n9McpExtension(api);
+    await commands.get(PI_N9_PREPARED_COMPACTION_COMMAND)!(encoded);
+    signal[N9_PREPARED_COMPACTION_USED_GLOBAL] = true;
 
     const otherModel = { ...ctx, model: { ...ctx.model, id: "deepseek-v4-pro" } };
     expect(
       await handlers.get("session_before_compact")!(event as never, otherModel as never),
     ).toBeUndefined();
-    expect(signal[T4_PREPARED_COMPACTION_USED_GLOBAL]).toBe(false);
+    expect(signal[N9_PREPARED_COMPACTION_USED_GLOBAL]).toBe(false);
   });
 });
 
 describe("base extension approval fallback across reloads", () => {
   it("skips its own prompt only after this runner's permissions extension registered", async () => {
     const { api, handlers } = makeApi();
-    await t4McpExtension(api);
+    await n9McpExtension(api);
     // The harness permissions extension registers after this factory and sets the marker.
-    signal[T4_PERMISSIONS_ACTIVE_GLOBAL] = true;
+    signal[N9_PERMISSIONS_ACTIVE_GLOBAL] = true;
 
     const confirmCalls: Array<ConfirmCall> = [];
     expect(
@@ -158,11 +158,11 @@ describe("base extension approval fallback across reloads", () => {
 
   it("approves again when a reload cannot load the permissions extension", async () => {
     const first = makeApi();
-    await t4McpExtension(first.api);
-    signal[T4_PERMISSIONS_ACTIVE_GLOBAL] = true;
+    await n9McpExtension(first.api);
+    signal[N9_PERMISSIONS_ACTIVE_GLOBAL] = true;
     // Pi isolates the failing extensions bundle and rebuilds the runner from the rest.
     const reloaded = makeApi();
-    await t4McpExtension(reloaded.api);
+    await n9McpExtension(reloaded.api);
 
     const confirmCalls: Array<ConfirmCall> = [];
     const result = await dispatchToolCall(

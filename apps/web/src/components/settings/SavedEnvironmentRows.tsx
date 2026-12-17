@@ -58,12 +58,12 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { useT4ConnectTurnOn } from "~/cloud/useT4ConnectTurnOn";
+import { useN9ConnectTurnOn } from "~/cloud/useN9ConnectTurnOn";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
-import { t4ConnectMcpUrl } from "~/cloud/t4ConnectState";
+import { n9ConnectMcpUrl } from "~/cloud/n9ConnectState";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
-import { useT4ConnectAccountPage } from "../clerk/T4ConnectAccountPages";
+import { useN9ConnectAccountPage } from "../clerk/N9ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
@@ -80,7 +80,7 @@ import {
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
-import { useT4ConnectAuthPrompt } from "../clerk/useT4ConnectAuthPrompt";
+import { useN9ConnectAuthPrompt } from "../clerk/useN9ConnectAuthPrompt";
 
 type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
@@ -546,7 +546,7 @@ export function LocalEnvironmentMcpUrlRow({ entry }: { readonly entry: Connectio
   const setting = useSearchableSetting();
   const gt = useGT();
   const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
-  const tunnelMcpUrl = t4ConnectMcpUrl({
+  const tunnelMcpUrl = n9ConnectMcpUrl({
     thisMachine: true,
     tunnelHostname: cloudLink.data?.tunnelHostname,
     relayEndpoint: undefined,
@@ -612,9 +612,9 @@ function CloudLinkSwitch({
 }
 
 /** Tunnel meter, plus the upgrade prompt after the relay refuses a tunnel at the cap. */
-function T4ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | null }) {
+function N9ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | null }) {
   const usage = useManagedTunnelUsage();
-  const accountPage = useT4ConnectAccountPage();
+  const accountPage = useN9ConnectAccountPage();
   const openAccountPage = accountPage.open;
   // Usage when the relay refused. The relay also counts tunnels still being set up, so only
   // a freed tunnel or a higher cap clears the alert, not a meter that merely shows room.
@@ -636,11 +636,11 @@ function T4ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | 
         action={
           // At the cap the alert below carries the same actions.
           !openAccountPage || showLimitAlert ? null : usage.upgrade ? (
-            <InlineButton onClick={() => openAccountPage("t4-chat")}>
+            <InlineButton onClick={() => openAccountPage("n9-chat")}>
               <T>Get more tunnels</T>
             </InlineButton>
           ) : usage.used >= usage.limit ? (
-            <InlineButton onClick={() => openAccountPage("t4-connect")}>
+            <InlineButton onClick={() => openAccountPage("n9-connect")}>
               <T>Manage tunnels</T>
             </InlineButton>
           ) : null
@@ -657,8 +657,8 @@ function T4ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | 
           {showLimitAlert ? (
             <TunnelLimitAlert
               upgrade={usage.upgrade}
-              onLinkT4Chat={openAccountPage ? () => openAccountPage("t4-chat") : null}
-              onManageTunnels={openAccountPage ? () => openAccountPage("t4-connect") : null}
+              onLinkN9Chat={openAccountPage ? () => openAccountPage("n9-chat") : null}
+              onManageTunnels={openAccountPage ? () => openAccountPage("n9-connect") : null}
             />
           ) : null}
         </div>
@@ -694,7 +694,7 @@ function ConfiguredCloudLinkRow({
     needsRelayConfiguration,
     reconcileCloudState,
   } = useCloudLinkController(environmentId);
-  const { openAuthPrompt } = useT4ConnectAuthPrompt();
+  const { openAuthPrompt } = useN9ConnectAuthPrompt();
   // The server unlinks and refuses relay changes under such a policy; unlinking stays possible.
   const messages = useMessages();
   const connectDenial = managedCapabilityDenial(
@@ -702,7 +702,7 @@ function ConfiguredCloudLinkRow({
     "connect",
     messages,
   );
-  const turnOn = useT4ConnectTurnOn(environmentId);
+  const turnOn = useN9ConnectTurnOn(environmentId);
   // Turning on needs relay configuration permission; turning off works from anywhere.
   const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
   const [isUpdating, setIsUpdating] = useState(false);
@@ -744,7 +744,7 @@ function ConfiguredCloudLinkRow({
   });
   // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
   // Poll while mounted, so a failed read does not stop later ones.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- refreshes the cloud link state on open and every 30 s while mounted
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- refreshes the cloud link state on open and every 30 s while mounted
   useEffect(() => {
     refreshOnOpen();
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
@@ -831,7 +831,7 @@ function ConfiguredCloudLinkRow({
     <>
       {showSwitch ? (
         <SettingsRow
-          title={setting("t4-connect").title}
+          title={setting("n9-connect").title}
           description={
             connectDenial !== undefined && !managedTunnelActive
               ? connectDenial
@@ -865,17 +865,17 @@ function ConfiguredCloudLinkRow({
           }
         >
           {signedOut || connectDenial !== undefined ? null : (
-            <T4ConnectTunnelUsage tunnelLimit={tunnelLimit} />
+            <N9ConnectTunnelUsage tunnelLimit={tunnelLimit} />
           )}
         </SettingsRow>
       ) : linkRevoked ? (
         <SettingsRow
-          title={setting("t4-connect").title}
+          title={setting("n9-connect").title}
           description={gt`This environment was removed from N9 Connect. Run \`n9 connect link\` on the host to link it again.`}
         />
       ) : (
         <SettingsRow
-          title={setting("t4-connect").title}
+          title={setting("n9-connect").title}
           description={gt`Run \`n9 connect link\` on the host, then restart N9 there.`}
         />
       )}

@@ -4,7 +4,7 @@ import { msg, T, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
-import { T4_CODE_BRAND_MARK_SOURCE } from "./brandAssets";
+import { N9_CODE_BRAND_MARK_SOURCE } from "./brandAssets";
 
 const appVariant = Constants.expoConfig?.extra?.appVariant;
 const DEFAULT_STAGE_LABEL =
@@ -23,7 +23,7 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
   return (
     <View className="flex-row items-center gap-3">
       <Image
-        source={T4_CODE_BRAND_MARK_SOURCE}
+        source={N9_CODE_BRAND_MARK_SOURCE}
         accessibilityIgnoresInvertColors
         style={{
           width: iconSize,
@@ -33,10 +33,10 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
       />
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
-          <Text className="text-lg font-t4-bold tracking-[-0.4px] text-foreground">N9</Text>
+          <Text className="text-lg font-n9-bold tracking-[-0.4px] text-foreground">N9</Text>
           {stageLabel ? (
             <View className="rounded-full bg-subtle px-2 py-1">
-              <Text className="text-3xs font-t4-bold tracking-[1.1px] uppercase text-foreground-muted">
+              <Text className="text-3xs font-n9-bold tracking-[1.1px] uppercase text-foreground-muted">
                 {stageLabel}
               </Text>
             </View>

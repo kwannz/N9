@@ -12,4 +12,4 @@ export interface PerfProbe {
 
 // behavior-probe-entry runs before the app's modules in index.ts, so this is read after it installs.
 export const perfProbe: PerfProbe | null =
-  (globalThis as { __t4PerfProbe?: PerfProbe }).__t4PerfProbe ?? null;
+  (globalThis as { __n9PerfProbe?: PerfProbe }).__n9PerfProbe ?? null;

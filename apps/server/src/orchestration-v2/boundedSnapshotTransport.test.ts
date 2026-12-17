@@ -315,7 +315,7 @@ function bodiesEvents(at: DateTime.Utc): OrchestrationV2DomainEvent[] {
         parentCheckpointId: null,
         ordinalWithinScope: 1,
         appRunOrdinal: 1,
-        ref: CheckpointRef.make(`refs/t4/${BODIES}`),
+        ref: CheckpointRef.make(`refs/n9/${BODIES}`),
         status: "ready",
         files,
         capturedAt: at,

@@ -134,8 +134,8 @@ describe("toCommandArgumentRows", () => {
 
 describe("N9 Harness package field text", () => {
   it("translates every displayed N9 Harness field text, description, placeholder and option", () => {
-    const t4 = providerClients.get(ProviderDriverKind.make("t4"));
-    expect(t4).toBeDefined();
+    const n9 = providerClients.get(ProviderDriverKind.make("n9"));
+    expect(n9).toBeDefined();
 
     const translate = m as unknown as (message: unknown, values?: unknown) => string;
     const translated = new Set<string>();
@@ -146,7 +146,7 @@ describe("N9 Harness package field text", () => {
       resolveCalls += 1;
       return english;
     }) as unknown as MessageResolver;
-    const fields = deriveProviderSettingsFields(t4!, undefined, resolve);
+    const fields = deriveProviderSettingsFields(n9!, undefined, resolve);
     expect(fields.map((field) => field.key)).toEqual([
       "protocol",
       "baseUrl",
@@ -209,10 +209,10 @@ const optionalOf = <T>(arbitrary: fc.Arbitrary<T>): fc.Arbitrary<T | undefined> 
 
 describe("deriveProviderSettingsFields excludeKeys", () => {
   it("limits the quick N9 Harness Advanced form to protocol and binaryPath", () => {
-    const t4 = providerClients.get(ProviderDriverKind.make("t4"));
-    expect(t4).toBeDefined();
+    const n9 = providerClients.get(ProviderDriverKind.make("n9"));
+    expect(n9).toBeDefined();
     expect(
-      deriveProviderSettingsFields(t4!, undefined, m, new Set(["baseUrl", "apiKey"])).map(
+      deriveProviderSettingsFields(n9!, undefined, m, new Set(["baseUrl", "apiKey"])).map(
         (field) => field.key,
       ),
     ).toEqual(["protocol", "binaryPath"]);

@@ -41,17 +41,17 @@ describe("clientPersistenceStorage", () => {
     "does not treat invalid saved settings as absent: %s",
     async (value) => {
       const testWindow = getTestWindow();
-      testWindow.localStorage.setItem("t4code:client-settings:v1", value);
+      testWindow.localStorage.setItem("n9code:client-settings:v1", value);
       const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
 
       expect(() => readBrowserClientSettings()).toThrow(
         expect.objectContaining({
           _tag: "LocalStorageOperationError",
           operation: "decode",
-          storageKey: "t4code:client-settings:v1",
+          storageKey: "n9code:client-settings:v1",
         }),
       );
-      expect(testWindow.localStorage.getItem("t4code:client-settings:v1")).toBe(value);
+      expect(testWindow.localStorage.getItem("n9code:client-settings:v1")).toBe(value);
     },
   );
 });

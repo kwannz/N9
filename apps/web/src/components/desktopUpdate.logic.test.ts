@@ -87,11 +87,11 @@ describe("desktop update button state", () => {
   it("falls back to the trusted Generic Feed when no repository is configured", () => {
     expect(getDesktopUpdateReleaseHistoryUrl("")).toBe(DEFAULT_RELEASE_FEED_URL);
     expect(getDesktopUpdateReleaseUrl("1.2.3", "")).toBe(`${DEFAULT_RELEASE_FEED_URL}/v1.2.3/`);
-    expect(getDesktopUpdateReleaseHistoryUrl("pingdotgg/t4code")).toBe(
-      "https://github.com/pingdotgg/t4code/releases",
+    expect(getDesktopUpdateReleaseHistoryUrl("pingdotgg/n9code")).toBe(
+      "https://github.com/pingdotgg/n9code/releases",
     );
-    expect(getDesktopUpdateReleaseUrl("1.2.3", "pingdotgg/t4code")).toBe(
-      "https://github.com/pingdotgg/t4code/releases/tag/v1.2.3",
+    expect(getDesktopUpdateReleaseUrl("1.2.3", "pingdotgg/n9code")).toBe(
+      "https://github.com/pingdotgg/n9code/releases/tag/v1.2.3",
     );
     expect(getDesktopUpdateReleaseHistoryUrl("../bad")).toBe(DEFAULT_RELEASE_FEED_URL);
   });

@@ -2,13 +2,13 @@
 import type { IssueDetail, IssueRef } from "@n9tools/contracts";
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "A refused issue comment shows the tracker's reason without the operation prefix",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
     await browser.addInitScript(() => {
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
@@ -94,7 +94,7 @@ test(
       };
     });
 
-    await t4.open("/issues?selectedProjectId=demo&tracker=github&scope=example/demo&key=42");
+    await n9.open("/issues?selectedProjectId=demo&tracker=github&scope=example/demo&key=42");
     await screen.getByRole("textbox", "Add a comment", { exact: true }).fill("Please reopen");
     await screen.getByRole("button", "Comment", { exact: true }).tap();
     await screen.getByText("The comment could not be posted", { exact: true }).waitFor();

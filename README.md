@@ -1,69 +1,43 @@
 <p align="center"><img src="./assets/prod/logo.svg" width="96" height="96" alt="N9" /></p>
 
-<h1 align="center">N9 — personal build</h1>
+<h1 align="center">N9</h1>
 
-<p align="center">A private, local-only build of N9.</p>
+<p align="center">一个界面，驱动你电脑上所有的编程 Agent。</p>
 
-This checkout is a personal fork, not an official release. It carries no license files or
-third-party notices, no product analytics or telemetry, no N9 Connect relay, and no update
-checks. The CLI is `n9` (`t4` still works), and an existing `~/.t4` profile keeps being used.
+N9 在你自己的电脑上运行 Claude Code、Codex、OpenCode 等编程 Agent，把它们放进同一个又快又简洁的界面里。用的是你自己的订阅，N9 不转卖 token。
 
-N9 runs the coding agents on your machine and gives them one fast interface. It works with
-Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any
-[ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, N9 can
-control it.
+## 下载安装
 
-## What you get
+| 系统               | 安装包          | 安装方法                                          |
+| ------------------ | --------------- | ------------------------------------------------- |
+| Windows (x64)      | `N9-*.exe`      | 双击运行安装程序                                  |
+| macOS (Apple 芯片) | `N9-*.dmg`      | 打开后把 N9 拖进“应用程序”。首次打开请右键 → 打开 |
+| Linux (x64)        | `N9-*.AppImage` | `chmod +x N9-*.AppImage`，然后直接运行            |
 
-- **Your subscriptions.** N9 does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. The mobile clients connect directly; there is no hosted relay.
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** All the code is here. If you don't like something, change it.
+推送 `v*.*.*` 标签后，GitHub Actions 的 “Release fork update feed” 会自动构建这三个安装包，在该次运行页面的 Artifacts 里下载。
 
-## Install
+## 第一次使用
 
-This build is built from source; there are no hosted installers, package-manager taps, or store
-listings.
+N9 需要至少一个已安装并已登录的 Agent，例如：
 
-### Desktop app
+- Claude Code：安装后运行 `claude auth login`
+- Codex：安装后运行 `codex login`
+
+打开 N9，选一个项目文件夹，就可以开始对话了。
+
+## 从源码构建
 
 ```bash
 pnpm install
-pnpm run build:desktop
+pnpm run dev              # 启动本地服务和网页版
+pnpm run dist:desktop:win # 打包 Windows 安装包
+pnpm run dist:desktop:dmg # 打包 macOS 安装包（需在 Mac 上执行）
+pnpm run dist:desktop:linux # 打包 Linux AppImage
 ```
 
-`pnpm run dist:desktop:dmg` (or the `linux`/`win` variants) packages an artifact locally.
+## 更多文档
 
-### Command line
-
-```bash
-pnpm install
-pnpm run dev
-```
-
-That starts the local server and opens the web app. The binary built from this checkout (`t4`)
-is the CLI; the launchers that install it answer to `n9` as well.
-
-### Sign in to an agent
-
-N9 needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install N9](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## Documentation
-
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
-
-## Contributing
-
-This is a private personal project, so there is no contribution process. Build it, change it, keep
-your own notes.
+- [安装与首次运行](./docs/user/install.md)
+- [手机或其他电脑远程访问](./docs/user/remote-access.md)
+- [常见问题](./docs/user/faq.md)
+- [全部文档](./docs/README.md)

@@ -35,7 +35,7 @@ export function useFileChipShare(
     reportFailure: false,
   });
   const requestRef = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- aborts the in-flight file share download when the component unmounts
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- aborts the in-flight file share download when the component unmounts
   useEffect(() => () => requestRef.current?.abort(), []);
 
   return (target: FileChipTarget, mode: "share" | "save-to-library" = "share") => {
@@ -70,7 +70,7 @@ export function useFileChipShare(
         if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (Platform.OS === "android") {
-          const folder = libraryKind === "video" ? "Movies/T4" : "Pictures/T4";
+          const folder = libraryKind === "video" ? "Movies/N9" : "Pictures/N9";
           ToastAndroid.show(gt`Saved to ${{ folder }}`, ToastAndroid.SHORT);
         } else if (Platform.OS === "ios") {
           if (onSavedToPhotos) onSavedToPhotos();

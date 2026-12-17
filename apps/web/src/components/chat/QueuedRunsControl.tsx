@@ -631,7 +631,7 @@ function QueuedMessage(props: {
 
   return (
     <>
-      {attribution === "t4code" ? (
+      {attribution === "n9code" ? (
         <p className="me-1 text-2xs text-muted-foreground/70">
           <T>Sent by N9</T>
         </p>

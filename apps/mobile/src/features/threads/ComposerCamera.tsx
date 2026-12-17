@@ -26,7 +26,7 @@ export function useComposerCamera() {
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const active = useIsFocused() && tabActive;
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a retained screen can lose focus while permission or capture is pending
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a retained screen can lose focus while permission or capture is pending
   useEffect(() => {
     if (!active) return;
     return () => {
@@ -126,7 +126,7 @@ function ComposerCamera({ request }: { request: Capture }) {
   const [facing, setFacing] = useState<CameraType>("back");
   const [phase, setPhase] = useState<"starting" | "ready" | "capturing">("starting");
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- CameraX can stay pending without sending Expo a mount error.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- CameraX can stay pending without sending Expo a mount error.
   useEffect(() => {
     if (phase !== "starting") return;
     const timeout = setTimeout(() => {

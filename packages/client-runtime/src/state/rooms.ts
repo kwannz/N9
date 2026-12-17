@@ -126,6 +126,22 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSuccess: (target, registry, result) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, result.room.room.id)),
     }),
+    updateMemberHeartbeat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:update-member-heartbeat",
+      tag: WS_METHODS.roomsUpdateMemberHeartbeat,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    runHeartbeatNow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:run-heartbeat-now",
+      tag: WS_METHODS.roomsRunHeartbeatNow,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
     removeMember: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:remove-member",
       tag: WS_METHODS.roomsRemoveMember,
@@ -383,15 +399,28 @@ export function shouldRefreshRoomTimeline(previous: string | null, next: string)
   return previous === null || previous !== next;
 }
 
-const timelineItemIdentity = (item: RoomTimelineItem): string =>
-  item.type === "message"
-    ? item.messageId
-    : item.type === "proposal"
-      ? item.delivery.deliveryId
-      : `notice:${item.kind}`;
+/**
+ * One key per timeline item. The stop notices are a single transient row each; an expired ask is a
+ * durable notice at its own event sequence, so a room can hold many of them.
+ */
+export function roomTimelineItemIdentity(item: RoomTimelineItem): string {
+  if (item.type === "message" || item.type === "post") return item.messageId;
+  if (item.type === "proposal") return item.delivery.deliveryId;
+  return item.kind === "ask_expired" ? `notice:ask_expired:${item.order}` : `notice:${item.kind}`;
+}
 
 type RoomTimelineMessage = Extract<RoomTimelineItem, { type: "message" }>;
-type RoomTimelineTransient = Exclude<RoomTimelineItem, { type: "message" }>;
+type RoomTimelinePost = Extract<RoomTimelineItem, { type: "post" }>;
+type RoomTimelineDurable =
+  | RoomTimelineMessage
+  | RoomTimelinePost
+  | Extract<RoomTimelineItem, { type: "notice" }>;
+type RoomTimelineTransient = Exclude<RoomTimelineItem, { type: "message" | "post" }>;
+
+const isDurable = (item: RoomTimelineItem): item is RoomTimelineDurable =>
+  item.type === "message" ||
+  item.type === "post" ||
+  (item.type === "notice" && item.kind === "ask_expired");
 
 /**
  * The `afterSequence` cursor: the newest persisted message's `eventSequence`, or undefined when the
@@ -404,19 +433,26 @@ export function roomTimelineAfterSequence(
 ): number | undefined {
   let latest: number | undefined;
   for (const item of items) {
-    if (item.type !== "message") continue;
+    if (item.type !== "message" && item.type !== "post") continue;
     if (latest === undefined || item.eventSequence > latest) latest = item.eventSequence;
   }
   return latest;
 }
 
-/** Server order for messages: `order`, sequence, utterance number, then the projection's id tiebreak. */
-const compareMessages = (left: RoomTimelineMessage, right: RoomTimelineMessage): number =>
+const durableSequence = (item: RoomTimelineDurable): number =>
+  item.type === "notice" ? item.order : item.eventSequence;
+const durableUtterance = (item: RoomTimelineDurable): number =>
+  item.type === "message"
+    ? (item.utteranceNumber ?? Number.MAX_SAFE_INTEGER)
+    : Number.MAX_SAFE_INTEGER;
+
+/** Server order: `order`, messages before notices, sequence, utterance number, then the id tiebreak. */
+const compareDurable = (left: RoomTimelineDurable, right: RoomTimelineDurable): number =>
   left.order - right.order ||
-  left.eventSequence - right.eventSequence ||
-  (left.utteranceNumber ?? Number.MAX_SAFE_INTEGER) -
-    (right.utteranceNumber ?? Number.MAX_SAFE_INTEGER) ||
-  left.messageId.localeCompare(right.messageId);
+  left.type.localeCompare(right.type) ||
+  durableSequence(left) - durableSequence(right) ||
+  durableUtterance(left) - durableUtterance(right) ||
+  roomTimelineItemIdentity(left).localeCompare(roomTimelineItemIdentity(right));
 
 /** Re-ordering the active tail never invents fields: each item keeps everything but its order. */
 const placeTransient = (item: RoomTimelineTransient, order: number): RoomTimelineItem =>
@@ -435,20 +471,20 @@ export function mergeRoomTimelineIncrement(
   increment: ReadonlyArray<RoomTimelineItem>,
   limit = 300,
 ): ReadonlyArray<RoomTimelineItem> {
-  const history = new Map<string, RoomTimelineMessage>();
+  const history = new Map<string, RoomTimelineDurable>();
   for (const item of existing) {
-    if (item.type === "message") history.set(item.messageId, item);
+    if (isDurable(item)) history.set(roomTimelineItemIdentity(item), item);
   }
   for (const item of increment) {
-    if (item.type === "message") history.set(item.messageId, item);
+    if (isDurable(item)) history.set(roomTimelineItemIdentity(item), item);
   }
-  const messages = [...history.values()].sort(compareMessages);
+  const messages = [...history.values()].sort(compareDurable);
 
   const tail: RoomTimelineTransient[] = [];
   const seenTransient = new Set<string>();
   for (const item of increment) {
-    if (item.type === "message") continue;
-    const identity = timelineItemIdentity(item);
+    if (isDurable(item)) continue;
+    const identity = roomTimelineItemIdentity(item);
     if (seenTransient.has(identity)) continue;
     seenTransient.add(identity);
     tail.push(item);

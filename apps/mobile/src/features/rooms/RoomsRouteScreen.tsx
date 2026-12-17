@@ -9,6 +9,7 @@ import {
   mergeRoomTimelineIncrement,
   partitionArchivedRooms,
   roomTimelineAfterSequence,
+  roomTimelineItemIdentity,
   roomTimelineSignature,
   shouldRefreshRoomTimeline,
 } from "@n9tools/client-runtime/state/rooms";
@@ -17,6 +18,7 @@ import {
   roomFolderIds,
   type EnvironmentId,
   type RoomId,
+  type RoomMember,
   type RoomSummary,
   type RoomTellHandoff,
   type RoomTimeline,
@@ -31,6 +33,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -168,7 +171,7 @@ function RoomBrowser(props: {
   const focused = useIsFocused();
 
   // 只在进入列表页或从房间返回时读一次；没有计时器，也就没有盲轮询。
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 列表在聚焦时与服务端对齐，离开房间返回也算一次
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 列表在聚焦时与服务端对齐，离开房间返回也算一次
   useEffect(() => {
     if (!focused) return;
     refreshList();
@@ -210,7 +213,7 @@ function RoomBrowser(props: {
               >
                 <Text
                   className={cn(
-                    "font-t4-medium text-xs",
+                    "font-n9-medium text-xs",
                     selectedEnvironment ? "text-primary-foreground" : "text-foreground-secondary",
                   )}
                 >
@@ -241,7 +244,7 @@ function RoomBrowser(props: {
           onPress={() => setCreating(true)}
           className="mx-5 my-3 self-start rounded-full bg-primary px-4 py-2 active:opacity-80"
         >
-          <Text className="font-t4-medium text-sm text-primary-foreground">
+          <Text className="font-n9-medium text-sm text-primary-foreground">
             {m(msg("New room"))}
           </Text>
         </Pressable>
@@ -268,7 +271,7 @@ function RoomBrowser(props: {
           onPress={() => setShowArchived((current) => !current)}
           className="flex-row items-center gap-2 px-5 pb-2 pt-6 active:opacity-60"
         >
-          <Text className="min-w-0 flex-1 font-t4-medium text-sm text-foreground-secondary">
+          <Text className="min-w-0 flex-1 font-n9-medium text-sm text-foreground-secondary">
             {m(msg`Archived (${{ count: archivedRooms.length }})`)}
           </Text>
           <Text className="text-xs text-primary">
@@ -290,7 +293,7 @@ function RoomBrowser(props: {
                       onPress={() => void lifecycle.restore(summary.room.id)}
                       className="active:opacity-60"
                     >
-                      <Text className="font-t4-medium text-xs text-primary">
+                      <Text className="font-n9-medium text-xs text-primary">
                         {m(msg("Restore"))}
                       </Text>
                     </Pressable>
@@ -299,7 +302,7 @@ function RoomBrowser(props: {
                       onPress={() => lifecycle.confirmDelete(summary.room)}
                       className="active:opacity-60"
                     >
-                      <Text className="font-t4-medium text-xs text-danger-foreground">
+                      <Text className="font-n9-medium text-xs text-danger-foreground">
                         {m(msg("Delete"))}
                       </Text>
                     </Pressable>
@@ -339,7 +342,7 @@ function RoomRow(props: {
       className="gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
     >
       <View className="flex-row items-center gap-2">
-        <Text className="min-w-0 flex-1 text-base font-t4-medium text-foreground" numberOfLines={1}>
+        <Text className="min-w-0 flex-1 text-base font-n9-medium text-foreground" numberOfLines={1}>
           {props.summary.room.name}
         </Text>
         <Text className="text-xs text-foreground-muted">{status}</Text>
@@ -436,7 +439,7 @@ function RoomTimelineScreen(props: {
     timelineUpdatedAt,
   });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 增量要合到最新的完整窗口上，而不是本次渲染捕获的那一份
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 增量要合到最新的完整窗口上，而不是本次渲染捕获的那一份
   useEffect(() => {
     latestCommittedRef.current = { roomId, items: committed, timelineUpdatedAt };
   }, [committed, roomId, timelineUpdatedAt]);
@@ -444,7 +447,7 @@ function RoomTimelineScreen(props: {
   // 只在成员线程活动签名变化、首次加载或重新聚焦时读取；签名没动就一次 RPC 都不发。
   const loadedSignature = useRef<string | null>(null);
   const wasFocused = useRef(false);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 把房间时间线与摘要保持在成员线程最新状态，替代旧的 4s 盲轮询
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 把房间时间线与摘要保持在成员线程最新状态，替代旧的 4s 盲轮询
   useEffect(() => {
     if (!focused) {
       wasFocused.current = false;
@@ -634,7 +637,7 @@ function RoomTimelineScreen(props: {
           <Text className="text-sm text-primary">{m(msg("All rooms"))}</Text>
         </Pressable>
         <View className="gap-1">
-          <Text className="text-xl font-t4-semibold text-foreground">{room.name}</Text>
+          <Text className="text-xl font-n9-semibold text-foreground">{room.name}</Text>
           <Text className="text-xs text-foreground-muted">{meta}</Text>
           <View className="flex-row flex-wrap items-center gap-1.5">
             {members.map((member) => (
@@ -657,7 +660,7 @@ function RoomTimelineScreen(props: {
                     }))}
                     onPressAction={({ nativeEvent }) => openThread(nativeEvent.event)}
                   >
-                    <Text className="text-xs font-t4-medium text-foreground">{member.name}</Text>
+                    <Text className="text-xs font-n9-medium text-foreground">{member.name}</Text>
                   </Menu>
                 ) : (
                   <Pressable
@@ -666,7 +669,7 @@ function RoomTimelineScreen(props: {
                     onPress={() => openThread(member.threadId)}
                     className="active:opacity-60"
                   >
-                    <Text className="text-xs font-t4-medium text-foreground">{member.name}</Text>
+                    <Text className="text-xs font-n9-medium text-foreground">{member.name}</Text>
                   </Pressable>
                 )}
                 {member.kind === "bot" &&
@@ -678,6 +681,7 @@ function RoomTimelineScreen(props: {
                     {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
                   </Text>
                 ) : null}
+                {member.kind === "bot" ? <MemberHealth member={member} /> : null}
                 {member.kind === "bot" && canChange ? (
                   <Pressable
                     accessibilityRole="button"
@@ -702,7 +706,7 @@ function RoomTimelineScreen(props: {
                   !lifecycle.canManage && "opacity-50",
                 )}
               >
-                <Text className="text-xs font-t4-medium text-primary-foreground">
+                <Text className="text-xs font-n9-medium text-primary-foreground">
                   {m(msg("Restore"))}
                 </Text>
               </Pressable>
@@ -715,7 +719,7 @@ function RoomTimelineScreen(props: {
                   !lifecycle.canManage && "opacity-50",
                 )}
               >
-                <Text className="text-xs font-t4-medium text-danger-foreground">
+                <Text className="text-xs font-n9-medium text-danger-foreground">
                   {m(msg("Delete"))}
                 </Text>
               </Pressable>
@@ -729,7 +733,7 @@ function RoomTimelineScreen(props: {
                   onPress={() => void resumeRoom()}
                   className={cn("rounded-full bg-primary px-3 py-1.5", !canOperate && "opacity-50")}
                 >
-                  <Text className="text-xs font-t4-medium text-primary-foreground">
+                  <Text className="text-xs font-n9-medium text-primary-foreground">
                     {m(msg("Resume"))}
                   </Text>
                 </Pressable>
@@ -740,7 +744,7 @@ function RoomTimelineScreen(props: {
                   onPress={() => undo.arm({ kind: "stop", id: String(roomId) })}
                   className={cn("rounded-full bg-subtle px-3 py-1.5", !canOperate && "opacity-50")}
                 >
-                  <Text className="text-xs font-t4-medium text-foreground">{m(msg("Stop"))}</Text>
+                  <Text className="text-xs font-n9-medium text-foreground">{m(msg("Stop"))}</Text>
                 </Pressable>
               )}
               {lifecycle.canManage ? (
@@ -759,7 +763,7 @@ function RoomTimelineScreen(props: {
                   }}
                 >
                   <View className="rounded-full bg-subtle px-3 py-1.5">
-                    <Text className="text-xs font-t4-medium text-foreground">{m(msg("More"))}</Text>
+                    <Text className="text-xs font-n9-medium text-foreground">{m(msg("More"))}</Text>
                   </View>
                 </Menu>
               ) : null}
@@ -791,7 +795,7 @@ function RoomTimelineScreen(props: {
               onPress={undo.undo}
               className="active:opacity-60"
             >
-              <Text className="text-xs font-t4-medium text-primary-text">{m(msg("Undo"))}</Text>
+              <Text className="text-xs font-n9-medium text-primary-text">{m(msg("Undo"))}</Text>
             </Pressable>
           </View>
         )}
@@ -812,17 +816,32 @@ function RoomTimelineScreen(props: {
         ) : (
           items.map((item) => {
             if (item.type === "notice") {
-              // 归档房间不能“回复以继续”，标题下已有归档说明。
-              if (archived) return null;
+              // 归档房间不能“回复以继续”，标题下已有归档说明；过期提问是历史记录，照常显示。
+              if (archived && item.kind !== "ask_expired") return null;
               return (
                 <Text
-                  key={`notice:${item.kind}`}
+                  key={roomTimelineItemIdentity(item)}
                   className="self-center text-xs text-foreground-muted"
                 >
                   {item.kind === "handoff_limit"
                     ? m(msg`Handed off ${{ count: item.handoffCount }} times. Reply to continue.`)
-                    : m(msg("The room is stopped. Reply to continue."))}
+                    : item.kind === "ask_expired"
+                      ? m(msg("A question expired without an answer."))
+                      : m(msg("The room is stopped. Reply to continue."))}
                 </Text>
+              );
+            }
+            if (item.type === "post") {
+              // A status post is information only: quieter than a message, nothing to answer.
+              return (
+                <View key={roomTimelineItemIdentity(item)} className="gap-0.5">
+                  <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                    {`@${item.author.name} · ${m(msg("posted a status"))}`}
+                  </Text>
+                  <Text className="text-xs text-foreground-muted" selectable>
+                    {item.text}
+                  </Text>
+                </View>
               );
             }
             if (item.type === "proposal") {
@@ -834,7 +853,7 @@ function RoomTimelineScreen(props: {
                   key={key}
                   className="gap-1.5 rounded-2xl border border-warning-border bg-warning p-3"
                 >
-                  <Text className="font-t4-medium text-xs text-warning-foreground">
+                  <Text className="font-n9-medium text-xs text-warning-foreground">
                     {m(msg("Pending proposal"))}
                   </Text>
                   {handoff === null ? (
@@ -858,7 +877,7 @@ function RoomTimelineScreen(props: {
                         (!canChange || !fresh) && "opacity-50",
                       )}
                     >
-                      <Text className="text-xs font-t4-medium text-primary-foreground">
+                      <Text className="text-xs font-n9-medium text-primary-foreground">
                         {m(msg("Accept"))}
                       </Text>
                     </Pressable>
@@ -883,7 +902,7 @@ function RoomTimelineScreen(props: {
                     className="active:opacity-60"
                   >
                     <Text
-                      className="font-t4-medium text-xs text-foreground-muted"
+                      className="font-n9-medium text-xs text-foreground-muted"
                       numberOfLines={1}
                     >
                       {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
@@ -938,7 +957,7 @@ function RoomTimelineScreen(props: {
             canSend ? "active:opacity-80" : "opacity-50",
           )}
         >
-          <Text className="font-t4-medium text-sm text-primary-foreground">{m(msg("Send"))}</Text>
+          <Text className="font-n9-medium text-sm text-primary-foreground">{m(msg("Send"))}</Text>
         </Pressable>
       </View>
     </View>
@@ -946,6 +965,60 @@ function RoomTimelineScreen(props: {
 }
 
 /** A folded handoff: one headline plus counts, expanding to the full worth of the transfer. */
+/** Read-only on the phone: health comes from the timeline read, heartbeat is edited on web or desktop. */
+function MemberHealth(props: { readonly member: RoomMember }) {
+  const m = useMessages();
+  const { health, lastActivityAt, heartbeat, nextHeartbeatAt } = props.member;
+  const nextHeartbeat =
+    heartbeat?.enabled === true && nextHeartbeatAt !== undefined
+      ? new Date(nextHeartbeatAt).toLocaleString([], {
+          weekday: "short",
+          hour: "numeric",
+          minute: "2-digit",
+        })
+      : null;
+  if (health === undefined && nextHeartbeat === null) return null;
+  const trouble = health === "stalled" || health === "crashed";
+  return (
+    <>
+      {health === undefined ? null : (
+        <Text
+          className={cn(
+            "text-xs",
+            health === "crashed"
+              ? "text-danger-foreground"
+              : health === "stalled" || health === "waiting"
+                ? "text-warning-foreground"
+                : "text-foreground-muted",
+          )}
+          numberOfLines={1}
+        >
+          {health === "working"
+            ? m(msg("Working"))
+            : health === "waiting"
+              ? m(msg("Waiting for approval"))
+              : health === "stalled"
+                ? m(msg("Stalled"))
+                : health === "crashed"
+                  ? m(msg("Crashed"))
+                  : m(msg("Idle"))}
+          {trouble && lastActivityAt != null ? (
+            <>
+              {" · "}
+              <RelativeTime timestamp={lastActivityAt} />
+            </>
+          ) : null}
+        </Text>
+      )}
+      {nextHeartbeat === null ? null : (
+        <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+          {m(msg`Next heartbeat ${{ time: nextHeartbeat }}`)}
+        </Text>
+      )}
+    </>
+  );
+}
+
 function HandoffBody(props: {
   readonly handoff: RoomTellHandoff | ParsedHandoff;
   readonly expanded: boolean;

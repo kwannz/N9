@@ -12,17 +12,17 @@ const parse = (url: string) => definition.parseChangeRequestUrl(new URL(url));
 
 describe("Azure DevOps change request URLs", () => {
   it("reads both hosted URL forms", () => {
-    expect(parse("https://dev.azure.com/acme/platform/_git/t4code/pullrequest/17")).toEqual({
+    expect(parse("https://dev.azure.com/acme/platform/_git/n9code/pullrequest/17")).toEqual({
       host: "dev.azure.com",
-      repository: "acme/platform/_git/t4code",
+      repository: "acme/platform/_git/n9code",
       number: 17,
-      repositoryUrl: "https://dev.azure.com/acme/platform/_git/t4code",
+      repositoryUrl: "https://dev.azure.com/acme/platform/_git/n9code",
     });
     expect(
-      parse("https://acme.visualstudio.com/platform/_git/t4code/pullrequest/17"),
+      parse("https://acme.visualstudio.com/platform/_git/n9code/pullrequest/17"),
     ).toMatchObject({
       host: "acme.visualstudio.com",
-      repository: "platform/_git/t4code",
+      repository: "platform/_git/n9code",
       number: 17,
     });
   });
@@ -92,12 +92,12 @@ describe("Azure DevOps repository keys", () => {
 
   it("gives a repository the same key over SSH as over HTTPS", () => {
     for (const remote of [
-      "git@ssh.dev.azure.com:v3/T4Tools/Platform/T4Code",
-      "ssh://git@ssh.dev.azure.com:22/v3/T4Tools/Platform/T4Code",
-      "https://T4Tools@dev.azure.com/T4Tools/Platform/_git/T4Code",
+      "git@ssh.dev.azure.com:v3/N9Tools/Platform/N9Code",
+      "ssh://git@ssh.dev.azure.com:22/v3/N9Tools/Platform/N9Code",
+      "https://N9Tools@dev.azure.com/N9Tools/Platform/_git/N9Code",
     ]) {
       expect(registry.repositoryKeyFromRemote(remote), remote).toBe(
-        "dev.azure.com/t4tools/platform/_git/t4code",
+        "dev.azure.com/n9tools/platform/_git/n9code",
       );
     }
   });

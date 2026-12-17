@@ -54,7 +54,7 @@ describe("resolvePendingDraftBranch", () => {
     expect(resolve({ draft: untouched, defaults: worktreeDefault, branches, projectCwd })).toBe(
       "origin/main",
     );
-    // Until t4.json settles, the environment default may still be replaced.
+    // Until n9.json settles, the environment default may still be replaced.
     expect(
       resolve({
         draft: untouched,

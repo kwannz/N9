@@ -63,7 +63,7 @@ function recordedFetch(responses: ReadonlyArray<RecordedResponse>, descriptor?: 
   let responseIndex = 0;
   const fetchFn = ((input, init) => {
     calls.push([input, init ?? {}]);
-    if (descriptor !== undefined && String(input).endsWith("/.well-known/t4/environment")) {
+    if (descriptor !== undefined && String(input).endsWith("/.well-known/n9/environment")) {
       return Promise.resolve(Response.json(descriptor));
     }
     const response = responses[responseIndex++];
@@ -193,9 +193,9 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
     createEnvironmentLinkChallenge: unexpected,
     linkEnvironment: unexpected,
     unlinkEnvironment: unexpected,
-    getT4ChatLink: unexpected,
-    createT4ChatLinkRequest: unexpected,
-    unlinkT4Chat: unexpected,
+    getN9ChatLink: unexpected,
+    createN9ChatLinkRequest: unexpected,
+    unlinkN9Chat: unexpected,
     listHostRequests: unexpected,
     approveHostRequest: unexpected,
     rejectHostRequest: unexpected,
@@ -351,8 +351,8 @@ describe("RemoteEnvironmentAuthorization", () => {
       }
       expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(
         directWebSocketHeaders
-          ? ["/.well-known/t4/environment"]
-          : ["/.well-known/t4/environment", "/api/auth/websocket-ticket/rpc"],
+          ? ["/.well-known/n9/environment"]
+          : ["/.well-known/n9/environment", "/api/auth/websocket-ticket/rpc"],
       );
     }),
   );
@@ -481,7 +481,7 @@ describe("RemoteEnvironmentAuthorization", () => {
           traceId: body.traceId,
         });
         expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
-          "/.well-known/t4/environment",
+          "/.well-known/n9/environment",
           "/api/auth/websocket-ticket/rpc",
         ]);
       }),
@@ -530,7 +530,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
         expect(authorized.socketUrl).toContain("wsTicket=renewed-ticket");
         expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
-          "/.well-known/t4/environment",
+          "/.well-known/n9/environment",
           "/api/auth/websocket-ticket/rpc",
           "/oauth/token",
           "/api/auth/websocket-ticket/rpc",
@@ -605,11 +605,11 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
         "/api/auth/websocket-ticket/rpc",
         ...Array.from({ length: 4 }, () => [
-          "/.well-known/t4/environment",
+          "/.well-known/n9/environment",
           "/api/auth/websocket-ticket/rpc",
         ]).flat(),
         "/api/auth/websocket-ticket/rpc",
-        "/.well-known/t4/environment",
+        "/.well-known/n9/environment",
         "/api/auth/websocket-ticket/rpc",
       ]);
     }),
@@ -715,7 +715,7 @@ describe("RemoteEnvironmentAuthorization", () => {
       // The descriptor is read beside the ticket, so the connect needs no later read.
       expect(authorized.descriptor).toMatchObject({ environmentId: ENVIRONMENT_ID });
       expect(harness.fetch.calls.map(([url]) => String(url)).toSorted()).toEqual([
-        "https://environment.example.test/.well-known/t4/environment",
+        "https://environment.example.test/.well-known/n9/environment",
         "https://environment.example.test/api/auth/websocket-ticket/rpc",
       ]);
     }),
@@ -753,7 +753,7 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(new URL(authorized.socketUrl).searchParams.get("connectionMethod")).toBe("direct");
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(0);
       expect(harness.fetch.calls.map(([url]) => String(url))).toEqual([
-        "http://192.168.1.10:3773/.well-known/t4/environment",
+        "http://192.168.1.10:3773/.well-known/n9/environment",
         "http://192.168.1.10:3773/api/auth/websocket-ticket/rpc",
       ]);
     }),
@@ -783,7 +783,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
       expect(harness.fetch.calls.map(([url]) => String(url))).toEqual([
-        "http://192.168.1.10:3773/.well-known/t4/environment",
+        "http://192.168.1.10:3773/.well-known/n9/environment",
       ]);
       expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)?.accessToken).toBe(
         "cached-access-token",

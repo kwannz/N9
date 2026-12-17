@@ -71,13 +71,13 @@ describe("ElectronProtocol", () => {
       });
       const protocol = yield* ElectronProtocol.ElectronProtocol;
       yield* protocol.registerDesktopProtocol({
-        scheme: "t4code",
+        scheme: "n9code",
         custom: () => undefined,
         assetDirectory: directory,
         clerkFrontendApiHostname: undefined,
       });
       const request = (pathname: string, init?: RequestInit) =>
-        Effect.promise(() => handler!(new Request(`t4code://app${pathname}`, init)));
+        Effect.promise(() => handler!(new Request(`n9code://app${pathname}`, init)));
 
       const page = yield* request("/settings/connections");
       assert.equal(yield* Effect.promise(() => page.text()), "<html>app</html>");
@@ -128,7 +128,7 @@ describe("ElectronProtocol", () => {
           handler = next;
         });
         yield* (yield* ElectronProtocol.ElectronProtocol).registerDesktopProtocol({
-          scheme: "t4code",
+          scheme: "n9code",
           assetDirectory: directory,
           custom: frontend.current,
           clerkFrontendApiHostname: undefined,
@@ -136,7 +136,7 @@ describe("ElectronProtocol", () => {
         const document = () =>
           Effect.promise(() =>
             handler!(
-              new Request("t4code://app/", {
+              new Request("n9code://app/", {
                 headers: { accept: "text/html" },
               }),
             ).then((response) => response.text()),
@@ -147,7 +147,7 @@ describe("ElectronProtocol", () => {
         yield* fs.remove(`${custom}/index.html`);
         assert.include(yield* document(), "Use bundled frontend");
         const missing = yield* Effect.promise(() =>
-          handler!(new Request("t4code://app/missing.js")),
+          handler!(new Request("n9code://app/missing.js")),
         );
         assert.equal(missing.status, 404);
         yield* frontend.restore;
@@ -171,13 +171,13 @@ describe("ElectronProtocol", () => {
         const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
         yield* protocol.registerDesktopProtocol({
-          scheme: "t4code",
+          scheme: "n9code",
           custom: frontend.current,
           assetDirectory: directory,
           clerkFrontendApiHostname: undefined,
         });
         const request = (path: string) =>
-          Effect.promise(() => handler!(new Request(`t4code://app${path}`)));
+          Effect.promise(() => handler!(new Request(`n9code://app${path}`)));
         let changed = yield* Deferred.make<void>();
         yield* frontend.onChange(() => Deferred.doneUnsafe(changed, Effect.void));
         const select = (server: string) => frontend.choose({ server }, () => Effect.succeed(true));
@@ -273,20 +273,20 @@ describe("ElectronProtocol", () => {
         Effect.gen(function* () {
           const protocol = yield* ElectronProtocol.ElectronProtocol;
           yield* protocol.registerDesktopProtocol({
-            scheme: "t4code-dev",
+            scheme: "n9code-dev",
             custom: () => undefined,
             targetOrigin: new URL("http://127.0.0.1:3773/"),
-            clerkFrontendApiHostname: "clerk.t4.codes",
+            clerkFrontendApiHostname: "clerk.n9.codes",
           });
           assert.isDefined(handler);
 
           const response = yield* Effect.promise(() =>
             handler!(
-              new Request("t4code-dev://app/api/health?verbose=1", {
+              new Request("n9code-dev://app/api/health?verbose=1", {
                 headers: {
                   accept: "application/json",
-                  origin: "t4code-dev://app",
-                  referer: "t4code-dev://app/",
+                  origin: "n9code-dev://app",
+                  referer: "n9code-dev://app/",
                   "sec-fetch-site": "same-origin",
                 },
               }),
@@ -295,7 +295,7 @@ describe("ElectronProtocol", () => {
           assert.equal(yield* Effect.promise(() => response.text()), "ok");
           assert.include(
             response.headers.get("content-security-policy") ?? "",
-            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://clerk.t4.codes https://challenges.cloudflare.com",
+            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://clerk.n9.codes https://challenges.cloudflare.com",
           );
           assert.include(
             response.headers.get("content-security-policy") ?? "",
@@ -303,18 +303,18 @@ describe("ElectronProtocol", () => {
           );
           assert.include(
             response.headers.get("content-security-policy") ?? "",
-            "img-src 'self' t4code-dev: blob: data: http: https:",
+            "img-src 'self' n9code-dev: blob: data: http: https:",
           );
           assert.include(
             response.headers.get("content-security-policy") ?? "",
-            "font-src 'self' t4code-dev: data:",
+            "font-src 'self' n9code-dev: data:",
           );
         }),
       );
 
       assert.deepEqual(
         handleMock.mock.calls.map((call) => call[0]),
-        ["t4code-dev"],
+        ["n9code-dev"],
       );
       assert.equal(netFetchMock.mock.calls[0]?.[0], "http://127.0.0.1:3773/api/health?verbose=1");
       const forwardedHeaders = new Headers(netFetchMock.mock.calls[0]?.[1]?.headers);
@@ -322,7 +322,7 @@ describe("ElectronProtocol", () => {
       assert.isNull(forwardedHeaders.get("origin"));
       assert.isNull(forwardedHeaders.get("referer"));
       assert.isNull(forwardedHeaders.get("sec-fetch-site"));
-      assert.deepEqual(unhandleMock.mock.calls, [["t4code-dev"]]);
+      assert.deepEqual(unhandleMock.mock.calls, [["n9code-dev"]]);
     }).pipe(Effect.provide(layerProtocol)),
   );
 
@@ -332,8 +332,8 @@ describe("ElectronProtocol", () => {
     const casing = fc.constantFrom("n9", "N9");
 
     it("registers the N9 scheme ahead of the legacy one for each build", () => {
-      assert.deepEqual(ElectronProtocol.getDesktopLinkSchemes(false), ["n9", "t4code"]);
-      assert.deepEqual(ElectronProtocol.getDesktopLinkSchemes(true), ["n9-dev", "t4code-dev"]);
+      assert.deepEqual(ElectronProtocol.getDesktopLinkSchemes(false), ["n9", "n9code"]);
+      assert.deepEqual(ElectronProtocol.getDesktopLinkSchemes(true), ["n9-dev", "n9code-dev"]);
       for (const isDevelopment of [false, true]) {
         assert.include(
           ElectronProtocol.getDesktopLinkSchemes(isDevelopment),
@@ -347,7 +347,7 @@ describe("ElectronProtocol", () => {
         fc.property(casing, channel, tail, (scheme, suffix, rest) => {
           assert.equal(
             ElectronProtocol.canonicalizeDesktopAppLink(`${scheme}${suffix ?? ""}:${rest}`),
-            `t4code${suffix ?? ""}:${rest}`,
+            `n9code${suffix ?? ""}:${rest}`,
           );
         }),
       );
@@ -360,7 +360,7 @@ describe("ElectronProtocol", () => {
       );
     });
 
-    it("lets the shared link parsers read n9 links exactly like t4code links", () => {
+    it("lets the shared link parsers read n9 links exactly like n9code links", () => {
       const appPath = fc.constantFrom(
         "//threads/env-1/thread-1",
         "//new?prompt=hi",
@@ -370,7 +370,7 @@ describe("ElectronProtocol", () => {
       fc.assert(
         fc.property(casing, fc.constantFrom("", "-dev"), appPath, (scheme, suffix, rest) => {
           const n9 = ElectronProtocol.canonicalizeDesktopAppLink(`${scheme}${suffix}:${rest}`);
-          const legacy = `t4code${suffix}:${rest}`;
+          const legacy = `n9code${suffix}:${rest}`;
           assert.equal(promptLinkAppPath(n9), promptLinkAppPath(legacy));
           assert.equal(readPairingAppLink(n9), readPairingAppLink(legacy));
         }),

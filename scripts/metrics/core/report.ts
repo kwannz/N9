@@ -116,7 +116,7 @@ export function loadWarnings(
   const worstLoad = Math.max(...loaded.map(({ load1 }) => load1 ?? 0));
   const worstOther = Math.max(...loaded.map(({ otherCpuCores }) => otherCpuCores ?? 0));
   return [
-    `${side} ran under heavy load in ${loaded.length} of ${metrics.runs.length} runs (load up to ${worstLoad} on ${cpus} CPUs, other node/T4/agent processes up to ${worstOther} cores); rerun on a quieter machine before trusting a change`,
+    `${side} ran under heavy load in ${loaded.length} of ${metrics.runs.length} runs (load up to ${worstLoad} on ${cpus} CPUs, other node/N9/agent processes up to ${worstOther} cores); rerun on a quieter machine before trusting a change`,
   ];
 }
 

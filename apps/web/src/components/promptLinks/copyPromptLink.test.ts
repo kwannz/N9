@@ -65,7 +65,7 @@ describe("composerPromptLink", () => {
     });
   });
 
-  it.each(["t4code://app", "null"])(
+  it.each(["n9code://app", "null"])(
     "shares an app link when the page is served from %j, which no recipient can open",
     (origin) => {
       using _origin = servedFrom(origin);

@@ -111,7 +111,7 @@ export function makeWorkflowRunProjection(updatedAt: DateTime.Utc): Orchestratio
       name: "Wire audit: 100 agents",
       runHandles: {
         runId: WORKFLOW_BENCHMARK_RUN_ID,
-        scriptPath: "/workspace/t4code-bench/.claude/workflows/wire-audit.js",
+        scriptPath: "/workspace/n9code-bench/.claude/workflows/wire-audit.js",
       },
       phases: WORKFLOW_BENCHMARK_PHASES.map((title, index) => ({ index, title })),
       agents,

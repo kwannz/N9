@@ -1,16 +1,16 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
 
-/** Custom schemes the app answers to; `t4code*` stays so links minted before the N9 rename still open. */
+/** Custom schemes the app answers to; `n9code*` stays so links minted before the N9 rename still open. */
 export const APP_LINK_SCHEMES = [
   "n9",
   "n9-dev",
   "n9-preview",
-  "t4code",
-  "t4code-dev",
-  "t4code-preview",
+  "n9code",
+  "n9code-dev",
+  "n9code-preview",
 ] as const;
 
-const SCHEME_ONLY_LINK = /^(?:n9|t4code)(?:-dev|-preview)?:\/*$/;
+const SCHEME_ONLY_LINK = /^(?:n9|n9code)(?:-dev|-preview)?:\/*$/;
 
 /** Whether a `URL.protocol` (with its trailing colon) is one of {@link APP_LINK_SCHEMES}. */
 export function isAppLinkProtocol(protocol: string): boolean {

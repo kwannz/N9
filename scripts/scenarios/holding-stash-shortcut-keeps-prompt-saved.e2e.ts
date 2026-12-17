@@ -1,13 +1,13 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "holding the stash shortcut keeps the prompt saved",
   WEB,
-  async ({ t4, app, screen, browser }) => {
-    await t4.project("demo");
-    await t4.open();
+  async ({ n9, app, screen, browser }) => {
+    await n9.project("demo");
+    await n9.open();
 
     const composer = screen.getByRole("textbox");
     await composer.fill("Save for later");

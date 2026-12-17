@@ -20,12 +20,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const statePath = (yield* Path.Path).join(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t4-policy-show-" }),
+        yield* fs.makeTempDirectoryScoped({ prefix: "n9-policy-show-" }),
         "server-runtime.json",
       );
       const loaded = (organization: string) =>
         ManagedPolicy.loadedPolicy({
-          path: "/etc/t4code/policy.json",
+          path: "/etc/n9code/policy.json",
           document: { schemaVersion: 1, organization },
         });
       const installed = yield* loaded("Example Corp");
@@ -45,7 +45,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
       assert.include(yield* running(installed), "loaded this policy.");
       assert.include(
         yield* running(yield* loaded("Other Corp")),
-        "loaded Other Corp's policy from /etc/t4code/policy.json",
+        "loaded Other Corp's policy from /etc/n9code/policy.json",
       );
       assert.include(yield* running(null), "loaded no policy. Restart N9");
       assert.include(yield* running(installed, null), "Restart N9 to apply");

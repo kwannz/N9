@@ -33,16 +33,16 @@ const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(7));
 
 function makeProject(
   repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"] = {
-    canonicalKey: "github.com/t4tools/t4code",
+    canonicalKey: "github.com/n9tools/n9code",
     locator: {
       source: "git-remote",
       remoteName: "origin",
-      remoteUrl: "git@github.com:T4Tools/T4Code.git",
+      remoteUrl: "git@github.com:N9Tools/N9Code.git",
     },
     provider: SourceControlProviderKind.make("github"),
-    displayName: "T4Tools/T4Code",
-    owner: "T4Tools",
-    name: "T4Code",
+    displayName: "N9Tools/N9Code",
+    owner: "N9Tools",
+    name: "N9Code",
   },
 ): OrchestrationProjectShell {
   return {
@@ -87,9 +87,9 @@ function makeLink(
   const { headBranch, baseBranch, ...rest } = overrides;
   return {
     host: "github.com",
-    repository: "t4tools/t4code",
+    repository: "n9tools/n9code",
     number,
-    url: `https://github.com/t4tools/t4code/pull/${number}`,
+    url: `https://github.com/n9tools/n9code/pull/${number}`,
     source: "manual",
     linkedAt: "2026-08-10T00:00:00.000Z",
     snapshot:
@@ -221,7 +221,7 @@ describe("PullRequestWatchService", () => {
       for (const [options, checksPending] of cases) {
         const harness = yield* makeHarness(options);
         const result = yield* harness.setWatching(true, {
-          url: "https://github.com/t4tools/t4code/pull/9",
+          url: "https://github.com/n9tools/n9code/pull/9",
         });
         expect(result).toMatchObject({ number: 9, wasWatching: false });
         const commands = yield* Ref.get(harness.commands);
@@ -230,7 +230,7 @@ describe("PullRequestWatchService", () => {
             type: "thread.pull-request.watch",
             number: 9,
             watching: true,
-            link: { url: "https://github.com/t4tools/t4code/pull/9", source: "agent" },
+            link: { url: "https://github.com/n9tools/n9code/pull/9", source: "agent" },
           },
         ]);
         const [command] = commands;
@@ -245,7 +245,7 @@ describe("PullRequestWatchService", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness({ readChecksState: "passing" });
       const result = yield* harness.setWatching(true, {
-        url: "https://github.com/t4tools/t4code/pull/9",
+        url: "https://github.com/n9tools/n9code/pull/9",
       });
       expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
     }),
@@ -255,7 +255,7 @@ describe("PullRequestWatchService", () => {
     Effect.gen(function* () {
       const freshMerged = yield* makeHarness({ readState: "merged" });
       expect(
-        yield* freshMerged.setWatching(true, { repository: "t4tools/t4code", number: 1 }),
+        yield* freshMerged.setWatching(true, { repository: "n9tools/n9code", number: 1 }),
       ).toMatchObject({ number: 1, watching: false, wasWatching: false, state: "merged" });
       expect(yield* Ref.get(freshMerged.commands)).toEqual([]);
 
@@ -280,13 +280,13 @@ describe("PullRequestWatchService", () => {
         ]),
       });
       expect(
-        yield* harness.setWatching(true, { repository: "t4tools/t4code", number: 1 }),
+        yield* harness.setWatching(true, { repository: "n9tools/n9code", number: 1 }),
       ).toMatchObject({ number: 1, watching: false, state: "merged" });
       expect(
-        yield* harness.setWatching(true, { repository: "t4tools/t4code", number: 3 }),
+        yield* harness.setWatching(true, { repository: "n9tools/n9code", number: 3 }),
       ).toMatchObject({ watching: true, wasWatching: true });
       expect(
-        yield* harness.setWatching(false, { repository: "t4tools/t4code", number: 3 }),
+        yield* harness.setWatching(false, { repository: "n9tools/n9code", number: 3 }),
       ).toMatchObject({ wasWatching: true });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.watch", number: 3, watching: true },
@@ -299,18 +299,18 @@ describe("PullRequestWatchService", () => {
     Effect.gen(function* () {
       // link_pull_request on the old name stores the old repository with the URL the host reports.
       const linked = makeLink(9, {
-        repository: "t4tools/old-name",
-        url: "https://github.com/t4tools/new-name/pull/9",
+        repository: "n9tools/old-name",
+        url: "https://github.com/n9tools/new-name/pull/9",
         source: "agent",
         headBranch: "feature",
       });
       const harness = yield* makeHarness({ thread: makeThread([linked]) });
-      yield* harness.setWatching(true, { url: "https://github.com/t4tools/new-name/pull/9" });
+      yield* harness.setWatching(true, { url: "https://github.com/n9tools/new-name/pull/9" });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         {
           type: "thread.pull-request.watch",
           host: "github.com",
-          repository: "t4tools/old-name",
+          repository: "n9tools/old-name",
           number: 9,
           watching: true,
         },
@@ -331,7 +331,7 @@ describe("PullRequestWatchService", () => {
         },
       });
       const error = yield* harness
-        .setWatching(true, { repository: "t4tools/t4code", number: 1 })
+        .setWatching(true, { repository: "n9tools/n9code", number: 1 })
         .pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "PullRequestWatchFromSubagentError" });
       expect(yield* Ref.get(harness.commands)).toEqual([]);
@@ -356,7 +356,7 @@ describe("PullRequestWatchService", () => {
         snoozedUntil: "9999-12-31T23:59:59.000Z",
       });
       const result = yield* harness.setWatching(false, {
-        repository: "t4tools/t4code",
+        repository: "n9tools/n9code",
         number: 3,
       });
       expect(result).toMatchObject({ wasWatching: true });

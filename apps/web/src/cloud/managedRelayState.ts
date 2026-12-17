@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   createManagedRelayQueryManager,
-  createManagedRelayT4ChatLinkRequest,
+  createManagedRelayN9ChatLinkRequest,
   deregisterManagedRelayEnvironment,
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
-  unlinkManagedRelayT4Chat,
+  unlinkManagedRelayN9Chat,
 } from "@n9tools/client-runtime/relay";
 import {
   createAtomCommandScheduler,
@@ -15,11 +15,11 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   DEFAULT_MANAGED_TUNNEL_LIMIT,
-  T4CHAT_PLAN_TUNNEL_LIMITS,
+  N9CHAT_PLAN_TUNNEL_LIMITS,
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
   type RelayHostRequest,
-  type RelayT4ChatLinkResponse,
+  type RelayN9ChatLinkResponse,
 } from "@n9tools/contracts/relay";
 import type { EnvironmentId } from "@n9tools/contracts";
 import * as Context from "effect/Context";
@@ -66,23 +66,23 @@ const accountSerial = {
   key: (input: { readonly accountId: string }) => input.accountId,
 } as const;
 
-export const createManagedRelayT4ChatLinkRequestCommand = createRuntimeCommand(
+export const createManagedRelayN9ChatLinkRequestCommand = createRuntimeCommand(
   managedRelayAtomRuntime,
   {
-    label: "web:managed-relay:create-t4chat-link-request",
+    label: "web:managed-relay:create-n9chat-link-request",
     scheduler: managedRelayMutationScheduler,
     concurrency: accountSerial,
     execute: (input: { readonly accountId: string }, registry) =>
-      createManagedRelayT4ChatLinkRequest(registry, input),
+      createManagedRelayN9ChatLinkRequest(registry, input),
   },
 );
 
-export const unlinkManagedRelayT4ChatCommand = createRuntimeCommand(managedRelayAtomRuntime, {
-  label: "web:managed-relay:unlink-t4chat",
+export const unlinkManagedRelayN9ChatCommand = createRuntimeCommand(managedRelayAtomRuntime, {
+  label: "web:managed-relay:unlink-n9chat",
   scheduler: managedRelayMutationScheduler,
   concurrency: accountSerial,
   execute: (input: { readonly accountId: string }, registry) =>
-    unlinkManagedRelayT4Chat(registry, input),
+    unlinkManagedRelayN9Chat(registry, input),
 });
 
 export const decideManagedRelayHostRequestCommand = createRuntimeCommand(managedRelayAtomRuntime, {
@@ -110,20 +110,20 @@ export function useManagedRelayHostRequests() {
   return { ...snapshot, accountId, refresh };
 }
 
-const EMPTY_T4CHAT_LINK_ATOM = Atom.make(
-  AsyncResult.success<RelayT4ChatLinkResponse>({ available: false, link: null }),
-).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:t4chat-link:null"));
+const EMPTY_N9CHAT_LINK_ATOM = Atom.make(
+  AsyncResult.success<RelayN9ChatLinkResponse>({ available: false, link: null }),
+).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:n9chat-link:null"));
 
-export function useManagedRelayT4ChatLink() {
+export function useManagedRelayN9ChatLink() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
   const atom = accountId
-    ? managedRelayQueryManager.t4ChatLinkAtom(accountId)
-    : EMPTY_T4CHAT_LINK_ATOM;
+    ? managedRelayQueryManager.n9ChatLinkAtom(accountId)
+    : EMPTY_N9CHAT_LINK_ATOM;
   const snapshot = readManagedRelaySnapshotState(useAtomValue(atom));
   const refresh = () => {
     if (accountId) {
-      managedRelayQueryManager.refreshT4ChatLink(appAtomRegistry, accountId);
+      managedRelayQueryManager.refreshN9ChatLink(appAtomRegistry, accountId);
     }
   };
 
@@ -178,23 +178,23 @@ export function useManagedRelayDevices() {
   };
 }
 
-/** How this account can raise its tunnel cap: link T4 Chat, or upgrade the linked plan. */
+/** How this account can raise its tunnel cap: link N9 Chat, or upgrade the linked plan. */
 export type ManagedTunnelUpgrade = "link" | "pro" | "premier" | null;
 
-// Mirrors the relay's cap: a manual override is exact, otherwise the T4 Chat plan raises the default.
-function managedTunnelCap(t4Chat: RelayT4ChatLinkResponse): {
+// Mirrors the relay's cap: a manual override is exact, otherwise the N9 Chat plan raises the default.
+function managedTunnelCap(n9Chat: RelayN9ChatLinkResponse): {
   readonly limit: number;
   readonly upgrade: ManagedTunnelUpgrade;
 } {
-  if (t4Chat.maxTunnelsOverride !== undefined) {
-    return { limit: t4Chat.maxTunnelsOverride, upgrade: null };
+  if (n9Chat.maxTunnelsOverride !== undefined) {
+    return { limit: n9Chat.maxTunnelsOverride, upgrade: null };
   }
-  if (!t4Chat.available) return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: null };
-  switch (t4Chat.link?.plan) {
+  if (!n9Chat.available) return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: null };
+  switch (n9Chat.link?.plan) {
     case "premier":
-      return { limit: T4CHAT_PLAN_TUNNEL_LIMITS.premier, upgrade: null };
+      return { limit: N9CHAT_PLAN_TUNNEL_LIMITS.premier, upgrade: null };
     case "pro":
-      return { limit: T4CHAT_PLAN_TUNNEL_LIMITS.pro, upgrade: "premier" };
+      return { limit: N9CHAT_PLAN_TUNNEL_LIMITS.pro, upgrade: "premier" };
     case "free":
       return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "pro" };
     case undefined:
@@ -202,32 +202,32 @@ function managedTunnelCap(t4Chat: RelayT4ChatLinkResponse): {
   }
 }
 
-/** Refetches the account's environments and T4 Chat plan after a tunnel changes. */
+/** Refetches the account's environments and N9 Chat plan after a tunnel changes. */
 export function refreshManagedTunnelUsage() {
   const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
   if (!accountId) return;
   managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
-  managedRelayQueryManager.refreshT4ChatLink(appAtomRegistry, accountId);
+  managedRelayQueryManager.refreshN9ChatLink(appAtomRegistry, accountId);
 }
 
 /** Managed tunnels on this account and its cap. Null fields are still loading or failed. */
 export function useManagedTunnelUsage() {
   const environments = useManagedRelayEnvironments();
-  const t4Chat = useManagedRelayT4ChatLink();
+  const n9Chat = useManagedRelayN9ChatLink();
   const used =
     environments.accountId === null
       ? null
       : (environments.data?.filter(
           (environment) => environment.endpoint.providerKind === "cloudflare_tunnel",
         ).length ?? null);
-  const cap = t4Chat.accountId !== null && t4Chat.data ? managedTunnelCap(t4Chat.data) : null;
+  const cap = n9Chat.accountId !== null && n9Chat.data ? managedTunnelCap(n9Chat.data) : null;
   const firstLoad = (query: { accountId: string | null; data: unknown; isPending: boolean }) =>
     query.accountId !== null && query.data === null && query.isPending;
   return {
     used,
     limit: cap?.limit ?? null,
     upgrade: cap?.upgrade ?? null,
-    loading: firstLoad(environments) || firstLoad(t4Chat),
+    loading: firstLoad(environments) || firstLoad(n9Chat),
     refresh: refreshManagedTunnelUsage,
   };
 }

@@ -109,11 +109,11 @@ export type SettingsLinkScreen =
     };
 
 /**
- * Custom schemes (`n9nitro`, `n9nitro-dev`, `n9`, `n9-dev`, `n9-preview`) and hosted universal links.
- * The pre-rename `t4nitro*` and `t4code*` schemes stay so links minted before N9 still open.
+ * Custom schemes (`n9nitro`, `n9nitro-dev`, `n9`, `n9-dev`, `n9-preview`, and the RN app's
+ * `n9code*`) and hosted universal links.
  */
-const APP_SCHEME = /^(?:(?:n9|t4)nitro(?:-dev)?|(?:n9|t4code)(?:-dev|-preview)?):\/*/i;
-const HOSTED_UNIVERSAL_LINK = /^https:\/\/app\.t4\.codes(?:\/|$|\?|#)/i;
+const APP_SCHEME = /^(?:n9nitro(?:-dev)?|(?:n9|n9code)(?:-dev|-preview)?):\/*/i;
+const HOSTED_UNIVERSAL_LINK = /^https:\/\/app\.n9\.codes(?:\/|$|\?|#)/i;
 const IGNORED_LIFECYCLE_LINK =
   /:\/\/(?:expo-development-client|expo-sharing|incoming-share)(?:\/|$|\?|#)/i;
 
@@ -132,6 +132,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   voice: { name: "Voice" },
   microphone: { name: "Voice" },
   "provider-accounts": { name: "Providers" },
+  "berserk-account": { name: "BerserkAccount" },
   "global-instructions": { name: "GlobalInstructions" },
   "new-threads": { name: "ServerSettings", page: "threads" },
   "agent-behavior": { name: "ServerSettings", page: "threads" },
@@ -172,7 +173,7 @@ function withHost<A extends object>(link: A, host: string | null): A & { readonl
 }
 
 /**
- * The screen `href` opens: an `n9nitro://`, `n9://` (or legacy `t4*`), or `https://app.t4.codes/...` URL, or an
+ * The screen `href` opens: an `n9nitro://`, `n9://`, `n9code://`, or `https://app.n9.codes/...` URL, or an
  * app path such as a notification's `/threads/<environmentId>/<threadId>`. `null` for unsupported URLs.
  */
 export function parseAppLink(href: string): AppLink | null {
@@ -184,7 +185,7 @@ export function parseAppLink(href: string): AppLink | null {
   if (APP_SCHEME.test(trimmed)) {
     rest = trimmed.replace(APP_SCHEME, "");
   } else if (HOSTED_UNIVERSAL_LINK.test(trimmed)) {
-    rest = trimmed.replace(/^https:\/\/app\.t4\.codes\/?/i, "");
+    rest = trimmed.replace(/^https:\/\/app\.n9\.codes\/?/i, "");
   } else if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
     rest = trimmed.slice(1);
   } else {

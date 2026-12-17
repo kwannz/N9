@@ -74,7 +74,7 @@ describe("applyToolResultBudget", () => {
   });
 
   it("spills the full original into the state directory and points back with line numbers", async () => {
-    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-budget-"));
+    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-budget-"));
     try {
       const text = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n");
       const output = await applyToolResultBudget({
@@ -101,7 +101,7 @@ describe("applyToolResultBudget", () => {
 
   it("keeps model-visible output within budget and preserves UTF-8 across random sizes", async () => {
     const random = seededRandom(33);
-    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-budget-"));
+    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-budget-"));
     try {
       const pieces = ["a", "b", " ", "\n", "→", "中", "é", "🙂"];
       for (let run = 0; run < 40; run++) {
@@ -179,7 +179,7 @@ describe("budget token conversion and tiny limits", () => {
 
 describe("invalid budgets and spill integrity", () => {
   it("∀ NaN/non-positive maxBytes: keeps a truncation hint and never writes spill files", async () => {
-    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-budget-invalid-"));
+    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-budget-invalid-"));
     try {
       const budgets = fc.sample(
         fc.oneof(
@@ -208,7 +208,7 @@ describe("invalid budgets and spill integrity", () => {
   });
 
   it("verifies an existing spill file on EEXIST instead of delivering a corrupted path", async () => {
-    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-budget-eexist-"));
+    const stateDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-budget-eexist-"));
     try {
       const text = "line\n".repeat(800);
       const input = {

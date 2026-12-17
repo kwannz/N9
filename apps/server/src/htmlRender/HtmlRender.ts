@@ -15,8 +15,8 @@ import {
   type HtmlRenderReference,
 } from "@n9tools/shared/htmlRender";
 import {
-  T4_CODE_DARK_THEME_COLORS,
-  T4_CODE_LIGHT_THEME_COLORS,
+  N9_CODE_DARK_THEME_COLORS,
+  N9_CODE_LIGHT_THEME_COLORS,
   type ThemeAppearance,
 } from "@n9tools/shared/themePalettes";
 import * as Context from "effect/Context";
@@ -251,7 +251,7 @@ export class HtmlRender extends Context.Service<
       | HeadlessChrome.HtmlRenderBrowserError
     >;
   }
->()("t4/htmlRender/HtmlRender") {}
+>()("n9/htmlRender/HtmlRender") {}
 
 const IMAGE_MIME_TYPES: Record<string, string> = {
   png: "image/png",
@@ -497,7 +497,7 @@ const MAX_CONCURRENT_BROWSERS = 2;
 const MEASURE_TIMEOUT = "6 seconds";
 
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
-  htmlRenderTheme(T4_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
+  htmlRenderTheme(N9_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
 );
 
 const make = Effect.gen(function* () {
@@ -718,7 +718,7 @@ const make = Effect.gen(function* () {
     const inlined = yield* inline(source, input.localImages);
     const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
-      appearance === "light" ? T4_CODE_LIGHT_THEME_COLORS : T4_CODE_DARK_THEME_COLORS,
+      appearance === "light" ? N9_CODE_LIGHT_THEME_COLORS : N9_CODE_DARK_THEME_COLORS,
       appearance,
       HTML_RENDER_MEASURE_FONTS,
     );

@@ -10,11 +10,11 @@ const parse = (url: string) => definition.parseChangeRequestUrl(new URL(url));
 
 describe("GitLab change request URLs", () => {
   it("reads a merge request on any host, nested groups and all", () => {
-    expect(parse("https://gitlab.com/t4tools/platform/t4code/-/merge_requests/42")).toEqual({
+    expect(parse("https://gitlab.com/n9tools/platform/n9code/-/merge_requests/42")).toEqual({
       host: "gitlab.com",
-      repository: "t4tools/platform/t4code",
+      repository: "n9tools/platform/n9code",
       number: 42,
-      repositoryUrl: "https://gitlab.com/t4tools/platform/t4code",
+      repositoryUrl: "https://gitlab.com/n9tools/platform/n9code",
     });
     expect(parse("https://code.acme.test/team/project/-/merge_requests/9")).toMatchObject({
       host: "code.acme.test",
@@ -29,7 +29,7 @@ describe("GitLab change request URLs", () => {
       "https://gitlab.com/g/p#/-/merge_requests/5",
       "https://gitlab.com?x=/g/p/-/merge_requests/5",
       "https://gitlab.com#/g/p/-/merge_requests/5",
-      "https://gitlab.com/t4code/-/merge_requests/12",
+      "https://gitlab.com/n9code/-/merge_requests/12",
       "https://gitlab.com/g//-/merge_requests/5",
     ]) {
       expect(definition.isChangeRequestReference(url), url).toBe(false);

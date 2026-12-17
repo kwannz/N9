@@ -1,7 +1,7 @@
 # AUR packaging
 
-This directory maintains the [`t4code-bin`](https://aur.archlinux.org/packages/t4code-bin) and
-[`t4code-nightly-bin`](https://aur.archlinux.org/packages/t4code-nightly-bin) packages. Both
+This directory maintains the [`n9code-bin`](https://aur.archlinux.org/packages/n9code-bin) and
+[`n9code-nightly-bin`](https://aur.archlinux.org/packages/n9code-nightly-bin) packages. Both
 repackage the official x86_64 and ARM64 AppImages from GitHub Releases.
 
 ## Publishing

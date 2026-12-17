@@ -22,7 +22,7 @@ export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
-  instanceId: ProviderInstanceId.make("t4code_no_provider"),
+  instanceId: ProviderInstanceId.make("n9code_no_provider"),
   model: "",
 };
 

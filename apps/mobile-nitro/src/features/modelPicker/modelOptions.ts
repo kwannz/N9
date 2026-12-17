@@ -74,10 +74,10 @@ export function findModelOption(
 export function isProviderOffered(input: {
   readonly driver: string;
   readonly instanceId: string;
-  readonly t4HarnessEnabled: boolean;
+  readonly n9HarnessEnabled: boolean;
   readonly currentInstanceId?: string | undefined;
 }): boolean {
-  if (input.driver !== "t4" || input.t4HarnessEnabled) return true;
+  if (input.driver !== "n9" || input.n9HarnessEnabled) return true;
   return input.instanceId === input.currentInstanceId;
 }
 
@@ -127,14 +127,14 @@ function computeModelOptions(
     provider.auth.status !== "unauthenticated" &&
     !(provider.driver === "antigravity" && provider.availability === "unavailable");
 
-  const t4HarnessEnabled = config?.settings?.t4HarnessEnabled === true;
+  const n9HarnessEnabled = config?.settings?.n9HarnessEnabled === true;
   for (const provider of config?.providers ?? []) {
     if (!usable(provider)) continue;
     if (
       !isProviderOffered({
         driver: provider.driver,
         instanceId: provider.instanceId,
-        t4HarnessEnabled,
+        n9HarnessEnabled,
         ...(current === null ? {} : { currentInstanceId: current.instanceId }),
       })
     ) {

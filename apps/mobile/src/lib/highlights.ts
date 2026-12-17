@@ -3,7 +3,7 @@ import {
   withEmbeddedScripts,
   type SyntaxToken,
 } from "@n9tools/client-runtime/work-log/embedded-scripts";
-import type { T4Highlights } from "@n9tools/mobile-highlights-native";
+import type { N9Highlights } from "@n9tools/mobile-highlights-native";
 import { NitroModules } from "react-native-nitro-modules";
 
 import { highlightLanguageId } from "./highlightLanguage";
@@ -24,10 +24,10 @@ const LINE_END = 0xffffffff;
 // thousands of native text runs.
 const MAX_HIGHLIGHTED_LINE_LENGTH = 1_000;
 
-// @pierre/highlights compiled to native code (modules/t4-highlights). Missing
+// @pierre/highlights compiled to native code (modules/n9-highlights). Missing
 // from binaries built before it shipped, where code renders as plain text.
-const nativeHighlights = NitroModules.hasHybridObject("T4Highlights")
-  ? NitroModules.createHybridObject<T4Highlights>("T4Highlights")
+const nativeHighlights = NitroModules.hasHybridObject("N9Highlights")
+  ? NitroModules.createHybridObject<N9Highlights>("N9Highlights")
   : undefined;
 
 export interface TokenizedCode {

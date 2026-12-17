@@ -25,7 +25,7 @@ import {
   threadRecentUse,
 } from "@n9tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@n9tools/shared/paletteSearchCopy";
-import { T4UIKit } from "app-t4uikit";
+import { N9UIKit } from "app-n9uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
@@ -882,8 +882,8 @@ function CommandPaletteContent() {
 
 const NO_THREAD_SHELL = Atom.make(null);
 
-let nativeUIKit: T4UIKit | undefined;
-const uikit = () => (nativeUIKit ??= new T4UIKit());
+let nativeUIKit: N9UIKit | undefined;
+const uikit = () => (nativeUIKit ??= new N9UIKit());
 let paletteController: ViewController | undefined;
 
 export function registerCommandPaletteCommandRunner(

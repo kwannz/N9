@@ -21,7 +21,7 @@ const sharedInputs = [
   // The dev server sends bitmaps and fonts itself.
   `:(glob)${app}/src/**/*.svg`,
   "patches/nitro-*",
-  // Modules/T4Markdown/scripts/vendor.sh unpacks these into the module.
+  // Modules/N9Markdown/scripts/vendor.sh unpacks these into the module.
   "apps/mobile/deps/react-native-enriched-markdown-*",
   "apps/mobile/assets/link-icons",
   "apps/mobile/assets/file-icons",
@@ -30,8 +30,8 @@ const platformInputs: Record<NativePlatform, ReadonlyArray<string>> = {
   ios: [`${app}/ios`],
   android: [
     `${app}/android`,
-    // android/app/build.gradle.kts and Modules/T4Terminal/android/nitro-ui.cmake.
-    "apps/mobile/modules/t4-terminal/android/src/main/jniLibs",
+    // android/app/build.gradle.kts and Modules/N9Terminal/android/nitro-ui.cmake.
+    "apps/mobile/modules/n9-terminal/android/src/main/jniLibs",
     "native/libghostty-vt/include",
   ],
 };

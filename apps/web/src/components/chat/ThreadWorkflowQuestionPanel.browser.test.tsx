@@ -65,7 +65,7 @@ const state = vi.hoisted(() => ({
 const allowed = Atom.make(true);
 const denied = Atom.make(false);
 
-// oxlint-disable t4code/no-mock-soup-in-tests -- 本切片按验收要求验证面板在 server/query/command 原子接缝下的渲染、必答校验与只读禁用，故用最小替身隔离这三个全局运行时。
+// oxlint-disable n9code/no-mock-soup-in-tests -- 本切片按验收要求验证面板在 server/query/command 原子接缝下的渲染、必答校验与只读禁用，故用最小替身隔离这三个全局运行时。
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   return {

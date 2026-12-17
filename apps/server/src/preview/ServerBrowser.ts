@@ -424,7 +424,7 @@ export class ServerBrowser extends Context.Service<
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
   }
->()("t4/preview/ServerBrowser") {}
+>()("n9/preview/ServerBrowser") {}
 
 interface ViewerState {
   readonly id: string;
@@ -449,7 +449,7 @@ interface ViewerState {
 }
 
 interface EncoderWindow {
-  __t4Recorder: {
+  __n9Recorder: {
     cursor(x: number, y: number, click: boolean): void;
     frame(data: string, width: number): Promise<boolean>;
     stop(): Promise<{ mimeType: string | null; count: number; bytes: number }>;
@@ -662,8 +662,8 @@ const editingCommand = (key: string, modifiers: number) => {
   return command ? { commands: [command] } : null;
 };
 
-const TITLE_WORLD = "t4-preview-title";
-const TITLE_BINDING = "__t4PreviewTitleChanged";
+const TITLE_WORLD = "n9-preview-title";
+const TITLE_BINDING = "__n9PreviewTitleChanged";
 // Observe root replacement without subscribing to body subtree mutations.
 const titleChange = (reported: string) => `void new Promise((resolve) => {
   const truncate = (title) => {
@@ -703,7 +703,7 @@ const titleChange = (reported: string) => `void new Promise((resolve) => {
 }).then(() => ${TITLE_BINDING}(""))`;
 
 const CLIPBOARD_TEXT_LIMIT = 1024 * 1024;
-const CLIPBOARD_WORLD = "t4-preview-clipboard";
+const CLIPBOARD_WORLD = "n9-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
 const CLIPBOARD_SCRIPT = `(() => {
   let keying = false;
@@ -1102,7 +1102,7 @@ const make = Effect.gen(function* () {
       const { frameTree } = await tab.cdp.send("Page.getFrameTree");
       const { executionContextId } = await tab.cdp.send("Page.createIsolatedWorld", {
         frameId: frameTree.frame.id,
-        worldName: "t4-preview-viewport",
+        worldName: "n9-preview-viewport",
       });
       const { result } = await tab.cdp.send("Runtime.evaluate", {
         expression: "({ width: innerWidth, height: innerHeight })",
@@ -1234,7 +1234,7 @@ const make = Effect.gen(function* () {
   const unloadDesktopPage = async (page: Page) => {
     const unloaded = Promise.withResolvers<void>();
     const timeout = setTimeout(unloaded.resolve, PAGE_CLOSE_GRACE_MS);
-    const binding = `__t4PreviewUnloaded${NodeCrypto.randomUUID().replaceAll("-", "")}`;
+    const binding = `__n9PreviewUnloaded${NodeCrypto.randomUUID().replaceAll("-", "")}`;
     void (async () => {
       await page.exposeFunction(binding, unloaded.resolve);
       await page.evaluate((name) => {
@@ -2120,7 +2120,7 @@ const make = Effect.gen(function* () {
   const assertTabCapacity = (agentSessionId: string) => {
     if (atTabLimit(agentSessionId))
       throw new BrowserControlInterrupted({
-        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t4_preview_close or reuse one from preview_status tabs.`,
+        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with n9_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
       });
   };
@@ -2615,7 +2615,7 @@ const make = Effect.gen(function* () {
         if (firstFrame) {
           await encoder.evaluate(
             ([data, width]) =>
-              (globalThis as unknown as EncoderWindow).__t4Recorder.frame(data, width),
+              (globalThis as unknown as EncoderWindow).__n9Recorder.frame(data, width),
             firstFrame,
           );
         }
@@ -2643,7 +2643,7 @@ const make = Effect.gen(function* () {
             const accepted = await encoder
               .evaluate(
                 ([data, width]) =>
-                  (globalThis as unknown as EncoderWindow).__t4Recorder.frame(data, width),
+                  (globalThis as unknown as EncoderWindow).__n9Recorder.frame(data, width),
                 [next.data, width] as const,
               )
               .catch(() => true);
@@ -2768,14 +2768,14 @@ const make = Effect.gen(function* () {
             await recording.encoder
               .evaluate(
                 ([data, width]) =>
-                  (globalThis as unknown as EncoderWindow).__t4Recorder.frame(data, width),
+                  (globalThis as unknown as EncoderWindow).__n9Recorder.frame(data, width),
                 finalFrame,
               )
               .catch(constVoid);
           }
         }
         const { mimeType, count, bytes } = await recording.encoder.evaluate(() =>
-          (globalThis as unknown as EncoderWindow).__t4Recorder.stop(),
+          (globalThis as unknown as EncoderWindow).__n9Recorder.stop(),
         );
         // Checked before the transfer so an oversized video never lands in this process.
         if (bytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
@@ -2802,7 +2802,7 @@ const make = Effect.gen(function* () {
                 timeout: RECORDING_DOWNLOAD_TIMEOUT_MS,
               }),
               recording.encoder.evaluate(() =>
-                (globalThis as unknown as EncoderWindow).__t4Recorder.download(),
+                (globalThis as unknown as EncoderWindow).__n9Recorder.download(),
               ),
             ]);
             await download.saveAs(stagedPath);
@@ -2818,7 +2818,7 @@ const make = Effect.gen(function* () {
           for (let index = 0; index < count; index += 1) {
             const chunk = await recording.encoder.evaluate(
               (chunkIndex) =>
-                (globalThis as unknown as EncoderWindow).__t4Recorder.chunk(chunkIndex),
+                (globalThis as unknown as EncoderWindow).__n9Recorder.chunk(chunkIndex),
               index,
             );
             chunks.push(Buffer.from(chunk, "base64"));
@@ -2870,7 +2870,7 @@ const make = Effect.gen(function* () {
         return encoder
           ?.evaluate(
             ([px, py, click]) =>
-              (globalThis as unknown as EncoderWindow).__t4Recorder?.cursor(px, py, click),
+              (globalThis as unknown as EncoderWindow).__n9Recorder?.cursor(px, py, click),
             [x, y, next === "click"] as const,
           )
           .catch(constVoid);

@@ -12,7 +12,7 @@ private struct SharePayloadRecord: Codable, Sendable {
 
 final class ShareViewController: UIViewController {
   private static let appGroupId = "group.com.n9tools.nitrotrial"
-  private static let payloadsKey = "t4.incomingShare.payloads"
+  private static let payloadsKey = "n9.incomingShare.payloads"
   private var started = false
 
   override func viewDidLoad() {

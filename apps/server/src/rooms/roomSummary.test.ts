@@ -390,7 +390,7 @@ describe("room rolling summary", () => {
 
   it.effect("keeps request_secret file paths out of pins, questions and work items", () =>
     Effect.sync(() => {
-      const secretPath = "~/.t4/userdata/secrets/files/0123456789abcdef0123456789abcdef";
+      const secretPath = "~/.n9/userdata/secrets/files/0123456789abcdef0123456789abcdef";
       const built = buildRoomSummary(
         summaryInput(
           messagesFor({ messageCount: 4, handoffEvery: 4, questionEvery: 4, text: "x" }),
@@ -562,7 +562,7 @@ describe("room rolling summary", () => {
 
   it.effect("keeps request_secret file paths and contents out of the excerpt", () =>
     Effect.sync(() => {
-      const secretPath = "~/.t4/userdata/secrets/files/0123456789abcdef0123456789abcdef";
+      const secretPath = "~/.n9/userdata/secrets/files/0123456789abcdef0123456789abcdef";
       const built = buildRoomSummary(
         summaryInput([
           message(0, { text: `SECRETVALUE lives at ${secretPath}` }),
@@ -921,7 +921,7 @@ describe("room rolling summary", () => {
     }),
   );
 
-  it.effect("I41: every pointer names its source thread for t4_thread_read", () =>
+  it.effect("I41: every pointer names its source thread for n9_thread_read", () =>
     Effect.gen(function* () {
       const result = yield* Arbitrary.checkEffect(
         SummaryShapes,

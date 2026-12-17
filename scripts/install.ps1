@@ -1,45 +1,41 @@
 # Installs the N9 CLI from the trusted Generic HTTPS update feed on Windows.
 # Needs only PowerShell 5.1+; no Node, npm, or compiler.
 #
-#   irm https://t4.codes/install.ps1 | iex
+#   irm https://n9.codes/install.ps1 | iex
 #
-# Environment (each N9_ name also accepts its legacy T4CODE_ spelling):
+# Environment (each N9_ name also accepts its N9CODE_ spelling):
 #   N9_CHANNEL           release train to follow: stable, nightly, or preview
 #                        (default: stable; preview is a maintainers' test train)
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
-#   N9_HOME              N9 home directory (default: ~\.n9, or an existing pre-rename
-#                        ~\.t4, used in place while ~\.n9 is absent)
-#   N9_INSTALL_BIN_DIR   where n9.cmd and its legacy t4.cmd go (default: ~\.local\bin)
+#   N9_HOME              N9 home directory (default: ~\.n9)
+#   N9_INSTALL_BIN_DIR   where n9.cmd goes (default: ~\.local\bin)
 #   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
-#                        (default: https://t4.codes/t4; loopback allowed for local tests)
+#                        (default: https://n9.codes/n9; loopback allowed for local tests)
 #
 # The archive is unpacked into $N9_HOME\runtime\versions\<version>, the
 # same layout `n9 service install` uses, so the service reuses this download.
 $ErrorActionPreference = "Stop"
 
-# N9_<X> wins over the legacy T4CODE_<X>; the rest of this script reads only the legacy names.
+# N9_<X> wins over N9CODE_<X>; the rest of this script reads only the N9CODE_ names.
 foreach ($suffix in "CHANNEL", "VERSION", "HOME", "INSTALL_BIN_DIR", "RELEASE_BASE_URL") {
   $value = [Environment]::GetEnvironmentVariable("N9_$suffix")
-  if ($null -ne $value) { Set-Item -Path "Env:T4CODE_$suffix" -Value $value }
+  if ($null -ne $value) { Set-Item -Path "Env:N9CODE_$suffix" -Value $value }
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$repo = "pingdotgg/t4code"
-$baseUrl = if ($env:T4CODE_RELEASE_BASE_URL) { $env:T4CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://t4.codes/t4" }
+$repo = "pingdotgg/n9code"
+$baseUrl = if ($env:N9CODE_RELEASE_BASE_URL) { $env:N9CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://n9.codes/n9" }
 function Test-TrustedFeedUrl([string] $candidate) {
   $parsed = $null
   if (-not [Uri]::TryCreate($candidate, [UriKind]::Absolute, [ref]$parsed)) { return $false }
   if ($parsed.UserInfo -ne "") { return $false }
   $hostName = $parsed.Host.ToLowerInvariant()
-  if ($parsed.Scheme -eq "https" -and ($hostName -eq "t4.codes" -or $hostName -eq "releases.t4.codes")) { return $true }
+  if ($parsed.Scheme -eq "https" -and ($hostName -eq "n9.codes" -or $hostName -eq "releases.n9.codes")) { return $true }
   if (($parsed.Scheme -eq "http" -or $parsed.Scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1")) { return $true }
   return $false
 }
-# Never create ~\.n9 beside a pre-rename ~\.t4: N9 keeps using ~\.t4 in place while ~\.n9 is absent.
-$t4Home = if ($env:T4CODE_HOME) { $env:T4CODE_HOME }
-  elseif (-not (Test-Path -LiteralPath (Join-Path $HOME ".n9")) -and (Test-Path -LiteralPath (Join-Path $HOME ".t4") -PathType Container)) { Join-Path $HOME ".t4" }
-  else { Join-Path $HOME ".n9" }
-$binDir = if ($env:T4CODE_INSTALL_BIN_DIR) { $env:T4CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
+$n9Home = if ($env:N9CODE_HOME) { $env:N9CODE_HOME } else { Join-Path $HOME ".n9" }
+$binDir = if ($env:N9CODE_INSTALL_BIN_DIR) { $env:N9CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
 # Absolute, so PATH never gets a folder that changes with the working directory.
 $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
 
@@ -48,7 +44,7 @@ function Fail([string] $message) {
   exit 1
 }
 if (-not (Test-TrustedFeedUrl $baseUrl)) {
-  Fail "T4CODE_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
+  Fail "N9CODE_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
 }
 
 $terminal = -not [Console]::IsErrorRedirected -and $env:TERM -ne "dumb"
@@ -163,51 +159,51 @@ Step "Finding your release..."
 $rawArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $arch = switch ($rawArch) {
   "AMD64" { "x64" }
-  default { Fail "unsupported architecture $rawArch; t4 release archives support darwin-arm64, linux-x64, and win32-x64" }
+  default { Fail "unsupported architecture $rawArch; n9 release archives support darwin-arm64, linux-x64, and win32-x64" }
 }
 
-$channel = if ($env:T4CODE_CHANNEL) { $env:T4CODE_CHANNEL } else { "stable" }
-$version = $env:T4CODE_VERSION
+$channel = if ($env:N9CODE_CHANNEL) { $env:N9CODE_CHANNEL } else { "stable" }
+$version = $env:N9CODE_VERSION
 if (-not $version) {
   $tagPattern = switch ($channel) {
     "stable" { '^v\d+\.\d+\.\d+$' }
     "nightly" { '^v\d+\.\d+\.\d+-nightly\.\d+\.\d+$' }
     "preview" { '^v\d+\.\d+\.\d+-preview\.\d+\.\d+$' }
-    default { Fail "T4CODE_CHANNEL must be stable, nightly, or preview" }
+    default { Fail "N9CODE_CHANNEL must be stable, nightly, or preview" }
   }
   if ($channel -eq "stable") {
     # Unified Generic Feed manifest is authoritative; legacy release metadata on
     # the same trusted origin remains only as a compatibility fallback.
     $tag = $null
     try {
-      $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/latest-release.json" -Headers @{ "User-Agent" = "t4-install"; "Accept" = "application/json" } }
+      $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/latest-release.json" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
       if ($manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
     } catch {}
     if (-not $tag) {
-      $release = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/$repo/releases/latest" -Headers @{ "User-Agent" = "t4-install"; "Accept" = "application/json" } }
+      $release = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/$repo/releases/latest" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
       $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
     }
   } else {
     $tag = $null
     for ($page = 1; -not $tag -and $page -le 10; $page++) {
-      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "t4-install" } }
+      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "n9-install" } }
       $tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match $tagPattern } | Select-Object -First 1).tag_name
       if (-not $releases) { break }
     }
   }
-  if (-not $tag) { Fail "could not find a $channel release; set T4CODE_VERSION" }
+  if (-not $tag) { Fail "could not find a $channel release; set N9CODE_VERSION" }
   $version = $tag.Substring(1)
 }
 if ($version -match '-preview\.') {
-  Write-Warning "N9 $version is a preview build. Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, and are never offered as updates. Set T4CODE_CHANNEL=stable (the default) for a supported build."
-  if ($channel -ne "preview" -and -not $env:T4CODE_VERSION) {
+  Write-Warning "N9 $version is a preview build. Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, and are never offered as updates. Set N9CODE_CHANNEL=stable (the default) for a supported build."
+  if ($channel -ne "preview" -and -not $env:N9CODE_VERSION) {
     Fail "refusing a preview build that was not explicitly requested"
   }
 }
 
-$stem = "t4-$version-win32-$arch"
+$stem = "n9-$version-win32-$arch"
 $archive = "$stem.zip"
-$versionsDir = Join-Path $t4Home "runtime\versions"
+$versionsDir = Join-Path $n9Home "runtime\versions"
 $targetDir = Join-Path $versionsDir $version
 $marker = Join-Path $targetDir ".install-complete"
 
@@ -226,7 +222,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
-        Fail "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g t4@$version'"
+        Fail "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g n9@$version'"
       }
       throw
     }
@@ -250,7 +246,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     Get-ChildItem (Join-Path $staging $stem) | Move-Item -Destination $staging
     Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
 
-    & (Join-Path $staging "t4.exe") --version | Out-Null
+    & (Join-Path $staging "n9.exe") --version | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "the downloaded executable does not run" }
     Set-Content -Path (Join-Path $staging ".install-complete") -Value $version -NoNewline
 
@@ -267,48 +263,31 @@ New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding $false
 # Full paths, so a target like versions\..\other cannot pass as ours.
 $ownedPrefix = [System.IO.Path]::GetFullPath($versionsDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-$forwardN9 = "@echo off`r`n`"%~dp0n9.cmd`" %*"
-$forwardT4 = "@echo off`r`n`"%~dp0t4.cmd`" %*"
-# What is at $path: empty, ours (runs a version in this home), forward (`n9.cmd` and `t4.cmd`
-# calling each other), or foreign. Never the desktop app's shim or someone else's command.
+# What is at $path: empty, ours (runs a version in this home), or foreign. Never the desktop
+# app's shim or someone else's command.
 function Get-SlotKind([string] $path) {
   if (-not (Test-Path -LiteralPath $path)) { return "empty" }
   # The shim is UTF-8 without a BOM; Windows PowerShell 5.1 reads files as ANSI by default.
   $existing = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
-  if ($existing -eq $forwardN9 -or $existing -eq $forwardT4) { return "forward" }
-  # Only a shim exactly as written here counts; a user's wrapper that also runs t4.exe does not.
+  # Only a shim exactly as written here counts; a user's wrapper that also runs n9.exe does not.
   if (-not ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$')) { return "foreign" }
   $existingTarget = [System.IO.Path]::GetFullPath($Matches[1])
-  # Exactly <version>\t4.exe, never another program inside a version.
+  # Exactly <version>\n9.exe, never another program inside a version.
   if ($existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
-    ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t4\.exe$')) { return "ours" }
+    ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\n9\.exe$')) { return "ours" }
   return "foreign"
 }
-# `n9.cmd` runs the version; `t4.cmd` calls it, so scripts from before the rename keep working.
-# Releases that only know `t4.cmd` leave that forwarding shim alone. Something else at `n9.cmd`
-# keeps `t4.cmd` as the launcher; something else at `t4.cmd` is left alone.
-$n9Shim = Join-Path $binDir "n9.cmd"
-$t4Shim = Join-Path $binDir "t4.cmd"
-$n9Kind = Get-SlotKind $n9Shim
-$t4Kind = Get-SlotKind $t4Shim
-if ($n9Kind -eq "foreign") {
-  if ($t4Kind -eq "foreign") {
-    Fail "another n9.cmd and t4.cmd are already in $binDir. Remove one and run this again, or run $(Join-Path $targetDir 't4.exe') directly."
-  }
-  $command = "t4"
-  $shim = $t4Shim
-} else {
-  $command = "n9"
-  $shim = $n9Shim
+# Something else at `n9.cmd` is left alone.
+$command = "n9"
+$shim = Join-Path $binDir "n9.cmd"
+if ((Get-SlotKind $shim) -eq "foreign") {
+  Fail "another n9.cmd is already in $binDir. Remove it and run this again, or run $(Join-Path $targetDir 'n9.exe') directly."
 }
 # UTF-8 without a BOM: cmd.exe reads the shim as-is, and ASCII would corrupt
 # non-ASCII characters in the user's home path.
-[System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 't4.exe')`" %*", $utf8)
-if ($command -eq "n9" -and $t4Kind -ne "foreign") {
-  [System.IO.File]::WriteAllText($t4Shim, $forwardN9, $utf8)
-}
+[System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 'n9.exe')`" %*", $utf8)
 # Pruning keeps what this shim points at; a background service cannot see $binDir otherwise.
-$launchers = Join-Path $t4Home "runtime\launchers"
+$launchers = Join-Path $n9Home "runtime\launchers"
 $shimPath = (Resolve-Path -LiteralPath $shim).Path
 if (-not ((Test-Path $launchers) -and ((Get-Content $launchers) -contains $shimPath))) {
   [System.IO.File]::AppendAllText($launchers, "$shimPath`r`n", (New-Object System.Text.UTF8Encoding $false))

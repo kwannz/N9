@@ -22,7 +22,7 @@ import {
 } from "./startContext.ts";
 import { ULTRACODE_WORKFLOWS_OFF_NOTICE } from "./ultracode.ts";
 
-// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each start-context sample is a pure injected effect.
+// oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each start-context sample is a pure injected effect.
 const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 const input = (workflow = "process-bug-fix", threadId: unknown = "thread-1") => ({
@@ -383,7 +383,7 @@ describe("stronger model fallback ladder", () => {
 
 describe("dedicated plan mode capability", () => {
   it("disables dedicated plan mode for drivers without a toggle or an explicit off toggle", () => {
-    for (const driver of ["pi", "t4", "muse", "kiro", "fx"]) {
+    for (const driver of ["pi", "n9", "muse", "kiro", "fx"]) {
       expect(supportsDedicatedPlanMode(driver)).toBe(false);
       expect(supportsDedicatedPlanMode(driver, true)).toBe(false);
     }
@@ -400,7 +400,7 @@ describe("dedicated plan mode capability", () => {
       "codex",
       "cursor",
       "pi",
-      "t4",
+      "n9",
       "muse",
       "kiro",
       "fx",
@@ -412,7 +412,7 @@ describe("dedicated plan mode capability", () => {
       fc.property(driverArb, toggleArb, (driver, toggle) => {
         const expected =
           toggle !== false &&
-          (driver === undefined || !["pi", "t4", "muse", "kiro", "fx"].includes(driver));
+          (driver === undefined || !["pi", "n9", "muse", "kiro", "fx"].includes(driver));
         expect(supportsDedicatedPlanMode(driver, toggle)).toBe(expected);
       }),
       { numRuns: 80, seed: 0x51a7_0513 },
@@ -535,7 +535,7 @@ describe("process start guards", () => {
               workflowsEnabled: true,
               providerInstances: {
                 deepseek: {
-                  driver: "t4",
+                  driver: "n9",
                   config: { baseUrl: "https://api.deepseek.com", protocol: "openai" },
                 },
               },
@@ -570,7 +570,7 @@ describe("process start guards", () => {
             workflowsEnabled: true,
             providerInstances: {
               pi: { driver: "pi" },
-              harness: { driver: "t4" },
+              harness: { driver: "n9" },
             },
           }),
           providerSnapshot: (instanceId) =>
@@ -603,13 +603,13 @@ describe("process start guards", () => {
                   runtimeMode: "approval-required",
                   branch: "fix/rate-limit",
                   worktreePath: null,
-                  modelSelection: { instanceId: "claude", model: "t4-harness/deepseek-flash" },
+                  modelSelection: { instanceId: "claude", model: "n9-harness/deepseek-flash" },
                 }),
               settings: Effect.succeed({
                 roleModels: "",
                 workflowsEnabled: true,
                 providerInstances: {
-                  claude: { driver: "t4", config: { baseUrl: "http://x", protocol: "openai" } },
+                  claude: { driver: "n9", config: { baseUrl: "http://x", protocol: "openai" } },
                 },
               }),
               conformanceTier: (question) => {
@@ -710,7 +710,7 @@ describe("process start guards", () => {
             roleModels: "bug-fix: work-a, deepseek-pro",
             workflowsEnabled: true,
             providerInstances: {
-              claude: { driver: "t4", config: { baseUrl: "http://x", protocol: "openai" } },
+              claude: { driver: "n9", config: { baseUrl: "http://x", protocol: "openai" } },
               pi: { driver: "deepseek" },
             },
           }),
@@ -718,7 +718,7 @@ describe("process start guards", () => {
             Effect.succeed({
               models:
                 instanceId === "claude"
-                  ? [{ slug: "work-a" }, { slug: "t4-harness/deepseek-pro" }]
+                  ? [{ slug: "work-a" }, { slug: "n9-harness/deepseek-pro" }]
                   : [{ slug: "deepseek" }],
             }),
           conformanceTier: (question) =>
@@ -735,11 +735,11 @@ describe("process start guards", () => {
         input(),
         lookup({
           settings: Effect.succeed({
-            roleModels: "bug-fix: work-a, t4-harness/deepseek-pro",
+            roleModels: "bug-fix: work-a, n9-harness/deepseek-pro",
             workflowsEnabled: true,
             providerInstances: {
               claude: { driver: "anthropic" },
-              harness: { driver: "t4", config: { baseUrl: "http://x", protocol: "openai" } },
+              harness: { driver: "n9", config: { baseUrl: "http://x", protocol: "openai" } },
             },
           }),
           providerSnapshot: (instanceId) =>
@@ -747,13 +747,13 @@ describe("process start guards", () => {
               models:
                 instanceId === "claude"
                   ? [{ slug: "work-a" }]
-                  : [{ slug: "t4-harness/deepseek-pro" }],
+                  : [{ slug: "n9-harness/deepseek-pro" }],
             }),
           conformanceTier: () => Effect.undefined,
         }),
       );
       expect(enriched.payload).toMatchObject({
-        strongerModel: { instanceId: "harness", model: "t4-harness/deepseek-pro" },
+        strongerModel: { instanceId: "harness", model: "n9-harness/deepseek-pro" },
       });
     }),
   );
@@ -779,7 +779,7 @@ describe("process start guards", () => {
               roleModels: "",
               workflowsEnabled: true,
               providerInstances: {
-                claude: { driver: "t4", config: { baseUrl: "http://x", protocol: "openai" } },
+                claude: { driver: "n9", config: { baseUrl: "http://x", protocol: "openai" } },
               },
             }),
             conformanceTier: () => Effect.succeed("C"),
@@ -802,7 +802,7 @@ describe("process start guards", () => {
             workflowsEnabled: true,
             providerInstances: {
               // No protocol key: the form leaves the default out of the stored config.
-              claude: { driver: "t4", config: { baseUrl: "https://api.deepseek.com" } },
+              claude: { driver: "n9", config: { baseUrl: "https://api.deepseek.com" } },
             },
           }),
           conformanceTier: (question) => {
@@ -885,15 +885,15 @@ describe("process reviewer vendor (D17)", () => {
               workflowsEnabled: true,
               providerInstances: {
                 pi: { driver: "pi" },
-                t4: {
-                  driver: "t4",
+                n9: {
+                  driver: "n9",
                   config: { baseUrl: `https://${host}/v1`, protocol: "openai" },
                 },
               },
             }),
             providerSnapshot: (instanceId) =>
               Effect.succeed({
-                driver: instanceId === "pi" ? "pi" : "t4",
+                driver: instanceId === "pi" ? "pi" : "n9",
                 auth: { endpoint: `https://${host}/v1` },
                 models: [{ slug: model }],
               }),

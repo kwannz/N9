@@ -730,7 +730,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
   },
   {
-    id: "t4-harness",
+    id: "n9-harness",
     title: msg("N9 Harness"),
     to: "/settings/labs",
     scope: "environment-defaults",
@@ -1087,7 +1087,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
     searchTerms: [
       msg({ context: "settings section about creating worktrees" })`Creation`,
-      msg("git submodule init recursive top-level none worktree t4.json"),
+      msg("git submodule init recursive top-level none worktree n9.json"),
     ],
   },
   {
@@ -1582,7 +1582,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Actions"),
     to: "/settings/projects",
     scope: "project-defaults",
-    searchTerms: [msg("commands scripts setup run dev server checkout worktree t4.json import")],
+    searchTerms: [msg("commands scripts setup run dev server checkout worktree n9.json import")],
   },
   {
     id: "project-repositories",
@@ -1636,12 +1636,12 @@ const SETTINGS_SEARCH_ITEMS = [
     wslAvailableOnly: true,
   },
   {
-    id: "t4-connect",
+    id: "n9-connect",
     localEnvironmentOnly: true,
     title: msg("N9 Connect"),
     to: "/settings/access",
     targetId: "connections-environment",
-    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t4 chat")],
+    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit n9 chat")],
     desktopOnly: true,
     cloudOnly: true,
   },

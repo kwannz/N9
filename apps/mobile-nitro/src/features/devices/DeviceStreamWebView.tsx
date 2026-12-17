@@ -150,7 +150,7 @@ function DeviceStreamDocumentView(
     failed.current = true;
     clearBootstrapTimer();
     handlers.current.onInputConnected(false);
-    run.current?.("window.T4DeviceStream?.stop();");
+    run.current?.("window.N9DeviceStream?.stop();");
     setError(message);
     setStatus("error");
   };
@@ -170,7 +170,7 @@ function DeviceStreamDocumentView(
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
-      run.current?.("window.T4DeviceStream?.stop();");
+      run.current?.("window.N9DeviceStream?.stop();");
       handlers.current.onInputConnected(false);
     };
   }, []);
@@ -185,7 +185,7 @@ function DeviceStreamDocumentView(
   }));
 
   const command = (button: keyof DeviceStreamRef) => {
-    run.current?.(`window.T4DeviceStream?.command(${JSON.stringify(button)});`);
+    run.current?.(`window.N9DeviceStream?.command(${JSON.stringify(button)});`);
   };
 
   useImperativeHandle(ref, () => ({

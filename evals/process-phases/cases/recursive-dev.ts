@@ -10,7 +10,7 @@ import {
 import type { ProcessPhaseCase } from "./types.ts";
 
 const twoLayerTask =
-  "Add a `t4 export --format json` subcommand with tests for both the CLI and the serializer.";
+  "Add a `n9 export --format json` subcommand with tests for both the CLI and the serializer.";
 const trivialTask = "Rename the local variable `tmp` to `count` in parser.ts.";
 
 const cases: ReadonlyArray<ProcessPhaseCase> = [

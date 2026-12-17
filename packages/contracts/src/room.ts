@@ -115,6 +115,40 @@ export const RoomMemberThread = Schema.Struct({
 });
 export type RoomMemberThread = typeof RoomMemberThread.Type;
 
+/** Daytime slots in the server's local time; a missed slot is skipped, never caught up. */
+export const RoomHeartbeatPreset = Schema.Literals([
+  "every-4h",
+  "every-2h",
+  "twice-daily",
+  "mornings",
+]);
+export type RoomHeartbeatPreset = typeof RoomHeartbeatPreset.Type;
+
+export const ROOM_HEARTBEAT_FOCUS_MAX_LENGTH = 500;
+
+/** A bot member's periodic look-around: it is woken in each slot while the room is running. */
+export const RoomMemberHeartbeat = Schema.Struct({
+  enabled: Schema.Boolean,
+  preset: RoomHeartbeatPreset,
+  weekdaysOnly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** What the bot should look at first; empty means a general look around. */
+  focus: Schema.optional(Schema.String.check(Schema.isMaxLength(ROOM_HEARTBEAT_FOCUS_MAX_LENGTH))),
+});
+export type RoomMemberHeartbeat = typeof RoomMemberHeartbeat.Type;
+
+/**
+ * Derived, never stored: `stalled` is a run with no provider activity past the stall threshold,
+ * `crashed` is a member whose latest run failed.
+ */
+export const RoomMemberHealth = Schema.Literals([
+  "idle",
+  "working",
+  "waiting",
+  "stalled",
+  "crashed",
+]);
+export type RoomMemberHealth = typeof RoomMemberHealth.Type;
+
 export const RoomMember = Schema.Struct({
   roomId: RoomId,
   memberId: RoomMemberId,
@@ -126,13 +160,31 @@ export const RoomMember = Schema.Struct({
   threads: Schema.Array(RoomMemberThread).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   name: TrimmedNonEmptyString,
   joinedAt: IsoDateTime,
+  heartbeat: Schema.optional(RoomMemberHeartbeat),
+  /** Timeline reads only, like health: the next slot the heartbeat would fire in. */
+  nextHeartbeatAt: Schema.optional(IsoDateTime),
+  /** Timeline reads only; room lists and mutation results omit it. */
+  health: Schema.optional(RoomMemberHealth),
+  lastActivityAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type RoomMember = typeof RoomMember.Type;
 
 export const RoomStopReason = Schema.Literals(["user", "handoff_limit"]);
 export type RoomStopReason = typeof RoomStopReason.Type;
 
-export const RoomDeliveryKind = Schema.Literals(["human", "ask", "tell", "answer"]);
+/**
+ * `heartbeat`, `nudge` and `ask_expired` are server-authored: they never count as handoffs and
+ * carry no other bot's words.
+ */
+export const RoomDeliveryKind = Schema.Literals([
+  "human",
+  "ask",
+  "tell",
+  "answer",
+  "heartbeat",
+  "nudge",
+  "ask_expired",
+]);
 export type RoomDeliveryKind = typeof RoomDeliveryKind.Type;
 
 export const RoomDeliveryStatus = Schema.Literals(["pending", "proposal"]);
@@ -202,6 +254,10 @@ export const RoomOpenAsk = Schema.Struct({
   sourceMessageId: MessageId,
   question: Schema.String,
   createdAt: IsoDateTime,
+  /** Past it the asker is told the ask expired; absent means the default deadline from createdAt. */
+  deadlineAt: Schema.optional(IsoDateTime),
+  /** The askee was reminded once already. */
+  nudged: Schema.optional(Schema.Boolean),
 });
 export type RoomOpenAsk = typeof RoomOpenAsk.Type;
 
@@ -310,7 +366,7 @@ export const RoomSummary = Schema.Struct({
 });
 export type RoomSummary = typeof RoomSummary.Type;
 
-export const RoomTimelineNoticeKind = Schema.Literals(["handoff_limit", "stopped"]);
+export const RoomTimelineNoticeKind = Schema.Literals(["handoff_limit", "stopped", "ask_expired"]);
 export type RoomTimelineNoticeKind = typeof RoomTimelineNoticeKind.Type;
 
 const RoomTimelineMessage = Schema.Struct({
@@ -335,6 +391,17 @@ const RoomTimelineNotice = Schema.Struct({
   text: Schema.String,
 });
 
+/** A bot's status update: information only, it woke nobody and expects no reply. */
+const RoomTimelinePost = Schema.Struct({
+  type: Schema.Literal("post"),
+  order: NonNegativeInt,
+  eventSequence: NonNegativeInt,
+  messageId: MessageId,
+  author: RoomMessageAuthor,
+  text: Schema.String,
+  createdAt: IsoDateTime,
+});
+
 const RoomTimelineProposal = Schema.Struct({
   type: Schema.Literal("proposal"),
   order: NonNegativeInt,
@@ -345,6 +412,7 @@ export const RoomTimelineItem = Schema.Union([
   RoomTimelineMessage,
   RoomTimelineNotice,
   RoomTimelineProposal,
+  RoomTimelinePost,
 ]);
 export type RoomTimelineItem = typeof RoomTimelineItem.Type;
 
@@ -358,7 +426,7 @@ export const RoomTimeline = Schema.Struct({
 });
 export type RoomTimeline = typeof RoomTimeline.Type;
 
-const ROOM_CONTEXT_KIND = "t4-room";
+const ROOM_CONTEXT_KIND = "n9-room";
 const ROOM_CONTEXT_ID = "room-marker";
 
 export const RoomMessageMarker = Schema.Struct({
@@ -448,7 +516,7 @@ export function roomEnvelopePayload(text: string): string {
 export const roomHandoffPausedNotice = (handoffCount: number) =>
   `已移交 ${handoffCount} 次，回复以继续`;
 
-const ROOM_CONTEXT_BLOCK_KIND = "t4-room-context";
+const ROOM_CONTEXT_BLOCK_KIND = "n9-room-context";
 const ROOM_CONTEXT_BLOCK_ID = "room-context-block";
 
 /**
@@ -569,6 +637,20 @@ export const RoomSummonInput = Schema.Struct({
 });
 export type RoomSummonInput = typeof RoomSummonInput.Type;
 
+export const RoomUpdateMemberHeartbeatInput = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+  heartbeat: RoomMemberHeartbeat,
+});
+export type RoomUpdateMemberHeartbeatInput = typeof RoomUpdateMemberHeartbeatInput.Type;
+
+/** Delivers one heartbeat to a bot member now, whatever its schedule says. */
+export const RoomRunHeartbeatNowInput = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+});
+export type RoomRunHeartbeatNowInput = typeof RoomRunHeartbeatNowInput.Type;
+
 export const RoomRemoveMemberInput = Schema.Struct({
   roomId: RoomId,
   memberId: RoomMemberId,
@@ -580,6 +662,8 @@ export const RoomPostMessageInput = Schema.Struct({
   text: Schema.String,
   /** Retrying with the same id returns the first result instead of speaking twice. */
   commandId: Schema.optional(TrimmedNonEmptyString),
+  /** Refuse a stopped or archived room with a `paused` error instead of resuming it. */
+  ifRunning: Schema.optional(Schema.Boolean),
 });
 export type RoomPostMessageInput = typeof RoomPostMessageInput.Type;
 
@@ -653,6 +737,10 @@ export const RoomAskInput = Schema.Struct({
   /** Target bot member's name. */
   target: TrimmedNonEmptyString,
   question: Schema.String.check(Schema.isMinLength(1)),
+  /** Minutes the target has to answer before the ask expires; the room default when omitted. */
+  deadlineMinutes: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(1440)),
+  ),
   /**
    * Folder (project id or name) the target works in for this request; omit for the target's
    * current folder. Naming yourself as target with a different folder moves your work there.

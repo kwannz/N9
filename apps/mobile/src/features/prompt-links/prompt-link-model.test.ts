@@ -11,7 +11,7 @@ describe("promptLinkSearchFromParams", () => {
   it("round-trips decoded route params into the shared parser", () => {
     const search = promptLinkSearchFromParams({
       prompt: "Fix the bug & add tests = done?",
-      repo: ["pingdotgg/t4code", "ignored/second"],
+      repo: ["pingdotgg/n9code", "ignored/second"],
       provider: "codex",
       screen: "NewTask",
     });
@@ -23,8 +23,8 @@ describe("promptLinkSearchFromParams", () => {
         prompt: { text: "Fix the bug & add tests = done?", hiddenCharacters: 0 },
         repository: {
           host: "github.com",
-          path: "pingdotgg/t4code",
-          url: "https://github.com/pingdotgg/t4code",
+          path: "pingdotgg/n9code",
+          url: "https://github.com/pingdotgg/n9code",
         },
         provider: "codex",
         model: null,
@@ -34,7 +34,7 @@ describe("promptLinkSearchFromParams", () => {
 });
 
 describe("stepPendingPromptLink", () => {
-  const waiting = "repo=t4tools%2Ft4code";
+  const waiting = "repo=n9tools%2Fn9code";
 
   it("holds a link on its screen until its target is ready, then resolves it once", () => {
     expect(stepPendingPromptLink(waiting, { screenOnStack: true, ready: false })).toEqual({

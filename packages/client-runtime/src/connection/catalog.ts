@@ -23,7 +23,7 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
     httpBaseUrl: Schema.String,
     wsBaseUrl: Schema.String,
     learned: Schema.optionalKey(Schema.Literal(true)),
-    authorization: Schema.optionalKey(Schema.Literal("t4-connect")),
+    authorization: Schema.optionalKey(Schema.Literal("n9-connect")),
     /**
      * "tailscale" on a learned route the server found on its Tailscale
      * interface. A bare 100.64.0.0/10 address could belong to any VPN.
@@ -33,7 +33,7 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      * Paired with a code minted over N9 Connect. The session is the host's own, but this device
      * holds it for the signed-in account, so signing out or switching accounts removes it.
      */
-    pairedOver: Schema.optionalKey(Schema.Literal("t4-connect")),
+    pairedOver: Schema.optionalKey(Schema.Literal("n9-connect")),
     /**
      * The host's X25519 key from the pairing link's `e2ee` param (unpadded base64url). A route
      * with one sends every request through the encrypted tunnel and never in the clear.

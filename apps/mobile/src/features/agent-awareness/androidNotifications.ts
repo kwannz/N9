@@ -12,7 +12,7 @@ interface AndroidAgentNotifications {
 
 const native =
   Platform.OS === "android"
-    ? requireOptionalNativeModule<AndroidAgentNotifications>("T4AgentNotifications")
+    ? requireOptionalNativeModule<AndroidAgentNotifications>("N9AgentNotifications")
     : null;
 
 export function supportsAndroidAgentNotifications(): boolean {

@@ -3,13 +3,13 @@ import type { PullRequestListInput, PullRequestListResult, ProjectId } from "@n9
 import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { makeState, test, WEB } from "./t4.ts";
+import { makeState, test, WEB } from "./n9.ts";
 
 test(
   "Loading more pull requests keeps a failed environment available for retry",
   WEB,
-  async ({ t4, app, screen, browser }) => {
-    await t4.project("demo");
+  async ({ n9, app, screen, browser }) => {
+    await n9.project("demo");
     const server = startSecondServer(app.baseUrl ?? "");
     try {
       const { host, token } = await server.ready;
@@ -121,7 +121,7 @@ test(
         };
       }, new URL(host).host);
 
-      await t4.open("/settings/connections");
+      await n9.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog");
       await dialog.getByPlaceholder("backend.example.com").fill(host);

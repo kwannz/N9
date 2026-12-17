@@ -12,7 +12,7 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@n9tools/contracts";
-import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolId } from "@n9tools/shared/n9McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@n9tools/shared/toolOutput";
 import {
   changeRequestsClosedBy,
@@ -64,7 +64,7 @@ const changeRequestsMergedByTool = (
   toolName: string | null,
   input: unknown,
 ): ReadonlySet<number> | "any" | undefined => {
-  if (resolveT4McpToolId(toolName) !== "pull_request_merge") return undefined;
+  if (resolveN9McpToolId(toolName) !== "pull_request_merge") return undefined;
   const fields = Predicate.isObject(input)
     ? Predicate.isObject(input.args)
       ? input.args
@@ -264,7 +264,7 @@ export class PullRequestWatchReactor extends Context.Service<
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly sweep: Effect.Effect<void>;
   }
->()("t4/orchestration-v2/PullRequestWatchReactor") {}
+>()("n9/orchestration-v2/PullRequestWatchReactor") {}
 
 export class PullRequestWatchSource extends Context.Service<
   PullRequestWatchSource,
@@ -272,7 +272,7 @@ export class PullRequestWatchSource extends Context.Service<
     PullRequestService.PullRequestService["Service"],
     "detail" | "activity" | "threadComments" | "watchFingerprint" | "invalidate" | "changes"
   >
->()("t4/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
+>()("n9/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
 
 /** @public */
 export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource")(function* (

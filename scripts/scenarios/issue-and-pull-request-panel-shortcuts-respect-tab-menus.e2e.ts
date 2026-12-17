@@ -3,17 +3,17 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "The right-panel shortcuts leave issues and pull requests open behind their tab menus",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const workspaceRoot = await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    const workspaceRoot = await n9.project("demo");
     const projectId = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T4_HOME, app.baseUrl);
+        const client = yield* rpcClient(N9_HOME, app.baseUrl);
         yield* client["server.upsertKeybinding"]({ key: "alt+w", command: "rightPanel.close" });
         const item = yield* client["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
         if (item._tag !== "Some" || item.value.kind !== "snapshot") throw new Error("No snapshot");
@@ -32,7 +32,7 @@ test(
         `/pull-requests?selectedProjectId=${projectId}&repository=example/demo&number=42`,
       ],
     ] as const) {
-      await t4.open(route);
+      await n9.open(route);
       const tab = browser.locator('[data-active-tab="true"]');
       await tab.waitFor();
       await browser.evaluate(() => {

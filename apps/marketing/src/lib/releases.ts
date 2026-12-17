@@ -31,7 +31,7 @@ export interface Release {
 }
 
 function cacheKey(channel: ReleaseChannel) {
-  return `t4code-${channel}-release`;
+  return `n9code-${channel}-release`;
 }
 
 async function fetchJson<T>(url: string): Promise<T> {

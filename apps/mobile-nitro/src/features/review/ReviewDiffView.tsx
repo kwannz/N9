@@ -1,4 +1,4 @@
-import { T4ReviewDiffView } from "app-t4reviewdiff";
+import { N9ReviewDiffView } from "app-n9reviewdiff";
 import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -35,11 +35,11 @@ interface NativeProps extends SharedViewProps {
 
 declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
-    T4ReviewDiffView: { view: T4ReviewDiffView; props: NativeProps };
+    N9ReviewDiffView: { view: N9ReviewDiffView; props: NativeProps };
   }
 }
 
-const NativeReviewDiff = registerView("T4ReviewDiffView", () => new T4ReviewDiffView(), {
+const NativeReviewDiff = registerView("N9ReviewDiffView", () => new N9ReviewDiffView(), {
   ...viewPropsSetters,
   contentInsetTop: (view, value) => {
     view.contentInsetTop = value ?? 0;
@@ -133,7 +133,7 @@ export function ReviewDiffView(
   const codeMetrics = resolveCodeSurfaceMetrics(typography.appearance.codeFontSize);
   const dark = theme.appearance === "dark";
   const insets = useSafeArea("bottom", "top");
-  const [view, setView] = useState<T4ReviewDiffView | null>(null);
+  const [view, setView] = useState<N9ReviewDiffView | null>(null);
   const events = useRef<ReviewDiffEvents>(props);
   // Native events read the latest handlers.
   useEffect(() => {
@@ -179,7 +179,7 @@ export function ReviewDiffView(
     highlightingEvents.current = highlighting;
   });
   // Stable, so a re-render does not detach and re-attach the view's listeners.
-  const [attach] = useState(() => (native: T4ReviewDiffView | null) => {
+  const [attach] = useState(() => (native: N9ReviewDiffView | null) => {
     if (native === null) return;
     setView(native);
     native.setOnVisibleFileChange((fileId) =>

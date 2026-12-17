@@ -15,8 +15,8 @@ import {
   type ServerSettings,
   type ThreadId,
 } from "@n9tools/contracts";
-import { isAgentMcpServerOff, isT4McpServer } from "@n9tools/shared/agentTools";
-import { T4UIKit } from "app-t4uikit";
+import { isAgentMcpServerOff, isN9McpServer } from "@n9tools/shared/agentTools";
+import { N9UIKit } from "app-n9uikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { Atom } from "effect/reactivity";
@@ -24,7 +24,7 @@ import { useRef, useState } from "react";
 import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { threadEnvironment } from "../../state/threads.ts";
@@ -81,9 +81,9 @@ const sheetTargetAtom = Atom.make<(SheetTarget & { readonly session: number }) |
   Atom.keepAlive,
 );
 let sheet: ViewController | undefined;
-let native: T4UIKit | undefined;
+let native: N9UIKit | undefined;
 let sessions = 0;
-const uikit = () => (native ??= new T4UIKit());
+const uikit = () => (native ??= new N9UIKit());
 
 function openMcpSignInSheet(target: SheetTarget) {
   const session = ++sessions;
@@ -142,7 +142,7 @@ function McpSignIn(props: {
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
   const ownServer =
     settings != null &&
-    !isT4McpServer(settings, props.target.server) &&
+    !isN9McpServer(settings, props.target.server) &&
     !props.target.server.includes(".");
   const [url, setUrl] = useState<string | null>(null);
   const callbackUrl = useRef("");
@@ -194,7 +194,7 @@ function McpSignIn(props: {
       setUrl(page);
     }
     setBusy(false);
-    if (!(await t4Platform().openURL(page)))
+    if (!(await n9Platform().openURL(page)))
       setError(mNow(msg("Could not open the sign-in page.")));
   };
   const finish = async () => {

@@ -42,7 +42,7 @@ export function workflowPermissionReminder(input: {
   readonly scale: DynamicWorkflowScaleSuggestion;
 }): string {
   const lines = [
-    "The person allowed dynamic workflows for this task. You may call t4_dynamic_workflow for it without asking permission first; the run's approval card still follows the thread's runtime mode.",
+    "The person allowed dynamic workflows for this task. You may call n9_dynamic_workflow for it without asking permission first; the run's approval card still follows the thread's runtime mode.",
     scaleLine(input.scale),
   ];
   if (input.source === "ultracode") {

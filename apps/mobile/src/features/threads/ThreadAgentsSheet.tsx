@@ -446,7 +446,7 @@ function AgentRow(props: {
         <>
           <Text
             textRole="label"
-            className={cn("shrink-0 font-t4-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
+            className={cn("shrink-0 font-n9-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
           >
             {presentation.statusLabel}
           </Text>

@@ -14,7 +14,7 @@ import {
 } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
-// oxlint-disable t4code/no-mock-soup-in-tests -- 本切片要求验证上下文详情面板在按需 RPC/命令替身下的展开、拆解展示与 /compact、/clear 载荷，隔离真实连接。
+// oxlint-disable n9code/no-mock-soup-in-tests -- 本切片要求验证上下文详情面板在按需 RPC/命令替身下的展开、拆解展示与 /compact、/clear 载荷，隔离真实连接。
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({

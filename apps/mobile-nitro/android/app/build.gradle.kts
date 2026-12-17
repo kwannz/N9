@@ -15,7 +15,7 @@ android {
     versionCode = 1
     versionName = "1.0"
   }
-  sourceSets["main"].jniLibs.srcDir("../../../mobile/modules/t4-terminal/android/src/main/jniLibs")
+  sourceSets["main"].jniLibs.srcDir("../../../mobile/modules/n9-terminal/android/src/main/jniLibs")
   signingConfigs {
     getByName("debug") {
       storeFile = file("debug.keystore")

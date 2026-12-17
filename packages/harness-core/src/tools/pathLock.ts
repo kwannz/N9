@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers, t4code/no-global-process-runtime -- harness-core tools run inside the Pi process, where Effect is not available.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers, n9code/no-global-process-runtime -- harness-core tools run inside the Pi process, where Effect is not available.
 // 职责：按规范路径跨 Pi 进程互斥写工具：从 admit 之前一直持有到 tool_result 重新快照之后。
 // 边界：只管理共享锁根下的锁文件；不解析业务路径，也不认识 Pi 事件。
 // 不变量：同一规范路径至多一个持有者；活着的持有者永不因过期被接管；释放只删除自己 token 的文件；
@@ -11,14 +11,14 @@ import * as NodePath from "node:path";
 
 /**
  * 锁根必须与实例状态目录无关：每个 Pi 实例的 agentDir 不同，用它会让两个实例对同一文件各持一把锁。
- * 优先使用 T4CODE_HOME；否则放在用户主目录而不是 os.tmpdir()，因为 macOS/Electron 的 TMPDIR 按进程族不同。
+ * 优先使用 N9CODE_HOME；否则放在用户主目录而不是 os.tmpdir()，因为 macOS/Electron 的 TMPDIR 按进程族不同。
  */
 export function sharedPathLockRoot(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env.T4CODE_HOME?.trim();
+  const configured = env.N9CODE_HOME?.trim();
   const base =
     configured !== undefined && configured.length > 0
       ? NodePath.resolve(configured)
-      : NodePath.join(NodeOS.homedir(), ".t4");
+      : NodePath.join(NodeOS.homedir(), ".n9");
   return NodePath.join(base, "path-locks");
 }
 

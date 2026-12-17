@@ -58,14 +58,14 @@ it.effect("passes agent pages and their cursors through exactly, even ones shape
   Effect.gen(function* () {
     const pages = yield* makeAcpRegistrySessionPages;
     const agent = makeAgent({
-      "": agentPage(range(1, 257), "t4-sessions-native-page-2"),
-      "t4-sessions-native-page-2": agentPage(["native-258"], null),
+      "": agentPage(range(1, 257), "n9-sessions-native-page-2"),
+      "n9-sessions-native-page-2": agentPage(["native-258"], null),
     });
     assert.deepStrictEqual(yield* listAll(pages, agent.fetch), [
       range(1, 256),
       ["native-257"],
       ["native-258"],
     ]);
-    assert.deepStrictEqual(agent.requested, [undefined, "t4-sessions-native-page-2"]);
+    assert.deepStrictEqual(agent.requested, [undefined, "n9-sessions-native-page-2"]);
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );

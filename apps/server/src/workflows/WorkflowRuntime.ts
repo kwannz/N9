@@ -48,7 +48,7 @@ import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the N9 home. */
-const definitionsOverride = Config.String("T4CODE_WORKFLOWS").pipe(Config.option);
+const definitionsOverride = Config.String("N9CODE_WORKFLOWS").pipe(Config.option);
 
 // An editor saves in several writes, and a save from here is followed by its own file event.
 const RELOAD_SETTLE = "300 millis";
@@ -89,7 +89,7 @@ export class WorkflowDefinitions extends Context.Service<
     /** Take a file away, unless runs still need what it defines. */
     readonly remove: (name: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
   }
->()("t4/workflows/WorkflowRuntime/WorkflowDefinitions") {}
+>()("n9/workflows/WorkflowRuntime/WorkflowDefinitions") {}
 
 const isDefinition = (value: unknown): value is WorkflowDefinition =>
   typeof value === "object" &&
@@ -106,7 +106,7 @@ const isDefinition = (value: unknown): value is WorkflowDefinition =>
   (value as WorkflowDefinition).asks !== null;
 
 // The API is handed to a file as globals, which the whole process shares, so files load one at
-// a time. A load that was given up on still runs, so `T4.workflow` registers with the load whose
+// a time. A load that was given up on still runs, so `N9.workflow` registers with the load whose
 // code calls it, and with none once that load is over.
 const loading = Semaphore.makeUnsafe(1);
 // A file whose top-level code never settles would otherwise hold every later load. Real time,
@@ -178,12 +178,12 @@ const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
 
 const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyArray<unknown>> => {
   const api = await import("./api.ts");
-  const { Duration, Effect: effect, Option: option, Schedule, Schema: schema, ...t4 } = api;
+  const { Duration, Effect: effect, Option: option, Schedule, Schema: schema, ...n9 } = api;
   const workflow = ((...input: Parameters<typeof api.workflow>) => {
     const current = evaluating.getStore();
     if (current === undefined || !current.open) {
       throw new Error(
-        "T4.workflow was called after its file finished loading. Call it at the top of the file.",
+        "N9.workflow was called after its file finished loading. Call it at the top of the file.",
       );
     }
     const definition = api.workflow(...input);
@@ -191,7 +191,7 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     return definition;
   }) as typeof api.workflow;
   Object.assign(globalThis, {
-    T4: { ...t4, workflow },
+    N9: { ...n9, workflow },
     Effect: effect,
     Schema: schema,
     Option: option,
@@ -224,14 +224,14 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
           : undefined;
   if (listed === undefined) {
     throw new Error(
-      "The default export is not a workflow or a list of them. Call T4.workflow(…), or export what it returned.",
+      "The default export is not a workflow or a list of them. Call N9.workflow(…), or export what it returned.",
     );
   }
   return [...new Set([...evaluation.registered, ...listed])];
 };
 
 /**
- * The workflows a file defines: every `T4.workflow(…)` it calls, and any list it exports.
+ * The workflows a file defines: every `N9.workflow(…)` it calls, and any list it exports.
  * `load` tells one loading of a file from the next: Node keeps a module by its address, so the
  * same address would give back the file as it was the first time. `imports` collects the local
  * files it imported, including ones it could not find.
@@ -268,7 +268,7 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
   if (!definitions.every(isDefinition)) {
     return yield* new WorkflowDefinitionsLoadError({
       module,
-      cause: "Something it exports is not a workflow. Export only what `T4.workflow` returned.",
+      cause: "Something it exports is not a workflow. Export only what `N9.workflow` returned.",
     });
   }
   return definitions;
@@ -1198,7 +1198,7 @@ const makeWorkflowProjectBridgeLayer = (
 
 /**
  * The workflow service for this server, and its definition files: those in the `workflows`
- * folder of the N9 home, or wherever `T4CODE_WORKFLOWS` points instead. A file that does not
+ * folder of the N9 home, or wherever `N9CODE_WORKFLOWS` points instead. A file that does not
  * load is reported and never stops the server. Nothing runs until `workflowsEnabled` is on.
  */
 export const layer = Layer.effectContext(

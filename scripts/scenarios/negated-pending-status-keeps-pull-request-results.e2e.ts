@@ -1,9 +1,9 @@
 import { writeFakeCli } from "@n9tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t4.ts";
+import { makeState, runPromise, test, WEB } from "./n9.ts";
 
 const HOST = "forgejo.scenario.invalid";
 const REPOSITORY = "demo/release";
@@ -45,22 +45,22 @@ switch (url.pathname) {
 test(
   "Pasted -status:pending keeps matching pull requests on hosts with local search",
   WEB,
-  async ({ t4, app, screen }) => {
-    const seed = await t4.project("Search fixture");
+  async ({ n9, app, screen }) => {
+    const seed = await n9.project("Search fixture");
     const repository = `${seed}/../release`;
-    writeFakeCli({ directory: `${T4_HOME}/bin`, name: "gt", source: forgejoCli });
+    writeFakeCli({ directory: `${N9_HOME}/bin`, name: "gt", source: forgejoCli });
     await runPromise(run("git", ["clone", "--quiet", seed, repository]));
     await runPromise(
       run("git", ["remote", "set-url", "origin", `https://${HOST}/${REPOSITORY}.git`], {
         cwd: repository,
       }),
     );
-    const added = await runPromise(makeState(T4_HOME).cli(["project", "add", repository]));
+    const added = await runPromise(makeState(N9_HOME).cli(["project", "add", repository]));
     const id = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!id) throw new Error("The fixture project was not added.");
-    t4.trackProject(id);
+    n9.trackProject(id);
 
-    await t4.open(`/pull-requests?host=${HOST}`);
+    await n9.open(`/pull-requests?host=${HOST}`);
     const pull = screen.getByText("Document the release", { exact: true });
     const other = screen.getByText("Fix the parser", { exact: true });
     await pull.waitFor();

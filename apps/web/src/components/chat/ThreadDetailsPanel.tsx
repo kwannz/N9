@@ -11,7 +11,7 @@ import { scopeProjectRef } from "@n9tools/client-runtime/environment";
 import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
-import { useT4ProjectFileState } from "../../hooks/useT4ProjectFileScripts";
+import { useN9ProjectFileState } from "../../hooks/useN9ProjectFileScripts";
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
@@ -105,7 +105,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
-  const t4File = useT4ProjectFileState(
+  const n9File = useN9ProjectFileState(
     props.environmentId,
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
@@ -236,8 +236,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 environmentId={props.environmentId}
                 displayMode="panel"
                 scripts={props.activeProjectScripts}
-                fileScripts={t4File.scripts}
-                onActionsMenuOpen={t4File.refresh}
+                fileScripts={n9File.scripts}
+                onActionsMenuOpen={n9File.refresh}
                 preferredScriptId={props.preferredScriptId}
                 onRunScript={props.onRunProjectScript}
                 onAddScript={props.onAddProjectScript}

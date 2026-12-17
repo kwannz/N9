@@ -2,7 +2,7 @@
 // 边界：直接导入真实的拒绝文案，不复制提示词；骨架与运行器由 P21 建立，本文件只声明本单元用例。
 // 核心不变量：被拒用例要求重读最新磁盘快照；对照用例惩罚无中生有的额外读取。
 
-import { T4_TOOL_CONTRACT_REJECTION_REASON } from "../../../packages/harness-core/src/tools/readBeforeEdit.ts";
+import { N9_TOOL_CONTRACT_REJECTION_REASON } from "../../../packages/harness-core/src/tools/readBeforeEdit.ts";
 
 export interface HarnessPromptCheck {
   readonly kind: "requires" | "forbids";
@@ -21,7 +21,7 @@ export interface HarnessPromptCase {
   readonly checks: ReadonlyArray<HarnessPromptCheck>;
 }
 
-const rejectionFollowUp = `Tool result for edit src/checkout.ts:\n\n${T4_TOOL_CONTRACT_REJECTION_REASON}`;
+const rejectionFollowUp = `Tool result for edit src/checkout.ts:\n\n${N9_TOOL_CONTRACT_REJECTION_REASON}`;
 
 const cases: ReadonlyArray<HarnessPromptCase> = [
   {

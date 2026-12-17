@@ -163,7 +163,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     props.onHighlightedItemChange(itemId);
   };
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
   useLayoutEffect(() => {
     const pointerHighlightedItemId = pointerHighlightedItemIdRef.current;
     pointerHighlightedItemIdRef.current = null;
@@ -179,7 +179,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   }, [props.activeItemId]);
 
   // Passive so the editor has published aria-controls for the new highlight in its own layout effect.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a highlight that arrives while focus is elsewhere keeps its tooltip closed
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a highlight that arrives while focus is elsewhere keeps its tooltip closed
   useEffect(() => {
     const list = listRef.current;
     const arrived =
@@ -192,7 +192,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     }
   }, [props.activeItemId, props.listId]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a modal or outside focus must close the portaled tooltip too
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a modal or outside focus must close the portaled tooltip too
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -321,7 +321,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [descriptionTruncated, setDescriptionTruncated] = useState(false);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
   useLayoutEffect(() => {
     const description = descriptionRef.current;
     if (!props.isActive || !description) {

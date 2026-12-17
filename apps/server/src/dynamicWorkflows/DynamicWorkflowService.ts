@@ -610,7 +610,7 @@ export interface DynamicWorkflowServiceShape {
 export class DynamicWorkflowService extends Context.Service<
   DynamicWorkflowService,
   DynamicWorkflowServiceShape
->()("t4/dynamicWorkflows/DynamicWorkflowService") {}
+>()("n9/dynamicWorkflows/DynamicWorkflowService") {}
 
 type Agents = import("../workflows/WorkflowAgents.ts").WorkflowAgents["Service"];
 

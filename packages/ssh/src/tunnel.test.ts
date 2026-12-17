@@ -119,20 +119,20 @@ describe("ssh tunnel scripts", () => {
       "v1.2.3",
     ]) {
       assert.throws(
-        () => SshTunnel.buildRemoteT4RunnerScript({ archiveVersion }),
+        () => SshTunnel.buildRemoteN9RunnerScript({ archiveVersion }),
         SshTunnel.SshInvalidArchiveVersionError,
         undefined,
         archiveVersion,
       );
     }
     assert.include(
-      SshTunnel.buildRemoteT4RunnerScript(ARCHIVE),
-      "T4_ARCHIVE_VERSION='1.2.3-preview.20260911.4'",
+      SshTunnel.buildRemoteN9RunnerScript(ARCHIVE),
+      "N9_ARCHIVE_VERSION='1.2.3-preview.20260911.4'",
     );
   });
 
   it("names a mirror without its credentials when its download fails", () => {
-    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-ssh-runner-"));
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ssh-runner-"));
     try {
       const bin = NodePath.join(root, "bin");
       NodeFS.mkdirSync(bin);
@@ -143,12 +143,12 @@ describe("ssh tunnel scripts", () => {
         { mode: 0o755 },
       );
       NodeFS.writeFileSync(NodePath.join(bin, "curl"), "#!/bin/sh\nexit 22\n", { mode: 0o755 });
-      const runner = NodePath.join(root, "run-t4.sh");
+      const runner = NodePath.join(root, "run-n9.sh");
       NodeFS.writeFileSync(
         runner,
-        SshTunnel.buildRemoteT4RunnerScript({
+        SshTunnel.buildRemoteN9RunnerScript({
           ...ARCHIVE,
-          releaseBaseUrl: "http://127.0.0.1:4100/t4?token=mirror-secret",
+          releaseBaseUrl: "http://127.0.0.1:4100/n9?token=mirror-secret",
         }),
       );
       const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
@@ -156,7 +156,7 @@ describe("ssh tunnel scripts", () => {
         env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
       });
       assert.notEqual(result.status, 0);
-      assert.include(result.stderr, "127.0.0.1:4100/t4");
+      assert.include(result.stderr, "127.0.0.1:4100/n9");
       assert.notInclude(result.stderr, "mirror-secret");
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
@@ -166,13 +166,13 @@ describe("ssh tunnel scripts", () => {
   it("rejects untrusted SSH release mirrors and aligns script to three architectures", () => {
     assert.throws(
       () =>
-        SshTunnel.buildRemoteT4RunnerScript({
+        SshTunnel.buildRemoteN9RunnerScript({
           ...ARCHIVE,
-          releaseBaseUrl: "https://evil.example/t4",
+          releaseBaseUrl: "https://evil.example/n9",
         }),
       SshTunnel.SshUntrustedReleaseBaseUrlError,
     );
-    const script = SshTunnel.buildRemoteT4RunnerScript(ARCHIVE);
+    const script = SshTunnel.buildRemoteN9RunnerScript(ARCHIVE);
     assert.include(script, "darwin-arm64");
     assert.include(script, "linux-x64");
     assert.include(script, "win32-x64");
@@ -181,12 +181,12 @@ describe("ssh tunnel scripts", () => {
 
   it.each([
     { name: "n9", installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
-    { name: "t4", installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
+    { name: "n9", installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
     { name: "n9", installed: "9.9.9", status: 0, reuses: false },
   ])(
-    "reuses a host t4 only at exactly the requested version: $name v$installed, status $status",
+    "reuses a host n9 only at exactly the requested version: $name v$installed, status $status",
     ({ name, installed, status, reuses }) => {
-      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-ssh-runner-"));
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ssh-runner-"));
       try {
         const bin = NodePath.join(root, "bin");
         NodeFS.mkdirSync(bin);
@@ -198,19 +198,19 @@ describe("ssh tunnel scripts", () => {
           { mode: 0o755 },
         );
         NodeFS.writeFileSync(
-          NodePath.join(bin, "t4"),
-          `#!/bin/sh\ncase "$1" in --version) echo "${name} v${installed}"; exit ${status} ;; *) echo "host t4 $*" ;; esac\n`,
+          NodePath.join(bin, "n9"),
+          `#!/bin/sh\ncase "$1" in --version) echo "${name} v${installed}"; exit ${status} ;; *) echo "host n9 $*" ;; esac\n`,
           { mode: 0o755 },
         );
-        const runner = NodePath.join(root, "run-t4.sh");
-        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT4RunnerScript(ARCHIVE));
+        const runner = NodePath.join(root, "run-n9.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteN9RunnerScript(ARCHIVE));
         const result = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
           encoding: "utf8",
           env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
         });
         if (reuses) {
           assert.equal(result.status, 0);
-          assert.equal(result.stdout, "host t4 serve\n");
+          assert.equal(result.stdout, "host n9 serve\n");
         } else {
           assert.notEqual(result.status, 0);
           assert.include(result.stderr, "has no N9 release archive.");
@@ -248,7 +248,7 @@ describe("ssh tunnel scripts", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-ssh-login-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "n9-ssh-login-" });
         const startupFile = `${directory}/bash-env`;
         const bash = `${directory}/bash`;
         // System profiles can reset HOME. Suppress profile reads while BASH_ENV
@@ -257,7 +257,7 @@ describe("ssh tunnel scripts", () => {
         yield* fs.chmod(bash, 0o755);
         yield* fs.writeFileString(
           startupFile,
-          "if shopt -q login_shell; then export T4_SSH_LOGIN_ENV=loaded; fi\n",
+          "if shopt -q login_shell; then export N9_SSH_LOGIN_ENV=loaded; fi\n",
         );
         const target = { alias: "login-test", hostname: "login-test", username: null, port: null };
         const remoteCommands: string[] = [];
@@ -276,7 +276,7 @@ describe("ssh tunnel scripts", () => {
         );
         yield* fs.writeFileString(
           `${directory}/.zprofile`,
-          "if [[ -o login ]]; then export T4_SSH_LOGIN_ENV=loaded; fi\n",
+          "if [[ -o login ]]; then export N9_SSH_LOGIN_ENV=loaded; fi\n",
         );
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const cases = [
@@ -313,11 +313,11 @@ describe("ssh tunnel scripts", () => {
                 SHELL: shell,
                 BASH_ENV: startupFile,
                 ZDOTDIR: directory,
-                T4_SSH_LOGIN_ENV: "",
+                N9_SSH_LOGIN_ENV: "",
               },
               stdin: {
                 stream: Stream.make(
-                  new TextEncoder().encode('printf "%s:%s" "${T4_SSH_LOGIN_ENV:-missing}" "$1"'),
+                  new TextEncoder().encode('printf "%s:%s" "${N9_SSH_LOGIN_ENV:-missing}" "$1"'),
                 ),
                 endOnDone: true,
               },
@@ -916,7 +916,7 @@ describe("ssh tunnel scripts", () => {
               stderr: Stream.make(new TextEncoder().encode(stderr)),
             });
             if (args.includes("-G")) {
-              return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t4-cm\n");
+              return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/n9-cm\n");
             }
             if (muxCommand === "check") {
               return masterLive
@@ -1026,9 +1026,9 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-stale-pid-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-stale-pid-" });
       const home = `${root}/home`;
-      const fakeServer = `${root}/fake-t4.cjs`;
+      const fakeServer = `${root}/fake-n9.cjs`;
       yield* fs.makeDirectory(home, { recursive: true });
       yield* fs.writeFileString(fakeServer, FAKE_SERVER);
       // Runs the remote command locally under the temp HOME. setsid keeps a launched server alive
@@ -1071,7 +1071,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         holderPort,
         sshAsLocalShell,
         staleId: staleId === "an unrelated process" ? holder.pid : tid,
-        stateDir: `${home}/.t4/ssh-launch/${yield* remoteStateKey(target)}`,
+        stateDir: `${home}/.n9/ssh-launch/${yield* remoteStateKey(target)}`,
       };
     });
 
@@ -1123,7 +1123,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
           "--port",
           "0",
           "--base-dir",
-          `${home}/.t4`,
+          `${home}/.n9`,
         ]),
       );
       const externalPort = Number(
@@ -1142,7 +1142,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
               process.kill(
                 Number(
                   JSON.parse(
-                    NodeFS.readFileSync(`${home}/.t4/userdata/server-runtime.json`, "utf8"),
+                    NodeFS.readFileSync(`${home}/.n9/userdata/server-runtime.json`, "utf8"),
                   ).pid,
                 ),
                 "SIGKILL",
@@ -1172,7 +1172,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
             launcherId,
           ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
         const runtimePid = fs
-          .readFileString(`${home}/.t4/userdata/server-runtime.json`)
+          .readFileString(`${home}/.n9/userdata/server-runtime.json`)
           .pipe(Effect.map((runtime) => Number(JSON.parse(runtime).pid)));
 
         assert.equal((yield* launch("a".repeat(32))).remoteServerKind, "managed");
@@ -1244,10 +1244,10 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
 
 // Reuse decisions live in generated shell, so drive the real launch script in
 // a temporary HOME. Each archive version gets a pre-installed fake runtime
-// whose server writes the default runtime file the way `t4 serve` does.
+// whose server writes the default runtime file the way `n9 serve` does.
 describe("archive launch script", () => {
   const windowsHost = HostProcess.Platform.defaultValue() === "win32";
-  const FAKE_T4 = `const fs = require("node:fs");
+  const FAKE_N9 = `const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
@@ -1357,29 +1357,29 @@ const canBind = (port) =>
   const prepareLaunch = (versions: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-archive-launch-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-archive-launch-" });
       const home = `${root}/home`;
-      const stateDir = `${home}/.t4/ssh-launch/test-state`;
-      const fakeT4 = `${root}/fake-t4.cjs`;
+      const stateDir = `${home}/.n9/ssh-launch/test-state`;
+      const fakeN9 = `${root}/fake-n9.cjs`;
       yield* fs.makeDirectory(stateDir, { recursive: true });
       yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
-      yield* fs.writeFileString(fakeT4, FAKE_T4);
+      yield* fs.writeFileString(fakeN9, FAKE_N9);
       for (const version of versions) {
-        const runtimeDir = `${home}/.t4/runtime/versions/${version}`;
+        const runtimeDir = `${home}/.n9/runtime/versions/${version}`;
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
         // The runner gets only HOME, so `node` would resolve on sh's default PATH, which may not have it.
         yield* fs.writeFileString(
-          `${runtimeDir}/t4`,
-          `#!/bin/sh\nexec '${process.execPath}' '${fakeT4}' '${version}' "$@"\n`,
+          `${runtimeDir}/n9`,
+          `#!/bin/sh\nexec '${process.execPath}' '${fakeN9}' '${version}' "$@"\n`,
         );
-        yield* fs.chmod(`${runtimeDir}/t4`, 0o755);
+        yield* fs.chmod(`${runtimeDir}/n9`, 0o755);
         yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);
       }
       const readManagedPid = fs
         .readFileString(`${stateDir}/pid`)
         .pipe(Effect.map((pid) => Number(pid.trim())));
       const readServerVersion = fs
-        .readFileString(`${home}/.t4/userdata/server-runtime.json`)
+        .readFileString(`${home}/.n9/userdata/server-runtime.json`)
         .pipe(Effect.map((raw) => (JSON.parse(raw) as { serverVersion: string }).serverVersion));
       // Launched servers outlive the script, so stop each PID it recorded.
       const launchedPids = new Set<number>();
@@ -1597,10 +1597,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-stop-zombie-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-stop-zombie-" });
       const home = `${root}/home`;
       const target = { alias: "devbox", hostname: "devbox", username: null, port: null } as const;
-      const stateDir = `${home}/.t4/ssh-launch/${yield* remoteStateKey(target)}`;
+      const stateDir = `${home}/.n9/ssh-launch/${yield* remoteStateKey(target)}`;
       yield* fs.makeDirectory(stateDir, { recursive: true });
       // The shell starts the server, then becomes a sleep that never waits for it.
       const parent = yield* realSpawner.spawn(

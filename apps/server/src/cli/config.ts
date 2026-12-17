@@ -6,7 +6,7 @@ import {
   type SignalExport,
 } from "@n9tools/shared/observability";
 import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { parsePersistedServerObservabilitySettings } from "@n9tools/shared/serverSettings";
 import { DesktopBackendBootstrap, PortSchema } from "@n9tools/contracts";
 import * as Config from "effect/Config";
@@ -102,53 +102,53 @@ const lanFlag = Flag.Boolean("lan").pipe(
   Flag.optional,
 );
 
-export const traceFileConfig = Config.String("T4CODE_TRACE_FILE").pipe(
+export const traceFileConfig = Config.String("N9CODE_TRACE_FILE").pipe(
   Config.option,
   Config.map(Option.getOrUndefined),
 );
-export const traceMaxFilesConfig = Config.Int("T4CODE_TRACE_MAX_FILES").pipe(
+export const traceMaxFilesConfig = Config.Int("N9CODE_TRACE_MAX_FILES").pipe(
   Config.withDefault(10),
 );
 
 const EnvServerConfig = Config.all({
-  logLevel: Config.LogLevel("T4CODE_LOG_LEVEL").pipe(Config.withDefault("Info")),
-  traceMinLevel: Config.LogLevel("T4CODE_TRACE_MIN_LEVEL").pipe(Config.withDefault("Info")),
-  traceTimingEnabled: Config.Boolean("T4CODE_TRACE_TIMING_ENABLED").pipe(Config.withDefault(true)),
+  logLevel: Config.LogLevel("N9CODE_LOG_LEVEL").pipe(Config.withDefault("Info")),
+  traceMinLevel: Config.LogLevel("N9CODE_TRACE_MIN_LEVEL").pipe(Config.withDefault("Info")),
+  traceTimingEnabled: Config.Boolean("N9CODE_TRACE_TIMING_ENABLED").pipe(Config.withDefault(true)),
   traceFile: traceFileConfig,
-  traceMaxBytes: Config.Int("T4CODE_TRACE_MAX_BYTES").pipe(Config.withDefault(10 * 1024 * 1024)),
+  traceMaxBytes: Config.Int("N9CODE_TRACE_MAX_BYTES").pipe(Config.withDefault(10 * 1024 * 1024)),
   traceMaxFiles: traceMaxFilesConfig,
-  traceBatchWindowMs: Config.Int("T4CODE_TRACE_BATCH_WINDOW_MS").pipe(Config.withDefault(1_000)),
-  otlpTracesUrl: Config.String("T4CODE_OTLP_TRACES_URL").pipe(
+  traceBatchWindowMs: Config.Int("N9CODE_TRACE_BATCH_WINDOW_MS").pipe(Config.withDefault(1_000)),
+  otlpTracesUrl: Config.String("N9CODE_OTLP_TRACES_URL").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  otlpMetricsUrl: Config.String("T4CODE_OTLP_METRICS_URL").pipe(
+  otlpMetricsUrl: Config.String("N9CODE_OTLP_METRICS_URL").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  otlpLogsUrl: Config.String("T4CODE_OTLP_LOGS_URL").pipe(
+  otlpLogsUrl: Config.String("N9CODE_OTLP_LOGS_URL").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  otlpExportIntervalMs: Config.Int("T4CODE_OTLP_EXPORT_INTERVAL_MS").pipe(
+  otlpExportIntervalMs: Config.Int("N9CODE_OTLP_EXPORT_INTERVAL_MS").pipe(
     Config.withDefault(10_000),
   ),
-  otlpHeaders: Config.schema(OtlpHeadersFromString, "T4CODE_OTLP_HEADERS").pipe(
+  otlpHeaders: Config.schema(OtlpHeadersFromString, "N9CODE_OTLP_HEADERS").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  otlpProtocol: Config.schema(OtlpProtocol, "T4CODE_OTLP_PROTOCOL").pipe(
+  otlpProtocol: Config.schema(OtlpProtocol, "N9CODE_OTLP_PROTOCOL").pipe(
     Config.withDefault("http/json"),
   ),
-  mode: Config.schema(ServerConfig.RuntimeMode, "T4CODE_MODE").pipe(
+  mode: Config.schema(ServerConfig.RuntimeMode, "N9CODE_MODE").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  port: Config.Port("T4CODE_PORT").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  host: Config.String("T4CODE_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  t4Home: Config.String("T4CODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  port: Config.Port("N9CODE_PORT").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  host: Config.String("N9CODE_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  n9Home: Config.String("N9CODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   devUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  devAllowedOrigins: Config.String("T4CODE_DEV_ALLOWED_ORIGINS").pipe(
+  devAllowedOrigins: Config.String("N9CODE_DEV_ALLOWED_ORIGINS").pipe(
     Config.withDefault(""),
     Config.map((value) =>
       value
@@ -157,38 +157,38 @@ const EnvServerConfig = Config.all({
         .filter((entry) => entry.length > 0),
     ),
   ),
-  noBrowser: Config.Boolean("T4CODE_NO_BROWSER").pipe(
+  noBrowser: Config.Boolean("N9CODE_NO_BROWSER").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  bootstrapFd: Config.Int("T4CODE_BOOTSTRAP_FD").pipe(
+  bootstrapFd: Config.Int("N9CODE_BOOTSTRAP_FD").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  autoBootstrapProjectFromCwd: Config.Boolean("T4CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD").pipe(
+  autoBootstrapProjectFromCwd: Config.Boolean("N9CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  logWebSocketEvents: Config.Boolean("T4CODE_LOG_WS_EVENTS").pipe(
+  logWebSocketEvents: Config.Boolean("N9CODE_LOG_WS_EVENTS").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  tailscaleServeEnabled: Config.Boolean("T4CODE_TAILSCALE_SERVE").pipe(
+  tailscaleServeEnabled: Config.Boolean("N9CODE_TAILSCALE_SERVE").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  tailscaleServePort: Config.Port("T4CODE_TAILSCALE_SERVE_PORT").pipe(
+  tailscaleServePort: Config.Port("N9CODE_TAILSCALE_SERVE_PORT").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  lan: Config.Boolean("T4CODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  requireE2ee: Config.Boolean("T4CODE_REQUIRE_E2EE").pipe(
+  lan: Config.Boolean("N9CODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  requireE2ee: Config.Boolean("N9CODE_REQUIRE_E2EE").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
 });
 
-const DevAuthTokenConfig = Config.Redacted("T4CODE_DEV_AUTH_TOKEN").pipe(
+const DevAuthTokenConfig = Config.Redacted("N9CODE_DEV_AUTH_TOKEN").pipe(
   Config.map((token) => Redacted.make(Redacted.value(token).trim())),
   Config.mapEffect((token) =>
     Redacted.value(token).length === 0 || Redacted.value(token).length >= 32
@@ -345,11 +345,11 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     mode === "web" && devUrl !== undefined ? yield* DevAuthTokenConfig : undefined;
   const explicitBaseDir = resolveOptionPrecedence(
     normalizedFlags.baseDir,
-    Option.fromUndefinedOr(env.t4Home),
+    Option.fromUndefinedOr(env.n9Home),
   ).pipe(Option.filter((value) => value.trim().length > 0));
   const baseDir = yield* resolveBaseDir(
     Option.getOrUndefined(
-      resolveOptionPrecedence(explicitBaseDir, Option.fromUndefinedOr(bootstrap?.t4Home)),
+      resolveOptionPrecedence(explicitBaseDir, Option.fromUndefinedOr(bootstrap?.n9Home)),
     ),
   );
   const rawCwd = Option.isSome(normalizedFlags.cwd)
@@ -373,7 +373,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       (runtime.value.ownerId === undefined ||
         isServerOwnershipHeld(derivedPaths.serverRuntimeStatePath))
     ) {
-      // Bare `n9 pair` prefers a linked worktree's `.t4`, so always name this home.
+      // Bare `n9 pair` prefers a linked worktree's `.n9`, so always name this home.
       const { command: pairCommand } = yield* resolveHostCliCommand("pair", [
         "--base-dir",
         baseDir,
@@ -459,8 +459,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     }),
   );
   // Private networks only, so clients learn a LAN address and prefer it over
-  // N9 Connect. `n9 service install` writes T4CODE_LAN=false for a new
-  // service; one installed before T4CODE_LAN existed keeps listening.
+  // N9 Connect. `n9 service install` writes N9CODE_LAN=false for a new
+  // service; one installed before N9CODE_LAN existed keeps listening.
   const lan = resolveOptionPrecedence(normalizedFlags.lan, Option.fromUndefinedOr(env.lan));
   const privateNetworkOnly =
     Option.isNone(explicitHost) &&
@@ -539,26 +539,26 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     traceMaxBytes: env.traceMaxBytes,
     traceMaxFiles: env.traceMaxFiles,
     // Personal build: trace, metric, and log export stays local; no OTLP receiver is contacted.
-    otlpTracesUrl: T4_HOSTED_SERVICES_ENABLED ? traces?.url : undefined,
-    otlpMetricsUrl: T4_HOSTED_SERVICES_ENABLED ? metrics?.url : undefined,
-    otlpLogsUrl: T4_HOSTED_SERVICES_ENABLED ? logs?.url : undefined,
+    otlpTracesUrl: N9_HOSTED_SERVICES_ENABLED ? traces?.url : undefined,
+    otlpMetricsUrl: N9_HOSTED_SERVICES_ENABLED ? metrics?.url : undefined,
+    otlpLogsUrl: N9_HOSTED_SERVICES_ENABLED ? logs?.url : undefined,
     otlpTracesExport: traces?.export ?? signalExport,
     otlpMetricsExport: metrics?.export ?? signalExport,
     otlpLogsExport: logs?.export ?? signalExport,
-    ...(T4_HOSTED_SERVICES_ENABLED && traces !== undefined
+    ...(N9_HOSTED_SERVICES_ENABLED && traces !== undefined
       ? { otlpTracesSource: traces.source }
       : {}),
-    ...(T4_HOSTED_SERVICES_ENABLED && traces?.variable !== undefined
+    ...(N9_HOSTED_SERVICES_ENABLED && traces?.variable !== undefined
       ? { otlpTracesVariable: traces.variable }
       : {}),
-    ...(T4_HOSTED_SERVICES_ENABLED && metrics !== undefined
+    ...(N9_HOSTED_SERVICES_ENABLED && metrics !== undefined
       ? { otlpMetricsSource: metrics.source }
       : {}),
-    ...(T4_HOSTED_SERVICES_ENABLED && metrics?.variable !== undefined
+    ...(N9_HOSTED_SERVICES_ENABLED && metrics?.variable !== undefined
       ? { otlpMetricsVariable: metrics.variable }
       : {}),
-    ...(T4_HOSTED_SERVICES_ENABLED && logs !== undefined ? { otlpLogsSource: logs.source } : {}),
-    ...(T4_HOSTED_SERVICES_ENABLED && logs?.variable !== undefined
+    ...(N9_HOSTED_SERVICES_ENABLED && logs !== undefined ? { otlpLogsSource: logs.source } : {}),
+    ...(N9_HOSTED_SERVICES_ENABLED && logs?.variable !== undefined
       ? { otlpLogsVariable: logs.variable }
       : {}),
     otelEnvironment: otel,

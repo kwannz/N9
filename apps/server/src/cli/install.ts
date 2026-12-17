@@ -29,7 +29,7 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
   }
 }
 
-/** `<N9 home>/runtime/versions/<version>/t4`: the layout the install scripts and npm launcher share. */
+/** `<N9 home>/runtime/versions/<version>/n9`: the layout the install scripts and npm launcher share. */
 const standaloneRuntime = Effect.gen(function* () {
   const path = yield* Path.Path;
   if (!(yield* HostProcess.IsExecutable)) return Option.none();
@@ -44,7 +44,7 @@ const standaloneRuntime = Effect.gen(function* () {
 
 /**
  * Installs this runtime as the `n9` command the way the install scripts do, replacing only our own
- * launchers: `n9` runs this version and `t4` forwards to it (see {@link syncCliLaunchers}).
+ * launcher (see {@link syncCliLaunchers}).
  */
 export const installCli = Effect.fn("cli.install.install")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -64,12 +64,12 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   // cmd.exe expands `%` and reads the shim in the OEM code page, so such a path would not run.
   if (windows && /[%\u0080-\uffff]/.test(executable)) {
     return yield* new CliInstallError({
-      reason: `An n9.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx t4.`,
+      reason: `An n9.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx n9.`,
     });
   }
   // Absolute, so the PATH hint never adds a folder that changes with the working directory.
   const binDir = path.resolve(
-    environment.T4CODE_INSTALL_BIN_DIR?.trim() || path.join(home, ".local", "bin"),
+    environment.N9CODE_INSTALL_BIN_DIR?.trim() || path.join(home, ".local", "bin"),
   );
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
@@ -82,13 +82,11 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     executable,
     versionsDir,
     // This home's desktop launchers, which install.sh also replaces.
-    alsoOwned: (windows ? ["n9.cmd", "t4.cmd"] : ["n9", "t4"]).map((name) =>
-      path.join(desktopBin, name),
-    ),
+    alsoOwned: [path.join(desktopBin, windows ? "n9.cmd" : "n9")],
   }).pipe(Effect.mapError(failed(`Could not write the launcher in ${binDir}.`)));
   if (synced === undefined) {
     return yield* new CliInstallError({
-      reason: `Another n9 and t4 are already in ${binDir}. Remove one of them, then run this again.`,
+      reason: `Another n9 is already in ${binDir}. Remove it, then run this again.`,
     });
   }
   const { launcher: link, command } = synced;
@@ -199,7 +197,7 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
 });
 
 export const installCommand = Command.make("install").pipe(
-  Command.withDescription("Install this version as the `n9` command (`t4` keeps working)."),
+  Command.withDescription("Install this version as the `n9` command."),
   Command.withHandler(() => installCli().pipe(Effect.flatMap(reportInstalled))),
 );
 
@@ -246,7 +244,7 @@ const isForegroundPs = (output: string) => {
 };
 
 /**
- * A background job (`npx t4 serve &`) that reads the terminal is stopped by the shell, so only
+ * A background job (`npx n9 serve &`) that reads the terminal is stopped by the shell, so only
  * the terminal's foreground process group may prompt. Unknown counts as background.
  */
 export const inTerminalForeground = Effect.gen(function* () {
@@ -273,7 +271,7 @@ export const inTerminalForeground = Effect.gen(function* () {
 });
 
 /**
- * Before a command run through npx, pnpm dlx, or bunx at a terminal, asks to install the `t4`
+ * Before a command run through npx, pnpm dlx, or bunx at a terminal, asks to install the `n9`
  * command. Yes is the default. No, no answer, or a failed install is saved in the N9 home until
  * the next minor release. Returns false when the user quits the prompt, so the command does not run.
  */
@@ -301,18 +299,16 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   if (Option.isNone(runtime)) return true;
   const { runtimeDir } = runtime.value;
 
-  // Any n9 or t4 already installed means no prompt: ours (even when off PATH) or another on PATH.
+  // Any n9 already installed means no prompt: ours (even when off PATH) or another on PATH.
   // Runners put their own cache's node_modules/.bin on PATH, so skip those.
   const windows = platform === "win32";
-  const names = windows ? ["n9.cmd", "n9.exe", "t4.cmd", "t4.exe"] : ["n9", "t4"];
+  const names = windows ? ["n9.cmd", "n9.exe"] : ["n9"];
   const launchers = yield* fs
     .readFileString(path.join(runtimeDir, "launchers"))
     .pipe(Effect.orElseSucceed(() => ""));
   const candidates = [
     ...launchers.split(/\r?\n/).filter((launcher) => path.isAbsolute(launcher)),
-    ...(windows ? ["n9.cmd", "t4.cmd"] : ["n9", "t4"]).map((name) =>
-      path.join(path.dirname(runtimeDir), "bin", name),
-    ),
+    path.join(path.dirname(runtimeDir), "bin", windows ? "n9.cmd" : "n9"),
     ...(environment.PATH ?? environment.Path ?? "")
       .split(windows ? ";" : ":")
       .filter(

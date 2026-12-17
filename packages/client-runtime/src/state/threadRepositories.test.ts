@@ -72,7 +72,7 @@ function checkpoint(
     parentCheckpointId: null,
     ordinalWithinScope: ordinal,
     appRunOrdinal: null,
-    ref: CheckpointRef.make(`refs/t4/${id}`),
+    ref: CheckpointRef.make(`refs/n9/${id}`),
     status: "ready",
     files: [],
     capturedAt: now,

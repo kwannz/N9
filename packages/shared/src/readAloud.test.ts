@@ -56,11 +56,11 @@ it("reads file chips as they show, and bare addresses as a person would say them
   expect(
     readAloudText(
       [
-        "https://github.com/pingdotgg/t4code/pull/35910",
-        "https://github.com/pingdotgg/t4code/commit/7ff4ccb5231f9e0a8d6c4b2e1f0a9b8c7d6e5f4a",
-        "https://github.com/pingdotgg/t4code/blob/main/apps/web/src/index.css#L4",
+        "https://github.com/pingdotgg/n9code/pull/35910",
+        "https://github.com/pingdotgg/n9code/commit/7ff4ccb5231f9e0a8d6c4b2e1f0a9b8c7d6e5f4a",
+        "https://github.com/pingdotgg/n9code/blob/main/apps/web/src/index.css#L4",
         "https://gitlab.com/group/sub/proj/-/merge_requests/7",
-        "<https://t4.codes/docs>",
+        "<https://n9.codes/docs>",
         "https://example.com/api/v2/users?filter=active",
         "[labeled](https://example.com/a/b/c)",
         "<http://[::1]:5173/settings>",
@@ -69,7 +69,7 @@ it("reads file chips as they show, and bare addresses as a person would say them
       true,
     ),
   ).toBe(
-    "t4code pull request 35910, t4code commit 7ff4ccb, index.css in t4code, proj merge request 7, t4.codes/docs, example.com, labeled, [::1]/settings, example.com.",
+    "n9code pull request 35910, n9code commit 7ff4ccb, index.css in n9code, proj merge request 7, n9.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
   expect(
     readAloudText(

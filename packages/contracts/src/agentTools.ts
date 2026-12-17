@@ -12,7 +12,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 /**
  * MCP servers and skill switches that N9 applies to every provider session.
  *
- * A server here is injected into each session next to the built-in `t4-code`
+ * A server here is injected into each session next to the built-in `n9-code`
  * server; N9 never writes a provider's own config files. Servers a provider
  * already loads from its own config keep working untouched.
  */
@@ -25,11 +25,11 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
 const MCP_SERVER_NAME_MAX_CHARS = 48;
 /** N9's own server, which every session already gets. */
-const T4_MCP_SERVER_NAME = "t4-code";
-/** Reserved for N9's own servers: Codex also gets a direct-only `t4-code-direct`. */
+const N9_MCP_SERVER_NAME = "n9-code";
+/** Reserved for N9's own servers: Codex also gets a direct-only `n9-code-direct`. */
 const RESERVED_MCP_SERVER_NAMES: ReadonlySet<string> = new Set([
-  T4_MCP_SERVER_NAME,
-  "t4-code-direct",
+  N9_MCP_SERVER_NAME,
+  "n9-code-direct",
 ]);
 
 export const McpServerName = TrimmedNonEmptyString.check(

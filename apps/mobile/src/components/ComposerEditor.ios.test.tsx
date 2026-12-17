@@ -24,7 +24,7 @@ interface NativeProps {
   readonly onComposerChange: (event: { readonly nativeEvent: NativeEvent }) => void;
 }
 
-// Mirrors the iOS editor's revision and reset bookkeeping (T4ComposerEditorView.setControlledDocumentJson).
+// Mirrors the iOS editor's revision and reset bookkeeping (N9ComposerEditorView.setControlledDocumentJson).
 const native = vi.hoisted(() => ({
   text: "",
   eventCount: 0,
@@ -101,7 +101,7 @@ function emit(value: string, resetGeneration = native.resetGeneration) {
 
 vi.mock("expo", () => ({ requireNativeView: () => NativeView }));
 // Vite resolves the platform-neutral module; the race lives in the iOS editor.
-vi.mock("../native/T4ComposerEditor", () => import("../native/T4ComposerEditor.ios"));
+vi.mock("../native/N9ComposerEditor", () => import("../native/N9ComposerEditor.ios"));
 vi.mock("react-native", () => ({ StyleSheet: { flatten: (style: unknown) => style } }));
 vi.mock("expo-file-system", () => ({
   Directory: class {
@@ -158,7 +158,7 @@ import {
   useComposerDraft,
 } from "../state/use-composer-drafts";
 import { ComposerEditor } from "./ComposerEditor";
-import type { ComposerEditorHandle } from "../native/T4ComposerEditor.types";
+import type { ComposerEditorHandle } from "../native/N9ComposerEditor.types";
 
 const DRAFT_KEY = "environment:thread";
 

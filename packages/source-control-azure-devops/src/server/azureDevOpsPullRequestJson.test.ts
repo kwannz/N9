@@ -266,7 +266,7 @@ describe("what az devops invoke answers with", () => {
             path: "/README.md",
             objectId: "8f8047a49",
             gitObjectType: "blob",
-            content: "# T4Demo\n",
+            content: "# N9Demo\n",
             contentMetadata: {
               contentType: "application/octet-stream",
               encoding: 65001,
@@ -277,7 +277,7 @@ describe("what az devops invoke answers with", () => {
           }),
         ),
       ),
-    ).toEqual({ contents: "# T4Demo\n", isBinary: false });
+    ).toEqual({ contents: "# N9Demo\n", isBinary: false });
   });
 });
 

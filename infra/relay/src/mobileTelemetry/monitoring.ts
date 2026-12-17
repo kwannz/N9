@@ -9,7 +9,7 @@ import { notifierConfig } from "../monitoring.ts";
 import { isPreviewStage } from "../previewStages.ts";
 
 const RUNBOOK_URL =
-  "https://github.com/pingdotgg/t4code/blob/main/docs/operations/05_relay-observability.md#mobile-crashes-and-errors";
+  "https://github.com/pingdotgg/n9code/blob/main/docs/operations/05_relay-observability.md#mobile-crashes-and-errors";
 
 // A new dataset has none of these fields until a report carries them, and an
 // unknown field fails the whole query, so every one has a default.
@@ -310,7 +310,7 @@ export const MobileMonitoring = Effect.fn("MobileMonitoring")(function* (
     dashboard: Output.map(datasets, (names) => {
       const charts = mobileDashboardCharts(names);
       return {
-        name: relayResourceNameForStage("t4-code-mobile-health", stage),
+        name: relayResourceNameForStage("n9-code-mobile-health", stage),
         owner: "X-AXIOM-EVERYONE",
         description: `N9 mobile app crashes and errors. Crashes count JS and native once each. Runbook: ${RUNBOOK_URL}`,
         refreshTime: 300,

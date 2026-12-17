@@ -161,7 +161,7 @@ export function museServeArgs(
 
 export function museInitializeParams(readOnly = false) {
   return {
-    clientInfo: { name: "t4_code", title: "N9", version: "1" },
+    clientInfo: { name: "n9_code", title: "N9", version: "1" },
     capabilities: { requestedCapabilities: readOnly ? [] : ["sessionMcp"] },
   };
 }

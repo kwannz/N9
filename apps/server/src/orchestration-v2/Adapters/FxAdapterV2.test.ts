@@ -160,7 +160,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const replayDir = yield* fileSystem.makeTempDirectoryScoped({
-    prefix: `t4-fx-${input.scenario}-`,
+    prefix: `n9-fx-${input.scenario}-`,
   });
   const statusPath = path.join(replayDir, "status.json");
   const transcript = yield* decodeAcpReplayTranscript(
@@ -313,7 +313,7 @@ describe("FxAdapterV2", () => {
       scenario: "supervised-mode-policy",
       runtimeMode: "approval-required",
       modeOptions: [
-        { id: "_t4/session-mode", value: "auto" },
+        { id: "_n9/session-mode", value: "auto" },
         { id: "mode", value: "auto" },
       ],
       frames: [

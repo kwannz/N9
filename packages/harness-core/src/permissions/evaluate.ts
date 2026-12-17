@@ -4,8 +4,9 @@
 // 不变量（I5）：低于 Full access 时，file-change 的 allow 只可能落在工作区根内且非受保护路径。
 
 import { classifyIrreversibleOperation, type IrreversibleOperation } from "./irreversible.ts";
-import { stricterT4HarnessRuntimeMode, type T4HarnessRuntimeMode } from "./modes.ts";
+import { stricterN9HarnessRuntimeMode, type N9HarnessRuntimeMode } from "./modes.ts";
 import { protectedPathReason } from "./paths.ts";
+import { isReadOnlyShellCommand } from "./readOnlyCommand.ts";
 import { matchingRuleEffects, tighteningRules, type PermissionRuleSet } from "./rules.ts";
 
 export type PermissionAction = "allow" | "ask" | "deny";
@@ -35,6 +36,13 @@ const DEFAULT_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [
   "todo_write",
 ];
 
+/** N9's own room tools: they only reach the N9 server, which enforces membership and mode itself. */
+const N9_ROOM_TOOL_PREFIX = "mcp__n9-code__n9_room_";
+const N9_ROOM_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [`${N9_ROOM_TOOL_PREFIX}members`];
+
+export const isN9RoomToolName = (toolName: string): boolean =>
+  toolName.startsWith(N9_ROOM_TOOL_PREFIX);
+
 export const DEFAULT_FILE_CHANGE_TOOL_NAMES: ReadonlyArray<string> = ["edit", "write"];
 
 const DEFAULT_COMMAND_TOOL_NAMES: ReadonlyArray<string> = [
@@ -58,7 +66,7 @@ export interface PermissionEvaluationInput {
   /** 托管策略上限；与线程模式取更严格者。 */
   readonly managedCeiling?: string | null | undefined;
   readonly workspaceRoot: string;
-  readonly t4HomeDir: string;
+  readonly n9HomeDir: string;
   readonly toolName: string;
   readonly input: unknown;
   /** file-change 工具的写入目标真实路径；解析失败时省略，求值会降为询问。 */
@@ -77,7 +85,7 @@ export interface PermissionEvaluation {
   readonly action: PermissionAction;
   readonly reason: PermissionDecisionReason;
   readonly detail: string;
-  readonly effectiveMode: T4HarnessRuntimeMode;
+  readonly effectiveMode: N9HarnessRuntimeMode;
   readonly kind: PermissionToolKind;
   readonly irreversible?: IrreversibleOperation | undefined;
   readonly protectedReason?: string | undefined;
@@ -98,7 +106,10 @@ export function permissionToolKind(
     "readOnlyToolNames" | "fileChangeToolNames" | "commandToolNames"
   >,
 ): PermissionToolKind {
-  if (includesName(input?.readOnlyToolNames, DEFAULT_READ_ONLY_TOOL_NAMES, toolName)) {
+  if (
+    includesName(input?.readOnlyToolNames, DEFAULT_READ_ONLY_TOOL_NAMES, toolName) ||
+    N9_ROOM_READ_ONLY_TOOL_NAMES.includes(toolName)
+  ) {
     return "read-only";
   }
   if (includesName(input?.fileChangeToolNames, DEFAULT_FILE_CHANGE_TOOL_NAMES, toolName)) {
@@ -123,6 +134,11 @@ function commandTextOf(input: unknown): string | undefined {
     return (args as ReadonlyArray<string>).join(" ");
   }
   return undefined;
+}
+
+function isReadOnlyCommandInput(input: unknown): boolean {
+  const command = commandTextOf(input);
+  return command !== undefined && isReadOnlyShellCommand(command);
 }
 
 function rawWritePathOf(input: unknown): string | undefined {
@@ -166,7 +182,7 @@ function decide(
   action: PermissionAction,
   reason: PermissionDecisionReason,
   input: {
-    readonly effectiveMode: T4HarnessRuntimeMode;
+    readonly effectiveMode: N9HarnessRuntimeMode;
     readonly kind: PermissionToolKind;
     readonly irreversible?: IrreversibleOperation | undefined;
     readonly protectedReason?: string | undefined;
@@ -189,7 +205,7 @@ function decide(
  * 受保护路径 > 模式。allow 规则只作声明保留，永远不能降低模式要求。
  */
 function assess(input: PermissionEvaluationInput): PermissionEvaluation {
-  const effectiveMode = stricterT4HarnessRuntimeMode(input.mode, input.managedCeiling);
+  const effectiveMode = stricterN9HarnessRuntimeMode(input.mode, input.managedCeiling);
   const kind = permissionToolKind(input.toolName, input);
   const irreversible = classifyIrreversibleOperation({
     toolName: input.toolName,
@@ -200,7 +216,7 @@ function assess(input: PermissionEvaluationInput): PermissionEvaluation {
       ? protectedPathReason({
           workspaceRoot: input.workspaceRoot,
           targetRealPath: input.writeTargetRealPath,
-          t4HomeDir: input.t4HomeDir,
+          n9HomeDir: input.n9HomeDir,
           caseInsensitive: input.caseInsensitivePaths,
         })
       : undefined;
@@ -260,7 +276,12 @@ function assess(input: PermissionEvaluationInput): PermissionEvaluation {
       return decide("ask", "mode", base);
     case "auto-accept-edits":
       // 运行模式是硬上限：allow 规则不能把命令或其他动作抬到编辑同级。
-      return kind === "file-change" ? decide("allow", "mode", base) : decide("ask", "mode", base);
+      // Room coordination (ask/tell/post) is a bot's normal work at the edit level.
+      return kind === "file-change" ||
+        isN9RoomToolName(input.toolName) ||
+        (kind === "command" && isReadOnlyCommandInput(input.input))
+        ? decide("allow", "mode", base)
+        : decide("ask", "mode", base);
     case "full-access":
       return decide("allow", "mode", base);
   }
@@ -278,7 +299,7 @@ export function evaluateToolPermission(input: PermissionEvaluationInput): Permis
  * allow 规则不得把这个保守默认降下来，所以求值结果只会更严格。
  */
 export function requiredActionForMode(input: PermissionEvaluationInput): PermissionAction {
-  const effectiveMode = stricterT4HarnessRuntimeMode(input.mode, input.managedCeiling);
+  const effectiveMode = stricterN9HarnessRuntimeMode(input.mode, input.managedCeiling);
   const kind = permissionToolKind(input.toolName, input);
   if (kind === "read-only") return "allow";
   if (
@@ -292,7 +313,7 @@ export function requiredActionForMode(input: PermissionEvaluationInput): Permiss
       ? protectedPathReason({
           workspaceRoot: input.workspaceRoot,
           targetRealPath: input.writeTargetRealPath,
-          t4HomeDir: input.t4HomeDir,
+          n9HomeDir: input.n9HomeDir,
           caseInsensitive: input.caseInsensitivePaths,
         })
       : undefined;

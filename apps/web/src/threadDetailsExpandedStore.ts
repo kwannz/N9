@@ -6,7 +6,7 @@ import { createMemoryStorage } from "./lib/storage";
 
 export type ThreadDetailsExpandableSection = "pullRequests" | "issues";
 
-const THREAD_DETAILS_EXPANDED_KEY_PREFIX = "t4code:thread-details-expanded:v1:";
+const THREAD_DETAILS_EXPANDED_KEY_PREFIX = "n9code:thread-details-expanded:v1:";
 const SECTIONS: ReadonlyArray<ThreadDetailsExpandableSection> = ["pullRequests", "issues"];
 
 const fallbackStorage = createMemoryStorage();

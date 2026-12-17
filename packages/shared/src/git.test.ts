@@ -18,20 +18,20 @@ import {
 
 describe("normalizeGitRemoteUrl", () => {
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
-    expect(normalizeGitRemoteUrl("git@github.com:T4Tools/T4Code.git")).toBe(
-      "github.com/t4tools/t4code",
+    expect(normalizeGitRemoteUrl("git@github.com:N9Tools/N9Code.git")).toBe(
+      "github.com/n9tools/n9code",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/T4Tools/T4Code.git")).toBe(
-      "github.com/t4tools/t4code",
+    expect(normalizeGitRemoteUrl("https://github.com/N9Tools/N9Code.git")).toBe(
+      "github.com/n9tools/n9code",
     );
-    expect(normalizeGitRemoteUrl("ssh://git@github.com/T4Tools/T4Code")).toBe(
-      "github.com/t4tools/t4code",
+    expect(normalizeGitRemoteUrl("ssh://git@github.com/N9Tools/N9Code")).toBe(
+      "github.com/n9tools/n9code",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/T4Tools/T4Code.git?view=compact")).toBe(
-      "github.com/t4tools/t4code",
+    expect(normalizeGitRemoteUrl("https://github.com/N9Tools/N9Code.git?view=compact")).toBe(
+      "github.com/n9tools/n9code",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/T4Tools/T4Code.git#section")).toBe(
-      "github.com/t4tools/t4code",
+    expect(normalizeGitRemoteUrl("https://github.com/N9Tools/N9Code.git#section")).toBe(
+      "github.com/n9tools/n9code",
     );
     expect(normalizeGitRemoteUrl("https://code.example.test/team/%C3%84pp.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:team/Äpp.git"),
@@ -42,11 +42,11 @@ describe("normalizeGitRemoteUrl", () => {
   });
 
   it("preserves nested group paths for providers like GitLab", () => {
-    expect(normalizeGitRemoteUrl("git@gitlab.com:T4Tools/platform/T4Code.git")).toBe(
-      "gitlab.com/t4tools/platform/t4code",
+    expect(normalizeGitRemoteUrl("git@gitlab.com:N9Tools/platform/N9Code.git")).toBe(
+      "gitlab.com/n9tools/platform/n9code",
     );
-    expect(normalizeGitRemoteUrl("https://gitlab.com/T4Tools/platform/T4Code.git")).toBe(
-      "gitlab.com/t4tools/platform/t4code",
+    expect(normalizeGitRemoteUrl("https://gitlab.com/N9Tools/platform/N9Code.git")).toBe(
+      "gitlab.com/n9tools/platform/n9code",
     );
   });
 
@@ -154,12 +154,12 @@ describe("parseOriginUrlFromGitConfig", () => {
       '[remote "upstream"]',
       "\turl = https://github.com/other/repo.git",
       '[remote "origin"]',
-      "\turl = git@github.com:pingdotgg/t4code.git",
+      "\turl = git@github.com:pingdotgg/n9code.git",
       "\tfetch = +refs/heads/*:refs/remotes/origin/*",
       '[branch "main"]',
       "\tremote = origin",
     ].join("\n");
-    expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t4code.git");
+    expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/n9code.git");
   });
 
   it.each(["upstream"])(
@@ -287,7 +287,7 @@ describe("formatGeneratedBranchName", () => {
     expect(
       formatGeneratedBranchName("feat/Add Search", {
         mode: "semantic",
-        prefix: "t4code",
+        prefix: "n9code",
         instructions: "",
       }),
     ).toBe("feat/add-search");

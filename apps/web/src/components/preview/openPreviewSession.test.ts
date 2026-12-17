@@ -39,7 +39,7 @@ const snapshot: PreviewSessionSnapshot = {
   tabId: "tab-1",
   navStatus: {
     _tag: "Loading",
-    url: "https://t4.chat/",
+    url: "https://n9.chat/",
     title: "",
   },
   canGoBack: false,
@@ -78,7 +78,7 @@ describe("openPreviewSession", () => {
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
-        url: "https://t4.chat/",
+        url: "https://n9.chat/",
         profileId: "work",
         viewport: source.viewport,
         runtime: "server",
@@ -126,7 +126,7 @@ describe("openPreviewSession", () => {
         browserProfiles: [{ id: "work", name: "Work", kind: "persistent" }],
       });
       const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
-      const input = { openPreview, threadRef, url: "https://t4.chat/" };
+      const input = { openPreview, threadRef, url: "https://n9.chat/" };
       const open = entryPoint === "session" ? openPreviewSession : openUrlInPreview;
 
       const result = await open(input);
@@ -168,7 +168,7 @@ describe("openUrlInPreview from a link", () => {
       });
 
       if (entryPoint === "link") {
-        await openUrlInPreview({ openPreview, threadRef: sideChatRef, url: "https://t4.chat/" });
+        await openUrlInPreview({ openPreview, threadRef: sideChatRef, url: "https://n9.chat/" });
       } else {
         await openFileInPreview({
           threadRef: sideChatRef,
@@ -203,7 +203,7 @@ describe("openUrlInPreview from a link", () => {
     await openUrlInPreview({
       openPreview: async () => AsyncResult.success(snapshot),
       threadRef,
-      url: "https://t4.chat/",
+      url: "https://n9.chat/",
       background: true,
     });
 

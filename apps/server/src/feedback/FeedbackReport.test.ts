@@ -24,13 +24,13 @@ describe("resolveFeedbackSubject", () => {
   });
 
   it("resolves an unlisted N9 tool under single- or double-underscore prefixes", () => {
-    const tools = ["t4_feedback", "tool_search", "tool_call"];
+    const tools = ["n9_feedback", "tool_search", "tool_call"];
     for (const [name, subject] of [
-      ["mcp_t4-code_tool_search", "tool_search"],
-      ["t4-code_t4_feedback", "t4_feedback"],
-      ["t4-code-direct.tool_call", "tool_call"],
-      ["mcp_t4-code_not_a_tool", "general"],
-      ["t4-code-thread_1_not_a_tool", "general"],
+      ["mcp_n9-code_tool_search", "tool_search"],
+      ["n9-code_n9_feedback", "n9_feedback"],
+      ["n9-code-direct.tool_call", "tool_call"],
+      ["mcp_n9-code_not_a_tool", "general"],
+      ["n9-code-thread_1_not_a_tool", "general"],
     ] as const) {
       expect(resolveFeedbackSubject(name, tools), name).toBe(subject);
     }

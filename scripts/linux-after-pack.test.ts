@@ -9,11 +9,11 @@ import { removeSharedWriteAccess } from "./linux-after-pack.ts";
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("removeSharedWriteAccess", () => {
   it("removes group and other write access from the packed app only", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-after-pack-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-after-pack-"));
     try {
       const appOutDir = NodePath.join(root, "app");
       const modes = {
-        "app/t4code": [0o777, 0o755],
+        "app/n9code": [0o777, 0o755],
         "app/resources.pak": [0o666, 0o644],
         "app/chrome-sandbox": [0o4777, 0o4755],
         "app/resources/app.asar": [0o644, 0o644],

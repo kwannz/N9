@@ -39,7 +39,7 @@
   "bc591349dc46f66c": "N9 will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",
   "cc9d37d7e6b321ea": "Falling back to the Windows backend so N9 can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
-  "22070d95c4c48a61": "Another N9 server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n9 update`. If the older launcher cannot update, run `n9 service uninstall` and optionally reinstall with `n9 service install` from a current CLI. Use `npx t4@latest` if `n9` is missing or outdated, and pass `--base-dir` with the service's N9 home to each command. Then reopen N9. You can also set a separate N9_HOME and pair with the running server.",
+  "1fb8f2496c554c19": "Another N9 server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n9 update`. If the older launcher cannot update, run `n9 service uninstall` and optionally reinstall with `n9 service install` from a current CLI. Use `npx n9@latest` if `n9` is missing or outdated, and pass `--base-dir` with the service's N9 home to each command. Then reopen N9. You can also set a separate N9_HOME and pair with the running server.",
   "9e2cae1cf0540360": [
     "The N9 background service is using this N9 home (PID ",
     ["pid"],

@@ -6,7 +6,7 @@ import {
 import {
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
-  type T4ProjectFile,
+  type N9ProjectFile,
   type ThreadGroup,
   type ThreadId,
 } from "@n9tools/contracts";
@@ -45,7 +45,7 @@ import {
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
-import { peekT4ProjectFile, readT4ProjectFile } from "../lib/t4ProjectFileDefaults";
+import { peekN9ProjectFile, readN9ProjectFile } from "../lib/n9ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -61,7 +61,7 @@ import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
 
-export const LAST_USED_PROJECT_STORAGE_KEY = "t4code:last-used-project:v1";
+export const LAST_USED_PROJECT_STORAGE_KEY = "n9code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
 
 export function readLastUsedProjectKey(): string | null {
@@ -210,7 +210,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
-    const envModeFor = (projectFile: T4ProjectFile | null): DraftThreadEnvMode =>
+    const envModeFor = (projectFile: N9ProjectFile | null): DraftThreadEnvMode =>
       resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(
           targetServerSettings,
@@ -236,7 +236,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         envMode,
         newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
       });
-    // The draft opens without waiting on t4.json: a cold read takes seconds on a loaded host.
+    // The draft opens without waiting on n9.json: a cold read takes seconds on a loaded host.
     // Its workspace default lands afterwards unless the user picked a workspace or sent first.
     const resolveDefaultEnvMode = () => {
       // Environment queries wait for a connection, so an offline machine's file is never read.
@@ -247,8 +247,8 @@ export function createNewThreadHandler(router: AnyRouter) {
           .get(environmentSummaries.connectedEnvironmentIdsAtom)
           .includes(project.environmentId);
       if (!consultProjectFile) return { envMode: envModeFor(null), applyProjectFile: () => {} };
-      const projectFileRead = readT4ProjectFile(project.environmentId, project.workspaceRoot);
-      const cachedProjectFile = peekT4ProjectFile(project.environmentId, project.workspaceRoot);
+      const projectFileRead = readN9ProjectFile(project.environmentId, project.workspaceRoot);
+      const cachedProjectFile = peekN9ProjectFile(project.environmentId, project.workspaceRoot);
       if (cachedProjectFile !== undefined) {
         return { envMode: envModeFor(cachedProjectFile), applyProjectFile: () => {} };
       }

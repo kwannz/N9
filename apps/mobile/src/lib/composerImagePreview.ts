@@ -6,7 +6,7 @@ import { Atom } from "effect/reactivity";
 
 import type { DraftComposerImageAttachment } from "./composerImages";
 
-const PREVIEW_CACHE_DIRECTORY = "t4-composer-previews";
+const PREVIEW_CACHE_DIRECTORY = "n9-composer-previews";
 
 async function materializeDataUrlPreview(id: string, dataUrl: string): Promise<string | null> {
   const comma = dataUrl.indexOf(",");

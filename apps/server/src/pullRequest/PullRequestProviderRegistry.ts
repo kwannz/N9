@@ -12,7 +12,7 @@ export class PullRequestProviderRegistry extends Context.Service<
     readonly get: (kind: SourceControlProviderKind) => Effect.Effect<PullRequestProviderApi | null>;
     readonly loaded: () => ReadonlyArray<PullRequestProviderApi>;
   }
->()("t4/pullRequest/PullRequestProviderRegistry") {}
+>()("n9/pullRequest/PullRequestProviderRegistry") {}
 
 export function fromProviders(
   providers: ReadonlyArray<PullRequestProviderApi>,

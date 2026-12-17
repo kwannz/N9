@@ -27,6 +27,8 @@ import type {
   EnvironmentId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
+  RoomId,
+  RoomSummary,
   ScheduledTask,
   ScheduledTaskId,
   ScheduledTaskThreadMode,
@@ -91,6 +93,8 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { roomEnvironment } from "../rooms/roomAtoms";
+import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
@@ -346,7 +350,7 @@ function WebhookFiltersField({
               <div className="grid min-w-0 flex-1 grid-cols-1">
                 <Input
                   aria-label={gt`Filter ${{ number: index + 1 }} value`}
-                  // oxlint-disable-next-line t4code/no-untranslated-copy -- webhook action values, matched literally
+                  // oxlint-disable-next-line n9code/no-untranslated-copy -- webhook action values, matched literally
                   placeholder={filter.op === "in" ? "opened, reopened" : "opened"}
                   value={filter.value}
                   onChange={(event) => update(index, { value: event.target.value })}
@@ -404,12 +408,14 @@ const RUN_STATUS_LABELS: Record<ScheduledTask["lastRunStatus"], string | Msg> = 
   running: msg({ context: "scheduled task run status" })`Running`,
   succeeded: msg("Succeeded"),
   failed: msg({ context: "scheduled task run status" })`Failed`,
+  skipped: msg({ context: "scheduled task run status" })`Skipped`,
 };
 
 function statusVariant(status: ScheduledTask["lastRunStatus"]) {
   if (status === "failed") return "error";
   if (status === "succeeded") return "success";
   if (status === "running") return "info";
+  if (status === "skipped") return "warning";
   return "outline";
 }
 
@@ -1009,10 +1015,22 @@ function ScheduledTaskRow({
               {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
             </Badge>
           ) : null}
-          {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
+          {task.roomId !== undefined ? (
+            <Badge variant="outline">
+              <T>Posts to a room</T>
+            </Badge>
+          ) : task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
-          {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
+          {task.lastRunError ? (
+            <span
+              className={
+                task.lastRunStatus === "skipped" ? "text-muted-foreground" : "text-destructive"
+              }
+            >
+              {task.lastRunError}
+            </span>
+          ) : null}
         </div>
       }
       control={
@@ -1589,6 +1607,65 @@ function ScheduledTaskDestination({
   );
 }
 
+function ScheduledTaskRoomField({
+  environmentId,
+  roomId,
+  disabled,
+  onChange,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly roomId: RoomId | null;
+  readonly disabled: boolean;
+  readonly onChange: (room: RoomSummary | null) => void;
+}) {
+  const gt = useGT();
+  const roomsLabsEnabled = useRoomsLabsEnabled();
+  const roomsQuery = useEnvironmentQuery(
+    roomsLabsEnabled ? roomEnvironment.list({ environmentId, input: {} }) : null,
+  );
+  const rooms = (roomsQuery.data?.rooms ?? []).filter(
+    (summary) => summary.room.archivedAt === null || summary.room.id === roomId,
+  );
+  if (rooms.length === 0 && roomId === null) return null;
+  const current = rooms.find((summary) => summary.room.id === roomId);
+  return (
+    <Field label={gt`Room`} htmlFor="scheduled-task-room">
+      <Select
+        value={roomId ?? NO_ROOM}
+        onValueChange={(value) =>
+          onChange(rooms.find((summary) => summary.room.id === value) ?? null)
+        }
+      >
+        <SelectTrigger size="sm" id="scheduled-task-room" disabled={disabled}>
+          <SelectValue>
+            {roomId === null ? gt`No room` : (current?.room.name ?? gt`Room ${{ id: roomId }}`)}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          <SelectItem value={NO_ROOM}>{gt`No room`}</SelectItem>
+          {rooms.map((summary) => (
+            <SelectItem key={summary.room.id} value={summary.room.id} label={summary.room.name}>
+              <span className="block truncate" dir={textDirection(summary.room.name)}>
+                {summary.room.name}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+      {roomId !== null ? (
+        <p className="text-sm text-muted-foreground">
+          <T>
+            Each run posts the prompt into this room as you. A run is skipped while the room is
+            stopped or archived.
+          </T>
+        </p>
+      ) : null}
+    </Field>
+  );
+}
+
+const NO_ROOM = "none";
+
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
@@ -1662,6 +1739,7 @@ function ScheduledTaskEditorForm({
         project.id === task?.projectId,
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+  const [roomId, setRoomId] = useState<RoomId | null>(task?.roomId ?? null);
   const submissionPending = useRef(false);
   const editingTaskMissing =
     draft.editingId !== null &&
@@ -1747,7 +1825,7 @@ function ScheduledTaskEditorForm({
     if (
       !draft.title.trim() ||
       !draft.prompt.trim() ||
-      !projects.some((project) => project.id === selectedProjectId) ||
+      (roomId === null && !projects.some((project) => project.id === selectedProjectId)) ||
       selection === null
     ) {
       reportFailure(gt`Scheduled task is incomplete`, gt`Add a title, prompt, project, and model.`);
@@ -1811,6 +1889,7 @@ function ScheduledTaskEditorForm({
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
       ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      ...(roomId !== null ? { roomId } : task?.roomId !== undefined ? { roomId: null } : {}),
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -1938,24 +2017,42 @@ function ScheduledTaskEditorForm({
             />
           </Field>
 
-          <ScheduledTaskDestination
+          <ScheduledTaskRoomField
             environmentId={environmentId}
-            projectId={selectedProjectId}
-            threadId={draft.threadId ? (draft.threadId as ThreadId) : null}
-            threadMode={draft.threadMode}
-            // Without thread modes there is no way back to a new thread each run, so stay read-only.
-            disabled={saving || !connected || !offersThreadModes}
-            onSelect={(threadId) => setDraft((current) => ({ ...current, threadId }))}
-            onThreadModeChange={
-              offersThreadModes
-                ? (threadMode) =>
-                    setDraft((current) => ({
-                      ...(threadMode === "new_thread" ? unbindDraftFromThread(current) : current),
-                      threadMode,
-                    }))
-                : undefined
-            }
+            roomId={roomId}
+            disabled={saving || !connected}
+            onChange={(room) => {
+              setRoomId(room?.room.id ?? null);
+              if (room !== null) {
+                setDraft((current) => ({
+                  ...unbindDraftFromThread(current),
+                  threadMode: "new_thread",
+                  projectId: room.room.projectId,
+                }));
+              }
+            }}
           />
+
+          {roomId === null ? (
+            <ScheduledTaskDestination
+              environmentId={environmentId}
+              projectId={selectedProjectId}
+              threadId={draft.threadId ? (draft.threadId as ThreadId) : null}
+              threadMode={draft.threadMode}
+              // Without thread modes there is no way back to a new thread each run, so stay read-only.
+              disabled={saving || !connected || !offersThreadModes}
+              onSelect={(threadId) => setDraft((current) => ({ ...current, threadId }))}
+              onThreadModeChange={
+                offersThreadModes
+                  ? (threadMode) =>
+                      setDraft((current) => ({
+                        ...(threadMode === "new_thread" ? unbindDraftFromThread(current) : current),
+                        threadMode,
+                      }))
+                  : undefined
+              }
+            />
+          ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={gt`Project`} htmlFor="scheduled-task-project">
@@ -2470,7 +2567,7 @@ function ScheduledTaskEditorForm({
               <Field label={gt`Gate script`} hint={gt`optional`} htmlFor="scheduled-task-gate">
                 <Input
                   id="scheduled-task-gate"
-                  // oxlint-disable-next-line t4code/no-untranslated-copy -- example shell command
+                  // oxlint-disable-next-line n9code/no-untranslated-copy -- example shell command
                   placeholder='test -n "$(git status --porcelain)"'
                   value={draft.gateScript}
                   onChange={(event) =>

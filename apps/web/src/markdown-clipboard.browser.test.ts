@@ -25,10 +25,10 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "bare web addresses that URL normalization rewrites",
       plain:
-        "See https://t4.codes, https://de.wikipedia.org/wiki/Straße, https://T4.CODES/docs, https://t4.codes:443/docs, http://t4.codes:80/docs, https://t4.codes?q=1, and https://t4.codes#top.",
-      html: '<p>See <a href="https://t4.codes/">https://t4.codes</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://t4.codes/docs">https://T4.CODES/docs</a>, <a href="https://t4.codes/docs">https://t4.codes:443/docs</a>, <a href="http://t4.codes/docs">http://t4.codes:80/docs</a>, <a href="https://t4.codes/?q=1">https://t4.codes?q=1</a>, and <a href="https://t4.codes/#top">https://t4.codes#top</a>.</p>',
+        "See https://n9.codes, https://de.wikipedia.org/wiki/Straße, https://N9.CODES/docs, https://n9.codes:443/docs, http://n9.codes:80/docs, https://n9.codes?q=1, and https://n9.codes#top.",
+      html: '<p>See <a href="https://n9.codes/">https://n9.codes</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://n9.codes/docs">https://N9.CODES/docs</a>, <a href="https://n9.codes/docs">https://n9.codes:443/docs</a>, <a href="http://n9.codes/docs">http://n9.codes:80/docs</a>, <a href="https://n9.codes/?q=1">https://n9.codes?q=1</a>, and <a href="https://n9.codes/#top">https://n9.codes#top</a>.</p>',
       expected:
-        "See https://t4.codes, https://de.wikipedia.org/wiki/Straße, https://T4.CODES/docs, https://t4.codes:443/docs, http://t4.codes:80/docs, https://t4.codes?q=1, and https://t4.codes#top.",
+        "See https://n9.codes, https://de.wikipedia.org/wiki/Straße, https://N9.CODES/docs, https://n9.codes:443/docs, http://n9.codes:80/docs, https://n9.codes?q=1, and https://n9.codes#top.",
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);

@@ -14,7 +14,7 @@ export const browserApiCorsAllowedHeaders = [
 ] as const;
 export const browserApiCorsExposedHeaders = ["etag"] as const;
 
-export const DESKTOP_RENDERER_ORIGINS = ["t4code://app", "t4code-dev://app"] as const;
+export const DESKTOP_RENDERER_ORIGINS = ["n9code://app", "n9code-dev://app"] as const;
 
 /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */
 export const MCP_HTTP_PATH = "/mcp";

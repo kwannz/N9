@@ -12,7 +12,7 @@ import {
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
   ServerSettings,
-  type T4ProjectFile,
+  type N9ProjectFile,
   type ServerSettingsPatch,
 } from "@n9tools/contracts";
 import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
@@ -165,7 +165,7 @@ export function resolveScopedSettingsTargets(
   scope: ResolvedSettingsScope,
   connectedEnvironments: readonly ScopedSettingsEnvironment[],
   // A member absent here has no file tier yet; null is a missing or invalid file.
-  projectFiles?: ReadonlyMap<string, T4ProjectFile | null>,
+  projectFiles?: ReadonlyMap<string, N9ProjectFile | null>,
 ): readonly ScopedSettingsTarget[] {
   const byId = new Map(
     connectedEnvironments.map((environment) => [environment.environmentId, environment]),
@@ -254,8 +254,8 @@ export function scopedSettingsSource(
     ? "mixed"
     : sources.has("project")
       ? "project"
-      : sources.has("t4.json")
-        ? "t4.json"
+      : sources.has("n9.json")
+        ? "n9.json"
         : "environment";
 }
 

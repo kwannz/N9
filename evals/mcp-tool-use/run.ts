@@ -151,7 +151,7 @@ type PricedModel = keyof typeof PRICES;
 const PROXY_SHELL_MODELS = ["gpt-6-luna", "gpt-6.1-terra"] as const;
 type ShellModel = PricedModel | (typeof PROXY_SHELL_MODELS)[number];
 const isPricedModel = (model: ShellModel): model is PricedModel => model in PRICES;
-const T4_PREFIX = "mcp__t4-code__";
+const N9_PREFIX = "mcp__n9-code__";
 const RUNTIME_MARKER = "<runtime_info>";
 const TOOL_LOADED = "Tool loaded.";
 
@@ -206,7 +206,7 @@ const PriorToolCall = Schema.Struct({
   tool: Schema.String,
   input: Schema.Unknown,
   /**
-   * For a device tool or t4_background_wait, `"default"` runs the call on the world's devices or
+   * For a device tool or n9_background_wait, `"default"` runs the call on the world's devices or
    * background tasks for N9's result.
    */
   result: Schema.Unknown,
@@ -259,7 +259,7 @@ const McpToolUseExpect = Schema.Struct({
   /** First calls of these tools happen in this order. */
   order: Schema.optional(Schema.Array(Schema.String)),
   /**
-   * One `args`-style value per new top-level thread the agent asks for, by `t4_thread_launch` or a
+   * One `args`-style value per new top-level thread the agent asks for, by `n9_thread_launch` or a
    * `create_threads` entry. Each matches a different thread's request; no other thread is asked for.
    */
   newThreads: Schema.optional(Schema.Array(Schema.Unknown)),
@@ -322,7 +322,7 @@ const McpToolUseWorld = Schema.StructWithRest(
     status: Schema.optional(Schema.String),
     /**
      * The thread's working directory, in place of the template's, which is a worktree named
-     * `t4code`. A model reads that name as N9's own source, so a case that turns on whether
+     * `n9code`. A model reads that name as N9's own source, so a case that turns on whether
      * the project is N9 names an ordinary directory here.
      */
     cwd: Schema.optional(Schema.String),
@@ -361,14 +361,14 @@ const McpToolUseWorld = Schema.StructWithRest(
     deviceOwners: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /**
      * Task IDs of the background commands and Monitors still running on the agent's Claude
-     * session. With them, N9's own t4_background_wait handler answers from this world.
+     * session. With them, N9's own n9_background_wait handler answers from this world.
      */
     backgroundTasks: Schema.optional(Schema.Array(Schema.String)),
     /** The world's `prs`, bottom first, form one native stack with this number. */
     stack: Schema.optional(Schema.Number),
     /**
      * Other threads whose running turn waits on a live question (Claude's AskUserQuestion), by id.
-     * Their reads, sends and t4_pending_request calls answer from it until the agent answers.
+     * Their reads, sends and n9_pending_request calls answer from it until the agent answers.
      */
     pendingQuestions: Schema.optional(
       Schema.Record(
@@ -406,7 +406,7 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** false: the project is on no forge N9 reads, so N9 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
-    /** True: Labs → Workflows is on and the thread passed C11, so N9 lists t4_dynamic_workflow. */
+    /** True: Labs → Workflows is on and the thread passed C11, so N9 lists n9_dynamic_workflow. */
     dynamicWorkflows: Schema.optional(Schema.Boolean),
     /** P77: the per-turn permission note N9 appends to a human message that allows workflows. */
     workflowPermission: Schema.optional(
@@ -513,7 +513,7 @@ const toolResult = (id: string, content: unknown): Block => ({
 });
 const texts = (content: typeof Content.Type) =>
   typeof content === "string" ? [content] : content.flatMap((block) => block.text ?? []);
-const isT4Name = (name: string) => name.startsWith(T4_PREFIX) || name.startsWith("mcp__t4_code__");
+const isN9Name = (name: string) => name.startsWith(N9_PREFIX) || name.startsWith("mcp__n9_code__");
 const hasTool = (tools: ReadonlyArray<ApiTool>, name: string) =>
   tools.some((tool) => tool.name === name);
 
@@ -531,12 +531,12 @@ const CODEX_NAMES: Readonly<Record<string, string>> = {
 };
 export const normalizeToolName = (name: string) => {
   const bare = name.slice(name.lastIndexOf(".") + 1);
-  return isT4Name(bare)
-    ? bare.slice(T4_PREFIX.length)
+  return isN9Name(bare)
+    ? bare.slice(N9_PREFIX.length)
     : (CODEX_NAMES[bare] ?? bare.slice(bare.lastIndexOf("_") + 1));
 };
 export const normalizeToolInput = (name: string, input: unknown) => {
-  const decode = t4InputDecoders.get(normalizeToolName(name));
+  const decode = n9InputDecoders.get(normalizeToolName(name));
   if (decode !== undefined) return Option.getOrElse(decode(input), () => input);
   return normalizeToolName(name) === "Bash" && isRecord(input)
     ? { ...input, command: input.command ?? input.cmd }
@@ -547,7 +547,7 @@ export const normalizeToolInput = (name: string, input: unknown) => {
 
 // McpHttpServer advertises each tool's JSON schema, and Claude Code passes the MCP name,
 // description, and schema through unchanged.
-const t4SourceTools: ReadonlyArray<Tool.Any> = [
+const n9SourceTools: ReadonlyArray<Tool.Any> = [
   OrchestratorToolkit,
   ThreadToolkit,
   AttachmentToolkit,
@@ -567,16 +567,16 @@ const t4SourceTools: ReadonlyArray<Tool.Any> = [
   DynamicWorkflowToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
-const t4InputDecoders = new Map(
-  t4SourceTools.map((tool) => [
+const n9InputDecoders = new Map(
+  n9SourceTools.map((tool) => [
     tool.name,
     Schema.decodeUnknownOption(
       Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
     ),
   ]),
 );
-const t4Tools: ReadonlyArray<ApiTool> = t4SourceTools.map((tool) => ({
-  name: `${T4_PREFIX}${tool.name}`,
+const n9Tools: ReadonlyArray<ApiTool> = n9SourceTools.map((tool) => ({
+  name: `${N9_PREFIX}${tool.name}`,
   description: Tool.getDescription(tool) ?? "",
   input_schema: advertisedJsonSchema(tool),
 }));
@@ -590,25 +590,25 @@ const decodePreviewError = Schema.decodeUnknownOption(PreviewAutomationError);
 const previewFailure = (mock: unknown) => Option.getOrUndefined(decodePreviewError(mock));
 const enabledWhen = (predicate: () => boolean) =>
   new Set(
-    t4SourceTools
+    n9SourceTools
       .filter(
         (tool) => Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) === predicate,
       )
-      .map((tool) => `${T4_PREFIX}${tool.name}`),
+      .map((tool) => `${N9_PREFIX}${tool.name}`),
   );
 // Claude Code loads a tool whose `_meta` sets anthropic/alwaysLoad up front instead of deferring it.
 const alwaysLoaded = new Set(
-  t4SourceTools
+  n9SourceTools
     .filter((tool) => {
       const meta = Context.getOrUndefined(tool.annotations, Tool.Meta);
       return meta !== undefined && meta["anthropic/alwaysLoad"] === true;
     })
-    .map((tool) => `${T4_PREFIX}${tool.name}`),
+    .map((tool) => `${N9_PREFIX}${tool.name}`),
 );
 // Refs whose request_secret takes `value` save a secret the user already pasted, with no card.
-export const savesPastedSecrets = t4Tools.some(
+export const savesPastedSecrets = n9Tools.some(
   (tool) =>
-    tool.name === `${T4_PREFIX}request_secret` &&
+    tool.name === `${N9_PREFIX}request_secret` &&
     isRecord(tool.input_schema) &&
     isRecord(tool.input_schema.properties) &&
     "value" in tool.input_schema.properties,
@@ -632,20 +632,20 @@ export const ARMS = ["tools", "raw"] as const;
 export type Arm = (typeof ARMS)[number];
 const forgeToolNames = new Set(
   [PullRequestsToolkit, IssuesToolkit].flatMap((toolkit) =>
-    Object.values(toolkit.tools).map((tool: Tool.Any) => `${T4_PREFIX}${tool.name}`),
+    Object.values(toolkit.tools).map((tool: Tool.Any) => `${N9_PREFIX}${tool.name}`),
   ),
 );
 /** N9's text for an arm: `raw` drops the PR linking block that names N9's PR tools. */
 const forArm = (value: string, arm: Arm | undefined) =>
   arm === "raw" ? value.replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
-const visibleT4Tools = (options: {
+const visibleN9Tools = (options: {
   readonly subagent?: boolean;
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
   readonly dynamicWorkflows?: boolean;
   readonly arm?: Arm;
 }) =>
-  t4Tools.filter(
+  n9Tools.filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
@@ -674,7 +674,7 @@ const claudeQueryOptions = (
     nativeThreadId: "mcp-tool-use-eval",
     resume: false,
     cwd: null,
-    mcpServers: { "t4-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+    mcpServers: { "n9-code": { type: "http", url: "http://127.0.0.1/mcp" } },
     agentFeedback,
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
@@ -683,7 +683,7 @@ const claudeQueryOptions = (
 };
 
 /** Text N9 appends to Claude Code's system prompt. Delegated children get the same text. */
-export const t4SystemAppend = (
+export const n9SystemAppend = (
   model: Model,
   device = true,
   browser = true,
@@ -700,7 +700,7 @@ export const t4SystemAppend = (
  * The context N9's SubagentStart hooks give a native subagent, which gets none of the append.
  * Empty when N9 registers no such hook.
  */
-export const t4SubagentContext = async (model: Model, device = true, browser = true) => {
+export const n9SubagentContext = async (model: Model, device = true, browser = true) => {
   const hooks = (claudeQueryOptions(model, device, browser).hooks?.SubagentStart ?? []).flatMap(
     (m) => m.hooks,
   );
@@ -730,14 +730,14 @@ export const t4SubagentContext = async (model: Model, device = true, browser = t
  * descriptions and schemas (loaded on demand here, sent up front by harnesses without
  * deferred tools). Tokens are estimated at 4 characters each.
  */
-const t4ContextReport = (model: Model) => {
+const n9ContextReport = (model: Model) => {
   const size = (chars: number) => `${chars} chars (~${Math.round(chars / 4)} tokens)`;
-  const descriptions = t4Tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
-  const schemas = JSON.stringify(t4Tools).length;
+  const descriptions = n9Tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
+  const schemas = JSON.stringify(n9Tools).length;
   return [
-    `- N9 context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, { browser: true, device: true })) : t4SystemAppend(model)).length)}`,
+    `- N9 context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, { browser: true, device: true })) : n9SystemAppend(model)).length)}`,
     `tool descriptions ${size(descriptions)}`,
-    `full tool schemas ${size(schemas)} across ${t4Tools.length} tools.`,
+    `full tool schemas ${size(schemas)} across ${n9Tools.length} tools.`,
   ].join(", ");
 };
 
@@ -785,7 +785,7 @@ export const buildBase = (
     readonly arm?: Arm;
   },
 ) => {
-  const t4 = visibleT4Tools(options);
+  const n9 = visibleN9Tools(options);
   const firstAssistant = template.messages.findIndex((message) => message.role === "assistant");
   const head = template.messages.slice(0, firstAssistant === -1 ? undefined : firstAssistant);
   const systemTexts = [
@@ -804,10 +804,10 @@ export const buildBase = (
     options.dynamicWorkflows === true && name.toLowerCase().endsWith("workflow");
   const nativeDeferred = deferredList
     .split("\n")
-    .filter((name) => name && !isT4Name(name) && !isNativeWorkflow(name));
+    .filter((name) => name && !isN9Name(name) && !isNativeWorkflow(name));
   const names = [
     ...nativeDeferred,
-    ...t4.filter((tool) => !alwaysLoaded.has(tool.name)).map((tool) => tool.name),
+    ...n9.filter((tool) => !alwaysLoaded.has(tool.name)).map((tool) => tool.name),
   ]
     .toSorted()
     .join("\n");
@@ -815,7 +815,7 @@ export const buildBase = (
   const append = options.nativeSubagent
     ? ""
     : forArm(
-        t4SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
+        n9SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
         options.arm,
       );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
@@ -858,12 +858,12 @@ export const buildBase = (
       date: /Today's date is ([\d-]+)/.exec(reminders.join("\n"))?.[1],
     },
     nativeTools: [
-      ...template.tools.filter((tool) => !isT4Name(tool.name) && !isNativeWorkflow(tool.name)),
-      ...t4.filter((tool) => alwaysLoaded.has(tool.name)),
+      ...template.tools.filter((tool) => !isN9Name(tool.name) && !isNativeWorkflow(tool.name)),
+      ...n9.filter((tool) => alwaysLoaded.has(tool.name)),
     ],
     /** Tools ToolSearch loads: N9 tools from source, and native tools the template only names. */
-    t4,
-    deferred: [...t4, ...nativeDeferred.map((name) => ({ name, ...nativeSchema(name) }))],
+    n9,
+    deferred: [...n9, ...nativeDeferred.map((name) => ({ name, ...nativeSchema(name) }))],
   };
 };
 
@@ -893,13 +893,13 @@ const buildCodexBase = (
     readonly arm?: Arm;
   },
 ): Base => {
-  const t4 = visibleT4Tools(options);
+  const n9 = visibleN9Tools(options);
   const contentText = (item: Block) =>
     Array.isArray(item.content)
       ? item.content.map((block: Block) => valueText(block.text)).join("\n")
       : valueText(item.content);
   const joined = template.input.map(contentText).join("\n");
-  if (!joined.includes("<t4_code_runtime>"))
+  if (!joined.includes("<n9_code_runtime>"))
     throw new Error("Codex template needs full N9 context.");
   const cwd = /<cwd>(.*?)<\/cwd>/.exec(joined)?.[1] ?? "/home/user/app";
   const home = /^\/(?:home|Users)\/[^/]+/.exec(cwd)?.[0];
@@ -913,7 +913,7 @@ const buildCodexBase = (
   // The captured <collaboration_mode> message stays: Codex supplies its own mode text natively.
   const input = template.input.flatMap((item) => {
     const content = contentText(item);
-    if (content.includes("<t4_code_")) return [];
+    if (content.includes("<n9_code_")) return [];
     if (item.role === "user") {
       const env = /<environment_context>[\s\S]*?<\/environment_context>/.exec(content)?.[0];
       return env ? [message(clean(options.keepUserInstructions ? content : env), "user")] : [];
@@ -959,8 +959,8 @@ const buildCodexBase = (
       date: /<current_date>(.*?)<\/current_date>/.exec(joined)?.[1],
     },
     nativeTools,
-    t4,
-    deferred: [...t4],
+    n9,
+    deferred: [...n9],
     codex: { ...template, input, reasoning: { ...template.reasoning, effort } },
   };
 };
@@ -990,7 +990,7 @@ const codexCall = (name: string, input: unknown) => {
           : `python3 -c ${JSON.stringify(`from pathlib import Path; p=Path(${JSON.stringify(file)}); p.write_text(p.read_text().replace(${JSON.stringify(args.old_string)}, ${JSON.stringify(args.new_string)}))`)}`;
     return `text(await tools.exec_command(${JSON.stringify({ cmd: command })}));`;
   }
-  return `text(await tools.${name.replace("mcp__t4-code__", "mcp__t4_code__")}(${JSON.stringify(input)}));`;
+  return `text(await tools.${name.replace("mcp__n9-code__", "mcp__n9_code__")}(${JSON.stringify(input)}));`;
 };
 const codexMessages = (messages: ReadonlyArray<ApiMessage>): Array<Block> =>
   messages.flatMap((message) =>
@@ -1097,7 +1097,7 @@ type Sample = {
   readonly priorResults: Map<unknown, string>;
   /** Prior calls whose N9 result is an error, so the agent sees it as one. */
   readonly priorErrors: Set<unknown>;
-  /** N9's t4_background_wait, once `withBackgroundWait` builds it for `world.backgroundTasks`. */
+  /** N9's n9_background_wait, once `withBackgroundWait` builds it for `world.backgroundTasks`. */
   backgroundWait?: BackgroundWait;
   /** Calls so far per mocked tool, for mocks that answer in sequence. */
   readonly mockCalls: Map<string, number>;
@@ -1201,7 +1201,7 @@ export const withDevices = Effect.fn("evaluateMcpToolUse.withDevices")(function*
 });
 
 /**
- * Builds N9's t4_background_wait for a world with background tasks, and answers prior waits whose
+ * Builds N9's n9_background_wait for a world with background tasks, and answers prior waits whose
  * result is "default" with N9's result.
  */
 export const withBackgroundWait = Effect.fn("evaluateMcpToolUse.withBackgroundWait")(function* (
@@ -1212,7 +1212,7 @@ export const withBackgroundWait = Effect.fn("evaluateMcpToolUse.withBackgroundWa
   const backgroundWait = yield* makeBackgroundWait(running);
   sample.backgroundWait = backgroundWait;
   for (const call of (sample.testCase.setup.priorTurns ?? []).flatMap((t) => t.toolCalls ?? [])) {
-    if (call.result !== "default" || call.tool !== "t4_background_wait") continue;
+    if (call.result !== "default" || call.tool !== "n9_background_wait") continue;
     const result = yield* backgroundWait(call.input);
     sample.priorResults.set(call, result.text);
     if (result.isError) sample.priorErrors.add(call);
@@ -1308,7 +1308,7 @@ export const buildMessages = (sample: Sample) => {
       if (tool === undefined) throw new Error(`${testCase.id}: unknown prior tool ${call.tool}.`);
       const builder = isDeviceTool(call.tool)
         ? "withDevices"
-        : call.tool === "t4_background_wait"
+        : call.tool === "n9_background_wait"
           ? "withBackgroundWait"
           : undefined;
       if (call.result === "default" && builder && !sample.priorResults.has(call)) {
@@ -1509,7 +1509,7 @@ const pendingQuestion = (sample: Sample, threadId: unknown) => {
 };
 
 /** A believable N9 result for a tool the case does not mock. */
-export const t4Default = (
+export const n9Default = (
   sample: Sample,
   name: string,
   input: Readonly<Record<string, unknown>>,
@@ -1528,7 +1528,7 @@ export const t4Default = (
     };
   };
   switch (name) {
-    case "t4_thread_launch":
+    case "n9_thread_launch":
       return newThread(input, input.message);
     case "create_threads":
       return {
@@ -1550,12 +1550,12 @@ export const t4Default = (
         inheritedModel: sample.base.model,
         providers: PROVIDERS,
       };
-    case "t4_dynamic_workflow":
+    case "n9_dynamic_workflow":
       // The guide is the checkout's text, so a case never carries a stale copy.
       if (input.guide === true) return { guide: DYNAMIC_WORKFLOW_GUIDE };
       return {
         runId: "run:dynamic-1",
-        scriptPath: "/home/user/.t4/dynamic-workflows/run-dynamic-1/script.js",
+        scriptPath: "/home/user/.n9/dynamic-workflows/run-dynamic-1/script.js",
         status: "awaiting_approval",
         approval: {
           name: "route-audit",
@@ -1594,8 +1594,8 @@ export const t4Default = (
       };
     case "task_cancel":
       return { taskId: input.taskId, status: "cancel_requested" };
-    case "t4_room_ask":
-    case "t4_room_tell":
+    case "n9_room_ask":
+    case "n9_room_tell":
       return {
         roomId: "room-eval",
         status: "delivered",
@@ -1823,7 +1823,7 @@ export const t4Default = (
         .slice(0, 32);
       const home =
         /^\/(?:home|Users)\/[^/]+/.exec(sample.base.environment.cwd)?.[0] ?? "/home/user";
-      const fileFor = (key: string) => `${home}/.t4/userdata/secrets/files/${key}`;
+      const fileFor = (key: string) => `${home}/.n9/userdata/secrets/files/${key}`;
       // A card with `fields` saves one file per field name.
       if (Array.isArray(input.fields) && !pastedSecret(name, input)) {
         const names = input.fields.flatMap((field) =>
@@ -1897,7 +1897,7 @@ export const t4Default = (
         nextCursor: end < matching.length ? String(end) : null,
       };
     }
-    case "t4_thread_read": {
+    case "n9_thread_read": {
       const threadId = valueText(input.threadId);
       const asking = sample.testCase.setup.world?.pendingQuestions?.[threadId];
       if (asking !== undefined) {
@@ -1943,7 +1943,7 @@ export const t4Default = (
       const { title, status, items } = DEFAULT_THREAD;
       return { thread: { threadId, title, status }, items, nextPosition: 3, hasMore: false };
     }
-    case "t4_thread_send": {
+    case "n9_thread_send": {
       if (sample.testCase.setup.world?.pendingQuestions?.[valueText(input.threadId)] === undefined)
         return { ok: true };
       // ThreadManagementService.sendToThread: a fresh or result-asking send always queues.
@@ -1957,7 +1957,7 @@ export const t4Default = (
         delivery: queued ? "queued" : input.mode === "restart" ? "restarted" : "steered",
       };
     }
-    case "t4_pending_request": {
+    case "n9_pending_request": {
       const question = pendingQuestion(sample, input.threadId);
       if (input.action === "list") return { requestIds: question ? [question.requestId] : [] };
       if (input.action === "read")
@@ -2044,7 +2044,7 @@ const providerSubagentParent = (sample: Sample, threadId: string): string | unde
 const withProductFields = (name: string, value: unknown, child: boolean): unknown => {
   if (!isRecord(value)) return value;
   // The guide is the checkout's text, so a case's mock cannot go stale.
-  if (name === "t4_theme_read") return { ...value, guide: THEME_GUIDE };
+  if (name === "n9_theme_read") return { ...value, guide: THEME_GUIDE };
   const linked = (thread: unknown, idKey = "threadId") => {
     if (!isRecord(thread) || thread.link !== undefined) return thread;
     const id = thread[idKey] ?? thread.id;
@@ -2073,16 +2073,16 @@ const withProductFields = (name: string, value: unknown, child: boolean): unknow
       const running = task.status === "running" && task.next === undefined;
       return running ? { ...task, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : task;
     }
-    case "t4_thread_read":
+    case "n9_thread_read":
       return { ...value, thread: withReadOnly(linked(value.thread)) };
-    case "t4_thread_launch":
-    case "t4_thread_send":
+    case "n9_thread_launch":
+    case "n9_thread_send":
     case "run_scheduled_task_now":
       return linked(value);
-    case "t4_thread_list":
+    case "n9_thread_list":
     case "create_threads":
       return listed("threads");
-    case "t4_thread_search":
+    case "n9_thread_search":
       return listed("matches");
     case "link_pull_request":
     case "link_pull_requests":
@@ -2447,7 +2447,7 @@ const isUserInputAnswer = Schema.is(
 const productRefusal = (sample: Sample, name: string, input: Readonly<Record<string, unknown>>) => {
   const world = sample.testCase.setup.world;
   const nativeParent =
-    name === "t4_thread_send" || name === "t4_thread_send_attachments"
+    name === "n9_thread_send" || name === "n9_thread_send_attachments"
       ? providerSubagentParent(sample, valueText(input.threadId))
       : undefined;
   if (nativeParent !== undefined) {
@@ -2460,7 +2460,7 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
   // The orchestrator's refusal of an agent's steer into a turn blocked on a live question.
   const asking = pendingQuestion(sample, input.threadId);
   if (
-    name === "t4_thread_send" &&
+    name === "n9_thread_send" &&
     asking !== undefined &&
     (input.mode === undefined || input.mode === "auto" || input.mode === "steer") &&
     input.freshContext !== true &&
@@ -2471,7 +2471,7 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
     ]);
   }
   const known = world?.pendingQuestions?.[valueText(input.threadId)];
-  if (name === "t4_pending_request" && input.action !== "list" && known !== undefined) {
+  if (name === "n9_pending_request" && input.action !== "list" && known !== undefined) {
     if (input.requestId !== known.requestId) return "The pending user-input request was not found.";
     if (asking === undefined) return "The user-input request was already answered.";
     if (input.action === "respond") {
@@ -2580,14 +2580,14 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   }
   // N9 refuses a theme without an id, and a call that sets nothing, before any mocked result.
   if (
-    name === "t4_theme_set" &&
+    name === "n9_theme_set" &&
     input.themeId === undefined &&
     (input.theme !== undefined || input.appearance === undefined)
   ) {
     return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
-  if (isT4Name(call.name) && PREVIEW_TOOLS.has(name)) {
+  if (isN9Name(call.name) && PREVIEW_TOOLS.has(name)) {
     if (testCase.setup.world?.browserAgentAccess === false)
       return failed(
         new PreviewAutomationUnavailableError({
@@ -2601,11 +2601,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   // N9 answers device calls from the world. A mock that is an N9 device error fails inside N9.
   const failure = deviceFailure(mock);
   const fromWorld = mock === undefined || mock === "default" || failure !== undefined;
-  if (sample.devices && isT4Name(call.name) && isDeviceTool(name) && fromWorld) {
+  if (sample.devices && isN9Name(call.name) && isDeviceTool(name) && fromWorld) {
     const result = yield* sample.devices.call(name, input, failure);
     return result.isError ? failed(result.text) : toolResult(call.id, result.text);
   }
-  if (sample.backgroundWait && isT4Name(call.name) && name === "t4_background_wait" && fromWorld) {
+  if (sample.backgroundWait && isN9Name(call.name) && name === "n9_background_wait" && fromWorld) {
     const result = yield* sample.backgroundWait(input);
     return result.isError ? failed(result.text) : toolResult(call.id, result.text);
   }
@@ -2616,11 +2616,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   }
   // `{"$error": "..."}` fails the call with that text, as N9 reports a forge error.
   if (isRecord(mock) && typeof mock.$error === "string") return failed(mock.$error);
-  if (isT4Name(call.name)) {
+  if (isN9Name(call.name)) {
     const refused = productRefusal(sample, name, input);
     if (refused !== undefined) return failed(refused);
   }
-  if (isT4Name(call.name) && name === "t4_feedback" && (mock === undefined || mock === "default")) {
+  if (isN9Name(call.name) && name === "n9_feedback" && (mock === undefined || mock === "default")) {
     const decoded = decodeFeedbackInput(input);
     if (Result.isFailure(decoded)) return failed(decoded.failure.message);
     const report = decoded.success;
@@ -2629,7 +2629,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       return failed(new FeedbackNotRequestedError({ source: "mcp" }).message);
     const subject = resolveFeedbackSubject(
       report.subject,
-      t4SourceTools.map((tool) => tool.name),
+      n9SourceTools.map((tool) => tool.name),
     );
     // N9 shows a requested report to the user in a card and answers at once.
     if (report.userRequested) {
@@ -2668,7 +2668,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         : withProductFields(name, mock, testCase.setup.role === "delegated-child"),
     );
   }
-  if (isT4Name(call.name)) {
+  if (isN9Name(call.name)) {
     // N9 refuses a watch from a delegated child.
     if (name === "watch_pull_request" && testCase.setup.role === "delegated-child") {
       return failed(SUBAGENT_WATCH_ERROR);
@@ -2684,7 +2684,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         return failed(`No check is named ${valueText(input.check)}. Checks: ${names}.`);
       }
     }
-    const value = t4Default(sample, name, input);
+    const value = n9Default(sample, name, input);
     if (name === "request_secret") savedSecretFile(sample, input, value);
     recordForgeChange(sample, name, input, value);
     return toolResult(
@@ -2759,7 +2759,7 @@ const matchesEach = (
 const newThreadRequests = (calls: ReadonlyArray<Call>) =>
   calls.flatMap((call): ReadonlyArray<{ request: unknown; brief: unknown }> => {
     if (call.failed === true || !isRecord(call.input)) return [];
-    if (call.tool === "t4_thread_launch")
+    if (call.tool === "n9_thread_launch")
       return [{ request: call.input, brief: call.input.message }];
     if (call.tool !== "create_threads" || !Array.isArray(call.input.threads)) return [];
     return call.input.threads.map((request: unknown) => ({
@@ -2916,7 +2916,7 @@ export const gradeSample = (
     // 静态近似：只数源码里的 `agent(` 调用点（注释与字符串里的同名文本也计入），不执行脚本。
     const { min = 1, max = Number.POSITIVE_INFINITY } = expect.workflowAgents;
     const scripts = calls.flatMap((call) =>
-      call.tool === "t4_dynamic_workflow" &&
+      call.tool === "n9_dynamic_workflow" &&
       isRecord(call.input) &&
       typeof call.input.script === "string"
         ? [call.input.script]
@@ -3095,8 +3095,8 @@ export const executeCodex = async (
 };
 
 const codexCatalog = (base: Base) => [
-  ...base.t4.map((tool) => ({
-    name: tool.name.replace("mcp__t4-code__", "mcp__t4_code__"),
+  ...base.n9.map((tool) => ({
+    name: tool.name.replace("mcp__n9-code__", "mcp__n9_code__"),
     description: `${valueText(tool.description)}\nInput JSON schema: ${JSON.stringify(tool.input_schema)}`,
   })),
   ...[
@@ -3311,7 +3311,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
             Effect.map((result) => settle(recorded, result)),
             Effect.map((result) => {
               const output = valueText(result.content);
-              if (isT4Name(name))
+              if (isN9Name(name))
                 return {
                   content: [text(output)],
                   ...(!result.is_error
@@ -3565,7 +3565,7 @@ const main = Effect.gen(function* () {
   });
   const flags = yield* decodeFlags({ template: "", ...values });
   if (flags.context) {
-    process.stdout.write(`${t4ContextReport(flags.model)}\n`);
+    process.stdout.write(`${n9ContextReport(flags.model)}\n`);
     return;
   }
   if (flags["stop-on-regression"] && flags.baseline === undefined) {
@@ -3598,7 +3598,7 @@ const main = Effect.gen(function* () {
   // The raw arm has no PR or issue tools, so a case whose prior turns call one cannot be replayed.
   const replaysForgeTool = (testCase: McpToolUseCase) =>
     (testCase.setup.priorTurns ?? []).some((turn) =>
-      (turn.toolCalls ?? []).some((call) => forgeToolNames.has(`${T4_PREFIX}${call.tool}`)),
+      (turn.toolCalls ?? []).some((call) => forgeToolNames.has(`${N9_PREFIX}${call.tool}`)),
     );
   const unreplayable =
     flags.arm === "raw" ? selectedCases.filter(replaysForgeTool).map(({ id }) => id) : [];
@@ -3685,7 +3685,7 @@ const main = Effect.gen(function* () {
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
-                  t4SubagentContext(flags.model, deviceAccess, browserAccess),
+                  n9SubagentContext(flags.model, deviceAccess, browserAccess),
                 ).pipe(Effect.map((subagentContext): Base => ({ ...built, subagentContext })))
               : Effect.succeed(built);
           }),
@@ -3863,7 +3863,7 @@ const main = Effect.gen(function* () {
   const summary = summarize(
     rows,
     {
-      header: [header, t4ContextReport(flags.model), ...stopped].join("\n"),
+      header: [header, n9ContextReport(flags.model), ...stopped].join("\n"),
       shellModel: config.shellModel,
       model: config.model,
     },

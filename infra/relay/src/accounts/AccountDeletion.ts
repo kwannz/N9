@@ -34,7 +34,7 @@ import {
   relayManagedTunnelLimits,
   relayMobileDevices,
 } from "../persistence/schema.ts";
-import * as T4ChatAccounts from "../t4chat/T4ChatAccounts.ts";
+import * as N9ChatAccounts from "../n9chat/N9ChatAccounts.ts";
 
 export class AccountDeletionFailed extends Schema.TaggedError<AccountDeletionFailed>()(
   "AccountDeletionFailed",
@@ -46,7 +46,7 @@ export class AccountDeletionFailed extends Schema.TaggedError<AccountDeletionFai
       "clear-held-webhooks",
       "deprovision",
       "delete-rows",
-      "unlink-t4chat",
+      "unlink-n9chat",
     ]),
     cause: Schema.Defect(),
   },
@@ -96,13 +96,13 @@ export class AccountDeletion extends Context.Service<
       AccountDeletionQueueFailed
     >;
   }
->()("t4code-relay/accounts/AccountDeletion") {}
+>()("n9code-relay/accounts/AccountDeletion") {}
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
   const transactions = yield* RelayDb.RelayTransactions;
   const config = yield* RelayConfiguration.RelayConfiguration;
-  const t4Chat = yield* T4ChatAccounts.T4ChatAccounts;
+  const n9Chat = yield* N9ChatAccounts.N9ChatAccounts;
   const inbox = yield* HookInbox.HookInbox;
   const emails = yield* AccountEmails.AccountEmails;
   // unlinkEnvironmentRecord reads these from context; capture them once for the service.
@@ -251,11 +251,11 @@ const make = Effect.gen(function* () {
         ),
       );
 
-    if (t4Chat.available) {
-      // T4 Chat owns the link; only ask it to drop one that exists.
-      yield* t4Chat.getLink({ userId }).pipe(
-        Effect.flatMap((link) => (link === null ? Effect.void : t4Chat.unlink({ userId }))),
-        Effect.mapError(fail("unlink-t4chat")),
+    if (n9Chat.available) {
+      // N9 Chat owns the link; only ask it to drop one that exists.
+      yield* n9Chat.getLink({ userId }).pipe(
+        Effect.flatMap((link) => (link === null ? Effect.void : n9Chat.unlink({ userId }))),
+        Effect.mapError(fail("unlink-n9chat")),
       );
     }
   });

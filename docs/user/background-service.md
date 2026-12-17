@@ -22,7 +22,7 @@ Install the `n9` CLI first ([Command line](./install.md#command-line)), then run
 
 ## Local network access
 
-New services bind to localhost only. Run `n9 up --lan` (writes `T4CODE_LAN=true` to `service.env`; `N9_LAN` is accepted there too and wins) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `n9 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `N9_HOST` overrides `N9_LAN`. Hosted `app.t4.codes` always uses N9 Connect.
+New services bind to localhost only. Run `n9 up --lan` (writes `N9CODE_LAN=true` to `service.env`; `N9_LAN` is accepted there too and wins) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `n9 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `N9_HOST` overrides `N9_LAN`. Hosted `app.n9.codes` always uses N9 Connect.
 
 ## Configure the service environment
 
@@ -33,14 +33,14 @@ N9_PORT=3773
 N9_HOST=127.0.0.1
 ```
 
-- `PATH`, `N9_HOME`, `T4_BOOT_SERVICE_UNIT`, and `T4_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
+- `PATH`, `N9_HOME`, `N9CODE_BOOT_SERVICE_UNIT`, and `N9CODE_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
 - Run `n9 service restart` after editing (and `chmod 600 ~/.n9/service.env` if it holds secrets).
 
 ## Platform support
 
 - **Linux**: Requires systemd user services with lingering enabled so N9 starts at boot and survives logout.
-- **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `t4` path in `~/Library/LaunchAgents/com.t4tools.t4code.service.plist`.
-- **Windows**: Runs windowless via Task Scheduler (`t4code-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
+- **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `n9` path in `~/Library/LaunchAgents/com.n9tools.n9.service.plist`.
+- **Windows**: Runs windowless via Task Scheduler (`n9-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
 
 > Note: Signing out of N9 Connect does not stop or uninstall the background service.
 
@@ -81,10 +81,10 @@ Run `n9 service status` on the host to see the log path and health checks:
 | `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run N9 as root. |
 | `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                      |
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                           |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t4code.service`, then run `n9 service install`.                                                 |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status n9.service`, then run `n9 service install`.                                                     |
 | `restart-pending`                      | Run `n9 service restart` to switch to the newly installed version.                                                                         |
 
-For N9 Connect issues, see [N9 Connect troubleshooting](./t4-connect-troubleshooting.md).
+For N9 Connect issues, see [N9 Connect troubleshooting](./n9-connect-troubleshooting.md).
 
 ## Reclaim database space
 

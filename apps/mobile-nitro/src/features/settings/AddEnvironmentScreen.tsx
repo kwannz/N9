@@ -9,7 +9,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
@@ -31,7 +31,7 @@ import {
   parsePairingUrl,
   type PairingFields,
 } from "./pairing.ts";
-import { openAccount } from "./T4ConnectProfilePage.tsx";
+import { openAccount } from "./N9ConnectProfilePage.tsx";
 
 const SCAN_CARD_HEIGHT = 250;
 const SCAN_RETICLE_SIZE = 150;
@@ -120,7 +120,7 @@ export function AddEnvironmentScreen() {
       mNow(msg("Camera access was denied for this app. Open Settings to enable it.")),
       [{ title: mNow(msg("Cancel")), style: "cancel" }, { title: mNow(msg("Open Settings")) }],
     );
-    if (choice === 1) t4Platform().openAppSettings();
+    if (choice === 1) n9Platform().openAppSettings();
   };
 
   const onScan = (data: string) => {
@@ -358,7 +358,7 @@ export function AddEnvironmentScreen() {
           </Text>
         </View>
 
-        {signedIn ? <T4ConnectSection key="connect" /> : null}
+        {signedIn ? <N9ConnectSection key="connect" /> : null}
         {!signInFirst ? signIn : null}
       </ScrollPage>
     </View>
@@ -396,7 +396,7 @@ function PairingInputRow(props: {
   );
 }
 
-function T4ConnectSection() {
+function N9ConnectSection() {
   const theme = useTheme();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);

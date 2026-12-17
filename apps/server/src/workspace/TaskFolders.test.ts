@@ -35,7 +35,7 @@ const layerFor = (state: TaskFoldersTestState, policy?: ManagedPolicyDocument) =
   layerTaskFoldersWithGit(state, policy).pipe(
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
-        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-task-folders-" })),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-task-folders-" })),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
@@ -46,7 +46,7 @@ const fixture = Effect.gen(function* () {
   const path = yield* Path.Path;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const tmp = yield* fileSystem.realPath(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-task-folders-" }),
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-task-folders-" }),
   );
   const run = (cwd: string, ...args: ReadonlyArray<string>) =>
     git
@@ -367,14 +367,14 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
       const web = yield* repository("shop/web");
       // The project checks `api` out itself, copies its build cache and leaves `web` out.
       yield* fileSystem.writeFileString(
-        path.join(shop, "t4.json"),
+        path.join(shop, "n9.json"),
         JSON.stringify({
           worktreeLayout: {
             // A plain project's folder is no worktree, even when the command leaves a `.git` there.
-            create: `mkdir -p "$T4_WORKTREE_PROJECT_PATH/cache" && git init -q "$T4_WORKTREE_PROJECT_PATH" && printf %s "$T4_WORKTREE_REPOSITORIES" > "$T4_WORKTREE_PROJECT_PATH/chosen" && git -C "$T4_PROJECT_ROOT/${apiName}" worktree add -q -b "$T4_WORKTREE_BRANCH" "$T4_WORKTREE_PROJECT_PATH/${apiName}" "$T4_WORKTREE_BASE"`,
+            create: `mkdir -p "$N9_WORKTREE_PROJECT_PATH/cache" && git init -q "$N9_WORKTREE_PROJECT_PATH" && printf %s "$N9_WORKTREE_REPOSITORIES" > "$N9_WORKTREE_PROJECT_PATH/chosen" && git -C "$N9_PROJECT_ROOT/${apiName}" worktree add -q -b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH/${apiName}" "$N9_WORKTREE_BASE"`,
             // Cleanup never deletes files that exist only here, so the teardown clears its own.
             remove:
-              'touch "$T4_PROJECT_ROOT/torn-down" && rm -rf "$T4_WORKTREE_PROJECT_PATH/cache" "$T4_WORKTREE_PROJECT_PATH/chosen" "$T4_WORKTREE_PROJECT_PATH/.git"',
+              'touch "$N9_PROJECT_ROOT/torn-down" && rm -rf "$N9_WORKTREE_PROJECT_PATH/cache" "$N9_WORKTREE_PROJECT_PATH/chosen" "$N9_WORKTREE_PROJECT_PATH/.git"',
           },
         }),
       );
@@ -440,14 +440,14 @@ it.live("adopts and restores symlinked layout worktrees with relative Git paths"
         path.join(project, "layout.cjs"),
         `const { execFileSync } = require("node:child_process");
 const { rmdirSync, symlinkSync } = require("node:fs");
-const { T4_WORKTREE_PROJECT_PATH: folder, T4_WORKTREE_BRANCH: branch } = process.env;
+const { N9_WORKTREE_PROJECT_PATH: folder, N9_WORKTREE_BRANCH: branch } = process.env;
 const checkout = ${JSON.stringify(checkout)};
 execFileSync("git", ["worktree", "add", "-q", checkout, branch]);
 rmdirSync(folder);
 symlinkSync(checkout, folder, process.platform === "win32" ? "junction" : "dir");`,
       );
       yield* fileSystem.writeFileString(
-        path.join(project, "t4.json"),
+        path.join(project, "n9.json"),
         JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
       );
       state.workspaceRoot = project;
@@ -486,11 +486,11 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
       const ran = path.join(tmp, "ran");
       // The project's teardown clears a checkout's drafts.
       yield* fileSystem.writeFileString(
-        path.join(shop, "t4.json"),
+        path.join(shop, "n9.json"),
         JSON.stringify({
           worktreeLayout: {
-            create: `mkdir -p "$T4_WORKTREE_PROJECT_PATH" && git -C "$T4_PROJECT_ROOT/api" worktree add -q -b "$T4_WORKTREE_BRANCH" "$T4_WORKTREE_PROJECT_PATH/api"`,
-            remove: `echo "$T4_WORKTREE_ROOT" >> "${ran}"; rm -f "$T4_WORKTREE_PROJECT_PATH/api/draft.txt"`,
+            create: `mkdir -p "$N9_WORKTREE_PROJECT_PATH" && git -C "$N9_PROJECT_ROOT/api" worktree add -q -b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH/api"`,
+            remove: `echo "$N9_WORKTREE_ROOT" >> "${ran}"; rm -f "$N9_WORKTREE_PROJECT_PATH/api/draft.txt"`,
           },
         }),
       );
@@ -600,10 +600,10 @@ it.live("leaves a project's layout commands out for a request that may not run t
       const api = yield* repository("shop/api");
       const ran = path.join(tmp, "ran");
       yield* fileSystem.writeFileString(
-        path.join(shop, "t4.json"),
+        path.join(shop, "n9.json"),
         JSON.stringify({
           worktreeLayout: {
-            create: `echo create >> "${ran}" && mkdir -p "$T4_WORKTREE_PROJECT_PATH" && git -C "$T4_PROJECT_ROOT/api" worktree add -q -b "$T4_WORKTREE_BRANCH" "$T4_WORKTREE_PROJECT_PATH/api"`,
+            create: `echo create >> "${ran}" && mkdir -p "$N9_WORKTREE_PROJECT_PATH" && git -C "$N9_PROJECT_ROOT/api" worktree add -q -b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH/api"`,
             remove: `echo remove >> "${ran}"`,
           },
         }),
@@ -664,7 +664,7 @@ it.live(
         const taskFolders = yield* TaskFolders.TaskFolders;
         const attempt = Effect.fnUntraced(function* (command: string) {
           yield* fileSystem.writeFileString(
-            path.join(shop, "t4.json"),
+            path.join(shop, "n9.json"),
             JSON.stringify({ worktreeLayout: { create: command } }),
           );
           yield* approveLayoutCommands;
@@ -681,26 +681,26 @@ it.live(
         });
 
         yield* attempt(
-          'mkdir -p "$T4_WORKTREE_PROJECT_PATH" && git -C "$T4_PROJECT_ROOT/api" worktree add -q -b "$T4_WORKTREE_BRANCH" "$T4_WORKTREE_PROJECT_PATH/api" && exit 1',
+          'mkdir -p "$N9_WORKTREE_PROJECT_PATH" && git -C "$N9_PROJECT_ROOT/api" worktree add -q -b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH/api" && exit 1',
         );
         assert.equal(yield* worktreeCount(api), 1);
 
         // A clone has no worktree registration to remove, and no thread branch to rename.
         const refused = yield* attempt(
-          'mkdir -p "$T4_WORKTREE_PROJECT_PATH" && git clone -q "$T4_PROJECT_ROOT/api" "$T4_WORKTREE_PROJECT_PATH/api"',
+          'mkdir -p "$N9_WORKTREE_PROJECT_PATH" && git clone -q "$N9_PROJECT_ROOT/api" "$N9_WORKTREE_PROJECT_PATH/api"',
         );
         assert.include(refused.detail, "is not a Git worktree of");
 
         // The refused checkout's folder is deleted, so its registration must go too.
         const wrongBranch = yield* attempt(
-          'mkdir -p "$T4_WORKTREE_PROJECT_PATH" && git -C "$T4_PROJECT_ROOT/api" worktree add -q -b other "$T4_WORKTREE_PROJECT_PATH/api"',
+          'mkdir -p "$N9_WORKTREE_PROJECT_PATH" && git -C "$N9_PROJECT_ROOT/api" worktree add -q -b other "$N9_WORKTREE_PROJECT_PATH/api"',
         );
         assert.include(wrongBranch.detail, "is not on the branch feature");
         assert.equal(yield* worktreeCount(api), 1);
 
         // A branch that was there before the command checked it out outlives the rollback.
         yield* attempt(
-          'mkdir -p "$T4_WORKTREE_PROJECT_PATH" && git -C "$T4_PROJECT_ROOT/web" worktree add -q "$T4_WORKTREE_PROJECT_PATH/web" "$T4_WORKTREE_BRANCH" && exit 1',
+          'mkdir -p "$N9_WORKTREE_PROJECT_PATH" && git -C "$N9_PROJECT_ROOT/web" worktree add -q "$N9_WORKTREE_PROJECT_PATH/web" "$N9_WORKTREE_BRANCH" && exit 1',
         );
         assert.equal(yield* worktreeCount(web), 1);
         assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
@@ -722,11 +722,11 @@ it.live.each([{ linked: false }])(
         const mono = path.join(tmp, "mono");
         if (linked) yield* run(origin, "worktree", "add", "-q", "-b", "dev", mono);
         yield* fileSystem.writeFileString(
-          path.join(mono, "t4.json"),
+          path.join(mono, "n9.json"),
           JSON.stringify({
             worktreeLayout: {
               create:
-                '(git worktree add -q "$T4_WORKTREE_PROJECT_PATH" "$T4_WORKTREE_BRANCH" 2>/dev/null || git worktree add -q -b "$T4_WORKTREE_BRANCH" "$T4_WORKTREE_PROJECT_PATH") && touch "$T4_WORKTREE_PROJECT_PATH/prepared"',
+                '(git worktree add -q "$N9_WORKTREE_PROJECT_PATH" "$N9_WORKTREE_BRANCH" 2>/dev/null || git worktree add -q -b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH") && touch "$N9_WORKTREE_PROJECT_PATH/prepared"',
             },
           }),
         );
@@ -1167,18 +1167,18 @@ it.live("keeps a repository git will not remove and removes the rest", () =>
   ),
 );
 
-// A project whose `t4.json` lays its own folder out, with a marker file per command that ran.
+// A project whose `n9.json` lays its own folder out, with a marker file per command that ran.
 const layoutProject = Effect.gen(function* () {
   const { fileSystem, path, tmp, run, repository } = yield* fixture;
   const project = yield* repository("project");
   const ran = (name: string) => fileSystem.exists(path.join(tmp, name));
   const writeLayout = (create: string, remove: string) =>
     fileSystem.writeFileString(
-      path.join(project, "t4.json"),
+      path.join(project, "n9.json"),
       JSON.stringify({
         worktreeLayout: {
           // Restore runs it again, when the branch is already there.
-          create: `touch "${path.join(tmp, create)}" && (git worktree add -q "$T4_WORKTREE_PROJECT_PATH" "$T4_WORKTREE_BRANCH" 2>/dev/null || git worktree add -q -b "$T4_WORKTREE_BRANCH" "$T4_WORKTREE_PROJECT_PATH")`,
+          create: `touch "${path.join(tmp, create)}" && (git worktree add -q "$N9_WORKTREE_PROJECT_PATH" "$N9_WORKTREE_BRANCH" 2>/dev/null || git worktree add -q -b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH")`,
           remove: `touch "${path.join(tmp, remove)}"`,
         },
       }),

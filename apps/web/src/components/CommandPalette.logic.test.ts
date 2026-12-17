@@ -310,7 +310,7 @@ describe("buildThreadActionItems", () => {
   });
 });
 
-it.each(["#10839", "https://github.com/pingdotgg/t4code/pull/10839"])(
+it.each(["#10839", "https://github.com/pingdotgg/n9code/pull/10839"])(
   "finds linked threads from PR query %s",
   (query) => {
     const items = buildThreadActionItems({
@@ -320,9 +320,9 @@ it.each(["#10839", "https://github.com/pingdotgg/t4code/pull/10839"])(
           pullRequests: [
             {
               host: "github.com",
-              repository: "pingdotgg/t4code",
+              repository: "pingdotgg/n9code",
               number: 10839,
-              url: "https://github.com/pingdotgg/t4code/pull/10839",
+              url: "https://github.com/pingdotgg/n9code/pull/10839",
               source: "manual",
               linkedAt: "2026-09-08T00:00:00Z",
               snapshot: null,

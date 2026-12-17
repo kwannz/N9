@@ -143,26 +143,26 @@ describe("Regressions: Run Execution", () => {
 
   const streamEnds: ReadonlyArray<{
     readonly name: string;
-    readonly raisedByT3: boolean;
+    readonly raisedByN9: boolean;
     readonly expected: "failed" | "running";
   }> = [
-    { name: "[#37290] a dead provider fails it", raisedByT3: false, expected: "failed" },
+    { name: "[#37290] a dead provider fails it", raisedByN9: false, expected: "failed" },
     {
       name: "[#40724] a release N9 started leaves it to Stop",
-      raisedByT3: true,
+      raisedByN9: true,
       expected: "running",
     },
   ];
   it.effect.each(streamEnds)(
     "a native child that outlived its root when the stream ends: $name",
-    ({ raisedByT3, expected }) => {
-      const parent = Thread.ref(`outlived-parent-${raisedByT3 ? "released" : "dead"}`);
-      const child = Thread.ref(`outlived-child-${raisedByT3 ? "released" : "dead"}`);
+    ({ raisedByN9, expected }) => {
+      const parent = Thread.ref(`outlived-parent-${raisedByN9 ? "released" : "dead"}`);
+      const child = Thread.ref(`outlived-child-${raisedByN9 ? "released" : "dead"}`);
       return story(
         Story.runningTurn(parent, "spawn and finish"),
         Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
         Story.emit(Provider.turnCompleted(parent)),
-        Story.emit(Provider.streamFailed(parent, { cause: "provider process exited", raisedByT3 })),
+        Story.emit(Provider.streamFailed(parent, { cause: "provider process exited", raisedByN9 })),
         Story.runs(parent, ["completed"]),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.status, expected);

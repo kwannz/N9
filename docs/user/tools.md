@@ -3,7 +3,7 @@
 N9 can add MCP servers to the agent sessions on an environment and hide skills from its
 agents. Add, edit and remove servers in **Settings → Tools**, or ask an agent to add one: it asks you
 for any key in a private card. Either way, a value marked **Secret** goes to N9's secret store,
-never into settings.json. You can also edit the environment's `<t4-home>/userdata/settings.json`
+never into settings.json. You can also edit the environment's `<n9-home>/userdata/settings.json`
 (`~/.n9/userdata/settings.json` by default) yourself. N9 reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
@@ -70,8 +70,8 @@ With **Settings → Labs → MCP gateway** on, N9 signs in to such servers itsel
 that gets your servers reaches them through N9, which keeps the sign-in out of the agent's
 config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
 
-Set `"enabled": false` on a server to switch it off without removing it. The names `t4-code` and
-`t4-code-direct` are taken by N9's own servers.
+Set `"enabled": false` on a server to switch it off without removing it. The names `n9-code` and
+`n9-code-direct` are taken by N9's own servers.
 
 These servers come on top of the ones each agent loads from its own config, which N9 never
 edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get

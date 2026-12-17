@@ -33,7 +33,7 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
     widgetId: Int,
   ) {
     val views = RemoteViews(context.packageName, R.layout.widget_agent_activity)
-    val raw = context.getSharedPreferences("t4-widgets", Context.MODE_PRIVATE)
+    val raw = context.getSharedPreferences("n9-widgets", Context.MODE_PRIVATE)
       .getString("AgentActivity", null)
     val payload = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
     val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==

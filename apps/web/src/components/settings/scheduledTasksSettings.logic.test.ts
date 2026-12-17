@@ -73,7 +73,7 @@ function group(
 }
 
 const sameIdElsewhere = member("first", serverId);
-const groups = [group("t4code", [first, second, third]), group("other", [other, sameIdElsewhere])];
+const groups = [group("n9code", [first, second, third]), group("other", [other, sameIdElsewhere])];
 const tasks = [first, second, third, other, sameIdElsewhere].map((project, index) => ({
   id: `task-${index}`,
   environmentId: project.environmentId,
@@ -84,7 +84,7 @@ describe("scheduled task settings scope", () => {
   it.each<{ search: SettingsScopeSearch; expected: string[] }>([
     { search: {}, expected: ["task-0", "task-1", "task-2", "task-3", "task-4"] },
     { search: { machine: laptopId }, expected: ["task-0", "task-1"] },
-    { search: { project: "t4code" }, expected: ["task-0", "task-1", "task-2"] },
+    { search: { project: "n9code" }, expected: ["task-0", "task-1", "task-2"] },
     { search: { project: "missing" }, expected: [] },
   ])("lists only matching tasks for $search", ({ search, expected }) => {
     const scope = resolveSettingsScope(search, groups, environments);

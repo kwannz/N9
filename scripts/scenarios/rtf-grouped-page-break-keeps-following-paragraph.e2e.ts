@@ -1,6 +1,6 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 const CHAPTERS = String.raw`{\rtf1\ansi\pard Introduction\par
 {\pagebb Chapter opening\par}
@@ -9,9 +9,9 @@ Closing note\par}`;
 test(
   "An RTF page break stays inside the paragraph formatting group",
   WEB,
-  async ({ t4, app, screen, browser }) => {
-    await t4.project("demo", { "chapters.rtf": CHAPTERS });
-    await t4.open();
+  async ({ n9, app, screen, browser }) => {
+    await n9.project("demo", { "chapters.rtf": CHAPTERS });
+    await n9.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("chapters.rtf");

@@ -66,7 +66,7 @@ const runSnapshots = (provider: string) =>
     Effect.map((snapshots) =>
       snapshots.filter(
         (snapshot) =>
-          snapshot.id.startsWith("t4_run") && snapshot.attributes?.["provider"] === provider,
+          snapshot.id.startsWith("n9_run") && snapshot.attributes?.["provider"] === provider,
       ),
     ),
   );
@@ -93,7 +93,7 @@ describe("makeRunOutcomeRecorder", () => {
 
       const snapshots = yield* runSnapshots("p1");
       const byId = (id: string) => snapshots.find((snapshot) => snapshot.id === id);
-      const counter = byId("t4_runs_total");
+      const counter = byId("n9_runs_total");
       assert.strictEqual(counter?.type === "Counter" ? counter.state.count : undefined, 1);
       assert.deepStrictEqual(counter?.attributes, {
         provider: "p1",
@@ -105,8 +105,8 @@ describe("makeRunOutcomeRecorder", () => {
         const snapshot = byId(id);
         return snapshot?.type === "Histogram" ? snapshot.state.sum : undefined;
       };
-      assert.strictEqual(histogramSum("t4_run_queue_wait"), 30_000);
-      assert.strictEqual(histogramSum("t4_run_duration"), 600_000);
+      assert.strictEqual(histogramSum("n9_run_queue_wait"), 30_000);
+      assert.strictEqual(histogramSum("n9_run_duration"), 600_000);
     }),
   );
 });
@@ -259,7 +259,7 @@ describe("EventSink run outcomes", () => {
         assert.strictEqual(terminalEvents.length, 1);
         assert.strictEqual(unrelatedEvents.length, 1);
         const counter = (yield* runSnapshots("p-sink")).find(
-          (snapshot) => snapshot.id === "t4_runs_total",
+          (snapshot) => snapshot.id === "n9_runs_total",
         );
         assert.strictEqual(counter?.type === "Counter" ? counter.state.count : undefined, 1);
         assert.strictEqual(counter?.attributes?.["delegated"], "true");

@@ -68,14 +68,14 @@ import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@n9tools/shared/htmlRender";
 import {
-  compactT4McpToolOutput,
+  compactN9McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
 } from "@n9tools/shared/toolOutput";
-import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolId } from "@n9tools/shared/n9McpToolPresentation";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import {
-  CODEX_DIRECT_ONLY_T4_TOOL_SET,
+  CODEX_DIRECT_ONLY_N9_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
@@ -183,7 +183,7 @@ export class McpClientAuthenticator extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<McpInvocationContext.McpInvocationScope | undefined>;
   }
->()("t4/mcp/McpHttpServer/McpClientAuthenticator") {}
+>()("n9/mcp/McpHttpServer/McpClientAuthenticator") {}
 
 type AuthenticatedHttpEffect = Effect.Effect<
   HttpServerResponse.HttpServerResponse,
@@ -259,7 +259,7 @@ const parseModeLimit = (value: string) => {
 const invalidModeLimit = HttpServerResponse.jsonUnsafe(
   {
     error: "invalid_mode_limit",
-    message: "T4-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.",
+    message: "N9-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.",
   },
   { status: 400, headers: { "cache-control": "no-store" } },
 );
@@ -458,7 +458,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? Effect.succeed(false)
         : rooms.value.isMemberThread(threadId).pipe(Effect.orElseSucceed(() => false)),
   });
-  // P76：t4_dynamic_workflow 的可见性。结论按线程缓存一分钟，避免每个 /mcp 请求都读设置与
+  // P76：n9_dynamic_workflow 的可见性。结论按线程缓存一分钟，避免每个 /mcp 请求都读设置与
   // 准入缓存文件；键里带上开关与实例配置摘要，任一项变化都不会命中旧结论。
   const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const dynamicWorkflowAllowedFor = Effect.fn("McpHttpServer.dynamicWorkflowAllowedFor")(function* (
@@ -1234,22 +1234,22 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
 const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
   "create_threads",
-  "t4_thread_launch",
-  "t4_thread_send",
-  "t4_thread_send_attachments",
+  "n9_thread_launch",
+  "n9_thread_send",
+  "n9_thread_send_attachments",
   "schedule_task",
   "run_scheduled_task_now",
 ]);
 
 /** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
 const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t4_queue: new Set(["edit", "promote_to_steer"]),
-  t4_pending_request: new Set(["respond"]),
+  n9_queue: new Set(["edit", "promote_to_steer"]),
+  n9_pending_request: new Set(["respond"]),
 };
 
 /** Tool actions that hand work over and name the receiving thread in their result. */
 const RESULT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t4_thread_transfer: new Set(["fork", "merge_back"]),
+  n9_thread_transfer: new Set(["fork", "merge_back"]),
 };
 
 const hasAction = (
@@ -1532,13 +1532,13 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                 }
                 const screenshot =
                   exit._tag === "Success" &&
-                  SCREENSHOT_TOOLS.has(resolveT4McpToolId(toolName) ?? toolName) &&
+                  SCREENSHOT_TOOLS.has(resolveN9McpToolId(toolName) ?? toolName) &&
                   (yield* mcpSessions.value.areToolResultImagesRecovered(thread.providerInstanceId))
                     ? screenshotToolOutput(exit.value)
                     : undefined;
                 const output =
                   exit._tag === "Success"
-                    ? (screenshot ?? compactT4McpToolOutput(toolName, exit.value))
+                    ? (screenshot ?? compactN9McpToolOutput(toolName, exit.value))
                     : { isError: true };
                 if (output === undefined) return;
                 yield* mcpSessions.value.recordToolResult(
@@ -1853,7 +1853,7 @@ export const layerTools = Layer.mergeAll(
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
   capabilities: {},
-  clientInfo: { name: "t4-code", version: packageJson.version },
+  clientInfo: { name: "n9-code", version: packageJson.version },
 } as const;
 
 const isToolRegistrationEnabled = (
@@ -2031,7 +2031,7 @@ const layerDeferredListing = McpServer.visibility(
       if (
         providerSessionId !== undefined &&
         headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
-        !CODEX_DIRECT_ONLY_T4_TOOL_SET.has(target)
+        !CODEX_DIRECT_ONLY_N9_TOOL_SET.has(target)
       ) {
         return false;
       }

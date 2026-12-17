@@ -29,7 +29,7 @@ export function useTextFieldSpeech(input: {
   readonly disabled?: boolean | undefined;
 }) {
   const latest = useRef(input);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
   useEffect(() => {
     latest.current = input;
   });

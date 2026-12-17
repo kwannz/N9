@@ -83,7 +83,7 @@ const SUBMODULE_CHOICES: ReadonlyArray<{
   {
     mode: null,
     label: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t4.json, or initialize recursively."),
+    description: msg("Use the repository's n9.json, or initialize recursively."),
   },
   {
     mode: "recursive",
@@ -110,7 +110,7 @@ const WORKSPACE_CHOICES: ReadonlyArray<{
   {
     mode: null,
     label: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t4.json, or the current checkout."),
+    description: msg("Use the repository's n9.json, or the current checkout."),
   },
   {
     mode: "local",

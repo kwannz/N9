@@ -150,7 +150,7 @@ function Surface({
   const released = useRef(false);
   // A delete answered after the user moved on (this editor is keyed by file) must not close what is open now.
   const mounted = useRef(true);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a pending delete reply has to know whether this editor is still the one on screen
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a pending delete reply has to know whether this editor is still the one on screen
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -234,7 +234,7 @@ function Surface({
     enableBeforeUnload: () => dirty && !released.current,
   });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the editor draws markers itself and takes them only through its own method
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- the editor draws markers itself and takes them only through its own method
   useEffect(() => {
     editorRef.current?.setMarkers(markersOf(problems));
   }, [problems]);
@@ -350,7 +350,7 @@ function Surface({
   );
 }
 
-const NEW_FILE = `const { workflow, step, agent, ask, stop } = T4;
+const NEW_FILE = `const { workflow, step, agent, ask, stop } = N9;
 
 workflow(
   "my-workflow",

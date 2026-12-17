@@ -62,7 +62,7 @@ export function Button(props: ButtonProps) {
       ) : null}
       <AppText
         className={cn(
-          "min-w-0 shrink text-center font-t4-medium",
+          "min-w-0 shrink text-center font-n9-medium",
           disabled ? "text-foreground-muted" : labelClassName,
         )}
       >

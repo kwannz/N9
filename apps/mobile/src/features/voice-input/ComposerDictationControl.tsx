@@ -231,7 +231,7 @@ export function ComposerDictationError(props: {
   const heardNothing = props.error !== null && props.code === "no-speech";
   const { session } = useAtomValue(voiceInputAtom);
   const note = heardNothing ? props.error : null;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- notify the session and VoiceOver when the note first becomes visible
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- notify the session and VoiceOver when the note first becomes visible
   useEffect(() => {
     if (note === null || !session.showSilenceNote()) return;
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.

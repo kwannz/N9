@@ -121,7 +121,7 @@ export function HtmlRenderWebView(props: {
       : AsyncResult.isSuccess(tunneled)
         ? { html: sandboxedHtmlDocument(tunneled.value, htmlRenderThemeMessage(initialTheme)) }
         : null;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
     shownTheme.current = theme;

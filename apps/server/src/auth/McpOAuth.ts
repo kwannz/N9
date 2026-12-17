@@ -33,7 +33,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { HttpServerRequest } from "effect/http";
 
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 
 import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -242,7 +242,7 @@ export class McpOAuth extends Context.Service<
       readonly token: AuthMcpTokenRequest;
     }) => Effect.Effect<AuthMcpTokenResult, AuthMcpTokenError>;
   }
->()("t4/auth/McpOAuth") {}
+>()("n9/auth/McpOAuth") {}
 
 const redirectWith = (
   redirectUri: string,
@@ -627,7 +627,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const environmentId = yield* environment.getEnvironmentId;
     // Personal build: outside MCP clients get no hosted thread link; they use the local origin.
-    const hostedAppUrl = !T4_HOSTED_SERVICES_ENABLED
+    const hostedAppUrl = !N9_HOSTED_SERVICES_ENABLED
       ? undefined
       : yield* hostedAppUrlConfig.pipe(
           Effect.catch((cause) =>

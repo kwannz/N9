@@ -2,7 +2,7 @@ import { defaultE2eeRouter } from "@n9tools/client-runtime/e2ee";
 import * as Schema from "effect/Schema";
 import type { File } from "expo-file-system";
 
-const TUNNEL_FILE_DIRECTORY = "t4-e2ee-tunnel";
+const TUNNEL_FILE_DIRECTORY = "n9-e2ee-tunnel";
 
 /** The largest copy a render path writes; larger media fails instead of filling the disk. */
 const TUNNEL_FILE_MAX_BYTES = 512 * 1024 * 1024;

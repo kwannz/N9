@@ -122,7 +122,7 @@ const layerDiscovery = (
     Layer.provideMerge(Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({})),
     Layer.provideMerge(Layer.mock(VcsProcess.VcsProcess)({ run: runProcess })),
     Layer.provideMerge(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t4-source-control-discovery-" }),
+      ServerConfig.layerTest(process.cwd(), { prefix: "n9-source-control-discovery-" }),
     ),
     Layer.provideMerge(NodeServices.layer),
   );

@@ -59,7 +59,7 @@ export function WorktreeBaseBranchPicker({
   const reconcileRefs = useEffectEvent(() => {
     if (cwd !== null) void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a fetch before the status stream's first snapshot becomes its baseline, so reconcile refs once that snapshot exists
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a fetch before the status stream's first snapshot becomes its baseline, so reconcile refs once that snapshot exists
   useEffect(() => {
     if (statusReady) reconcileRefs();
   }, [statusReady]);

@@ -4,6 +4,7 @@ import {
   CodexSettings,
   isProviderDriverKind,
   ProviderDriverKind,
+  type GatewayAccountId,
 } from "@n9tools/contracts";
 import { acpRegistryClient } from "@n9tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@n9tools/provider-core/client";
@@ -14,7 +15,7 @@ import { kiroClient } from "@n9tools/provider-kiro/client";
 import { museClient } from "@n9tools/provider-muse/client";
 import { openCodeClient } from "@n9tools/provider-opencode/client";
 import { piClient } from "@n9tools/provider-pi/client";
-import { t4HarnessClient } from "@n9tools/provider-t4/client";
+import { n9HarnessClient } from "@n9tools/provider-n9/client";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
@@ -48,6 +49,55 @@ export const xaiIcon: ProviderIcon = {
   ],
 };
 
+// The gateways' own marks (served by each gateway, viewBox 0 0 64 64); their stroke is a filled capsule.
+export const noexpIcon: ProviderIcon = {
+  viewBox: "0 0 64 64",
+  fill: { light: "#f4f4f2", dark: "#f4f4f2" },
+  paths: [
+    {
+      d: "M10 0h44a10 10 0 0 1 10 10v44a10 10 0 0 1-10 10H10A10 10 0 0 1 0 54V10A10 10 0 0 1 10 0z",
+      fill: { light: "#121312", dark: "#121312" },
+    },
+    { d: "M16 50V18l9 12v20z" },
+    { d: "M39 14h9v32l-9-12z" },
+    {
+      d: "M18.5 14h6.8l10.2 14.5-3.2 4.5 13.2 17h-6.8L28.5 35.5l3.2-4.5z",
+      fill: { light: "#18bc42", dark: "#18bc42" },
+    },
+    {
+      d: "M16 16.5 18.5 14l13.2 17-3.2 4.5-12.5-16.5z",
+      fill: { light: "#0b7a38", dark: "#0b7a38" },
+    },
+    {
+      d: "M48 47.5 45.5 50l-13.2-17 3.2-4.5L48 45z",
+      fill: { light: "#0b7a38", dark: "#0b7a38" },
+    },
+  ],
+};
+
+export const berserkIcon: ProviderIcon = {
+  viewBox: "0 0 64 64",
+  fill: { light: "#f2f4f7", dark: "#f2f4f7" },
+  paths: [
+    {
+      d: "M14 0h36a14 14 0 0 1 14 14v36a14 14 0 0 1-14 14H14A14 14 0 0 1 0 50V14A14 14 0 0 1 14 0z",
+      fill: { light: "#111318", dark: "#111318" },
+    },
+    {
+      d: "M18 14h17c8 0 13 4 13 10.5 0 4.3-2.4 7.3-6.2 8.6 4.6 1.1 7.7 4.5 7.7 9.4C49.5 49.6 44 54 35.4 54H18zm9 7v9.6h7c3.6 0 5.6-1.8 5.6-4.8S37.6 21 34 21zm0 16.3V47h7.8c4 0 6.2-1.9 6.2-4.9s-2.2-4.8-6.2-4.8z",
+    },
+    {
+      d: "M11.93 54.526 23.93 10.526A2 2 0 0 0 20.07 9.474L8.07 53.474A2 2 0 0 0 11.93 54.526z",
+      fill: { light: "#e5484d", dark: "#e5484d" },
+    },
+  ],
+};
+
+export const gatewayAccountIcons: Readonly<Record<GatewayAccountId, ProviderIcon>> = {
+  noexp: noexpIcon,
+  berserk: berserkIcon,
+};
+
 export const providerClients = makeProviderClientRegistry([
   {
     driverKind: ProviderDriverKind.make("codex"),
@@ -77,7 +127,7 @@ export const providerClients = makeProviderClientRegistry([
   kiroClient,
   museClient,
   piClient,
-  t4HarnessClient,
+  n9HarnessClient,
   acpRegistryClient,
 ]);
 

@@ -180,7 +180,7 @@ export function createCodeViewFileReveal() {
 
 export function useCodeViewFileReveal() {
   const [reveal] = useState(createCodeViewFileReveal);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested file that loads off screen is positioned here
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested file that loads off screen is positioned here
   useEffect(() => reveal.flush());
   return reveal;
 }

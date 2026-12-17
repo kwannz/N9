@@ -157,8 +157,8 @@ describe("CodexAdapterV2 assistant message streaming", () => {
 
 describe("CodexAdapterV2 runtime policy", () => {
   it.effect.each([false, true])(
-    "selects native collaboration modes without prompt overrides with hasT4Mcp=%s",
-    (hasT4Mcp) =>
+    "selects native collaboration modes without prompt overrides with hasN9Mcp=%s",
+    (hasN9Mcp) =>
       Effect.gen(function* () {
         for (const interactionMode of ["plan", "default"] as const) {
           for (const reasoningEffort of [undefined, "high"] as const) {
@@ -173,7 +173,7 @@ describe("CodexAdapterV2 runtime policy", () => {
                   ? {}
                   : { options: [{ id: "reasoningEffort", value: reasoningEffort }] }),
               },
-              ...(hasT4Mcp === undefined ? {} : { hasT4Mcp }),
+              ...(hasN9Mcp === undefined ? {} : { hasN9Mcp }),
             });
 
             assert.deepEqual(params.collaborationMode, {
@@ -186,7 +186,7 @@ describe("CodexAdapterV2 runtime policy", () => {
             assert.equal(params.effort, reasoningEffort);
             // Some Responses providers reject `detailed`; `auto` is the most detailed a model supports.
             assert.equal(params.summary, "auto");
-            assert.equal(params.additionalContext !== undefined, hasT4Mcp === true);
+            assert.equal(params.additionalContext !== undefined, hasN9Mcp === true);
           }
         }
       }),
@@ -251,7 +251,7 @@ describe("CodexAdapterV2 runtime policy", () => {
           codexInput: [{ type: "text", text: "test" }],
           runtimePolicy: { runtimeMode, interactionMode: "default", cwd: "/work/app", workspace },
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          hasT4Mcp: false,
+          hasN9Mcp: false,
         });
 
       const autoAcceptEdits = yield* build("auto-accept-edits");
@@ -262,9 +262,9 @@ describe("CodexAdapterV2 runtime policy", () => {
       assert.deepEqual((yield* build("approval-required")).sandboxPolicy, { type: "readOnly" });
       assert.deepEqual((yield* build("full-access")).sandboxPolicy, { type: "dangerFullAccess" });
       // The folder list reaches the model without N9's MCP tools.
-      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), ["t4_code_workspace"]);
+      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), ["n9_code_workspace"]);
       assert.include(
-        autoAcceptEdits.additionalContext?.["t4_code_workspace"]?.value,
+        autoAcceptEdits.additionalContext?.["n9_code_workspace"]?.value,
         "- api (Git repository): /work/api",
       );
     }),
@@ -285,19 +285,19 @@ describe("CodexAdapterV2 runtime policy", () => {
       assert.deepEqual(alone.additionalContext, {
         "mcp_app_todos_list_todos_item-1": { kind: "untrusted", value: "Filtered to overdue" },
       });
-      const withT3 = yield* CodexAdapterV2.buildCodexTurnStartParams({
+      const withN9 = yield* CodexAdapterV2.buildCodexTurnStartParams({
         nativeThreadId: "native-app-context",
         codexInput: [{ type: "text", text: "what's on my list?" }],
         runtimePolicy: policy,
         modelSelection,
-        hasT4Mcp: true,
+        hasN9Mcp: true,
         appContext,
       });
-      assert.deepEqual(withT3.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
+      assert.deepEqual(withN9.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
         kind: "untrusted",
         value: "Filtered to overdue",
       });
-      assert.isDefined(withT3.additionalContext?.["t4_code_runtime"]);
+      assert.isDefined(withN9.additionalContext?.["n9_code_runtime"]);
     }),
   );
 });
@@ -337,7 +337,7 @@ describe("CodexAdapterV2 native protocol logging", () => {
             payload: {
               id: requestId,
               method: "thread/start",
-              params: { config: { "shell_environment_policy.set.T4CODE_THREAD_ID": appThreadId } },
+              params: { config: { "shell_environment_policy.set.N9CODE_THREAD_ID": appThreadId } },
             },
           });
           yield* protocolLogger({
@@ -582,10 +582,10 @@ const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy
   interactionMode: "default",
   cwd: "/workspace",
 });
-const T4_THREAD_ENV_KEY = "shell_environment_policy.set.T4CODE_THREAD_ID";
+const N9_THREAD_ENV_KEY = "shell_environment_policy.set.N9CODE_THREAD_ID";
 const threadEnvOf = (params: unknown) =>
-  Predicate.hasProperty(params, "config") && Predicate.hasProperty(params.config, T4_THREAD_ENV_KEY)
-    ? params.config[T4_THREAD_ENV_KEY]
+  Predicate.hasProperty(params, "config") && Predicate.hasProperty(params.config, N9_THREAD_ENV_KEY)
+    ? params.config[N9_THREAD_ENV_KEY]
     : undefined;
 
 const CODEX_TEST_THREAD_TITLE = "Codex continuation test";
@@ -709,7 +709,7 @@ function codexReplayPreamble(input: {
       frame: {
         id: 1,
         result: {
-          userAgent: "T4/0.156.1",
+          userAgent: "N9/0.156.1",
           codexHome: "/tmp/codex-home",
           platformFamily: "unix",
           platformOs: "macos",
@@ -1233,7 +1233,7 @@ describe("CodexAdapterV2 session initialize", () => {
               frame: {
                 id: 1,
                 result: {
-                  userAgent: "T4/0.144.3 (Mac OS 15.5.0; x86_64) unknown (N9; 0.1.5)",
+                  userAgent: "N9/0.144.3 (Mac OS 15.5.0; x86_64) unknown (N9; 0.1.5)",
                   codexHome: "/tmp/codex-home",
                   platformFamily: "unix",
                   platformOs: "macos",
@@ -1291,7 +1291,7 @@ describe("CodexAdapterV2 session initialize", () => {
   const requestWritten: CodexReplay.CodexAppServerReplayEntry = {
     type: "emit_inbound",
     label: "request-written",
-    frame: { method: "t4/test/requestWritten", params: {} },
+    frame: { method: "n9/test/requestWritten", params: {} },
   };
   const awaitRequestWritten =
     (written: Deferred.Deferred<void>) =>
@@ -1727,10 +1727,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    { serverName: "t4-code", asked: true, expected: { own: true } },
+    { serverName: "n9-code", asked: true, expected: { own: true } },
     // A server N9 did not register, or a request N9 did not make: named as ever.
     { serverName: "deploys", asked: true, expected: { own: false } },
-    { serverName: "t4-code", asked: false, expected: { own: false } },
+    { serverName: "n9-code", asked: false, expected: { own: false } },
   ] as const)(
     "shows an approval from $serverName (asked by N9: $asked) as N9's own: $expected.own",
     ({ serverName, asked, expected }) =>
@@ -1863,7 +1863,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   params: {
                     threadId: nativeThreadId,
                     turnId: nativeTurnId,
-                    serverName: "t4-code",
+                    serverName: "n9-code",
                     mode: "form",
                     message,
                     requestedSchema: { type: "object", properties: {} },
@@ -2710,7 +2710,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 args: ["shared.js"],
                 env: [
                   { name: "SOURCE", value: "pilot", sensitive: false },
-                  { name: "T4CODE_THREAD_ID", value: "stale", sensitive: false },
+                  { name: "N9CODE_THREAD_ID", value: "stale", sensitive: false },
                 ],
               },
             },
@@ -2782,34 +2782,34 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "tools.update_plan.enabled": true,
             mcp_optional_startup_grace_ms: 10_000,
             "features.concurrent_reasoning_summaries": true,
-            "shell_environment_policy.set.T4CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.envprobe.env.T4CODE_THREAD_ID": `thread-${scenario}`,
+            "shell_environment_policy.set.N9CODE_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.envprobe.env.N9CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.shared": {
               command: "node",
               args: ["shared.js"],
-              env: { SOURCE: "pilot", T4CODE_THREAD_ID: `thread-${scenario}` },
+              env: { SOURCE: "pilot", N9CODE_THREAD_ID: `thread-${scenario}` },
             },
             "mcp_servers.managed": {
               command: "node",
               args: [],
-              env: { T4CODE_THREAD_ID: `thread-${scenario}` },
+              env: { N9CODE_THREAD_ID: `thread-${scenario}` },
             },
             "mcp_servers.switched": { url: "https://example.com/mcp", http_headers: {} },
             "mcp_servers.remote.enabled": false,
-            "mcp_servers.t4-code": {
+            "mcp_servers.n9-code": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
               http_headers: { Authorization: "Bearer secret-codex-token" },
-              disabled_tools: ["t4_thread_wait", "delegate_task"],
+              disabled_tools: ["n9_thread_wait", "delegate_task"],
             },
-            "mcp_servers.t4-code-direct": {
+            "mcp_servers.n9-code-direct": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
               http_headers: {
                 Authorization: "Bearer secret-codex-token",
-                "t4-direct-tools": "1",
+                "n9-direct-tools": "1",
               },
-              enabled_tools: ["t4_thread_wait", "delegate_task"],
+              enabled_tools: ["n9_thread_wait", "delegate_task"],
               omit_tools_from: ["code_mode", "deferred"],
             },
           },
@@ -2894,7 +2894,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           }),
       );
       const config = requests[0]?.config ?? {};
-      // One key per server, so launch-argument servers survive like with t4-code.
+      // One key per server, so launch-argument servers survive like with n9-code.
       assert.deepEqual(config["mcp_servers.linear"], {
         url: "https://mcp.linear.app/mcp",
         http_headers: { Authorization: "Bearer lin" },
@@ -3902,11 +3902,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         codexInput: [{ type: "text", text: "work" }],
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection,
-        hasT4Mcp: true,
+        hasN9Mcp: true,
         cyberAccess: { defaultProgram: "daybreakBlue" },
       });
       assert.include(
-        params.additionalContext?.t4_code_orchestration_01?.value ?? "",
+        params.additionalContext?.n9_code_orchestration_01?.value ?? "",
         "delegate_task",
       );
       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
@@ -4044,7 +4044,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         codexInput: [{ type: "text", text: "work" }],
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection: CODEX_TEST_MODEL_SELECTION,
-        hasT4Mcp: true,
+        hasN9Mcp: true,
       });
       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" }).map(
         (entry) =>
@@ -4054,7 +4054,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 frame: {
                   id: 1,
                   result: {
-                    userAgent: "T4/0.171.0",
+                    userAgent: "N9/0.171.0",
                     codexHome: "/tmp/codex-home",
                     platformFamily: "unix",
                     platformOs: "macos",
@@ -5631,7 +5631,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
       if (outcome === "recover" || outcome === "late-interrupt") {
         const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-capacity-retry-" });
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-capacity-retry-" });
         const localTranscript = yield* decodeReplayTranscriptJson(
           (yield* encodeReplayTranscriptJson(
             makeCodexReplayTranscript({ scenario, entries }),
@@ -7633,7 +7633,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     const transcript = makeBackgroundStopTranscript(true);
     return Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-bg-stop-workspace-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-bg-stop-workspace-" });
       const localTranscript = yield* decodeReplayTranscriptJson(
         (yield* encodeReplayTranscriptJson(transcript)).replaceAll(
           yield* encodeStringJson("/workspace"),
@@ -7760,7 +7760,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect("ends a background command when its Codex process is gone", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t4-bg-stale-workspace-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-bg-stale-workspace-" });
       const staleTranscript = makeCodexReplayTranscript({
         scenario: "codex-bg-stop-untracked",
         entries: [
@@ -9847,8 +9847,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             item: {
               type: "mcpToolCall",
               id: COMPLETED_WAIT_ITEM,
-              server: "t4-code",
-              tool: "t4_thread_wait",
+              server: "n9-code",
+              tool: "n9_thread_wait",
               status: "inProgress",
               arguments: { threadId: "thread:completed-wait", timeoutMs: 30000 },
             },
@@ -9867,8 +9867,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             item: {
               type: "mcpToolCall",
               id: COMPLETED_WAIT_ITEM,
-              server: "t4-code",
-              tool: "t4_thread_wait",
+              server: "n9-code",
+              tool: "n9_thread_wait",
               status: "completed",
               arguments: { threadId: "thread:completed-wait", timeoutMs: 30000 },
               result: { content: [{ type: "text", text: "idle" }] },
@@ -9888,8 +9888,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             item: {
               type: "mcpToolCall",
               id: ORPHAN_WAIT_ITEM,
-              server: "t4-code",
-              tool: "t4_thread_wait",
+              server: "n9-code",
+              tool: "n9_thread_wait",
               status: "inProgress",
               arguments: {
                 threadId:
@@ -11169,9 +11169,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect.each([
     {
       name: "to thread start keeps imported history",
-      nativeTurns: ["imported-turn", "first-t4-turn"],
+      nativeTurns: ["imported-turn", "first-n9-turn"],
       target: "thread_start" as const,
-      turns: [{ id: "first-t4", ordinal: 1, nativeId: "first-t4-turn" }],
+      turns: [{ id: "first-n9", ordinal: 1, nativeId: "first-n9-turn" }],
       expected: ["imported-turn"],
     },
     {
@@ -11946,7 +11946,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               codexInput: [{ type: "text", text }],
               runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
               modelSelection: CODEX_TEST_MODEL_SELECTION,
-              hasT4Mcp: true,
+              hasN9Mcp: true,
             }),
             (params): CodexReplay.CodexAppServerReplayEntry => ({
               type: "expect_outbound",

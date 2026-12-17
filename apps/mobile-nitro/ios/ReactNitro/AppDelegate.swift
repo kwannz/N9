@@ -1,8 +1,8 @@
 import NitroUIApp
 import NitroUIDev
 import NitroUIRuntime
-import T4Platform
-import T4UIKit
+import N9Platform
+import N9UIKit
 import UIKit
 import os
 
@@ -19,11 +19,11 @@ final class AppDelegate: NitroUIAppDelegate {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     Self.markStartupPhase("App delegate entered")
-    T4StartupPrefetch.shared.start()
-    T4RenderWarmup.start()
+    N9StartupPrefetch.shared.start()
+    N9RenderWarmup.start()
     nitroUIRegisterAppModules()
     registerDevLoader()
-    T4AppEvents.shared.install()
+    N9AppEvents.shared.install()
     // apps/mobile's GLASS_HEADER_OPTIONS: transparent bar with no hairline shadow and 18 pt heavy title.
     let barAppearance = UINavigationBarAppearance()
     if #available(iOS 26.0, *) {
@@ -49,28 +49,28 @@ final class AppDelegate: NitroUIAppDelegate {
     _ application: UIApplication,
     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
   ) {
-    T4AppEvents.shared.didRegisterForRemoteNotifications(deviceToken: deviceToken)
+    N9AppEvents.shared.didRegisterForRemoteNotifications(deviceToken: deviceToken)
   }
 
   func application(
     _ application: UIApplication,
     didFailToRegisterForRemoteNotificationsWithError error: Error
   ) {
-    T4AppEvents.shared.didFailToRegisterForRemoteNotifications(error: error)
+    N9AppEvents.shared.didFailToRegisterForRemoteNotifications(error: error)
   }
 
   override var keyCommands: [UIKeyCommand]? {
-    T4HardwareKeyboardManager.shared.keyCommands()
+    N9HardwareKeyboardManager.shared.keyCommands()
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if action == T4HardwareKeyboardManager.commandSelector {
-      return T4HardwareKeyboardManager.shared.canPerform(sender: sender)
+    if action == N9HardwareKeyboardManager.commandSelector {
+      return N9HardwareKeyboardManager.shared.canPerform(sender: sender)
     }
     return super.canPerformAction(action, withSender: sender)
   }
 
-  @objc func handleT4HardwareKeyboardCommand(_ sender: UIKeyCommand) {
-    T4HardwareKeyboardManager.shared.handle(sender)
+  @objc func handleN9HardwareKeyboardCommand(_ sender: UIKeyCommand) {
+    N9HardwareKeyboardManager.shared.handle(sender)
   }
 }

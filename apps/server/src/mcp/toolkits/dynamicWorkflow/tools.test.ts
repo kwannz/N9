@@ -116,7 +116,7 @@ const handlersWith = (overrides: Partial<McpInvocationContext.McpInvocationScope
 const call = (input: Record<string, unknown>) =>
   Effect.gen(function* () {
     const toolkit = yield* DynamicWorkflowToolkit;
-    return yield* toolkit.handle("t4_dynamic_workflow", input as never).pipe(
+    return yield* toolkit.handle("n9_dynamic_workflow", input as never).pipe(
       Stream.unwrap,
       Stream.runCollect,
       Effect.map((parts) => parts.at(-1)?.result),

@@ -255,7 +255,7 @@ it.effect.each([
           Effect.fail(
             new WorktreeRecreateError({
               worktreePath: "/worktrees/gone",
-              branch: "t4/gone",
+              branch: "n9/gone",
               cause: new Error("branch_checked_out_in_worktree"),
             }),
           ),
@@ -277,7 +277,7 @@ it.effect.each([
               deletedAt: null,
               archivedAt: null,
               worktreePath: "/worktrees/gone",
-              branch: "t4/gone",
+              branch: "n9/gone",
               modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
             },
             runs: running
@@ -1557,7 +1557,7 @@ it("∀ app-owned cards: the persisted fallback settles them or reports not-runn
               );
         try {
           // fast-check 拥有用例循环；每个样本都带着自己的 handler 与录制器。
-          // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- 全局注册表必须在每个样本进出，it.effect 无法围住用例生成。
+          // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 全局注册表必须在每个样本进出，it.effect 无法围住用例生成。
           const outcome = await Effect.runPromise(
             Effect.gen(function* () {
               const service = yield* ThreadManagementService.ThreadManagementService;

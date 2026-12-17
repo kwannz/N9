@@ -8,7 +8,7 @@ export function providerAuthReturnUrl(value: string | undefined): string | undef
   if (!value) return undefined;
   try {
     const url = new URL(value);
-    const desktop = ["t4code:", "t4code-dev:"].includes(url.protocol) && url.host === "app";
+    const desktop = ["n9code:", "n9code-dev:"].includes(url.protocol) && url.host === "app";
     // Loopback serves the local web app; the hosted app serves the same client remotely, so a
     // sign-in that starts there must be able to return there. Other remote origins stay refused.
     const web =

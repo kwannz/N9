@@ -13,11 +13,11 @@ import {
   ThreadId,
 } from "@n9tools/contracts";
 import {
-  readT4HarnessConformanceReport,
-  t4HarnessConformanceCachePath,
-  t4HarnessEndpointIdentity,
-} from "@n9tools/provider-t4/server";
-import { T4_HARNESS_DRIVER_KIND, T4HarnessSettings } from "@n9tools/provider-t4/settings";
+  readN9HarnessConformanceReport,
+  n9HarnessConformanceCachePath,
+  n9HarnessEndpointIdentity,
+} from "@n9tools/provider-n9/server";
+import { N9_HARNESS_DRIVER_KIND, N9HarnessSettings } from "@n9tools/provider-n9/settings";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -51,7 +51,7 @@ import {
 } from "./startContext.ts";
 import { ultracodeProfile } from "./ultracode.ts";
 
-const decodeHarnessSettings = Schema.decodeUnknownOption(T4HarnessSettings);
+const decodeHarnessSettings = Schema.decodeUnknownOption(N9HarnessSettings);
 
 /** 流程启动被服务端拒绝；消息可直接展示给调用方。 */
 export class ProcessStartRefused extends Schema.TaggedError<ProcessStartRefused>()(
@@ -175,14 +175,14 @@ export const reviewerVendor = (endpoint: string | undefined, model: string): str
   return host ?? UNKNOWN_VENDOR;
 };
 
-/** 端点的优先级：快照认证里的 origin 最新；t4 驱动没有认证端点时读配置里的 baseUrl。 */
+/** 端点的优先级：快照认证里的 origin 最新；n9 驱动没有认证端点时读配置里的 baseUrl。 */
 const endpointOf = (
   config: ProcessStartInstance | undefined,
   snapshot: ProcessStartProvider | null,
 ): string | undefined => {
   const fromSnapshot = snapshot?.auth?.endpoint?.trim();
   if (fromSnapshot !== undefined && fromSnapshot !== "") return fromSnapshot;
-  if (config?.driver !== T4_HARNESS_DRIVER_KIND) return undefined;
+  if (config?.driver !== N9_HARNESS_DRIVER_KIND) return undefined;
   const decoded = decodeHarnessSettings(config.config);
   if (Option.isSome(decoded)) {
     const baseUrl = decoded.value.baseUrl.trim();
@@ -257,7 +257,7 @@ const reviewerSeat = (
 
 /**
  * 一次（实例，模型）的准入档位。缓存以配置里的裸 slug 为键，线程拿的是 provider 可见的
- * `t4-harness/<slug>`，所以这里统一去前缀；协议用解码后的默认值，与探针写入方一致。
+ * `n9-harness/<slug>`，所以这里统一去前缀；协议用解码后的默认值，与探针写入方一致。
  */
 const conformanceTierOf = (
   lookup: ProcessStartLookup,
@@ -307,7 +307,7 @@ const resolveProcessStartModel = Effect.fnUntraced(function* (
       : yield* lookup.providerSnapshot(candidate.instanceId);
   if (snapshot === null) return fallback;
   if (config === undefined && snapshot.driver !== candidate.instanceId) return fallback;
-  if (config?.driver === T4_HARNESS_DRIVER_KIND) {
+  if (config?.driver === N9_HARNESS_DRIVER_KIND) {
     const tier = yield* conformanceTierOf(lookup, candidate.instanceId, config, candidate.model);
     if (!admitProcessModel(tier).admitted) return fallback;
   }
@@ -497,7 +497,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     );
     let admitted: ProcessStartModelSelection | undefined;
     if (target !== undefined) {
-      if (target.config !== undefined && target.config.driver === T4_HARNESS_DRIVER_KIND) {
+      if (target.config !== undefined && target.config.driver === N9_HARNESS_DRIVER_KIND) {
         const tier = yield* conformanceTierOf(
           lookup,
           target.instanceId,
@@ -630,7 +630,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
 
   const own =
     selection === undefined ? undefined : settings.providerInstances[selection.instanceId];
-  if (selection !== undefined && own?.driver === T4_HARNESS_DRIVER_KIND) {
+  if (selection !== undefined && own?.driver === N9_HARNESS_DRIVER_KIND) {
     const tier = yield* conformanceTierOf(lookup, selection.instanceId, own, selection.model);
     const admission = admitProcessModel(tier);
     if (!admission.admitted) {
@@ -648,7 +648,7 @@ export class ProcessStartGuards extends Context.Service<
       options?: { readonly task?: string },
     ) => Effect.Effect<I, ProcessStartRefused>;
   }
->()("t4/workflows/process/startGuards/ProcessStartGuards") {}
+>()("n9/workflows/process/startGuards/ProcessStartGuards") {}
 
 export class ProcessStartAdmission extends Context.Service<
   ProcessStartAdmission,
@@ -658,7 +658,7 @@ export class ProcessStartAdmission extends Context.Service<
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
   }
->()("t4/workflows/process/startGuards/ProcessStartAdmission") {}
+>()("n9/workflows/process/startGuards/ProcessStartAdmission") {}
 
 interface ThreadLockEntry {
   readonly semaphore: Semaphore.Semaphore;
@@ -852,14 +852,14 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
     conformanceTier: ({ instanceId, model, baseUrl, protocol }) =>
       quietly(
         Effect.gen(function* () {
-          const filePath = yield* t4HarnessConformanceCachePath({
+          const filePath = yield* n9HarnessConformanceCachePath({
             providerStatusCacheDir: config.providerStatusCacheDir,
             instanceId,
           });
-          const report = yield* readT4HarnessConformanceReport({
+          const report = yield* readN9HarnessConformanceReport({
             filePath,
             instanceId,
-            endpoint: t4HarnessEndpointIdentity({ baseUrl, protocol, model }),
+            endpoint: n9HarnessEndpointIdentity({ baseUrl, protocol, model }),
             model,
           });
           return report?.tier;

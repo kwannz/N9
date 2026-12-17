@@ -9,25 +9,25 @@ const MISMATCH_HINT = "Version mismatch. Try syncing the client and server to th
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
     expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
-      "npm install --global --prefix '/opt/node' t4@0.0.45",
+      "npm install --global --prefix '/opt/node' n9@0.0.45",
     );
     expect(
       manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t4@0.0.45");
+    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' n9@0.0.45");
     expect(
       manualServerUpdateCommand("0.0.45", {
-        kind: "t4-launcher",
-        launcher: "t4",
-        baseDir: "/home/u/.t4",
+        kind: "n9-launcher",
+        launcher: "n9",
+        baseDir: "/home/u/.n9",
       }),
-    ).toBe("'t4' update --base-dir '/home/u/.t4' 0.0.45");
+    ).toBe("'n9' update --base-dir '/home/u/.n9' 0.0.45");
     expect(
       manualServerUpdateCommand("0.0.45", {
-        kind: "t4-launcher",
-        launcher: "/opt/maria's bin/t4",
-        baseDir: "/data/t4 home",
+        kind: "n9-launcher",
+        launcher: "/opt/maria's bin/n9",
+        baseDir: "/data/n9 home",
       }),
-    ).toBe("'/opt/maria'\\''s bin/t4' update --base-dir '/data/t4 home' 0.0.45");
+    ).toBe("'/opt/maria'\\''s bin/n9' update --base-dir '/data/n9 home' 0.0.45");
   });
   beforeEach(() => {
     branding.APP_VERSION = "0.0.34";

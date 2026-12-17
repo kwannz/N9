@@ -1,4 +1,4 @@
-// oxlint-disable t4code/no-global-process-runtime -- pure path helpers run in Node/Pi and fold Windows/macOS paths.
+// oxlint-disable n9code/no-global-process-runtime -- pure path helpers run in Node/Pi and fold Windows/macOS paths.
 // 职责：加载分层指令与路径门控规则，递归展开 @path，并守住 I6 的真实路径边界。
 // 边界：文件读写通过 InstructionReader 注入；本模块只做路径、包含关系与确定性排序。
 // 不变量：项目入口及其引用只读取 realPath 落在工作区根或用户指令根内的文件；全局入口（用户自写）

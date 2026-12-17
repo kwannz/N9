@@ -77,7 +77,7 @@ function DecodedImage({
       });
   };
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the async decode and its blob URL live as long as this component
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- the async decode and its blob URL live as long as this component
   useEffect(
     () => () => {
       const attempt = decodeRef.current;

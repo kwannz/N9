@@ -62,7 +62,7 @@ describe("markdownTaskMarkerOffset", () => {
     expect(markdownTaskMarkerOffset(markdown, 4, "", true)).toBeNull();
 
     const similar = "- [ ] Similar\n\n```text\nseparator\n```\n\n- [ ] Similar<br>different\n";
-    for (const label of ["Similar [docs](https://github.com/pingdotgg/t4code)", "Similar $x$"]) {
+    for (const label of ["Similar [docs](https://github.com/pingdotgg/n9code)", "Similar $x$"]) {
       const attachment = similar.replace("Similar<br>different", label);
       expect(markdownTaskMarkerOffset(attachment, 1, "Similar \uFFFC", true)).toBeNull();
     }

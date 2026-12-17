@@ -1055,9 +1055,9 @@ describe("sidebar thread card layout", () => {
           pullRequests: [
             {
               host: "github.com",
-              repository: "pingdotgg/t4code",
+              repository: "pingdotgg/n9code",
               number: 4242,
-              url: "https://github.com/pingdotgg/t4code/pull/4242",
+              url: "https://github.com/pingdotgg/n9code/pull/4242",
               source: "manual" as const,
               linkedAt: "2026-01-01T00:00:00.000Z",
               snapshot: null,
@@ -1208,7 +1208,7 @@ describe("sidebar thread card layout", () => {
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarGroupByProject: false });
-    const proj = project("t4code");
+    const proj = project("n9code");
     const workingWithSubagents = makeThreadFixture({
       environmentId: proj.environmentId,
       id: ThreadId.make("thread-working-subagents"),
@@ -1310,7 +1310,7 @@ describe("sidebar thread group collapse", () => {
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarGroupByProject: false });
-    for (const key of ["t4code:sidebar:collapsed-groups", "t4code:sidebar:snoozed-expanded"]) {
+    for (const key of ["n9code:sidebar:collapsed-groups", "n9code:sidebar:snoozed-expanded"]) {
       const previous = window.localStorage.getItem(key);
       stack.defer(() =>
         previous === null
@@ -1318,10 +1318,10 @@ describe("sidebar thread group collapse", () => {
           : window.localStorage.setItem(key, previous),
       );
     }
-    window.localStorage.removeItem("t4code:sidebar:collapsed-groups");
-    window.localStorage.setItem("t4code:sidebar:snoozed-expanded", "true");
+    window.localStorage.removeItem("n9code:sidebar:collapsed-groups");
+    window.localStorage.setItem("n9code:sidebar:snoozed-expanded", "true");
 
-    const proj = project("t4code");
+    const proj = project("n9code");
     const group = { id: "shared-group", name: "Shared Group" };
     const thread = (id: string, snoozed: boolean) =>
       makeThreadFixture({
