@@ -1,7 +1,7 @@
-// 职责：把 BerserkAPI 网关的「地址 + N9 Key + 模型 + 可选 CA 文件」纯映射成三个提供方实例，并给出合并、停用与回读规则。
+// 职责：把 BerserkAPI 网关的「地址 + N9 Key + 模型 + 可选 CA 文件」纯映射成提供方实例，并给出合并、停用与回读规则。
 // 边界：纯函数，不触网络、文件与设置存储；BerserkAccount 负责取数与落盘。
-// 不变量：实例 id 固定为 berserk-claude / berserk-codex / berserk-t4（与 noexp-* 及用户自建 id 不相交）；
-// 重复合并幂等；配置里唯一的密钥是该账号的 N9 Key；CA 只以文件路径进入环境变量。
+// 不变量：只写 berserk-t4 / berserk-codex（与 noexp-* 及用户自建 id 不相交），且只指向 v2 已提供的 `/v1`；
+// v2 恢复 Anthropic 入口（用户决定 2）之前不写 Claude Code 实例；重复合并幂等；唯一密钥是 N9 Key；CA 只以文件路径进入环境变量。
 import {
   BERSERK_HARNESS_INSTANCE_ID,
   BERSERK_INSTANCE_ID_PREFIX,
@@ -29,12 +29,10 @@ export const BERSERK_FALLBACK_MODELS: ReadonlyArray<DiscoveredRelayModel> = [
   { id: "deepseek-v4.1-flash" },
 ];
 
-const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const CODEX = ProviderDriverKind.make("codex");
 const T4 = ProviderDriverKind.make("t4");
 
 export const BERSERK_INSTANCE_IDS = {
-  claude: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}claude`),
   codex: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}codex`),
   t4: BERSERK_HARNESS_INSTANCE_ID,
 } as const;
@@ -47,11 +45,6 @@ export interface BerserkAccess {
   readonly caFilePath: string | undefined;
 }
 
-/**
- * Anthropic 客户端自己补 `/v1/messages`，所以 Claude Code 指向 `/anthropic`；其余协议指向 `/v1`。
- * 依赖 v2 恢复 Anthropic 入口（用户决定 2，与 v1 一致）；该切片落地前 berserk-claude 会得到 404。
- */
-const berserkAnthropicBaseUrl = (origin: string): string => `${origin}/anthropic`;
 export const berserkOpenAiBaseUrl = (origin: string): string => `${origin}/v1`;
 
 const plain = (name: string, value: string): ProviderInstanceEnvironmentVariable => ({
@@ -65,21 +58,8 @@ const secret = (name: string, value: string): ProviderInstanceEnvironmentVariabl
   sensitive: true,
 });
 
-/** Claude Code 后台任务会用 haiku/sonnet 等别名；网关只认自家模型，全部指到第一个模型。 */
-const CLAUDE_MODEL_ALIASES = [
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL",
-  "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  "CLAUDE_CODE_SUBAGENT_MODEL",
-] as const;
-
 /** 每次登录都会整体改写的变量；其余用户自加的变量保留。 */
 export const BERSERK_MANAGED_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set([
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_API_KEY",
-  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-  ...CLAUDE_MODEL_ALIASES,
   "OPENAI_BASE_URL",
   "OPENAI_API_KEY",
   "NODE_EXTRA_CA_CERTS",
@@ -93,16 +73,14 @@ const customModels = (models: ReadonlyArray<DiscoveredRelayModel>): CustomModelS
       : model.id,
   );
 
-/** N9 Harness、Codex、Claude Code 三个实例（顺序即客户端默认选中顺序）；没有模型时返回空表（调用方据此报错，不写半套配置）。 */
+/** N9 Harness 与 Codex 两个实例（顺序即客户端默认选中顺序）；没有模型时返回空表（调用方据此报错，不写半套配置）。 */
 export function buildBerserkInstances(
   access: BerserkAccess,
 ): ReadonlyArray<readonly [ProviderInstanceId, ProviderInstanceConfig]> {
-  const primary = access.models[0]?.id;
-  if (primary === undefined) return [];
+  if (access.models.length === 0) return [];
   const models = customModels(access.models);
   const nodeCa =
     access.caFilePath === undefined ? [] : [plain("NODE_EXTRA_CA_CERTS", access.caFilePath)];
-  // 客户端登录后选中第一个：N9 Harness 只用 `/v1`，Claude Code 的 `/anthropic` 要等 v2 恢复该入口（决定 2）。
   return [
     [
       BERSERK_INSTANCE_IDS.t4,
@@ -134,22 +112,6 @@ export function buildBerserkInstances(
             : [plain("CODEX_CA_CERTIFICATE", access.caFilePath)]),
         ],
         config: { setupMode: "existing", customModels: models },
-      },
-    ],
-    [
-      BERSERK_INSTANCE_IDS.claude,
-      {
-        driver: CLAUDE,
-        displayName: BERSERK_DISPLAY_NAME,
-        enabled: true,
-        environment: [
-          plain("ANTHROPIC_BASE_URL", berserkAnthropicBaseUrl(access.origin)),
-          secret("ANTHROPIC_AUTH_TOKEN", access.apiKey),
-          plain("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-          ...CLAUDE_MODEL_ALIASES.map((name) => plain(name, primary)),
-          ...nodeCa,
-        ],
-        config: { customModels: models },
       },
     ],
   ];

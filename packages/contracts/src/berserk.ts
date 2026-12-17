@@ -136,11 +136,15 @@ export type BerserkLoginResult = typeof BerserkLoginResult.Type;
 export const BerserkFailureReason = Schema.Literals([
   "invalid_credentials",
   "invalid_totp",
-  /** 注册、发码或登录被网关拒绝（验证码错误、邮箱已注册、需要人机验证、账号停用等，密码错误除外），原因见 message。 */
+  /** 注册、发码或登录被网关拒绝（验证码错误、邮箱已注册、账号停用等，密码错误与人机验证除外），原因见 message。 */
   "rejected",
+  /** 网关开启了人机验证（Turnstile/腾讯/阿里云）：N9 无法完成，应用内注册与登录在其关闭前不可用。 */
+  "captcha_required",
   "no_models",
   "gateway_error",
   "network_error",
+  /** TLS 握手因证书链不受信失败：需在桌面/网页端卡片粘贴网关 CA 根证书（移动端复用主机上保存的）。 */
+  "untrusted_certificate",
 ]);
 export type BerserkFailureReason = typeof BerserkFailureReason.Type;
 

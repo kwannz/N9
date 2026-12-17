@@ -137,8 +137,12 @@ export function BerserkAccountCard({
         return failure.message;
       case "no_models":
         return gt`BerserkAPI listed no models for this account.`;
+      case "captcha_required":
+        return gt`BerserkAPI asks for a captcha, which N9 can't complete. Signing in and signing up from N9 work only while the gateway's captcha is off.`;
       case "network_error":
         return gt`Couldn't reach BerserkAPI. Check the address, the CA certificate and the network.`;
+      case "untrusted_certificate":
+        return gt`This host doesn't trust BerserkAPI's certificate. Under Gateway, paste the gateway's CA certificate.`;
       default:
         return gt`BerserkAPI request failed. Try again later.`;
     }
@@ -369,7 +373,7 @@ export function BerserkAccountCard({
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
       {configured ? (
         <div className="text-xs text-muted-foreground">
-          {gt`Set up Claude Code, Codex and N9 Harness with ${{ models: configured.join(", ") }}.`}
+          {gt`Set up Codex and N9 Harness with ${{ models: configured.join(", ") }}.`}
         </div>
       ) : null}
     </SettingsGroup>

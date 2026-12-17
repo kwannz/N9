@@ -1,8 +1,8 @@
-// 职责：BerserkAPI 账号：邮箱验证码注册、登录（含两步验证）后复用或新建名为「N9」的 Key，配置三个 berserk-* 实例；退出只停用；读人民币余额（缓存 60s）。
+// 职责：BerserkAPI 账号：邮箱验证码注册、登录（含两步验证）后复用或新建名为「N9」的 Key，配置两个 berserk-* 实例；退出只停用；读人民币余额（缓存 60s）。
 // 余额为 0 的新账号 /v1/models 被拒时用固定模型表写实例；status 恒给出不带地址登录时实际使用的网关。
 // 边界：网关 HTTP 与 CA 文件只在这里；映射与合并规则在 berserkInstances.ts；模型探测复用 relayModelDiscovery。
 // 不变量：密码/JWT 只活在本次调用内存、拿到 Key 后总会注销 JWT；只新建、从不删除网关 Key；自签 CA 只加给发往该网关的请求，
-// 从不全局关闭 TLS 校验；返回值与日志里从不出现 API Key。
+// 从不全局关闭 TLS 校验；人机验证拒绝与证书不受信各有专属原因；返回值与日志里从不出现 API Key。
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Parsing a PEM certificate is a synchronous check with no Effect counterpart.
 import * as NodeCrypto from "node:crypto";
 import * as NodeTls from "node:tls";
@@ -112,9 +112,21 @@ const fail = (reason: BerserkFailureReason, message: string) =>
 type UserStep = "register" | "login" | "totp";
 
 /**
+ * v2 在启用 Turnstile/腾讯/阿里云人机验证时，发码与登录都要求验证凭证；N9 无法完成验证，
+ * 只能如实说明，不能把它当作可重试的普通拒绝。
+ */
+const CAPTCHA_REASONS: ReadonlySet<string> = new Set([
+  "TURNSTILE_VERIFICATION_FAILED",
+  "TENCENT_CAPTCHA_VERIFICATION_FAILED",
+  "ALIYUN_CAPTCHA_VERIFICATION_FAILED",
+]);
+const CAPTCHA_MESSAGE =
+  "BerserkAPI asks for a captcha, which N9 can't complete. Signing in and signing up from N9 work only while the gateway's captcha is off.";
+
+/**
  * 网关拒绝的归类：只有用户步骤里的 4xx（429 除外）算用户侧原因，其余一律 `gateway_error`。
- * 登录只有 401（v2 的 INVALID_CREDENTIALS）是密码错误；人机验证、账号停用、参数校验等其他 4xx
- * 归 `rejected`，界面原样展示网关原话。两步验证只有 TOTP_INVALID_CODE 保留该步，会话过期须从密码重来。
+ * 人机验证失败归 `captcha_required`；登录只有 401（v2 的 INVALID_CREDENTIALS）是密码错误；账号停用、
+ * 参数校验等其他 4xx 归 `rejected`，界面原样展示网关原话。两步验证只有 TOTP_INVALID_CODE 保留该步，会话过期须从密码重来。
  */
 function classifyGatewayFailure(
   step: UserStep | undefined,
@@ -122,6 +134,9 @@ function classifyGatewayFailure(
   reason: string | undefined,
 ): BerserkFailureReason {
   if (step === undefined || status < 400 || status >= 500 || status === 429) return "gateway_error";
+  if (step !== "totp" && reason !== undefined && CAPTCHA_REASONS.has(reason)) {
+    return "captcha_required";
+  }
   switch (step) {
     case "register":
       return "rejected";
@@ -131,6 +146,44 @@ function classifyGatewayFailure(
       return reason === "TOTP_INVALID_CODE" ? "invalid_totp" : "gateway_error";
   }
 }
+
+/** Node/undici 在证书链不受信、过期或主机名不符时给出的 TLS 错误码。 */
+const UNTRUSTED_CERTIFICATE_CODES: ReadonlySet<string> = new Set([
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "CERT_UNTRUSTED",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+/** 沿 `cause` 链（undici 把 TLS 错误包在 TypeError("fetch failed") 里）找证书类错误码；有界防环。 */
+function untrustedCertificateCode(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && typeof current === "object" && current !== null; depth += 1) {
+    const code = (current as { readonly code?: unknown }).code;
+    if (typeof code === "string" && UNTRUSTED_CERTIFICATE_CODES.has(code)) return code;
+    current = (current as { readonly cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+const unreachable = (cause: unknown): BerserkAccountError => {
+  const code = untrustedCertificateCode(cause);
+  if (code !== undefined) {
+    return fail(
+      "untrusted_certificate",
+      `This host doesn't trust BerserkAPI's TLS certificate (${code}). Sign in from the desktop or web app with the gateway's CA certificate.`,
+    );
+  }
+  return fail(
+    "network_error",
+    `Could not reach BerserkAPI: ${cause instanceof Error ? (cause.cause instanceof Error ? cause.cause.message : cause.message) : String(cause)}`,
+  );
+};
 
 interface Gateway {
   readonly origin: string;
@@ -261,11 +314,7 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
             },
             ...(body === undefined ? {} : { body }),
           }),
-        catch: (cause) =>
-          fail(
-            "network_error",
-            `Could not reach BerserkAPI: ${cause instanceof Error ? (cause.cause instanceof Error ? cause.cause.message : cause.message) : String(cause)}`,
-          ),
+        catch: unreachable,
       });
       const text = yield* Effect.tryPromise({
         try: () => response.text(),
@@ -277,14 +326,12 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
           ? envelope.value.message
           : `BerserkAPI answered HTTP ${response.status}.`;
       if (!response.ok || (envelope._tag === "Some" && (envelope.value.code ?? 0) !== 0)) {
-        return yield* fail(
-          classifyGatewayFailure(
-            step,
-            response.status,
-            envelope._tag === "Some" ? envelope.value.reason : undefined,
-          ),
-          message,
+        const reason = classifyGatewayFailure(
+          step,
+          response.status,
+          envelope._tag === "Some" ? envelope.value.reason : undefined,
         );
+        return yield* fail(reason, reason === "captcha_required" ? CAPTCHA_MESSAGE : message);
       }
       if (envelope._tag === "None") {
         return yield* fail("gateway_error", "BerserkAPI answered with a body that is not JSON.");

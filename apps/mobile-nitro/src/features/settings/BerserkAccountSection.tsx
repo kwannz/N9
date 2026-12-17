@@ -60,8 +60,20 @@ export function BerserkAccountSection(props: { readonly target: SettingsTarget }
       if (failure.reason === "rejected") return failure.message;
       if (failure.reason === "no_models")
         return m(msg("BerserkAPI listed no models for this account."));
+      if (failure.reason === "captcha_required")
+        return m(
+          msg(
+            "BerserkAPI asks for a captcha, which N9 can't complete. Signing in and signing up from N9 work only while the gateway's captcha is off.",
+          ),
+        );
       if (failure.reason === "network_error")
         return m(msg("Couldn’t reach BerserkAPI. Try again."));
+      if (failure.reason === "untrusted_certificate")
+        return m(
+          msg(
+            "The host doesn't trust BerserkAPI's certificate. Sign in once in N9 on the host's desktop or web app with the gateway's CA certificate.",
+          ),
+        );
       return m(msg("BerserkAPI request failed. Try again later."));
     }
     return failure instanceof Error

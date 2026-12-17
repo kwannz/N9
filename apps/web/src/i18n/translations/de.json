@@ -14063,7 +14063,7 @@
   "867aad9fa51d58df": "Alle einrichten",
   "dc4d16fb9889cc47": "Melde dich bei NOEXP an, um sofort loszuchatten.",
   "31738fcb40c2da31": "NOEXP-Konto erstellen",
-  "fed7cae7ff8a9da0": "Melde dich bei BerserkAPI an oder registriere dich; N9 richtet Claude Code, Codex und N9 Harness für dich ein.",
+  "ae4e1b8ecd58440b": "Melde dich bei BerserkAPI an oder erstelle ein Konto; N9 richtet Codex und N9 Harness für dich ein.",
   "540fe76da16e96ad": "Oder Agenten verwenden, die bereits auf diesem Computer sind",
   "d45aa3e45e1f98e3": [
     {
@@ -16954,7 +16954,9 @@
   "3f64f4c4ff3fc55e": "Falsche E-Mail-Adresse oder falsches Passwort.",
   "fb3468decf8a4b39": "Falscher Zwei-Faktor-Code.",
   "77b953ef981ff95b": "BerserkAPI bietet für dieses Konto keine Modelle an.",
+  "bcaf6daa4dbd0662": "BerserkAPI verlangt ein Captcha, das N9 nicht lösen kann. Anmelden und Registrieren in N9 funktionieren nur, solange das Captcha des Gateways aus ist.",
   "979273785bf01eb2": "BerserkAPI ist nicht erreichbar. Prüfe die Adresse, das CA-Zertifikat und das Netzwerk.",
+  "64c76ca5ac1f2a62": "Dieser Host vertraut dem Zertifikat von BerserkAPI nicht. Füge unter Gateway das CA-Zertifikat des Gateways ein.",
   "b005dff713ba39fa": "Die BerserkAPI-Anfrage ist fehlgeschlagen. Versuche es später erneut.",
   "ee7be031010e4449": "BerserkAPI-Konto",
   "189fdfe4f0f7d0d4": "Konto erstellen",
@@ -16974,7 +16976,7 @@
   "364094e9d4baef48": "Gib eine https://-Adresse ohne Pfad ein.",
   "998379d5e3e4de29": "Optional: PEM-Stammzertifikat, dem nur für dieses Gateway vertraut wird",
   "74c6fceb11c5aad6": "CA-Zertifikat des Gateways",
-  "bd1cb3beea6a4762": ["Claude Code, Codex und N9 Harness mit ", ["models"], " eingerichtet."],
+  "ab8cf739d3c4db6c": ["Codex und N9 Harness mit ", ["models"], " eingerichtet."],
   "f9808ed6776e5b04": "Statisches Präfix",
   "902116e86a4329e5": "Semantisches Präfix",
   "696d4f99ef8a6902": "Eigene Anweisungen",

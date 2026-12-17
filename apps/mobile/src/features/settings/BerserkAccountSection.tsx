@@ -87,8 +87,12 @@ export function BerserkAccountSection({ environment }: { readonly environment: S
           return failure.message;
         case "no_models":
           return gt`BerserkAPI listed no models for this account.`;
+        case "captcha_required":
+          return gt`BerserkAPI asks for a captcha, which N9 can't complete. Signing in and signing up from N9 work only while the gateway's captcha is off.`;
         case "network_error":
           return gt`Couldn’t reach BerserkAPI. Try again.`;
+        case "untrusted_certificate":
+          return gt`The host doesn't trust BerserkAPI's certificate. Sign in once in N9 on the host's desktop or web app with the gateway's CA certificate.`;
         case "gateway_error":
           return gt`BerserkAPI request failed. Try again later.`;
       }

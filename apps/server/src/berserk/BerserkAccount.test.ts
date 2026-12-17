@@ -1,6 +1,7 @@
 // 职责：守住 BerserkAPI 账号：实例映射与合并的全称性质，以及对假 v2 网关的注册/登录/2FA/退出/余额全流程。
 // 边界：不触网络；注入 fetch、测试设置层与临时 CA 路径。
-// 不变量：三实例 id 固定、合并幂等且托管变量恒等于最新登录写出的那组；密码与 JWT 永不落盘；结果里没有 Key。
+// 不变量：两实例 id 固定且只指向 v2 已有的 `/v1`、合并幂等且托管变量恒等于最新登录写出的那组；
+// 人机验证与证书不受信各有专属原因；密码与 JWT 永不落盘；结果里没有 Key。
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -58,25 +59,25 @@ const envOf = (instance: ProviderInstanceConfig) =>
   new Map((instance.environment ?? []).map((variable) => [variable.name, variable.value]));
 
 describe("buildBerserkInstances", () => {
-  it("writes three fixed instances whose only secret is the N9 key and whose URLs follow the origin", () => {
+  it("writes two fixed instances whose only secret is the N9 key and whose URLs follow the origin", () => {
     fc.assert(
       fc.property(accessArb, (access) => {
         const plan = buildBerserkInstances(access);
-        // Clients select the first instance after sign-in; N9 Harness needs only `/v1`, which every
-        // gateway version serves, while `/anthropic` depends on the gateway restoring it.
+        // Regression: a Claude Code instance pointed at `<origin>/anthropic`, which the v2 gateway does
+        // not serve, so picking it always failed with 404. Every instance must use only `/v1`.
         assert.deepEqual(
           plan.map(([id]) => id),
-          [BERSERK_INSTANCE_IDS.t4, BERSERK_INSTANCE_IDS.codex, BERSERK_INSTANCE_IDS.claude],
+          [BERSERK_INSTANCE_IDS.t4, BERSERK_INSTANCE_IDS.codex],
         );
-        assert.notInclude(JSON.stringify(plan[0]), "/anthropic");
+        for (const [, instance] of plan) {
+          assert.notInclude(JSON.stringify(instance).toLowerCase(), "anthropic");
+          assert.notEqual(instance.driver, ProviderDriverKind.make("claudeAgent"));
+        }
         assert.deepEqual(buildBerserkInstances(access), plan);
-        const [[, t4], [, codex], [, claude]] = plan as [
-          [ProviderInstanceId, ProviderInstanceConfig],
+        const [[, t4], [, codex]] = plan as [
           [ProviderInstanceId, ProviderInstanceConfig],
           [ProviderInstanceId, ProviderInstanceConfig],
         ];
-        assert.equal(envOf(claude).get("ANTHROPIC_BASE_URL"), `${access.origin}/anthropic`);
-        assert.equal(envOf(claude).get("ANTHROPIC_DEFAULT_HAIKU_MODEL"), access.models[0]?.id);
         assert.equal(envOf(codex).get("OPENAI_BASE_URL"), `${access.origin}/v1`);
         assert.deepEqual(
           { ...(t4.config as object) },
@@ -225,6 +226,12 @@ const fakeGateway = (options: {
     readonly reason: string;
     readonly message: string;
   };
+  /** 发码接口的同类拒绝（v2 在启用人机验证时于发码、登录都校验凭证）。 */
+  readonly sendCodeFailure?: {
+    readonly status: number;
+    readonly reason: string;
+    readonly message: string;
+  };
 }) => {
   const recorded: Recorded[] = [];
   const keys = [...(options.existingKeys ?? [])];
@@ -245,6 +252,10 @@ const fakeGateway = (options: {
     const tokens = { access_token: JWT, refresh_token: REFRESH, user: { email: "u@x.com" } };
     switch (`${method} ${url.pathname}`) {
       case "POST /api/v1/auth/send-verify-code":
+        if (options.sendCodeFailure !== undefined) {
+          const { status, reason, message } = options.sendCodeFailure;
+          return json({ code: status, message, reason }, status);
+        }
         return json({ message: "Verification code sent successfully", countdown: 60 });
       case "POST /api/v1/auth/register":
         if (body.verify_code !== "246810") {
@@ -391,7 +402,7 @@ ih29hE2TWhs42o+lNw5l3obFlcdA
 -----END CERTIFICATE-----`;
 
 describe("BerserkAccount", () => {
-  it.effect("signs in, reuses the active N9 key and writes the three instances", () =>
+  it.effect("signs in, reuses the active N9 key and writes the two instances", () =>
     Effect.gen(function* () {
       const gateway = fakeGateway({
         existingKeys: [
@@ -409,10 +420,6 @@ describe("BerserkAccount", () => {
         instances: [
           { instanceId: BERSERK_INSTANCE_IDS.t4, driver: ProviderDriverKind.make("t4") },
           { instanceId: BERSERK_INSTANCE_IDS.codex, driver: ProviderDriverKind.make("codex") },
-          {
-            instanceId: BERSERK_INSTANCE_IDS.claude,
-            driver: ProviderDriverKind.make("claudeAgent"),
-          },
         ],
       });
       assert.equal(gateway.created(), 0);
@@ -467,7 +474,7 @@ describe("BerserkAccount", () => {
           }),
         );
         assert.equal(result._tag, "done");
-        assert.equal(berserkIds(settings.providerInstances).length, 3);
+        assert.equal(berserkIds(settings.providerInstances).length, 2);
       }),
   );
 
@@ -502,7 +509,7 @@ describe("BerserkAccount", () => {
         gateway.recorded.findLast((request) => request.path === "/api/v1/auth/register")?.body,
         { email: "new@x.com", password: PASSWORD, verify_code: "246810" },
       );
-      assert.equal(berserkIds(settings.providerInstances).length, 3);
+      assert.equal(berserkIds(settings.providerInstances).length, 2);
       assert.notInclude(JSON.stringify(settings), PASSWORD);
     }),
   );
@@ -531,7 +538,7 @@ describe("BerserkAccount", () => {
         assert.equal(result.done._tag, "done");
         if (result.done._tag !== "done") return;
         assert.deepEqual(result.done.models, [MODEL]);
-        assert.equal(result.done.instances.length, 3);
+        assert.equal(result.done.instances.length, 2);
         const status = result.status.account;
         assert.isNotNull(status);
         assert.equal(status?.balance, balance);
@@ -542,38 +549,114 @@ describe("BerserkAccount", () => {
   );
 
   it.effect.prop(
-    "a sign-in refusal other than a wrong password shows the gateway's own message",
+    "a sign-in or send-code refusal is classified, and only a captcha says N9 can't pass it",
     {
       status: Schema.Int.check(Schema.isBetween({ minimum: 400, maximum: 599 })),
       reason: Schema.Literals([
         "TURNSTILE_VERIFICATION_FAILED",
+        "TENCENT_CAPTCHA_VERIFICATION_FAILED",
+        "ALIYUN_CAPTCHA_VERIFICATION_FAILED",
+        "TURNSTILE_NOT_CONFIGURED",
         "USER_NOT_ACTIVE",
         "VALIDATION_ERROR",
         "INVALID_CREDENTIALS",
       ]),
       message: Schema.Literals(["turnstile verification failed", "user is not active", "bad"]),
+      sendCode: Schema.Boolean,
     },
-    (loginFailure) =>
+    ({ sendCode, ...failure }) =>
       Effect.gen(function* () {
-        const gateway = fakeGateway({ loginFailure });
+        // Regression: with a captcha on, v2 refuses every N9 sign-in and send-code (N9 sends no
+        // captcha token), and the card showed only "turnstile verification failed".
+        const gateway = fakeGateway(
+          sendCode ? { sendCodeFailure: failure } : { loginFailure: failure },
+        );
         const { result, settings } = yield* run(gateway, (account) =>
-          Effect.flip(account.login(input())),
+          Effect.flip(
+            sendCode
+              ? Effect.asVoid(account.sendCode({ email: "u@x.com" }))
+              : Effect.asVoid(account.login(input())),
+          ),
         );
         assert.equal(result._tag, "BerserkAccountError");
         if (result._tag !== "BerserkAccountError") return;
-        const { status } = loginFailure;
+        const { status, reason } = failure;
+        const userSide = status < 500 && status !== 429;
+        const captcha = userSide && reason.endsWith("_VERIFICATION_FAILED");
         assert.equal(
           result.reason,
-          status >= 500 || status === 429
+          !userSide
             ? "gateway_error"
-            : status === 401
-              ? "invalid_credentials"
-              : "rejected",
+            : captcha
+              ? "captcha_required"
+              : status === 401 && !sendCode
+                ? "invalid_credentials"
+                : "rejected",
         );
-        assert.equal(result.message, loginFailure.message);
+        if (captcha) {
+          assert.include(result.message, "captcha");
+          assert.notEqual(result.message, failure.message);
+        } else {
+          assert.equal(result.message, failure.message);
+        }
         assert.deepEqual(berserkIds(settings.providerInstances), []);
       }),
-    { arbitrary: { runs: 40 } },
+    { arbitrary: { runs: 80 } },
+  );
+
+  it.effect.prop(
+    "an untrusted gateway certificate is reported as such, at any depth of the fetch error",
+    {
+      code: Schema.Literals([
+        "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+        "UNABLE_TO_GET_ISSUER_CERT",
+        "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+        "SELF_SIGNED_CERT_IN_CHAIN",
+        "DEPTH_ZERO_SELF_SIGNED_CERT",
+        "CERT_HAS_EXPIRED",
+        "ERR_TLS_CERT_ALTNAME_INVALID",
+        "ECONNREFUSED",
+        "ENOTFOUND",
+        "UND_ERR_CONNECT_TIMEOUT",
+      ]),
+      depth: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })),
+      step: Schema.Literals(["sendCode", "login", "register"]),
+    },
+    ({ code, depth, step }) =>
+      Effect.gen(function* () {
+        // undici rejects with TypeError("fetch failed") whose cause carries the TLS error code.
+        let cause: Error = Object.assign(new Error(`tls failure ${code}`), { code });
+        for (let level = 0; level < depth; level += 1) {
+          cause = new Error("wrapped", { cause });
+        }
+        const failing = new TypeError("fetch failed", { cause });
+        const gateway = {
+          ...fakeGateway({}),
+          fetch: (() => Promise.reject(failing)) as typeof globalThis.fetch,
+        };
+        const { result, settings } = yield* run(gateway, (account) =>
+          Effect.flip(
+            step === "sendCode"
+              ? Effect.asVoid(account.sendCode({ email: "u@x.com" }))
+              : step === "login"
+                ? Effect.asVoid(account.login(input()))
+                : Effect.asVoid(
+                    account.register({
+                      email: "u@x.com",
+                      password: Redacted.make(PASSWORD),
+                      verifyCode: "246810",
+                    }),
+                  ),
+          ),
+        );
+        assert.equal(result._tag, "BerserkAccountError");
+        if (result._tag !== "BerserkAccountError") return;
+        const certificate = code.includes("CERT") || code.includes("SIGNATURE");
+        assert.equal(result.reason, certificate ? "untrusted_certificate" : "network_error");
+        if (certificate) assert.include(result.message, "CA certificate");
+        assert.deepEqual(berserkIds(settings.providerInstances), []);
+      }),
+    { arbitrary: { runs: 60 } },
   );
 
   it.effect.prop(
@@ -651,7 +734,7 @@ describe("BerserkAccount", () => {
           assert.isTrue(yield* fs.exists(caFilePath));
           const kept = (yield* service.getSettings).providerInstances;
           assert.equal(
-            envOf(kept[BERSERK_INSTANCE_IDS.claude]!).get("NODE_EXTRA_CA_CERTS"),
+            envOf(kept[BERSERK_INSTANCE_IDS.t4]!).get("NODE_EXTRA_CA_CERTS"),
             caFilePath,
           );
           yield* account.login(input({ caCertificate: "" }));
@@ -704,7 +787,7 @@ describe("BerserkAccount", () => {
         }),
       );
       const ids = berserkIds(settings.providerInstances);
-      assert.equal(ids.length, 3);
+      assert.equal(ids.length, 2);
       assert.equal(gateway.created(), 1);
       assert.deepEqual([...result.signedOut.disabled].sort(), [...ids].sort());
       for (const id of ids) {
