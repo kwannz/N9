@@ -15,6 +15,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
+import { BerserkBalanceSummary, useBerserkAccount } from "./BerserkAccountCard";
 import { NoexpBalanceSummary, useNoexpAccount } from "./NoexpAccountCard";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -38,6 +39,7 @@ export function UsageProviderSettings({
   const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
   const entries = Object.entries(sources);
   const noexp = useNoexpAccount(environmentId).account;
+  const berserk = useBerserkAccount(environmentId).account;
 
   return (
     <>
@@ -61,8 +63,14 @@ export function UsageProviderSettings({
         {noexp ? (
           <SettingsRow title="NOEXP" description={<NoexpBalanceSummary account={noexp} />} />
         ) : null}
+        {berserk ? (
+          <SettingsRow
+            title="BerserkAPI"
+            description={<BerserkBalanceSummary account={berserk} />}
+          />
+        ) : null}
         {entries.length === 0 ? (
-          noexp ? null : (
+          noexp || berserk ? null : (
             <SettingsRow title={gt`No usage sources configured.`} />
           )
         ) : (

@@ -87,6 +87,17 @@ export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
 }
 
+/** Renminbi with the bare ¥ sign in every locale (BerserkAPI bills in CNY only). */
+export function formatCny(value: number, locale?: string): string {
+  return new Intl.NumberFormat(formatLocale(locale), {
+    style: "currency",
+    currency: "CNY",
+    currencyDisplay: "narrowSymbol",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
 export function formatCount(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), false).format(Math.round(value));
 }

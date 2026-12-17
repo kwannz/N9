@@ -174,20 +174,28 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** 再次登录时保留用户改过的名称与自加变量/配置，只改写网关托管的字段并重新启用。 */
-export function mergeNoexpInstance(
+export const mergeNoexpInstance = (
   existing: ProviderInstanceConfig | undefined,
   next: ProviderInstanceConfig,
+): ProviderInstanceConfig => mergeGatewayInstance(existing, next, MANAGED_ENVIRONMENT_NAMES);
+
+/** 网关登录写出的实例的通用合并：`managed` 里的变量整体以 `next` 为准，其余用户改动保留。 */
+export function mergeGatewayInstance(
+  existing: ProviderInstanceConfig | undefined,
+  next: ProviderInstanceConfig,
+  managed: ReadonlySet<string>,
 ): ProviderInstanceConfig {
   if (existing === undefined || existing.driver !== next.driver) return next;
   const { enabled: _staleEnabled, ...existingConfig } = isRecord(existing.config)
     ? existing.config
     : {};
-  const keptEnvironment = (existing.environment ?? []).filter(
-    (variable) => !MANAGED_ENVIRONMENT_NAMES.has(variable.name),
+  const { environment: existingEnvironment, ...existingRest } = existing;
+  const keptEnvironment = (existingEnvironment ?? []).filter(
+    (variable) => !managed.has(variable.name),
   );
   const environment = [...keptEnvironment, ...(next.environment ?? [])];
   return {
-    ...existing,
+    ...existingRest,
     displayName: existing.displayName ?? next.displayName,
     enabled: true,
     ...(environment.length === 0 ? {} : { environment }),

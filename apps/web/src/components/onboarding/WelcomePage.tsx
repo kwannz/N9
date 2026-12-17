@@ -102,6 +102,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
+import { BerserkAccountCard } from "../settings/BerserkAccountCard";
 import { NoexpAccountCard } from "../settings/NoexpAccountCard";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
@@ -510,7 +511,7 @@ function AgentsSection({
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
 }) {
-  const { serverConfig, checking, readyCount, noexp, firstClass, found, available } =
+  const { serverConfig, checking, readyCount, noexp, berserk, firstClass, found, available } =
     useWelcomeAgents(environmentId);
   const gt = useGT();
   const m = useMessages();
@@ -536,6 +537,7 @@ function AgentsSection({
     moreOpen === null &&
     !checking &&
     noexp.length === 0 &&
+    berserk.length === 0 &&
     found.length === 0 &&
     firstClass.length === 0
   ) {
@@ -769,6 +771,34 @@ function AgentsSection({
               </p>
             )}
             {noexp.map((provider) => (
+              <AgentRow
+                key={provider.instanceId}
+                provider={provider}
+                state={stateOf(provider)}
+                action={settingsAction(provider, gt`Details`)}
+              />
+            ))}
+          </div>
+        </WelcomeSection>
+        <WelcomeSection title="BerserkAPI">
+          <div className="space-y-2 py-1">
+            <p className="text-sm text-foreground">
+              <T>
+                Sign in or create a BerserkAPI account; N9 sets up Claude Code, Codex and N9 Harness
+                for you.
+              </T>
+            </p>
+            {canManageProviders ? (
+              <BerserkAccountCard
+                environmentId={environmentId}
+                onConfigured={() => void refreshProviders({ environmentId, input: {} })}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {gt`This connection cannot manage agents.`}
+              </p>
+            )}
+            {berserk.map((provider) => (
               <AgentRow
                 key={provider.instanceId}
                 provider={provider}

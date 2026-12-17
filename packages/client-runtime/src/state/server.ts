@@ -2609,6 +2609,33 @@ export function createServerEnvironmentAtoms<R, E>(
       staleTimeMs: 60_000,
       refreshIntervalMs: 5 * 60_000,
     }),
+    berserkSendCode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:berserk-send-code",
+      tag: WS_METHODS.serverBerserkSendCode,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    berserkRegister: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:berserk-register",
+      tag: WS_METHODS.serverBerserkRegister,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    berserkLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:berserk-login",
+      tag: WS_METHODS.serverBerserkLogin,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    berserkLogout: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:berserk-logout",
+      tag: WS_METHODS.serverBerserkLogout,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    /** BerserkAPI CNY balance and spend; the server caches each reading for a minute. */
+    berserkStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:berserk-status",
+      tag: WS_METHODS.serverBerserkStatus,
+      staleTimeMs: 60_000,
+      refreshIntervalMs: 5 * 60_000,
+    }),
     /** The machine's global AGENTS.md and CLAUDE.md; refetched on each visit so an edit starts fresh. */
     globalInstructions: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:global-instructions",

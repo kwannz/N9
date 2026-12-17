@@ -30,6 +30,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Signing in to NOEXP writes provider instances holding the account's gateway keys.
   [WS_METHODS.serverNoexpLogin]: AuthProvidersManageScope,
   [WS_METHODS.serverNoexpLogout]: AuthProvidersManageScope,
+  // BerserkAPI sign-in and sign-up write gateway keys into provider instances, as NOEXP does.
+  [WS_METHODS.serverBerserkSendCode]: AuthProvidersManageScope,
+  [WS_METHODS.serverBerserkRegister]: AuthProvidersManageScope,
+  [WS_METHODS.serverBerserkLogin]: AuthProvidersManageScope,
+  [WS_METHODS.serverBerserkLogout]: AuthProvidersManageScope,
   // Global AGENTS.md and CLAUDE.md steer every agent session on this machine.
   [WS_METHODS.serverWriteGlobalInstructions]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.

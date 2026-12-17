@@ -1,4 +1,5 @@
 import {
+  isBerserkInstanceId,
   isNoexpInstanceId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -108,20 +109,21 @@ describe("groupWelcomeAgents", () => {
     expect(groups.readyCount).toBe(2);
   });
 
-  it("∀ provider lists: NOEXP instances leave every other group exactly as without them", () => {
+  it("∀ provider lists: NOEXP and BerserkAPI instances leave every other group exactly as without them", () => {
     const entry = fc
       .record({
-        noexp: fc.boolean(),
+        gateway: fc.constantFrom("local", "noexp", "berserk"),
         driver: fc.constantFrom("claudeAgent", "codex", "antigravity", "t4Harness", "pi"),
         suffix: fc.nat({ max: 5 }),
         state: fc.constantFrom("ready", "disabled", "signIn", "install", "checking"),
       })
-      .map(({ noexp, driver, suffix, state }) => {
-        const id = noexp
-          ? `noexp-${driver}-${suffix}`
-          : suffix === 0
-            ? driver
-            : `${driver}-${suffix}`;
+      .map(({ gateway, driver, suffix, state }) => {
+        const id =
+          gateway !== "local"
+            ? `${gateway}-${driver}-${suffix}`
+            : suffix === 0
+              ? driver
+              : `${driver}-${suffix}`;
         const overrides: Partial<ServerProvider> =
           state === "disabled"
             ? { enabled: false, status: "disabled" }
@@ -142,8 +144,11 @@ describe("groupWelcomeAgents", () => {
       fc.property(
         fc.uniqueArray(entry, { selector: (item) => item.instanceId, maxLength: 12 }),
         (providers) => {
-          const local = providers.filter((item) => !isNoexpInstanceId(item.instanceId));
+          const local = providers.filter(
+            (item) => !isNoexpInstanceId(item.instanceId) && !isBerserkInstanceId(item.instanceId),
+          );
           const noexpInput = providers.filter((item) => isNoexpInstanceId(item.instanceId));
+          const berserkInput = providers.filter((item) => isBerserkInstanceId(item.instanceId));
           const all = groupWelcomeAgents(providers, undefined, nameOf, allowAll);
           const base = groupWelcomeAgents(local, undefined, nameOf, allowAll);
 
@@ -151,9 +156,12 @@ describe("groupWelcomeAgents", () => {
           expect(all.found).toEqual(base.found);
           expect(all.available).toEqual(base.available);
           expect(all.noexp).toEqual(noexpInput.filter((item) => item.enabled));
+          expect(all.berserk).toEqual(berserkInput.filter((item) => item.enabled));
           expect(all.readyCount).toBe(
             base.readyCount +
-              noexpInput.filter((item) => item.enabled && item.status === "ready").length,
+              [...noexpInput, ...berserkInput].filter(
+                (item) => item.enabled && item.status === "ready",
+              ).length,
           );
         },
       ),

@@ -103,6 +103,7 @@ import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
+import { BerserkAccountCard } from "./BerserkAccountCard";
 import { NoexpAccountCard } from "./NoexpAccountCard";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
@@ -1137,7 +1138,13 @@ export function EnvironmentProviderSettings({
           </SettingsGroup>
         ) : null}
         {canManageProviders && !readOnly ? (
-          <NoexpAccountCard environmentId={environmentId} onConfigured={setSelectedInstanceId} />
+          <>
+            <NoexpAccountCard environmentId={environmentId} onConfigured={setSelectedInstanceId} />
+            <BerserkAccountCard
+              environmentId={environmentId}
+              onConfigured={setSelectedInstanceId}
+            />
+          </>
         ) : null}
         {localAgentRows.length > 0 ? (
           <LocalAgentsDetected

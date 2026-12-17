@@ -268,6 +268,7 @@ import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErr
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as NoexpAccount from "./noexp/NoexpAccount.ts";
+import * as BerserkAccount from "./berserk/BerserkAccount.ts";
 import * as GlobalInstructions from "./globalInstructions/GlobalInstructions.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -2748,6 +2749,7 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const noexpAccount = yield* NoexpAccount.NoexpAccount;
+      const berserkAccount = yield* BerserkAccount.BerserkAccount;
       const globalInstructions = yield* GlobalInstructions.GlobalInstructions;
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
@@ -4221,6 +4223,11 @@ export const layerWsRpc = (
         [WS_METHODS.serverNoexpLogin]: (input) => noexpAccount.login(input),
         [WS_METHODS.serverNoexpLogout]: (_input) => noexpAccount.logout,
         [WS_METHODS.serverNoexpStatus]: (_input) => noexpAccount.status,
+        [WS_METHODS.serverBerserkSendCode]: (input) => berserkAccount.sendCode(input),
+        [WS_METHODS.serverBerserkRegister]: (input) => berserkAccount.register(input),
+        [WS_METHODS.serverBerserkLogin]: (input) => berserkAccount.login(input),
+        [WS_METHODS.serverBerserkLogout]: (_input) => berserkAccount.logout,
+        [WS_METHODS.serverBerserkStatus]: (_input) => berserkAccount.status,
         [WS_METHODS.serverGetGlobalInstructions]: (_input) => globalInstructions.read,
         [WS_METHODS.serverWriteGlobalInstructions]: (input) =>
           Effect.annotateCurrentSpan({ "global_instructions.kind": input.which }).pipe(

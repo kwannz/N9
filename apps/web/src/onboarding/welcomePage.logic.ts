@@ -1,4 +1,5 @@
 import {
+  isBerserkInstanceId,
   isNoexpInstanceId,
   isProviderAvailable,
   managedCapabilityDenial,
@@ -50,9 +51,11 @@ export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
 export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
   (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
 
-// NOEXP instances share Claude Code's and Codex's drivers but are set up by signing in, not here.
+/** NOEXP and BerserkAPI instances share Claude Code's and Codex's drivers but are set up by signing in. */
+const isGatewayInstanceId = (id: string) => isNoexpInstanceId(id) || isBerserkInstanceId(id);
+
 const firstClassAgents = (providers: ReadonlyArray<ServerProvider>) => {
-  const allowed = providers.filter((provider) => !isNoexpInstanceId(provider.instanceId));
+  const allowed = providers.filter((provider) => !isGatewayInstanceId(provider.instanceId));
   return FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
     const pick =
       allowed.find((provider) => provider.instanceId === driver && provider.driver === driver) ??
@@ -71,7 +74,7 @@ export const welcomeGuidesInstance = (
 ) => firstClassAgents(allowed).some((provider) => provider.instanceId === instanceId);
 
 /**
- * Splits allowed providers into NOEXP instances (on ones, server order), first-class agents, other
+ * Splits allowed providers into NOEXP and BerserkAPI instances (on ones, server order), first-class agents, other
  * agents on the computer (by state, then name), and agents to add (by name). Agents still being
  * checked go with the ones to add; `readyCount` leaves out the dev-only replay agent.
  */
@@ -82,6 +85,7 @@ export function groupWelcomeAgents(
   isAllowed: (provider: ServerProvider) => boolean,
 ) {
   const noexp: ServerProvider[] = [];
+  const berserk: ServerProvider[] = [];
   const found: Array<{ readonly provider: ServerProvider; readonly state: FoundState }> = [];
   const available: ServerProvider[] = [];
   const allowed = (providers ?? []).filter(isAllowed);
@@ -94,9 +98,11 @@ export function groupWelcomeAgents(
     if (state === "ready" && !devReplay) readyCount += 1;
     if (state === "checking") checking = true;
     if (firstClass.includes(provider)) continue;
-    if (isNoexpInstanceId(provider.instanceId)) {
+    if (isGatewayInstanceId(provider.instanceId)) {
       // Signing out turns these off; signing in again, not Turn on, brings them back.
-      if (state !== "disabled") noexp.push(provider);
+      if (state !== "disabled") {
+        (isNoexpInstanceId(provider.instanceId) ? noexp : berserk).push(provider);
+      }
     } else if (isFoundState(state) && !devReplay) found.push({ provider, state });
     else available.push(provider);
   }
@@ -109,6 +115,7 @@ export function groupWelcomeAgents(
     checking,
     readyCount,
     noexp,
+    berserk,
     firstClass,
     found: found.map((entry) => entry.provider),
     available,

@@ -112,6 +112,7 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.serverGetGlobalInstructions]: AuthProvidersManageScope,
   // Balance and spend belong to whoever signed in to NOEXP on this host.
   [WS_METHODS.serverNoexpStatus]: AuthProvidersManageScope,
+  [WS_METHODS.serverBerserkStatus]: AuthProvidersManageScope,
   [WS_METHODS.toolsList]: AuthOrchestrationReadScope,
   // Other agents' configs can name private URLs and commands; only someone who manages agents sees them.
   [WS_METHODS.toolsAgentMcpServers]: AuthProvidersManageScope,

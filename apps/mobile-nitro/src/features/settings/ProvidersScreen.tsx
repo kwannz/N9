@@ -40,6 +40,7 @@ import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { BerserkAccountSection } from "./BerserkAccountSection.tsx";
 import { NoexpAccountSection } from "./NoexpAccountSection.tsx";
 
 export function ProvidersScreen() {
@@ -102,6 +103,7 @@ function EnvironmentProviders(props: {
       <LocalAgentsDetected target={props.target} />
       <ProviderInstanceSwitches target={props.target} providers={props.providers} />
       <NoexpAccountSection target={props.target} />
+      <BerserkAccountSection target={props.target} />
       <GroupedSection title={props.target.label}>
         {accounts.map((provider) => (
           <ProviderAccount

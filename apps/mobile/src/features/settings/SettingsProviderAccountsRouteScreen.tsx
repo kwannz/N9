@@ -46,6 +46,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { LocalAgentsDetected, ProviderInstanceSwitches } from "./LocalAgentsDetected";
+import { BerserkAccountSection } from "./BerserkAccountSection";
 import { NoexpAccountSection } from "./NoexpAccountSection";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -140,6 +141,7 @@ function EnvironmentProviders({
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
       <NoexpAccountSection environment={environment} />
+      <BerserkAccountSection environment={environment} />
     </>
   );
 }
