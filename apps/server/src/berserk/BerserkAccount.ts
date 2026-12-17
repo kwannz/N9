@@ -19,6 +19,7 @@ import {
   type BerserkSendCodeInput,
   type BerserkSendCodeResult,
   type BerserkStatusResult,
+  berserkSavedGatewayOrigin,
   berserkTopUpUrl,
   isSecretReference,
   normalizeBerserkGatewayOrigin,
@@ -52,7 +53,6 @@ import {
   BERSERK_KEY_NAME,
   berserkInstancesToDisable,
   berserkOpenAiBaseUrl,
-  berserkSavedOrigin,
   berserkSignedIn,
   buildBerserkInstances,
   mergeBerserkInstance,
@@ -215,7 +215,7 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
     readonly gatewayOrigin?: string;
     readonly caCertificate?: string;
   }) {
-    const saved = berserkSavedOrigin((yield* settings.getSettings).providerInstances);
+    const saved = berserkSavedGatewayOrigin((yield* settings.getSettings).providerInstances);
     const origin = normalizeBerserkGatewayOrigin(input.gatewayOrigin ?? saved ?? defaultOrigin);
     if (origin === undefined || isBlockedMetadataHost(new URL(origin).hostname)) {
       return yield* fail(
@@ -542,7 +542,10 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
     const instances = (yield* settings.getSettings).providerInstances;
     const signedIn = berserkSignedIn(instances);
     if (signedIn === undefined) {
-      return { gatewayOrigin: berserkSavedOrigin(instances) ?? defaultOrigin, account: null };
+      return {
+        gatewayOrigin: berserkSavedGatewayOrigin(instances) ?? defaultOrigin,
+        account: null,
+      };
     }
     const apiKey = yield* storedKey(signedIn.harness);
     const now = yield* DateTime.now;

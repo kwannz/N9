@@ -62,12 +62,15 @@ describe("buildBerserkInstances", () => {
     fc.assert(
       fc.property(accessArb, (access) => {
         const plan = buildBerserkInstances(access);
+        // Clients select the first instance after sign-in; N9 Harness needs only `/v1`, which every
+        // gateway version serves, while `/anthropic` depends on the gateway restoring it.
         assert.deepEqual(
           plan.map(([id]) => id),
-          [BERSERK_INSTANCE_IDS.claude, BERSERK_INSTANCE_IDS.codex, BERSERK_INSTANCE_IDS.t4],
+          [BERSERK_INSTANCE_IDS.t4, BERSERK_INSTANCE_IDS.codex, BERSERK_INSTANCE_IDS.claude],
         );
+        assert.notInclude(JSON.stringify(plan[0]), "/anthropic");
         assert.deepEqual(buildBerserkInstances(access), plan);
-        const [[, claude], [, codex], [, t4]] = plan as [
+        const [[, t4], [, codex], [, claude]] = plan as [
           [ProviderInstanceId, ProviderInstanceConfig],
           [ProviderInstanceId, ProviderInstanceConfig],
           [ProviderInstanceId, ProviderInstanceConfig],
@@ -404,12 +407,12 @@ describe("BerserkAccount", () => {
         gatewayOrigin: ORIGIN,
         models: [MODEL],
         instances: [
+          { instanceId: BERSERK_INSTANCE_IDS.t4, driver: ProviderDriverKind.make("t4") },
+          { instanceId: BERSERK_INSTANCE_IDS.codex, driver: ProviderDriverKind.make("codex") },
           {
             instanceId: BERSERK_INSTANCE_IDS.claude,
             driver: ProviderDriverKind.make("claudeAgent"),
           },
-          { instanceId: BERSERK_INSTANCE_IDS.codex, driver: ProviderDriverKind.make("codex") },
-          { instanceId: BERSERK_INSTANCE_IDS.t4, driver: ProviderDriverKind.make("t4") },
         ],
       });
       assert.equal(gateway.created(), 0);

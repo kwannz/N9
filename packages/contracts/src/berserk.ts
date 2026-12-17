@@ -3,7 +3,11 @@
 // 不变量：密码只以 Redacted 形态解码；任何结果里都不出现密码、JWT 或 API Key；金额单位恒为人民币元。
 import * as Schema from "effect/Schema";
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "./providerInstance.ts";
 
 /** 灰度网关（Caddy 内部 CA 签发的 IP 证书）；正式域名就绪后改这里。 */
 export const BERSERK_DEFAULT_GATEWAY_ORIGIN = "https://35.220.233.163";
@@ -31,6 +35,31 @@ export function normalizeBerserkGatewayOrigin(raw: string): string | undefined {
   if (url.username || url.password || url.search || url.hash) return undefined;
   if (url.pathname !== "/" && url.pathname !== "") return undefined;
   return url.origin;
+}
+
+/** N9 Harness 实例：登录时把网关写成它的 `<origin>/v1`，退出只停用不删除，所以它就是保存的网关。 */
+export const BERSERK_HARNESS_INSTANCE_ID = ProviderInstanceId.make(
+  `${BERSERK_INSTANCE_ID_PREFIX}t4`,
+);
+
+/**
+ * 上次登录保存的网关 origin（退出后仍保留）；没有或已被改成登录不可能写出的值时为 undefined，调用方回落默认网关。
+ * 服务端与三个客户端共用这一个函数，卡片显示的地址因此恒等于服务端会用的地址，且不必为它发请求。
+ */
+export function berserkSavedGatewayOrigin(
+  providerInstances: Readonly<Record<string, ProviderInstanceConfig>>,
+): string | undefined {
+  const config = providerInstances[BERSERK_HARNESS_INSTANCE_ID]?.config;
+  const baseUrl =
+    typeof config === "object" &&
+    config !== null &&
+    "baseUrl" in config &&
+    typeof config.baseUrl === "string"
+      ? config.baseUrl
+      : undefined;
+  return baseUrl?.endsWith("/v1")
+    ? normalizeBerserkGatewayOrigin(baseUrl.slice(0, -"/v1".length))
+    : undefined;
 }
 
 export const berserkTopUpUrl = (origin: string): string => `${origin}${BERSERK_TOP_UP_PATH}`;

@@ -3,7 +3,9 @@
 // 不变量：实例 id 固定为 berserk-claude / berserk-codex / berserk-t4（与 noexp-* 及用户自建 id 不相交）；
 // 重复合并幂等；配置里唯一的密钥是该账号的 N9 Key；CA 只以文件路径进入环境变量。
 import {
+  BERSERK_HARNESS_INSTANCE_ID,
   BERSERK_INSTANCE_ID_PREFIX,
+  berserkSavedGatewayOrigin,
   type CustomModelSetting,
   type DiscoveredRelayModel,
   isBerserkInstanceId,
@@ -34,7 +36,7 @@ const T4 = ProviderDriverKind.make("t4");
 export const BERSERK_INSTANCE_IDS = {
   claude: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}claude`),
   codex: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}codex`),
-  t4: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}t4`),
+  t4: BERSERK_HARNESS_INSTANCE_ID,
 } as const;
 
 export interface BerserkAccess {
@@ -91,7 +93,7 @@ const customModels = (models: ReadonlyArray<DiscoveredRelayModel>): CustomModelS
       : model.id,
   );
 
-/** Claude Code、Codex、N9 Harness 三个实例；没有模型时返回空表（调用方据此报错，不写半套配置）。 */
+/** N9 Harness、Codex、Claude Code 三个实例（顺序即客户端默认选中顺序）；没有模型时返回空表（调用方据此报错，不写半套配置）。 */
 export function buildBerserkInstances(
   access: BerserkAccess,
 ): ReadonlyArray<readonly [ProviderInstanceId, ProviderInstanceConfig]> {
@@ -100,21 +102,22 @@ export function buildBerserkInstances(
   const models = customModels(access.models);
   const nodeCa =
     access.caFilePath === undefined ? [] : [plain("NODE_EXTRA_CA_CERTS", access.caFilePath)];
+  // 客户端登录后选中第一个：N9 Harness 只用 `/v1`，Claude Code 的 `/anthropic` 要等 v2 恢复该入口（决定 2）。
   return [
     [
-      BERSERK_INSTANCE_IDS.claude,
+      BERSERK_INSTANCE_IDS.t4,
       {
-        driver: CLAUDE,
+        driver: T4,
         displayName: BERSERK_DISPLAY_NAME,
         enabled: true,
-        environment: [
-          plain("ANTHROPIC_BASE_URL", berserkAnthropicBaseUrl(access.origin)),
-          secret("ANTHROPIC_AUTH_TOKEN", access.apiKey),
-          plain("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-          ...CLAUDE_MODEL_ALIASES.map((name) => plain(name, primary)),
-          ...nodeCa,
-        ],
-        config: { customModels: models },
+        ...(nodeCa.length === 0 ? {} : { environment: nodeCa }),
+        config: {
+          binaryPath: "pi",
+          protocol: "openai-chat",
+          baseUrl: berserkOpenAiBaseUrl(access.origin),
+          apiKey: access.apiKey,
+          customModels: models,
+        },
       },
     ],
     [
@@ -134,19 +137,19 @@ export function buildBerserkInstances(
       },
     ],
     [
-      BERSERK_INSTANCE_IDS.t4,
+      BERSERK_INSTANCE_IDS.claude,
       {
-        driver: T4,
+        driver: CLAUDE,
         displayName: BERSERK_DISPLAY_NAME,
         enabled: true,
-        ...(nodeCa.length === 0 ? {} : { environment: nodeCa }),
-        config: {
-          binaryPath: "pi",
-          protocol: "openai-chat",
-          baseUrl: berserkOpenAiBaseUrl(access.origin),
-          apiKey: access.apiKey,
-          customModels: models,
-        },
+        environment: [
+          plain("ANTHROPIC_BASE_URL", berserkAnthropicBaseUrl(access.origin)),
+          secret("ANTHROPIC_AUTH_TOKEN", access.apiKey),
+          plain("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+          ...CLAUDE_MODEL_ALIASES.map((name) => plain(name, primary)),
+          ...nodeCa,
+        ],
+        config: { customModels: models },
       },
     ],
   ];
@@ -167,21 +170,6 @@ export function berserkInstancesToDisable(
     .map(([id]) => ProviderInstanceId.make(id));
 }
 
-/** 上次登录写进 N9 Harness 实例的网关 origin，停用后仍保留，供再次登录沿用。 */
-export function berserkSavedOrigin(
-  current: Readonly<Record<string, ProviderInstanceConfig>>,
-): string | undefined {
-  const config = current[BERSERK_INSTANCE_IDS.t4]?.config;
-  const baseUrl =
-    typeof config === "object" &&
-    config !== null &&
-    "baseUrl" in config &&
-    typeof config.baseUrl === "string"
-      ? config.baseUrl
-      : undefined;
-  return baseUrl?.endsWith("/v1") ? baseUrl.slice(0, -"/v1".length) : undefined;
-}
-
 /** 已登录（至少一个 berserk 实例启用）时的 N9 Harness 实例与它保存的网关 origin。 */
 export function berserkSignedIn(current: Readonly<Record<string, ProviderInstanceConfig>>):
   | {
@@ -193,7 +181,7 @@ export function berserkSignedIn(current: Readonly<Record<string, ProviderInstanc
   const entries = Object.entries(current).filter(([id]) => isBerserkInstanceId(id));
   if (!entries.some(([, instance]) => instance.enabled !== false)) return undefined;
   const harness = current[BERSERK_INSTANCE_IDS.t4];
-  const origin = berserkSavedOrigin(current);
+  const origin = berserkSavedGatewayOrigin(current);
   if (harness === undefined || origin === undefined) return undefined;
   return { harness, origin, instanceIds: entries.map(([id]) => ProviderInstanceId.make(id)) };
 }

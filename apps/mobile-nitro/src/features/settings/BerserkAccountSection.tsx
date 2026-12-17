@@ -14,6 +14,7 @@ import {
   BERSERK_DEFAULT_GATEWAY_ORIGIN,
   BerserkAccountError,
   type BerserkLoginInput,
+  berserkSavedGatewayOrigin,
   isBerserkInstanceId,
 } from "@n9tools/contracts";
 import { formatCny } from "@n9tools/shared/usageFormat";
@@ -25,7 +26,6 @@ import { useState } from "react";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
-import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -47,13 +47,10 @@ export function BerserkAccountSection(props: { readonly target: SettingsTarget }
     ([id, instance]) => isBerserkInstanceId(id) && instance.enabled !== false,
   );
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  // Read while signed out too: it names the gateway an address-less sign-in would use.
-  const status = useOptionalAtomValue(
-    canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
-  );
-  // Sent with every request, so credentials only go to the gateway shown in the section.
+  // Sent with every request, so credentials only go to the gateway shown in the section; read from
+  // settings with the server's own function, so no request is needed while signed out.
   const gatewayOrigin =
-    (status === null ? undefined : AsyncResult.getOrElse(status, () => null)?.gatewayOrigin) ??
+    berserkSavedGatewayOrigin(props.target.serverConfig.settings.providerInstances) ??
     BERSERK_DEFAULT_GATEWAY_ORIGIN;
 
   const failureText = (failure: unknown) => {

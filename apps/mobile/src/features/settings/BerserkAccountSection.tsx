@@ -11,6 +11,7 @@ import {
 import {
   BERSERK_DEFAULT_GATEWAY_ORIGIN,
   BerserkAccountError,
+  berserkSavedGatewayOrigin,
   isBerserkInstanceId,
 } from "@n9tools/contracts";
 import { formatCny } from "@n9tools/shared/usageFormat";
@@ -53,13 +54,15 @@ export function BerserkAccountSection({ environment }: { readonly environment: S
   const signedIn = Object.entries(environment.serverConfig.settings.providerInstances).some(
     ([id, instance]) => isBerserkInstanceId(id) && instance.enabled !== false,
   );
-  // Queried while signed out too: it names the gateway an address-less sign-in would use.
   const status = useEnvironmentQuery(
-    canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
+    signedIn && canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
   );
   const account = signedIn ? (status.data?.account ?? null) : null;
-  // Sent with every request, so credentials only go to the gateway shown below.
-  const gatewayOrigin = status.data?.gatewayOrigin ?? BERSERK_DEFAULT_GATEWAY_ORIGIN;
+  // Sent with every request, so credentials only go to the gateway shown below; read from settings
+  // with the server's own function, so no request is needed while signed out.
+  const gatewayOrigin =
+    berserkSavedGatewayOrigin(environment.serverConfig.settings.providerInstances) ??
+    BERSERK_DEFAULT_GATEWAY_ORIGIN;
   const balanceLine = account
     ? [
         account.balance === null

@@ -8,6 +8,7 @@ import {
   type BerserkAccountStatus,
   type BerserkFailureReason,
   type EnvironmentId,
+  berserkSavedGatewayOrigin,
   isBerserkInstanceId,
   normalizeBerserkGatewayOrigin,
   type ProviderInstanceId,
@@ -49,14 +50,14 @@ export function useBerserkAccount(environmentId: EnvironmentId) {
   const active = Object.entries(settings.providerInstances ?? {}).some(
     ([id, instance]) => isBerserkInstanceId(id) && resolveProviderInstanceEnabled(instance),
   );
-  // Queried while signed out too: it names the gateway an address-less sign-in would use.
   const status = useEnvironmentQuery(
-    canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
+    active && canManage ? serverEnvironment.berserkStatus({ environmentId, input: {} }) : null,
   );
   return {
     active,
     account: active ? (status.data?.account ?? null) : null,
-    savedOrigin: status.data?.gatewayOrigin,
+    // Read from settings with the server's own function, so no request is needed while signed out.
+    savedOrigin: berserkSavedGatewayOrigin(settings.providerInstances ?? {}),
     status,
   };
 }
