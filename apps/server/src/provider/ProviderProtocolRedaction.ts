@@ -60,10 +60,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function defineOwnDataProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 function redactHeaderMap(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactHeaderMap);
   if (!isRecord(value)) return REDACTED;
-  return Object.fromEntries(Object.keys(value).map((name) => [redactString(name), REDACTED]));
+  const result: Record<string, unknown> = {};
+  for (const name of Object.keys(value)) {
+    defineOwnDataProperty(result, redactString(name), REDACTED);
+  }
+  return result;
 }
 
 function redactKeyedValue(key: string, nested: unknown, ancestors: WeakSet<object>): unknown {
@@ -82,12 +95,11 @@ function redactEnvMap(value: unknown, ancestors: WeakSet<object>): unknown {
   if (ancestors.has(value)) return REDACTED;
   ancestors.add(value);
   try {
-    return Object.fromEntries(
-      Object.entries(value).map(([name, nested]) => [
-        name,
-        redactKeyedValue(name, nested, ancestors),
-      ]),
-    );
+    const result: Record<string, unknown> = {};
+    for (const [name, nested] of Object.entries(value)) {
+      defineOwnDataProperty(result, name, redactKeyedValue(name, nested, ancestors));
+    }
+    return result;
   } finally {
     ancestors.delete(value);
   }
@@ -100,20 +112,23 @@ function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
     if (ancestors.has(value)) return REDACTED;
     ancestors.add(value);
     try {
-      const result: Record<string, unknown> = {
-        name: redactString(value.name),
-        message: redactString(value.message),
-      };
-      if (typeof value.stack === "string") result.stack = redactString(value.stack);
-      if ("cause" in value) result.cause = redactValue(Reflect.get(value, "cause"), ancestors);
+      const result: Record<string, unknown> = {};
+      defineOwnDataProperty(result, "name", redactString(value.name));
+      defineOwnDataProperty(result, "message", redactString(value.message));
+      if (typeof value.stack === "string") {
+        defineOwnDataProperty(result, "stack", redactString(value.stack));
+      }
+      if ("cause" in value) {
+        defineOwnDataProperty(result, "cause", redactValue(Reflect.get(value, "cause"), ancestors));
+      }
       const aggregateErrors = Reflect.get(value, "errors");
       if (Array.isArray(aggregateErrors)) {
-        result.errors = redactValue(aggregateErrors, ancestors);
+        defineOwnDataProperty(result, "errors", redactValue(aggregateErrors, ancestors));
       }
       for (const [name, nested] of Object.entries(value)) {
         if (name === "name" || name === "message" || name === "stack" || name === "cause") continue;
-        if (name === "errors" && "errors" in result) continue;
-        result[name] = redactKeyedValue(name, nested, ancestors);
+        if (name === "errors" && Object.hasOwn(result, "errors")) continue;
+        defineOwnDataProperty(result, name, redactKeyedValue(name, nested, ancestors));
       }
       return result;
     } finally {
@@ -144,10 +159,14 @@ function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
             ? redactKeyedValue(key, nested, ancestors)
             : redactValue(nested, ancestors);
         entries.push([redactedKey, redactedValue]);
-        if (typeof redactedKey !== "string" || Object.hasOwn(objectResult, redactedKey)) {
+        if (
+          typeof redactedKey !== "string" ||
+          redactedKey === "__proto__" ||
+          Object.hasOwn(objectResult, redactedKey)
+        ) {
           allStringKeys = false;
         } else {
-          objectResult[redactedKey] = redactedValue;
+          defineOwnDataProperty(objectResult, redactedKey, redactedValue);
         }
       }
       return allStringKeys ? objectResult : entries;
@@ -168,9 +187,11 @@ function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
   if (ancestors.has(value)) return REDACTED;
   ancestors.add(value);
   try {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, nested]) => [key, redactKeyedValue(key, nested, ancestors)]),
-    );
+    const result: Record<string, unknown> = {};
+    for (const [key, nested] of Object.entries(value)) {
+      defineOwnDataProperty(result, key, redactKeyedValue(key, nested, ancestors));
+    }
+    return result;
   } finally {
     ancestors.delete(value);
   }

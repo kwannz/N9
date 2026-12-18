@@ -525,6 +525,27 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         const cyclicSet = new Set<unknown>();
         cyclicSet.add(cyclicSet);
         assert.deepStrictEqual(redactProviderProtocolValue(cyclicSet), ["[REDACTED]"]);
+        const protoMap = redactProviderProtocolValue(
+          new Map<unknown, unknown>([
+            ["__proto__", { polluted: true }],
+            ["safe", "keep"],
+          ]),
+        );
+        assert.deepStrictEqual(protoMap, [
+          ["__proto__", { polluted: true }],
+          ["safe", "keep"],
+        ]);
+        assert.strictEqual(({} as { readonly polluted?: unknown }).polluted, undefined);
+        const bearerCollision = redactProviderProtocolValue(
+          new Map<unknown, unknown>([
+            ["Bearer alpha", "one"],
+            ["Bearer beta", "two"],
+          ]),
+        );
+        assert.deepStrictEqual(bearerCollision, [
+          ["[REDACTED]", "one"],
+          ["[REDACTED]", "two"],
+        ]);
       }),
   );
 
@@ -559,6 +580,14 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
               ["nested", new Map([["token", "nested-map-secret"]])],
             ]),
             set: new Set(["Bearer set-token", "sk-set-secret", "plain-set"]),
+            protoMap: new Map<unknown, unknown>([
+              ["__proto__", { polluted: true }],
+              ["safe", "keep"],
+            ]),
+            bearerCollision: new Map<unknown, unknown>([
+              ["Bearer alpha", "one"],
+              ["Bearer beta", "two"],
+            ]),
             model: "keep-model",
           },
           threadId,
@@ -577,6 +606,8 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
           readonly aggregate: { readonly [key: string]: unknown };
           readonly map: unknown;
           readonly set: unknown;
+          readonly protoMap: unknown;
+          readonly bearerCollision: unknown;
           readonly model: unknown;
         };
 
@@ -608,6 +639,15 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
           nested: { token: "[REDACTED]" },
         });
         assert.deepStrictEqual(record.set, ["[REDACTED]", "[REDACTED]", "plain-set"]);
+        assert.deepStrictEqual(record.protoMap, [
+          ["__proto__", { polluted: true }],
+          ["safe", "keep"],
+        ]);
+        assert.deepStrictEqual(record.bearerCollision, [
+          ["[REDACTED]", "one"],
+          ["[REDACTED]", "two"],
+        ]);
+        assert.strictEqual(({} as { readonly polluted?: unknown }).polluted, undefined);
         for (const secret of [
           "err-token",
           "cause-token",
