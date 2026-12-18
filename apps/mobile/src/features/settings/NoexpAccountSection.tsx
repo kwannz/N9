@@ -11,6 +11,7 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   GATEWAY_ACCOUNTS,
+  gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
   hasGatewayAccount,
@@ -350,7 +351,7 @@ export function GatewayAccountSection({
           <Button
             label={gt`Top up`}
             size="compact"
-            onPress={() => void tryOpenExternalUrl(info.topUpUrl)}
+            onPress={() => void tryOpenExternalUrl(gatewayTopUpUrl(gateway, account.origin))}
           />
         </View>
       ) : null}

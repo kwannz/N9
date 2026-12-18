@@ -6,6 +6,7 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   GATEWAY_ACCOUNTS,
+  gatewayTopUpUrl,
   type NoexpAccountStatus,
   REQUIRED_GATEWAY_ACCOUNT,
 } from "@n9tools/contracts";
@@ -213,7 +214,7 @@ function GatewayAccountPanel(props: { readonly environment: SettingsTarget }) {
           <Button
             label={gt`Top up`}
             tone="contrast"
-            onPress={() => void tryOpenExternalUrl(info.topUpUrl)}
+            onPress={() => void tryOpenExternalUrl(gatewayTopUpUrl(GATEWAY, account?.origin))}
           />
         </View>
       </SettingsSection>

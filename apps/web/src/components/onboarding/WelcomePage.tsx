@@ -105,7 +105,11 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
-import { GatewayAccountCard, GatewayAccountIcon } from "../settings/GatewayAccountCard";
+import {
+  GatewayAccountCard,
+  GatewayAccountIcon,
+  GatewayCreateAccountLink,
+} from "../settings/GatewayAccountCard";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -757,7 +761,7 @@ function AgentsSection({
       <div className="mt-10 border-t border-border/60">
         {/* Gateway accounts lead: one sign-in and the server sets up Claude Code, Codex, and N9 Harness. */}
         {GATEWAY_ACCOUNT_IDS.map((id) => {
-          const { label, topUpUrl } = GATEWAY_ACCOUNTS[id];
+          const { label } = GATEWAY_ACCOUNTS[id];
           return (
             <WelcomeSection key={id} title={label} icon={<GatewayAccountIcon gateway={id} />}>
               <div className="space-y-2 py-1">
@@ -765,16 +769,15 @@ function AgentsSection({
                   <T>
                     Sign in to <Var>{label}</Var> to start chatting right away.
                   </T>{" "}
-                  <a
-                    href={topUpUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <GatewayCreateAccountLink
+                    environmentId={environmentId}
+                    gateway={id}
                     className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                   >
                     <T>
                       Create a <Var>{label}</Var> account
                     </T>
-                  </a>
+                  </GatewayCreateAccountLink>
                 </p>
                 {canManageProviders ? (
                   <GatewayAccountCard

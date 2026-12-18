@@ -1,6 +1,7 @@
 import {
   GATEWAY_ACCOUNTS,
   gatewayQuotaFraction,
+  gatewayTopUpUrl,
   REQUIRED_GATEWAY_ACCOUNT,
   type EnvironmentId,
 } from "@n9tools/contracts";
@@ -138,7 +139,7 @@ function SidebarGatewayAccountPanel({
   const { account, status } = useGatewayAccount(environmentId, gateway);
   const logout = useAtomCommand(serverEnvironment.noexpLogout);
   const [signingOut, setSigningOut] = useState(false);
-  const { label, topUpUrl } = GATEWAY_ACCOUNTS[gateway];
+  const { label } = GATEWAY_ACCOUNTS[gateway];
 
   const leave = (to: "/usage" | "/settings/providers") => {
     onClose();
@@ -232,7 +233,13 @@ function SidebarGatewayAccountPanel({
       ) : null}
       <Button
         size="sm"
-        render={<a href={topUpUrl} target="_blank" rel="noopener noreferrer" />}
+        render={
+          <a
+            href={gatewayTopUpUrl(gateway, account?.origin)}
+            target="_blank"
+            rel="noopener noreferrer"
+          />
+        }
         onClick={onClose}
       >
         {gt`Top up`}

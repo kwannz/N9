@@ -12,6 +12,7 @@ import {
 import {
   AuthProvidersManageScope,
   GATEWAY_ACCOUNTS,
+  gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
   hasGatewayAccount,
@@ -466,7 +467,7 @@ function GatewayBalanceRows(props: {
         {...(detail === "" ? {} : { subtitle: detail })}
         {...(account.lowBalance ? { tint: theme.danger } : {})}
         chevron
-        onPress={() => openUrl(info.topUpUrl)}
+        onPress={() => openUrl(gatewayTopUpUrl(props.gateway, account.origin))}
       />
       {account.lowBalance ? (
         <TextBlock
