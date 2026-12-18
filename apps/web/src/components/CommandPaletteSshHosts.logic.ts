@@ -1,6 +1,6 @@
 // 职责：为命令面板“添加项目 → SSH 主机”这一步生成主机行（已保存的 SSH 环境、~/.ssh/config 与 known_hosts 发现的主机、手动输入的 user@host[:port]）。
 // 边界：纯函数，不触达 desktop bridge / 连接注册表；连接与项目创建由 CommandPalette.tsx 复用既有 SSH 环境机制完成。
-// 不变量：每个已保存 SSH 环境恰好出现一次；与已保存环境同名/同址的发现主机不重复列出；行 key 唯一；手动行只在不与已列出主机重名时给出。
+// 不变量：每个已保存 SSH 环境恰好出现一次；与已保存环境同名/同址的发现主机不重复列出；行 key 唯一；手动行被隐藏时，必有一行的标签或地址与输入完全相同（不会搜不到）。
 import type {
   DesktopDiscoveredSshHost,
   DesktopSshEnvironmentTarget,
@@ -92,11 +92,10 @@ export function buildAddProjectSshHostChoices(input: {
   const manual = input.manualTarget;
   if (manual === null) return { hosts: choices, manual: null };
   const manualAddress = formatAddress(manual);
+  // Hide the typed row only behind a row shown under the same text; an alias match alone would
+  // drop `root@host:22` for a bare known_hosts `host` that the search then filters out too.
   const alreadyListed = choices.some(
-    (choice) =>
-      choice.address === manualAddress ||
-      (choice.kind === "discovered" && choice.host.alias === manual.alias) ||
-      (choice.kind === "environment" && choice.environment.target.alias === manual.alias),
+    (choice) => choice.address === manualAddress || choice.label === manualAddress,
   );
   return {
     hosts: choices,

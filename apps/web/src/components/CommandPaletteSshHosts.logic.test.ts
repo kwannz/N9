@@ -69,6 +69,11 @@ describe("buildAddProjectSshHostChoices", () => {
             expect(manualTarget).not.toBeNull();
             expect(rows.some((row) => row.address === manual.address)).toBe(false);
           }
+          // Never a dead end: a hidden typed host is one a listed row shows under the same text.
+          if (manualTarget !== null && manual === null) {
+            const typed = formatDesktopSshTarget(manualTarget);
+            expect(rows.some((row) => row.label === typed || row.address === typed)).toBe(true);
+          }
         },
       ),
     );
@@ -103,6 +108,24 @@ describe("buildAddProjectSshHostChoices", () => {
         formatAddress: formatDesktopSshTarget,
       }).manual,
     ).toMatchObject({ address: "dev" });
+  });
+
+  it("offers user@host:port when only the bare host is in known_hosts (witness)", () => {
+    const result = buildAddProjectSshHostChoices({
+      hosts: [
+        {
+          alias: "67.209.180.13",
+          hostname: "67.209.180.13",
+          username: null,
+          port: null,
+          source: "known-hosts",
+        },
+      ],
+      savedEnvironments: [],
+      manualTarget: parseSshHostQuery("root@67.209.180.13:22"),
+      formatAddress: formatDesktopSshTarget,
+    });
+    expect(result.manual).toMatchObject({ kind: "manual", address: "root@67.209.180.13:22" });
   });
 });
 
