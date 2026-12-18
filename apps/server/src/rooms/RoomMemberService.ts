@@ -428,9 +428,15 @@ const makeRoomMemberService = Effect.gen(function* () {
       instanceId: RoomMemberInstanceId,
       ceiling: RuntimeMode,
       allowedByProject?: ReadonlyMap<string, RoomFolderAccessMode>,
+      options?: {
+        readonly forceStopActive?: boolean;
+        readonly forceStopProjectIds?: ReadonlySet<string>;
+      },
     ) {
       if (Option.isNone(maybeOrchestrator)) return;
       const orchestrator = maybeOrchestrator.value;
+      const forceStopAll = options?.forceStopActive === true;
+      const forceStopProjectIds = options?.forceStopProjectIds;
       const activeThreads = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -451,7 +457,11 @@ const makeRoomMemberService = Effect.gen(function* () {
         const threadId = ThreadId.make(row.thread_id);
         const records = yield* orchestrator.getThreadRecords(threadId, []).pipe(Effect.option);
         if (Option.isNone(records)) continue;
-        if (!isRuntimeModeAbove(records.value.thread.runtimeMode, targetCeiling)) continue;
+        const needsModeClamp = isRuntimeModeAbove(records.value.thread.runtimeMode, targetCeiling);
+        const mustForceStop =
+          forceStopAll ||
+          (forceStopProjectIds !== undefined && forceStopProjectIds.has(row.project_id));
+        if (!needsModeClamp && !mustForceStop) continue;
         yield* orchestrator
           .dispatch({
             type: "thread.stop",
@@ -462,16 +472,18 @@ const makeRoomMemberService = Effect.gen(function* () {
             stopDelegatedTasks: true,
           })
           .pipe(Effect.ignore);
-        yield* orchestrator
-          .dispatch({
-            type: "thread.runtime-mode.set",
-            commandId: CommandId.make(
-              `room-clamp:${instanceId}:${threadId}:${NodeCrypto.randomUUID()}`,
-            ),
-            threadId,
-            runtimeMode: targetCeiling,
-          })
-          .pipe(Effect.ignore);
+        if (needsModeClamp) {
+          yield* orchestrator
+            .dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make(
+                `room-clamp:${instanceId}:${threadId}:${NodeCrypto.randomUUID()}`,
+              ),
+              threadId,
+              runtimeMode: targetCeiling,
+            })
+            .pipe(Effect.ignore);
+        }
       }
     },
   );
@@ -692,6 +704,7 @@ const makeRoomMemberService = Effect.gen(function* () {
           clampSpec: {
             readonly baseCeiling: RuntimeMode;
             readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
+            readonly forceStopProjectIds: ReadonlySet<string>;
           } | null;
         } = {
           detachedThreadIds: [],
@@ -775,7 +788,20 @@ const makeRoomMemberService = Effect.gen(function* () {
                     input.roomId,
                     nextFolderAccess,
                   );
+                  const forceStopProjectIds = new Set<string>();
                   if (input.folderAccess !== undefined) {
+                    const previousAllowedByProject = yield* readEffectiveAllowedFolders(
+                      input.roomId,
+                      current.folderAccess,
+                    );
+                    for (const [projectId, nextAccess] of allowedByProject) {
+                      if (
+                        nextAccess === "read-only" &&
+                        previousAllowedByProject.get(projectId) === "read-write"
+                      ) {
+                        forceStopProjectIds.add(projectId);
+                      }
+                    }
                     const activeMounted = yield* sql<{
                       readonly project_id: string;
                       readonly thread_id: string;
@@ -799,6 +825,14 @@ const makeRoomMemberService = Effect.gen(function* () {
                           AND instance_id = ${input.instanceId}
                           AND thread_id IN ${sql.in(detachedIds)}
                       `.pipe(Effect.mapError(mapSqlError));
+                      for (const detachedThreadId of detachedIds) {
+                        if (detachedThreadId.startsWith("pending:")) continue;
+                        yield* sql`
+                          INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                            thread_id, room_id, instance_id, deleted_at
+                          ) VALUES (${detachedThreadId}, ${input.roomId}, ${input.instanceId}, ${now})
+                        `.pipe(Effect.mapError(mapSqlError));
+                      }
                       yield* sql`
                         DELETE FROM room_timeline_run_owners
                         WHERE room_id = ${input.roomId}
@@ -843,6 +877,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   postCommit.clampSpec = {
                     baseCeiling: effective.effectiveRuntimeModeLimit,
                     allowedByProject,
+                    forceStopProjectIds,
                   };
                 } else if (metadataChanged) {
                   yield* sql`
@@ -868,6 +903,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               input.instanceId,
               postCommit.clampSpec.baseCeiling,
               postCommit.clampSpec.allowedByProject,
+              { forceStopProjectIds: postCommit.clampSpec.forceStopProjectIds },
             );
           }
         }
@@ -1157,6 +1193,13 @@ const makeRoomMemberService = Effect.gen(function* () {
                 `.pipe(Effect.mapError(mapSqlError));
 
                 for (const t of ownedThreads) {
+                  if (!t.thread_id.startsWith("pending:")) {
+                    yield* sql`
+                      INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                        thread_id, room_id, instance_id, deleted_at
+                      ) VALUES (${t.thread_id}, ${input.roomId}, ${input.instanceId}, ${now})
+                    `.pipe(Effect.mapError(mapSqlError));
+                  }
                   yield* sql`
                     DELETE FROM room_timeline_run_owners
                     WHERE room_id = ${input.roomId} AND thread_id = ${t.thread_id}
