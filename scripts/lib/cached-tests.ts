@@ -1,7 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Vite loads this before dependency installation and service initialization.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+
+export interface CachedTestRequest {
+  run: string;
+  files: Array<string>;
+  groupSize: number;
+  uncached: Array<string>;
+}
 
 interface CachedTestTask {
   command: string;
@@ -28,6 +36,26 @@ interface TaskRunSummary {
 // would miss every cached task; generated commands set this marker to include only the named files.
 // Inspect with `vp run -vv` (each cached run's inputs) or `vp run --dry-run --json` (would it hit).
 const includeMarker = "N9_CACHED_TEST_INCLUDE";
+export const cachedTestRequestFileEnv = "N9_CACHED_TESTS_FILE";
+
+/** Large file lists travel through a manifest file so they never hit OS environment limits. */
+export function createCachedTestRunEnv(request: CachedTestRequest, env = process.env) {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-cached-tests-"));
+  const file = NodePath.join(directory, "request.json");
+  NodeFS.writeFileSync(file, JSON.stringify(request));
+  const childEnv: NodeJS.ProcessEnv = { ...env, [cachedTestRequestFileEnv]: file };
+  delete childEnv.N9_CACHED_TESTS;
+  return {
+    env: childEnv,
+    cleanup: () => NodeFS.rmSync(directory, { recursive: true, force: true }),
+  };
+}
+
+/** Reads the request from the manifest file, falling back to the legacy inline variable. */
+export function readCachedTestRequest(env = process.env): string | undefined {
+  const file = env[cachedTestRequestFileEnv];
+  return file ? NodeFS.readFileSync(file, "utf8") : env.N9_CACHED_TESTS;
+}
 
 /** The literal `test.include` for a generated cached test command, or undefined for any other run. */
 export async function cachedTestInclude(

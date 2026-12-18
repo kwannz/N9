@@ -2,7 +2,11 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
-import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+import {
+  cachedTestInclude,
+  cachedTestTasks,
+  readCachedTestRequest,
+} from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-n9code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
@@ -281,7 +285,7 @@ export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.N9_CACHED_TESTS),
+      ...cachedTestTasks(readCachedTestRequest()),
     },
   },
   resolve: {
@@ -292,7 +296,13 @@ export default defineConfig({
   test: {
     environment: "node",
     // Fixture subprocesses must not inherit the outer task runner’s cache policy.
-    env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", N9_CACHED_TEST_INCLUDE: "" },
+    env: {
+      VP_REMOTE_CACHE: "off",
+      VP_REMOTE_CACHE_URL: "",
+      N9_CACHED_TEST_INCLUDE: "",
+      N9_CACHED_TESTS: "",
+      N9_CACHED_TESTS_FILE: "",
+    },
     include: cachedInclude ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: TEST_EXCLUDE,
     hookTimeout: 60_000,

@@ -6,7 +6,14 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { readRunSummary } from "./cached-tests.ts";
+import {
+  cachedTestRequestFileEnv,
+  cachedTestTasks,
+  createCachedTestRunEnv,
+  matchesTestPath,
+  readCachedTestRequest,
+  readRunSummary,
+} from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
   it("reuses individual results across unrelated directories, invalidates filesystem inputs, and never caches failures", async () => {
@@ -94,6 +101,102 @@ describe("cachedTestTasks", () => {
       expect(await NodeFSP.readFile(NodePath.join(directory, "report.json"), "utf8")).toBe("{}");
     } finally {
       await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("sends large file lists through a manifest file and preserves path filters", async () => {
+    const fixture = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-manifest-"));
+    const request = {
+      run: "manifest",
+      files: Array.from({ length: 2601 }, (_, index) =>
+        index % 2 === 0
+          ? `packages/contracts/src/fixtures/large-${index}.test.ts`
+          : `packages/shared/src/fixtures/large-${index}.test.ts`,
+      ),
+      groupSize: 1,
+      uncached: ["packages/contracts/src/fixtures/large-0.test.ts"],
+    };
+    const run = createCachedTestRunEnv(request, {
+      ...process.env,
+      N9_CACHED_TESTS: "stale",
+      [cachedTestRequestFileEnv]: "/stale/request.json",
+    });
+    try {
+      const serialized = JSON.stringify(request);
+      expect(Buffer.byteLength(serialized)).toBeGreaterThan(128 * 1024);
+      expect(run.env.N9_CACHED_TESTS).toBeUndefined();
+      expect(Buffer.byteLength(run.env[cachedTestRequestFileEnv]!)).toBeLessThan(1024);
+      expect(readCachedTestRequest(run.env)).toBe(serialized);
+      expect(readCachedTestRequest({ N9_CACHED_TESTS: "legacy" })).toBe("legacy");
+
+      const tests = request.files.filter((file) => matchesTestPath(file, ["packages/contracts"]));
+      expect(tests).toHaveLength(1301);
+      expect(tests.every((file) => file.startsWith("packages/contracts/"))).toBe(true);
+      expect(
+        request.files.filter((file) =>
+          matchesTestPath(file, ["packages/contracts/src/fixtures/large-1"]),
+        ),
+      ).toEqual([]);
+
+      const root = NodePath.resolve(import.meta.dirname, "../..");
+      const tasks = cachedTestTasks(readCachedTestRequest(run.env), root);
+      const taskNames = Object.keys(tasks).filter(
+        (name) => name !== "test-cache" && name !== "test-cache:run",
+      );
+      expect(taskNames).toHaveLength(request.files.length);
+      expect(
+        Object.values(tasks).find((task) => task.command.includes("large-0.test.ts"))?.cache,
+      ).toBe(false);
+
+      await NodeFSP.mkdir(NodePath.join(fixture, "node_modules"));
+      await NodeFSP.symlink(
+        NodePath.join(root, "node_modules/vite-plus"),
+        NodePath.join(fixture, "node_modules/vite-plus"),
+        "dir",
+      );
+      await NodeFSP.writeFile(NodePath.join(fixture, "package.json"), '{"type":"module"}');
+      await NodeFSP.writeFile(
+        NodePath.join(fixture, "vite.config.ts"),
+        `import {cachedTestTasks, readCachedTestRequest} from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts/lib/cached-tests.ts")).href)}; export default {run:{tasks:cachedTestTasks(readCachedTestRequest(), import.meta.dirname)},test:{include:["**/*.test.ts"]}};`,
+      );
+      const child = await new Promise<{ code: number | null; output: string }>(
+        (resolve, reject) => {
+          const spawned = NodeChildProcess.spawn(
+            process.execPath,
+            [
+              NodePath.join(root, "node_modules/vite-plus/dist/bin.js"),
+              "run",
+              "--dry-run",
+              "--json",
+              "test-cache",
+            ],
+            {
+              cwd: fixture,
+              env: {
+                ...run.env,
+                NODE_OPTIONS: "",
+                VP_REMOTE_CACHE: "off",
+                N9_CACHED_TEST_INCLUDE: "",
+                VITE_CACHE_PATH: NodePath.join(fixture, "cache"),
+                PATH: `${NodePath.join(root, "node_modules/.bin")}${NodePath.delimiter}${process.env.PATH}`,
+              },
+              stdio: ["ignore", "pipe", "pipe"],
+            },
+          );
+          let output = "";
+          spawned.stdout?.on("data", (chunk) => {
+            output += chunk;
+          });
+          spawned.once("error", reject);
+          spawned.once("close", (code) => resolve({ code, output }));
+        },
+      );
+      expect(child.code).toBe(0);
+      const plan = JSON.parse(child.output) as { plan: Record<string, unknown> };
+      expect(Object.keys(plan.plan)).toHaveLength(request.files.length + 2);
+    } finally {
+      run.cleanup();
+      await NodeFSP.rm(fixture, { recursive: true, force: true });
     }
   });
 });
