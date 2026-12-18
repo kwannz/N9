@@ -162,6 +162,13 @@ jobs:
           N9CODE_TELEMETRY_CHANNEL: stable
         run: |
           set -euo pipefail
+          if [[ "${{ matrix.platform }}" == "win" ]]; then
+            # build-exe unpacks Node.js with `tar`; Git's GNU tar reads "C:" as a remote host, Windows' bsdtar does not.
+            bsdtar_dir="$(cygpath -u "$RUNNER_TEMP")/bsdtar"
+            mkdir -p "$bsdtar_dir"
+            cp /c/Windows/System32/tar.exe "$bsdtar_dir/tar.exe"
+            export PATH="$bsdtar_dir:$PATH"
+          fi
           node apps/server/scripts/cli.ts build-exe --verbose ${{ matrix.cli_target_args }}
           node scripts/build-cli-archive.ts \
             --platform "${{ matrix.platform }}" \

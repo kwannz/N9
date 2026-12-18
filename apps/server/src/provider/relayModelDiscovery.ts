@@ -21,10 +21,11 @@ import * as NodeNet from "node:net";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Agent, fetch as undiciFetch } from "undici";
+import type * as Undici from "undici";
 
 import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 
+import { loadUndici } from "../outboundHttp.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 
 export const RELAY_MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
@@ -299,7 +300,7 @@ export const resolvePinnedAddresses = async (
 };
 
 /** 把已校验的地址钉进连接器：net.connect 只拿这些 IP，不再触发第二次 DNS 解析。 */
-const makePinnedAgent = (addresses: ReadonlyArray<ResolvedAddress>): Agent => {
+const makePinnedAgent = (addresses: ReadonlyArray<ResolvedAddress>): Undici.Agent => {
   const pinnedLookup = ((
     _hostname: string,
     lookupOptions: { readonly all?: boolean } | undefined,
@@ -319,7 +320,7 @@ const makePinnedAgent = (addresses: ReadonlyArray<ResolvedAddress>): Agent => {
     const first = addresses[0]!;
     callback(null, first.address, first.family);
   }) as unknown as NodeNet.LookupFunction;
-  return new Agent({ connect: { lookup: pinnedLookup } });
+  return new (loadUndici().Agent)({ connect: { lookup: pinnedLookup } });
 };
 
 interface PinnedFetch {
@@ -331,11 +332,11 @@ interface PinnedFetch {
 const makePinnedFetch = (addresses: ReadonlyArray<ResolvedAddress>): PinnedFetch => {
   const agent = makePinnedAgent(addresses);
   const pinnedFetch = ((
-    input: Parameters<typeof undiciFetch>[0],
-    init?: Parameters<typeof undiciFetch>[1],
+    input: Parameters<typeof Undici.fetch>[0],
+    init?: Parameters<typeof Undici.fetch>[1],
   ) =>
-    undiciFetch(input, { ...init, dispatcher: agent } as Parameters<
-      typeof undiciFetch
+    loadUndici().fetch(input, { ...init, dispatcher: agent } as Parameters<
+      typeof Undici.fetch
     >[1])) as unknown as typeof globalThis.fetch;
   return {
     fetch: pinnedFetch,
@@ -787,9 +788,9 @@ export const discoverProviderModels = Effect.fn("relayModelDiscovery.discover")(
         if (options.fetch !== undefined) return options.fetch(endpoint.endpointUrl, init);
         if (pinnedFetch !== undefined) return pinnedFetch.fetch(endpoint.endpointUrl, init);
         // IP 字面量无需钉解析；其余默认路径由 pinned fetch 堵住校验与连接之间的 DNS rebinding。
-        return undiciFetch(
+        return loadUndici().fetch(
           endpoint.endpointUrl,
-          init as unknown as Parameters<typeof undiciFetch>[1],
+          init as unknown as Parameters<typeof Undici.fetch>[1],
         ) as unknown as Promise<Response>;
       },
       catch: (cause) =>
