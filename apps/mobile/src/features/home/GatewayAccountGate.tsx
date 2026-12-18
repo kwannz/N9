@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   GATEWAY_ACCOUNTS,
   GATEWAY_SIGN_IN_REQUIRED,
+  gatewayTopUpUrl,
   hasGatewayAccount,
   REQUIRED_GATEWAY_ACCOUNT,
 } from "@n9tools/contracts";
@@ -47,8 +48,7 @@ export function GatewayAccountGate(props: {
         !hasGatewayAccount(REQUIRED_GATEWAY_ACCOUNT, entry.serverConfig.settings.providerInstances),
     );
   if (!gated) return props.children;
-  const info = GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT];
-  const label = info.label;
+  const label = GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT].label;
   return (
     <ScreenScrollView
       className="flex-1"
@@ -79,7 +79,7 @@ export function GatewayAccountGate(props: {
           <Button
             label={gt`Create a ${{ label }} account`}
             tone="text"
-            onPress={() => void tryOpenExternalUrl(info.topUpUrl)}
+            onPress={() => void tryOpenExternalUrl(gatewayTopUpUrl(REQUIRED_GATEWAY_ACCOUNT))}
           />
           <Button label={gt`Switch environment`} tone="text" onPress={props.onOpenEnvironments} />
         </View>

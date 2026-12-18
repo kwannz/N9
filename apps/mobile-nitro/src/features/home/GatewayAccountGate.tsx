@@ -3,6 +3,7 @@ import {
   AuthProvidersManageScope,
   GATEWAY_ACCOUNTS,
   GATEWAY_SIGN_IN_REQUIRED,
+  gatewayTopUpUrl,
   hasGatewayAccount,
   REQUIRED_GATEWAY_ACCOUNT,
 } from "@n9tools/contracts";
@@ -57,8 +58,7 @@ export function GatewayAccountGate(props: { readonly children: ReactNode }) {
         ),
     );
   if (!gated) return props.children;
-  const info = GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT];
-  const label = info.label;
+  const label = GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT].label;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: "N9", brand: true }} />
@@ -107,7 +107,7 @@ export function GatewayAccountGate(props: { readonly children: ReactNode }) {
           <ActionRow
             icon="person.badge.plus"
             title={m(msg`Create a ${{ label }} account`)}
-            onPress={() => openUrl(info.topUpUrl)}
+            onPress={() => openUrl(gatewayTopUpUrl(REQUIRED_GATEWAY_ACCOUNT))}
           />
           <ActionRow
             icon="server.rack"

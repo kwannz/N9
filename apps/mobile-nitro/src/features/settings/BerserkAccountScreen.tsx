@@ -9,6 +9,7 @@ import { relativeTime } from "@n9tools/client-runtime/state/thread-list";
 import {
   AuthProvidersManageScope,
   GATEWAY_ACCOUNTS,
+  gatewayTopUpUrl,
   type NoexpAccountStatus,
   type NoexpStatusResult,
   REQUIRED_GATEWAY_ACCOUNT,
@@ -274,7 +275,11 @@ function GatewayAccountPanel(props: { readonly target: SettingsTarget }) {
           ) : (
             <AccountSummary account={account} />
           )}
-          <Button label={m(msg("Top up"))} tone="contrast" onPress={() => openUrl(info.topUpUrl)} />
+          <Button
+            label={m(msg("Top up"))}
+            tone="contrast"
+            onPress={() => openUrl(gatewayTopUpUrl(GATEWAY, account?.origin))}
+          />
         </View>
       </GroupedSection>
       {account !== null && account.groups.length > 0 ? (

@@ -7,6 +7,7 @@ import { gatewayAccountIcons } from "@n9tools/client-runtime/provider-clients";
 import {
   resolveProviderInstanceEnabled,
   GATEWAY_ACCOUNTS,
+  gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
   type EnvironmentId,
@@ -25,7 +26,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { plural, useGT, useLocale } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -105,6 +106,31 @@ export function useGatewayAccount(environmentId: EnvironmentId, gateway: Gateway
   return { canManage, active, account: active ? (status.data?.account ?? null) : null, status };
 }
 
+/** "Create account" link on the gateway address this environment signed in with, else the default. */
+export function GatewayCreateAccountLink({
+  environmentId,
+  gateway,
+  className,
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly gateway: GatewayAccountId;
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  const { account } = useGatewayAccount(environmentId, gateway);
+  return (
+    <a
+      href={gatewayTopUpUrl(gateway, account?.origin)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={className}
+    >
+      {children}
+    </a>
+  );
+}
+
 export function GatewayBalanceSummary({
   gateway,
   account,
@@ -114,7 +140,7 @@ export function GatewayBalanceSummary({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const { label, topUpUrl } = GATEWAY_ACCOUNTS[gateway];
+  const { label } = GATEWAY_ACCOUNTS[gateway];
   const rejected = account.groups.filter((group) => group.state === "invalid");
   return (
     <div className="space-y-1 text-xs">
@@ -129,7 +155,7 @@ export function GatewayBalanceSummary({
         ) : null}
         <a
           className="text-primary hover:underline"
-          href={topUpUrl}
+          href={gatewayTopUpUrl(gateway, account.origin)}
           target="_blank"
           rel="noreferrer"
         >

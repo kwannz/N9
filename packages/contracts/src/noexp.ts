@@ -14,7 +14,8 @@ export interface GatewayAccountInfo {
   readonly label: string;
   /** 默认网关地址；登录时可改。 */
   readonly origin: string;
-  readonly topUpUrl: string;
+  /** Top-up page path on the gateway; joined with the origin in use by `gatewayTopUpUrl`. */
+  readonly topUpPath: `/${string}`;
   /** ISO currency the gateway shows its balance in; the amount is used as reported, not converted. */
   readonly currency: "CNY" | "USD";
   /** Below this balance clients warn; the gateway exposes no threshold of its own. */
@@ -28,7 +29,7 @@ export const GATEWAY_ACCOUNTS: Readonly<Record<GatewayAccountId, GatewayAccountI
     id: "noexp",
     label: "NOEXP",
     origin: "https://ai.noexp.net",
-    topUpUrl: "https://ai.noexp.net",
+    topUpPath: "/",
     currency: "USD",
     lowBalance: 2,
   },
@@ -36,7 +37,7 @@ export const GATEWAY_ACCOUNTS: Readonly<Record<GatewayAccountId, GatewayAccountI
     id: "berserk",
     label: "Berserk",
     origin: "https://api.berserkapi.com:20898",
-    topUpUrl: "https://api.berserkapi.com:20898/orders",
+    topUpPath: "/orders",
     currency: "CNY",
     lowBalance: 10,
     textGenerationModel: "deepseek-v4.1-flash",
@@ -48,10 +49,21 @@ export const gatewayQuotaFraction = (gateway: GatewayAccountId, balance: number)
   Math.min(1, Math.max(0, balance / (GATEWAY_ACCOUNTS[gateway].lowBalance * 5)));
 export const GATEWAY_ACCOUNT_IDS: ReadonlyArray<GatewayAccountId> = ["berserk", "noexp"];
 
+const GATEWAY_ORIGIN_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/u;
+
 /** 只收 scheme + host[:port]，不带路径、查询或凭据。 */
-export const GatewayOrigin = Schema.String.check(
-  Schema.isPattern(/^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/u),
-);
+export const GatewayOrigin = Schema.String.check(Schema.isPattern(GATEWAY_ORIGIN_PATTERN));
+
+/**
+ * Top-up link on the gateway the user actually uses: `origin` (signed-in or typed address)
+ * when it is a bare http(s) scheme+host[:port], else the gateway's default origin.
+ */
+export const gatewayTopUpUrl = (gateway: GatewayAccountId, origin?: string): string => {
+  const { origin: fallback, topUpPath } = GATEWAY_ACCOUNTS[gateway];
+  const candidate = origin?.trim().replace(/\/+$/u, "");
+  const base = candidate && GATEWAY_ORIGIN_PATTERN.test(candidate) ? candidate : fallback;
+  return `${base}${topUpPath}`;
+};
 
 /** 登录与登出、状态共用的网关选择；缺省为 NOEXP，兼容旧客户端。 */
 const gatewayFields = {
