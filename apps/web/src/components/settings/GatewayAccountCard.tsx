@@ -36,6 +36,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderPackageIcon } from "../chat/ProviderPackageIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Spinner } from "../ui/spinner";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { GatewayGroupModels } from "./GatewayGroupModels";
 import { SettingsGroup } from "./SettingsGroup";
@@ -683,6 +684,15 @@ function GatewayRegisterForm({
     setPassword("");
     if (result.value._tag === "done") onDone(result.value.configured);
   };
+
+  // Until the gateway answers, a form could appear and then be swapped for the captcha notice.
+  if (target !== null && settings === null && options.error === null) {
+    return (
+      <div className="flex h-16 items-center justify-center">
+        <Spinner size="md" tone="muted" />
+      </div>
+    );
+  }
 
   if (target !== null && (unavailable || options.error !== null)) {
     return (
