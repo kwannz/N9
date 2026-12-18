@@ -53,7 +53,7 @@ import {
   AuthFilesystemReadScope,
   type DesktopWslState,
   type DesktopSshEnvironmentTarget,
-  type EnvironmentId,
+  EnvironmentId,
   type FilesystemBrowseResult,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -333,6 +333,7 @@ import {
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const ADD_PROJECT_SSH_GROUP = "add-project-ssh-hosts";
+const ADD_PROJECT_SOURCES_PREFIX = "sources:";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
@@ -718,6 +719,13 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
   });
   const [sshConnectingKey, setSshConnectingKey] = useState<string | null>(null);
+  // The discovery atom outlives the palette, so re-read SSH config each time the SSH view is shown.
+  const refreshDesktopSshHosts = desktopSshHosts.refresh;
+  const isSshDiscoveryActive = isSshHostView && canUseSshHosts;
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- rereads desktop SSH config through the bridge each time the SSH view is shown
+  useEffect(() => {
+    if (isSshDiscoveryActive) refreshDesktopSshHosts();
+  }, [isSshDiscoveryActive, refreshDesktopSshHosts]);
   const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
   const [previousThreadSearchQuery, setPreviousThreadSearchQuery] = useState(threadSearchQuery);
   if (previousThreadSearchQuery !== threadSearchQuery) {
@@ -975,7 +983,11 @@ function OpenCommandPaletteDialog(props: {
         )
       : "";
   const canBrowsePaths =
-    browseEnvironmentId !== null && !isRemoteProjectRepositoryStep && newProjectFlow === null;
+    browseEnvironmentId !== null &&
+    !isRemoteProjectRepositoryStep &&
+    newProjectFlow === null &&
+    // A path typed while picking an SSH host must not browse the local machine.
+    !isSshHostView;
   const browsePath = getFilesystemBrowsePath(query, browseEnvironmentPlatform, canBrowsePaths);
   const isBrowsing = browsePath.isBrowsing;
   const browseDirectoryPath = browsePath.directoryPath;
@@ -1279,6 +1291,14 @@ function OpenCommandPaletteDialog(props: {
       setAddProjectEnvironmentId(null);
     } else if (newProjectFlow?.sourcesEnvironmentId) {
       setAddProjectEnvironmentId(newProjectFlow.sourcesEnvironmentId);
+    } else {
+      // Back through an SSH host's folder browser returns to the Sources view of another environment.
+      const returningTo = viewStack.at(-2)?.view.groups[0]?.value;
+      if (returningTo?.startsWith(ADD_PROJECT_SOURCES_PREFIX)) {
+        setAddProjectEnvironmentId(
+          EnvironmentId.make(returningTo.slice(ADD_PROJECT_SOURCES_PREFIX.length)),
+        );
+      }
     }
     dispatchSearch({ type: "back" });
     setHighlightedItemValue(null);
@@ -1640,7 +1660,13 @@ function OpenCommandPaletteDialog(props: {
       });
     }
 
-    return [{ value: `sources:${environmentId}`, label: gt`Sources`, items: sourceItems }];
+    return [
+      {
+        value: `${ADD_PROJECT_SOURCES_PREFIX}${environmentId}`,
+        label: gt`Sources`,
+        items: sourceItems,
+      },
+    ];
   };
 
   const startAddProjectSourceSelection = (environmentId: EnvironmentId): void => {
@@ -2569,7 +2595,9 @@ function OpenCommandPaletteDialog(props: {
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
-    addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
+    addProjectEnvironmentId === null
+      ? null
+      : `${ADD_PROJECT_SOURCES_PREFIX}${addProjectEnvironmentId}`;
   const activeGroups =
     addProjectEnvironmentId !== null &&
     currentView !== null &&
