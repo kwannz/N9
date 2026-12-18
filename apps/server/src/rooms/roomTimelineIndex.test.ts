@@ -27,16 +27,44 @@ import {
 
 const now = "2026-12-13T00:00:00.000Z";
 
-const insertRoom = (sql: SqlClient.SqlClient, roomId: string, hostThreadId: string) =>
-  sql`
-    INSERT INTO rooms (
-      room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
-      epoch, paused, created_at, updated_at
-    ) VALUES (
-      ${roomId}, 'daily', 'project:rooms', ${hostThreadId}, 'all', 10,
-      0, 0, ${now}, ${now}
-    )
+const rollbackToPreF017 = Effect.fn("roomTimelineIndexTest.rollbackToPreF017")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const hasLegacy = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_legacy_rooms'
   `;
+  if (hasLegacy.length === 0) return;
+  yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+  yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
+  yield* sql`DROP TABLE IF EXISTS room_member_instances`;
+  yield* sql`DROP TABLE IF EXISTS room_folders`;
+  yield* sql`DROP TABLE IF EXISTS rooms`;
+  yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
+  yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
+  yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
+  yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
+  yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
+  yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+  yield* F008_RoomTimelineIndex;
+});
+
+const insertRoom = (sql: SqlClient.SqlClient, roomId: string, hostThreadId: string) =>
+  rollbackToPreF017(sql).pipe(
+    Effect.andThen(
+      sql`
+        INSERT INTO rooms (
+          room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
+          epoch, paused, created_at, updated_at
+        ) VALUES (
+          ${roomId}, 'daily', 'project:rooms', ${hostThreadId}, 'all', 10,
+          0, 0, ${now}, ${now}
+        )
+      `,
+    ),
+  );
 
 const insertMember = (
   sql: SqlClient.SqlClient,

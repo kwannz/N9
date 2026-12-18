@@ -42,6 +42,26 @@ const extraMigrations: ReadonlyArray<ForkMigration> = [
   ["F102_CreateSecond", createTable("fork_second")],
 ];
 
+const rollbackToPreF017 = Effect.fn("ForkMigrationsTest.rollbackToPreF017")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+  yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
+  yield* sql`DROP TABLE IF EXISTS room_member_instances`;
+  yield* sql`DROP TABLE IF EXISTS room_folders`;
+  yield* sql`DROP TABLE IF EXISTS rooms`;
+  yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
+  yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
+  yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
+  yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
+  yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
+  yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+  yield* F010_RoomTimelineSourceMessageId;
+});
+
 describe("fork migrations", () => {
   it.effect("runs every fork migration when the fork ledger is empty", () =>
     Effect.gen(function* () {
@@ -68,6 +88,7 @@ describe("fork migrations", () => {
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
         [16, "F016_BotTemplates"],
+        [17, "F017_RoomMemberInstancesAndZeroFolder"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -225,6 +246,7 @@ describe("fork migrations", () => {
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
         [16, "F016_BotTemplates"],
+        [17, "F017_RoomMemberInstancesAndZeroFolder"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -311,6 +333,7 @@ describe("fork migrations", () => {
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
         [16, "F016_BotTemplates"],
+        [17, "F017_RoomMemberInstancesAndZeroFolder"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -358,6 +381,7 @@ describe("fork migrations", () => {
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
+      yield* rollbackToPreF017(sql);
       // 以 F011 之前的形状写入：rooms 不带 folders_json、bots 不带 admin、成员线程表没有对应行。
       yield* sql`
         INSERT INTO bots (
@@ -410,6 +434,7 @@ describe("fork migrations", () => {
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
+      yield* rollbackToPreF017(sql);
       const markerPayload = (id: string, sourceMessageId: string) => ({
         id,
         threadId: "thread:member",
@@ -542,6 +567,7 @@ describe("fork migrations", () => {
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
+      yield* rollbackToPreF017(sql);
       yield* F010_RoomTimelineSourceMessageId;
       yield* sql`
         INSERT INTO rooms (
@@ -601,6 +627,7 @@ describe("fork migrations", () => {
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
+      yield* rollbackToPreF017(sql);
       yield* sql`
         INSERT INTO rooms (
           room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
@@ -736,6 +763,19 @@ describe("fork migrations", () => {
           )
         `;
 
+        yield* sql`
+          CREATE TABLE IF NOT EXISTS bots (
+            bot_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL UNIQUE,
+            persona TEXT NOT NULL DEFAULT '',
+            default_model_json TEXT NOT NULL,
+            runtime_mode_limit TEXT NOT NULL,
+            admin INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )
+        `;
         yield* sql`
           INSERT INTO bots (
             bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at

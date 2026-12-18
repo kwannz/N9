@@ -60,6 +60,9 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as BotTemplateService from "../bots/BotTemplateService.ts";
+import * as RoomAccessPolicy from "../rooms/access/RoomAccessPolicy.ts";
+import * as RoomMemberService from "../rooms/RoomMemberService.ts";
+import { reconcileRoomRuntimeModes } from "../rooms/RoomRuntimeModeReconciler.ts";
 import * as RoomService from "../rooms/RoomService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -457,15 +460,19 @@ export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(
 const layerRoomRouter = Layer.effectDiscard(
   Effect.gen(function* () {
     const rooms = yield* RoomService.RoomService;
+    yield* reconcileRoomRuntimeModes().pipe(Effect.ignore);
     yield* rooms.start();
     const scheduler = yield* Scheduler.Scheduler;
     yield* scheduler.register("room-due-work", rooms.runDueWork());
   }),
 ).pipe(
   Layer.provideMerge(RoomService.layer),
+  Layer.provideMerge(RoomMemberService.layer),
+  Layer.provide(RoomAccessPolicy.layer),
   // The room service reads threads; provide its dependency here so the server layer's own
   // environment is unchanged for every caller (CLI, tests) that never touches rooms.
   Layer.provide(layerThreadManagementProvided),
+  Layer.provide(layerOrchestratorProvided),
 );
 
 export const layerProduction = Layer.mergeAll(
@@ -491,6 +498,7 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(layerDynamicWorkflowsProvided),
   Layer.provideMerge(BotTemplateService.layer),
   Layer.provideMerge(layerRoomRouter),
+  Layer.provideMerge(RoomAccessPolicy.layer),
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),

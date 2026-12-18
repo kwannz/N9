@@ -156,6 +156,7 @@ import {
   EnvironmentAuthorizationError,
   OrchestrationV2ThreadContextError,
   ProjectId,
+  RoomError,
   RoomId,
   ThreadId,
   type TerminalMetadataStreamEvent,
@@ -356,7 +357,8 @@ import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as BotTemplateService from "./bots/BotTemplateService.ts";
-import { CurrentCaller } from "./rooms/access/RoomManagementGuard.ts";
+import { authorizeRoomAction, CurrentCaller } from "./rooms/access/RoomManagementGuard.ts";
+import * as RoomMemberService from "./rooms/RoomMemberService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
@@ -1270,12 +1272,20 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+const ROOMS_WS_RPC_PREFIXES = ["rooms", "botTemplates"] as const;
+type RoomsWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof ROOMS_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+const isRoomsWsRpc = (rpc: ServerWsRpc): rpc is RoomsWsRpc =>
+  ROOMS_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc | RoomsWsRpc> =>
+  !isSplitWsRpc(rpc) && !isRoomsWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const RoomsWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isRoomsWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -2258,6 +2268,7 @@ export const layerWsRpc = (
       const issues = yield* IssueService.IssueService;
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
       const rooms = yield* RoomService.RoomService;
+      const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
       const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
       const wsCaller = {
         kind: "ws_session" as const,
@@ -2277,6 +2288,31 @@ export const layerWsRpc = (
               }),
             )
           : run(botTemplatesOption.value).pipe(Effect.provideService(CurrentCaller, wsCaller));
+      const withRoomAction = <A>(
+        action: import("@n9tools/contracts").RoomActionName,
+        run: () => Effect.Effect<A, RoomError>,
+      ): Effect.Effect<A, RoomError> =>
+        authorizeRoomAction(action).pipe(
+          Effect.mapError(
+            (err) => new RoomError({ code: "invalid_request", message: err.message }),
+          ),
+          Effect.andThen(run()),
+          Effect.provideService(CurrentCaller, wsCaller),
+        );
+      const withRoomMembers = <A>(
+        action: import("@n9tools/contracts").RoomActionName,
+        run: (service: RoomMemberService.RoomMemberServiceShape) => Effect.Effect<A, RoomError>,
+      ): Effect.Effect<A, RoomError> =>
+        withRoomAction(action, () =>
+          Option.isNone(roomMembersOption)
+            ? Effect.fail(
+                new RoomError({
+                  code: "internal",
+                  message: "RoomMemberService is not available on this server.",
+                }),
+              )
+            : run(roomMembersOption.value),
+        );
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -3300,22 +3336,56 @@ export const layerWsRpc = (
         [WS_METHODS.botTemplatesExportDirectory]: (input) =>
           withBotTemplates((service) => service.exportDirectory(input)),
         [WS_METHODS.roomsListBots]: () => rooms.listBots(),
-        [WS_METHODS.roomsCreateBot]: (input) => rooms.createBot(input),
-        [WS_METHODS.roomsUpdateBot]: (input) => rooms.updateBot(input),
+        [WS_METHODS.roomsCreateBot]: (input) =>
+          withRoomAction("rooms.createBot", () => rooms.createBot(input)),
+        [WS_METHODS.roomsUpdateBot]: (input) =>
+          withRoomAction("rooms.updateBot", () => rooms.updateBot(input)),
         [WS_METHODS.roomsList]: () =>
           rooms.listRooms().pipe(Effect.map((entries) => ({ rooms: entries }))),
         [WS_METHODS.roomsGet]: (input) => rooms.getRoom(input.roomId),
-        [WS_METHODS.roomsCreate]: (input) => rooms.createRoom(input),
-        [WS_METHODS.roomsAddMember]: (input) => rooms.addMember(input),
-        [WS_METHODS.roomsRemoveMember]: (input) => rooms.removeMember(input),
-        [WS_METHODS.roomsAddFolder]: (input) => rooms.addFolder(input),
-        [WS_METHODS.roomsRemoveFolder]: (input) => rooms.removeFolder(input),
+        [WS_METHODS.roomsCreate]: (input) =>
+          withRoomAction("rooms.create", () => rooms.createRoom(input)),
+        [WS_METHODS.roomsAddMember]: (input) =>
+          withRoomAction("rooms.addMember", () => rooms.addMember(input)),
+        [WS_METHODS.roomsRemoveMember]: (input) =>
+          withRoomAction("rooms.removeMember", () => rooms.removeMember(input)),
+        [WS_METHODS.roomsInstantiateMember]: (input) =>
+          withRoomMembers("rooms.instantiateMember", (service) => service.instantiate(input)),
+        [WS_METHODS.roomsUpdateMemberInstance]: (input) =>
+          withRoomMembers("rooms.updateMemberInstance", (service) => service.updateInstance(input)),
+        [WS_METHODS.roomsPreviewMemberUpgrade]: (input) =>
+          withRoomMembers("rooms.previewMemberUpgrade", (service) => service.previewUpgrade(input)),
+        [WS_METHODS.roomsUpgradeMemberInstance]: (input) =>
+          withRoomMembers("rooms.upgradeMemberInstance", (service) => service.applyUpgrade(input)),
+        [WS_METHODS.roomsRemoveMemberInstance]: (input) =>
+          withRoomMembers("rooms.removeMemberInstance", (service) =>
+            service.removeInstance(input).pipe(Effect.andThen(rooms.getRoom(input.roomId))),
+          ),
+        [WS_METHODS.roomsAddFolder]: (input) =>
+          withRoomAction("rooms.addFolder", () => rooms.addFolder(input)),
+        [WS_METHODS.roomsRemoveFolder]: (input) =>
+          withRoomAction("rooms.removeFolder", () => rooms.removeFolder(input)),
+        [WS_METHODS.roomsSetFolderAccess]: (input) =>
+          withRoomAction("rooms.setFolderAccess", () => rooms.setFolderAccess(input)),
+        [WS_METHODS.roomsUpdateOrchestration]: (input) =>
+          withRoomAction("rooms.updateOrchestration", () => rooms.updateOrchestration(input)),
+        [WS_METHODS.roomsListMemberNotes]: (input) =>
+          withRoomMembers("rooms.listMemberNotes", (service) => service.listNotes(input)),
+        [WS_METHODS.roomsAddMemberNote]: (input) =>
+          withRoomMembers("rooms.addMemberNote", (service) => service.addNote(input)),
+        [WS_METHODS.roomsUpdateMemberNote]: (input) =>
+          withRoomMembers("rooms.updateMemberNote", (service) => service.updateNote(input)),
+        [WS_METHODS.roomsRemoveMemberNote]: (input) =>
+          withRoomMembers("rooms.removeMemberNote", (service) => service.removeNote(input)),
         [WS_METHODS.roomsSummon]: (input) => rooms.summon(input),
         [WS_METHODS.roomsPostMessage]: (input) => rooms.postHumanMessage(input),
         [WS_METHODS.roomsStop]: (input) => rooms.stop(input.roomId),
-        [WS_METHODS.roomsArchive]: (input) => rooms.archive(input.roomId),
-        [WS_METHODS.roomsUnarchive]: (input) => rooms.unarchive(input.roomId),
-        [WS_METHODS.roomsDelete]: (input) => rooms.deleteRoom(input.roomId),
+        [WS_METHODS.roomsArchive]: (input) =>
+          withRoomAction("rooms.archive", () => rooms.archive(input.roomId)),
+        [WS_METHODS.roomsUnarchive]: (input) =>
+          withRoomAction("rooms.unarchive", () => rooms.unarchive(input.roomId)),
+        [WS_METHODS.roomsDelete]: (input) =>
+          withRoomAction("rooms.delete", () => rooms.deleteRoom(input.roomId)),
         [WS_METHODS.roomsResume]: (input) => rooms.resume(input.roomId),
         [WS_METHODS.roomsAcceptPending]: (input) => rooms.acceptPending(input),
         [WS_METHODS.roomsTimeline]: (input) => rooms.timeline(input),
@@ -5717,10 +5787,16 @@ export const layerWsRpc = (
           ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const roomsHandlers: Pick<typeof handlers, RoomsWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<
+        typeof handlers,
+        Exclude<ServerWsRpc, SplitWsRpc | RoomsWsRpc>["_tag"]
+      > = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* RoomsWsRpcGroup.toHandlers(roomsHandlers),
+        ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
@@ -5742,6 +5818,7 @@ export const layer = Layer.unwrap(
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const rooms = yield* RoomService.RoomService;
+    const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
     const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -5872,7 +5949,16 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
-              Layer.provide(Layer.succeed(RoomService.RoomService, rooms)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(RoomService.RoomService, rooms),
+                  Option.isSome(roomMembersOption)
+                    ? Layer.succeed(RoomMemberService.RoomMemberService, roomMembersOption.value)
+                    : RoomMemberService.layer.pipe(
+                        Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+                      ),
+                ),
+              ),
               Layer.provide(
                 Option.isSome(botTemplatesOption)
                   ? Layer.succeed(BotTemplateService.BotTemplateService, botTemplatesOption.value)

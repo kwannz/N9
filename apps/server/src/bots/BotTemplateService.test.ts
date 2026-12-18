@@ -188,15 +188,28 @@ describe("BotTemplateService", () => {
           // Hard delete must fail closed if room_member_instances references this template.
           const sql = yield* SqlClient.SqlClient;
           yield* sql`
-            CREATE TABLE room_member_instances (
-              instance_id TEXT PRIMARY KEY,
-              template_id TEXT NOT NULL,
-              status TEXT NOT NULL
+            INSERT INTO rooms (
+              room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+              runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+              metadata_version, paused, archived_at, created_at, updated_at
+            ) VALUES (
+              'room:ref-1', 'Ref Room', NULL, 'User', 'mentions', 4,
+              'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":4}',
+              0, 0, 0, 0, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
             )
           `;
           yield* sql`
-            INSERT INTO room_member_instances (instance_id, template_id, status)
-            VALUES ('rmi:1', ${restored.templateId}, 'removed')
+            INSERT INTO room_member_instances (
+              instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+              display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+              current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+              created_at, updated_at
+            ) VALUES (
+              'rmi:1', 'room:ref-1', NULL, ${restored.templateId}, 1, 'removed',
+              'Lead-Restored', ${JSON.stringify(baseSpec)}, '{}', '{"kind":"all_mounted"}', '[]',
+              NULL, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z', 1,
+              '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z'
+            )
           `;
 
           const hardInUse = yield* service

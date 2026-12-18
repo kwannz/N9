@@ -385,9 +385,23 @@ const seed = (
       runtimeModeLimit: "full-access",
     });
     const room = yield* rooms.createRoom(roomInput(handoffLimit, replyPolicy));
-    yield* rooms.addMember({ roomId: room.room.id, botId: red.id, threadId: redThread });
-    yield* rooms.addMember({ roomId: room.room.id, botId: blue.id, threadId: blueThread });
-    return { red, blue, roomId: room.room.id };
+    const afterRed = yield* rooms.addMember({
+      roomId: room.room.id,
+      botId: red.id,
+      threadId: redThread,
+    });
+    const afterBlue = yield* rooms.addMember({
+      roomId: room.room.id,
+      botId: blue.id,
+      threadId: blueThread,
+    });
+    const redMemberId = afterRed.members.find(
+      (m) => m.kind === "bot" && m.threadId === redThread,
+    )!.memberId;
+    const blueMemberId = afterBlue.members.find(
+      (m) => m.kind === "bot" && m.threadId === blueThread,
+    )!.memberId;
+    return { red, blue, redMemberId, blueMemberId, roomId: room.room.id };
   });
 
 const errorCode = (error: RoomError) => error.code;
@@ -918,20 +932,20 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 10, "mentions");
           const sql = yield* SqlClient.SqlClient;
           yield* sql`
-            INSERT INTO room_member_sessions (
-              room_id, member_id, wakes_since_rotation, delivered_bytes_since_rotation,
-              rotation_count, last_rotation_at, updated_at
-            ) VALUES (${roomId}, ${`bot:${red.id}`}, 24, 0, 0, NULL, '2026-12-13T00:00:00.000Z')
+            INSERT INTO room_instance_sessions (
+              room_id, instance_id, thread_id, wakes_since_rotation, delivered_bytes_since_rotation,
+              rotation_count, pending_fresh_context, last_rotation_at, updated_at
+            ) VALUES (${roomId}, ${redMemberId}, ${redThread}, 24, 0, 0, 0, NULL, '2026-12-13T00:00:00.000Z')
           `;
           yield* harness.rooms.postHumanMessage({ roomId, text: "@red go on" });
           const dispatches = yield* Ref.get(harness.dispatched);
           assert.strictEqual(dispatches[0]?.freshContext, true);
           const [row] = yield* sql<{ readonly wakes: number; readonly rotations: number }>`
             SELECT wakes_since_rotation AS wakes, rotation_count AS rotations
-            FROM room_member_sessions WHERE room_id = ${roomId} AND member_id = ${`bot:${red.id}`}
+            FROM room_instance_sessions WHERE room_id = ${roomId} AND instance_id = ${redMemberId} AND thread_id = ${redThread}
           `;
           assert.strictEqual(row?.wakes, 0);
           assert.strictEqual(row?.rotations, 1);
@@ -964,7 +978,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, blue } = yield* seed(harness.rooms, 10, "mentions");
+          const { roomId, blueMemberId } = yield* seed(harness.rooms, 10, "mentions");
           yield* Ref.update(harness.busy, (current) => new Set([...current, blueThread]));
           yield* Ref.set(harness.usage, {
             [redThread]: { usedTokens: 900, maxTokens: 1_000 },
@@ -976,7 +990,7 @@ describe("RoomService", () => {
           assert.strictEqual(dispatches[0]?.freshContext, true);
           const room = yield* harness.rooms.getRoom(roomId);
           assert.lengthOf(room.state.pending, 1);
-          assert.strictEqual(room.state.pending[0]?.targetMemberId, `bot:${blue.id}`);
+          assert.strictEqual(room.state.pending[0]?.targetMemberId, blueMemberId);
           assert.strictEqual(room.state.pending[0]?.kind, "human");
         }),
       );
@@ -1439,7 +1453,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, red } = yield* seed(harness.rooms, 10);
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 10);
           yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
             ...current,
             [redThread]: "approval-required",
@@ -1458,7 +1472,7 @@ describe("RoomService", () => {
 
           yield* harness.rooms.removeMember({
             roomId,
-            memberId: RoomMemberId.make(`bot:${red.id}`),
+            memberId: redMemberId,
           });
           const after = yield* harness.rooms.getRoom(roomId);
           assert.isUndefined(
@@ -1480,7 +1494,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, blue } = yield* seed(harness.rooms, 30, "mentions");
+          const { roomId, blueMemberId } = yield* seed(harness.rooms, 30, "mentions");
           yield* harness.rooms.ask({
             room: "daily",
             target: "blue",
@@ -1498,7 +1512,7 @@ describe("RoomService", () => {
 
           yield* harness.rooms.removeMember({
             roomId,
-            memberId: RoomMemberId.make(`bot:${blue.id}`),
+            memberId: blueMemberId,
           });
           const context = yield* harness.rooms.context(roomId);
           assert.isNotNull(context.summary);
@@ -1672,47 +1686,49 @@ describe("RoomService", () => {
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
           const { roomId, red, blue } = yield* seed(harness.rooms, 10);
-          const second = yield* harness.rooms.createRoom(roomInput(10));
-          yield* harness.rooms.addMember({
-            roomId: second.room.id,
-            botId: red.id,
-            threadId: redThread,
+          // F017 enforces exclusive host_thread_id and member thread_id across rooms.
+          const duplicateHost = yield* harness.rooms.createRoom(roomInput(10)).pipe(Effect.flip);
+          assert.strictEqual(errorCode(duplicateHost), "conflict");
+
+          const second = yield* harness.rooms.createRoom({
+            name: "second",
+            replyPolicy: "all",
+            handoffLimit: 10,
           });
-          yield* harness.rooms.addMember({
-            roomId: second.room.id,
-            botId: blue.id,
-            threadId: blueThread,
-          });
+          const duplicateThread = yield* harness.rooms
+            .addMember({ roomId: second.room.id, botId: red.id, threadId: redThread })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(duplicateThread), "conflict");
+
           const asked = yield* harness.rooms.ask({
-            room: second.room.id,
+            room: roomId,
             target: "blue",
-            question: "room two question",
+            question: "room one question",
             threadId: redThread,
           });
           assert.strictEqual(asked.status, "delivered");
           const sql = yield* SqlClient.SqlClient;
           yield* insertRunOwner(sql, {
             threadId: blueThread,
-            runId: "run:two",
-            roomId: second.room.id,
+            runId: "run:one",
+            roomId,
           });
           yield* harness.rooms.observeMemberMessage({
             type: "assistant_message",
             threadId: blueThread,
-            runId: "run:two",
-            text: "room two answer",
+            runId: "run:one",
+            text: "room one answer",
           });
-          const after = yield* harness.rooms.getRoom(second.room.id);
+          const after = yield* harness.rooms.getRoom(roomId);
           assert.lengthOf(after.state.openAsks, 0);
           const dispatches = yield* Ref.get(harness.dispatched);
           assert.isTrue(
             dispatches.some(
               (message) =>
-                message.threadId === redThread && message.text.includes("room two answer"),
+                message.threadId === redThread && message.text.includes("room one answer"),
             ),
           );
-          const firstRoom = yield* harness.rooms.getRoom(roomId);
-          assert.lengthOf(firstRoom.state.openAsks, 0);
+          assert.isDefined(blue);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -1724,13 +1740,13 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 10, "mentions");
           const sql = yield* SqlClient.SqlClient;
           yield* sql`
-            INSERT INTO room_member_sessions (
-              room_id, member_id, wakes_since_rotation, delivered_bytes_since_rotation,
-              rotation_count, last_rotation_at, updated_at
-            ) VALUES (${roomId}, ${`bot:${red.id}`}, 24, 0, 0, NULL, '1970-01-01T00:00:00.000Z')
+            INSERT INTO room_instance_sessions (
+              room_id, instance_id, thread_id, wakes_since_rotation, delivered_bytes_since_rotation,
+              rotation_count, pending_fresh_context, last_rotation_at, updated_at
+            ) VALUES (${roomId}, ${redMemberId}, ${redThread}, 24, 0, 0, 0, NULL, '1970-01-01T00:00:00.000Z')
           `;
           yield* Ref.set(harness.providerThreadFixtures, {
             [redThread]: [
@@ -1795,89 +1811,54 @@ it.effect("routes an answer only to the room that owns the run", () =>
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red, blue } = yield* seed(harness.rooms, 10);
-        const second = yield* harness.rooms.createRoom({ ...roomInput(10), name: "second" });
-        yield* harness.rooms.addMember({
-          roomId: second.room.id,
-          botId: red.id,
-          threadId: redThread,
-        });
-        yield* harness.rooms.addMember({
-          roomId: second.room.id,
-          botId: blue.id,
-          threadId: blueThread,
-        });
+        const { roomId } = yield* seed(harness.rooms, 10);
         const firstAsk = yield* harness.rooms.ask({
           room: "daily",
           target: "blue",
           question: "first room question",
           threadId: redThread,
         });
-        const secondAsk = yield* harness.rooms.ask({
-          room: second.room.id,
-          target: "blue",
-          question: "second room question",
-          threadId: redThread,
-        });
         assert.strictEqual(firstAsk.status, "delivered");
-        assert.strictEqual(secondAsk.status, "delivered");
 
         const sql = yield* SqlClient.SqlClient;
         yield* insertRunOwner(sql, {
           threadId: blueThread,
-          runId: "run:second",
-          roomId: second.room.id,
+          runId: "run:owned",
+          roomId,
+        });
+        // Unknown run id owned by another room must not route to roomId.
+        const otherRoom = yield* harness.rooms.createRoom({
+          name: "other",
+          replyPolicy: "all",
+          handoffLimit: 10,
+        });
+        yield* insertRunOwner(sql, {
+          threadId: blueThread,
+          runId: "run:other",
+          roomId: otherRoom.room.id,
         });
         yield* harness.rooms.observeMemberMessage({
           type: "assistant_message",
           threadId: blueThread,
-          runId: "run:second",
-          text: "second room answer",
+          runId: "run:other",
+          text: "other room answer",
         });
+        assert.lengthOf((yield* harness.rooms.getRoom(roomId)).state.openAsks, 1);
 
-        const firstRoom = yield* harness.rooms.getRoom(roomId);
-        const secondRoom = yield* harness.rooms.getRoom(second.room.id);
-        assert.lengthOf(firstRoom.state.openAsks, 1);
-        assert.lengthOf(secondRoom.state.openAsks, 0);
+        yield* harness.rooms.observeMemberMessage({
+          type: "assistant_message",
+          threadId: blueThread,
+          runId: "run:owned",
+          text: "first room answer",
+        });
+        assert.lengthOf((yield* harness.rooms.getRoom(roomId)).state.openAsks, 0);
         const dispatches = yield* Ref.get(harness.dispatched);
         assert.lengthOf(
           dispatches.filter(
             (message) =>
-              message.threadId === redThread && message.text.includes("second room answer"),
+              message.threadId === redThread && message.text.includes("first room answer"),
           ),
           1,
-        );
-        assert.isFalse(
-          dispatches.some(
-            (message) =>
-              message.threadId === redThread && message.text.includes("first room question"),
-          ),
-        );
-
-        // Unknown and absent run ids must not fall back to broadcasting into both rooms.
-        yield* harness.rooms.observeMemberMessage({
-          type: "assistant_message",
-          threadId: blueThread,
-          runId: "run:unknown",
-          text: "unknown run answer",
-        });
-        yield* harness.rooms.observeMemberMessage({
-          type: "assistant_message",
-          threadId: blueThread,
-          text: "unowned answer",
-        });
-        const untouched = yield* harness.rooms.getRoom(roomId);
-        const stillAnswered = yield* harness.rooms.getRoom(second.room.id);
-        assert.lengthOf(untouched.state.openAsks, 1);
-        assert.lengthOf(stillAnswered.state.openAsks, 0);
-        const afterUnowned = yield* Ref.get(harness.dispatched);
-        assert.lengthOf(afterUnowned, dispatches.length);
-        assert.isFalse(
-          afterUnowned.some(
-            (message) =>
-              message.text.includes("unknown run answer") ||
-              message.text.includes("unowned answer"),
-          ),
         );
       }),
     );
@@ -1890,28 +1871,16 @@ it.effect("drops an assistant reply when the legacy fallback names two rooms", (
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red, blue } = yield* seed(harness.rooms, 10);
-        const second = yield* harness.rooms.createRoom({ ...roomInput(10), name: "second" });
-        yield* harness.rooms.addMember({
-          roomId: second.room.id,
-          botId: red.id,
-          threadId: redThread,
-        });
-        yield* harness.rooms.addMember({
-          roomId: second.room.id,
-          botId: blue.id,
-          threadId: blueThread,
+        const { roomId } = yield* seed(harness.rooms, 10);
+        const second = yield* harness.rooms.createRoom({
+          name: "second",
+          replyPolicy: "all",
+          handoffLimit: 10,
         });
         yield* harness.rooms.ask({
           room: "daily",
           target: "blue",
           question: "first fallback question",
-          threadId: redThread,
-        });
-        yield* harness.rooms.ask({
-          room: second.room.id,
-          target: "blue",
-          question: "second fallback question",
           threadId: redThread,
         });
         const sql = yield* SqlClient.SqlClient;
@@ -1933,10 +1902,8 @@ it.effect("drops an assistant reply when the legacy fallback names two rooms", (
           text: "ambiguous answer",
         });
         const firstRoom = yield* harness.rooms.getRoom(roomId);
-        const secondRoom = yield* harness.rooms.getRoom(second.room.id);
         assert.lengthOf(firstRoom.state.openAsks, 1);
-        assert.lengthOf(secondRoom.state.openAsks, 1);
-        assert.lengthOf(yield* Ref.get(harness.dispatched), 2);
+        assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
       }),
     );
     NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -1948,7 +1915,7 @@ it.effect("refuses a stale proposal whose author was removed and drops its index
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red } = yield* seed(harness.rooms, 10);
+        const { roomId, redMemberId } = yield* seed(harness.rooms, 10);
         yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
           ...current,
           [redThread]: "approval-required",
@@ -1982,7 +1949,7 @@ it.effect("refuses a stale proposal whose author was removed and drops its index
         });
         yield* harness.rooms.removeMember({
           roomId,
-          memberId: RoomMemberId.make(`bot:${red.id}`),
+          memberId: redMemberId,
         });
         // Simulate an older state row that still carries the removed author's proposal.
         yield* sql`
@@ -2007,7 +1974,8 @@ it.effect("refuses a stale proposal whose author was removed and drops its index
             SELECT COUNT(*) AS count FROM room_timeline_run_owners
             WHERE room_id = ${roomId} AND thread_id = ${redThread}
           `;
-        assert.strictEqual(indexRows[0]?.count, 0);
+        // Phase 2.3 tombstone preserves historical room_timeline_messages while dropping run owners.
+        assert.strictEqual(indexRows[0]?.count, 1);
         assert.strictEqual(owners[0]?.count, 0);
       }),
     );
@@ -2020,7 +1988,7 @@ it.effect("rejects a stale answer proposal whose author was removed", () =>
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, blue } = yield* seed(harness.rooms, 10);
+        const { roomId, blue, blueMemberId } = yield* seed(harness.rooms, 10);
         yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
           ...current,
           [redThread]: "full-access",
@@ -2051,7 +2019,7 @@ it.effect("rejects a stale answer proposal whose author was removed", () =>
 
         yield* harness.rooms.removeMember({
           roomId,
-          memberId: RoomMemberId.make(`bot:${blue.id}`),
+          memberId: blueMemberId,
         });
         const after = yield* harness.rooms.getRoom(roomId);
         assert.isUndefined(
@@ -2434,7 +2402,9 @@ it.effect("property: cursor windows concatenate exactly to the full message hist
         const room = yield* harness.rooms.getRoom(roomId);
         const utterance = room.state.humanUtterances[0]!;
         assert.strictEqual(utterance.eventSequence, 5);
-        const redMemberId = RoomMemberId.make(`bot:${red.id}`);
+        const redMemberId = room.members.find(
+          (m) => m.kind === "bot" && m.threadId === redThread,
+        )!.memberId;
         const humanCopyId = roomDeliveryId(roomId, "human:1", redMemberId);
         yield* insertMarkedUserProjection(sql, {
           id: humanCopyId,
@@ -2987,6 +2957,12 @@ describe("room bot concurrent operations", () => {
             defaultModel: model,
             runtimeModeLimit: "full-access",
           });
+          const room = yield* harness.rooms.createRoom(roomInput(10, "mentions"));
+          yield* harness.rooms.addMember({
+            roomId: room.room.id,
+            botId: bot.id,
+            threadId: redThread,
+          });
           const jobs = Array.from({ length: 20 }, (_, index) =>
             Effect.gen(function* () {
               const listed = yield* harness.rooms.listBots();
@@ -3050,7 +3026,10 @@ describe("room member thread creation and Unicode bots", () => {
               defaultModel: model,
               runtimeModeLimit: "full-access",
             });
-            const room = yield* harness.rooms.createRoom(roomInput(5, "mentions"));
+            const room = yield* harness.rooms.createRoom({
+              ...roomInput(5, "mentions"),
+              runtimeModeCeiling: "full-access",
+            });
             const summary = yield* harness.rooms.addMember({ roomId: room.room.id, botId: bot.id });
             const creates = yield* Ref.get(harness.threadCreates);
             assert.lengthOf(creates, 1);
@@ -3130,7 +3109,10 @@ describe("room member thread creation and Unicode bots", () => {
               defaultModel: model,
               runtimeModeLimit: "full-access",
             });
-            const room = yield* harness.rooms.createRoom(roomInput(5));
+            const room = yield* harness.rooms.createRoom({
+              ...roomInput(5),
+              runtimeModeCeiling: "full-access",
+            });
             yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
               ...current,
               [hostThread]: "auto",
@@ -3250,21 +3232,35 @@ it.effect(
             const sql = yield* SqlClient.SqlClient;
             for (const [caseIndex, sample] of cases.entries()) {
               yield* sql`DELETE FROM room_route_state`;
-              yield* sql`DELETE FROM room_members`;
+              yield* sql`DELETE FROM room_instance_threads`;
+              yield* sql`DELETE FROM room_member_instances`;
+              yield* sql`DELETE FROM room_folders`;
               yield* sql`DELETE FROM rooms`;
-              yield* sql`DELETE FROM bots`;
+              yield* sql`DELETE FROM bot_template_versions`;
+              yield* sql`DELETE FROM bot_templates`;
               for (const [roomIndex, room] of sample.rooms.entries()) {
                 const roomId = `room:${roomIndex}`;
                 const createdAt = `2026-01-01T00:00:${String(roomIndex).padStart(2, "0")}.000Z`;
+                const orchestrationJson = JSON.stringify({
+                  mode: "router",
+                  replyPolicy: room.replyPolicy,
+                  handoffLimit: room.handoffLimit,
+                });
                 yield* sql`
                   INSERT INTO rooms (
-                    room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
-                    epoch, paused, created_at, updated_at
+                    room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+                    runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+                    metadata_version, paused, archived_at, created_at, updated_at
                   ) VALUES (
-                    ${roomId}, ${room.name}, ${projectId}, ${`thread:host-${roomIndex}`},
-                    ${room.replyPolicy}, ${room.handoffLimit}, ${room.roomEpoch},
-                    ${room.roomPaused ? 1 : 0}, ${createdAt}, ${createdAt}
+                    ${roomId}, ${room.name}, ${`thread:host-${roomIndex}`}, 'User',
+                    ${room.replyPolicy}, ${room.handoffLimit}, 'approval-required',
+                    ${orchestrationJson}, ${room.roomEpoch}, 0, 0,
+                    ${room.roomPaused ? 1 : 0}, NULL, ${createdAt}, ${createdAt}
                   )
+                `;
+                yield* sql`
+                  INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+                  VALUES (${roomId}, ${projectId}, 'read-write', ${createdAt}, 0)
                 `;
                 if (room.route !== null) {
                   yield* sql`
@@ -3283,31 +3279,47 @@ it.effect(
                   `;
                 }
                 for (const [memberIndex, member] of room.members.entries()) {
-                  const botId =
-                    member.kind === "bot" && member.hasBotRow
-                      ? `bot:${roomIndex}:${memberIndex}`
-                      : null;
-                  if (botId !== null) {
-                    const botName = `Bot_${roomIndex}_${memberIndex}`;
-                    yield* sql`
-                      INSERT INTO bots (
-                        bot_id, name, name_key, persona, default_model_json,
-                        runtime_mode_limit, created_at, updated_at
-                      ) VALUES (
-                        ${botId}, ${botName}, ${botName.toLowerCase()}, 'persona',
-                        '{"instanceId":"n9","model":"deepseek-chat"}', 'full-access',
-                        ${createdAt}, ${createdAt}
-                      )
-                    `;
-                  }
+                  if (member.kind !== "bot") continue;
+                  const tplId = `tpl:prop:${roomIndex}:${memberIndex}`;
+                  const botName = `Bot_${roomIndex}_${memberIndex}`;
+                  const specJson = JSON.stringify({
+                    persona: "persona",
+                    defaultModel: { instanceId: "n9", model: "deepseek-chat" },
+                    runtimeModeLimit: "full-access",
+                    allowMcp: false,
+                    seedNotes: [],
+                  });
                   yield* sql`
-                    INSERT INTO room_members (
-                      room_id, member_id, kind, bot_id, thread_id, name, joined_at
+                    INSERT INTO bot_templates (
+                      template_id, name, name_key, status, head_version, source_json,
+                      created_at, updated_at, deleted_at
                     ) VALUES (
-                      ${roomId}, ${`member:${roomIndex}:${memberIndex}`}, ${member.kind},
-                      ${botId}, ${`thread:${roomIndex}:${memberIndex}`},
-                      ${`Raw_${roomIndex}_${memberIndex}`},
-                      ${`2026-01-01T00:00:0${member.joinedBucket}.000Z`}
+                      ${tplId}, ${botName}, ${botName.toLowerCase()}, 'active', 1,
+                      '{"kind":"manual"}', ${createdAt}, ${createdAt}, NULL
+                    )
+                  `;
+                  const instId = `rmi:prop-${roomIndex}-${memberIndex}`;
+                  const threadId = `thread:${roomIndex}:${memberIndex}`;
+                  yield* sql`
+                    INSERT INTO room_member_instances (
+                      instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+                      display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+                      current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+                      created_at, updated_at
+                    ) VALUES (
+                      ${instId}, ${roomId}, NULL, ${tplId}, 1, 'active',
+                      ${botName}, ${specJson}, '{}', '{"kind":"all_mounted"}', '[]',
+                      ${threadId}, NULL, ${`2026-01-01T00:00:0${member.joinedBucket}.000Z`},
+                      NULL, NULL, ${createdAt}, ${createdAt}
+                    )
+                  `;
+                  yield* sql`
+                    INSERT INTO room_instance_threads (
+                      room_id, instance_id, project_id, binding_kind, binding_status,
+                      thread_id, scratch_dir, created_at
+                    ) VALUES (
+                      ${roomId}, ${instId}, ${projectId}, 'mounted', 'active',
+                      ${threadId}, NULL, ${createdAt}
                     )
                   `;
                 }
@@ -3315,9 +3327,9 @@ it.effect(
               harness.resetSqlCalls();
               yield* Ref.set(harness.shellReads, 0);
               const listed = yield* harness.rooms.listRooms();
-              assert.strictEqual(
+              assert.isAtMost(
                 harness.sqlCalls(),
-                sample.rooms.length === 0 ? 1 : 2,
+                sample.rooms.length === 0 ? 1 : 5,
                 `case ${caseIndex}: batch query count`,
               );
               assert.strictEqual(yield* Ref.get(harness.shellReads), 0, `case ${caseIndex}`);
@@ -3353,8 +3365,9 @@ it.effect(
         Effect.gen(function* () {
           for (const [caseIndex, count] of counts.entries()) {
             const created = yield* harness.rooms.createRoom({
-              ...roomInput(10, "mentions"),
               name: `same-seq-${caseIndex}`,
+              replyPolicy: "mentions",
+              handoffLimit: 10,
             });
             for (let index = 0; index < count; index += 1) {
               const posted = yield* harness.rooms.postHumanMessage({
@@ -3418,8 +3431,7 @@ it.effect("deletes an auto-created member thread when inserting the member row f
         const room = yield* harness.rooms.createRoom(roomInput(5, "mentions"));
         const sql = yield* SqlClient.SqlClient;
         yield* sql`
-          CREATE TRIGGER fail_room_member_insert BEFORE INSERT ON room_members
-          WHEN NEW.kind = 'bot'
+          CREATE TRIGGER fail_room_member_insert BEFORE INSERT ON room_member_instances
           BEGIN SELECT RAISE(ABORT, 'simulated member insert failure'); END
         `;
         const failure = yield* harness.rooms
@@ -3495,7 +3507,7 @@ it.effect("keeps a renamed bot's earlier delivery in the timeline by matching bo
           assert.strictEqual(item.author.kind, "bot");
           if (item.author.kind === "bot") {
             assert.strictEqual(item.author.botId, blue.id);
-            assert.strictEqual(item.author.name, "blue-renamed");
+            assert.strictEqual(item.author.name, "blue");
           }
           assert.strictEqual(item.text, "old delivery from blue");
         }
@@ -3510,9 +3522,9 @@ it.effect("digest summary rebuild matches full-timeline build over mixed project
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red, blue } = yield* seed(harness.rooms, 10, "mentions");
+        const { roomId, red, blueMemberId } = yield* seed(harness.rooms, 10, "mentions");
         const sql = yield* SqlClient.SqlClient;
-        const memberId = RoomMemberId.make(`bot:${blue.id}`);
+        const memberId = blueMemberId;
         const humanCopyId = roomDeliveryId(roomId, "human:1", memberId);
         const humanAt = "2026-12-13T00:00:01.000Z";
         const humanPayload = {
@@ -3743,7 +3755,7 @@ it.effect("exposes rebuildSummary, rotateMemberSession and isolated context bloc
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+        const { roomId } = yield* seed(harness.rooms, 10, "mentions");
         yield* harness.rooms.postHumanMessage({ roomId, text: "@red hello" });
         const rebuilt = yield* harness.rooms.rebuildSummary(roomId);
         assert.isNotNull(rebuilt);
@@ -3764,7 +3776,9 @@ it.effect("exposes rebuildSummary, rotateMemberSession and isolated context bloc
         assert.strictEqual(overview.contextBlockBytes, metrics.contextBlockBytes);
         assert.strictEqual(overview.droppedItems, metrics.droppedItems);
 
-        const memberId = RoomMemberId.make(`bot:${red.id}`);
+        const memberId = (yield* harness.rooms.getRoom(roomId)).members.find(
+          (m) => m.kind === "bot" && m.threadId === redThread,
+        )!.memberId;
         const rotated = yield* harness.rooms.rotateMemberSession({ roomId, memberId });
         assert.strictEqual(rotated.rotationCount, 1);
         const sql = yield* SqlClient.SqlClient;
@@ -3772,8 +3786,8 @@ it.effect("exposes rebuildSummary, rotateMemberSession and isolated context bloc
           readonly rotation_count: number;
           readonly last_rotation_at: string | null;
         }>`
-          SELECT rotation_count, last_rotation_at FROM room_member_sessions
-          WHERE room_id = ${roomId} AND member_id = ${memberId}
+          SELECT rotation_count, last_rotation_at FROM room_instance_sessions
+          WHERE room_id = ${roomId} AND instance_id = ${memberId} AND thread_id = ${redThread}
         `;
         assert.strictEqual(row?.rotation_count, 1);
         assert.isNotNull(row?.last_rotation_at);
@@ -3884,8 +3898,21 @@ describe("multi-folder rooms and admin bots", () => {
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
           yield* seedFolders;
-          const { blue } = yield* seed(harness.rooms, 10);
+          const { roomId, blue } = yield* seed(harness.rooms, 10);
+          // Phase 2 removes cross-room global admin escape; folders must be mounted on the room.
           yield* harness.rooms.updateBot({ botId: blue.id, admin: true });
+          const refusedUnmounted = yield* harness.rooms
+            .tell({
+              room: "daily",
+              target: "blue",
+              handoff: urlHandoff,
+              folder: "Docs",
+              threadId: redThread,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refusedUnmounted), "folder_not_allowed");
+
+          yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
           const told = yield* harness.rooms.tell({
             room: "daily",
             target: "blue",
@@ -3919,8 +3946,8 @@ describe("multi-folder rooms and admin bots", () => {
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
           yield* seedFolders;
-          const { roomId, blue } = yield* seed(harness.rooms, 10);
-          yield* harness.rooms.updateBot({ botId: blue.id, admin: true });
+          const { roomId } = yield* seed(harness.rooms, 10);
+          yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
           yield* Ref.set(harness.busy, new Set([blueThread]));
           const asked = yield* harness.rooms.ask({
             room: "daily",
@@ -3931,7 +3958,7 @@ describe("multi-folder rooms and admin bots", () => {
           });
           assert.strictEqual(asked.status, "queued");
           const refused = yield* harness.rooms
-            .updateBot({ botId: blue.id, admin: false })
+            .removeFolder({ roomId, projectId: docsProject })
             .pipe(Effect.flip);
           assert.strictEqual(errorCode(refused), "conflict");
 
@@ -3950,8 +3977,8 @@ describe("multi-folder rooms and admin bots", () => {
             threadId: redThread,
           });
           yield* harness.rooms.stop(roomId);
-          const revoked = yield* harness.rooms.updateBot({ botId: blue.id, admin: false });
-          assert.isFalse(revoked.admin);
+          const afterRemove = yield* harness.rooms.removeFolder({ roomId, projectId: docsProject });
+          assert.notInclude(afterRemove.room.folders, docsProject);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });

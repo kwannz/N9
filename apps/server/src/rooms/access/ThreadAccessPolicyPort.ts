@@ -1,7 +1,8 @@
 // 职责：定义无持久化耦合的 ThreadAccessPolicyPort 上下文端口与统一策略求值纯函数，供 Orchestrator 与 RuntimePolicyV2 共享强制边界。
 // 边界：纯 Context.Reference、路径包含校验与策略求值，不依赖 SqlClient 或 rooms 表；默认值为 undefined（未挂载时对普通非 Room 线程零影响）。
 // 不变量：tombstoned 与未授权 projectId 一律 fail-closed 拒绝；0-folder 或 read-only 挂载强制上限 approval-required；worktreePath 必须严格位于授权根目录内。
-// oxlint-disable effecttsgo/node-builtin-import -- Pure path normalization for root containment checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure path normalization and realpath containment checks.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type {
   ProjectId,
@@ -61,6 +62,36 @@ export const isPathWithinRoot = (candidatePath: string, rootPath: string): boole
   return (
     rel === "" ||
     (rel !== ".." && !rel.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(rel))
+  );
+};
+
+/**
+ * Resolves the deepest existing ancestor via realpathSync so symlinks on the host filesystem cannot
+ * escape an authorized root, while still supporting not-yet-created virtual paths in unit tests.
+ */
+const canonicalizeWithExistingAncestor = (targetPath: string): string => {
+  const resolved = NodePath.resolve(targetPath);
+  let probe = resolved;
+  const suffix: Array<string> = [];
+  while (true) {
+    try {
+      const real = NodeFS.realpathSync(probe);
+      return suffix.length === 0 ? real : NodePath.join(real, ...suffix.reverse());
+    } catch {
+      const parent = NodePath.dirname(probe);
+      if (parent === probe) return resolved;
+      suffix.push(NodePath.basename(probe));
+      probe = parent;
+    }
+  }
+};
+
+/** Host-FS symlink-safe containment check combining lexical and realpath ancestor verification. */
+export const isRealPathWithinRoot = (candidatePath: string, rootPath: string): boolean => {
+  if (!isPathWithinRoot(candidatePath, rootPath)) return false;
+  return isPathWithinRoot(
+    canonicalizeWithExistingAncestor(candidatePath),
+    canonicalizeWithExistingAncestor(rootPath),
   );
 };
 

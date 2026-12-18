@@ -1932,7 +1932,12 @@ export const layer = Layer.effect(
         roomId === undefined
           ? null
           : yield* requireRoomTarget(roomId, roomId !== existingTask?.roomId, id);
-      const projectId = room?.projectId ?? input.projectId;
+      const projectId =
+        room === null
+          ? input.projectId
+          : room.isZeroFolder === true
+            ? (input.projectId ?? room.projectId)
+            : room.projectId;
       // A room task posts into its room, so it never binds a thread.
       const threadMode =
         roomId === undefined ? resolveThreadMode(input, existingTask) : "new_thread";

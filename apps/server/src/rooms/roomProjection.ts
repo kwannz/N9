@@ -21,6 +21,8 @@ export interface RoomTimelineRow {
   readonly message: OrchestrationV2ConversationMessage;
   /** The sequence of the first orchestration event that carried this message. */
   readonly eventSequence: number;
+  /** Immutable author snapshot persisted in room_timeline_messages.author_json. */
+  readonly storedAuthor?: RoomMessageAuthor;
 }
 
 /** A bot's status post, stored outside any thread; it woke nobody. */
@@ -100,18 +102,25 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     if (message.role !== "assistant" && message.runId !== null) roomRunIds.add(message.runId);
   }
 
-  for (const { message, eventSequence } of input.rows) {
+  for (const { message, eventSequence, storedAuthor } of input.rows) {
     if (message.role === "assistant") {
-      if (message.streaming || message.runId === null || !roomRunIds.has(message.runId)) continue;
+      if (message.streaming) continue;
+      if (
+        storedAuthor === undefined &&
+        (message.runId === null || !roomRunIds.has(message.runId))
+      ) {
+        continue;
+      }
       if (seenAssistantMessages.has(message.id)) continue;
       if (isNoReply(message.text)) continue;
       const member = memberByThread.get(message.threadId);
-      if (member === undefined) continue;
+      if (member === undefined && storedAuthor === undefined) continue;
       seenAssistantMessages.add(message.id);
       const author: RoomMessageAuthor =
-        member.kind === "bot" && member.botId !== null
-          ? { kind: "bot", botId: member.botId, name: member.name }
-          : { kind: "human", name: member.name };
+        storedAuthor ??
+        (member!.kind === "bot" && member!.botId !== null
+          ? { kind: "bot", botId: member!.botId, name: member!.name }
+          : { kind: "human", name: member!.name });
       items.push({
         type: "message",
         order: eventSequence,

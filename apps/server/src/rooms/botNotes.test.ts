@@ -34,6 +34,35 @@ const withDatabase = <A, E>(
   const database = NodeSqliteClient.layer({ filename: file });
   return Effect.gen(function* () {
     yield* runMigrations();
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO bot_templates (
+        template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+      ) VALUES
+        ('tpl:legacy:bot:red', 'red', 'red', 'active', 1, '{"kind":"manual"}', '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL),
+        ('tpl:legacy:bot:blue', 'blue', 'blue', 'active', 1, '{"kind":"manual"}', '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL)
+    `;
+    yield* sql`
+      INSERT INTO rooms (
+        room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+        runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+        paused, archived_at, created_at, updated_at
+      ) VALUES (
+        'room:notes', 'Notes', NULL, 'User', 'all', 8,
+        'approval-required', '{"mode":"router","replyPolicy":"all","handoffLimit":8}',
+        0, 0, 0, 0, NULL, '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO room_member_instances (
+        instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+        display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+        current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+        created_at, updated_at
+      ) VALUES
+        ('rmi:red', 'room:notes', NULL, 'tpl:legacy:bot:red', 1, 'active', 'red', '{}', '{}', '{"kind":"none"}', '[]', NULL, NULL, '2026-12-13T00:00:00.000Z', NULL, NULL, '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z'),
+        ('rmi:blue', 'room:notes', NULL, 'tpl:legacy:bot:blue', 1, 'active', 'blue', '{}', '{}', '{"kind":"none"}', '[]', NULL, NULL, '2026-12-13T00:00:00.000Z', NULL, NULL, '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z')
+    `;
     return yield* use;
   }).pipe(
     Effect.provide(database),

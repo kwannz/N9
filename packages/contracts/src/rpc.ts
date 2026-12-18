@@ -44,6 +44,23 @@ import {
   RoomWorkLedger,
 } from "./room.ts";
 import {
+  RoomAddMemberNoteInput,
+  RoomInstanceNote,
+  RoomInstantiateMemberInput,
+  RoomListMemberNotesInput,
+  RoomListMemberNotesResult,
+  RoomMemberInstance,
+  RoomMemberUpgradePreview,
+  RoomPreviewMemberUpgradeInput,
+  RoomRemoveMemberInstanceInput,
+  RoomRemoveMemberNoteInput,
+  RoomSetFolderAccessInput,
+  RoomUpdateMemberInstanceInput,
+  RoomUpdateMemberNoteInput,
+  RoomUpdateOrchestrationInput,
+  RoomUpgradeMemberInstanceInput,
+} from "./roomInstance.ts";
+import {
   BOT_TEMPLATE_WS_METHODS,
   BotTemplate,
   BotTemplateCloneInput,
@@ -901,8 +918,19 @@ export const WS_METHODS = {
   roomsCreate: "rooms.create",
   roomsAddMember: "rooms.addMember",
   roomsRemoveMember: "rooms.removeMember",
+  roomsInstantiateMember: "rooms.instantiateMember",
+  roomsUpdateMemberInstance: "rooms.updateMemberInstance",
+  roomsPreviewMemberUpgrade: "rooms.previewMemberUpgrade",
+  roomsUpgradeMemberInstance: "rooms.upgradeMemberInstance",
+  roomsRemoveMemberInstance: "rooms.removeMemberInstance",
   roomsAddFolder: "rooms.addFolder",
   roomsRemoveFolder: "rooms.removeFolder",
+  roomsSetFolderAccess: "rooms.setFolderAccess",
+  roomsUpdateOrchestration: "rooms.updateOrchestration",
+  roomsListMemberNotes: "rooms.listMemberNotes",
+  roomsAddMemberNote: "rooms.addMemberNote",
+  roomsUpdateMemberNote: "rooms.updateMemberNote",
+  roomsRemoveMemberNote: "rooms.removeMemberNote",
   roomsSummon: "rooms.summon",
   roomsPostMessage: "rooms.postMessage",
   roomsStop: "rooms.stop",
@@ -2240,6 +2268,72 @@ const WsRoomsRunHeartbeatNowRpc = Rpc.make(WS_METHODS.roomsRunHeartbeatNow, {
   error: RoomError,
 });
 
+const WsRoomsInstantiateMemberRpc = Rpc.make(WS_METHODS.roomsInstantiateMember, {
+  payload: RoomInstantiateMemberInput,
+  success: RoomMemberInstance,
+  error: RoomError,
+});
+
+const WsRoomsUpdateMemberInstanceRpc = Rpc.make(WS_METHODS.roomsUpdateMemberInstance, {
+  payload: RoomUpdateMemberInstanceInput,
+  success: RoomMemberInstance,
+  error: RoomError,
+});
+
+const WsRoomsPreviewMemberUpgradeRpc = Rpc.make(WS_METHODS.roomsPreviewMemberUpgrade, {
+  payload: RoomPreviewMemberUpgradeInput,
+  success: RoomMemberUpgradePreview,
+  error: RoomError,
+});
+
+const WsRoomsUpgradeMemberInstanceRpc = Rpc.make(WS_METHODS.roomsUpgradeMemberInstance, {
+  payload: RoomUpgradeMemberInstanceInput,
+  success: RoomMemberInstance,
+  error: RoomError,
+});
+
+const WsRoomsRemoveMemberInstanceRpc = Rpc.make(WS_METHODS.roomsRemoveMemberInstance, {
+  payload: RoomRemoveMemberInstanceInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsSetFolderAccessRpc = Rpc.make(WS_METHODS.roomsSetFolderAccess, {
+  payload: RoomSetFolderAccessInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsUpdateOrchestrationRpc = Rpc.make(WS_METHODS.roomsUpdateOrchestration, {
+  payload: RoomUpdateOrchestrationInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsListMemberNotesRpc = Rpc.make(WS_METHODS.roomsListMemberNotes, {
+  payload: RoomListMemberNotesInput,
+  success: RoomListMemberNotesResult,
+  error: RoomError,
+});
+
+const WsRoomsAddMemberNoteRpc = Rpc.make(WS_METHODS.roomsAddMemberNote, {
+  payload: RoomAddMemberNoteInput,
+  success: RoomInstanceNote,
+  error: RoomError,
+});
+
+const WsRoomsUpdateMemberNoteRpc = Rpc.make(WS_METHODS.roomsUpdateMemberNote, {
+  payload: RoomUpdateMemberNoteInput,
+  success: RoomInstanceNote,
+  error: RoomError,
+});
+
+const WsRoomsRemoveMemberNoteRpc = Rpc.make(WS_METHODS.roomsRemoveMemberNote, {
+  payload: RoomRemoveMemberNoteInput,
+  success: Schema.Boolean,
+  error: RoomError,
+});
+
 /** Every standalone tracker this server ships, each with its connection probed afresh. */
 const WsIssueTrackersListRpc = Rpc.make(WS_METHODS.issueTrackersList, {
   payload: Schema.Struct({}),
@@ -3450,6 +3544,17 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsRemoveBotNoteRpc,
   WsRoomsUpdateMemberHeartbeatRpc,
   WsRoomsRunHeartbeatNowRpc,
+  WsRoomsInstantiateMemberRpc,
+  WsRoomsUpdateMemberInstanceRpc,
+  WsRoomsPreviewMemberUpgradeRpc,
+  WsRoomsUpgradeMemberInstanceRpc,
+  WsRoomsRemoveMemberInstanceRpc,
+  WsRoomsSetFolderAccessRpc,
+  WsRoomsUpdateOrchestrationRpc,
+  WsRoomsListMemberNotesRpc,
+  WsRoomsAddMemberNoteRpc,
+  WsRoomsUpdateMemberNoteRpc,
+  WsRoomsRemoveMemberNoteRpc,
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,

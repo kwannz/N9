@@ -20,6 +20,7 @@ import F013_ScheduledTaskRoomTarget from "./ForkMigrations/F013_ScheduledTaskRoo
 import F014_RoomMemberHeartbeat from "./ForkMigrations/F014_RoomMemberHeartbeat.ts";
 import F015_RoomPosts from "./ForkMigrations/F015_RoomPosts.ts";
 import F016_BotTemplates from "./ForkMigrations/F016_BotTemplates.ts";
+import F017_RoomMemberInstancesAndZeroFolder from "./ForkMigrations/F017_RoomMemberInstancesAndZeroFolder.ts";
 
 import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
 
@@ -50,6 +51,7 @@ const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F014_RoomMemberHeartbeat", F014_RoomMemberHeartbeat],
   ["F015_RoomPosts", F015_RoomPosts],
   ["F016_BotTemplates", F016_BotTemplates],
+  ["F017_RoomMemberInstancesAndZeroFolder", F017_RoomMemberInstancesAndZeroFolder],
 ];
 
 const forkMigrationId = (name: string): number => {

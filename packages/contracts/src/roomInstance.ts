@@ -3,24 +3,30 @@
 // 不变量：RoomMemberInstanceId 品牌化为 rmi:<id>；所有可空/可选覆盖字段采用显式 inherit/override 标签消除 null 与继承歧义。
 import * as Schema from "effect/Schema";
 
-import {
-  IsoDateTime,
-  NonNegativeInt,
-  ProjectId,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "./baseSchemas.ts";
+import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BotTemplateId, BotTemplateSpec, BotTemplateVersionNumber } from "./botTemplate.ts";
-import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
-import { RoomId, RoomReplyPolicy } from "./room.ts";
-import { MemberFolderAccess, RoomMemberCapability, RoomMemberInstanceId } from "./roomAccess.ts";
-import { RoomGroupEngineMode } from "./roomRound.ts";
+import { RoomId } from "./room.ts";
+import {
+  MemberFolderAccess,
+  RoomFolderAccessMode,
+  RoomMemberCapability,
+  RoomMemberInstanceId,
+  RoomMemberOverrides,
+  RoomMemberStatus,
+  RoomOrchestrationPolicy,
+  makeOverrideEntrySchema,
+  type OverrideEntry,
+} from "./roomAccess.ts";
 
-export { RoomMemberInstanceId };
-
-export const RoomMemberStatus = Schema.Literals(["active", "paused", "removed"]);
-export type RoomMemberStatus = typeof RoomMemberStatus.Type;
+export {
+  RoomMemberInstanceId,
+  RoomMemberOverrides,
+  RoomMemberStatus,
+  RoomOrchestrationPolicy,
+  makeOverrideEntrySchema,
+  type OverrideEntry,
+};
 
 export const RoomInstanceThreadBindingKind = Schema.Literals(["mounted", "scratch"]);
 export type RoomInstanceThreadBindingKind = typeof RoomInstanceThreadBindingKind.Type;
@@ -36,32 +42,6 @@ export const RoomInstanceThread = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type RoomInstanceThread = typeof RoomInstanceThread.Type;
-
-/** Tri-state override entry so overriding a field to `null` is unambiguous from inheriting the template default. */
-export const makeOverrideEntrySchema = <S extends Schema.Top>(valueSchema: S) =>
-  Schema.Union([
-    Schema.Struct({ mode: Schema.Literal("inherit") }),
-    Schema.Struct({ mode: Schema.Literal("override"), value: valueSchema }),
-  ]);
-
-export type OverrideEntry<T> =
-  | { readonly mode: "inherit" }
-  | { readonly mode: "override"; readonly value: T };
-
-export const RoomMemberOverrides = Schema.Struct({
-  displayName: Schema.optional(makeOverrideEntrySchema(TrimmedNonEmptyString)),
-  persona: Schema.optional(makeOverrideEntrySchema(Schema.String)),
-  defaultModel: Schema.optional(makeOverrideEntrySchema(ModelSelection)),
-  runtimeModeLimit: Schema.optional(makeOverrideEntrySchema(RuntimeMode)),
-  avatar: Schema.optional(makeOverrideEntrySchema(Schema.NullOr(TrimmedNonEmptyString))),
-  systemPrompt: Schema.optional(makeOverrideEntrySchema(Schema.NullOr(Schema.String))),
-  specialty: Schema.optional(makeOverrideEntrySchema(Schema.NullOr(TrimmedNonEmptyString))),
-  allowMcp: Schema.optional(makeOverrideEntrySchema(Schema.Boolean)),
-  allowedTools: Schema.optional(
-    makeOverrideEntrySchema(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
-  ),
-});
-export type RoomMemberOverrides = typeof RoomMemberOverrides.Type;
 
 export const RoomMemberInstance = Schema.Struct({
   roomId: RoomId,
@@ -132,21 +112,6 @@ export const RoomInstanceNote = Schema.Struct({
 });
 export type RoomInstanceNote = typeof RoomInstanceNote.Type;
 
-export const RoomOrchestrationPolicy = Schema.Union([
-  Schema.Struct({
-    mode: Schema.Literal("router"),
-    replyPolicy: RoomReplyPolicy,
-    handoffLimit: NonNegativeInt,
-  }),
-  Schema.Struct({
-    mode: Schema.Literal("group_engine"),
-    engineMode: RoomGroupEngineMode,
-    moderatorInstanceId: Schema.NullOr(RoomMemberInstanceId),
-    maxTurnsPerRound: Schema.Int.check(Schema.isGreaterThan(0)),
-  }),
-]);
-export type RoomOrchestrationPolicy = typeof RoomOrchestrationPolicy.Type;
-
 export const RoomStopReceipt = Schema.Struct({
   roomId: RoomId,
   confirmedThreads: Schema.Array(ThreadId),
@@ -154,3 +119,104 @@ export const RoomStopReceipt = Schema.Struct({
   unconfirmed: Schema.Array(ThreadId),
 });
 export type RoomStopReceipt = typeof RoomStopReceipt.Type;
+
+export const RoomInstantiateMemberInput = Schema.Struct({
+  roomId: RoomId,
+  templateId: BotTemplateId,
+  version: Schema.optional(BotTemplateVersionNumber),
+  displayName: Schema.optional(TrimmedNonEmptyString),
+  folderAccess: Schema.optional(MemberFolderAccess),
+  capabilities: Schema.optional(Schema.Array(RoomMemberCapability)),
+  overrides: Schema.optional(RoomMemberOverrides),
+  copySeedNotes: Schema.optional(Schema.Boolean),
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomInstantiateMemberInput = typeof RoomInstantiateMemberInput.Type;
+
+export const RoomUpdateMemberInstanceInput = Schema.Struct({
+  roomId: RoomId,
+  instanceId: RoomMemberInstanceId,
+  displayName: Schema.optional(TrimmedNonEmptyString),
+  folderAccess: Schema.optional(MemberFolderAccess),
+  capabilities: Schema.optional(Schema.Array(RoomMemberCapability)),
+  overrides: Schema.optional(RoomMemberOverrides),
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomUpdateMemberInstanceInput = typeof RoomUpdateMemberInstanceInput.Type;
+
+export const RoomPreviewMemberUpgradeInput = Schema.Struct({
+  roomId: RoomId,
+  instanceId: RoomMemberInstanceId,
+  targetVersion: Schema.optional(BotTemplateVersionNumber),
+});
+export type RoomPreviewMemberUpgradeInput = typeof RoomPreviewMemberUpgradeInput.Type;
+
+export const RoomUpgradeMemberInstanceInput = Schema.Struct({
+  roomId: RoomId,
+  instanceId: RoomMemberInstanceId,
+  targetVersion: Schema.optional(BotTemplateVersionNumber),
+  expectedPinnedVersion: BotTemplateVersionNumber,
+  resolutions: Schema.optional(Schema.Array(RoomMemberUpgradeResolution)),
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomUpgradeMemberInstanceInput = typeof RoomUpgradeMemberInstanceInput.Type;
+
+export const RoomRemoveMemberInstanceInput = Schema.Struct({
+  roomId: RoomId,
+  instanceId: RoomMemberInstanceId,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomRemoveMemberInstanceInput = typeof RoomRemoveMemberInstanceInput.Type;
+
+export const RoomSetFolderAccessInput = Schema.Struct({
+  roomId: RoomId,
+  projectId: ProjectId,
+  access: RoomFolderAccessMode,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomSetFolderAccessInput = typeof RoomSetFolderAccessInput.Type;
+
+export const RoomUpdateOrchestrationInput = Schema.Struct({
+  roomId: RoomId,
+  orchestration: RoomOrchestrationPolicy,
+  runtimeModeCeiling: Schema.optional(RuntimeMode),
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomUpdateOrchestrationInput = typeof RoomUpdateOrchestrationInput.Type;
+
+export const RoomListMemberNotesInput = Schema.Struct({
+  roomId: RoomId,
+  instanceId: RoomMemberInstanceId,
+});
+export type RoomListMemberNotesInput = typeof RoomListMemberNotesInput.Type;
+
+export const RoomListMemberNotesResult = Schema.Struct({
+  notes: Schema.Array(RoomInstanceNote),
+});
+export type RoomListMemberNotesResult = typeof RoomListMemberNotesResult.Type;
+
+export const RoomAddMemberNoteInput = Schema.Struct({
+  roomId: RoomId,
+  instanceId: RoomMemberInstanceId,
+  text: TrimmedNonEmptyString,
+  source: Schema.optional(Schema.Literals(["person", "bot", "seed"])),
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomAddMemberNoteInput = typeof RoomAddMemberNoteInput.Type;
+
+export const RoomUpdateMemberNoteInput = Schema.Struct({
+  roomId: RoomId,
+  instanceId: RoomMemberInstanceId,
+  noteId: TrimmedNonEmptyString,
+  text: TrimmedNonEmptyString,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomUpdateMemberNoteInput = typeof RoomUpdateMemberNoteInput.Type;
+
+export const RoomRemoveMemberNoteInput = Schema.Struct({
+  roomId: RoomId,
+  instanceId: RoomMemberInstanceId,
+  noteId: TrimmedNonEmptyString,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomRemoveMemberNoteInput = typeof RoomRemoveMemberNoteInput.Type;

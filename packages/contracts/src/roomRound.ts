@@ -4,10 +4,9 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { RoomMemberInstanceId } from "./roomAccess.ts";
+import { RoomGroupEngineMode, RoomMemberInstanceId } from "./roomAccess.ts";
 
-export const RoomGroupEngineMode = Schema.Literals(["free_form", "moderated", "round_robin"]);
-export type RoomGroupEngineMode = typeof RoomGroupEngineMode.Type;
+export { RoomGroupEngineMode };
 
 export const ModeratorDecision = Schema.Union([
   Schema.Struct({

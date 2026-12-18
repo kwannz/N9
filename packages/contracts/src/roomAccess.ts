@@ -13,11 +13,63 @@ import {
 } from "./auth.ts";
 import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BOT_TEMPLATE_WS_METHODS } from "./botTemplate.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+
+export const RoomGroupEngineMode = Schema.Literals(["free_form", "moderated", "round_robin"]);
+export type RoomGroupEngineMode = typeof RoomGroupEngineMode.Type;
+
+export const RoomReplyPolicy = Schema.Literals(["mentions", "all"]);
+export type RoomReplyPolicy = typeof RoomReplyPolicy.Type;
 
 export const RoomMemberInstanceId = TrimmedNonEmptyString.check(
   Schema.isPattern(/^rmi:[^\s]+$/u),
 ).pipe(Schema.brand("RoomMemberInstanceId"));
 export type RoomMemberInstanceId = typeof RoomMemberInstanceId.Type;
+
+export const RoomMemberStatus = Schema.Literals(["active", "paused", "removed"]);
+export type RoomMemberStatus = typeof RoomMemberStatus.Type;
+
+/** Tri-state override entry so overriding a field to `null` is unambiguous from inheriting the template default. */
+export const makeOverrideEntrySchema = <S extends Schema.Top>(valueSchema: S) =>
+  Schema.Union([
+    Schema.Struct({ mode: Schema.Literal("inherit") }),
+    Schema.Struct({ mode: Schema.Literal("override"), value: valueSchema }),
+  ]);
+
+export type OverrideEntry<T> =
+  | { readonly mode: "inherit" }
+  | { readonly mode: "override"; readonly value: T };
+
+export const RoomMemberOverrides = Schema.Struct({
+  displayName: Schema.optional(makeOverrideEntrySchema(TrimmedNonEmptyString)),
+  persona: Schema.optional(makeOverrideEntrySchema(Schema.String)),
+  defaultModel: Schema.optional(makeOverrideEntrySchema(ModelSelection)),
+  runtimeModeLimit: Schema.optional(makeOverrideEntrySchema(RuntimeMode)),
+  avatar: Schema.optional(makeOverrideEntrySchema(Schema.NullOr(TrimmedNonEmptyString))),
+  systemPrompt: Schema.optional(makeOverrideEntrySchema(Schema.NullOr(Schema.String))),
+  specialty: Schema.optional(makeOverrideEntrySchema(Schema.NullOr(TrimmedNonEmptyString))),
+  allowMcp: Schema.optional(makeOverrideEntrySchema(Schema.Boolean)),
+  allowedTools: Schema.optional(
+    makeOverrideEntrySchema(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
+  ),
+});
+export type RoomMemberOverrides = typeof RoomMemberOverrides.Type;
+
+export const RoomOrchestrationPolicy = Schema.Union([
+  Schema.Struct({
+    mode: Schema.Literal("router"),
+    replyPolicy: RoomReplyPolicy,
+    handoffLimit: NonNegativeInt,
+  }),
+  Schema.Struct({
+    mode: Schema.Literal("group_engine"),
+    engineMode: RoomGroupEngineMode,
+    moderatorInstanceId: Schema.NullOr(RoomMemberInstanceId),
+    maxTurnsPerRound: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+]);
+export type RoomOrchestrationPolicy = typeof RoomOrchestrationPolicy.Type;
 
 export const RoomFolderAccessMode = Schema.Literals(["read-only", "read-write"]);
 export type RoomFolderAccessMode = typeof RoomFolderAccessMode.Type;
@@ -198,36 +250,91 @@ export const ROOM_ACTIONS = {
     allowBotCaller: false,
   },
   "rooms.createBot": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: false,
     allowBotCaller: false,
   },
   "rooms.updateBot": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: false,
     allowBotCaller: false,
   },
   "rooms.create": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: false,
     allowBotCaller: false,
   },
   "rooms.addMember": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: false,
     allowBotCaller: false,
   },
   "rooms.removeMember": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.instantiateMember": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.updateMemberInstance": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.previewMemberUpgrade": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.upgradeMemberInstance": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.removeMemberInstance": {
+    requiredScopes: [AuthProvidersManageScope],
     destructive: true,
     allowBotCaller: false,
   },
   "rooms.addFolder": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: false,
     allowBotCaller: false,
   },
   "rooms.removeFolder": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.setFolderAccess": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.updateOrchestration": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.listMemberNotes": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.addMemberNote": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.updateMemberNote": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.removeMemberNote": {
     requiredScopes: [AuthOrchestrationOperateScope],
     destructive: true,
     allowBotCaller: false,
@@ -248,17 +355,17 @@ export const ROOM_ACTIONS = {
     allowBotCaller: false,
   },
   "rooms.archive": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: true,
     allowBotCaller: false,
   },
   "rooms.unarchive": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: false,
     allowBotCaller: false,
   },
   "rooms.delete": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: true,
     allowBotCaller: false,
   },

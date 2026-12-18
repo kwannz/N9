@@ -6,6 +6,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const postF017 = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'room_member_instances'
+  `;
+  if (postF017.length > 0) return;
 
   // SQLite 没有 ADD COLUMN IF NOT EXISTS；分支账本被重建时列可能已在，重复执行必须安全。
   const existing = yield* sql<{ readonly name: string }>`

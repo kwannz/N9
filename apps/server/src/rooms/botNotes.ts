@@ -54,19 +54,20 @@ export function clampBotNotesToBudget(
   return selected.toReversed();
 }
 
-interface BotNoteRow {
+interface InstanceNoteRow {
   readonly note_id: string;
-  readonly bot_id: string;
+  readonly room_id: string;
+  readonly instance_id: string;
   readonly text: string;
-  readonly source: "person" | "bot";
+  readonly source: "person" | "bot" | "seed";
   readonly created_at: string;
 }
 
-const toNote = (row: BotNoteRow): RoomBotNote => ({
+const instanceRowToBotNote = (row: InstanceNoteRow, botId: BotId): RoomBotNote => ({
   noteId: row.note_id,
-  botId: row.bot_id as BotId,
+  botId,
   text: row.text,
-  source: row.source,
+  source: row.source === "bot" ? "bot" : "person",
   createdAt: row.created_at,
 });
 
@@ -77,22 +78,77 @@ export function normalizeBotNoteText(text: string): string | null {
   return trimmed.slice(0, BOT_NOTE_MAX_CHARS);
 }
 
+const appendInstanceNote = Effect.fn("botNotes.appendInstance")(function* (input: {
+  readonly noteId: string;
+  readonly roomId: string;
+  readonly instanceId: string;
+  readonly botId?: BotId;
+  readonly text: string;
+  readonly source: "person" | "bot" | "seed";
+  readonly createdAt: string;
+}): Effect.fn.Return<
+  { readonly note: RoomBotNote; readonly created: boolean },
+  SqlError.SqlError,
+  SqlClient.SqlClient
+> {
+  const sql = yield* SqlClient.SqlClient;
+  const effectiveBotId = input.botId ?? (input.instanceId as BotId);
+  const text = normalizeBotNoteText(input.text);
+  if (text === null) {
+    return {
+      note: {
+        noteId: input.noteId,
+        botId: effectiveBotId,
+        text: "",
+        source: input.source === "bot" ? "bot" : "person",
+        createdAt: input.createdAt,
+      },
+      created: false,
+    };
+  }
+  const existing = yield* sql<InstanceNoteRow>`
+    SELECT note_id, room_id, instance_id, text, source, created_at
+    FROM room_instance_notes
+    WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId} AND text = ${text}
+    LIMIT 1
+  `;
+  const found = existing[0];
+  if (found !== undefined) {
+    return { note: instanceRowToBotNote(found, effectiveBotId), created: false };
+  }
+  yield* sql`
+    INSERT INTO room_instance_notes (note_id, room_id, instance_id, text, source, created_at)
+    VALUES (${input.noteId}, ${input.roomId}, ${input.instanceId}, ${text}, ${input.source}, ${input.createdAt})
+  `;
+  return {
+    note: {
+      noteId: input.noteId,
+      botId: effectiveBotId,
+      text,
+      source: input.source === "bot" ? "bot" : "person",
+      createdAt: input.createdAt,
+    },
+    created: true,
+  };
+});
+
+/** Compat wrapper over room_instance_notes keyed by instance_id (or template_id when legacy botId is passed). */
 export const readBotNotes = Effect.fn("botNotes.read")(function* (input: {
   readonly botId: BotId;
 }): Effect.fn.Return<ReadonlyArray<RoomBotNote>, SqlError.SqlError, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<BotNoteRow>`
-    SELECT note_id, bot_id, text, source, created_at
-    FROM bot_notes WHERE bot_id = ${input.botId}
-    ORDER BY created_at, note_id
+  const rows = yield* sql<InstanceNoteRow>`
+    SELECT n.note_id, n.room_id, n.instance_id, n.text, n.source, n.created_at
+    FROM room_instance_notes n
+    LEFT JOIN room_member_instances rmi ON rmi.instance_id = n.instance_id
+    WHERE n.instance_id = ${input.botId}
+       OR rmi.template_id = ${input.botId}
+       OR rmi.template_id = ${`tpl:legacy:${input.botId}`}
+    ORDER BY n.created_at, n.note_id
   `;
-  return clampBotNotesToBudget(rows.map(toNote));
+  return clampBotNotesToBudget(rows.map((row) => instanceRowToBotNote(row, input.botId)));
 });
 
-/**
- * Appends a note unless the same bot already holds the same trimmed text. The existing row wins,
- * so a retried "remember" proposal cannot duplicate a note.
- */
 export const appendBotNote = Effect.fn("botNotes.append")(function* (input: {
   readonly noteId: string;
   readonly botId: BotId;
@@ -105,8 +161,17 @@ export const appendBotNote = Effect.fn("botNotes.append")(function* (input: {
   SqlClient.SqlClient
 > {
   const sql = yield* SqlClient.SqlClient;
-  const text = normalizeBotNoteText(input.text);
-  if (text === null) {
+  const instRows = yield* sql<{ readonly room_id: string; readonly instance_id: string }>`
+    SELECT room_id, instance_id
+    FROM room_member_instances
+    WHERE instance_id = ${input.botId}
+       OR template_id = ${input.botId}
+       OR template_id = ${`tpl:legacy:${input.botId}`}
+    ORDER BY joined_at ASC, instance_id ASC
+    LIMIT 1
+  `;
+  const target = instRows[0];
+  if (target === undefined) {
     return {
       note: {
         noteId: input.noteId,
@@ -118,27 +183,15 @@ export const appendBotNote = Effect.fn("botNotes.append")(function* (input: {
       created: false,
     };
   }
-  const existing = yield* sql<BotNoteRow>`
-    SELECT note_id, bot_id, text, source, created_at
-    FROM bot_notes WHERE bot_id = ${input.botId} AND text = ${text}
-    LIMIT 1
-  `;
-  const found = existing[0];
-  if (found !== undefined) return { note: toNote(found), created: false };
-  yield* sql`
-    INSERT INTO bot_notes (note_id, bot_id, text, source, created_at)
-    VALUES (${input.noteId}, ${input.botId}, ${text}, ${input.source}, ${input.createdAt})
-  `;
-  return {
-    note: {
-      noteId: input.noteId,
-      botId: input.botId,
-      text,
-      source: input.source,
-      createdAt: input.createdAt,
-    },
-    created: true,
-  };
+  return yield* appendInstanceNote({
+    noteId: input.noteId,
+    roomId: target.room_id,
+    instanceId: target.instance_id,
+    botId: input.botId,
+    text: input.text,
+    source: input.source,
+    createdAt: input.createdAt,
+  });
 });
 
 export const deleteBotNote = Effect.fn("botNotes.delete")(function* (input: {
@@ -147,7 +200,16 @@ export const deleteBotNote = Effect.fn("botNotes.delete")(function* (input: {
 }): Effect.fn.Return<boolean, SqlError.SqlError, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly note_id: string }>`
-    DELETE FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+    DELETE FROM room_instance_notes
+    WHERE note_id = ${input.noteId}
+      AND (
+        instance_id = ${input.botId}
+        OR instance_id IN (
+          SELECT instance_id FROM room_member_instances
+          WHERE template_id = ${input.botId}
+             OR template_id = ${`tpl:legacy:${input.botId}`}
+        )
+      )
     RETURNING note_id
   `;
   return rows.length > 0;

@@ -229,6 +229,20 @@ it.effect(
         const sql = yield* SqlClient.SqlClient;
         yield* sql`PRAGMA journal_mode = WAL;`;
         yield* runMigrations();
+        yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+        yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
+        yield* sql`DROP TABLE IF EXISTS room_member_instances`;
+        yield* sql`DROP TABLE IF EXISTS room_folders`;
+        yield* sql`DROP TABLE IF EXISTS rooms`;
+        yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
+        yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
+        yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
+        yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
+        yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
+        yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
         yield* sql`DROP TABLE IF EXISTS bot_template_versions`;
         yield* sql`DROP TABLE IF EXISTS bot_templates`;
         yield* sql`DROP TABLE IF EXISTS room_command_receipts`;
@@ -282,9 +296,263 @@ it.effect(
         assert.strictEqual(spec.persona, "Helpful architect");
 
         const legacyBots = yield* sql<{ readonly bot_id: string; readonly admin: number }>`
-          SELECT bot_id, admin FROM bots WHERE bot_id = 'bot-legacy-1'
+          SELECT bot_id, admin FROM _legacy_bots WHERE bot_id = 'bot-legacy-1'
         `;
         assert.deepStrictEqual(legacyBots, [{ bot_id: "bot-legacy-1", admin: 1 }]);
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  },
+);
+
+it.effect(
+  "automatically executes F017 on a file-backed DB at BUILD_MIGRATION_HEAD + F012..F016 closing all 6 legacy traps",
+  () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-sqlite-fork-f017-"));
+    const dbPath = NodePath.join(tempDir, "state.sqlite");
+
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        yield* runMigrations();
+        yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+        yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
+        yield* sql`DROP TABLE IF EXISTS room_member_instances`;
+        yield* sql`DROP TABLE IF EXISTS room_folders`;
+        yield* sql`DROP TABLE IF EXISTS rooms`;
+        yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
+        yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
+        yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
+        yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
+        yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
+        yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
+
+        // Trap 1: post-F016 bots row + orphan bot_id referenced in room_members.
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
+          ) VALUES (
+            'bot-post-f016', 'PostF016Admin', 'postf016admin', 'Admin bot',
+            '{"instanceId":"n9","model":"deepseek-chat"}', 'full-access', 1,
+            '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'
+          )
+        `;
+
+        // Trap 2 & 3: duplicate rooms.host_thread_id (room-new wins over room-old) + duplicate home in folders_json.
+        yield* sql`
+          INSERT INTO rooms (
+            room_id, name, project_id, folders_json, host_thread_id, reply_policy, handoff_limit,
+            epoch, paused, archived_at, created_at, updated_at
+          ) VALUES
+            ('room-old', 'Old Room', 'proj-a', '["proj-a","proj-b"]', 'thread-dup-host', 'all', 8,
+             0, 0, NULL, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z'),
+            ('room-new', 'New Room', 'proj-a', '["proj-a"]', 'thread-dup-host', 'mentions', 8,
+             0, 0, NULL, '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
+        `;
+
+        // F014 heartbeat_json preserved + orphan bot_id + cross-room shared thread_id + out-of-room admin thread.
+        yield* sql`
+          INSERT INTO room_members (
+            room_id, member_id, kind, bot_id, thread_id, name, joined_at, heartbeat_json
+          ) VALUES
+            ('room-new', 'human:1', 'human', NULL, 'thread-dup-host', 'Alice', '2026-01-03T00:00:00.000Z', NULL),
+            ('room-new', 'bot:post', 'bot', 'bot-post-f016', 'thread-shared', 'PostF016Admin', '2026-01-03T00:00:00.000Z', '{"enabled":true,"preset":"mornings","weekdaysOnly":true}'),
+            ('room-old', 'bot:post', 'bot', 'bot-post-f016', 'thread-shared', 'PostF016Admin', '2026-01-01T00:00:00.000Z', NULL),
+            ('room-old', 'bot:orphan', 'bot', 'bot-missing-999', 'thread-orphan', 'GhostBot', '2026-01-01T00:00:00.000Z', NULL)
+        `;
+        yield* sql`
+          INSERT INTO room_member_threads (room_id, member_id, project_id, thread_id, created_at)
+          VALUES
+            ('room-new', 'bot:post', 'proj-a', 'thread-shared', '2026-01-03T00:00:00.000Z'),
+            ('room-new', 'bot:post', 'proj-outside', 'thread-admin-outside', '2026-01-03T00:01:00.000Z'),
+            ('room-old', 'bot:post', 'proj-a', 'thread-shared', '2026-01-01T00:00:00.000Z'),
+            ('room-old', 'bot:orphan', 'proj-a', 'thread-orphan', '2026-01-01T00:00:00.000Z')
+        `;
+
+        // Trap 4: Timeline rows on BOTH rooms for thread-shared (room-new seq=50, room-old seq=10).
+        yield* sql`
+          INSERT INTO room_timeline_messages (
+            room_id, message_id, thread_id, run_id, role, source_message_id, event_sequence, created_at
+          ) VALUES
+            ('room-new', 'msg-shared-new', 'thread-shared', 'run-new', 'assistant', NULL, 50, '2026-01-04T00:00:00.000Z'),
+            ('room-old', 'msg-shared-old', 'thread-shared', 'run-old', 'assistant', NULL, 10, '2026-01-02T00:00:00.000Z')
+        `;
+
+        // F015 room_posts preserved.
+        yield* sql`
+          INSERT INTO room_posts (
+            room_id, message_id, member_id, author_json, text, event_sequence, created_at
+          ) VALUES (
+            'room-new', 'post-1', 'bot:post', '{"kind":"bot","botId":"bot-post-f016","name":"PostF016Admin"}',
+            'Status update', 55, '2026-01-04T00:01:00.000Z'
+          )
+        `;
+
+        // Trap 6a: Duplicate bot_notes text.
+        yield* sql`
+          INSERT INTO bot_notes (note_id, bot_id, text, source, created_at)
+          VALUES
+            ('n1', 'bot-post-f016', '  Keep diffs small  ', 'person', '2026-01-01T00:00:00.000Z'),
+            ('n2', 'bot-post-f016', 'Keep diffs small', 'bot', '2026-01-02T00:00:00.000Z')
+        `;
+
+        // Trap 6b: >205 human utterances (200 in ring + 6 pre-ring in room_timeline_messages + projection messages).
+        const ring = Array.from({ length: 200 }, (_, idx) => ({
+          utteranceNumber: idx + 7,
+          messageId: `hu-ring-${idx + 7}`,
+          authorName: "Alice",
+          text: `Ring utterance ${idx + 7}`,
+          eventSequence: idx + 100,
+          createdAt: "2026-01-04T00:00:00.000Z",
+        }));
+        yield* sql`
+          INSERT INTO room_route_state (
+            room_id, epoch, last_sequence, human_utterance_count, handoff_count, handoff_limit,
+            paused, stop_reason, watermarks_json, pending_json, open_asks_json, open_tells_json,
+            human_utterances_json, delivered_json, command_receipts_json, updated_at
+          ) VALUES (
+            'room-new', 0, 300, 206, 0, 8, 0, NULL, '{"human:1":10,"bot:post":20}',
+            '[{"deliveryId":"del-out","sequence":1,"sourceKey":"s","sourceMessageId":"m","targetMemberId":"bot:post","projectId":"proj-outside","kind":"human","text":"strip","author":{"kind":"human","name":"Alice"},"runtimeModeCeiling":null,"status":"pending","epoch":0,"createdAt":"2026-01-04T00:00:00.000Z"}]',
+            '[]', '[]', ${JSON.stringify(ring)}, '[]', '{}', '2026-01-04T00:00:00.000Z'
+          )
+        `;
+        for (let u = 1; u <= 6; u += 1) {
+          const msgId = `hu-prering-${u}`;
+          const payload = JSON.stringify({
+            id: msgId,
+            threadId: "thread-shared",
+            role: "user",
+            text: `Pre-ring ${u}`,
+            context: {
+              version: 1,
+              records: [
+                {
+                  version: 1,
+                  contextId: "room-marker",
+                  label: "New Room",
+                  kind: "n9-room",
+                  payload: {
+                    roomId: "room-new",
+                    epoch: 0,
+                    kind: "human",
+                    utteranceNumber: u,
+                    author: { kind: "human", name: "Alice" },
+                  },
+                },
+              ],
+            },
+          });
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages (
+              message_id, thread_id, run_id, node_id, role, streaming, payload_json, created_at, updated_at
+            ) VALUES (
+              ${msgId}, 'thread-shared', NULL, NULL, 'user', 0, ${payload},
+              '2026-01-03T00:00:00.000Z', '2026-01-03T00:00:00.000Z'
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_timeline_messages (
+              room_id, message_id, thread_id, run_id, role, source_message_id, event_sequence, created_at
+            ) VALUES (
+              'room-new', ${msgId}, 'thread-shared', NULL, 'user', NULL, ${u}, '2026-01-03T00:00:00.000Z'
+            )
+          `;
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const fkViolations = yield* sql`PRAGMA foreign_key_check`;
+        assert.strictEqual(fkViolations.length, 0);
+
+        const postTpl = yield* sql<{ readonly status: string }>`
+          SELECT status FROM bot_templates WHERE template_id = 'tpl:legacy:bot-post-f016'
+        `;
+        assert.strictEqual(postTpl[0]?.status, "active");
+        const orphanTpl = yield* sql<{ readonly status: string }>`
+          SELECT status FROM bot_templates WHERE template_id = 'tpl:legacy:bot-missing-999'
+        `;
+        assert.strictEqual(orphanTpl[0]?.status, "deleted");
+
+        const rooms = yield* sql<{
+          readonly room_id: string;
+          readonly host_thread_id: string | null;
+        }>`
+          SELECT room_id, host_thread_id FROM rooms ORDER BY room_id
+        `;
+        assert.deepStrictEqual(rooms, [
+          { room_id: "room-new", host_thread_id: "thread-dup-host" },
+          { room_id: "room-old", host_thread_id: null },
+        ]);
+
+        const oldFolders = yield* sql<{ readonly project_id: string; readonly sort_order: number }>`
+          SELECT project_id, sort_order FROM room_folders WHERE room_id = 'room-old' ORDER BY sort_order
+        `;
+        assert.deepStrictEqual(oldFolders, [
+          { project_id: "proj-a", sort_order: 0 },
+          { project_id: "proj-b", sort_order: 1 },
+        ]);
+
+        const displacedTimeline = yield* sql<{ readonly author_json: string | null }>`
+          SELECT author_json FROM room_timeline_messages
+          WHERE room_id = 'room-old' AND message_id = 'msg-shared-old'
+        `;
+        assert.strictEqual(displacedTimeline.length, 1);
+        assert.isNotNull(displacedTimeline[0]?.author_json);
+
+        const bindings = yield* sql<{
+          readonly room_id: string;
+          readonly thread_id: string;
+          readonly binding_status: string;
+        }>`
+          SELECT room_id, thread_id, binding_status FROM room_instance_threads ORDER BY thread_id
+        `;
+        assert.deepStrictEqual(
+          bindings.find((b) => b.thread_id === "thread-shared"),
+          { room_id: "room-new", thread_id: "thread-shared", binding_status: "active" },
+        );
+        assert.deepStrictEqual(
+          bindings.find((b) => b.thread_id === "thread-admin-outside"),
+          { room_id: "room-new", thread_id: "thread-admin-outside", binding_status: "detached" },
+        );
+        const hbRows = yield* sql<{ readonly heartbeat_json: string | null }>`
+          SELECT heartbeat_json FROM room_member_instances WHERE room_id = 'room-new'
+        `;
+        assert.isNotNull(hbRows[0]?.heartbeat_json);
+
+        const posts = yield* sql<{ readonly instance_id: string | null }>`
+          SELECT instance_id FROM room_posts WHERE room_id = 'room-new' AND message_id = 'post-1'
+        `;
+        assert.isNotNull(posts[0]?.instance_id);
+
+        const notes = yield* sql<{ readonly room_id: string; readonly text: string }>`
+          SELECT room_id, text FROM room_instance_notes WHERE room_id = 'room-new'
+        `;
+        assert.strictEqual(notes.length, 1);
+        assert.strictEqual(notes[0]?.text, "Keep diffs small");
+
+        const utterances = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM room_human_utterances WHERE room_id = 'room-new'
+        `;
+        assert.strictEqual(utterances[0]?.count, 206);
+        const routeRow = yield* sql<{
+          readonly pending_json: string;
+          readonly route_state_version: number;
+        }>`
+          SELECT pending_json, route_state_version FROM room_route_state WHERE room_id = 'room-new'
+        `;
+        assert.strictEqual(routeRow[0]?.route_state_version, 2);
+        assert.strictEqual(routeRow[0]?.pending_json, "[]");
       }).pipe(
         Effect.provide(
           SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),

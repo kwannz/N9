@@ -204,7 +204,7 @@ import {
 } from "./DispatchModeLimit.ts";
 import {
   evaluateRoomThreadAccessPolicy,
-  isPathWithinRoot,
+  isRealPathWithinRoot,
   resolveThreadAccessOrUnmanaged,
   ThreadAccessPolicyPort,
   type ThreadAccessResolution,
@@ -5282,9 +5282,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         if (access.kind !== "active_room_member" || targetWorktreePath === null) return;
         if (access.isScratchZeroFolder) {
+          const scratchDir = access.scratchDir?.trim();
           if (
-            access.scratchDir === undefined ||
-            !isPathWithinRoot(targetWorktreePath, access.scratchDir)
+            scratchDir === undefined ||
+            scratchDir.length === 0 ||
+            !isRealPathWithinRoot(targetWorktreePath, scratchDir)
           ) {
             return yield* reject(
               `Thread ${command.threadId} worktreePath '${targetWorktreePath}' escapes its isolated scratch root.`,
@@ -5302,7 +5304,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.orElseSucceed(() => Option.none()));
         if (
           Option.isNone(project) ||
-          !isPathWithinRoot(targetWorktreePath, project.value.workspaceRoot)
+          !isRealPathWithinRoot(targetWorktreePath, project.value.workspaceRoot)
         ) {
           return yield* reject(
             `Thread ${command.threadId} worktreePath '${targetWorktreePath}' escapes authorized project ${targetProjectId}.`,

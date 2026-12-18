@@ -21,6 +21,7 @@ import {
   READ_ONLY_SANDBOX_POLICY,
   evaluateRoomThreadAccessPolicy,
   isPathWithinRoot,
+  isRealPathWithinRoot,
   resolveThreadAccessOrUnmanaged,
   type ThreadAccessResolution,
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
@@ -169,7 +170,7 @@ const assertWorktreeContainedForRoomMember = (input: {
         }),
       );
     }
-    if (thread.worktreePath !== null && !isPathWithinRoot(thread.worktreePath, scratchDir)) {
+    if (thread.worktreePath !== null && !isRealPathWithinRoot(thread.worktreePath, scratchDir)) {
       return Effect.fail(
         new RuntimePolicyResolveError({
           projectId: thread.projectId,
@@ -183,7 +184,7 @@ const assertWorktreeContainedForRoomMember = (input: {
   if (thread.worktreePath === null) {
     return Effect.undefined;
   }
-  if (authorizedRoot === undefined || !isPathWithinRoot(thread.worktreePath, authorizedRoot)) {
+  if (authorizedRoot === undefined || !isRealPathWithinRoot(thread.worktreePath, authorizedRoot)) {
     return Effect.fail(
       new RuntimePolicyResolveError({
         projectId: thread.projectId,

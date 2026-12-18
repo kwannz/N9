@@ -6,6 +6,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const postF017 = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'room_member_instances'
+  `;
+  if (postF017.length > 0) return;
 
   const columns = yield* sql<{ readonly name: string }>`
     SELECT name FROM pragma_table_info('room_timeline_messages') WHERE name = 'source_message_id'

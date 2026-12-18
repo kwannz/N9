@@ -78,9 +78,11 @@ export function isProposalAcceptable(
   const author: RoomMessageAuthor = entry.author;
   const authorPresent =
     author.kind === "human" ||
-    members.some(
-      (member) => member.kind === "bot" && member.botId !== null && member.botId === author.botId,
-    );
+    members.some((member) => {
+      if (member.kind !== "bot") return false;
+      if ("instanceId" in author && member.memberId === (author.instanceId as string)) return true;
+      return member.botId !== null && author.botId !== undefined && member.botId === author.botId;
+    });
   if (!authorPresent) return false;
   return (
     entry.senderMemberId === undefined ||
