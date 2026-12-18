@@ -45,7 +45,7 @@ const COMMAND_PATTERNS: ReadonlyArray<{
     // git 与 push 之间允许 -C、-c 等参数；push 之后出现 --force*、短选项簇里的 f/d、
     // --delete/--mirror/--prune、或带引号的 +refspec / :refspec（删除远端分支）。
     pattern:
-      /\bgit\b[^\n]*?\bpush\b[^\n]*?(?:--force(?:-with-lease|-if-includes)?|(?:^|\s)-[a-z]*[df][a-z]*(?=\s|$)|--delete(?=\s|=|$)|--mirror(?=\s|$)|--prune(?=\s|$)|(?:^|\s)["']?[+:][^\s"'])/i,
+      /\bgit\b[^\n]*?\bpush\b[^\n]*?(?:--force(?:-with-lease|-if-includes)?(?=[\s;&|<>()=]|$)|(?:^|\s)-[a-z]*[df][a-z]*(?=[\s;&|<>()]|$)|--delete(?=[\s;&|<>()=]|$)|--mirror(?=[\s;&|<>()]|$)|--prune(?=[\s;&|<>()]|$)|(?:^|\s)["']?[+:][^\s"'])/i,
   },
   {
     kind: "deploy",
@@ -55,7 +55,13 @@ const COMMAND_PATTERNS: ReadonlyArray<{
   {
     kind: "delete-data",
     pattern:
-      /\brm\b[^\n]*(?:\s-\w*[rf]\w*|\s--recursive|\s--force)|\bgit\s+clean\b[^\n]*\s-\w*[fdx]\w*|\b(?:drop|truncate)\s+(?:database|table|schema)\b|\bdelete\s+from\b|\bfind\b[^\n]*\s-delete(?=\s|$)|\bshred\b|\bdd\b[^\n]*\bof=|\bmkfs\b|\bdiskutil\s+erase|\bsqlite3\b[^\n]*\b(?:drop|delete)\b/i,
+      /\brm\b[^\n]*(?:\s-\w*[rf]\w*|\s--recursive|\s--force)|\bgit\b[^\n]*?\breset\b[^\n]*?\s--hard(?=[\s;&|<>()]|$)|\bgit\s+clean\b[^\n]*\s-\w*[fdx]\w*|\b(?:drop|truncate)\s+(?:database|table|schema)\b|\bdelete\s+from\b|\bfind\b[^\n]*\s-delete(?=[\s;&|<>()]|$)|\bshred\b|\bdd\b[^\n]*\bof=|\bmkfs\b|\bdiskutil\s+erase|\bsqlite3\b[^\n]*\b(?:drop|delete)\b/i,
+  },
+  {
+    kind: "delete-data",
+    // `git branch -D` and combined force-delete spellings are destructive; `-d`, `--delete` or `-f` alone are not.
+    pattern:
+      /\bgit\b[^\n]*?\bbranch\b[^\n]*?(?:\s-[A-Za-z]*D[A-Za-z]*(?=[\s;&|<>()]|$)|\s-(?=[A-Za-z]*d)(?=[A-Za-z]*f)[A-Za-z]+(?=[\s;&|<>()]|$)|\s-d(?=[\s;&|<>()]|$)[^;&|\n]*?\s(?:-f|--force)(?=[\s;&|<>()]|$)|\s(?:-f|--force)(?=[\s;&|<>()]|$)[^;&|\n]*?\s-d(?=[\s;&|<>()]|$)|\s--delete(?=[\s;&|<>()]|$)[^;&|\n]*?\s(?:-f|--force)(?=[\s;&|<>()]|$)|\s(?:-f|--force)(?=[\s;&|<>()]|$)[^;&|\n]*?\s--delete(?=[\s;&|<>()]|$))/u,
   },
   {
     kind: "external-message",
@@ -128,6 +134,169 @@ function toolNameOperation(toolName: string): IrreversibleOperationKind | undefi
   return undefined;
 }
 
+const ANSI_C_SIMPLE_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ["a", "\u0007"],
+  ["b", "\b"],
+  ["e", "\u001b"],
+  ["E", "\u001b"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+  ["v", "\v"],
+]);
+
+/**
+ * Removes shell line continuations and literal quote fragments before matching:
+ * `git push --for\\\nce` runs as `--force`, `r''m -rf` runs as `rm -rf`,
+ * and `$'\x72\x6d'` runs as `rm` under ANSI-C quoting.
+ */
+function normalizeShellCommand(command: string): string {
+  let output = "";
+  let index = 0;
+
+  const readDoubleQuoted = (start: number): { readonly text: string; readonly next: number } => {
+    let text = "";
+    let cursor = start;
+    while (cursor < command.length && command[cursor] !== '"') {
+      const inner = command[cursor]!;
+      if (inner === "\\" && cursor + 1 < command.length) {
+        const next = command[cursor + 1]!;
+        if (next === "\n") {
+          cursor += 2;
+          continue;
+        }
+        if (next === "\r" && command[cursor + 2] === "\n") {
+          cursor += 3;
+          continue;
+        }
+        if (next === '"' || next === "\\" || next === "$" || next === "`") {
+          text += next;
+          cursor += 2;
+          continue;
+        }
+      }
+      text += inner;
+      cursor += 1;
+    }
+    return { text, next: cursor < command.length ? cursor + 1 : cursor };
+  };
+
+  const readAnsiCQuoted = (start: number): { readonly text: string; readonly next: number } => {
+    let text = "";
+    let cursor = start;
+    while (cursor < command.length && command[cursor] !== "'") {
+      const inner = command[cursor]!;
+      if (inner !== "\\" || cursor + 1 >= command.length) {
+        text += inner;
+        cursor += 1;
+        continue;
+      }
+      const escape = command[cursor + 1]!;
+      if (escape === "'" || escape === '"' || escape === "\\" || escape === "?") {
+        text += escape;
+        cursor += 2;
+        continue;
+      }
+      const simple = ANSI_C_SIMPLE_ESCAPES.get(escape);
+      if (simple !== undefined) {
+        text += simple;
+        cursor += 2;
+        continue;
+      }
+      if (escape === "x" || escape === "u" || escape === "U") {
+        const maxDigits = escape === "x" ? 2 : escape === "u" ? 4 : 8;
+        let digits = "";
+        let scan = cursor + 2;
+        while (
+          scan < command.length &&
+          digits.length < maxDigits &&
+          /^[0-9a-fA-F]$/u.test(command[scan]!)
+        ) {
+          digits += command[scan];
+          scan += 1;
+        }
+        if (digits.length > 0) {
+          const codePoint = Number.parseInt(digits, 16);
+          if (escape === "x" || codePoint <= 0x10ffff) {
+            text +=
+              escape === "x" ? String.fromCharCode(codePoint) : String.fromCodePoint(codePoint);
+            cursor = scan;
+            continue;
+          }
+        }
+        text += `\\${escape}${digits}`;
+        cursor = scan;
+        continue;
+      }
+      if (escape >= "0" && escape <= "7") {
+        let digits = escape;
+        let scan = cursor + 2;
+        while (
+          scan < command.length &&
+          digits.length < 3 &&
+          command[scan]! >= "0" &&
+          command[scan]! <= "7"
+        ) {
+          digits += command[scan];
+          scan += 1;
+        }
+        text += String.fromCharCode(Number.parseInt(digits, 8) & 0xff);
+        cursor = scan;
+        continue;
+      }
+      text += `\\${escape}`;
+      cursor += 2;
+    }
+    return { text, next: cursor < command.length ? cursor + 1 : cursor };
+  };
+
+  while (index < command.length) {
+    const character = command[index]!;
+    if (character === "$" && (command[index + 1] === "'" || command[index + 1] === '"')) {
+      const parsed =
+        command[index + 1] === "'" ? readAnsiCQuoted(index + 2) : readDoubleQuoted(index + 2);
+      output += parsed.text;
+      index = parsed.next;
+      continue;
+    }
+    if (character === "'") {
+      index += 1;
+      while (index < command.length && command[index] !== "'") {
+        output += command[index];
+        index += 1;
+      }
+      index += 1;
+      continue;
+    }
+    if (character === '"') {
+      const parsed = readDoubleQuoted(index + 1);
+      output += parsed.text;
+      index = parsed.next;
+      continue;
+    }
+    if (character === "\\") {
+      const next = command[index + 1];
+      if (next === "\n") {
+        index += 2;
+        continue;
+      }
+      if (next === "\r" && command[index + 2] === "\n") {
+        index += 3;
+        continue;
+      }
+      if (next !== undefined) {
+        output += next;
+        index += 2;
+        continue;
+      }
+    }
+    output += character;
+    index += 1;
+  }
+  return output;
+}
+
 function commandText(input: unknown): string | undefined {
   if (typeof input === "string") return input;
   if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
@@ -154,8 +323,7 @@ export function classifyIrreversibleOperation(input: {
   const command = commandText(input.input);
   if (COMMAND_TOOL_NAMES.has(input.toolName) || command !== undefined) {
     if (command !== undefined) {
-      // 行继续（`\` + 换行）会把一个命令拆成多行，先拼回一行再匹配。
-      const normalized = command.replace(/\\\r?\n/gu, " ");
+      const normalized = normalizeShellCommand(command);
       for (const entry of COMMAND_PATTERNS) {
         if (entry.pattern.test(normalized)) {
           return { kind: entry.kind, reason: IRREVERSIBLE_OPERATION_REASONS[entry.kind] };

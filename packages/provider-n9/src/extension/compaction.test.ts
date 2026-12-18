@@ -4,6 +4,11 @@
 
 import { describe, expect, it } from "vite-plus/test";
 import {
+  estimateEntriesStructureTokens,
+  estimateEntriesTokens,
+  estimateMessagesStructureTokens,
+  estimateMessagesTokens,
+  estimateTokens,
   isRecord,
   type AgentMessageLike,
   type BranchEntryLike,
@@ -276,5 +281,59 @@ describe("Pi compaction binding", () => {
         error.status === 413 ? "http-413" : "context-length-exceeded",
       );
     }
+  });
+
+  it("returns the cut whose retained entries match estimatedTokensAfter for a large kept tool result", async () => {
+    const { pi, handler } = fakePi();
+    registerN9HarnessCompaction(pi);
+    const branchEntries: ReadonlyArray<BranchEntryLike> = [
+      entry("u0", user("Fix src/a.ts.")),
+      entry("a0", assistant("Reading.", "c1")),
+      entry("r0", toolResult("c1", "x".repeat(40_000))),
+      entry("a1", { role: "assistant", content: [{ type: "text", text: "Read done." }] }),
+    ];
+    const messagesToSummarize = [
+      branchEntries[0]!.message as AgentMessageLike,
+      branchEntries[1]!.message as AgentMessageLike,
+    ];
+    const tokensBefore =
+      estimateMessagesTokens(messagesToSummarize) +
+      estimateEntriesTokens(branchEntries.slice(2)) +
+      16;
+    const result = await handler()(
+      {
+        preparation: {
+          tokensBefore,
+          firstKeptEntryId: "r0",
+          messagesToSummarize,
+          turnPrefixMessages: [],
+          settings: { reserveTokens: 200 },
+        },
+        branchEntries,
+        reason: "threshold",
+        willRetry: false,
+      },
+      { model: { contextWindow: 1_000 } },
+    );
+    expect(result?.compaction).toBeDefined();
+    expect(result?.compaction?.firstKeptEntryId).toBe("a1");
+    const cutIndex = branchEntries.findIndex(
+      (item) => item.id === result?.compaction?.firstKeptEntryId,
+    );
+    const actualKept = branchEntries.slice(cutIndex);
+    const keptSlice = branchEntries.slice(2);
+    const projected =
+      estimateMessagesTokens(messagesToSummarize) + estimateEntriesTokens(keptSlice);
+    const overhead = Math.max(
+      estimateMessagesStructureTokens(messagesToSummarize) +
+        estimateEntriesStructureTokens(keptSlice),
+      tokensBefore - projected,
+    );
+    const details = n9CompactionDetails(result?.compaction?.details);
+    expect(details?.estimatedTokensAfter).toBe(
+      estimateTokens(result?.compaction?.summary ?? "") +
+        estimateEntriesTokens(actualKept) +
+        overhead,
+    );
   });
 });

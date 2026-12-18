@@ -6,14 +6,22 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { estimateTokens } from "./estimate.ts";
-import type { AgentMessageLike } from "./messages.ts";
+import {
+  type AgentMessageLike,
+  estimateMessagesStructureTokens,
+  estimateMessagesTokens,
+} from "./messages.ts";
 import {
   type CompactionPipelineInput,
   type CompactionSummarize,
   MAX_COMPACTION_ATTEMPTS,
   runCompactionPipeline,
 } from "./pipeline.ts";
-import type { BranchEntryLike } from "./prune.ts";
+import {
+  type BranchEntryLike,
+  estimateEntriesStructureTokens,
+  estimateEntriesTokens,
+} from "./prune.ts";
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -546,8 +554,120 @@ describe("P22: structural overhead and long compaction chains", () => {
   });
 });
 
-describe("kept tail result trimming", () => {
-  it("does not fail base-over-threshold when the last kept tool result is huge", async () => {
+describe("kept tail estimation matches the actually retained entries", () => {
+  function overheadFor(input: CompactionPipelineInput): number {
+    const originalIndex = input.branchEntries.findIndex(
+      (item) => item.id === input.firstKeptEntryId,
+    );
+    const kept = input.branchEntries.slice(originalIndex);
+    const summarized = [...input.messagesToSummarize, ...input.turnPrefixMessages];
+    const projected =
+      estimateMessagesTokens(summarized) +
+      estimateEntriesTokens(kept) +
+      (input.previousSummary === undefined ? 0 : estimateTokens(input.previousSummary));
+    return Math.max(
+      estimateMessagesStructureTokens(summarized) + estimateEntriesStructureTokens(kept),
+      input.tokensBefore - projected,
+    );
+  }
+
+  function tokensBeforeFor(input: Omit<CompactionPipelineInput, "tokensBefore">): number {
+    const originalIndex = input.branchEntries.findIndex(
+      (item) => item.id === input.firstKeptEntryId,
+    );
+    return (
+      estimateMessagesTokens(input.messagesToSummarize) +
+      estimateMessagesTokens(input.turnPrefixMessages) +
+      estimateEntriesTokens(input.branchEntries.slice(originalIndex)) +
+      16
+    );
+  }
+
+  it("prunes an oversized kept tool result into the summary and reports its real retained tail", async () => {
+    const huge = toolResult("c1", "x".repeat(40_000));
+    const branchEntries: ReadonlyArray<BranchEntryLike> = [
+      entry("u0", user("Fix the parser. Do not change the public API.")),
+      entry(
+        "a0",
+        assistant("Reading.", [{ id: "c1", name: "read", arguments: { path: "src/parser.ts" } }]),
+      ),
+      entry("r0", huge),
+      entry("a1", assistant("Read done; next edit src/parser.ts.")),
+    ];
+    const partial: Omit<CompactionPipelineInput, "tokensBefore"> = {
+      contextWindow: 1_000,
+      reserveTokens: 200,
+      firstKeptEntryId: "r0",
+      branchEntries,
+      messagesToSummarize: [
+        branchEntries[0]!.message as AgentMessageLike,
+        branchEntries[1]!.message as AgentMessageLike,
+      ],
+      turnPrefixMessages: [],
+    };
+    const input: CompactionPipelineInput = {
+      ...partial,
+      tokensBefore: tokensBeforeFor(partial),
+    };
+    const outcome = await runCompactionPipeline(input);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const cutIndex = branchEntries.findIndex((item) => item.id === outcome.firstKeptEntryId);
+    const actualKept = branchEntries.slice(cutIndex);
+    expect(outcome.firstKeptEntryId).toBe("a1");
+    expect(outcome.keptEntries).toEqual(actualKept);
+    expect(outcome.keptTokens).toBe(estimateEntriesTokens(actualKept));
+    expect(outcome.estimatedTokensAfter).toBe(
+      estimateTokens(outcome.summary) + estimateEntriesTokens(actualKept) + overheadFor(input),
+    );
+    expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.usableTokens);
+    expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(input.tokensBefore);
+  });
+
+  it("never under-estimates kept tool results that microcompaction would have folded", async () => {
+    const olderHuge = toolResult("c1", "y".repeat(20_000));
+    const branchEntries: ReadonlyArray<BranchEntryLike> = [
+      entry("u0", user("Fix src/a.ts.")),
+      entry(
+        "a0",
+        assistant("Reading.", [{ id: "c1", name: "read", arguments: { path: "src/a.ts" } }]),
+      ),
+      entry("r0", olderHuge),
+      entry("u1", user("Now edit src/a.ts.")),
+      entry(
+        "a1",
+        assistant("Editing.", [{ id: "c2", name: "edit", arguments: { path: "src/a.ts" } }]),
+      ),
+      entry("r1", toolResult("c2", "ok")),
+      entry("a2", assistant("Done.")),
+    ];
+    const partial: Omit<CompactionPipelineInput, "tokensBefore"> = {
+      contextWindow: 1_000,
+      reserveTokens: 200,
+      firstKeptEntryId: "a0",
+      branchEntries,
+      messagesToSummarize: [branchEntries[0]!.message as AgentMessageLike],
+      turnPrefixMessages: [],
+    };
+    const input: CompactionPipelineInput = {
+      ...partial,
+      tokensBefore: tokensBeforeFor(partial),
+    };
+    const outcome = await runCompactionPipeline(input);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const cutIndex = branchEntries.findIndex((item) => item.id === outcome.firstKeptEntryId);
+    const actualKept = branchEntries.slice(cutIndex);
+    expect(outcome.keptEntries).toEqual(actualKept);
+    expect(outcome.keptEntries.some((item) => item.id === "r0")).toBe(false);
+    expect(outcome.keptTokens).toBe(estimateEntriesTokens(actualKept));
+    expect(outcome.estimatedTokensAfter).toBe(
+      estimateTokens(outcome.summary) + estimateEntriesTokens(actualKept) + overheadFor(input),
+    );
+    expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.usableTokens);
+  });
+
+  it("fails base-over-threshold when the unavoidable last kept tool result alone is too large", async () => {
     const huge = toolResult("c1", "x".repeat(40_000));
     const branch: ReadonlyArray<BranchEntryLike> = [
       entry("u0", user("Fix the parser. Do not change the public API.")),
@@ -569,12 +689,13 @@ describe("kept tail result trimming", () => {
       ],
       turnPrefixMessages: [],
     });
-    expect(outcome.ok).toBe(true);
-    if (!outcome.ok) return;
-    expect(outcome.estimatedTokensAfter).toBeLessThanOrEqual(outcome.thresholds.usableTokens);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.reason).toBe("base-over-threshold");
+    expect(outcome.attempts).toHaveLength(0);
   });
 
-  it("holds for arbitrary oversized tail tool outputs", async () => {
+  it("holds for arbitrary oversized last tool results without reporting false success", async () => {
     const textArb = fc.integer({ min: 8_000, max: 40_000 }).map((length) => "y".repeat(length));
     await fc.assert(
       fc.asyncProperty(textArb, fc.constantFrom(0, 1), async (text, branch) => {
@@ -599,7 +720,9 @@ describe("kept tail result trimming", () => {
           },
           branch === 0 ? undefined : async () => ({ text: validSummary() }),
         );
-        expect(outcome.ok || outcome.reason !== "base-over-threshold").toBe(true);
+        expect(outcome.ok).toBe(false);
+        if (outcome.ok) return;
+        expect(outcome.reason).toBe("base-over-threshold");
       }),
       { numRuns: 40 },
     );

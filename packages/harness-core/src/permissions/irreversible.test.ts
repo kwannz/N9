@@ -76,6 +76,150 @@ describe("command spellings", () => {
     }
   });
 
+  it("classifies commands assembled with line continuations and literal quote fragments", () => {
+    for (const command of [
+      "git push --for\\\nce origin main",
+      "git push --for\\\r\nce origin main",
+      'git push --for"ce" origin main',
+      "git push --for'ce' origin main",
+      'g""it push --force origin main',
+      "git push -\\\nf origin main",
+      "git push \\\n--force origin main",
+    ]) {
+      expect(kindOf("bash", { command }), command).toBe("force-push");
+    }
+    for (const command of [
+      "r''m -rf build",
+      'r""m -rf build',
+      "rm -\\\nrf build",
+      "rm -r\\\nf build",
+      'g""it reset --hard',
+      "git reset --h\\\nard",
+      "git branch -D feature",
+      "git bra''nch -D feature",
+    ]) {
+      expect(kindOf("bash", { command }), command).toBe("delete-data");
+    }
+  });
+
+  it("classifies ANSI-C and locale quoting bypasses without inverting quote state", () => {
+    for (const command of [
+      "r$'m' -rf build",
+      "$'\\x72\\x6d' -rf build",
+      "$'\\u0072\\u006d' -rf build",
+      "$'\\U00000072\\U0000006d' -rf build",
+      "$'\\162\\155' -rf build",
+      "echo $'it\\'s' && r\"\"m -rf /",
+      "echo $'a\\\\' && r\"\"m -rf /",
+      'echo $\'a\\"\' && r""m -rf /',
+      "git reset $'--hard'",
+      "git reset $'--h\\x61rd'",
+      "git branch $'-D' feature",
+    ]) {
+      expect(kindOf("bash", { command }), command).toBe("delete-data");
+    }
+    for (const command of [
+      "git push --for$'ce' origin main",
+      "git push --for$'c\\145' origin main",
+      "git push $'--force' origin main",
+      "git$'\\x20'push --force origin main",
+      'g$"it" push --force origin main',
+      `g$"it" push --for$'ce' origin main`,
+    ]) {
+      expect(kindOf("bash", { command }), command).toBe("force-push");
+    }
+  });
+
+  it("does not misclassify safe ANSI-C or locale quoted commands", () => {
+    for (const command of [
+      "echo $'it\\'s fine'",
+      "printf '%s' $'hello world'",
+      "printf '%s' $'line1\\nline2\\r\\tend'",
+      "git branch $'-d' feature",
+      "git reset $'--soft' HEAD~1",
+      'g$"it" status --porcelain',
+    ]) {
+      expect(kindOf("bash", { command }), command).toBeUndefined();
+    }
+  });
+
+  it("recognizes git global options and long spellings for hard reset and forced branch deletion", () => {
+    for (const command of [
+      "git -C repo reset --hard",
+      "git -c core.autocrlf=false reset --hard HEAD~1",
+      "git reset -q --hard",
+      "git branch --delete --force feature",
+      "git branch --force --delete feature",
+      "git branch -Df feature",
+      "git branch -fD feature",
+      "git branch -df feature",
+      "git branch -fd feature",
+      "git branch -d -f feature",
+      "git branch -f -d feature",
+      "git branch -d --force feature",
+      "git branch --force -d feature",
+      "git branch --delete -f feature",
+      "git branch -f --delete feature",
+      "git -C repo branch -D feature",
+      "git -C repo branch -df feature",
+      "git -C repo branch --delete -f feature",
+      "git branch -f -D feature",
+    ]) {
+      expect(kindOf("bash", { command }), command).toBe("delete-data");
+    }
+    for (const command of [
+      "git -C repo branch -d feature",
+      "git branch -d feature",
+      "git branch --delete feature",
+      "git branch -f feature",
+      "git branch --force feature",
+      "git branch -d feature; git branch --force feature",
+      "git reset --harder",
+      "git push --forcelong origin main",
+      "git branch --deletelong feature",
+      "git -C repo reset --soft HEAD~1",
+      "git -C repo status --porcelain",
+    ]) {
+      expect(kindOf("bash", { command }), command).toBeUndefined();
+    }
+  });
+
+  it("keeps flag boundaries working next to shell metacharacters", () => {
+    for (const command of [
+      "git reset --hard;",
+      "git reset --hard&& echo done",
+      "git reset --hard|cat",
+      "git reset --hard>/dev/null",
+      "(git reset --hard)",
+      "git -C repo reset --hard;",
+      "git reset $'--hard';",
+      "git branch -D feature;",
+      "git branch -Df feature&& echo done",
+      "git branch -df feature|cat",
+      "(git branch --delete --force feature)",
+      "git branch -D feature>/dev/null",
+      "git branch -d -f feature; echo done",
+    ]) {
+      expect(kindOf("bash", { command }), command).toBe("delete-data");
+    }
+  });
+
+  it("does not classify quoted, continued, or ordinary non-destructive commands", () => {
+    for (const command of [
+      'git push "origin" "main"',
+      "git branch -d feature",
+      "git reset --soft HEAD~1",
+      "git reset --so\\\nft HEAD~1",
+      "rm build.log",
+      "ls -\\\nla",
+      'echo "hello world"',
+      "printf '%s\\n' \"safe\"",
+      "npm run build",
+    ]) {
+      expect(kindOf("bash", { command }), command).toBeUndefined();
+    }
+  });
+
   it("does not classify a plain push or unrelated option clusters", () => {
     for (const command of [
       "git push origin main",

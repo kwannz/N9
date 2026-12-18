@@ -88,6 +88,8 @@ export type CompactionOutcome =
       readonly ok: true;
       readonly summary: string;
       readonly firstKeptEntryId: string;
+      readonly keptEntries: ReadonlyArray<BranchEntryLike>;
+      readonly keptTokens: number;
       readonly tokensBefore: number;
       readonly estimatedTokensAfter: number;
       readonly summarySource: "model" | "deterministic";
@@ -117,42 +119,6 @@ function attemptScale(attempt: number): number {
 }
 
 /**
- * 保留区尾部的超大工具输出是底座卡死的来源：先按结果预算裁剪，再对较旧结果做微压缩。
- * 只在副本上执行，条目 id 与顺序不变，供底座与裁剪估算使用。
- */
-function compactKeptTailEntries(
-  entries: ReadonlyArray<BranchEntryLike>,
-  firstKeptIndex: number,
-  thresholds: { readonly resultBudgetTokens: number; readonly microcompactKeepTokens: number },
-): ReadonlyArray<BranchEntryLike> {
-  const messages: Array<AgentMessageLike> = [];
-  const positions: Array<number> = [];
-  for (let index = firstKeptIndex; index < entries.length; index += 1) {
-    const entry = entries[index];
-    if (entry === undefined) continue;
-    const message = entryMessage(entry);
-    if (message === undefined) continue;
-    positions.push(index);
-    messages.push(message);
-  }
-  if (messages.length === 0) return entries;
-  const budgeted = applyResultBudget(messages, thresholds.resultBudgetTokens).messages;
-  const compacted = microcompactMessages(budgeted, thresholds.microcompactKeepTokens).messages;
-  let changed = false;
-  const next = [...entries];
-  for (let position = 0; position < positions.length; position += 1) {
-    const index = positions[position]!;
-    const entry = entries[index]!;
-    const before = messages[position];
-    const after = compacted[position];
-    if (after === undefined || before === undefined || after === before) continue;
-    next[index] = { ...entry, message: after };
-    changed = true;
-  }
-  return changed ? next : entries;
-}
-
-/**
  * 依次执行四个阶段，必要时重试至多 3 次。
  * 模型摘要缺失、抛超限错误或审计不通过时，默认退到确定性摘要（泄洪路径）；
  * 任何一次重试的估算值没有严格下降，立即以 `no-progress` 失败。
@@ -177,11 +143,8 @@ export async function runCompactionPipeline(
     return { ok: false, reason: "cut-not-found", attempts: [], thresholds };
   }
 
-  // 底座 = 系统/工具开销 + 最后一条消息；投影差值按原始保留区算，避免尾部裁剪反推成更大开销。
-  // 保留区尾部超大工具输出先在估算副本上裁剪/微压缩，防止单条输出把底座卡死在 base-over-threshold。
-  const estimationEntries = compactKeptTailEntries(input.branchEntries, originalIndex, thresholds);
-  // 投影差值按原始保留区估算：尾部裁剪只是降低 base 与 after 估算，
-  // 不能把被裁掉的原始令牌反推成更大的系统开销。
+  // Pi 从返回的 firstKeptEntryId 起保留原始分支条目，因此底座、裁剪与估算必须基于同一份原始保留区。
+  // 保留尾部的超大工具输出通过前移切点进入摘要，不能只在估算副本上裁剪。
   const rawKeptEntryTokens = estimateEntriesTokens(input.branchEntries.slice(originalIndex));
   const previousSummaryTokens =
     input.previousSummary === undefined ? 0 : estimateTokens(input.previousSummary);
@@ -193,12 +156,12 @@ export async function runCompactionPipeline(
   const nonEntryOverhead = Math.max(
     // 估算本身偏保守时相减会钳到 0，连真实结构开销一起丢掉；用结构下限兜住它。
     estimateMessagesStructureTokens([...input.messagesToSummarize, ...input.turnPrefixMessages]) +
-      estimateEntriesStructureTokens(estimationEntries.slice(originalIndex)),
+      estimateEntriesStructureTokens(input.branchEntries.slice(originalIndex)),
     input.tokensBefore - projectedMessageTokens,
   );
   let lastMessageIndex = -1;
-  for (let index = estimationEntries.length - 1; index >= 0; index -= 1) {
-    if (entryMessage(estimationEntries[index] as BranchEntryLike) !== undefined) {
+  for (let index = input.branchEntries.length - 1; index >= 0; index -= 1) {
+    if (entryMessage(input.branchEntries[index] as BranchEntryLike) !== undefined) {
       lastMessageIndex = index;
       break;
     }
@@ -206,7 +169,7 @@ export async function runCompactionPipeline(
   const lastMessageTokens =
     lastMessageIndex === -1
       ? 0
-      : entryTokens(estimationEntries[lastMessageIndex] as BranchEntryLike);
+      : entryTokens(input.branchEntries[lastMessageIndex] as BranchEntryLike);
   const baseTokens = nonEntryOverhead + lastMessageTokens;
   if (baseTokens > thresholds.baseLimitTokens) {
     return {
@@ -229,7 +192,7 @@ export async function runCompactionPipeline(
     const summaryMax = Math.max(1, Math.floor(thresholds.summaryMaxTokens * scale));
     const keptTarget = Math.max(0, Math.floor(thresholds.pruneTargetTokens * scale) - summaryMax);
     const cut = selectPrunedCut({
-      entries: estimationEntries,
+      entries: input.branchEntries,
       firstKeptEntryId: input.firstKeptEntryId,
       targetTokens: keptTarget,
     });
@@ -386,6 +349,8 @@ export async function runCompactionPipeline(
         ok: true,
         summary: candidate.text,
         firstKeptEntryId: cut.cut.firstKeptEntryId,
+        keptEntries: input.branchEntries.slice(cut.cut.index),
+        keptTokens: cut.cut.keptTokens,
         tokensBefore: input.tokensBefore,
         estimatedTokensAfter: estimated,
         summarySource: candidate.source,
