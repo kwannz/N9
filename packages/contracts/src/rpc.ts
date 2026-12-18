@@ -269,6 +269,11 @@ import {
   GatewayDevicePollResult,
   GatewayDeviceStartInput,
   GatewayDeviceStartResult,
+  GatewayRegisterInput,
+  GatewayRegisterOptions,
+  GatewayRegisterOptionsInput,
+  GatewaySendVerifyCodeInput,
+  GatewaySendVerifyCodeResult,
 } from "./noexp.ts";
 import {
   GlobalInstructionsError,
@@ -764,6 +769,9 @@ export const WS_METHODS = {
   serverNoexpStatus: "server.noexpStatus",
   serverGatewayDeviceStart: "server.gatewayDeviceStart",
   serverGatewayDevicePoll: "server.gatewayDevicePoll",
+  serverGatewayRegisterOptions: "server.gatewayRegisterOptions",
+  serverGatewaySendVerifyCode: "server.gatewaySendVerifyCode",
+  serverGatewayRegister: "server.gatewayRegister",
   serverGetGlobalInstructions: "server.getGlobalInstructions",
   serverWriteGlobalInstructions: "server.writeGlobalInstructions",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
@@ -1449,6 +1457,24 @@ const WsServerGatewayDeviceStartRpc = Rpc.make(WS_METHODS.serverGatewayDeviceSta
 const WsServerGatewayDevicePollRpc = Rpc.make(WS_METHODS.serverGatewayDevicePoll, {
   payload: GatewayDevicePollInput,
   success: GatewayDevicePollResult,
+  error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGatewayRegisterOptionsRpc = Rpc.make(WS_METHODS.serverGatewayRegisterOptions, {
+  payload: GatewayRegisterOptionsInput,
+  success: GatewayRegisterOptions,
+  error: Schema.Union([NoexpLoginError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGatewaySendVerifyCodeRpc = Rpc.make(WS_METHODS.serverGatewaySendVerifyCode, {
+  payload: GatewaySendVerifyCodeInput,
+  success: GatewaySendVerifyCodeResult,
+  error: Schema.Union([NoexpLoginError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGatewayRegisterRpc = Rpc.make(WS_METHODS.serverGatewayRegister, {
+  payload: GatewayRegisterInput,
+  success: NoexpLoginResult,
   error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -3437,6 +3463,9 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsServerNoexpStatusRpc,
   WsServerGatewayDeviceStartRpc,
   WsServerGatewayDevicePollRpc,
+  WsServerGatewayRegisterOptionsRpc,
+  WsServerGatewaySendVerifyCodeRpc,
+  WsServerGatewayRegisterRpc,
   WsServerGetGlobalInstructionsRpc,
   WsServerWriteGlobalInstructionsRpc,
   WsServerGetTraceDiagnosticsRpc,

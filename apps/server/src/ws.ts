@@ -4231,6 +4231,9 @@ export const layerWsRpc = (
         [WS_METHODS.serverNoexpStatus]: (input) => noexpAccount.status(input.gateway),
         [WS_METHODS.serverGatewayDeviceStart]: (input) => noexpAccount.deviceStart(input),
         [WS_METHODS.serverGatewayDevicePoll]: (input) => noexpAccount.devicePoll(input),
+        [WS_METHODS.serverGatewayRegisterOptions]: (input) => noexpAccount.registerOptions(input),
+        [WS_METHODS.serverGatewaySendVerifyCode]: (input) => noexpAccount.sendVerifyCode(input),
+        [WS_METHODS.serverGatewayRegister]: (input) => noexpAccount.register(input),
         [WS_METHODS.serverGetGlobalInstructions]: (_input) => globalInstructions.read,
         [WS_METHODS.serverWriteGlobalInstructions]: (input) =>
           Effect.annotateCurrentSpan({ "global_instructions.kind": input.which }).pipe(

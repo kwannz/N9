@@ -185,6 +185,13 @@ export function BerserkAccountScreen() {
               chevron
               onPress={() => navigation.push("Providers", undefined)}
             />
+            {/* Sign-up runs on the gateway's own page; the new account then signs in from Account settings. */}
+            <GroupedRow
+              icon="person.badge.plus"
+              title={m(msg("Create an account"))}
+              chevron
+              onPress={() => openUrl(`${GATEWAY_ACCOUNTS[GATEWAY].origin}/register`)}
+            />
           </GroupedSection>
         </>
       ) : (

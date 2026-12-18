@@ -1,5 +1,5 @@
-// 职责：智能体提供方设置顶部的网关账号卡片（Berserk、NOEXP）：浏览器登录/注册（设备授权，网关不支持时退回账号密码与按需两步验证）或粘贴 API 密钥、可改网关地址、余额与当月花费、各分组模型 id 与自定义模型、配置结果、退出。
-// 边界：只调用 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / noexpLogin / noexpKeyLogin / noexpLogout / noexpStatus / noexpSetCustomModels；网关、密钥与实例写入全在服务端。
+// 职责：智能体提供方设置顶部的网关账号卡片（Berserk、NOEXP）：浏览器登录/注册（设备授权，网关不支持时退回账号密码与按需两步验证）、邮箱注册（验证码冷却，网关要人机验证时改开它自己的注册页）或粘贴 API 密钥、可改网关地址、余额与当月花费、各分组模型 id 与自定义模型、配置结果、退出。
+// 边界：只调用 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayRegisterOptions / gatewaySendVerifyCode / gatewayRegister / noexpLogin / noexpKeyLogin / noexpLogout / noexpStatus / noexpSetCustomModels；网关、密钥与实例写入全在服务端。
 // 不变量：密码与 API 密钥只在内存表单中、以 Redacted 提交，成功或退出后立即清空，从不落盘。
 import { useAtomValue } from "@effect/atom-react";
 import { pollGatewayDeviceLogin } from "@n9tools/client-runtime/gateway-device-login";
@@ -12,6 +12,7 @@ import {
   type EnvironmentId,
   type GatewayAccountId,
   type GatewayDeviceStartResult,
+  type GatewayDeviceStartInput,
   type NoexpAccountStatus,
   type NoexpConfiguredGroup,
   type NoexpLoginFailureReason,
@@ -40,6 +41,18 @@ import { GatewayGroupModels } from "./GatewayGroupModels";
 import { SettingsGroup } from "./SettingsGroup";
 
 const isGatewayOrigin = Schema.is(GatewayOrigin);
+
+const loginError = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause);
+  return typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "NoexpLoginError" &&
+    "message" in error &&
+    typeof error.message === "string"
+    ? error.message
+    : null;
+};
 
 const failureReason = (cause: Cause.Cause<unknown>): NoexpLoginFailureReason | null => {
   const error = Cause.squash(cause);
@@ -136,7 +149,7 @@ export function GatewayBalanceSummary({
   );
 }
 
-type SignInMode = "account" | "key";
+type SignInMode = "account" | "register" | "key";
 
 export function GatewayAccountCard({
   environmentId,
@@ -167,7 +180,7 @@ export function GatewayAccountCard({
   useEffect(() => () => deviceAbort.current?.abort(), []);
   const logout = useAtomCommand(serverEnvironment.noexpLogout, { reportFailure: false });
   const [modeChoice, setMode] = useState<SignInMode>("account");
-  const mode = accountOnly ? "account" : modeChoice;
+  const mode = accountOnly && modeChoice === "key" ? "account" : modeChoice;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -374,22 +387,21 @@ export function GatewayAccountCard({
       {showForms ? (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            {accountOnly ? null : (
-              <ToggleGroup
-                aria-label={gt`Sign-in method`}
-                size="xs"
-                value={[mode]}
-                onValueChange={(next) => {
-                  const value = next[0];
-                  if (value !== "account" && value !== "key") return;
-                  setMode(value);
-                  setError(null);
-                }}
-              >
-                <Toggle value="account">{gt({ context: "sign-in method" })`Account`}</Toggle>
-                <Toggle value="key">{gt`API key`}</Toggle>
-              </ToggleGroup>
-            )}
+            <ToggleGroup
+              aria-label={gt`Sign-in method`}
+              size="xs"
+              value={[mode]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value !== "account" && value !== "register" && value !== "key") return;
+                setMode(value);
+                setError(null);
+              }}
+            >
+              <Toggle value="account">{gt({ context: "sign-in method" })`Account`}</Toggle>
+              <Toggle value="register">{gt({ context: "sign-in method" })`Sign up`}</Toggle>
+              {accountOnly ? null : <Toggle value="key">{gt`API key`}</Toggle>}
+            </ToggleGroup>
             <Input
               className="min-w-48 flex-1"
               size="sm"
@@ -460,7 +472,21 @@ export function GatewayAccountCard({
               </div>
             )
           ) : null}
-          {mode === "account" && !passwordForm ? null : (
+          {mode === "register" ? (
+            <GatewayRegisterForm
+              environmentId={environmentId}
+              gateway={gateway}
+              target={originValid ? { gateway, ...originInput } : null}
+              registerUrl={`${normalizedOrigin}/register`}
+              onDone={finish}
+              onSignIn={() => {
+                setMode("account");
+                setPasswordForm(true);
+                setError(null);
+              }}
+            />
+          ) : null}
+          {mode === "register" || (mode === "account" && !passwordForm) ? null : (
             <form
               className="flex flex-wrap items-center gap-2"
               onSubmit={(event) => {
@@ -552,5 +578,238 @@ export function GatewayAccountCard({
         </ul>
       ) : null}
     </SettingsGroup>
+  );
+}
+
+/**
+ * Email sign-up against the gateway's own form fields. A captcha N9 cannot solve, or closed
+ * sign-up, sends the user to the gateway's page; a new account then signs in like any other.
+ */
+function GatewayRegisterForm({
+  environmentId,
+  gateway,
+  target,
+  registerUrl,
+  onDone,
+  onSignIn,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly gateway: GatewayAccountId;
+  /** Null while the gateway address is invalid. */
+  readonly target: GatewayDeviceStartInput | null;
+  readonly registerUrl: string;
+  readonly onDone: (groups: ReadonlyArray<NoexpConfiguredGroup>) => void;
+  readonly onSignIn: () => void;
+}) {
+  const gt = useGT();
+  const { label } = GATEWAY_ACCOUNTS[gateway];
+  const options = useEnvironmentQuery(
+    target === null
+      ? null
+      : serverEnvironment.gatewayRegisterOptions({ environmentId, input: target }),
+  );
+  const sendCode = useAtomCommand(serverEnvironment.gatewaySendVerifyCode, {
+    reportFailure: false,
+  });
+  const register = useAtomCommand(serverEnvironment.gatewayRegister, { reportFailure: false });
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [verifyCode, setVerifyCode] = useState("");
+  const [invitationCode, setInvitationCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
+  const cooldownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- stops the resend countdown when the form unmounts
+  useEffect(() => () => clearInterval(cooldownTimer.current ?? undefined), []);
+
+  const settings = options.data;
+  const unavailable =
+    settings !== null && (!settings.registrationEnabled || settings.captchaRequired);
+  const failed = (cause: Cause.Cause<unknown>) => {
+    if (failureReason(cause) === "register_unavailable") options.refresh();
+    setError(
+      failureReason(cause) === "network_error"
+        ? gt`Couldn't reach ${{ label }}. Check the network and the gateway address, then try again.`
+        : (loginError(cause) ?? gt`${{ label }} sign-up failed. Try again later.`),
+    );
+  };
+
+  const startCooldown = (seconds: number) => {
+    clearInterval(cooldownTimer.current ?? undefined);
+    setCooldown(seconds);
+    cooldownTimer.current = setInterval(() => {
+      setCooldown((left) => {
+        if (left > 1) return left - 1;
+        clearInterval(cooldownTimer.current ?? undefined);
+        return 0;
+      });
+    }, 1000);
+  };
+
+  const sendVerifyCode = async () => {
+    if (target === null) return;
+    setSending(true);
+    setError(null);
+    const result = await sendCode({ environmentId, input: { ...target, email: email.trim() } });
+    setSending(false);
+    if (result._tag !== "Success") {
+      failed(result.cause);
+      return;
+    }
+    startCooldown(result.value.countdownSeconds);
+  };
+
+  const submit = async () => {
+    if (target === null) return;
+    setBusy(true);
+    setError(null);
+    const result = await register({
+      environmentId,
+      input: {
+        ...target,
+        email: email.trim(),
+        password: Redacted.make(password),
+        ...(verifyCode.trim() === "" ? {} : { verifyCode: verifyCode.trim() }),
+        ...(invitationCode.trim() === "" ? {} : { invitationCode: invitationCode.trim() }),
+      },
+    });
+    setBusy(false);
+    if (result._tag !== "Success") {
+      failed(result.cause);
+      return;
+    }
+    setPassword("");
+    if (result.value._tag === "done") onDone(result.value.configured);
+  };
+
+  if (target !== null && (unavailable || options.error !== null)) {
+    return (
+      <div className="space-y-2 text-xs text-muted-foreground">
+        <div>
+          {settings === null
+            ? gt`Couldn't read ${{ label }}'s sign-up form. Create your account on its page, then sign in here.`
+            : !settings.registrationEnabled
+              ? gt`${{ label }} isn't accepting new accounts right now.`
+              : gt`${{ label }} asks for a human check to sign up. Create your account on its page, then sign in here.`}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {settings !== null && !settings.registrationEnabled ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void ensureLocalApi().shell.openExternal(settings?.registerUrl ?? registerUrl)
+              }
+            >
+              <ExternalLinkIcon aria-hidden />
+              {gt`Open sign-up page`}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost-muted" onClick={onSignIn}>
+            {gt`I have an account`}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const emailValid = /^[^\s@]+@[^\s@]+$/u.test(email.trim());
+  const canSubmit =
+    !busy &&
+    target !== null &&
+    settings !== null &&
+    emailValid &&
+    password.length >= 6 &&
+    (!settings.emailVerifyRequired || verifyCode.trim() !== "") &&
+    (!settings.invitationCodeRequired || invitationCode.trim() !== "");
+
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSubmit) void submit();
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          className="min-w-40 flex-1"
+          type="email"
+          placeholder={gt`Email`}
+          aria-label={gt`Email`}
+          autoComplete="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          disabled={busy}
+        />
+        <Input
+          className="min-w-40 flex-1"
+          type="password"
+          placeholder={gt`Password (6+ characters)`}
+          aria-label={gt`Password`}
+          autoComplete="new-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          disabled={busy}
+        />
+      </div>
+      {settings?.emailVerifyRequired || settings?.invitationCodeRequired ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {settings.emailVerifyRequired ? (
+            <>
+              <Input
+                className="w-36"
+                placeholder={gt`Email code`}
+                aria-label={gt`Email verification code`}
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                maxLength={32}
+                value={verifyCode}
+                onChange={(event) => setVerifyCode(event.target.value)}
+                disabled={busy}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || sending || cooldown > 0 || !emailValid}
+                onClick={() => void sendVerifyCode()}
+              >
+                {cooldown > 0
+                  ? gt`Resend in ${{ seconds: cooldown }}s`
+                  : sending
+                    ? gt`Sending…`
+                    : gt`Send code`}
+              </Button>
+            </>
+          ) : null}
+          {settings.invitationCodeRequired ? (
+            <Input
+              className="min-w-40 flex-1"
+              placeholder={gt`Invitation code`}
+              aria-label={gt`Invitation code`}
+              autoComplete="off"
+              spellCheck={false}
+              value={invitationCode}
+              onChange={(event) => setInvitationCode(event.target.value)}
+              disabled={busy}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" disabled={!canSubmit}>
+          {busy ? gt`Creating account…` : gt`Create account`}
+        </Button>
+        {cooldown > 0 ? (
+          <span className="text-xs text-muted-foreground">
+            {gt`Check ${{ email: email.trim() }} for the code.`}
+          </span>
+        ) : null}
+      </div>
+      {error ? <div className="text-xs text-destructive">{error}</div> : null}
+    </form>
   );
 }

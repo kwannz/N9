@@ -34,6 +34,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverNoexpLogout]: AuthProvidersManageScope,
   [WS_METHODS.serverGatewayDeviceStart]: AuthProvidersManageScope,
   [WS_METHODS.serverGatewayDevicePoll]: AuthProvidersManageScope,
+  [WS_METHODS.serverGatewaySendVerifyCode]: AuthProvidersManageScope,
+  [WS_METHODS.serverGatewayRegister]: AuthProvidersManageScope,
   // Global AGENTS.md and CLAUDE.md steer every agent session on this machine.
   [WS_METHODS.serverWriteGlobalInstructions]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.

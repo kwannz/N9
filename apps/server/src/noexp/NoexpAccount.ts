@@ -1,7 +1,7 @@
-// 职责：网关账号（NOEXP、Berserk）密码登录、浏览器设备授权或粘贴密钥配置 `<网关>-*` 实例、退出停用、读余额、重列模型。
+// 职责：网关账号（NOEXP、Berserk）密码登录、邮箱注册、浏览器设备授权或粘贴密钥配置 `<网关>-*` 实例、退出停用、读余额、重列模型。
 // 边界：网关 HTTP 只在这里；映射与合并规则在 noexpInstances.ts；模型探测复用 relayModelDiscovery。
-// 不变量：密码/JWT 只活在本次调用内存、结束总会注销 JWT；只新建、从不删除网关密钥；
-// 返回值与日志里从不出现 API 密钥。
+// 不变量：密码/JWT 只活在本次调用内存、结束总会注销 JWT；只新建、从不删除网关密钥，按稳定名复用；
+// 没有分组接口的网关（berserkserver）落在唯一隐式分组；返回值与日志里从不出现 API 密钥。
 import {
   CustomModelSetting,
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
@@ -14,6 +14,11 @@ import {
   type GatewayDevicePollResult,
   type GatewayDeviceStartInput,
   type GatewayDeviceStartResult,
+  type GatewayRegisterInput,
+  type GatewayRegisterOptions,
+  type GatewayRegisterOptionsInput,
+  type GatewaySendVerifyCodeInput,
+  type GatewaySendVerifyCodeResult,
   isSecretReference,
   type NoexpGroupStatus,
   type NoexpKeyLoginInput,
@@ -37,6 +42,7 @@ import { resolveServerBackgroundActivitySettings } from "@n9tools/shared/backgro
 import * as NodeOS from "node:os";
 
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -128,6 +134,18 @@ const ApiKey = Schema.Struct({
   status: Schema.optionalKey(Schema.String),
 });
 const ApiKeyPage = Schema.Struct({ items: Schema.NullOr(Schema.Array(ApiKey)) });
+/** berserkserver has no groups: one implicit OpenAI-compatible group, keys created without `group_id`. */
+const IMPLICIT_GROUPS: typeof Groups.Type = [{ id: 1, name: "DeepSeek", platform: "deepseek" }];
+/** `GET /api/v1/settings/public` fields the sign-up form depends on; absent means off. */
+const PublicSettings = Schema.Struct({
+  registration_enabled: Schema.optionalKey(Schema.Boolean),
+  email_verify_enabled: Schema.optionalKey(Schema.Boolean),
+  invitation_code_enabled: Schema.optionalKey(Schema.Boolean),
+  turnstile_enabled: Schema.optionalKey(Schema.Boolean),
+  tencent_captcha_enabled: Schema.optionalKey(Schema.Boolean),
+  aliyun_captcha_enabled: Schema.optionalKey(Schema.Boolean),
+});
+const SentVerifyCode = Schema.Struct({ countdown: Schema.optionalKey(Schema.Number) });
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Envelope));
 
@@ -191,6 +209,17 @@ export class NoexpAccount extends Context.Service<
     readonly devicePoll: (
       input: GatewayDevicePollInput,
     ) => Effect.Effect<GatewayDevicePollResult, NoexpLoginError | ServerSettingsError>;
+    /** Reads the gateway's public settings: whether sign-up is open and what its form needs. */
+    readonly registerOptions: (
+      input: GatewayRegisterOptionsInput,
+    ) => Effect.Effect<GatewayRegisterOptions, NoexpLoginError>;
+    readonly sendVerifyCode: (
+      input: GatewaySendVerifyCodeInput,
+    ) => Effect.Effect<GatewaySendVerifyCodeResult, NoexpLoginError>;
+    /** Creates the account, then configures it exactly as a password sign-in. */
+    readonly register: (
+      input: GatewayRegisterInput,
+    ) => Effect.Effect<NoexpLoginResult, NoexpLoginError | ServerSettingsError>;
     readonly logout: (
       gateway?: GatewayAccountId,
     ) => Effect.Effect<
@@ -223,6 +252,7 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
   const discoveryContext = yield* Effect.context<
     ServerSettingsService | SecretResolver.SecretResolver
   >();
+  const random = yield* SecureRandom.SecureRandom;
   const fetchFn = options.fetch ?? globalThis.fetch;
   const discoveryOptions = options.fetch === undefined ? {} : { fetch: options.fetch };
 
@@ -247,7 +277,14 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
       target: Target,
       schema: Schema.Decoder<A>,
       path: string,
-      init: { readonly method?: string; readonly token?: string; readonly body?: unknown },
+      init: {
+        readonly method?: string;
+        readonly token?: string;
+        readonly body?: unknown;
+        readonly idempotencyKey?: string;
+        /** Returned as is when the gateway has no such route (HTTP 404/405). */
+        readonly missing?: A;
+      },
       rejected?: NoexpLoginFailureReason,
     ) {
       const body =
@@ -262,6 +299,9 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
               accept: "application/json",
               ...(init.body === undefined ? {} : { "content-type": "application/json" }),
               ...(init.token === undefined ? {} : { authorization: `Bearer ${init.token}` }),
+              ...(init.idempotencyKey === undefined
+                ? {}
+                : { "idempotency-key": init.idempotencyKey }),
             },
             ...(body === undefined ? {} : { body }),
           }),
@@ -271,6 +311,9 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
             `Could not reach ${target.label}: ${cause instanceof Error ? cause.message : String(cause)}`,
           ),
       });
+      if ((response.status === 404 || response.status === 405) && init.missing !== undefined) {
+        return init.missing;
+      }
       const text = yield* Effect.tryPromise({
         try: () => response.text(),
         catch: () =>
@@ -315,26 +358,31 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
     target: Target,
     token: string,
     group: { readonly id: number; readonly name: string },
+    implicit: boolean,
   ) {
     const name = `${KEY_NAME_PREFIX}${group.name}`;
     const page = yield* call(
       target,
       ApiKeyPage,
-      `/api/v1/keys?page=1&page_size=100&group_id=${group.id}`,
+      implicit
+        ? `/api/v1/keys?page=1&page_size=100&search=${encodeURIComponent(name)}`
+        : `/api/v1/keys?page=1&page_size=100&group_id=${group.id}`,
       { token },
     );
     const existing = (page.items ?? []).find(
       (key) =>
         key.name === name &&
-        key.group_id === group.id &&
+        (implicit || key.group_id === group.id) &&
         (key.status ?? "active") === "active" &&
         key.key.length > 0,
     );
     if (existing !== undefined) return existing.key;
+    // berserkserver refuses a key creation without an Idempotency-Key header.
     const created = yield* call(target, ApiKey, "/api/v1/keys", {
       method: "POST",
       token,
-      body: { name, group_id: group.id },
+      idempotencyKey: yield* random.uuidV4(),
+      body: implicit ? { name } : { name, group_id: group.id },
     });
     return created.key;
   });
@@ -450,7 +498,11 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
   });
 
   const configure = Effect.fn("NoexpAccount.configure")(function* (target: Target, token: string) {
-    const groups = yield* call(target, Groups, "/api/v1/groups/available", { token });
+    const groups = yield* call(target, Groups, "/api/v1/groups/available", {
+      token,
+      missing: IMPLICIT_GROUPS,
+    });
+    const implicit = groups === IMPLICIT_GROUPS;
     const skipped: NoexpSkippedGroup[] = [];
     const accesses = yield* Effect.forEach(
       groups,
@@ -465,7 +517,7 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
             });
             return [];
           }
-          const apiKey = yield* keyFor(target, token, group);
+          const apiKey = yield* keyFor(target, token, group, implicit);
           const discovered = yield* discoverProviderModels(
             {
               protocol: plan.protocol,
@@ -600,6 +652,65 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
         : ({ _tag: "expired" } as const);
     }
     return yield* signedIn(target, token, "");
+  });
+
+  const registerOptions = Effect.fn("NoexpAccount.registerOptions")(function* (
+    input: GatewayRegisterOptionsInput,
+  ) {
+    const target = targetOf(input);
+    const settings = yield* call(target, PublicSettings, "/api/v1/settings/public", {});
+    return {
+      registrationEnabled: settings.registration_enabled === true,
+      emailVerifyRequired: settings.email_verify_enabled === true,
+      invitationCodeRequired: settings.invitation_code_enabled === true,
+      captchaRequired:
+        settings.turnstile_enabled === true ||
+        settings.tencent_captcha_enabled === true ||
+        settings.aliyun_captcha_enabled === true,
+      registerUrl: `${target.origin}/register`,
+    } satisfies GatewayRegisterOptions;
+  });
+
+  /** Closed or captcha-guarded sign-up fails before N9 sends anything the gateway would refuse. */
+  const requireOpenRegistration = Effect.fn("NoexpAccount.requireOpenRegistration")(function* (
+    input: GatewayRegisterOptionsInput,
+  ) {
+    const options = yield* registerOptions(input);
+    if (!options.registrationEnabled || options.captchaRequired) {
+      return yield* fail(
+        "register_unavailable",
+        options.registrationEnabled
+          ? `${targetOf(input).label} asks for a captcha to sign up. Create the account on its page.`
+          : `${targetOf(input).label} is not accepting new accounts.`,
+      );
+    }
+    return options;
+  });
+
+  const sendVerifyCode = Effect.fn("NoexpAccount.sendVerifyCode")(function* (
+    input: GatewaySendVerifyCodeInput,
+  ) {
+    yield* requireOpenRegistration(input);
+    const sent = yield* call(targetOf(input), SentVerifyCode, "/api/v1/auth/send-verify-code", {
+      method: "POST",
+      body: { email: input.email },
+    });
+    return { countdownSeconds: Math.max(0, Math.round(sent.countdown ?? 60)) };
+  });
+
+  const register = Effect.fn("NoexpAccount.register")(function* (input: GatewayRegisterInput) {
+    yield* requireOpenRegistration(input);
+    const target = targetOf(input);
+    const session = yield* call(target, Session, "/api/v1/auth/register", {
+      method: "POST",
+      body: {
+        email: input.email,
+        password: Redacted.value(input.password),
+        ...(input.verifyCode === undefined ? {} : { verify_code: input.verifyCode }),
+        ...(input.invitationCode === undefined ? {} : { invitation_code: input.invitationCode }),
+      },
+    });
+    return yield* signedIn(target, session, input.email);
   });
 
   /** 一次 `/models` 定不了协议：先按 OpenAI 列，网关不认再按 Anthropic 列。 */
@@ -929,6 +1040,9 @@ export const make = Effect.fn("NoexpAccount.make")(function* (options: NoexpAcco
     login,
     deviceStart,
     devicePoll,
+    registerOptions,
+    sendVerifyCode,
+    register,
     keyLogin,
     logout,
     status,
