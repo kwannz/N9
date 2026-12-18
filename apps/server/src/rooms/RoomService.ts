@@ -2380,6 +2380,7 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
       for (const existingScratch of existingScratchRows) {
         if (isPendingSyntheticThreadId(existingScratch.thread_id)) continue;
         const existingThreadId = ThreadId.make(existingScratch.thread_id);
+        if (yield* isTombstonedThread(existingThreadId)) continue;
         const shell = yield* threadShell(existingThreadId);
         if (shell === null || shell.deletedAt === null) {
           return {
@@ -2576,6 +2577,7 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
       const reservedAt = yield* nowIso;
       yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          let createDispatched = false;
           const previousBinding = yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -2617,34 +2619,62 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
             )
             .pipe(Effect.mapError(toRoomError("record a member's folder thread")));
           const rollbackReservation = Effect.uninterruptible(
-            sql
-              .withTransaction(
-                previousBinding === null
-                  ? sql`
-                      DELETE FROM room_instance_threads
-                      WHERE room_id = ${loaded.room.id}
-                        AND instance_id = ${member.memberId}
-                        AND project_id = ${placement.projectId}
-                        AND thread_id = ${targetThreadId}
-                    `
-                  : sql`
-                      UPDATE room_instance_threads
-                      SET
-                        binding_kind = ${previousBinding.binding_kind},
-                        binding_status = ${previousBinding.binding_status},
-                        thread_id = ${previousBinding.thread_id},
-                        scratch_dir = ${previousBinding.scratch_dir},
-                        created_at = ${previousBinding.created_at}
-                      WHERE room_id = ${loaded.room.id}
-                        AND instance_id = ${member.memberId}
-                        AND project_id = ${placement.projectId}
-                        AND thread_id = ${targetThreadId}
-                    `,
-              )
-              .pipe(Effect.ignore),
+            Effect.gen(function* () {
+              const tombstonedAt = yield* nowIso;
+              yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    if (previousBinding === null) {
+                      yield* sql`
+                        DELETE FROM room_instance_threads
+                        WHERE room_id = ${loaded.room.id}
+                          AND instance_id = ${member.memberId}
+                          AND project_id = ${placement.projectId}
+                          AND thread_id = ${targetThreadId}
+                      `;
+                    } else {
+                      yield* sql`
+                        UPDATE room_instance_threads
+                        SET
+                          binding_kind = ${previousBinding.binding_kind},
+                          binding_status = ${previousBinding.binding_status},
+                          thread_id = ${previousBinding.thread_id},
+                          scratch_dir = ${previousBinding.scratch_dir},
+                          created_at = ${previousBinding.created_at}
+                        WHERE room_id = ${loaded.room.id}
+                          AND instance_id = ${member.memberId}
+                          AND project_id = ${placement.projectId}
+                          AND thread_id = ${targetThreadId}
+                      `;
+                    }
+                    if (createDispatched && previousBinding?.thread_id !== targetThreadId) {
+                      yield* sql`
+                        INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                          thread_id, room_id, instance_id, deleted_at
+                        ) VALUES (
+                          ${targetThreadId}, ${loaded.room.id}, ${member.memberId}, ${tombstonedAt}
+                        )
+                      `;
+                    }
+                  }),
+                )
+                .pipe(Effect.ignore);
+              if (createDispatched && previousBinding?.thread_id !== targetThreadId) {
+                yield* threads
+                  .dispatch({
+                    type: "thread.delete",
+                    commandId: CommandId.make(
+                      `room-member-thread-cleanup:${yield* random.uuidV4()}`,
+                    ),
+                    threadId: targetThreadId,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            }),
           );
           yield* Effect.gen(function* () {
             if (placement.create !== null) {
+              createDispatched = true;
               yield* restore(
                 threads.dispatch({
                   type: "thread.create",
@@ -4244,24 +4274,46 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
           // Reserve room_member_instances + room_instance_threads BEFORE thread.create so
           // RoomAccessPolicy treats the new thread as an active room member from creation time,
           // and roll back uninterruptibly on failure, defect, or fiber interruption.
+          let createDispatched = false;
           const rollbackReservedMember = Effect.uninterruptible(
-            sql
-              .withTransaction(
-                Effect.gen(function* () {
-                  yield* sql`
-                    DELETE FROM room_instance_threads
-                    WHERE room_id = ${input.roomId}
-                      AND instance_id = ${instanceId}
-                      AND thread_id = ${newThreadId}
-                  `;
-                  yield* sql`
-                    DELETE FROM room_member_instances
-                    WHERE room_id = ${input.roomId}
-                      AND instance_id = ${instanceId}
-                  `;
-                }),
-              )
-              .pipe(Effect.ignore),
+            Effect.gen(function* () {
+              const tombstonedAt = yield* nowIso;
+              yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    yield* sql`
+                      DELETE FROM room_instance_threads
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${instanceId}
+                        AND thread_id = ${newThreadId}
+                    `;
+                    yield* sql`
+                      DELETE FROM room_member_instances
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${instanceId}
+                    `;
+                    if (createDispatched) {
+                      yield* sql`
+                        INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                          thread_id, room_id, instance_id, deleted_at
+                        ) VALUES (
+                          ${newThreadId}, ${input.roomId}, ${instanceId}, ${tombstonedAt}
+                        )
+                      `;
+                    }
+                  }),
+                )
+                .pipe(Effect.ignore);
+              if (createDispatched) {
+                yield* threads
+                  .dispatch({
+                    type: "thread.delete",
+                    commandId: CommandId.make(`room-member-cleanup:${yield* random.uuidV4()}`),
+                    threadId: newThreadId,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            }),
           );
           yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
@@ -4298,50 +4350,32 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
                     isRoomError(e) ? e : toRoomError("reserve a room member")(e),
                   ),
                 );
-              const commandId = CommandId.make(`room-member:${yield* random.uuidV4()}`);
-              yield* restore(
-                threads.dispatch({
-                  type: "thread.create",
-                  createdBy: "user",
-                  creationSource: "server",
-                  commandId,
-                  threadId: newThreadId,
-                  projectId: boundProjectId,
-                  title: `${bot.name} · ${loaded.room.name}`,
-                  titleRenamed: true,
-                  modelSelection,
-                  runtimeMode,
-                  interactionMode: "default",
-                  branch: hostShell?.branch ?? null,
-                  worktreePath: isZeroFolder ? scratchDir : (hostShell?.worktreePath ?? null),
-                }),
-              ).pipe(
-                Effect.onError(() => rollbackReservedMember),
-                Effect.mapError(toRoomError("create a member thread")),
-              );
-              yield* sql`
-                UPDATE rooms
-                SET route_generation = route_generation + 1, updated_at = ${now}
-                WHERE room_id = ${input.roomId}
-              `.pipe(
-                Effect.mapError(toRoomError("add a room member")),
-                Effect.onError(() =>
-                  Effect.uninterruptible(
-                    Effect.gen(function* () {
-                      yield* rollbackReservedMember;
-                      yield* threads
-                        .dispatch({
-                          type: "thread.delete",
-                          commandId: CommandId.make(
-                            `room-member-cleanup:${yield* random.uuidV4()}`,
-                          ),
-                          threadId: newThreadId,
-                        })
-                        .pipe(Effect.ignore);
-                    }),
-                  ),
-                ),
-              );
+              yield* Effect.gen(function* () {
+                const commandId = CommandId.make(`room-member:${yield* random.uuidV4()}`);
+                createDispatched = true;
+                yield* restore(
+                  threads.dispatch({
+                    type: "thread.create",
+                    createdBy: "user",
+                    creationSource: "server",
+                    commandId,
+                    threadId: newThreadId,
+                    projectId: boundProjectId,
+                    title: `${bot.name} · ${loaded.room.name}`,
+                    titleRenamed: true,
+                    modelSelection,
+                    runtimeMode,
+                    interactionMode: "default",
+                    branch: hostShell?.branch ?? null,
+                    worktreePath: isZeroFolder ? scratchDir : (hostShell?.worktreePath ?? null),
+                  }),
+                ).pipe(Effect.mapError(toRoomError("create a member thread")));
+                yield* sql`
+                  UPDATE rooms
+                  SET route_generation = route_generation + 1, updated_at = ${now}
+                  WHERE room_id = ${input.roomId}
+                `.pipe(Effect.mapError(toRoomError("add a room member")));
+              }).pipe(Effect.onError(() => rollbackReservedMember));
             }),
           );
         } else {
