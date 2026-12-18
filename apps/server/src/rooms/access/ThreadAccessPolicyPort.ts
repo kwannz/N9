@@ -32,7 +32,7 @@ export type ThreadAccessResolution =
       readonly allowedFolders: ReadonlyMap<ProjectId, RoomFolderAccessMode>;
       readonly isScratchZeroFolder: boolean;
       /** Exact projectId bound to this thread row (enforced for 0-folder scratch threads). */
-      readonly boundProjectId?: ProjectId;
+      readonly boundProjectId: ProjectId;
       /** Per-thread isolated scratch root for 0-folder members; required to validate non-null worktreePath. */
       readonly scratchDir?: string;
       readonly allowMcp: boolean;
@@ -191,7 +191,7 @@ export function evaluateRoomThreadAccessPolicy(input: {
       };
     case "active_room_member": {
       if (access.isScratchZeroFolder) {
-        if (access.boundProjectId !== undefined && projectId !== access.boundProjectId) {
+        if (projectId !== access.boundProjectId) {
           return {
             kind: "denied",
             reason: "folder_not_allowed",

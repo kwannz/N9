@@ -360,6 +360,7 @@ import * as BotTemplateService from "./bots/BotTemplateService.ts";
 import { authorizeRoomAction, CurrentCaller } from "./rooms/access/RoomManagementGuard.ts";
 import * as RoomMemberService from "./rooms/RoomMemberService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
+import * as RoomWriteLock from "./rooms/RoomWriteLock.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -5841,6 +5842,8 @@ export const layer = Layer.unwrap(
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const rooms = yield* RoomService.RoomService;
     const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
+    const roomWriteLockOption = yield* Effect.serviceOption(RoomWriteLock.RoomWriteLock);
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
     const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -5850,6 +5853,20 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const sharedRoomWriteLock = Option.getOrElse(roomWriteLockOption, () =>
+      RoomWriteLock.makeRoomWriteLock(),
+    );
+    const roomMembersLayer = Option.isSome(roomMembersOption)
+      ? Layer.succeed(RoomMemberService.RoomMemberService, roomMembersOption.value)
+      : RoomMemberService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(SqlClient.SqlClient, sql),
+              Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+              Layer.succeed(RoomWriteLock.RoomWriteLock, sharedRoomWriteLock),
+            ),
+          ),
+        );
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -5972,14 +5989,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
               Layer.provide(
-                Layer.merge(
-                  Layer.succeed(RoomService.RoomService, rooms),
-                  Option.isSome(roomMembersOption)
-                    ? Layer.succeed(RoomMemberService.RoomMemberService, roomMembersOption.value)
-                    : RoomMemberService.layer.pipe(
-                        Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-                      ),
-                ),
+                Layer.merge(Layer.succeed(RoomService.RoomService, rooms), roomMembersLayer),
               ),
               Layer.provide(
                 Option.isSome(botTemplatesOption)

@@ -155,6 +155,11 @@ const tableExists = (sql: SqlClient.SqlClient, name: string) =>
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${name}
   `.pipe(Effect.map((rows) => rows.length > 0));
 
+const triggerExists = (sql: SqlClient.SqlClient, name: string) =>
+  sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ${name}
+  `.pipe(Effect.map((rows) => rows.length > 0));
+
 const columnExists = (sql: SqlClient.SqlClient, table: string, column: string) =>
   sql<{ readonly name: string }>`
     SELECT name FROM pragma_table_info(${table}) WHERE name = ${column}
@@ -164,29 +169,35 @@ const ensureUniqueTemplateName = Effect.fn("F017.ensureUniqueTemplateName")(func
   sql: SqlClient.SqlClient,
   baseName: string,
   safeBotId: string,
+  excludeTemplateId?: string,
 ) {
+  const hasCollision = (nameKey: string) =>
+    excludeTemplateId === undefined
+      ? sql<{ readonly template_id: string }>`
+          SELECT template_id
+          FROM bot_templates
+          WHERE name_key = ${nameKey} AND status <> 'deleted'
+          LIMIT 1
+        `.pipe(Effect.map((rows) => rows.length > 0))
+      : sql<{ readonly template_id: string }>`
+          SELECT template_id
+          FROM bot_templates
+          WHERE name_key = ${nameKey}
+            AND status <> 'deleted'
+            AND template_id <> ${excludeTemplateId}
+          LIMIT 1
+        `.pipe(Effect.map((rows) => rows.length > 0));
+
   let resolvedName = baseName;
   let resolvedNameKey = resolvedName.toLowerCase();
-  const firstCollision = yield* sql<{ readonly template_id: string }>`
-    SELECT template_id
-    FROM bot_templates
-    WHERE name_key = ${resolvedNameKey} AND status <> 'deleted'
-    LIMIT 1
-  `;
-  if (firstCollision.length === 0) {
+  if (!(yield* hasCollision(resolvedNameKey))) {
     return { resolvedName, resolvedNameKey };
   }
   resolvedName = `${baseName} (${safeBotId})`;
   resolvedNameKey = resolvedName.toLowerCase();
   let suffix = 2;
   while (true) {
-    const collision = yield* sql<{ readonly template_id: string }>`
-      SELECT template_id
-      FROM bot_templates
-      WHERE name_key = ${resolvedNameKey} AND status <> 'deleted'
-      LIMIT 1
-    `;
-    if (collision.length === 0) {
+    if (!(yield* hasCollision(resolvedNameKey))) {
       return { resolvedName, resolvedNameKey };
     }
     resolvedName = `${baseName} (${safeBotId}) #${suffix}`;
@@ -195,16 +206,158 @@ const ensureUniqueTemplateName = Effect.fn("F017.ensureUniqueTemplateName")(func
   }
 });
 
+const createTimelineTrigger = (sql: SqlClient.SqlClient) => sql`
+  CREATE TRIGGER room_timeline_message_updated
+  AFTER INSERT ON orchestration_events
+  WHEN NEW.application_event_version = 2
+    AND NEW.event_type = 'message.updated'
+    AND json_valid(NEW.payload_json)
+    AND (
+      EXISTS (
+        SELECT 1
+        FROM room_instance_threads rit
+        JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
+        WHERE rit.thread_id = NEW.stream_id
+          AND rit.binding_status = 'active'
+          AND rmi.status <> 'removed'
+      )
+      OR EXISTS (
+        SELECT 1 FROM rooms r WHERE r.host_thread_id = NEW.stream_id
+      )
+    )
+  BEGIN
+    INSERT OR IGNORE INTO room_timeline_run_owners (thread_id, run_id, room_id, created_at)
+    SELECT NEW.stream_id, json_extract(NEW.payload_json, '$.runId'), marker.room_id, NEW.occurred_at
+    FROM (
+      SELECT json_extract(record.value, '$.payload.roomId') AS room_id
+      FROM json_each(NEW.payload_json, '$.context.records') AS record
+      WHERE json_extract(record.value, '$.kind') = 'n9-room'
+      LIMIT 1
+    ) AS marker
+    WHERE marker.room_id IS NOT NULL
+      AND json_extract(NEW.payload_json, '$.runId') IS NOT NULL
+      AND json_extract(NEW.payload_json, '$.role') <> 'assistant'
+      AND (
+        EXISTS (
+          SELECT 1
+          FROM room_instance_threads rit
+          JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
+          WHERE rit.room_id = marker.room_id
+            AND rit.thread_id = NEW.stream_id
+            AND rit.binding_status = 'active'
+            AND rmi.status <> 'removed'
+        )
+        OR EXISTS (
+          SELECT 1 FROM rooms r
+          WHERE r.room_id = marker.room_id AND r.host_thread_id = NEW.stream_id
+        )
+      );
+
+    INSERT INTO room_timeline_messages (
+      room_id, message_id, thread_id, run_id, role, source_message_id, instance_id, author_json, event_sequence, created_at
+    )
+    SELECT
+      COALESCE(owner.room_id, marker.room_id),
+      json_extract(NEW.payload_json, '$.id'),
+      NEW.stream_id,
+      json_extract(NEW.payload_json, '$.runId'),
+      json_extract(NEW.payload_json, '$.role'),
+      CASE
+        WHEN json_extract(NEW.payload_json, '$.role') = 'assistant' THEN NULL
+        ELSE marker.source_message_id
+      END,
+      active_binding.instance_id,
+      CASE
+        WHEN json_extract(NEW.payload_json, '$.role') <> 'assistant' AND marker.author_json IS NOT NULL
+          THEN marker.author_json
+        WHEN active_binding.instance_id IS NOT NULL
+          THEN json_object(
+            'kind', 'bot',
+            'instanceId', active_binding.instance_id,
+            'templateId', active_binding.template_id,
+            'name', active_binding.display_name
+          )
+        ELSE json_object(
+          'kind', 'human',
+          'name', COALESCE(host_room.human_name, 'User')
+        )
+      END,
+      NEW.sequence,
+      COALESCE(json_extract(NEW.payload_json, '$.createdAt'), NEW.occurred_at)
+    FROM (SELECT 1) AS seed
+    LEFT JOIN (
+      SELECT
+        json_extract(record.value, '$.payload.roomId') AS room_id,
+        json_extract(record.value, '$.payload.sourceMessageId') AS source_message_id,
+        json_extract(record.value, '$.payload.author') AS author_json
+      FROM json_each(NEW.payload_json, '$.context.records') AS record
+      WHERE json_extract(record.value, '$.kind') = 'n9-room'
+      LIMIT 1
+    ) AS marker ON 1 = 1
+    LEFT JOIN room_timeline_run_owners owner
+      ON owner.thread_id = NEW.stream_id
+      AND owner.run_id = json_extract(NEW.payload_json, '$.runId')
+    LEFT JOIN (
+      SELECT rit.room_id, rit.instance_id, rmi.template_id, rmi.display_name
+      FROM room_instance_threads rit
+      JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
+      WHERE rit.thread_id = NEW.stream_id
+        AND rit.binding_status = 'active'
+        AND rmi.status <> 'removed'
+      LIMIT 1
+    ) AS active_binding
+      ON active_binding.room_id = COALESCE(owner.room_id, marker.room_id)
+    LEFT JOIN rooms host_room
+      ON host_room.room_id = COALESCE(owner.room_id, marker.room_id)
+      AND host_room.host_thread_id = NEW.stream_id
+    WHERE json_extract(NEW.payload_json, '$.id') IS NOT NULL
+      AND (
+        json_extract(NEW.payload_json, '$.role') <> 'assistant'
+        OR owner.room_id IS NOT NULL
+      )
+      AND COALESCE(owner.room_id, marker.room_id) IS NOT NULL
+      AND (active_binding.instance_id IS NOT NULL OR host_room.room_id IS NOT NULL)
+    ON CONFLICT(room_id, message_id) DO UPDATE SET
+      event_sequence = MIN(room_timeline_messages.event_sequence, excluded.event_sequence),
+      run_id = COALESCE(excluded.run_id, room_timeline_messages.run_id),
+      role = excluded.role,
+      source_message_id = COALESCE(excluded.source_message_id, room_timeline_messages.source_message_id),
+      instance_id = COALESCE(room_timeline_messages.instance_id, excluded.instance_id),
+      author_json = COALESCE(room_timeline_messages.author_json, excluded.author_json),
+      created_at = excluded.created_at;
+  END
+`;
+
+const verifyForeignKeys = Effect.fn("F017.verifyForeignKeys")(function* (sql: SqlClient.SqlClient) {
+  const fkViolations = yield* sql<{
+    readonly table: string;
+    readonly rowid: number;
+    readonly parent: string;
+    readonly fkid: number;
+  }>`PRAGMA foreign_key_check`;
+  if (fkViolations.length > 0) {
+    return yield* Effect.die(
+      new Error(
+        `F017 migration foreign_key_check failed with ${fkViolations.length} violation(s): ${encodeUnknownJson(fkViolations.slice(0, 5))}`,
+      ),
+    );
+  }
+});
+
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   // Idempotency check: if F017 tables already exist and rooms no longer carries legacy project_id,
-  // only verify trigger/FKs and exit cleanly.
+  // verify trigger presence and foreign-key integrity before exiting cleanly.
   const hasInstancesTable = yield* tableExists(sql, "room_member_instances");
   const roomsHasLegacyProjectId = (yield* tableExists(sql, "rooms"))
     ? yield* columnExists(sql, "rooms", "project_id")
     : false;
   if (hasInstancesTable && !roomsHasLegacyProjectId) {
+    if (!(yield* triggerExists(sql, "room_timeline_message_updated"))) {
+      yield* createTimelineTrigger(sql);
+    }
+    yield* verifyForeignKeys(sql);
     return;
   }
 
@@ -494,27 +647,51 @@ export default Effect.gen(function* () {
       `;
       if (existing.length > 0 && existing[0] !== undefined) {
         const cur = existing[0];
-        if (row.updated_at > cur.updated_at && legacyContentHash !== cur.content_hash) {
-          const nextVersion = cur.head_version + 1;
-          yield* sql`
-            INSERT INTO bot_template_versions (
-              template_id, version, spec_json, content_hash, change_note, created_at
-            )
-            VALUES (
-              ${templateId}, ${nextVersion}, ${legacySpecJson}, ${legacyContentHash},
-              'Catch-up edit migrated from legacy bot in F017', ${row.updated_at}
-            )
-          `;
+        const trimmedLegacyName = row.name.trim().length > 0 ? row.name.trim() : cur.name;
+        const specChanged = legacyContentHash !== cur.content_hash;
+        const nameChanged = row.name !== cur.name && trimmedLegacyName !== cur.name;
+        if ((specChanged || nameChanged) && row.updated_at >= cur.updated_at) {
+          let nextName = cur.name;
+          let nextNameKey = cur.name.toLowerCase();
+          if (nameChanged) {
+            const unique = yield* ensureUniqueTemplateName(
+              sql,
+              trimmedLegacyName,
+              safeBotId,
+              templateId,
+            );
+            nextName = unique.resolvedName;
+            nextNameKey = unique.resolvedNameKey;
+          }
+          let nextVersion = cur.head_version;
+          let nextSpecJson = cur.spec_json;
+          if (specChanged) {
+            nextVersion = cur.head_version + 1;
+            nextSpecJson = legacySpecJson;
+            yield* sql`
+              INSERT INTO bot_template_versions (
+                template_id, version, spec_json, content_hash, change_note, created_at
+              )
+              VALUES (
+                ${templateId}, ${nextVersion}, ${legacySpecJson}, ${legacyContentHash},
+                'Catch-up edit migrated from legacy bot in F017', ${row.updated_at}
+              )
+            `;
+          }
           yield* sql`
             UPDATE bot_templates
-            SET head_version = ${nextVersion}, updated_at = ${row.updated_at}
+            SET
+              head_version = ${nextVersion},
+              name = ${nextName},
+              name_key = ${nextNameKey},
+              updated_at = ${row.updated_at}
             WHERE template_id = ${templateId}
           `;
           botIdToTemplate.set(row.bot_id, {
             templateId,
             headVersion: nextVersion,
-            specJson: legacySpecJson,
-            name: cur.name,
+            specJson: nextSpecJson,
+            name: nextName,
           });
         } else {
           botIdToTemplate.set(row.bot_id, {
@@ -740,10 +917,10 @@ export default Effect.gen(function* () {
     const takenLower = new Set(existingNames.map((n) => n.display_name.toLowerCase()));
     if (takenLower.has(displayName.toLowerCase())) {
       let suffix = 2;
-      while (takenLower.has(`${baseDisplayName} (${suffix})`.toLowerCase())) {
+      while (takenLower.has(`${baseDisplayName} ${suffix}`.toLowerCase())) {
         suffix += 1;
       }
-      displayName = `${baseDisplayName} (${suffix})`;
+      displayName = `${baseDisplayName} ${suffix}`;
     }
     yield* sql`
       INSERT INTO room_member_instances (
@@ -1344,140 +1521,8 @@ export default Effect.gen(function* () {
   //    - Preserves F008/F010/F011 run-owner, source_message_id, and assistant-gating semantics.
   //    - Joins ONLY active room_instance_threads with non-removed room_member_instances (or active rooms.host_thread_id).
   //    - Locks historical author_json via COALESCE so later edits/renames never mutate snapshots.
-  yield* sql`
-    CREATE TRIGGER room_timeline_message_updated
-    AFTER INSERT ON orchestration_events
-    WHEN NEW.application_event_version = 2
-      AND NEW.event_type = 'message.updated'
-      AND json_valid(NEW.payload_json)
-      AND (
-        EXISTS (
-          SELECT 1
-          FROM room_instance_threads rit
-          JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
-          WHERE rit.thread_id = NEW.stream_id
-            AND rit.binding_status = 'active'
-            AND rmi.status <> 'removed'
-        )
-        OR EXISTS (
-          SELECT 1 FROM rooms r WHERE r.host_thread_id = NEW.stream_id
-        )
-      )
-    BEGIN
-      INSERT OR IGNORE INTO room_timeline_run_owners (thread_id, run_id, room_id, created_at)
-      SELECT NEW.stream_id, json_extract(NEW.payload_json, '$.runId'), marker.room_id, NEW.occurred_at
-      FROM (
-        SELECT json_extract(record.value, '$.payload.roomId') AS room_id
-        FROM json_each(NEW.payload_json, '$.context.records') AS record
-        WHERE json_extract(record.value, '$.kind') = 'n9-room'
-        LIMIT 1
-      ) AS marker
-      WHERE marker.room_id IS NOT NULL
-        AND json_extract(NEW.payload_json, '$.runId') IS NOT NULL
-        AND json_extract(NEW.payload_json, '$.role') <> 'assistant'
-        AND (
-          EXISTS (
-            SELECT 1
-            FROM room_instance_threads rit
-            JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
-            WHERE rit.room_id = marker.room_id
-              AND rit.thread_id = NEW.stream_id
-              AND rit.binding_status = 'active'
-              AND rmi.status <> 'removed'
-          )
-          OR EXISTS (
-            SELECT 1 FROM rooms r
-            WHERE r.room_id = marker.room_id AND r.host_thread_id = NEW.stream_id
-          )
-        );
-
-      INSERT INTO room_timeline_messages (
-        room_id, message_id, thread_id, run_id, role, source_message_id, instance_id, author_json, event_sequence, created_at
-      )
-      SELECT
-        COALESCE(owner.room_id, marker.room_id),
-        json_extract(NEW.payload_json, '$.id'),
-        NEW.stream_id,
-        json_extract(NEW.payload_json, '$.runId'),
-        json_extract(NEW.payload_json, '$.role'),
-        CASE
-          WHEN json_extract(NEW.payload_json, '$.role') = 'assistant' THEN NULL
-          ELSE marker.source_message_id
-        END,
-        active_binding.instance_id,
-        CASE
-          WHEN json_extract(NEW.payload_json, '$.role') <> 'assistant' AND marker.author_json IS NOT NULL
-            THEN marker.author_json
-          WHEN active_binding.instance_id IS NOT NULL
-            THEN json_object(
-              'kind', 'bot',
-              'instanceId', active_binding.instance_id,
-              'templateId', active_binding.template_id,
-              'name', active_binding.display_name
-            )
-          ELSE json_object(
-            'kind', 'human',
-            'name', COALESCE(host_room.human_name, 'User')
-          )
-        END,
-        NEW.sequence,
-        COALESCE(json_extract(NEW.payload_json, '$.createdAt'), NEW.occurred_at)
-      FROM (SELECT 1) AS seed
-      LEFT JOIN (
-        SELECT
-          json_extract(record.value, '$.payload.roomId') AS room_id,
-          json_extract(record.value, '$.payload.sourceMessageId') AS source_message_id,
-          json_extract(record.value, '$.payload.author') AS author_json
-        FROM json_each(NEW.payload_json, '$.context.records') AS record
-        WHERE json_extract(record.value, '$.kind') = 'n9-room'
-        LIMIT 1
-      ) AS marker ON 1 = 1
-      LEFT JOIN room_timeline_run_owners owner
-        ON owner.thread_id = NEW.stream_id
-        AND owner.run_id = json_extract(NEW.payload_json, '$.runId')
-      LEFT JOIN (
-        SELECT rit.room_id, rit.instance_id, rmi.template_id, rmi.display_name
-        FROM room_instance_threads rit
-        JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
-        WHERE rit.thread_id = NEW.stream_id
-          AND rit.binding_status = 'active'
-          AND rmi.status <> 'removed'
-        LIMIT 1
-      ) AS active_binding
-        ON active_binding.room_id = COALESCE(owner.room_id, marker.room_id)
-      LEFT JOIN rooms host_room
-        ON host_room.room_id = COALESCE(owner.room_id, marker.room_id)
-        AND host_room.host_thread_id = NEW.stream_id
-      WHERE json_extract(NEW.payload_json, '$.id') IS NOT NULL
-        AND (
-          json_extract(NEW.payload_json, '$.role') <> 'assistant'
-          OR owner.room_id IS NOT NULL
-        )
-        AND COALESCE(owner.room_id, marker.room_id) IS NOT NULL
-        AND (active_binding.instance_id IS NOT NULL OR host_room.room_id IS NOT NULL)
-      ON CONFLICT(room_id, message_id) DO UPDATE SET
-        event_sequence = MIN(room_timeline_messages.event_sequence, excluded.event_sequence),
-        run_id = COALESCE(excluded.run_id, room_timeline_messages.run_id),
-        role = excluded.role,
-        source_message_id = COALESCE(excluded.source_message_id, room_timeline_messages.source_message_id),
-        instance_id = COALESCE(room_timeline_messages.instance_id, excluded.instance_id),
-        author_json = COALESCE(room_timeline_messages.author_json, excluded.author_json),
-        created_at = excluded.created_at;
-    END
-  `;
+  yield* createTimelineTrigger(sql);
 
   // 7. Verify foreign key integrity across the migrated schema.
-  const fkViolations = yield* sql<{
-    readonly table: string;
-    readonly rowid: number;
-    readonly parent: string;
-    readonly fkid: number;
-  }>`PRAGMA foreign_key_check`;
-  if (fkViolations.length > 0) {
-    return yield* Effect.die(
-      new Error(
-        `F017 migration foreign_key_check failed with ${fkViolations.length} violation(s): ${encodeUnknownJson(fkViolations.slice(0, 5))}`,
-      ),
-    );
-  }
+  yield* verifyForeignKeys(sql);
 });

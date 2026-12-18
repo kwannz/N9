@@ -16,18 +16,34 @@ export class RoomWriteLock extends Context.Service<RoomWriteLock, RoomWriteLockS
   "n9/rooms/RoomWriteLock",
 ) {}
 
+interface LockEntry {
+  readonly semaphore: Semaphore.Semaphore;
+  activeCount: number;
+}
+
 export const makeRoomWriteLock = (): RoomWriteLockShape => {
-  const semaphores = new Map<string, Semaphore.Semaphore>();
-  const getSemaphore = (roomId: string): Semaphore.Semaphore => {
-    let semaphore = semaphores.get(roomId);
-    if (semaphore === undefined) {
-      semaphore = Semaphore.makeUnsafe(1);
-      semaphores.set(roomId, semaphore);
-    }
-    return semaphore;
-  };
+  const entries = new Map<string, LockEntry>();
   return {
-    withRoomWrite: (roomId, effect) => getSemaphore(roomId).withPermits(1)(effect),
+    withRoomWrite: (roomId, effect) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          let entry = entries.get(roomId);
+          if (entry === undefined) {
+            entry = { semaphore: Semaphore.makeUnsafe(1), activeCount: 0 };
+            entries.set(roomId, entry);
+          }
+          entry.activeCount += 1;
+          return entry;
+        }),
+        (entry) => entry.semaphore.withPermits(1)(effect),
+        (entry) =>
+          Effect.sync(() => {
+            entry.activeCount -= 1;
+            if (entry.activeCount <= 0 && entries.get(roomId) === entry) {
+              entries.delete(roomId);
+            }
+          }),
+      ),
   };
 };
 

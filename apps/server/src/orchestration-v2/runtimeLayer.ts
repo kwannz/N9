@@ -469,7 +469,7 @@ const layerRoomRouter = Layer.effectDiscard(
 ).pipe(
   Layer.provideMerge(RoomService.layer),
   Layer.provideMerge(RoomMemberService.layer),
-  Layer.provide(RoomWriteLock.layer),
+  Layer.provideMerge(RoomWriteLock.layer),
   Layer.provide(layerManagedProjectFoldersProvided),
   Layer.provide(RoomAccessPolicy.layer),
   // The room service reads threads; provide its dependency here so the server layer's own

@@ -268,6 +268,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
                 [projectReadOnly, "read-only"],
               ]),
               isScratchZeroFolder: false,
+              boundProjectId: projectAllowed,
               allowMcp: true,
             },
           ],
@@ -280,6 +281,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
               effectiveRuntimeModeCeiling: "auto-accept-edits",
               allowedFolders: new Map([[projectAllowed, "read-write"]]),
               isScratchZeroFolder: false,
+              boundProjectId: projectAllowed,
               allowMcp: true,
             },
           ],
@@ -292,6 +294,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
               effectiveRuntimeModeCeiling: "full-access",
               allowedFolders: new Map([[projectAllowed, "read-write"]]),
               isScratchZeroFolder: false,
+              boundProjectId: projectDisallowed,
               allowMcp: true,
             },
           ],
@@ -304,6 +307,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
               effectiveRuntimeModeCeiling: "full-access",
               allowedFolders: new Map([[projectReadOnly, "read-only"]]),
               isScratchZeroFolder: false,
+              boundProjectId: projectReadOnly,
               allowMcp: true,
             },
           ],
@@ -316,6 +320,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
               effectiveRuntimeModeCeiling: "full-access",
               allowedFolders: new Map(),
               isScratchZeroFolder: true,
+              boundProjectId: projectDisallowed,
               scratchDir: "/tmp/scratch/thread-zero",
               allowMcp: false,
             },
@@ -329,6 +334,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
               effectiveRuntimeModeCeiling: "full-access",
               allowedFolders: new Map(),
               isScratchZeroFolder: true,
+              boundProjectId: projectDisallowed,
               scratchDir: "/tmp/scratch/thread-zero",
               allowMcp: false,
             },
@@ -442,6 +448,8 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
                 effectiveRuntimeModeCeiling: "full-access",
                 allowedFolders: new Map(),
                 isScratchZeroFolder: true,
+                boundProjectId:
+                  threadId === zeroMissingScratchAllowed.id ? projectAllowed : projectDisallowed,
                 allowMcp: false,
               });
             }
@@ -453,6 +461,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
                 effectiveRuntimeModeCeiling: "full-access",
                 allowedFolders: new Map(),
                 isScratchZeroFolder: true,
+                boundProjectId: projectAllowed,
                 scratchDir: "   ",
                 allowMcp: false,
               });
@@ -465,6 +474,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
                 effectiveRuntimeModeCeiling: "full-access",
                 allowedFolders: new Map(),
                 isScratchZeroFolder: true,
+                boundProjectId: projectDisallowed,
                 scratchDir: "/tmp/scratch/thread-zero-null",
                 allowMcp: false,
               });
@@ -535,6 +545,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
                     effectiveRuntimeModeCeiling: "full-access",
                     allowedFolders: new Map([[projectReadOnly, "read-only"]]),
                     isScratchZeroFolder: false,
+                    boundProjectId: threadId === roThread.id ? projectReadOnly : projectDisallowed,
                     allowMcp: true,
                   }
                 : { kind: "unmanaged" },
@@ -595,6 +606,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
                 effectiveRuntimeModeCeiling: "full-access",
                 allowedFolders: new Map(),
                 isScratchZeroFolder: true,
+                boundProjectId: projectAllowed,
                 allowMcp: false,
               });
             }
@@ -610,6 +622,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
                 effectiveRuntimeModeCeiling: "full-access",
                 allowedFolders: new Map(),
                 isScratchZeroFolder: true,
+                boundProjectId: projectAllowed,
                 scratchDir: "/tmp/scratch/ceiling-zero",
                 allowMcp: false,
               });
@@ -737,6 +750,7 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
             effectiveRuntimeModeCeiling: "full-access",
             allowedFolders: new Map([[projectReadOnly, "read-only"]]),
             isScratchZeroFolder: false,
+            boundProjectId: projectReadOnly,
             allowMcp: true,
           },
           threadId: ThreadId.make("thread:eval"),
@@ -814,6 +828,7 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
                 effectiveRuntimeModeCeiling: "full-access",
                 allowedFolders: new Map([[projectReadOnly, "read-only"]]),
                 isScratchZeroFolder: false,
+                boundProjectId: projectReadOnly,
                 allowMcp: true,
               });
             }
@@ -825,6 +840,7 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
                 effectiveRuntimeModeCeiling: "auto-accept-edits",
                 allowedFolders: new Map([[projectAllowed, "read-write"]]),
                 isScratchZeroFolder: false,
+                boundProjectId: projectAllowed,
                 allowMcp: true,
               });
             }
@@ -925,6 +941,7 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
                   effectiveRuntimeModeCeiling: "approval-required",
                   allowedFolders: new Map([[projectAllowed, "read-write"]]),
                   isScratchZeroFolder: false,
+                  boundProjectId: projectAllowed,
                   allowMcp: true,
                 })
               : port.resolveThreadAccess(threadId),
@@ -955,6 +972,7 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
                   effectiveRuntimeModeCeiling: "full-access",
                   allowedFolders: new Map(),
                   isScratchZeroFolder: false,
+                  boundProjectId: projectAllowed,
                   allowMcp: true,
                 })
               : port.resolveThreadAccess(threadId),
@@ -1213,6 +1231,7 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
               effectiveRuntimeModeCeiling: "full-access",
               allowedFolders: new Map([[projectReadOnly, "read-only"]]),
               isScratchZeroFolder: false,
+              boundProjectId: projectReadOnly,
               allowMcp: true,
             });
           }
@@ -1224,6 +1243,7 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
               effectiveRuntimeModeCeiling: "auto-accept-edits",
               allowedFolders: new Map([[projectAllowed, "read-write"]]),
               isScratchZeroFolder: false,
+              boundProjectId: projectAllowed,
               allowMcp: true,
             });
           }
@@ -1378,6 +1398,7 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
                 effectiveRuntimeModeCeiling: "full-access",
                 allowedFolders: new Map([[projectReadOnly, "read-only"]]),
                 isScratchZeroFolder: false,
+                boundProjectId: projectReadOnly,
                 allowMcp: true,
               })
             : Effect.succeed({ kind: "unmanaged" }),

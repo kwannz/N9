@@ -12,6 +12,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ROOM_ACTIONS,
+  RoomError,
   RoomMemberInstanceId,
   ThreadId,
   type ModelSelection,
@@ -52,6 +53,7 @@ import {
   ThreadAccessPolicyPort,
   evaluateRoomThreadAccessPolicy,
   isRealPathWithinRoot,
+  type ThreadAccessPolicyPortShape,
 } from "./access/ThreadAccessPolicyPort.ts";
 import { readInstanceNotes } from "./botNotes.ts";
 import * as RoomMemberService from "./RoomMemberService.ts";
@@ -81,7 +83,23 @@ const MODEL: ModelSelection = {
   model: "claude-sonnet-4-5",
 };
 
-const makeHarnessLayer = (stateDir: string) => {
+const makeHarnessLayer = (
+  stateDir: string,
+  hooks?: {
+    readonly onOrchestratorDispatch?: (command: {
+      readonly type: string;
+      readonly threadId?: ThreadId;
+      readonly runtimeMode?: string;
+      readonly stopDelegatedTasks?: boolean;
+    }) => Effect.Effect<void>;
+    readonly onThreadDispatch?: (command: {
+      readonly type: string;
+      readonly threadId?: ThreadId;
+      readonly runtimeMode?: string;
+      readonly stopDelegatedTasks?: boolean;
+    }) => Effect.Effect<void, RoomError>;
+  },
+) => {
   const sqliteLayer = SqlitePersistence.layerMemory;
   const scratchProjectId = ProjectId.make("proj-scratch-root");
   const scratchBaseDir = NodePath.join(stateDir, "managed-scratch");
@@ -122,6 +140,23 @@ const makeHarnessLayer = (stateDir: string) => {
     ProviderAdapterRegistry.layerFromAdapters([]),
     { databaseLayer: sqliteLayer, runEffectWorker: false },
   ).pipe(Layer.provide(accessPolicyLayer));
+  const instrumentedOrchestratorLayer =
+    hooks?.onOrchestratorDispatch === undefined
+      ? replayLayer
+      : Layer.effect(
+          Orchestrator.OrchestratorV2,
+          Effect.gen(function* () {
+            const base = yield* Orchestrator.OrchestratorV2;
+            return {
+              ...base,
+              dispatch: (command) =>
+                Effect.gen(function* () {
+                  yield* hooks.onOrchestratorDispatch!(command as never);
+                  return yield* base.dispatch(command);
+                }),
+            } satisfies Orchestrator.OrchestratorV2["Service"];
+          }),
+        ).pipe(Layer.provide(replayLayer));
   const workspaceFoldersLayer = Layer.succeed(WorkspaceFolders.WorkspaceFolders, {
     forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
     submodules: () => Effect.succeed([]),
@@ -166,7 +201,13 @@ const makeHarnessLayer = (stateDir: string) => {
     getThreadMessages: () => Effect.succeed([]),
     streamDomainEventsFrom: () => Stream.empty,
     dispatch: (command: unknown) =>
-      Effect.flatMap(Orchestrator.OrchestratorV2, (orch) => orch.dispatch(command as never)),
+      Effect.gen(function* () {
+        if (hooks?.onThreadDispatch !== undefined) {
+          yield* hooks.onThreadDispatch(command as never);
+        }
+        const orch = yield* Orchestrator.OrchestratorV2;
+        return yield* orch.dispatch(command as never);
+      }),
   } as never);
   const runtimePolicyLayer = RuntimePolicyV2.layerFromProjectStore.pipe(
     Layer.provide(
@@ -181,14 +222,14 @@ const makeHarnessLayer = (stateDir: string) => {
   );
   const templateLayer = BotTemplateService.layer.pipe(Layer.provide(sqliteLayer));
   const roomMemberLayer = RoomMemberService.layer.pipe(
-    Layer.provide(Layer.mergeAll(sqliteLayer, replayLayer, writeLockLayer)),
+    Layer.provide(Layer.mergeAll(sqliteLayer, instrumentedOrchestratorLayer, writeLockLayer)),
   );
   const roomServiceLayer = RoomService.layerWithOptions({ botsRootDir: null }).pipe(
     Layer.provide(
       Layer.mergeAll(
         sqliteLayer,
         secureRandomLayer,
-        replayLayer,
+        instrumentedOrchestratorLayer,
         threadMgmtLayer,
         providerLayer,
         settingsLayer,
@@ -207,6 +248,7 @@ const makeHarnessLayer = (stateDir: string) => {
     effectOutboxLayer,
     accessPolicyLayer,
     replayLayer,
+    instrumentedOrchestratorLayer,
     threadMgmtLayer,
     runtimePolicyLayer,
     templateLayer,
@@ -1107,6 +1149,605 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               })
               .pipe(Effect.result);
             assert.strictEqual(noteOnArchived._tag, "Failure");
+          }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+        } finally {
+          NodeFS.rmSync(work, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "R3 regression 1: updateInstance narrowing folderAccess to read-only then none stops/clamps/detaches mounted thread and allocates fresh scratch thread",
+    () =>
+      Effect.gen(function* () {
+        const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r3-narrow-"));
+        const repoA = NodePath.join(work, "repo-a");
+        NodeFS.mkdirSync(repoA, { recursive: true });
+        const dispatchedCommands: Array<{
+          readonly type: string;
+          readonly threadId?: ThreadId;
+          readonly runtimeMode?: string;
+          readonly stopDelegatedTasks?: boolean;
+        }> = [];
+        const layer = makeHarnessLayer(work, {
+          onOrchestratorDispatch: (cmd) =>
+            Effect.sync(() => {
+              dispatchedCommands.push({
+                type: cmd.type,
+                ...(cmd.threadId !== undefined ? { threadId: cmd.threadId } : {}),
+                ...(cmd.runtimeMode !== undefined ? { runtimeMode: cmd.runtimeMode } : {}),
+                ...(cmd.stopDelegatedTasks !== undefined
+                  ? { stopDelegatedTasks: cmd.stopDelegatedTasks }
+                  : {}),
+              });
+            }),
+        });
+
+        try {
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const templates = yield* BotTemplateService.BotTemplateService;
+            const rooms = yield* RoomService.RoomService;
+            const members = yield* RoomMemberService.RoomMemberService;
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+
+            const projA = ProjectId.make("proj-r3-narrow-a");
+            const projScratch = ProjectId.make("proj-scratch-root");
+            yield* insertProjectRow(sql, projA, "Repo A", repoA);
+            yield* insertProjectRow(
+              sql,
+              projScratch,
+              "Scratch",
+              NodePath.join(work, "managed-scratch"),
+            );
+
+            const room = (yield* rooms.createRoom({
+              name: "Narrowing Room",
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+            })).room;
+
+            const tpl = yield* templates.create({
+              commandId: CommandId.make("cmd-r3-tpl-narrow"),
+              name: "NarrowBot",
+              spec: {
+                persona: "narrow test",
+                defaultModel: MODEL,
+                runtimeModeLimit: "full-access",
+                allowMcp: false,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+
+            const inst = yield* members.instantiate({
+              roomId: room.id,
+              templateId: tpl.templateId,
+              folderAccess: { kind: "all_mounted" },
+            });
+
+            const mountedThreadId = ThreadId.make("thread-r3-mounted-1");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("cmd-r3-create-mounted"),
+              threadId: mountedThreadId,
+              projectId: projA,
+              title: "Mounted full-access thread",
+              modelSelection: MODEL,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+              ) VALUES (
+                ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${mountedThreadId}, NULL, '2026-01-01T00:00:01.000Z'
+              )
+            `;
+            yield* sql`
+              UPDATE room_member_instances
+              SET current_thread_id = ${mountedThreadId}
+              WHERE room_id = ${room.id} AND instance_id = ${inst.instanceId}
+            `;
+
+            // Step 1: Narrow all_mounted -> subset read-only: must stop in-flight turn BEFORE clamping to approval-required.
+            dispatchedCommands.length = 0;
+            yield* members.updateInstance({
+              roomId: room.id,
+              instanceId: inst.instanceId,
+              folderAccess: {
+                kind: "subset",
+                folders: [{ projectId: projA, access: "read-only" }],
+              },
+            });
+            const stopIdx = dispatchedCommands.findIndex(
+              (c) =>
+                c.type === "thread.stop" &&
+                c.threadId === mountedThreadId &&
+                c.stopDelegatedTasks === true,
+            );
+            const clampIdx = dispatchedCommands.findIndex(
+              (c) =>
+                c.type === "thread.runtime-mode.set" &&
+                c.threadId === mountedThreadId &&
+                c.runtimeMode === "approval-required",
+            );
+            assert.isTrue(stopIdx >= 0, "read-only narrowing must dispatch thread.stop");
+            assert.isTrue(clampIdx > stopIdx, "thread.stop must happen before runtime-mode clamp");
+            const clampedRecord = yield* orchestrator.getThreadRecords(mountedThreadId, []);
+            assert.strictEqual(clampedRecord.thread.runtimeMode, "approval-required");
+
+            // Step 2: Narrow read-only -> none: must detach mounted thread, clear current_thread_id, and dispatch thread.stop.
+            dispatchedCommands.length = 0;
+            const afterNone = yield* members.updateInstance({
+              roomId: room.id,
+              instanceId: inst.instanceId,
+              folderAccess: { kind: "none" },
+            });
+            assert.isNull(afterNone.currentThreadId);
+            const bindingAfterNone = yield* sql<{ readonly binding_status: string }>`
+              SELECT binding_status FROM room_instance_threads
+              WHERE room_id = ${room.id} AND instance_id = ${inst.instanceId} AND thread_id = ${mountedThreadId}
+            `;
+            assert.strictEqual(bindingAfterNone[0]?.binding_status, "detached");
+            assert.isTrue(
+              dispatchedCommands.some(
+                (c) =>
+                  c.type === "thread.stop" &&
+                  c.threadId === mountedThreadId &&
+                  c.stopDelegatedTasks === true,
+              ),
+              "detaching mounted thread must dispatch thread.stop",
+            );
+
+            // Step 3: Speaking again under folderAccess=none must allocate a fresh binding_kind='scratch' thread
+            // with non-empty scratch_dir and NEVER reuse the old mounted thread.
+            const posted = yield* rooms.postHumanMessage({
+              roomId: room.id,
+              text: "@NarrowBot speak under none folderAccess",
+            });
+            assert.strictEqual(posted.recipients.length, 1);
+            const activeThreads = yield* sql<{
+              readonly thread_id: string;
+              readonly binding_kind: string;
+              readonly scratch_dir: string | null;
+            }>`
+              SELECT thread_id, binding_kind, scratch_dir
+              FROM room_instance_threads
+              WHERE room_id = ${room.id}
+                AND instance_id = ${inst.instanceId}
+                AND binding_status = 'active'
+            `;
+            assert.strictEqual(activeThreads.length, 1);
+            assert.strictEqual(activeThreads[0]?.binding_kind, "scratch");
+            assert.isNotNull(activeThreads[0]?.scratch_dir);
+            assert.isTrue((activeThreads[0]?.scratch_dir ?? "").trim().length > 0);
+            assert.notStrictEqual(activeThreads[0]?.thread_id, mountedThreadId);
+          }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+        } finally {
+          NodeFS.rmSync(work, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "R3 regression 2: dispatchEntry rolls back reservation and preserves current_thread_id + prior binding on thread.create failure, then succeeds on retry; addMember pre-reserves before thread.create",
+    () =>
+      Effect.gen(function* () {
+        const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r3-rollback-"));
+        const repoA = NodePath.join(work, "repo-a");
+        NodeFS.mkdirSync(repoA, { recursive: true });
+        let failNextThreadCreate = false;
+        let seenThreadCreateAccessKind: string | null = null;
+        let policyPortRef: ThreadAccessPolicyPortShape | undefined;
+        const layer = makeHarnessLayer(work, {
+          onThreadDispatch: (cmd) =>
+            Effect.gen(function* () {
+              if (cmd.type !== "thread.create") return;
+              if (policyPortRef !== undefined && cmd.threadId !== undefined) {
+                const resolved = yield* policyPortRef.resolveThreadAccess(cmd.threadId);
+                seenThreadCreateAccessKind = resolved.kind;
+              }
+              if (failNextThreadCreate) {
+                failNextThreadCreate = false;
+                return yield* new RoomError({
+                  code: "internal",
+                  message: "simulated thread.create failure",
+                });
+              }
+            }),
+        });
+
+        try {
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const templates = yield* BotTemplateService.BotTemplateService;
+            const rooms = yield* RoomService.RoomService;
+            const members = yield* RoomMemberService.RoomMemberService;
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            policyPortRef = yield* ThreadAccessPolicyPort;
+
+            const projA = ProjectId.make("proj-r3-rb-a");
+            yield* insertProjectRow(sql, projA, "Repo A", repoA);
+
+            const room = (yield* rooms.createRoom({
+              name: "Rollback Room",
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+            })).room;
+
+            const tpl = yield* templates.create({
+              commandId: CommandId.make("cmd-r3-tpl-rb"),
+              name: "RetryBot",
+              spec: {
+                persona: "retry bot",
+                defaultModel: MODEL,
+                runtimeModeLimit: "full-access",
+                allowMcp: false,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+
+            // Case A: Initial dispatchEntry thread.create failure rolls back reservation and keeps current_thread_id NULL.
+            const inst = yield* members.instantiate({
+              roomId: room.id,
+              templateId: tpl.templateId,
+            });
+            failNextThreadCreate = true;
+            yield* rooms.postHumanMessage({
+              roomId: room.id,
+              text: "@RetryBot first attempt",
+            });
+            assert.isFalse(failNextThreadCreate, "Case A must have attempted thread.create");
+            const rowsAfterFirstFail = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM room_instance_threads
+              WHERE room_id = ${room.id} AND instance_id = ${inst.instanceId}
+            `;
+            assert.strictEqual(rowsAfterFirstFail.length, 0);
+            const instAfterFirstFail = yield* members.getInstance(room.id, inst.instanceId);
+            assert.isNull(instAfterFirstFail.currentThreadId);
+
+            // Retry succeeds via resume (drains the still-pending entry) and creates the real thread.
+            yield* rooms.resume(room.id);
+            const instAfterRetry = yield* members.getInstance(room.id, inst.instanceId);
+            assert.isNotNull(instAfterRetry.currentThreadId);
+            const createdRecord = yield* orchestrator.getThreadRecords(
+              instAfterRetry.currentThreadId!,
+              [],
+            );
+            assert.strictEqual(createdRecord.thread.projectId, projA);
+
+            // Case B: Replacement thread.create failure restores the prior binding row and preserves current_thread_id.
+            const instReplace = yield* members.instantiate({
+              roomId: room.id,
+              templateId: tpl.templateId,
+              displayName: "ReplaceBot",
+            });
+            const priorThreadId = ThreadId.make("thread-r3-prior-replace");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("cmd-r3-create-prior"),
+              threadId: priorThreadId,
+              projectId: projA,
+              title: "Prior bound thread",
+              modelSelection: MODEL,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            // Soft-delete the old thread so placeDelivery creates a replacement thread on the same PK.
+            yield* orchestrator.dispatch({
+              type: "thread.delete",
+              commandId: CommandId.make("cmd-r3-soft-del-prior"),
+              threadId: priorThreadId,
+            });
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+              ) VALUES (
+                ${room.id}, ${instReplace.instanceId}, ${projA}, 'mounted', 'active', ${priorThreadId}, NULL, '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* sql`
+              UPDATE room_member_instances
+              SET current_thread_id = ${priorThreadId}
+              WHERE room_id = ${room.id} AND instance_id = ${instReplace.instanceId}
+            `;
+            const priorBindingBefore = yield* sql<{
+              readonly thread_id: string;
+              readonly created_at: string;
+            }>`
+              SELECT thread_id, created_at FROM room_instance_threads
+              WHERE room_id = ${room.id} AND instance_id = ${instReplace.instanceId} AND project_id = ${projA}
+            `;
+            failNextThreadCreate = true;
+            yield* rooms.postHumanMessage({
+              roomId: room.id,
+              text: "@ReplaceBot replace after delete",
+            });
+            assert.isFalse(
+              failNextThreadCreate,
+              "Case B must have attempted replacement thread.create",
+            );
+            const priorBindingAfterFail = yield* sql<{
+              readonly thread_id: string;
+              readonly created_at: string;
+            }>`
+              SELECT thread_id, created_at FROM room_instance_threads
+              WHERE room_id = ${room.id} AND instance_id = ${instReplace.instanceId} AND project_id = ${projA}
+            `;
+            assert.deepStrictEqual(priorBindingAfterFail, priorBindingBefore);
+            const instAfterReplaceFail = yield* members.getInstance(
+              room.id,
+              instReplace.instanceId,
+            );
+            assert.strictEqual(instAfterReplaceFail.currentThreadId, priorThreadId);
+
+            // Retry replacement succeeds and switches current_thread_id to the new thread.
+            yield* rooms.resume(room.id);
+            const instAfterReplaceRetry = yield* members.getInstance(
+              room.id,
+              instReplace.instanceId,
+            );
+            assert.isNotNull(instAfterReplaceRetry.currentThreadId);
+            assert.notStrictEqual(instAfterReplaceRetry.currentThreadId, priorThreadId);
+
+            // Case C: addMember pre-reserves room_member_instances + room_instance_threads BEFORE thread.create
+            // so RoomAccessPolicy resolves active_room_member during thread.create, and rolls back on failure.
+            const tpl2 = yield* templates.create({
+              commandId: CommandId.make("cmd-r3-tpl-addmember"),
+              name: "PreReserveBot",
+              spec: {
+                persona: "pre-reserve",
+                defaultModel: MODEL,
+                runtimeModeLimit: "full-access",
+                allowMcp: false,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+            seenThreadCreateAccessKind = null;
+            failNextThreadCreate = true;
+            const addFailed = yield* rooms
+              .addMember({ roomId: room.id, botId: tpl2.templateId as never })
+              .pipe(Effect.result);
+            assert.strictEqual(addFailed._tag, "Failure");
+            assert.strictEqual(seenThreadCreateAccessKind, "active_room_member");
+            const leftoverInstances = yield* sql<{ readonly instance_id: string }>`
+              SELECT instance_id FROM room_member_instances
+              WHERE room_id = ${room.id} AND template_id = ${tpl2.templateId}
+            `;
+            assert.strictEqual(leftoverInstances.length, 0);
+          }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+        } finally {
+          NodeFS.rmSync(work, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "R3 regression 3: deleteRoom tombstones block addMember resurrection, host_thread_id=NULL room enforces runtimeModeCeiling, and removeMember isolates same-template multi-instance pending entries",
+    () =>
+      Effect.gen(function* () {
+        const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r3-tomb-"));
+        const repoA = NodePath.join(work, "repo-a");
+        NodeFS.mkdirSync(repoA, { recursive: true });
+        const layer = makeHarnessLayer(work);
+
+        try {
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const templates = yield* BotTemplateService.BotTemplateService;
+            const rooms = yield* RoomService.RoomService;
+            const members = yield* RoomMemberService.RoomMemberService;
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+
+            const projA = ProjectId.make("proj-r3-tomb-a");
+            yield* insertProjectRow(sql, projA, "Repo A", repoA);
+
+            const tpl = yield* templates.create({
+              commandId: CommandId.make("cmd-r3-tpl-tomb"),
+              name: "TombBot",
+              spec: {
+                persona: "tomb",
+                defaultModel: MODEL,
+                runtimeModeLimit: "full-access",
+                allowMcp: false,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+
+            // 1. deleteRoom tombstones block re-binding old member thread in addMember and createRoom.
+            const doomedRoom = (yield* rooms.createRoom({
+              name: "Doomed Room",
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+            })).room;
+            const addedSummary = yield* rooms.addMember({
+              roomId: doomedRoom.id,
+              botId: tpl.templateId as never,
+            });
+            const doomedThreadId = addedSummary.members.find((m) => m.kind === "bot")!.threadId;
+            yield* rooms.deleteRoom(doomedRoom.id);
+
+            const freshRoom = (yield* rooms.createRoom({
+              name: "Fresh Room",
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+            })).room;
+            const resurrectAdd = yield* rooms
+              .addMember({
+                roomId: freshRoom.id,
+                botId: tpl.templateId as never,
+                threadId: doomedThreadId,
+              })
+              .pipe(Effect.result);
+            assert.strictEqual(resurrectAdd._tag, "Failure");
+            if (resurrectAdd._tag === "Failure") {
+              assert.strictEqual(resurrectAdd.failure.code, "conflict");
+            }
+
+            const resurrectHost = yield* rooms
+              .createRoom({
+                name: "Hijack Host Room",
+                projectId: projA,
+                hostThreadId: doomedThreadId,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.result);
+            assert.strictEqual(resurrectHost._tag, "Failure");
+            if (resurrectHost._tag === "Failure") {
+              assert.strictEqual(resurrectHost.failure.code, "conflict");
+            }
+
+            // 2. Mounted room with host_thread_id IS NULL still enforces runtimeModeCeiling on addMember(input.threadId).
+            const nullHostRoom = (yield* rooms.createRoom({
+              name: "Migrated Null Host Room",
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "approval-required",
+            })).room;
+            yield* sql`UPDATE rooms SET host_thread_id = NULL WHERE room_id = ${nullHostRoom.id}`;
+
+            const elevatedThread = ThreadId.make("thread-r3-elevated-ext");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("cmd-r3-elevated-ext"),
+              threadId: elevatedThread,
+              projectId: projA,
+              title: "Elevated External Thread",
+              modelSelection: MODEL,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            const ceilingRejected = yield* rooms
+              .addMember({
+                roomId: nullHostRoom.id,
+                botId: tpl.templateId as never,
+                threadId: elevatedThread,
+              })
+              .pipe(Effect.result);
+            assert.strictEqual(ceilingRejected._tag, "Failure");
+            if (ceilingRejected._tag === "Failure") {
+              assert.strictEqual(ceilingRejected.failure.code, "mode_ceiling");
+            }
+
+            // 3. Same-template dual instances: removing instance A preserves instance B's pending entries.
+            const multiRoom = (yield* rooms.createRoom({
+              name: "Dual Instance Pending Room",
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+            })).room;
+            const instA = yield* members.instantiate({
+              roomId: multiRoom.id,
+              templateId: tpl.templateId,
+              displayName: "Twin A",
+            });
+            const instB = yield* members.instantiate({
+              roomId: multiRoom.id,
+              templateId: tpl.templateId,
+              displayName: "Twin B",
+            });
+            const targetTpl = yield* templates.create({
+              commandId: CommandId.make("cmd-r3-tpl-target"),
+              name: "TargetBot",
+              spec: {
+                persona: "target",
+                defaultModel: MODEL,
+                runtimeModeLimit: "full-access",
+                allowMcp: false,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+            const instTarget = yield* members.instantiate({
+              roomId: multiRoom.id,
+              templateId: targetTpl.templateId,
+            });
+            const seededPending = [
+              {
+                deliveryId: "del-from-A",
+                sequence: 1,
+                sourceKey: "ask:1",
+                sourceMessageId: "msg-a",
+                targetMemberId: instTarget.instanceId,
+                senderMemberId: instA.instanceId,
+                kind: "ask",
+                text: "Question from A",
+                author: {
+                  kind: "bot",
+                  botId: tpl.templateId,
+                  instanceId: instA.instanceId,
+                  templateId: tpl.templateId,
+                  name: "Twin A",
+                },
+                runtimeModeCeiling: null,
+                status: "proposal",
+                epoch: 0,
+                createdAt: "2026-01-01T00:00:01.000Z",
+              },
+              {
+                deliveryId: "del-from-B",
+                sequence: 2,
+                sourceKey: "ask:2",
+                sourceMessageId: "msg-b",
+                targetMemberId: instTarget.instanceId,
+                kind: "ask",
+                text: "Question from B",
+                author: {
+                  kind: "bot",
+                  botId: tpl.templateId,
+                  instanceId: instB.instanceId,
+                  templateId: tpl.templateId,
+                  name: "Twin B",
+                },
+                runtimeModeCeiling: null,
+                status: "proposal",
+                epoch: 0,
+                createdAt: "2026-01-01T00:00:02.000Z",
+              },
+            ];
+            yield* sql`
+              UPDATE room_route_state
+              SET pending_json = ${JSON.stringify(seededPending)}
+              WHERE room_id = ${multiRoom.id}
+            `;
+
+            yield* rooms.removeMember({
+              roomId: multiRoom.id,
+              memberId: instA.instanceId as never,
+            });
+
+            const afterRemoval = yield* rooms.getRoom(multiRoom.id);
+            assert.deepStrictEqual(
+              afterRemoval.state.pending.map((entry) => entry.deliveryId),
+              ["del-from-B"],
+            );
           }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
         } finally {
           NodeFS.rmSync(work, { recursive: true, force: true });

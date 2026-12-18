@@ -9,7 +9,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import { canonicalJsonDigest } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -18,6 +20,7 @@ import { vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
+import f017Migration from "./ForkMigrations/F017_RoomMemberInstancesAndZeroFolder.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -581,6 +584,204 @@ it.effect(
         `;
         assert.strictEqual(routeRow[0]?.route_state_version, 2);
         assert.strictEqual(routeRow[0]?.pending_json, "[]");
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  },
+);
+
+it.effect(
+  "F017 catches up same-timestamp _legacy_bots edits/renames with unified suffix format and enforces fast-path trigger + FK checks",
+  () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-sqlite-fork-f017-r3-"));
+    const dbPath = NodePath.join(tempDir, "state.sqlite");
+
+    return Effect.gen(function* () {
+      const sameTs = "2026-01-10T12:00:00.000Z";
+      const renameOnlySpec = {
+        persona: "Stable persona",
+        defaultModel: { instanceId: "n9", model: "deepseek-chat" },
+        runtimeModeLimit: "approval-required",
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      const renameOnlySpecJson = JSON.stringify(renameOnlySpec);
+      const renameOnlyHash = canonicalJsonDigest(renameOnlySpec);
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        yield* runMigrations();
+        yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+        yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
+        yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
+        yield* sql`DROP TABLE IF EXISTS room_member_instances`;
+        yield* sql`DROP TABLE IF EXISTS room_folders`;
+        yield* sql`DROP TABLE IF EXISTS rooms`;
+        yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
+        yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
+        yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
+        yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
+        yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
+        yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
+
+        // 1. Existing template colliding with rename target 'Beta'.
+        yield* sql`
+          INSERT INTO bot_templates (
+            template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+          ) VALUES (
+            'tpl:existing-beta', 'Beta', 'beta', 'active', 1,
+            '{"kind":"user"}', ${sameTs}, ${sameTs}, NULL
+          )
+        `;
+        yield* sql`
+          INSERT INTO bot_template_versions (
+            template_id, version, spec_json, content_hash, change_note, created_at
+          ) VALUES (
+            'tpl:existing-beta', 1, ${renameOnlySpecJson}, ${renameOnlyHash}, 'init', ${sameTs}
+          )
+        `;
+
+        // 2. Same-timestamp spec + name edit in legacy bots.
+        yield* sql`
+          INSERT INTO bot_templates (
+            template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+          ) VALUES (
+            'tpl:legacy:bot-same-ts', 'OldName', 'oldname', 'active', 1,
+            '{"kind":"legacy_bot","legacyBotId":"bot-same-ts"}', ${sameTs}, ${sameTs}, NULL
+          )
+        `;
+        yield* sql`
+          INSERT INTO bot_template_versions (
+            template_id, version, spec_json, content_hash, change_note, created_at
+          ) VALUES (
+            'tpl:legacy:bot-same-ts', 1, ${renameOnlySpecJson}, ${renameOnlyHash}, 'F016 backfill', ${sameTs}
+          )
+        `;
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
+          ) VALUES (
+            'bot-same-ts', 'RenamedBot', 'renamedbot', 'Updated persona same timestamp',
+            '{"instanceId":"n9","model":"deepseek-chat"}', 'approval-required', 0, ${sameTs}, ${sameTs}
+          )
+        `;
+
+        // 3. Same-timestamp rename-only (spec unchanged) colliding with 'Beta'.
+        yield* sql`
+          INSERT INTO bot_templates (
+            template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+          ) VALUES (
+            'tpl:legacy:bot-rename-only', 'Alpha', 'alpha', 'active', 1,
+            '{"kind":"legacy_bot","legacyBotId":"bot-rename-only"}', ${sameTs}, ${sameTs}, NULL
+          )
+        `;
+        yield* sql`
+          INSERT INTO bot_template_versions (
+            template_id, version, spec_json, content_hash, change_note, created_at
+          ) VALUES (
+            'tpl:legacy:bot-rename-only', 1, ${renameOnlySpecJson}, ${renameOnlyHash}, 'F016 backfill', ${sameTs}
+          )
+        `;
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
+          ) VALUES (
+            'bot-rename-only', 'Beta', 'beta', 'Stable persona',
+            '{"instanceId":"n9","model":"deepseek-chat"}', 'approval-required', 0, ${sameTs}, ${sameTs}
+          )
+        `;
+
+        // 4. Duplicate member display names in same legacy room -> unified suffix 'Reviewer 2'.
+        yield* sql`
+          INSERT INTO rooms (
+            room_id, name, project_id, folders_json, host_thread_id, reply_policy, handoff_limit,
+            epoch, paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-dup-names', 'Dup Names', 'proj-a', '["proj-a"]', 'thread-host-dup', 'mentions', 4,
+            0, 0, NULL, ${sameTs}, ${sameTs}
+          )
+        `;
+        yield* sql`
+          INSERT INTO room_members (
+            room_id, member_id, kind, bot_id, thread_id, name, joined_at, heartbeat_json
+          ) VALUES
+            ('room-dup-names', 'bot:1', 'bot', 'bot-same-ts', 'thread-b1', 'Reviewer', ${sameTs}, NULL),
+            ('room-dup-names', 'bot:2', 'bot', 'bot-rename-only', 'thread-b2', 'Reviewer', ${sameTs}, NULL)
+        `;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+
+        const sameTsTpl = yield* sql<{
+          readonly name: string;
+          readonly name_key: string;
+          readonly head_version: number;
+          readonly spec_json: string;
+        }>`
+          SELECT t.name, t.name_key, t.head_version, v.spec_json
+          FROM bot_templates t
+          JOIN bot_template_versions v
+            ON v.template_id = t.template_id AND v.version = t.head_version
+          WHERE t.template_id = 'tpl:legacy:bot-same-ts'
+        `;
+        assert.strictEqual(sameTsTpl[0]?.head_version, 2);
+        assert.strictEqual(sameTsTpl[0]?.name, "RenamedBot");
+        assert.strictEqual(sameTsTpl[0]?.name_key, "renamedbot");
+        assert.include(sameTsTpl[0]?.spec_json ?? "", "Updated persona same timestamp");
+
+        const renameOnlyTpl = yield* sql<{
+          readonly name: string;
+          readonly name_key: string;
+          readonly head_version: number;
+        }>`
+          SELECT name, name_key, head_version
+          FROM bot_templates
+          WHERE template_id = 'tpl:legacy:bot-rename-only'
+        `;
+        assert.strictEqual(renameOnlyTpl[0]?.head_version, 1);
+        assert.strictEqual(renameOnlyTpl[0]?.name, "Beta (bot-rename-only)");
+        assert.strictEqual(renameOnlyTpl[0]?.name_key, "beta (bot-rename-only)");
+
+        const displayNames = yield* sql<{ readonly display_name: string }>`
+          SELECT display_name
+          FROM room_member_instances
+          WHERE room_id = 'room-dup-names'
+          ORDER BY display_name ASC
+        `;
+        assert.deepStrictEqual(
+          displayNames.map((r) => r.display_name),
+          ["Reviewer", "Reviewer 2"],
+        );
+
+        // Fast-path test 1: Dropping trigger and re-running F017 restores the trigger.
+        yield* sql`DROP TRIGGER room_timeline_message_updated`;
+        yield* f017Migration;
+        const triggers = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'trigger' AND name = 'room_timeline_message_updated'
+        `;
+        assert.strictEqual(triggers.length, 1);
+
+        // Fast-path test 2: FK violation is caught by PRAGMA foreign_key_check on re-run.
+        yield* sql`PRAGMA foreign_keys = OFF`;
+        yield* sql`
+          INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+          VALUES ('room-missing-fk', 'proj-orphan', 'read-write', ${sameTs}, 0)
+        `;
+        yield* sql`PRAGMA foreign_keys = ON`;
+        const fkExit = yield* Effect.exit(f017Migration);
+        assert.isTrue(Exit.isFailure(fkExit));
       }).pipe(
         Effect.provide(
           SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),

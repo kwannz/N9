@@ -22,8 +22,10 @@ import {
   RuntimeMode,
   ThreadId,
   canonicalJsonDigest,
+  effectiveInstanceFolders,
   isRuntimeModeAbove,
   type RoomAddMemberNoteInput,
+  type RoomFolderAccessMode,
   type RoomInstantiateMemberInput,
   type RoomListMemberNotesInput,
   type RoomListMemberNotesResult,
@@ -398,30 +400,76 @@ const makeRoomMemberService = Effect.gen(function* () {
     return yield* decodeInstanceRow(row, threads);
   });
 
+  const readEffectiveAllowedFolders = Effect.fn("RoomMemberService.readEffectiveAllowedFolders")(
+    function* (roomId: RoomId, folderAccess: MemberFolderAccess) {
+      const folderRows = yield* sql<{
+        readonly project_id: string;
+        readonly access: string;
+      }>`
+        SELECT project_id, access
+        FROM room_folders
+        WHERE room_id = ${roomId}
+        ORDER BY sort_order ASC, project_id ASC
+      `.pipe(Effect.mapError(mapSqlError));
+      const roomMounts = folderRows.map((row) => ({
+        projectId: ProjectId.make(row.project_id),
+        access: row.access === "read-only" ? ("read-only" as const) : ("read-write" as const),
+      }));
+      const effectiveFolders = effectiveInstanceFolders(roomMounts, folderAccess);
+      return new Map<string, RoomFolderAccessMode>(
+        effectiveFolders.map((entry) => [entry.projectId as string, entry.access]),
+      );
+    },
+  );
+
   const clampInstanceThreadsIfNeeded = Effect.fn("RoomMemberService.clampInstanceThreads")(
-    function* (roomId: RoomId, instanceId: RoomMemberInstanceId, ceiling: RuntimeMode) {
+    function* (
+      roomId: RoomId,
+      instanceId: RoomMemberInstanceId,
+      ceiling: RuntimeMode,
+      allowedByProject?: ReadonlyMap<string, RoomFolderAccessMode>,
+    ) {
       if (Option.isNone(maybeOrchestrator)) return;
       const orchestrator = maybeOrchestrator.value;
-      const activeThreads = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id
+      const activeThreads = yield* sql<{
+        readonly thread_id: string;
+        readonly project_id: string;
+        readonly binding_kind: string;
+      }>`
+        SELECT thread_id, project_id, binding_kind
         FROM room_instance_threads
         WHERE room_id = ${roomId}
           AND instance_id = ${instanceId}
           AND binding_status = 'active'
       `.pipe(Effect.mapError(mapSqlError));
       for (const row of activeThreads) {
+        const targetCeiling: RuntimeMode =
+          row.binding_kind === "scratch" ||
+          (allowedByProject !== undefined && allowedByProject.get(row.project_id) !== "read-write")
+            ? "approval-required"
+            : ceiling;
         const threadId = ThreadId.make(row.thread_id);
         const records = yield* orchestrator.getThreadRecords(threadId, []).pipe(Effect.option);
         if (Option.isNone(records)) continue;
-        if (!isRuntimeModeAbove(records.value.thread.runtimeMode, ceiling)) continue;
+        if (!isRuntimeModeAbove(records.value.thread.runtimeMode, targetCeiling)) continue;
+        yield* orchestrator
+          .dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make(
+              `room-clamp-stop:${instanceId}:${threadId}:${NodeCrypto.randomUUID()}`,
+            ),
+            threadId,
+            stopDelegatedTasks: true,
+          })
+          .pipe(Effect.ignore);
         yield* orchestrator
           .dispatch({
             type: "thread.runtime-mode.set",
             commandId: CommandId.make(
-              `room-clamp:${instanceId}:${threadId}:${DateTime.toEpochMillis(yield* DateTime.now)}`,
+              `room-clamp:${instanceId}:${threadId}:${NodeCrypto.randomUUID()}`,
             ),
             threadId,
-            runtimeMode: ceiling,
+            runtimeMode: targetCeiling,
           })
           .pipe(Effect.ignore);
       }
@@ -639,7 +687,16 @@ const makeRoomMemberService = Effect.gen(function* () {
     return yield* writeLock.withRoomWrite(
       input.roomId,
       Effect.gen(function* () {
-        let clampTo: RuntimeMode | null = null;
+        const postCommit: {
+          detachedThreadIds: Array<string>;
+          clampSpec: {
+            readonly baseCeiling: RuntimeMode;
+            readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
+          } | null;
+        } = {
+          detachedThreadIds: [],
+          clampSpec: null,
+        };
         const { value: instance, replayed } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -714,6 +771,61 @@ const makeRoomMemberService = Effect.gen(function* () {
                 `.pipe(Effect.mapError(mapSqlError));
 
                 if (structuralChanged) {
+                  const allowedByProject = yield* readEffectiveAllowedFolders(
+                    input.roomId,
+                    nextFolderAccess,
+                  );
+                  if (input.folderAccess !== undefined) {
+                    const activeMounted = yield* sql<{
+                      readonly project_id: string;
+                      readonly thread_id: string;
+                    }>`
+                      SELECT project_id, thread_id
+                      FROM room_instance_threads
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${input.instanceId}
+                        AND binding_kind = 'mounted'
+                        AND binding_status = 'active'
+                    `.pipe(Effect.mapError(mapSqlError));
+                    const detachedIds = activeMounted
+                      .filter((row) => !allowedByProject.has(row.project_id))
+                      .map((row) => row.thread_id);
+                    if (detachedIds.length > 0) {
+                      postCommit.detachedThreadIds = detachedIds;
+                      yield* sql`
+                        UPDATE room_instance_threads
+                        SET binding_status = 'detached'
+                        WHERE room_id = ${input.roomId}
+                          AND instance_id = ${input.instanceId}
+                          AND thread_id IN ${sql.in(detachedIds)}
+                      `.pipe(Effect.mapError(mapSqlError));
+                      yield* sql`
+                        DELETE FROM room_timeline_run_owners
+                        WHERE room_id = ${input.roomId}
+                          AND thread_id IN ${sql.in(detachedIds)}
+                      `.pipe(Effect.mapError(mapSqlError));
+                      if (
+                        current.currentThreadId !== null &&
+                        detachedIds.includes(current.currentThreadId)
+                      ) {
+                        const remaining = yield* sql<{ readonly thread_id: string }>`
+                          SELECT thread_id
+                          FROM room_instance_threads
+                          WHERE room_id = ${input.roomId}
+                            AND instance_id = ${input.instanceId}
+                            AND binding_status = 'active'
+                          ORDER BY created_at ASC, project_id ASC
+                          LIMIT 1
+                        `.pipe(Effect.mapError(mapSqlError));
+                        yield* sql`
+                          UPDATE room_member_instances
+                          SET current_thread_id = ${remaining[0]?.thread_id ?? null}, updated_at = ${now}
+                          WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
+                        `.pipe(Effect.mapError(mapSqlError));
+                      }
+                    }
+                  }
+
                   yield* sql`
                     UPDATE rooms
                     SET
@@ -722,6 +834,16 @@ const makeRoomMemberService = Effect.gen(function* () {
                       updated_at = ${now}
                     WHERE room_id = ${input.roomId}
                   `.pipe(Effect.mapError(mapSqlError));
+
+                  const effective = resolveEffectiveMemberConfig(
+                    current.baseline,
+                    nextOverrides,
+                    roomCeiling,
+                  );
+                  postCommit.clampSpec = {
+                    baseCeiling: effective.effectiveRuntimeModeLimit,
+                    allowedByProject,
+                  };
                 } else if (metadataChanged) {
                   yield* sql`
                     UPDATE rooms
@@ -730,22 +852,24 @@ const makeRoomMemberService = Effect.gen(function* () {
                   `.pipe(Effect.mapError(mapSqlError));
                 }
 
-                const effective = resolveEffectiveMemberConfig(
-                  current.baseline,
-                  nextOverrides,
-                  roomCeiling,
-                );
-                if (structuralChanged) {
-                  clampTo = effective.effectiveRuntimeModeLimit;
-                }
                 return yield* loadInstance(input.roomId, input.instanceId);
               }),
             }),
           )
           .pipe(Effect.mapError((e) => (isRoomError(e) ? e : mapSqlError(e))));
 
-        if (!replayed && clampTo !== null) {
-          yield* clampInstanceThreadsIfNeeded(input.roomId, input.instanceId, clampTo);
+        if (!replayed) {
+          if (postCommit.detachedThreadIds.length > 0) {
+            yield* stopThreadsBestEffort(postCommit.detachedThreadIds);
+          }
+          if (postCommit.clampSpec !== null) {
+            yield* clampInstanceThreadsIfNeeded(
+              input.roomId,
+              input.instanceId,
+              postCommit.clampSpec.baseCeiling,
+              postCommit.clampSpec.allowedByProject,
+            );
+          }
         }
         return instance;
       }),
@@ -822,7 +946,12 @@ const makeRoomMemberService = Effect.gen(function* () {
     return yield* writeLock.withRoomWrite(
       input.roomId,
       Effect.gen(function* () {
-        let clampTo: RuntimeMode | null = null;
+        const postCommit: {
+          clampSpec: {
+            readonly baseCeiling: RuntimeMode;
+            readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
+          } | null;
+        } = { clampSpec: null };
         const { value: instance, replayed } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -933,7 +1062,14 @@ const makeRoomMemberService = Effect.gen(function* () {
                   roomCeiling,
                 );
                 if (applied.willClampThreads) {
-                  clampTo = effective.effectiveRuntimeModeLimit;
+                  const allowedByProject = yield* readEffectiveAllowedFolders(
+                    input.roomId,
+                    current.folderAccess,
+                  );
+                  postCommit.clampSpec = {
+                    baseCeiling: effective.effectiveRuntimeModeLimit,
+                    allowedByProject,
+                  };
                 }
                 return yield* loadInstance(input.roomId, input.instanceId);
               }),
@@ -941,8 +1077,13 @@ const makeRoomMemberService = Effect.gen(function* () {
           )
           .pipe(Effect.mapError((e) => (isRoomError(e) ? e : mapSqlError(e))));
 
-        if (!replayed && clampTo !== null) {
-          yield* clampInstanceThreadsIfNeeded(input.roomId, input.instanceId, clampTo);
+        if (!replayed && postCommit.clampSpec !== null) {
+          yield* clampInstanceThreadsIfNeeded(
+            input.roomId,
+            input.instanceId,
+            postCommit.clampSpec.baseCeiling,
+            postCommit.clampSpec.allowedByProject,
+          );
         }
         return instance;
       }),
@@ -1023,20 +1164,36 @@ const makeRoomMemberService = Effect.gen(function* () {
                 }
 
                 if (routeRows[0] !== undefined) {
-                  const filterOut = (raw: string, keys: ReadonlyArray<string>): string => {
+                  const filterOut = (
+                    raw: string,
+                    keys: ReadonlyArray<string>,
+                    checkAuthorInstance = false,
+                  ): string => {
                     const parsed = decodeUnknownJson(raw);
                     if (Option.isNone(parsed) || !Array.isArray(parsed.value)) return raw;
                     const kept = parsed.value.filter((entry) => {
                       if (typeof entry !== "object" || entry === null) return true;
                       const rec = entry as Record<string, unknown>;
-                      return !keys.some((k) => rec[k] === input.instanceId);
+                      if (keys.some((k) => rec[k] === input.instanceId)) return false;
+                      if (checkAuthorInstance) {
+                        const author = rec["author"];
+                        if (
+                          typeof author === "object" &&
+                          author !== null &&
+                          (author as Record<string, unknown>)["kind"] === "bot" &&
+                          (author as Record<string, unknown>)["instanceId"] === input.instanceId
+                        ) {
+                          return false;
+                        }
+                      }
+                      return true;
                     });
                     return encodeUnknownJson(kept);
                   };
                   yield* sql`
                     UPDATE room_route_state
                     SET
-                      pending_json = ${filterOut(routeRows[0].pending_json, ["targetMemberId", "senderMemberId"])},
+                      pending_json = ${filterOut(routeRows[0].pending_json, ["targetMemberId", "senderMemberId"], true)},
                       open_asks_json = ${filterOut(routeRows[0].open_asks_json, ["targetMemberId", "askerMemberId"])},
                       open_tells_json = ${filterOut(routeRows[0].open_tells_json, ["targetMemberId", "senderMemberId"])},
                       updated_at = ${now}

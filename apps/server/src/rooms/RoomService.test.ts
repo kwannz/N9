@@ -376,6 +376,7 @@ const roomInput = (handoffLimit: number, replyPolicy: "mentions" | "all" = "all"
   hostThreadId: hostThread,
   replyPolicy,
   handoffLimit,
+  runtimeModeCeiling: "full-access" as const,
 });
 
 const seed = (
@@ -3436,7 +3437,7 @@ it.effect(
     }),
 );
 
-it.effect("deletes an auto-created member thread when inserting the member row fails", () =>
+it.effect("deletes an auto-created member thread when finalizing the room update fails", () =>
   Effect.gen(function* () {
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
@@ -3449,9 +3450,22 @@ it.effect("deletes an auto-created member thread when inserting the member row f
         });
         const room = yield* harness.rooms.createRoom(roomInput(5, "mentions"));
         const sql = yield* SqlClient.SqlClient;
+        // Pre-reservation fails before thread.create runs, leaving zero orphaned threads.
         yield* sql`
           CREATE TRIGGER fail_room_member_insert BEFORE INSERT ON room_member_instances
           BEGIN SELECT RAISE(ABORT, 'simulated member insert failure'); END
+        `;
+        const preFailure = yield* harness.rooms
+          .addMember({ roomId: room.room.id, botId: bot.id })
+          .pipe(Effect.flip);
+        assert.strictEqual(errorCode(preFailure), "internal");
+        assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+        yield* sql`DROP TRIGGER fail_room_member_insert`;
+
+        // Failure after thread.create rolls back the reserved rows and deletes the created thread.
+        yield* sql`
+          CREATE TRIGGER fail_room_route_gen_update BEFORE UPDATE OF route_generation ON rooms
+          BEGIN SELECT RAISE(ABORT, 'simulated room update failure'); END
         `;
         const failure = yield* harness.rooms
           .addMember({ roomId: room.room.id, botId: bot.id })
@@ -3467,7 +3481,7 @@ it.effect("deletes an auto-created member thread when inserting the member row f
           after.members.filter((member) => member.kind === "bot"),
           0,
         );
-        yield* sql`DROP TRIGGER fail_room_member_insert`;
+        yield* sql`DROP TRIGGER fail_room_route_gen_update`;
       }),
     );
     NodeFS.rmSync(db.dir, { recursive: true, force: true });
