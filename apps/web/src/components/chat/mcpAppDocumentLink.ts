@@ -2,6 +2,23 @@ import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@n9tools/
 
 const MAX_UNCONFIRMED_MESSAGES = 256;
 
+const readableOrigin = (target: Window): string | undefined => {
+  try {
+    const origin = target.location.origin;
+    return origin !== "" && origin !== "null" ? origin : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const mainOrigin = (): string => {
+  try {
+    return window.location.origin;
+  } catch {
+    return "null";
+  }
+};
+
 export function attachMcpAppDocumentLink(
   frame: HTMLIFrameElement,
   proof: string,
@@ -81,7 +98,7 @@ export function attachMcpAppDocumentLink(
   return {
     dispose,
     post: (message: unknown) => {
-      port?.postMessage({ message, origin: view.location.origin });
+      port?.postMessage({ message, origin: readableOrigin(view) ?? mainOrigin() });
     },
   };
 }

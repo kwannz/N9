@@ -2603,13 +2603,13 @@ describe("MessagesTimeline pop-out user message copy", () => {
     popout.style.height = "800px";
     popout.setAttribute("sandbox", "allow-same-origin");
     document.body.append(popout);
-    const container = document.createElement("div");
+    const popoutDocument = popout.contentDocument!;
+    const popoutWindow = popout.contentWindow as Window & typeof globalThis;
+    const container = popoutDocument.createElement("div");
+    container.style.cssText =
+      "height: 1200px; width: 900px; display: flex; flex-direction: column;";
+    popoutDocument.body.append(container);
     try {
-      const popoutDocument = popout.contentDocument!;
-      const popoutWindow = popout.contentWindow as Window & typeof globalThis;
-      container.style.cssText =
-        "height: 1200px; width: 900px; display: flex; flex-direction: column;";
-      popoutDocument.body.append(container);
       const comment = {
         version: 1 as const,
         kind: "review-comment" as const,

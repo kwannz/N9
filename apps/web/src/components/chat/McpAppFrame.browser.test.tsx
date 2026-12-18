@@ -296,6 +296,7 @@ describe("McpApp document link in a thread pop-out", () => {
     const frame = popoutDocument.createElement("iframe");
     frame.setAttribute("sandbox", "allow-same-origin");
     popoutDocument.body.append(frame);
+    const received: Array<{ message: unknown; origin: string }> = [];
     const deliver = vi.fn();
     const stop = vi.fn();
     const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
@@ -312,12 +313,29 @@ describe("McpApp document link in a thread pop-out", () => {
       channel.port1.onmessage = (event) => {
         if (event.data?.alive !== undefined) {
           channel.port1.postMessage({ alive: event.data.alive });
+          return;
         }
+        received.push(event.data);
       };
       popoutWindow.dispatchEvent(
         new popoutWindow.MessageEvent("message", { source: frame.contentWindow, data: payload }),
       );
       await vi.waitFor(() => expect(deliver).toHaveBeenCalledExactlyOnceWith(payload));
+      const outbound = {
+        jsonrpc: "2.0",
+        id: 9,
+        method: "ui/notifications/host-context-changed",
+        params: {},
+      };
+      link.post(outbound);
+      await vi.waitFor(() =>
+        expect(received).toEqual([{ message: outbound, origin: window.location.origin }]),
+      );
+      expect(received[0]?.origin).not.toBe("null");
+      const postToPort = vi.spyOn(channel.port2, "postMessage");
+      link.dispose();
+      link.post({ jsonrpc: "2.0", id: 10, method: "ui/initialize", params: {} });
+      expect(postToPort).not.toHaveBeenCalled();
       expect(stop).not.toHaveBeenCalled();
     } finally {
       channel.port1.close();

@@ -5,11 +5,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
-const makeWindow = () => {
+const makeWindow = (
+  options: { readonly navigateOnLoad?: boolean; readonly isDevelopment?: boolean } = {},
+) => {
   const sent: Array<string> = [];
   const loaded: Array<string> = [];
   const revealed: Array<unknown> = [];
@@ -24,6 +27,12 @@ const makeWindow = () => {
       webContents,
       loadURL: (url: string) => {
         loaded.push(url);
+        if (options.navigateOnLoad === true) {
+          webContents.emit("did-start-navigation", {
+            isMainFrame: true,
+            isSameDocument: false,
+          });
+        }
         return Promise.resolve();
       },
     } as unknown as Electron.BrowserWindow;
@@ -46,6 +55,11 @@ const makeWindow = () => {
     window = Option.some(open());
   };
   const layer = DesktopWebLinks.layer.pipe(
+    Layer.provide(
+      Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        isDevelopment: options.isDevelopment ?? true,
+      } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+    ),
     Layer.provide(
       Layer.succeed(DesktopWindow.DesktopWindow, {
         activate: Effect.sync(() => void revealed.push(window)),
@@ -122,7 +136,7 @@ describe("DesktopWebLinks", () => {
       return Effect.gen(function* () {
         const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
         const destination = "n9code-dev://app/settings/providers?instanceId=work";
-        yield* webLinks.receive(destination);
+        yield* webLinks.receive(`${destination}&code=never-forward`);
         assert.deepStrictEqual(loaded, []);
         assert.deepStrictEqual(sent, []);
 
@@ -170,6 +184,52 @@ describe("DesktopWebLinks", () => {
       reopen();
       yield* webLinks.setRendererReady(true);
       assert.deepStrictEqual(loaded, [destination]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "requeues links behind a main-window navigation until the next renderer listens",
+    () => {
+      const { sent, loaded, revealed, layer } = makeWindow({ navigateOnLoad: true });
+      return Effect.gen(function* () {
+        const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+        const destination = "n9code-dev://app/settings/providers?instanceId=work";
+        yield* webLinks.receive(`${destination}&code=never-forward`);
+        yield* webLinks.receive("https://example.com/after");
+        yield* webLinks.setRendererReady(true);
+        assert.deepStrictEqual(loaded, [destination]);
+        assert.deepStrictEqual(sent, []);
+        assert.strictEqual(revealed.length, 1);
+
+        yield* webLinks.setRendererReady(true);
+        assert.deepStrictEqual(sent, ["https://example.com/after"]);
+        assert.deepStrictEqual(loaded, [destination]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("caps the pending link queue to the latest entries", () => {
+    const { sent, layer } = makeWindow();
+    return Effect.gen(function* () {
+      const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+      for (let index = 0; index < 70; index += 1) {
+        yield* webLinks.receive(`https://example.com/${index}`);
+      }
+      yield* webLinks.setRendererReady(true);
+      assert.strictEqual(sent.length, 64);
+      assert.strictEqual(sent[0], "https://example.com/6");
+      assert.strictEqual(sent.at(-1), "https://example.com/69");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not classify a mismatched desktop scheme as a provider-auth navigation", () => {
+    const { sent, loaded, layer } = makeWindow({ isDevelopment: false });
+    return Effect.gen(function* () {
+      const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+      yield* webLinks.receive("n9code-dev://app/welcome#agents:machine-one");
+      yield* webLinks.setRendererReady(true);
+      assert.deepStrictEqual(loaded, []);
+      assert.deepStrictEqual(sent, ["n9code-dev://app/welcome#agents:machine-one"]);
     }).pipe(Effect.provide(layer));
   });
 });

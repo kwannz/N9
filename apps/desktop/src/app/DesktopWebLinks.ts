@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { providerAuthReturnUrl } from "@n9tools/shared/providerAuthReturnUrl";
 import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
@@ -18,15 +19,22 @@ export const isWebPageFile = (path: string) => /\.x?html?$/i.test(path);
 
 type DesktopLinkDestination = "renderer" | "main-window";
 
-const isProviderAuthAppLink = (url: string): boolean => {
+const MAX_PENDING_LINKS = 64;
+
+const providerAuthAppDestination = (
+  url: string,
+  isDevelopment: boolean | undefined,
+): string | undefined => {
   const destination = providerAuthReturnUrl(url);
-  if (destination === undefined) return false;
+  if (destination === undefined) return undefined;
   const parsed = URL.parse(destination);
-  return (
-    parsed !== null &&
-    (parsed.protocol === "n9code:" || parsed.protocol === "n9code-dev:") &&
-    parsed.host === "app"
-  );
+  if (parsed === null || parsed.host !== "app") return undefined;
+  if (isDevelopment === undefined) {
+    return parsed.protocol === "n9code:" || parsed.protocol === "n9code-dev:"
+      ? destination
+      : undefined;
+  }
+  return parsed.protocol === (isDevelopment ? "n9code-dev:" : "n9code:") ? destination : undefined;
 };
 
 export class DesktopWebLinks extends Context.Service<
@@ -41,6 +49,8 @@ export class DesktopWebLinks extends Context.Service<
 const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const environment = yield* Effect.serviceOption(DesktopEnvironment.DesktopEnvironment);
+  const isDevelopment = Option.isSome(environment) ? environment.value.isDevelopment : undefined;
   const pending: Array<{ readonly url: string; readonly destination: DesktopLinkDestination }> = [];
   let listening: Electron.WebContents | null = null;
   let detachListening: (() => void) | null = null;
@@ -62,6 +72,10 @@ const make = Effect.gen(function* () {
     }
     const entries = pending.splice(0);
     for (let index = 0; index < entries.length; index += 1) {
+      if (listening === null) {
+        pending.unshift(...entries.slice(index));
+        break;
+      }
       const entry = entries[index]!;
       if (entry.destination === "renderer") {
         listening.send(WEB_LINK_OPEN_CHANNEL, entry.url);
@@ -81,8 +95,10 @@ const make = Effect.gen(function* () {
           "Could not navigate the main window to a desktop link",
           navigationFailure,
         );
-        return;
+        break;
       }
+      pending.unshift(...entries.slice(index + 1));
+      break;
     }
     yield* desktopWindow.activate.pipe(Effect.ignore);
   });
@@ -115,10 +131,19 @@ const make = Effect.gen(function* () {
       url: string,
       destination?: DesktopLinkDestination,
     ) {
+      const providerAuthUrl = providerAuthAppDestination(url, isDevelopment);
+      const resolvedDestination =
+        destination ?? (providerAuthUrl === undefined ? "renderer" : "main-window");
       pending.push({
-        url,
-        destination: destination ?? (isProviderAuthAppLink(url) ? "main-window" : "renderer"),
+        url:
+          resolvedDestination === "main-window" && providerAuthUrl !== undefined
+            ? providerAuthUrl
+            : url,
+        destination: resolvedDestination,
       });
+      if (pending.length > MAX_PENDING_LINKS) {
+        pending.splice(0, pending.length - MAX_PENDING_LINKS);
+      }
       yield* flush;
       if (!rendererHasListened || Option.isSome(yield* electronWindow.main)) return;
       // macOS fires `activate` only on reopen, not when a link opens the app.

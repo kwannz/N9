@@ -1015,6 +1015,14 @@ describe("DesktopWindow", () => {
           ],
           [true, true, true, true, true, false, true],
         );
+        assert.deepEqual(
+          [
+            askPermission("media", true, trusted),
+            askPermission("media", true, trusted, []),
+            askPermission("media", true, trusted, ["audio"]),
+          ],
+          [false, false, true],
+        );
         const checkPermission = vi.mocked(
           fakeWindow.window.webContents.session.setPermissionCheckHandler,
         ).mock.lastCall?.[0];
@@ -1026,12 +1034,19 @@ describe("DesktopWindow", () => {
             | "openExternal"
             | "media"
             | "geolocation"
+            | "notifications"
             | "clipboard-read"
             | "clipboard-sanitized-write"
             | "display-capture"
             | "fullscreen",
           requestingOrigin: string,
-          details: { isMainFrame: boolean; requestingUrl: string; mediaType?: "audio" | "video" },
+          details: {
+            isMainFrame: boolean;
+            requestingUrl: string;
+            mediaType?: "audio" | "video" | "unknown";
+            securityOrigin?: string;
+            embeddingOrigin?: string;
+          },
         ) => checkPermission(fakeWindow.window.webContents, permission, requestingOrigin, details);
         assert.deepEqual(
           [
@@ -1046,11 +1061,22 @@ describe("DesktopWindow", () => {
               requestingUrl: trusted,
               mediaType: "video",
             }),
-            check("media", "n9code-dev://app", { isMainFrame: false, requestingUrl: trusted }),
-            check("geolocation", "n9code-dev://app", { isMainFrame: true, requestingUrl: trusted }),
-            check("clipboard-sanitized-write", foreign, {
+            check("media", "n9code-dev://app", {
               isMainFrame: true,
-              requestingUrl: foreign,
+              requestingUrl: trusted,
+              mediaType: "audio",
+              securityOrigin: foreign,
+            }),
+            check("media", "n9code-dev://app", {
+              isMainFrame: true,
+              requestingUrl: trusted,
+              mediaType: "audio",
+              embeddingOrigin: foreign,
+            }),
+            check("notifications", "n9code-dev://app", {
+              isMainFrame: true,
+              requestingUrl: trusted,
+              embeddingOrigin: foreign,
             }),
             check("clipboard-sanitized-write", "n9code-dev://app", {
               isMainFrame: true,
@@ -1059,6 +1085,38 @@ describe("DesktopWindow", () => {
           ],
           [false, true, false, false, false, false, true],
         );
+        const checkMain = () =>
+          check("media", "n9code-dev://app", {
+            isMainFrame: true,
+            requestingUrl: trusted,
+            mediaType: "audio",
+          });
+        vi.mocked(fakeWindow.window.isDestroyed).mockReturnValue(true);
+        assert.deepEqual(
+          [askPermission("media", true, trusted, ["audio"]), checkMain()],
+          [false, false],
+        );
+        vi.mocked(fakeWindow.window.isDestroyed).mockReturnValue(false);
+        vi.mocked(fakeWindow.window.webContents.isDestroyed).mockReturnValue(true);
+        assert.deepEqual(
+          [askPermission("media", true, trusted, ["audio"]), checkMain()],
+          [false, false],
+        );
+        vi.mocked(fakeWindow.window.webContents.isDestroyed).mockReturnValue(false);
+        (
+          fakeWindow.window.webContents as unknown as { mainFrame: Electron.WebFrameMain | null }
+        ).mainFrame = null;
+        const popupContents = {
+          isDestroyed: vi.fn(() => false),
+          opener: null,
+        } as unknown as Electron.WebContents;
+        const popupCallback = vi.fn();
+        answerPermission(popupContents, "media", popupCallback, {
+          isMainFrame: true,
+          requestingUrl: "about:blank",
+          mediaTypes: ["audio"],
+        });
+        assert.deepEqual(popupCallback.mock.lastCall?.[0], false);
       }).pipe(Effect.provide(layer));
     }),
   );

@@ -850,51 +850,70 @@ export const make = Effect.gen(function* () {
       readonly isMainFrame?: boolean;
       readonly requestingUrl?: string;
       readonly securityOrigin?: string;
+      readonly embeddingOrigin?: string;
       readonly mediaTypes?: ReadonlyArray<string>;
       readonly mediaType?: string;
     };
     const isTrustedTopLevelContents = (contents: Electron.WebContents | null): boolean => {
-      if (contents === null) return false;
-      if (contents === window.webContents) return true;
-      return (
-        window.webContents.mainFrame !== undefined &&
-        contents.opener === window.webContents.mainFrame
-      );
+      if (window.isDestroyed() || contents === null || contents.isDestroyed()) return false;
+      const mainWindowContents = window.webContents;
+      if (mainWindowContents.isDestroyed()) return false;
+      if (contents === mainWindowContents) return true;
+      const mainFrame = (
+        mainWindowContents as { readonly mainFrame?: Electron.WebFrameMain | null }
+      ).mainFrame;
+      return mainFrame != null && contents.opener != null && contents.opener === mainFrame;
     };
     const isTrustedRendererOrigin = (
       contents: Electron.WebContents | null,
       value: string,
-    ): boolean =>
-      isSameOriginRendererNavigation({ applicationUrl, navigationUrl: value }) ||
-      (value === "about:blank" &&
-        contents !== window.webContents &&
-        isTrustedTopLevelContents(contents));
+    ): boolean => {
+      if (window.isDestroyed() || contents === null || contents.isDestroyed()) return false;
+      return (
+        isSameOriginRendererNavigation({ applicationUrl, navigationUrl: value }) ||
+        (value === "about:blank" &&
+          contents !== window.webContents &&
+          isTrustedTopLevelContents(contents))
+      );
+    };
+    const isTrustedOptionalOrigin = (
+      contents: Electron.WebContents | null,
+      value: string | undefined,
+    ): boolean => value === undefined || isTrustedRendererOrigin(contents, value);
     const isAllowedPermission = (
       permission: string,
       details: PermissionDetails | undefined,
+      source: "request" | "check",
     ): boolean => {
       if (!trustedMainFramePermissions.has(permission)) return false;
-      if (permission === "media") {
-        if (details?.mediaTypes?.includes("video") === true) return false;
-        if (details?.mediaType === "video") return false;
+      if (permission !== "media") return true;
+      if (source === "request") {
+        return (
+          Array.isArray(details?.mediaTypes) &&
+          details.mediaTypes.length > 0 &&
+          details.mediaTypes.every((mediaType) => mediaType === "audio")
+        );
       }
-      return true;
+      return details?.mediaType === "audio";
     };
     // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
     // when nothing answers. External links are opened through ElectronShell only.
     const session = window.webContents.session;
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const permissionDetails = details as PermissionDetails | undefined;
-      const securityOrigin = permissionDetails?.securityOrigin;
-      const requestingUrl = permissionDetails?.requestingUrl;
       callback(
         permissionDetails?.isMainFrame === true &&
           isTrustedTopLevelContents(contents) &&
-          [securityOrigin, requestingUrl]
+          [
+            permissionDetails?.securityOrigin,
+            permissionDetails?.requestingUrl,
+            permissionDetails?.embeddingOrigin,
+          ]
             .filter((value): value is string => typeof value === "string")
             .every((value) => isTrustedRendererOrigin(contents, value)) &&
-          (typeof requestingUrl === "string" || typeof securityOrigin === "string") &&
-          isAllowedPermission(permission, permissionDetails),
+          (typeof permissionDetails?.requestingUrl === "string" ||
+            typeof permissionDetails?.securityOrigin === "string") &&
+          isAllowedPermission(permission, permissionDetails, "request"),
       );
     });
     if (typeof session.setPermissionCheckHandler === "function") {
@@ -905,8 +924,11 @@ export const make = Effect.gen(function* () {
           contents !== null &&
           isTrustedTopLevelContents(contents) &&
           isTrustedRendererOrigin(contents, requestingOrigin) &&
-          isTrustedRendererOrigin(contents, permissionDetails.requestingUrl ?? requestingOrigin) &&
-          isAllowedPermission(permission, permissionDetails)
+          (permissionDetails.requestingUrl === undefined ||
+            isTrustedRendererOrigin(contents, permissionDetails.requestingUrl)) &&
+          isTrustedOptionalOrigin(contents, permissionDetails.securityOrigin) &&
+          isTrustedOptionalOrigin(contents, permissionDetails.embeddingOrigin) &&
+          isAllowedPermission(permission, permissionDetails, "check")
         );
       });
     }
