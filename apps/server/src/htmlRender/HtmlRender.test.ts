@@ -591,4 +591,67 @@ describe("HtmlRender", () => {
       expect(datagrams).toEqual([]);
     }),
   );
+
+  it.effect(
+    "authorizes local image paths before stat and authorizes page paths before opening",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-r7-" });
+        const folder = path.join(directory, "folder.png");
+        yield* fileSystem.makeDirectory(folder);
+        const missing = path.join(directory, "missing.png");
+        const seen: Array<string> = [];
+        const deniedFolder = yield* htmlRender
+          .prepare(`<img src="${folder}">`, true, (candidate) => {
+            seen.push(candidate);
+            return false;
+          })
+          .pipe(Effect.flip);
+        expect(deniedFolder).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        expect(seen.length).toBeGreaterThan(0);
+        const deniedMissing = yield* htmlRender
+          .prepare(`<img src="${missing}">`, true, () => false)
+          .pipe(Effect.flip);
+        expect(deniedMissing).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        const page = path.join(directory, "page.html");
+        yield* fileSystem.writeFileString(page, "<!doctype html><p>Secret</p>");
+        const pageSeen: Array<string> = [];
+        const deniedPage = yield* htmlRender
+          .publish({
+            localImages: true,
+            threadId: ThreadId.make("thread-html-r7-denied"),
+            path: page,
+            title: "X",
+            height: 200,
+            authorizeLocalImagePath: (candidate) => {
+              pageSeen.push(candidate);
+              return false;
+            },
+          })
+          .pipe(Effect.flip);
+        expect(deniedPage).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        const realPage = yield* fileSystem.realPath(page);
+        expect(pageSeen).toEqual([realPage]);
+        const previewDenied = yield* htmlRender
+          .preview({
+            localImages: true,
+            path: page,
+            authorizeLocalImagePath: () => false,
+          })
+          .pipe(Effect.flip);
+        expect(previewDenied).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        const allowed = yield* htmlRender.publish({
+          localImages: true,
+          threadId: ThreadId.make("thread-html-r7-allowed"),
+          path: page,
+          title: "X",
+          height: 200,
+          authorizeLocalImagePath: (candidate) => candidate === realPage,
+        });
+        expect(allowed.attachmentId).toBeTruthy();
+      }).pipe(Effect.provide(layerTest)),
+  );
 });

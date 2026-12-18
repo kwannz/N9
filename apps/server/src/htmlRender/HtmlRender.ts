@@ -365,14 +365,21 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
     (path) =>
       Effect.gen(function* (): Effect.fn.Return<ResolvedLocalImageFile> {
         for (const candidate of filePathCandidatesFor(path)) {
-          // Resolve symlinks and `..` with the OS before statting or authorizing the file.
+          // Resolve symlinks and `..` with the OS before authorizing, statting, or reading the file.
           const filePath = canonicalRealPath(candidate);
-          if (filePath === undefined) continue;
-          const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
-          if (!Option.isSome(info) || info.value.type !== "File") continue;
+          if (filePath === undefined) {
+            // Missing paths still go through the authorizer so unauthorized paths cannot probe existence.
+            if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(candidate)) {
+              return { path, filePath: undefined, size: undefined, denied: true };
+            }
+            continue;
+          }
+          // Authorize before stat so an unauthorized path cannot reveal whether it exists.
           if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(filePath)) {
             return { path, filePath: undefined, size: undefined, denied: true };
           }
+          const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
+          if (!Option.isSome(info) || info.value.type !== "File") continue;
           return { path, filePath, size: Number(info.value.size), denied: false };
         }
         return { path, filePath: undefined, size: undefined, denied: false };
@@ -552,13 +559,20 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
+  const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (
+    filePath: string,
+    authorizeLocalPath?: HtmlRenderLocalImageAuthorizer,
+  ) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
     if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
     // Check the resolved file, so a symlink named .html cannot reach another file.
     const realPath = yield* fileSystem
       .realPath(filePath)
       .pipe(Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })));
+    // Authorize the resolved page before opening it, closing the gate-to-read TOCTOU window.
+    if (authorizeLocalPath !== undefined && !authorizeLocalPath(realPath)) {
+      return yield* new HtmlRenderLocalImagesDeniedError({ paths: [filePath] });
+    }
     if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }
@@ -596,8 +610,11 @@ const make = Effect.gen(function* () {
     return HTML_DOCUMENT_START.test(html) ? html : yield* unreadable;
   });
 
-  const readSource = (input: HtmlRenderSource) =>
-    "path" in input ? readPageFile(input.path) : Effect.succeed(input.html);
+  const readSource = (
+    input: HtmlRenderSource,
+    authorizeLocalPath?: HtmlRenderLocalImageAuthorizer,
+  ) =>
+    "path" in input ? readPageFile(input.path, authorizeLocalPath) : Effect.succeed(input.html);
 
   // The bootstrap goes in first so its head scan never runs over inlined image data.
   const inline = (
@@ -631,7 +648,7 @@ const make = Effect.gen(function* () {
       readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
     },
   ) {
-    const source = yield* readSource(input);
+    const source = yield* readSource(input, input.authorizeLocalImagePath);
     const html = yield* prepare(source, input.localImages, input.authorizeLocalImagePath);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
     const attachmentId = createAttachmentId(input.threadId, "html");
@@ -701,7 +718,7 @@ const make = Effect.gen(function* () {
     const viewerTheme =
       input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
     const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
-    const source = yield* readSource(input);
+    const source = yield* readSource(input, input.authorizeLocalImagePath);
     yield* rejectViewportHeight(source);
     const inlined = yield* inline(source, input.localImages, input.authorizeLocalImagePath);
     const executable = yield* previewBrowser.executable;

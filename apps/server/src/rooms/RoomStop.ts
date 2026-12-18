@@ -89,6 +89,7 @@ export interface ThreadStopRecords {
     readonly id?: RunId;
     readonly ordinal?: number;
     readonly status?: string;
+    readonly startedAt?: string | null | undefined;
     readonly queueHeld?: boolean | null | undefined;
     readonly providerThreadId?: string | null;
     readonly activeAttemptId?: string | null;
@@ -130,6 +131,10 @@ type StopRunRecord = NonNullable<ThreadStopRecords["runs"]>[number];
 type StopProviderThreadRecord = NonNullable<ThreadStopRecords["providerThreads"]>[number];
 type StopTurnRecord = NonNullable<ThreadStopRecords["providerTurns"]>[number];
 
+// A run cancelled before it started never ran; aligned with orchestrationV2ThreadError.latestExecutedRun.
+const isExecutedStopRun = (run: StopRunRecord): boolean =>
+  run.status !== "queued" && !(run.status === "cancelled" && run.startedAt === null);
+
 const turnOwnedByTarget = (
   turn: StopTurnRecord,
   targetRun: StopRunRecord | undefined,
@@ -164,7 +169,7 @@ const threadFenceState = (
   const sortedRuns = [...runs].toSorted(order);
   const activeRun = sortedRuns.findLast((run) => isActiveRunStatus(run.status));
   // Highest-ordinal run that actually started, matching ThreadManagementService.forceStopThread.
-  const latestExecutedRun = sortedRuns.findLast((run) => run.status !== "queued");
+  const latestExecutedRun = sortedRuns.findLast(isExecutedStopRun);
   const queuedRuns = sortedRuns.filter((run) => run.status === "queued" && run.queueHeld !== true);
   const queuedRunIds = queuedRuns.flatMap((run) => (run.id === undefined ? [] : [run.id]));
   const targetRun = activeRun ?? latestExecutedRun ?? queuedRuns.at(-1);
@@ -262,28 +267,34 @@ export const stopFenceMatches = (
   const capturedQueuedRunIds = fence.queuedRunIds ?? [];
   for (const queuedRunId of capturedQueuedRunIds) capturedRunIds.add(queuedRunId);
   const activeRunId = thread.activeRunId;
+  let promotedCapturedQueuedRun = false;
 
   if (activeRunId !== undefined) {
     // An active run always takes precedence: an unrelated newer active run R2 is stale even
     // when an old captured queued run Q1 is still waiting.
     if (!capturedRunIds.has(activeRunId)) return false;
-    // A captured queued run promoted to running is identified by its run id alone; the
-    // fence's turn/session belong to the earlier run and must not veto the promotion.
-    if (capturedQueuedRunIds.includes(activeRunId)) return true;
+    if (capturedQueuedRunIds.includes(activeRunId)) promotedCapturedQueuedRun = true;
   } else {
     const liveQueuedRunIds = thread.queuedRunIds ?? [];
+    // A stale fence must not suppress a newer queued run it never captured.
+    if (liveQueuedRunIds.some((queuedRunId) => !capturedRunIds.has(queuedRunId))) return false;
     const matchesStillQueued = liveQueuedRunIds.some((queuedRunId) =>
       capturedRunIds.has(queuedRunId),
     );
     const matchesLatestExecuted =
+      thread.latestExecutedRunId !== undefined && capturedRunIds.has(thread.latestExecutedRunId);
+    if (
+      matchesLatestExecuted &&
       thread.latestExecutedRunId !== undefined &&
-      (fence.executedRunId !== undefined
-        ? fence.executedRunId === thread.latestExecutedRunId
-        : fence.runId === thread.latestExecutedRunId);
+      capturedQueuedRunIds.includes(thread.latestExecutedRunId)
+    ) {
+      promotedCapturedQueuedRun = true;
+    }
     const noRuns = thread.latestExecutedRunId === undefined && liveQueuedRunIds.length === 0;
     if (!matchesStillQueued && !matchesLatestExecuted && !noRuns) return false;
   }
   if (
+    !promotedCapturedQueuedRun &&
     fence.providerSessionId !== undefined &&
     thread.providerSessionId !== undefined &&
     thread.providerSessionId !== fence.providerSessionId
@@ -291,6 +302,7 @@ export const stopFenceMatches = (
     return false;
   }
   if (
+    !promotedCapturedQueuedRun &&
     fence.providerTurnId !== undefined &&
     activeRunId !== undefined &&
     (activeRunId === fence.runId || activeRunId === fence.executedRunId) &&
@@ -356,6 +368,7 @@ export const roomStopEffectId = (fence: ThreadStopFence): string =>
     [
       fence.threadId,
       fence.runId ?? "",
+      fence.executedRunId ?? "",
       fence.providerTurnId ?? "",
       fence.providerSessionId ?? "",
       fence.queuedRunIds?.join(",") ?? "",

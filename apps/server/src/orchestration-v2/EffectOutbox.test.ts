@@ -535,3 +535,65 @@ it.effect(
       );
     }),
 );
+
+it.effect(
+  "stop fence matches promoted queued completion, rejects new queued work, and keys on executedRunId",
+  () =>
+    Effect.sync(() => {
+      const threadId = ThreadId.make("thread:fence:r7");
+      const run0 = RunId.make("run:fence:r7:0");
+      const run1 = RunId.make("run:fence:r7:1");
+      const queuedFence = {
+        threadId,
+        runId: run0,
+        executedRunId: run0,
+        providerTurnId: ProviderTurnId.make("turn:fence:r7:old"),
+        providerSessionId: ProviderSessionId.make("session:fence:r7:old"),
+        queuedRunIds: [run1],
+      } as const;
+      // Captured active R0 + queued Q1; after Q1 is promoted and finishes, its new
+      // provider session must not veto the captured queued run.
+      assert.isTrue(
+        stopFenceMatches(queuedFence, {
+          thread: {
+            latestExecutedRunId: run1,
+            providerSessionId: ProviderSessionId.make("session:fence:r7:new"),
+          },
+        }),
+      );
+      // A stale fence does not match newer queued work it never captured.
+      const doneFence = {
+        threadId,
+        runId: run0,
+        executedRunId: run0,
+      } as const;
+      assert.isFalse(
+        stopFenceMatches(doneFence, {
+          thread: {
+            latestExecutedRunId: run0,
+            queuedRunIds: [RunId.make("run:fence:r7:new-queued")],
+          },
+        }),
+      );
+      // A run cancelled before starting never counts as executed.
+      const cancelledFence = captureThreadStopFence({
+        threadId,
+        records: {
+          runs: [
+            { id: run0, ordinal: 1, status: "completed", startedAt: "2026-01-01T00:00:00.000Z" },
+            { id: run1, ordinal: 2, status: "cancelled", startedAt: null },
+          ],
+          providerThreads: [],
+          providerTurns: [],
+        },
+      });
+      assert.equal(cancelledFence.runId, run0);
+      assert.equal(cancelledFence.executedRunId, run0);
+      assert.isUndefined(cancelledFence.queuedRunIds);
+      // Distinct executedRunId fences must not collide on effect_id.
+      assert.notEqual(
+        roomStopEffectId({ threadId, runId: run0, executedRunId: run0 }),
+        roomStopEffectId({ threadId, runId: run0, executedRunId: run1 }),
+      );
+    }),
+);

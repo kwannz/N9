@@ -12,6 +12,7 @@ import type {
   RuntimeMode,
   ThreadId,
 } from "@n9tools/contracts";
+import { isNetworkPath } from "@n9tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -195,6 +196,8 @@ const canonicalizeWithExistingAncestor = (targetPath: string): string | null => 
 
 /** Host-FS canonical containment check (symlinks and `..` resolved in filesystem order). */
 export const isRealPathWithinRoot = (candidatePath: string, rootPath: string): boolean => {
+  // Reject UNC/network paths before any filesystem call; on Windows, touching one authenticates to the share.
+  if (isNetworkPath(candidatePath) || isNetworkPath(rootPath)) return false;
   const canonicalCandidate = canonicalizeWithExistingAncestor(candidatePath);
   if (canonicalCandidate === null) return false;
   const canonicalRoot = canonicalizeWithExistingAncestor(rootPath);

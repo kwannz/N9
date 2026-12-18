@@ -1865,11 +1865,16 @@ const make = Effect.gen(function* () {
             return yield* new OrchestrationV2ForceStopThreadError({ threadId: input.threadId });
           }
           // The run Force stop acts on: the active one, else the latest that started. Queued
-          // follow-ups never ran, so they neither count as targets nor supersede the request.
+          // follow-ups and runs cancelled before starting never ran, so they neither count as
+          // targets nor supersede the request.
           const target =
             latestActiveRun(records) ??
             records.runs
-              .filter((run) => run.status !== "queued")
+              .filter(
+                (run) =>
+                  run.status !== "queued" &&
+                  !(run.status === "cancelled" && run.startedAt === null),
+              )
               .reduce<OrchestrationV2Run | undefined>(
                 (current, run) =>
                   current === undefined || run.ordinal > current.ordinal ? run : current,

@@ -3725,7 +3725,9 @@ it.effect(
     Effect.gen(function* () {
       const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r6-legacy-clamp-"));
       const repoA = NodePath.join(work, "repo-a");
+      const repoB = NodePath.join(work, "repo-b");
       NodeFS.mkdirSync(repoA, { recursive: true });
+      NodeFS.mkdirSync(repoB, { recursive: true });
       const dispatched: Array<{
         readonly type: string;
         readonly threadId?: ThreadId;
@@ -3749,10 +3751,15 @@ it.effect(
           const members = yield* RoomMemberService.RoomMemberService;
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const projA = ProjectId.make("proj-r6-legacy");
+          const projB = ProjectId.make("proj-r6-legacy-b");
           yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          yield* insertProjectRow(sql, projB, "Repo B", repoB);
           const room = (yield* rooms.createRoom({
             name: "R6 Legacy Clamp Room",
-            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            mountedFolders: [
+              { projectId: projA, access: "read-write" },
+              { projectId: projB, access: "read-write" },
+            ],
             replyPolicy: "mentions",
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
@@ -3799,6 +3806,21 @@ it.effect(
               '2026-01-01T00:00:01.000Z'
             )
           `;
+          const t2 = ThreadId.make("thread-r6-legacy-clamp-later");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r6-legacy-create-later"),
+            threadId: t2,
+            projectId: projB,
+            title: "Later legacy clamp thread",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
           const legacyInput = {
             roomId: room.id,
             instanceId: inst.instanceId,
@@ -3842,6 +3864,34 @@ it.effect(
             SET result_json = ${JSON.stringify(legacyResult)}
             WHERE command_id = 'cmd-r6-legacy-call'
           `;
+
+          // While the member still has the downgraded persisted policy, replaying the legacy
+          // receipt without `kind` still applies its clamp to a thread bound after the downgrade.
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+              scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projB}, 'mounted', 'active', ${t2}, NULL,
+              '2026-01-01T00:00:03.000Z'
+            )
+          `;
+          dispatched.length = 0;
+          yield* members.updateInstance(legacyInput);
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(t2, [])).thread.runtimeMode,
+            "approval-required",
+          );
+          assert.isTrue(
+            dispatched.some(
+              (command) =>
+                command.type === "thread.runtime-mode.set" &&
+                command.threadId === t2 &&
+                command.runtimeMode === "approval-required",
+            ),
+          );
+
+          // After a newer upgrade, replaying that same old command must not lower the member again.
           yield* members.updateInstance({
             roomId: room.id,
             instanceId: inst.instanceId,
@@ -3864,9 +3914,9 @@ it.effect(
           yield* members.updateInstance(legacyInput);
           assert.strictEqual(
             (yield* orchestrator.getThreadRecords(t1, [])).thread.runtimeMode,
-            "approval-required",
+            "full-access",
           );
-          assert.isTrue(
+          assert.isFalse(
             dispatched.some(
               (command) =>
                 command.type === "thread.runtime-mode.set" &&
@@ -4077,6 +4127,209 @@ it.effect(
                 command.runtimeMode === "approval-required",
             ),
           );
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R7-5: replaying an older member downgrade after a newer upgrade keeps runtimeMode and MCP access",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r7-member-replay-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      const dispatched: Array<{
+        readonly type: string;
+        readonly threadId?: ThreadId;
+        readonly runtimeMode?: string;
+      }> = [];
+      const layer = makeHarnessLayer(work, {
+        mcpTracker: tracker,
+        onOrchestratorDispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push({
+              type: command.type,
+              ...(command.threadId === undefined ? {} : { threadId: command.threadId }),
+              ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
+            });
+          }),
+      });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r7-member-replay");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R7 Member Replay Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const templateSpec = (
+            runtimeModeLimit: "full-access" | "approval-required",
+            allowMcp: boolean,
+          ) => ({
+            persona: "r7 replay",
+            defaultModel: MODEL,
+            runtimeModeLimit,
+            allowMcp,
+            skills: [],
+            seedNotes: [],
+          });
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r7-tpl-v1"),
+            name: "R7ReplayBot",
+            spec: templateSpec("full-access", true),
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r7-inst"),
+          });
+          const t1 = ThreadId.make("thread-r7-member-replay");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r7-create"),
+            threadId: t1,
+            projectId: projA,
+            title: "R7 replay thread",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+              scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          const threadMode = () =>
+            orchestrator
+              .getThreadRecords(t1, [])
+              .pipe(Effect.map((records) => records.thread.runtimeMode));
+          const resetObservations = () => {
+            tracker.revoked.length = 0;
+            tracker.cleared.length = 0;
+            tracker.forgotten.length = 0;
+            dispatched.length = 0;
+          };
+          const assertNoDowngrade = (label: string) =>
+            Effect.sync(() => {
+              assert.isFalse(
+                dispatched.some(
+                  (command) =>
+                    command.type === "thread.runtime-mode.set" &&
+                    command.threadId === t1 &&
+                    command.runtimeMode === "approval-required",
+                ),
+                label,
+              );
+              assert.notInclude(tracker.revoked, String(t1), label);
+              assert.notInclude(tracker.cleared, String(t1), label);
+              assert.notInclude(tracker.forgotten, String(t1), label);
+            });
+
+          const updateDowngrade = {
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            overrides: {
+              runtimeModeLimit: { mode: "override" as const, value: "approval-required" as const },
+              allowMcp: { mode: "override" as const, value: false },
+            },
+            commandId: CommandId.make("cmd-r7-update-downgrade"),
+          };
+          yield* members.updateInstance(updateDowngrade);
+          assert.strictEqual(yield* threadMode(), "approval-required");
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            overrides: {
+              runtimeModeLimit: { mode: "override" as const, value: "full-access" as const },
+              allowMcp: { mode: "override" as const, value: true },
+            },
+            commandId: CommandId.make("cmd-r7-update-upgrade"),
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("cmd-r7-update-raise"),
+            threadId: t1,
+            runtimeMode: "full-access",
+          });
+          assert.strictEqual(yield* threadMode(), "full-access");
+          resetObservations();
+          const replayedUpdate = yield* members.updateInstance(updateDowngrade);
+          assert.strictEqual(yield* threadMode(), "full-access");
+          yield* assertNoDowngrade("updateInstance replay");
+          assert.deepInclude(replayedUpdate.overrides, {
+            runtimeModeLimit: { mode: "override", value: "full-access" },
+            allowMcp: { mode: "override", value: true },
+          });
+
+          const tplV2 = yield* templates.update({
+            commandId: CommandId.make("cmd-r7-tpl-v2"),
+            templateId: tpl.templateId,
+            expectedHeadVersion: tpl.headVersion,
+            spec: templateSpec("approval-required", false),
+          });
+          const upgradeDowngrade = {
+            commandId: CommandId.make("cmd-r7-upgrade-downgrade"),
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            expectedPinnedVersion: inst.pinnedVersion,
+            resolutions: [
+              { field: "runtimeModeLimit" as const, choice: "take_template" as const },
+              { field: "allowMcp" as const, choice: "take_template" as const },
+            ],
+          };
+          const upgradedV2 = yield* members.applyUpgrade(upgradeDowngrade);
+          assert.strictEqual(yield* threadMode(), "approval-required");
+          yield* templates.update({
+            commandId: CommandId.make("cmd-r7-tpl-v3"),
+            templateId: tpl.templateId,
+            expectedHeadVersion: tplV2.headVersion,
+            spec: templateSpec("full-access", true),
+          });
+          yield* members.applyUpgrade({
+            commandId: CommandId.make("cmd-r7-upgrade-redo"),
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            expectedPinnedVersion: upgradedV2.pinnedVersion,
+            resolutions: [],
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("cmd-r7-upgrade-raise"),
+            threadId: t1,
+            runtimeMode: "full-access",
+          });
+          assert.strictEqual(yield* threadMode(), "full-access");
+          resetObservations();
+          const replayedUpgrade = yield* members.applyUpgrade(upgradeDowngrade);
+          assert.strictEqual(yield* threadMode(), "full-access");
+          yield* assertNoDowngrade("applyUpgrade replay");
+          assert.strictEqual(replayedUpgrade.baseline.runtimeModeLimit, "full-access");
+          assert.isTrue(replayedUpgrade.baseline.allowMcp);
         }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
       } finally {
         NodeFS.rmSync(work, { recursive: true, force: true });

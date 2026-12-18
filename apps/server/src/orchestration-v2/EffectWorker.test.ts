@@ -2378,3 +2378,245 @@ it.effect(
       assert.deepEqual(revoked, [String(threadId)]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect(
+  "thread.stop keeps the last executed run when a queued run is cancelled before starting",
+  () =>
+    Effect.gen(function* () {
+      const run0 = RunId.make("run:fence-cancel:0");
+      const run1 = RunId.make("run:fence-cancel:1");
+      const providerThread0 = ProviderThreadId.make("provider-thread:fence-cancel:0");
+      const recordsBefore = {
+        thread: { id: threadId, deletedAt: null },
+        runs: [
+          { id: run0, ordinal: 1, status: "running", providerThreadId: providerThread0 },
+          { id: run1, ordinal: 2, status: "queued" },
+        ],
+        providerThreads: [
+          { id: providerThread0, appThreadId: threadId, providerSessionId: oldSessionId },
+        ],
+        providerTurns: [],
+      };
+      const fence = captureThreadStopFence({ threadId, records: recordsBefore });
+      assert.equal(fence.runId, run0);
+      assert.equal(fence.executedRunId, run0);
+      assert.deepEqual(fence.queuedRunIds, [run1]);
+      const cancelledRecords = {
+        thread: { id: threadId, deletedAt: null },
+        runs: [
+          { id: run0, ordinal: 1, status: "completed", providerThreadId: providerThread0 },
+          { id: run1, ordinal: 2, status: "cancelled", startedAt: null },
+        ],
+        providerThreads: [
+          {
+            id: providerThread0,
+            appThreadId: threadId,
+            providerSessionId: oldSessionId,
+            pendingBackgroundTasks: [{ taskId: "task:bg", kind: "command" }],
+          },
+        ],
+        providerTurns: [],
+      };
+      const cancelledFence = captureThreadStopFence({ threadId, records: cancelledRecords });
+      assert.equal(cancelledFence.runId, run0);
+      assert.equal(cancelledFence.executedRunId, run0);
+      assert.isUndefined(cancelledFence.queuedRunIds);
+      let cleared = false;
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const forceCalls = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const revoked: Array<string> = [];
+      const outcome = yield* executeThreadStop({
+        fence,
+        effectId: "effect:fence-cancel:0",
+        waitTimeoutMs: 0,
+        threads: {
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                (cleared
+                  ? {
+                      ...cancelledRecords,
+                      providerThreads: [
+                        {
+                          id: providerThread0,
+                          appThreadId: threadId,
+                          providerSessionId: oldSessionId,
+                        },
+                      ],
+                    }
+                  : cancelledRecords) as never,
+            ),
+          dispatch: (command: { readonly type: string }) =>
+            Ref.update(events, (current) => [...current, command.type]).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] } as never),
+            ),
+          forceStopThread: (input: unknown) =>
+            Effect.gen(function* () {
+              yield* Ref.update(forceCalls, (current) => [...current, input]);
+              cleared = true;
+              return { outcome: "killed" as const, sharedWithThreadIds: [] };
+            }),
+        } as never,
+        mcpRegistry: {
+          revokeThread: (id: ThreadId) =>
+            Effect.sync(() => {
+              revoked.push(String(id));
+            }),
+        } as never,
+      });
+      assert.equal(outcome.status, "forced");
+      const calls = yield* Ref.get(forceCalls);
+      assert.lengthOf(calls, 1);
+      assert.equal((calls[0] as { readonly runId?: RunId }).runId, run0);
+      assert.deepEqual(revoked, [String(threadId)]);
+      assert.deepEqual(yield* Ref.get(events), ["thread.stop"]);
+    }),
+);
+
+it.effect(
+  "thread.stop matches a promoted queued run after it completes and cleans up its background work",
+  () =>
+    Effect.gen(function* () {
+      const run0 = RunId.make("run:fence-promote:0");
+      const run1 = RunId.make("run:fence-promote:1");
+      const providerThread0 = ProviderThreadId.make("provider-thread:fence-promote:0");
+      const providerThread1 = ProviderThreadId.make("provider-thread:fence-promote:1");
+      const turn0 = ProviderTurnId.make("provider-turn:fence-promote:0");
+      const newSessionId = ProviderSessionId.make("provider-session:fence-promote:new");
+      const fence = captureThreadStopFence({
+        threadId,
+        records: {
+          thread: { id: threadId, deletedAt: null },
+          runs: [
+            { id: run0, ordinal: 1, status: "running", providerThreadId: providerThread0 },
+            { id: run1, ordinal: 2, status: "queued" },
+          ],
+          providerThreads: [
+            {
+              id: providerThread0,
+              appThreadId: threadId,
+              providerSessionId: oldSessionId,
+            },
+          ],
+          providerTurns: [
+            { id: turn0, providerThreadId: providerThread0, status: "running", ordinal: 1 },
+          ],
+        },
+      });
+      assert.equal(fence.providerSessionId, oldSessionId);
+      const completedRecords = {
+        thread: { id: threadId, deletedAt: null },
+        runs: [
+          { id: run0, ordinal: 1, status: "cancelled", providerThreadId: providerThread0 },
+          { id: run1, ordinal: 2, status: "completed", providerThreadId: providerThread1 },
+        ],
+        providerThreads: [
+          { id: providerThread0, appThreadId: threadId, providerSessionId: oldSessionId },
+          {
+            id: providerThread1,
+            appThreadId: threadId,
+            providerSessionId: newSessionId,
+            pendingBackgroundTasks: [{ taskId: "task:bg", kind: "command" }],
+          },
+        ],
+        providerTurns: [
+          { id: turn0, providerThreadId: providerThread0, status: "cancelled", ordinal: 1 },
+        ],
+      };
+      const completedFence = captureThreadStopFence({ threadId, records: completedRecords });
+      assert.equal(completedFence.runId, run1);
+      assert.equal(completedFence.executedRunId, run1);
+      let cleared = false;
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const forceCalls = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const revoked: Array<string> = [];
+      const outcome = yield* executeThreadStop({
+        fence,
+        effectId: "effect:fence-promote:0",
+        waitTimeoutMs: 0,
+        threads: {
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                (cleared
+                  ? {
+                      ...completedRecords,
+                      providerThreads: [
+                        {
+                          id: providerThread0,
+                          appThreadId: threadId,
+                          providerSessionId: oldSessionId,
+                          pendingBackgroundTasks: [],
+                        },
+                      ],
+                    }
+                  : completedRecords) as never,
+            ),
+          dispatch: (command: { readonly type: string }) =>
+            Ref.update(events, (current) => [...current, command.type]).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] } as never),
+            ),
+          forceStopThread: (input: unknown) =>
+            Effect.gen(function* () {
+              yield* Ref.update(forceCalls, (current) => [...current, input]);
+              cleared = true;
+              return { outcome: "killed" as const, sharedWithThreadIds: [] };
+            }),
+        } as never,
+        mcpRegistry: {
+          revokeThread: (id: ThreadId) =>
+            Effect.sync(() => {
+              revoked.push(String(id));
+            }),
+        } as never,
+      });
+      assert.equal(outcome.status, "forced");
+      const calls = yield* Ref.get(forceCalls);
+      assert.lengthOf(calls, 1);
+      assert.equal((calls[0] as { readonly runId?: RunId }).runId, run1);
+      assert.deepEqual(revoked, [String(threadId)]);
+      assert.deepEqual(yield* Ref.get(events), ["thread.stop"]);
+    }),
+);
+
+it.effect("thread.stop treats a stale fence as stale when uncaptured queued work exists", () =>
+  Effect.gen(function* () {
+    const run0 = RunId.make("run:fence-stale-q2:0");
+    const newQueuedRun = RunId.make("run:fence-stale-q2:queued");
+    const fence = captureThreadStopFence({
+      threadId,
+      records: {
+        thread: { id: threadId, deletedAt: null },
+        runs: [{ id: run0, ordinal: 1, status: "completed" }],
+        providerThreads: [],
+        providerTurns: [],
+      },
+    });
+    assert.equal(fence.runId, run0);
+    assert.equal(fence.executedRunId, run0);
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const outcome = yield* executeThreadStop({
+      fence,
+      effectId: "effect:fence-stale-q2",
+      waitTimeoutMs: 0,
+      threads: {
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { id: threadId, deletedAt: null },
+            runs: [
+              { id: run0, ordinal: 1, status: "completed" },
+              { id: newQueuedRun, ordinal: 2, status: "queued" },
+            ],
+            providerThreads: [],
+            providerTurns: [],
+          } as never),
+        dispatch: (command: { readonly type: string }) =>
+          Ref.update(events, (current) => [...current, command.type]).pipe(
+            Effect.as({ sequence: 1, storedEvents: [] } as never),
+          ),
+      } as never,
+    });
+    assert.equal(outcome.status, "stale");
+    assert.deepEqual(yield* Ref.get(events), []);
+  }),
+);
