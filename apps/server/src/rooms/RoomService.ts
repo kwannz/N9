@@ -826,26 +826,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       if (!needsModeClamp) continue;
       yield* threads
         .dispatch({
-          type: "thread.stop",
-          commandId: CommandId.make(
-            `room-clamp-stop:${threadId}:${ceiling}:${yield* random.uuidV4()}`,
-          ),
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(`room-clamp:${threadId}:${ceiling}:${yield* random.uuidV4()}`),
           threadId,
-          stopDelegatedTasks: true,
+          runtimeMode: ceiling,
         })
         .pipe(Effect.ignore);
-      if (needsModeClamp) {
-        yield* threads
-          .dispatch({
-            type: "thread.runtime-mode.set",
-            commandId: CommandId.make(
-              `room-clamp:${threadId}:${ceiling}:${yield* random.uuidV4()}`,
-            ),
-            threadId,
-            runtimeMode: ceiling,
-          })
-          .pipe(Effect.ignore);
-      }
     }
   });
 

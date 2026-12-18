@@ -43,6 +43,17 @@ interface ResolvedTarget extends IssueRef {
   readonly issue?: IssueDetail;
 }
 
+const PREFIX_KEYED_TRACKERS = new Set(["linear", "jira"]);
+
+const isPrefixKeyedTracker = (tracker: string): boolean =>
+  PREFIX_KEYED_TRACKERS.has(tracker.trim().toLowerCase());
+
+const roomIssueScopeDenied = (): OrchestratorMcpFailure =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: "This room member is not authorized for that issue tracker scope.",
+  });
+
 /** What the tools report from a thread shell; exported so the shape is testable without a layer. */
 function listThreadIssues(
   thread: Pick<OrchestrationV2ThreadShell, "issues">,
@@ -217,12 +228,70 @@ const make = Effect.gen(function* () {
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
     const scopeRef = yield* requireProjectScope(input.projectId, { key: input.key }, options);
+    if (
+      roomAccess !== undefined &&
+      isPrefixKeyedTracker(scopeRef.tracker) &&
+      !input.key.trim().toLowerCase().startsWith(`${scopeRef.scope.trim().toLowerCase()}-`)
+    ) {
+      return yield* roomIssueScopeDenied();
+    }
     return {
       ...scopeRef,
       key: input.key,
       url: null,
       writable: true,
     } satisfies ResolvedTarget;
+  });
+
+  /** Re-proves a returned issue stays inside the caller's authorized scope. */
+  const requireRoomIssueBelongs = Effect.fn("IssuesToolkit.requireRoomIssueBelongs")(function* (
+    target: ResolvedTarget,
+    returned: {
+      readonly displayKey?: unknown;
+      readonly scope?: unknown;
+      readonly tracker?: unknown;
+      readonly host?: unknown;
+    },
+  ) {
+    const invocationScope = yield* McpInvocationContext.McpInvocationContext;
+    const principal = yield* resolveLiveRoomPrincipal(invocationScope);
+    if (principal.kind !== "active_room_member") return;
+    if (
+      returned.tracker !== undefined &&
+      returned.tracker !== null &&
+      (typeof returned.tracker !== "string" ||
+        returned.tracker.trim().toLowerCase() !== target.tracker.trim().toLowerCase())
+    ) {
+      return yield* roomIssueScopeDenied();
+    }
+    if (
+      returned.host !== undefined &&
+      returned.host !== null &&
+      (typeof returned.host !== "string" ||
+        returned.host.trim().toLowerCase() !== target.host.trim().toLowerCase())
+    ) {
+      return yield* roomIssueScopeDenied();
+    }
+    if (
+      returned.scope !== undefined &&
+      returned.scope !== null &&
+      (typeof returned.scope !== "string" ||
+        returned.scope.trim().toLowerCase() !== target.scope.trim().toLowerCase())
+    ) {
+      return yield* roomIssueScopeDenied();
+    }
+    if (isPrefixKeyedTracker(target.tracker)) {
+      const displayKey =
+        typeof returned.displayKey === "string"
+          ? returned.displayKey.trim().toLowerCase()
+          : undefined;
+      if (
+        displayKey === undefined ||
+        !displayKey.startsWith(`${target.scope.trim().toLowerCase()}-`)
+      ) {
+        return yield* roomIssueScopeDenied();
+      }
+    }
   });
 
   /** Without a URL when the issue was named by key and never read: an empty one is not reusable. */
@@ -297,6 +366,12 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         const detail = yield* readIssue(target);
+        yield* requireRoomIssueBelongs(target, {
+          displayKey: detail.displayKey,
+          scope: detail.scope,
+          tracker: detail.tracker,
+          host: detail.host,
+        });
         return {
           ...identityOf(target),
           url: target.url ?? detail.url,
@@ -389,6 +464,12 @@ const make = Effect.gen(function* () {
         }
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+        yield* requireRoomIssueBelongs(target, {
+          displayKey: issue.displayKey,
+          ...("scope" in issue && issue.scope !== undefined ? { scope: issue.scope } : {}),
+          ...("tracker" in issue && issue.tracker !== undefined ? { tracker: issue.tracker } : {}),
+          ...("host" in issue && issue.host !== undefined ? { host: issue.host } : {}),
+        });
         const url = target.url ?? issue.url;
         const { alreadyLinked } = yield* threadIssues
           .link({

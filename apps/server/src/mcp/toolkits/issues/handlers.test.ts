@@ -664,4 +664,87 @@ describe("issue toolkit handlers", () => {
       ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
     }),
   );
+
+  it.effect("room members reject key-only cross-team issue access", () =>
+    Effect.gen(function* () {
+      const tracker = IssueTrackerKind.make("linear");
+      const roomAccess: McpInvocationContext.McpRoomAccess = {
+        roomId: RoomId.make("room:1"),
+        instanceId: RoomMemberInstanceId.make("rmi:1"),
+        allowedFolders: [{ projectId: PROJECT_ID, access: "read-write" }],
+        isScratchZeroFolder: false,
+        boundProjectId: PROJECT_ID,
+        allowMcp: true,
+        allowedTools: null,
+      };
+      const linearDetail: IssueDetail = {
+        ...detail,
+        tracker,
+        host: "linear.app",
+        scope: "ENG",
+        key: "ENG-7",
+        displayKey: "ENG-7",
+      };
+      const issueLayer = Layer.mock(IssueService.IssueService)({
+        projectScope: (projectId) =>
+          Effect.succeed({
+            projectId,
+            tracker,
+            host: "linear.app",
+            scope: "ENG",
+          }),
+        detail: () => Effect.succeed(linearDetail),
+        linkMetadata: () =>
+          Effect.succeed({
+            url: linearDetail.url,
+            title: linearDetail.title,
+            displayKey: linearDetail.displayKey,
+          }),
+      });
+      const harness = yield* makeHarness([], issueLayer, roomAccess);
+
+      for (const params of [{ projectId: PROJECT_ID, key: "SEC-99" }, { key: "SEC-99" }]) {
+        expect(yield* harness.call("read_issue", params).pipe(Effect.flip)).toMatchObject({
+          _tag: "OrchestratorMcpFailure",
+          code: "capability_denied",
+        });
+      }
+      expect(
+        yield* harness.call("read_issue", { projectId: PROJECT_ID, key: "eng-7" }),
+      ).toMatchObject({
+        key: "eng-7",
+        displayKey: "ENG-7",
+      });
+      expect(yield* Ref.get(harness.links)).toEqual([]);
+
+      const driftLayer = Layer.mock(IssueService.IssueService)({
+        projectScope: (projectId) =>
+          Effect.succeed({
+            projectId,
+            tracker,
+            host: "linear.app",
+            scope: "ENG",
+          }),
+        detail: () => Effect.succeed({ ...linearDetail, displayKey: "SEC-99" }),
+        linkMetadata: () =>
+          Effect.succeed({
+            url: linearDetail.url,
+            title: linearDetail.title,
+            displayKey: "SEC-99",
+          }),
+      });
+      const driftHarness = yield* makeHarness([], driftLayer, roomAccess);
+      expect(
+        yield* driftHarness
+          .call("read_issue", { projectId: PROJECT_ID, key: "ENG-99" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+      expect(
+        yield* driftHarness
+          .call("link_issue", { projectId: PROJECT_ID, key: "ENG-99" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+      expect(yield* Ref.get(driftHarness.links)).toEqual([]);
+    }),
+  );
 });

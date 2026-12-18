@@ -915,6 +915,94 @@ it.effect("canonicalizes a case-variant local scope instead of creating a second
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
+it.effect("filters local and project-host URL resolution by allowedProjectIds", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const local = yield* LocalIssueTracker.make;
+    const notes = project({ id: "notes" });
+    const other = project({ id: "other" });
+    const localService = yield* makeService({
+      projects: [notes, other],
+      trackers: [local],
+    });
+    const scope = yield* localService.projectScope("notes" as ProjectId);
+    const created = yield* localService.create({
+      ...scope,
+      title: "T",
+      body: "",
+      labels: [],
+      assignees: [],
+    });
+    expect(
+      yield* localService.resolveUrl(created.url, undefined, {
+        allowedProjectIds: ["notes" as ProjectId],
+      }),
+    ).toMatchObject({ projectId: "notes", key: created.key });
+    const denied = yield* localService
+      .resolveUrl(created.url, undefined, {
+        allowedProjectIds: ["other" as ProjectId],
+      })
+      .pipe(Effect.flip);
+    expect(denied).toMatchObject({
+      _tag: "IssueOperationError",
+      operation: "resolveUrl",
+      reason: "not-found",
+      detail: "No project in N9 holds that local issue.",
+    });
+
+    // Custom project hosts are resolved only when a project on them is authorized.
+    const authorized = project({
+      id: "auth",
+      repository: "acme/web",
+      host: "code.acme.test",
+    });
+    const unauthorized = project({
+      id: "other",
+      repository: "acme/other",
+      host: "other.acme.test",
+    });
+    const hosted = yield* makeService({
+      projects: [authorized, unauthorized],
+      trackers: [fakeTracker()],
+    });
+    expect(
+      yield* hosted.resolveUrl("https://code.acme.test/acme/web/issues/7", undefined, {
+        allowedProjectIds: ["auth" as ProjectId],
+      }),
+    ).toMatchObject({ projectId: "auth", host: "code.acme.test", key: "7" });
+    const unauthorizedDenied = yield* hosted
+      .resolveUrl("https://other.acme.test/acme/other/issues/9", undefined, {
+        allowedProjectIds: ["auth" as ProjectId],
+      })
+      .pipe(Effect.flip);
+    expect(unauthorizedDenied).toMatchObject({
+      _tag: "IssueOperationError",
+      operation: "resolveUrl",
+      reason: "not-found",
+      detail: "This is not a recognised issue URL.",
+    });
+    const unknownHost = yield* hosted
+      .resolveUrl("https://unknown.acme.test/acme/other/issues/9", undefined, {
+        allowedProjectIds: ["auth" as ProjectId],
+      })
+      .pipe(Effect.flip);
+    expect(unauthorizedDenied).toEqual(unknownHost);
+
+    const twins = yield* makeService({
+      projects: [
+        authorized,
+        project({ id: "twin", repository: "acme/api", host: "code.acme.test" }),
+      ],
+      trackers: [fakeTracker()],
+    });
+    expect(
+      yield* twins.resolveUrl("https://code.acme.test/acme/api/issues/5", undefined, {
+        allowedProjectIds: ["twin" as ProjectId],
+      }),
+    ).toMatchObject({ projectId: "twin", key: "5" });
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
 it.effect("passes blockers given at create time through to the tracker", () =>
   Effect.gen(function* () {
     yield* runMigrations();

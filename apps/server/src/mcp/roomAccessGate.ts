@@ -12,6 +12,7 @@ import {
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { isNetworkPath } from "@n9tools/shared/path";
 
 import {
   isRealPathWithinRoot,
@@ -21,7 +22,7 @@ import {
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { findLocalImages } from "../htmlRender/localImageReferences.ts";
+import { filePathCandidatesFor, findLocalImages } from "../htmlRender/localImageReferences.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 export type McpRoomFolderGrant = McpInvocationContext.McpRoomFolderGrant;
@@ -400,15 +401,49 @@ const checkPreviewUpload = Effect.fn("mcp.roomAccessGate.checkPreviewUpload")(fu
   return undefined;
 });
 
-const readHtmlFileReferences = (filePath: string): Array<string> => {
+const isAllowedHtmlCandidate = (candidate: string, roots: ReadonlyArray<string>): boolean =>
+  NodePath.isAbsolute(candidate) &&
+  !isNetworkPath(candidate) &&
+  isRealPathWithinAnyRoot(candidate, roots);
+
+const isStrictlyMissingPath = (candidate: string): boolean => {
+  try {
+    NodeFS.lstatSync(candidate);
+    return false;
+  } catch (error) {
+    return (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { readonly code?: unknown }).code === "ENOENT"
+    );
+  }
+};
+
+const isAllowedHtmlReference = (reference: string, roots: ReadonlyArray<string>): boolean => {
+  const candidates = filePathCandidatesFor(reference);
+  const literal = candidates[0]!;
+  const decoded = candidates[1];
+  if (decoded === undefined) return isAllowedHtmlCandidate(literal, roots);
+  if (!isAllowedHtmlCandidate(decoded, roots)) return false;
+  if (isAllowedHtmlCandidate(literal, roots)) return true;
+  return isStrictlyMissingPath(literal);
+};
+
+const readHtmlFileReferences = (
+  filePath: string,
+): { readonly ok: true; readonly references: ReadonlyArray<string> } | { readonly ok: false } => {
   try {
     const info = NodeFS.statSync(filePath);
-    if (!info.isFile() || info.size > MAX_HTML_FILE_BYTES) return [];
-    return findLocalImages(NodeFS.readFileSync(filePath, "utf8")).map(
-      (reference) => reference.path,
-    );
+    if (!info.isFile() || info.size > MAX_HTML_FILE_BYTES) return { ok: false };
+    return {
+      ok: true,
+      references: findLocalImages(NodeFS.readFileSync(filePath, "utf8")).map(
+        (reference) => reference.path,
+      ),
+    };
   } catch {
-    return [];
+    return { ok: false };
   }
 };
 
@@ -417,19 +452,19 @@ const checkHtmlLocalPaths = Effect.fn("mcp.roomAccessGate.checkHtmlLocalPaths")(
   params: Readonly<Record<string, unknown>>,
 ) {
   const htmlPath = typeof params.path === "string" ? params.path : undefined;
-  const candidates: Array<string> = [];
+  const references: Array<string> = [];
   if (params.path !== undefined && params.path !== null) {
     if (typeof params.path !== "string" || params.path.length === 0) {
       return roomDenied("html path must be a non-empty string.");
     }
-    candidates.push(params.path);
+    references.push(params.path);
   }
   if (typeof params.html === "string") {
     for (const reference of findLocalImages(params.html)) {
-      candidates.push(reference.path);
+      references.push(reference.path);
     }
   }
-  if (candidates.length === 0) return undefined;
+  if (references.length === 0) return undefined;
   if (access.isScratchZeroFolder || access.allowedFolders.length === 0) {
     return roomDenied("Zero-folder room members cannot read local HTML files or images.");
   }
@@ -447,16 +482,20 @@ const checkHtmlLocalPaths = Effect.fn("mcp.roomAccessGate.checkHtmlLocalPaths")(
   if (roots.length === 0) {
     return roomDenied("No authorized project folder is available for local HTML files.");
   }
-  for (const candidate of candidates) {
-    if (!NodePath.isAbsolute(candidate) || !isRealPathWithinAnyRoot(candidate, roots)) {
+  for (const reference of references) {
+    if (!isAllowedHtmlReference(reference, roots)) {
       return roomDenied(
         "Local HTML file and image paths must stay inside this room member's allowed folders.",
       );
     }
   }
   if (htmlPath !== undefined && typeof params.html !== "string") {
-    for (const reference of readHtmlFileReferences(htmlPath)) {
-      if (!NodePath.isAbsolute(reference) || !isRealPathWithinAnyRoot(reference, roots)) {
+    const read = readHtmlFileReferences(htmlPath);
+    if (!read.ok) {
+      return roomDenied("The local HTML file could not be read.");
+    }
+    for (const reference of read.references) {
+      if (!isAllowedHtmlReference(reference, roots)) {
         return roomDenied(
           "Local HTML file and image paths must stay inside this room member's allowed folders.",
         );

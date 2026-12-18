@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Tests create real temporary directories on disk.
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -10,6 +11,9 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { ThreadAccessPolicyPort } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -802,67 +806,91 @@ describe("MCP room access gate", () => {
 
   it.effect("validates local HTML file and image paths within allowed room folders", () =>
     Effect.gen(function* () {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r5-html-"));
+      const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r5-outside-"));
       const projectsLayer = Layer.succeed(ProjectService.ProjectService, {
-        getById: (pid: ProjectId) =>
-          Effect.succeed(
-            pid === projectAllowed
-              ? Option.some({ workspaceRoot: "/workspace/allowed" } as never)
-              : Option.none(),
-          ),
+        getById: () => Effect.succeedSome({ id: projectAllowed, workspaceRoot: root } as never),
       } as never);
+      const pageFile = NodePath.join(root, "page.html");
+      const imageFile = NodePath.join(root, "a.png");
+      NodeFS.writeFileSync(pageFile, "<html><body><p>ok</p></body></html>");
+      NodeFS.writeFileSync(imageFile, "png");
+      NodeFS.writeFileSync(NodePath.join(outside, "secret.png"), "png");
+
       const zeroFolder = active({ allowedFolders: [], isScratchZeroFolder: true });
       expectDenied(
-        yield* checkRoomToolCall(
-          "html_preview",
-          { path: "/workspace/allowed/page.html" },
-          zeroFolder,
-          callerThread,
-        ),
-      );
-      expectDenied(
-        yield* checkRoomToolCall(
-          "html_preview",
-          { html: `<img src="/workspace/allowed/a.png">` },
-          zeroFolder,
-          callerThread,
-        ),
-      );
-      expectDenied(
-        yield* checkRoomToolCall(
-          "html_preview",
-          { path: "/workspace/other/page.html" },
-          active(),
-          callerThread,
-        ).pipe(Effect.provide(projectsLayer)),
-      );
-      expectDenied(
-        yield* checkRoomToolCall(
-          "html_preview",
-          { html: `<img src="/workspace/other/a.png">` },
-          active(),
-          callerThread,
-        ).pipe(Effect.provide(projectsLayer)),
-      );
-      expectDenied(
-        yield* checkRoomToolCall(
-          "html_render",
-          { path: "relative/page.html", title: "t", height: 200 },
-          active(),
-          callerThread,
-        ).pipe(Effect.provide(projectsLayer)),
+        yield* checkRoomToolCall("html_preview", { path: pageFile }, zeroFolder, callerThread),
       );
       assert.isUndefined(
-        yield* checkRoomToolCall(
-          "html_preview",
-          { path: "/workspace/allowed/page.html" },
-          active(),
-          callerThread,
-        ).pipe(Effect.provide(projectsLayer)),
+        yield* checkRoomToolCall("html_preview", { path: pageFile }, active(), callerThread).pipe(
+          Effect.provide(projectsLayer),
+        ),
       );
       assert.isUndefined(
         yield* checkRoomToolCall(
           "html_render",
-          { html: `<img src="/workspace/allowed/a.png">`, title: "t", height: 200 },
+          { html: `<img src="${imageFile}">`, title: "t", height: 200 },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      const spaceDir = NodePath.join(root, "space dir");
+      NodeFS.mkdirSync(spaceDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(spaceDir, "a.png"), "png");
+      const outsideLink = NodePath.join(root, "outside-link");
+      NodeFS.symlinkSync(outside, outsideLink, "dir");
+      const aliasLink = NodePath.join(root, "alias");
+      NodeFS.symlinkSync(spaceDir, aliasLink, "dir");
+
+      // Encoded path traversal (%2e%2e, ..%2f) is rejected at the gate.
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { html: `<img src="${root}/%2e%2e/${NodePath.basename(outside)}/secret.png">` },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { html: `<img src="${root}/..%2foutside/secret.png">` },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { path: `${root}/%2e%2e/secret.html` },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+
+      // Real symlink pointing outside the root is rejected, encoded or raw.
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { html: `<img src="${root}/outside-link/secret.png">` },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { html: `<img src="${root}/outside-%6cink/secret.png">` },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+
+      // A valid %20 space directory and a symlink alias that stays inside the root pass.
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { html: `<img src="${root}/space%20dir/a.png">` },
           active(),
           callerThread,
         ).pipe(Effect.provide(projectsLayer)),
@@ -870,11 +898,44 @@ describe("MCP room access gate", () => {
       assert.isUndefined(
         yield* checkRoomToolCall(
           "html_preview",
-          { html: "<p>no local paths</p>" },
-          zeroFolder,
+          { html: `<img src="${aliasLink}/a.png">` },
+          active(),
           callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+
+      // A reference extracted from a local HTML file is decoded and validated too.
+      const evilHtml = NodePath.join(root, "evil.html");
+      NodeFS.writeFileSync(evilHtml, `<img src="${root}/%2e%2e/secret.png">`);
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_render",
+          { path: evilHtml, title: "t", height: 200 },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+
+      // Over-limit and unreadable local HTML files fail closed.
+      const bigFile = NodePath.join(root, "big.html");
+      const fd = NodeFS.openSync(bigFile, "w");
+      NodeFS.ftruncateSync(fd, 26 * 1024 * 1024);
+      NodeFS.closeSync(fd);
+      expectDenied(
+        yield* checkRoomToolCall("html_preview", { path: bigFile }, active(), callerThread).pipe(
+          Effect.provide(projectsLayer),
         ),
       );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { path: NodePath.join(root, "missing.html") },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      NodeFS.rmSync(root, { recursive: true, force: true });
+      NodeFS.rmSync(outside, { recursive: true, force: true });
     }),
   );
 });

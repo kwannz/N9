@@ -88,6 +88,7 @@ export interface ThreadStopRecords {
     readonly id?: RunId;
     readonly ordinal?: number;
     readonly status?: string;
+    readonly queueHeld?: boolean | null | undefined;
     readonly providerThreadId?: string | null;
     readonly activeAttemptId?: string | null;
   }>;
@@ -242,7 +243,22 @@ export const stopFenceMatches = (
 ): boolean => {
   const thread = snapshot.thread;
   if (thread === undefined) return false;
-  if (fence.captureUnknown === true) return true;
+  if (fence.captureUnknown === true) {
+    if (
+      fence.epoch !== undefined &&
+      snapshot.room?.roomFound === true &&
+      snapshot.room.roomEpoch !== fence.epoch
+    ) {
+      return false;
+    }
+    return true;
+  }
+  const queuedRunIds = thread.queuedRunIds ?? [];
+  const matchesStillQueued = queuedRunIds.some(
+    (queuedRunId) =>
+      queuedRunId === fence.runId || (fence.queuedRunIds ?? []).includes(queuedRunId),
+  );
+  if (matchesStillQueued) return true;
   // Room-level epoch/routeGeneration are provenance only: unrelated member/folder updates bump
   // them while the same run continues. Only a different run or provider session supersedes.
   if (fence.runId === undefined) {
@@ -293,9 +309,8 @@ const TERMINAL_SUBAGENT_STATUSES = new Set([
 const isThreadObservedTerminal = (records: ThreadStopRecords | null | undefined): boolean => {
   if (records === null || records === undefined) return false;
   const runs = Array.isArray(records.runs) ? records.runs : [];
-  if (runs.some((run) => isActiveRunStatus(run.status) || run.status === "queued")) {
-    return false;
-  }
+  if (runs.some((run) => isActiveRunStatus(run.status))) return false;
+  if (runs.some((run) => run.status === "queued" && run.queueHeld !== true)) return false;
   const turns = Array.isArray(records.providerTurns) ? records.providerTurns : [];
   if (turns.some((turn) => turn.status === "running")) return false;
   const subagents = Array.isArray(records.subagents) ? records.subagents : [];
@@ -392,6 +407,25 @@ export const persistThreadStopIntent = Effect.fn("RoomStop.persistThreadStopInte
     ON CONFLICT(effect_id) DO NOTHING
   `;
   return effectId;
+});
+
+const settleThreadStopIntent = Effect.fn("RoomStop.settleThreadStopIntent")(function* (
+  sql: SqlClient.SqlClient,
+  effectId: string,
+) {
+  const nowIso = DateTime.formatIso(yield* DateTime.now);
+  yield* sql`
+    UPDATE orchestration_v2_effect_outbox
+    SET
+      status = 'succeeded',
+      lease_owner = NULL,
+      completed_at = ${nowIso},
+      updated_at = ${nowIso},
+      last_error = NULL
+    WHERE effect_id = ${effectId}
+      AND effect_type = 'thread.stop'
+      AND (status = 'pending' OR (status = 'running' AND lease_owner IS NULL))
+  `.pipe(Effect.orElseSucceed(() => undefined));
 });
 
 export const revokeThreadMcpAccess = Effect.fn("RoomStop.revokeThreadMcpAccess")(function* (
@@ -594,10 +628,13 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     }
     return unconfirmedOutcome(commandId);
   });
+  const settle = () =>
+    sql === undefined ? Effect.void : settleThreadStopIntent(sql, input.effectId);
   const staleOutcome = Effect.fn("RoomStop.staleOutcome")(function* (revokeMcp: boolean) {
     if (revokeMcp) {
       yield* revoke();
     }
+    yield* settle();
     return { status: "stale" as const, forced: false, commandId: stopCommandId };
   });
   const dispatchStop = () =>
@@ -619,6 +656,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   if (initial.kind === "terminal") {
     if (initial.forced) yield* dispatchStop();
     yield* revoke();
+    yield* settle();
     return {
       status: (initial.forced ? "stopped" : "terminal") as "stopped" | "terminal",
       forced: false,
@@ -631,6 +669,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   if (afterDispatch.kind === "stale") return yield* staleOutcome(afterDispatch.revokeMcp);
   if (afterDispatch.kind === "terminal") {
     yield* revoke();
+    yield* settle();
     return { status: "stopped" as const, forced: false, commandId: stopCommandId };
   }
   const waitMs = Math.max(0, input.waitTimeoutMs ?? ROOM_STOP_WAIT_TIMEOUT_MS);
@@ -641,6 +680,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     if (current.kind === "stale") return yield* staleOutcome(current.revokeMcp);
     if (current.kind === "terminal") {
       yield* revoke();
+      yield* settle();
       return { status: "stopped" as const, forced: false, commandId: stopCommandId };
     }
     if (Date.now() >= deadline) break;
@@ -653,6 +693,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   if (beforeForce.kind === "stale") return yield* staleOutcome(beforeForce.revokeMcp);
   if (beforeForce.kind === "terminal") {
     yield* revoke();
+    yield* settle();
     return { status: "stopped" as const, forced: false, commandId: stopCommandId };
   }
   const forceMethod = input.threads.forceStopThread;
@@ -662,15 +703,14 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   }
   const forceFence = beforeForce.forced;
   const matchedThread = forceFence ? undefined : beforeForce.thread;
+  const matchedRunId = matchedThread?.activeRunId ?? fence.runId;
   const forcedExit = yield* Effect.exit(
     forceMethod.call(input.threads, {
       threadId: fence.threadId,
       ...(forceFence
         ? {}
         : {
-            ...(matchedThread?.activeRunId === undefined
-              ? {}
-              : { runId: matchedThread.activeRunId }),
+            ...(matchedRunId === undefined ? {} : { runId: matchedRunId }),
             ...(matchedThread?.runningProviderTurnId === undefined
               ? {}
               : { providerTurnId: matchedThread.runningProviderTurnId }),
@@ -700,9 +740,11 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   ) {
     return { status: "unconfirmed" as const, forced: false, commandId: forceCommandId };
   }
+  const forced = Exit.isSuccess(forcedExit);
+  if (forced) yield* settle();
   return {
-    status: (Exit.isSuccess(forcedExit) ? "forced" : "unconfirmed") as "forced" | "unconfirmed",
-    forced: Exit.isSuccess(forcedExit),
+    status: (forced ? "forced" : "unconfirmed") as "forced" | "unconfirmed",
+    forced,
     commandId: forceCommandId,
   };
 });

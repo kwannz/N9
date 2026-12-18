@@ -64,6 +64,7 @@ import { readInstanceNotes } from "./botNotes.ts";
 import * as RoomMemberService from "./RoomMemberService.ts";
 import { reconcileRoomRuntimeModes } from "./RoomRuntimeModeReconciler.ts";
 import * as RoomService from "./RoomService.ts";
+import { captureThreadStopFence, executeThreadStop } from "./RoomStop.ts";
 import * as RoomWriteLock from "./RoomWriteLock.ts";
 
 const OWNER_CALLER: CallerContext = {
@@ -1313,24 +1314,26 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
                 folders: [{ projectId: projA, access: "read-only" }],
               },
             });
-            const stopIdx = dispatchedCommands.findIndex(
-              (c) =>
-                c.type === "thread.stop" &&
-                c.threadId === mountedThreadId &&
-                c.stopDelegatedTasks === true,
-            );
             const clampIdx = dispatchedCommands.findIndex(
               (c) =>
                 c.type === "thread.runtime-mode.set" &&
                 c.threadId === mountedThreadId &&
                 c.runtimeMode === "approval-required",
             );
-            assert.isTrue(stopIdx >= 0, "read-only narrowing must dispatch thread.stop");
-            assert.isTrue(clampIdx > stopIdx, "thread.stop must happen before runtime-mode clamp");
+            const stopFences = yield* sql<{ readonly effect_id: string }>`
+              SELECT effect_id FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${mountedThreadId} AND effect_type = 'thread.stop'
+            `;
+            assert.isAtLeast(
+              stopFences.length,
+              1,
+              "read-only narrowing must persist a thread.stop fence",
+            );
+            assert.isTrue(clampIdx >= 0, "read-only narrowing must clamp thread.runtime-mode");
             const clampedRecord = yield* orchestrator.getThreadRecords(mountedThreadId, []);
             assert.strictEqual(clampedRecord.thread.runtimeMode, "approval-required");
 
-            // Step 2: Narrow read-only -> none: must detach mounted thread, clear current_thread_id, and dispatch thread.stop.
+            // Step 2: Narrow read-only -> none: must detach mounted thread, clear current_thread_id, and persist a stop fence.
             dispatchedCommands.length = 0;
             const afterNone = yield* members.updateInstance({
               roomId: room.id,
@@ -1343,15 +1346,11 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               WHERE room_id = ${room.id} AND instance_id = ${inst.instanceId} AND thread_id = ${mountedThreadId}
             `;
             assert.strictEqual(bindingAfterNone[0]?.binding_status, "detached");
-            assert.isTrue(
-              dispatchedCommands.some(
-                (c) =>
-                  c.type === "thread.stop" &&
-                  c.threadId === mountedThreadId &&
-                  c.stopDelegatedTasks === true,
-              ),
-              "detaching mounted thread must dispatch thread.stop",
-            );
+            const stopFencesAfterNone = yield* sql<{ readonly effect_id: string }>`
+              SELECT effect_id FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${mountedThreadId} AND effect_type = 'thread.stop'
+            `;
+            assert.isAtLeast(stopFencesAfterNone.length, 1);
 
             // Step 3: Speaking again under folderAccess=none must allocate a fresh binding_kind='scratch' thread
             // with non-empty scratch_dir and NEVER reuse the old mounted thread.
@@ -3399,4 +3398,323 @@ it.effect(
         NodeFS.rmSync(work, { recursive: true, force: true });
       }
     }),
+);
+
+it.effect(
+  "R5-3: metadata-only updateInstance replay follows the receipt and emits no unfenced clamp stop",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r5-meta-update-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const dispatched: Array<{ readonly type: string }> = [];
+      const layer = makeHarnessLayer(work, {
+        onOrchestratorDispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push({ type: command.type });
+          }),
+      });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r5-meta-update");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R5 Meta Update Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r5-meta-update-tpl"),
+            name: "MetaUpdateBot",
+            spec: {
+              persona: "meta",
+              defaultModel: MODEL,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r5-meta-update-inst"),
+          });
+          const t1 = ThreadId.make("thread-r5-meta-update");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r5-meta-update-create"),
+            threadId: t1,
+            projectId: projA,
+            title: "Meta thread",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+              scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          const input = {
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            displayName: "Renamed",
+            commandId: CommandId.make("cmd-r5-meta-update-call"),
+          };
+          yield* members.updateInstance(input);
+          const stored = yield* sql<{ readonly result_json: string }>`
+            SELECT result_json FROM room_command_receipts WHERE command_id = 'cmd-r5-meta-update-call'
+          `;
+          const parsed = JSON.parse(stored[0]!.result_json) as {
+            readonly postCommit?: { readonly clampSpec?: unknown };
+          };
+          assert.deepEqual(parsed.postCommit?.clampSpec, { kind: "none" });
+          dispatched.length = 0;
+          yield* members.updateInstance(input);
+          assert.deepEqual(dispatched, []);
+          const record = yield* orchestrator.getThreadRecords(t1, []);
+          assert.strictEqual(record.thread.runtimeMode, "full-access");
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R5-3: metadata-only applyUpgrade replay follows the receipt and emits no unfenced clamp stop",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r5-meta-upgrade-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const dispatched: Array<{ readonly type: string; readonly commandId?: string }> = [];
+      const layer = makeHarnessLayer(work, {
+        onOrchestratorDispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push({ type: command.type });
+          }),
+      });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r5-meta-upgrade");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R5 Metadata Upgrade Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r5-meta-upgrade-tpl"),
+            name: "MetaUpgradeBot",
+            spec: {
+              persona: "v1",
+              defaultModel: MODEL,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r5-meta-upgrade-inst"),
+          });
+          const t1 = ThreadId.make("thread-r5-meta-upgrade");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r5-meta-upgrade-create"),
+            threadId: t1,
+            projectId: projA,
+            title: "Meta upgrade thread",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+              scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          yield* templates.update({
+            commandId: CommandId.make("cmd-r5-meta-upgrade-tpl-v2"),
+            templateId: tpl.templateId,
+            expectedHeadVersion: tpl.headVersion,
+            spec: {
+              persona: "v2",
+              defaultModel: MODEL,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const input = {
+            commandId: CommandId.make("cmd-r5-meta-upgrade-call"),
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            expectedPinnedVersion: inst.pinnedVersion,
+            resolutions: [],
+          };
+          yield* members.applyUpgrade(input);
+          const stored = yield* sql<{ readonly result_json: string }>`
+            SELECT result_json FROM room_command_receipts
+            WHERE command_id = 'cmd-r5-meta-upgrade-call'
+          `;
+          const parsed = JSON.parse(stored[0]!.result_json) as {
+            readonly postCommit?: { readonly clampSpec?: unknown };
+          };
+          assert.deepEqual(parsed.postCommit?.clampSpec, { kind: "none" });
+          dispatched.length = 0;
+          yield* members.applyUpgrade(input);
+          assert.deepEqual(dispatched, []);
+          const record = yield* orchestrator.getThreadRecords(t1, []);
+          assert.strictEqual(record.thread.runtimeMode, "full-access");
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect("R5-2: real thread.stop holds queued runs and confirms terminal state", () =>
+  Effect.gen(function* () {
+    const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r5-queue-held-"));
+    const repoA = NodePath.join(work, "repo-a");
+    NodeFS.mkdirSync(repoA, { recursive: true });
+    const layer = makeHarnessLayer(work);
+    try {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const templates = yield* BotTemplateService.BotTemplateService;
+        const rooms = yield* RoomService.RoomService;
+        const members = yield* RoomMemberService.RoomMemberService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const projA = ProjectId.make("proj-r5-queue-held");
+        yield* insertProjectRow(sql, projA, "Repo A", repoA);
+        const room = (yield* rooms.createRoom({
+          name: "R5 Queue Held Room",
+          mountedFolders: [{ projectId: projA, access: "read-write" }],
+          replyPolicy: "mentions",
+          handoffLimit: 4,
+          runtimeModeCeiling: "approval-required",
+        })).room;
+        const tpl = yield* templates.create({
+          commandId: CommandId.make("cmd-r5-queue-held-tpl"),
+          name: "QueueHeldBot",
+          spec: {
+            persona: "queue held",
+            defaultModel: MODEL,
+            runtimeModeLimit: "approval-required",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          },
+        });
+        yield* members.instantiate({
+          roomId: room.id,
+          templateId: tpl.templateId,
+          folderAccess: { kind: "all_mounted" },
+          commandId: CommandId.make("cmd-r5-queue-held-inst"),
+        });
+        const t1 = ThreadId.make("thread-r5-queue-held");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd-r5-queue-held-create"),
+          threadId: t1,
+          projectId: projA,
+          title: "Queue held thread",
+          modelSelection: MODEL,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const nowIso = "2026-01-01T00:00:00.000Z";
+        yield* sql`
+            INSERT INTO orchestration_v2_projection_runs (
+              run_id, thread_id, ordinal, provider, provider_thread_id, status,
+              requested_at, completed_at, payload_json
+            ) VALUES (
+              ${"run:r5-queue-held"}, ${t1}, 1, ${String(MODEL.instanceId)}, NULL, 'queued',
+              ${nowIso}, NULL, ${JSON.stringify({
+                id: "run:r5-queue-held",
+                threadId: t1,
+                ordinal: 1,
+                providerInstanceId: MODEL.instanceId,
+                modelSelection: MODEL,
+                providerThreadId: null,
+                userMessageId: "message:r5-queue-held",
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "queued",
+                requestedAt: nowIso,
+                startedAt: null,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              })}
+            )
+          `;
+        const before = yield* orchestrator.getThreadRecords(t1, ["runs"]);
+        assert.strictEqual(before.runs[0]?.status, "queued");
+        const fence = captureThreadStopFence({ threadId: t1, records: before as never });
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("cmd-r5-queue-held-stop"),
+          threadId: t1,
+          stopDelegatedTasks: true,
+        });
+        const after = yield* orchestrator.getThreadRecords(t1, ["runs"]);
+        assert.strictEqual(after.runs[0]?.status, "queued");
+        assert.isTrue(after.runs[0]?.queueHeld === true);
+        const outcome = yield* executeThreadStop({
+          fence,
+          effectId: "effect:r5-queue-held-terminal",
+          threads,
+          waitTimeoutMs: 0,
+        });
+        assert.strictEqual(outcome.status, "terminal");
+      }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+    } finally {
+      NodeFS.rmSync(work, { recursive: true, force: true });
+    }
+  }),
 );

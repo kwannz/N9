@@ -376,3 +376,118 @@ it.effect("thread.stop intent persists fence fields through EffectOutbox", () =>
     }
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
+
+it.effect("thread.stop intent round-trips queuedRunIds and captureUnknown fences", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:fence:outbox-queued");
+    const roomId = RoomId.make("room:fence:outbox-queued");
+    const queuedRunIds = [RunId.make("run:queued:1"), RunId.make("run:queued:2")] as const;
+    const queuedFence = {
+      threadId,
+      runId: RunId.make("run:active:1"),
+      queuedRunIds,
+      roomId,
+      epoch: 4,
+      routeGeneration: 11,
+    } as const;
+    const queuedEffectId = yield* persistThreadStopIntent(sql, queuedFence, {
+      stopDelegatedTasks: true,
+      reason: "Room stopped",
+    });
+    const queuedStored = yield* outbox.get(queuedEffectId);
+    assert.isTrue(Option.isSome(queuedStored));
+    if (Option.isSome(queuedStored)) {
+      assert.deepEqual(queuedStored.value.request, {
+        type: "thread.stop",
+        runId: queuedFence.runId,
+        queuedRunIds: [...queuedRunIds],
+        roomId,
+        epoch: 4,
+        routeGeneration: 11,
+        stopDelegatedTasks: true,
+        reason: "Room stopped",
+      });
+    }
+
+    const unknownFence = {
+      threadId: ThreadId.make("thread:fence:outbox-unknown"),
+      captureUnknown: true,
+      roomId,
+      epoch: 5,
+      routeGeneration: 12,
+    } as const;
+    const unknownEffectId = yield* persistThreadStopIntent(sql, unknownFence, {
+      stopDelegatedTasks: true,
+      reason: "Room stopped",
+    });
+    const unknownStored = yield* outbox.get(unknownEffectId);
+    assert.isTrue(Option.isSome(unknownStored));
+    if (Option.isSome(unknownStored)) {
+      assert.deepEqual(unknownStored.value.request, {
+        type: "thread.stop",
+        captureUnknown: true,
+        roomId,
+        epoch: 5,
+        routeGeneration: 12,
+        stopDelegatedTasks: true,
+        reason: "Room stopped",
+      });
+    }
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
+it.effect(
+  "stop fence matches still-queued captured runs and rejects captureUnknown from a newer room epoch",
+  () =>
+    Effect.sync(() => {
+      const threadId = ThreadId.make("thread:fence:queued");
+      const roomId = RoomId.make("room:fence:queued");
+      const activeRunId = RunId.make("run:fence:active");
+      const queuedRunId = RunId.make("run:fence:queued");
+      const fence = {
+        threadId,
+        runId: activeRunId,
+        queuedRunIds: [queuedRunId],
+        roomId,
+        epoch: 1,
+        routeGeneration: 1,
+      } as const;
+      assert.isTrue(
+        stopFenceMatches(fence, {
+          thread: { latestRunId: queuedRunId, queuedRunIds: [queuedRunId] },
+        }),
+      );
+      assert.isTrue(
+        stopFenceMatches(fence, {
+          thread: { activeRunId: RunId.make("run:fence:other"), queuedRunIds: [queuedRunId] },
+        }),
+      );
+      const unknown = {
+        threadId,
+        captureUnknown: true,
+        roomId,
+        epoch: 2,
+        routeGeneration: 1,
+      } as const;
+      assert.isTrue(
+        stopFenceMatches(unknown, {
+          room: { roomFound: true, roomEpoch: 2, roomRouteGeneration: 1 },
+          thread: { activeRunId },
+        }),
+      );
+      assert.isFalse(
+        stopFenceMatches(unknown, {
+          room: { roomFound: true, roomEpoch: 3, roomRouteGeneration: 1 },
+          thread: { activeRunId },
+        }),
+      );
+      assert.isTrue(
+        stopFenceMatches(unknown, {
+          room: { roomFound: false },
+          thread: { activeRunId },
+        }),
+      );
+    }),
+);

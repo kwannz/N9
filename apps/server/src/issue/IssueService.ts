@@ -929,13 +929,15 @@ const make = Effect.gen(function* () {
     return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
   });
 
-  /** A host whose hostname does not name it, such as GitHub Enterprise Server, is vouched for by a project on it. */
-  const parseOnProjectHost = (value: string) => {
+  const parseOnProjectHost = (value: string, allowedProjectIds?: ReadonlySet<ProjectId>) => {
     const url = parseUrl(value);
     if (url === null) return Effect.succeed(null);
     return listProjects({ host: url.hostname, authority: url.host.toLowerCase() }).pipe(
       Effect.map(({ supported }) => {
         for (const project of supported) {
+          if (allowedProjectIds !== undefined && !allowedProjectIds.has(project.project.id)) {
+            continue;
+          }
           const parsed = sourceControlDefinitions.parseIssueUrl(
             value,
             SourceControlProviderKind.make(project.tracker),
@@ -949,10 +951,19 @@ const make = Effect.gen(function* () {
 
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
     function* (url, preferredProjectId, options) {
+      const allowedProjectIds =
+        options?.allowedProjectIds === undefined ? undefined : new Set(options.allowedProjectIds);
       // A local issue's URL names the project that holds it, so it needs no repository lookup.
       const local = LocalIssueTracker.parseLocalIssueUrl(url);
       if (local !== null) {
         const projectId = ProjectId.make(local.projectId);
+        if (allowedProjectIds !== undefined && !allowedProjectIds.has(projectId)) {
+          return yield* new IssueOperationError({
+            operation: "resolveUrl",
+            reason: "not-found",
+            detail: "No project in N9 holds that local issue.",
+          });
+        }
         const { supported } = yield* listProjects({ projectId });
         const served = supported.find(
           (candidate) => candidate.tracker === LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND,
@@ -976,7 +987,9 @@ const make = Effect.gen(function* () {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
         recognized === null ? findStandaloneIssueUrl(yield* registry.standalone, url) : null;
-      const gitHost = recognized ?? (standalone === null ? yield* parseOnProjectHost(url) : null);
+      const gitHost =
+        recognized ??
+        (standalone === null ? yield* parseOnProjectHost(url, allowedProjectIds) : null);
       const parsed =
         gitHost === null
           ? standalone
@@ -992,8 +1005,6 @@ const make = Effect.gen(function* () {
       // A link names its server's port; a binding does only when its remote or web URL did.
       const authority = new URL(url).host.toLowerCase();
       const { supported } = yield* listProjects({ host: link.host, authority });
-      const allowedProjectIds =
-        options?.allowedProjectIds === undefined ? undefined : new Set(options.allowedProjectIds);
       const onHost = supported.filter(
         (project) =>
           project.tracker === tracker &&
