@@ -24387,5 +24387,17 @@
   "f08983f948e5a815": "Creating account…",
   "da21fd1f858b4a10": "Create account",
   "99344633af3fabd2": ["Check ", ["email"], " for the code."],
-  "b75a324e2472ebb4": "Not signed in · or create an account"
+  "b75a324e2472ebb4": "Not signed in · or create an account",
+  "e6a9445bccdf94d5": "SSH-Host",
+  "a6eab3f75701bd1f": "Einen Ordner auf einem entfernten Rechner über SSH öffnen",
+  "a93739cbc23e6805": "SSH-Hosts erfordern die N9-Desktop-App",
+  "4d041d39617aeddd": ["Keine Verbindung zu ", ["host"], " möglich"],
+  "dfc0ef600a156998": ["Mit ", ["host"], " verbinden"],
+  "7ebea0706bf88323": "Neuer SSH-Host",
+  "976ef094a89439a2": "user@host oder user@host:port eingeben",
+  "daf8570ac35a69af": "~/.ssh/config wird gelesen…",
+  "f4cbe189cf7af8ee": "Keine Hosts in ~/.ssh/config gefunden",
+  "8398171e1d72bb63": "SSH-Hosts",
+  "b207573264d7504a": "Neuer Host",
+  "bd9b813297505c54": "SSH-Hosts suchen oder user@host:port eingeben"
 }

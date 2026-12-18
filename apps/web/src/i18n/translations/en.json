@@ -24020,5 +24020,17 @@
   "f08983f948e5a815": "Creating account…",
   "da21fd1f858b4a10": "Create account",
   "99344633af3fabd2": ["Check ", ["email"], " for the code."],
-  "b75a324e2472ebb4": "Not signed in · or create an account"
+  "b75a324e2472ebb4": "Not signed in · or create an account",
+  "e6a9445bccdf94d5": "SSH host",
+  "a6eab3f75701bd1f": "Open a folder on a remote machine over SSH",
+  "a93739cbc23e6805": "SSH hosts need the N9 desktop app",
+  "4d041d39617aeddd": ["Could not connect to ", ["host"]],
+  "dfc0ef600a156998": ["Connect to ", ["host"]],
+  "7ebea0706bf88323": "New SSH host",
+  "976ef094a89439a2": "Type user@host or user@host:port",
+  "daf8570ac35a69af": "Reading ~/.ssh/config…",
+  "f4cbe189cf7af8ee": "No hosts found in ~/.ssh/config",
+  "8398171e1d72bb63": "SSH hosts",
+  "b207573264d7504a": "New host",
+  "bd9b813297505c54": "Search SSH hosts or type user@host:port"
 }

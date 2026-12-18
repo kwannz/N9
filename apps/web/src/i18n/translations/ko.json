@@ -23124,5 +23124,17 @@
   "f08983f948e5a815": "Creating account…",
   "da21fd1f858b4a10": "Create account",
   "99344633af3fabd2": ["Check ", ["email"], " for the code."],
-  "b75a324e2472ebb4": "Not signed in · or create an account"
+  "b75a324e2472ebb4": "Not signed in · or create an account",
+  "e6a9445bccdf94d5": "SSH 호스트",
+  "a6eab3f75701bd1f": "SSH로 원격 머신의 폴더 열기",
+  "a93739cbc23e6805": "SSH 호스트를 사용하려면 N9 데스크톱 앱이 필요합니다",
+  "4d041d39617aeddd": [["host"], "에 연결할 수 없습니다"],
+  "dfc0ef600a156998": [["host"], "에 연결"],
+  "7ebea0706bf88323": "새 SSH 호스트",
+  "976ef094a89439a2": "user@host 또는 user@host:port 입력",
+  "daf8570ac35a69af": "~/.ssh/config 읽는 중…",
+  "f4cbe189cf7af8ee": "~/.ssh/config에서 호스트를 찾을 수 없습니다",
+  "8398171e1d72bb63": "SSH 호스트",
+  "b207573264d7504a": "새 호스트",
+  "bd9b813297505c54": "SSH 호스트 검색 또는 user@host:port 입력"
 }

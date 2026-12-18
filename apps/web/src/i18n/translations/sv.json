@@ -24174,5 +24174,17 @@
   "f08983f948e5a815": "Creating account…",
   "da21fd1f858b4a10": "Create account",
   "99344633af3fabd2": ["Check ", ["email"], " for the code."],
-  "b75a324e2472ebb4": "Not signed in · or create an account"
+  "b75a324e2472ebb4": "Not signed in · or create an account",
+  "e6a9445bccdf94d5": "SSH-värd",
+  "a6eab3f75701bd1f": "Öppna en mapp på en fjärrdator via SSH",
+  "a93739cbc23e6805": "SSH-värdar kräver N9:s skrivbordsapp",
+  "4d041d39617aeddd": ["Kunde inte ansluta till ", ["host"]],
+  "dfc0ef600a156998": ["Anslut till ", ["host"]],
+  "7ebea0706bf88323": "Ny SSH-värd",
+  "976ef094a89439a2": "Skriv user@host eller user@host:port",
+  "daf8570ac35a69af": "Läser ~/.ssh/config…",
+  "f4cbe189cf7af8ee": "Inga värdar hittades i ~/.ssh/config",
+  "8398171e1d72bb63": "SSH-värdar",
+  "b207573264d7504a": "Ny värd",
+  "bd9b813297505c54": "Sök SSH-värdar eller skriv user@host:port"
 }
