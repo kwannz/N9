@@ -103,6 +103,7 @@ it.live.each(
           OPENAI_API_KEY: "dummy-global-key",
           OPENAI_BASE_URL: "https://user-proxy.test",
           N9CODE_CODEX_LAUNCH_ARGS: "--config model_provider=global-proxy",
+          T4CODE_CODEX_LAUNCH_ARGS: "--config model_provider=legacy-proxy",
           PATH: hostEnv.PATH,
           SystemRoot: hostEnv.SystemRoot,
         };
@@ -139,6 +140,7 @@ it.live.each(
           assert.isUndefined(effective.environment.OPENAI_API_KEY);
           assert.isUndefined(effective.environment.OPENAI_BASE_URL);
           assert.isUndefined(effective.environment.N9CODE_CODEX_LAUNCH_ARGS);
+          assert.isUndefined(effective.environment.T4CODE_CODEX_LAUNCH_ARGS);
           const args = codexAppServerArgs(effective.config.launchArgs);
           assert.include(args, 'model_provider="openai_token_sharing"');
           const provider = args.find((arg) =>

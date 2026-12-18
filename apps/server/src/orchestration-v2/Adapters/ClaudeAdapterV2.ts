@@ -245,6 +245,7 @@ import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
+import { redactProviderProtocolValue } from "../../provider/ProviderProtocolRedaction.ts";
 import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import {
   claudeRateLimitEventToUpdate,
@@ -1564,7 +1565,7 @@ export function loggedClaudeQueryOptions(
   };
 }
 
-function makeClaudeAgentSdkProtocolLogger(input: {
+export function makeClaudeAgentSdkProtocolLogger(input: {
   readonly nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger | undefined;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
@@ -1583,7 +1584,7 @@ function makeClaudeAgentSdkProtocolLogger(input: {
           protocol: CLAUDE_AGENT_SDK_QUERY_PROTOCOL,
           kind: "protocol",
           providerSessionId: input.providerSessionId,
-          event: boundProviderEventForLogging(event),
+          event: redactProviderProtocolValue(boundProviderEventForLogging(event)),
         },
         input.threadId,
       )

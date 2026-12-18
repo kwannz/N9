@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
@@ -687,5 +688,75 @@ it.effect("returns a managed install the manifest withdraws to the pinned releas
       version: "0.156.1",
     });
     expect((yield* h.installation.resolve()).version).toBe("0.156.1");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("keeps cross-process managed runtime leases through prune and cleans stale leases", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const digest = yield* Digest.Digest;
+    const checksum = Hex.encode(
+      yield* digest.digest(Digest.sha256, upstreamArchive).pipe(Effect.orDie),
+    );
+    const owner = yield* makeHarness({ responses: upstreamResponses(checksum) });
+    yield* owner.installation.start;
+    expect((yield* terminalState(owner.installation)).phase).toBe("succeeded");
+    const leaseScope = yield* Scope.make();
+    const previous = yield* owner.installation.acquire().pipe(Scope.provide(leaseScope));
+    const oldDirectory = previous.managedVersionDirectory!;
+    const leasesDirectory = path.join(owner.installation.managedDirectory, "leases");
+    expect(yield* fs.exists(leasesDirectory)).toBe(true);
+    expect((yield* fs.readDirectory(leasesDirectory)).length).toBeGreaterThan(0);
+
+    yield* owner.installation.checkForUpdate;
+    yield* owner.installation.start;
+    expect((yield* terminalState(owner.installation)).phase).toBe("succeeded");
+    expect(yield* fs.exists(oldDirectory)).toBe(true);
+
+    const other = yield* makeHarness({ baseDir: owner.baseDir });
+    expect(yield* fs.exists(oldDirectory)).toBe(true);
+    expect((yield* Effect.flip(other.installation.remove())).detail).toContain(
+      "Stop Codex sessions",
+    );
+
+    yield* Scope.close(leaseScope, Exit.void);
+    const staleLeases = [
+      {
+        name: "stale-dead.json",
+        record: {
+          version: 1,
+          pid: 2_147_483_647,
+          directory: oldDirectory,
+          createdAt: 1,
+          updatedAt: 1,
+          expiresAt: 4_102_444_800_000,
+        },
+      },
+      {
+        name: "stale-expired.json",
+        record: {
+          version: 1,
+          pid: process.pid,
+          directory: oldDirectory,
+          createdAt: 1,
+          updatedAt: 1,
+          expiresAt: 0,
+        },
+      },
+    ];
+    yield* fs.makeDirectory(leasesDirectory, { recursive: true });
+    for (const stale of staleLeases) {
+      yield* fs.writeFileString(
+        path.join(leasesDirectory, stale.name),
+        JSON.stringify(stale.record),
+      );
+    }
+    const cleanup = yield* makeHarness({ baseDir: owner.baseDir });
+    expect(yield* fs.exists(oldDirectory)).toBe(false);
+    for (const stale of staleLeases) {
+      expect(yield* fs.exists(path.join(leasesDirectory, stale.name))).toBe(false);
+    }
+    yield* cleanup.installation.remove();
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

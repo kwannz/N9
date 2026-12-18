@@ -21,13 +21,24 @@ import {
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
+  probeCodexCliVersion,
 } from "./CodexProvider.ts";
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
 
+function childEnvironment(spawn: {
+  readonly env?: unknown;
+  readonly extendEnv: boolean | undefined;
+}): NodeJS.ProcessEnv {
+  if (spawn.extendEnv !== true) return (spawn.env as NodeJS.ProcessEnv | undefined) ?? {};
+  return { ...process.env, ...(spawn.env as NodeJS.ProcessEnv | undefined) };
+}
+
 function makeFakeCodexAppServers() {
   const helpers: Array<{
     readonly codexHome: unknown;
+    readonly environment: unknown;
+    readonly extendEnv: boolean | undefined;
     readonly crash: Effect.Effect<void>;
     readonly requests: Array<unknown>;
     closed: boolean;
@@ -65,8 +76,11 @@ function makeFakeCodexAppServers() {
         Effect.andThen(Queue.end(output)),
         Effect.asVoid,
       );
+      const commandOptions = command._tag === "StandardCommand" ? command.options : undefined;
       const helper = {
-        codexHome: command._tag === "StandardCommand" ? command.options.env?.CODEX_HOME : undefined,
+        codexHome: commandOptions?.env?.CODEX_HOME,
+        environment: commandOptions?.env,
+        extendEnv: commandOptions?.extendEnv,
         crash,
         requests: [] as Array<unknown>,
         closed: false,
@@ -379,3 +393,107 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   assert.strictEqual(codexCustomEndpoint({ openai_base_url: "https://chatgpt.com/x" }), undefined);
   assert.strictEqual(codexCustomEndpoint({}), undefined);
 });
+
+it.effect("keeps cleaned ambient Codex overrides out of probe and helper children", () =>
+  Effect.gen(function* () {
+    const ambientEntries = {
+      OPENAI_BASE_URL: "https://ambient.example.test/v1",
+      OPENAI_API_KEY: "ambient-openai-key",
+      ACCESS_TOKEN: "ambient-access-token",
+      N9CODE_CODEX_LAUNCH_ARGS: "--config model_provider=ambient",
+      T4CODE_CODEX_LAUNCH_ARGS: "--config model_provider=legacy",
+    } as const;
+    const original = Object.fromEntries(
+      Object.keys(ambientEntries).map((name) => [
+        name,
+        { present: Object.hasOwn(process.env, name), value: process.env[name] },
+      ]),
+    );
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        for (const [name, value] of Object.entries(ambientEntries)) process.env[name] = value;
+      }),
+      () =>
+        Effect.sync(() => {
+          for (const [name, entry] of Object.entries(original)) {
+            if (entry.present) process.env[name] = entry.value;
+            else delete process.env[name];
+          }
+        }),
+    );
+    const runtimeEnvironment: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin",
+      CODEX_HOME: "/managed/codex-home",
+      MISE_OFFLINE: "1",
+    };
+    const versionSpawns: Array<{
+      readonly env: unknown;
+      readonly extendEnv: boolean | undefined;
+    }> = [];
+    const versionSpawner = ChildProcessSpawner.make((command) => {
+      if (command._tag === "StandardCommand") {
+        versionSpawns.push({
+          env: command.options.env,
+          extendEnv: command.options.extendEnv,
+        });
+      }
+      const code = ChildProcessSpawner.ExitCode(0);
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(900_000_100),
+          exitCode: Effect.succeed(code),
+          exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    });
+    const version = yield* probeCodexCliVersion({
+      binaryPath: "codex",
+      homePath: "/managed/codex-home",
+      cwd: "/tmp",
+      environment: runtimeEnvironment,
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, versionSpawner));
+    assert.strictEqual(version, "0.156.1");
+    assert.strictEqual(versionSpawns.length, 1);
+    const versionChildEnvironment = childEnvironment(versionSpawns[0]!);
+    for (const name of Object.keys(ambientEntries)) {
+      assert.notProperty(versionChildEnvironment, name);
+    }
+    assert.strictEqual(versionChildEnvironment.CODEX_HOME, "/managed/codex-home");
+
+    const { helpers, spawner: helperSpawner } = makeFakeCodexAppServers();
+    const providerScope = yield* Scope.make();
+    const probe = yield* makeCodexSkillsProbe().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, helperSpawner),
+      Scope.provide(providerScope),
+    );
+    const skills = yield* probe({
+      binaryPath: "codex",
+      homePath: "/managed/codex-home",
+      cwd: "/workspace",
+      environment: runtimeEnvironment,
+    });
+    assert.deepStrictEqual(
+      skills.map((skill) => skill.name),
+      ["skill-in-/workspace"],
+    );
+    assert.strictEqual(helpers.length, 1);
+    const helperChildEnvironment = childEnvironment({
+      env: helpers[0]!.environment,
+      extendEnv: helpers[0]!.extendEnv,
+    });
+    for (const name of Object.keys(ambientEntries)) {
+      assert.notProperty(helperChildEnvironment, name);
+    }
+    assert.strictEqual(helperChildEnvironment.CODEX_HOME, "/managed/codex-home");
+    yield* Scope.close(providerScope, Exit.void);
+  }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+);

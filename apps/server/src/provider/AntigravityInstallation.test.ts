@@ -1433,4 +1433,82 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* fs.exists(restarted.installation.managedDirectory)).toBe(false);
       }),
   );
+  it.effect(
+    "keeps cross-process managed runtime leases through prune and cleans stale leases",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-lease-" });
+        const archive = Buffer.from(serverContents);
+        const owner = yield* makeHarness({
+          baseDir,
+          native: true,
+          platform: "win32",
+          archive,
+          previous: true,
+        });
+        const leaseScope = yield* Scope.make();
+        const oldExecutable = yield* owner.installation.acquire().pipe(Scope.provide(leaseScope));
+        const oldDirectory = oldExecutable.managedVersionDirectory!;
+        const leasesDirectory = path.join(owner.installation.managedDirectory, "leases");
+        expect(yield* fs.exists(leasesDirectory)).toBe(true);
+        expect((yield* fs.readDirectory(leasesDirectory)).length).toBeGreaterThan(0);
+
+        const other = yield* makeHarness({
+          baseDir,
+          native: true,
+          platform: "win32",
+          archive,
+        });
+        yield* other.installation.start;
+        expect((yield* terminalState(other.installation)).phase).toBe("succeeded");
+        expect(yield* fs.exists(oldDirectory)).toBe(true);
+        expect((yield* Effect.flip(other.installation.remove())).operation).toBe("remove");
+
+        yield* Scope.close(leaseScope, Exit.void);
+        const staleLeases = [
+          {
+            name: "stale-dead.json",
+            record: {
+              version: 1,
+              pid: 2_147_483_647,
+              directory: oldDirectory,
+              createdAt: 1,
+              updatedAt: 1,
+              expiresAt: 4_102_444_800_000,
+            },
+          },
+          {
+            name: "stale-expired.json",
+            record: {
+              version: 1,
+              pid: process.pid,
+              directory: oldDirectory,
+              createdAt: 1,
+              updatedAt: 1,
+              expiresAt: 0,
+            },
+          },
+        ];
+        yield* fs.makeDirectory(leasesDirectory, { recursive: true });
+        for (const stale of staleLeases) {
+          yield* fs.writeFileString(
+            path.join(leasesDirectory, stale.name),
+            JSON.stringify(stale.record),
+          );
+        }
+        const cleanup = yield* makeHarness({
+          baseDir,
+          native: true,
+          platform: "win32",
+          archive,
+        });
+        expect(yield* fs.exists(oldDirectory)).toBe(false);
+        for (const stale of staleLeases) {
+          expect(yield* fs.exists(path.join(leasesDirectory, stale.name))).toBe(false);
+        }
+        yield* cleanup.installation.remove();
+      }),
+  );
 });

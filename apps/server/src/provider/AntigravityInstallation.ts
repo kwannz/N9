@@ -38,6 +38,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as EffectAcpErrors from "effect-acp/errors";
 import { lock } from "proper-lockfile";
+import {
+  acquireManagedRuntimeLease,
+  hasActiveManagedRuntimeLease,
+  hasActiveManagedRuntimeLeaseWithin,
+  readActiveManagedRuntimeLeases,
+} from "./ManagedRuntimeLeases.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -249,6 +255,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     `${platform}-${arch}`,
   );
   const versionsDirectory = path.join(managedDirectory, "versions");
+  const leasesDirectory = path.join(managedDirectory, "leases");
   const activePath = path.join(managedDirectory, "active.json");
   const manifestVersion = yield* SubscriptionRef.make<string | null>(releaseAsset?.version ?? null);
   // Keep the probe cache outside managedDirectory so PATH-only installs leave canRemove false.
@@ -953,27 +960,42 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.mapError(wrapFailure("resolve", "Could not check the Antigravity CLI on PATH.")),
   );
 
-  const acquire = (binaryPath?: string, processEnvironment?: NodeJS.ProcessEnv) =>
-    Effect.acquireRelease(
+  const acquire: AntigravityInstallationService["acquire"] = Effect.fn(
+    "AntigravityInstallation.acquire",
+  )(function* (binaryPath?: string, processEnvironment?: NodeJS.ProcessEnv) {
+    const resource = yield* Effect.acquireRelease(
       gate.withPermit(
         Effect.gen(function* () {
           const executable = yield* resolve(binaryPath, processEnvironment);
           const directory = executable.managedVersionDirectory;
-          if (directory) leases.set(directory, (leases.get(directory) ?? 0) + 1);
-          return executable;
+          if (directory === null)
+            return { executable, directory, runtimeLease: undefined } as const;
+          const runtimeLease = yield* acquireManagedRuntimeLease({
+            leasesDirectory,
+            directory,
+          }).pipe(
+            Effect.mapError(
+              wrapFailure("resolve", "Could not lease the managed Antigravity runtime. Try again."),
+            ),
+          );
+          leases.set(directory, (leases.get(directory) ?? 0) + 1);
+          return { executable, directory, runtimeLease } as const;
         }),
       ),
-      (executable) =>
+      ({ directory, runtimeLease }) =>
         gate.withPermit(
-          Effect.sync(() => {
-            const directory = executable.managedVersionDirectory;
-            if (!directory) return;
-            const remaining = (leases.get(directory) ?? 1) - 1;
-            if (remaining > 0) leases.set(directory, remaining);
-            else leases.delete(directory);
+          Effect.gen(function* () {
+            if (runtimeLease !== undefined) yield* runtimeLease.release;
+            if (directory !== null) {
+              const remaining = (leases.get(directory) ?? 1) - 1;
+              if (remaining > 0) leases.set(directory, remaining);
+              else leases.delete(directory);
+            }
           }),
         ),
     );
+    return resource.executable;
+  });
 
   const withValidationTimeout = Effect.timeoutOrElse({
     duration: VALIDATION_TIMEOUT,
@@ -1062,10 +1084,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const pruneInactiveReleasesBody = Effect.gen(function* () {
     if ((yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory))) return;
     const active = yield* readRecord(activePath, ActiveRelease);
+    const activeLeases = yield* readActiveManagedRuntimeLeases({ leasesDirectory });
     for (const entry of yield* fs.readDirectory(versionsDirectory)) {
       if (entry === active.releaseId || !/^[a-f0-9]{64}$/u.test(entry)) continue;
       const directory = path.join(versionsDirectory, entry);
-      if (leases.has(directory)) continue;
+      if (leases.has(directory) || hasActiveManagedRuntimeLease(activeLeases, directory)) continue;
       yield* removeReleaseDirectory(directory).pipe(Effect.ignore);
     }
   });
@@ -1633,6 +1656,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     message: null,
                   })),
                 ),
+                Effect.andThen(
+                  withManagedLock("activate", pruneInactiveReleasesBody).pipe(Effect.ignore),
+                ),
               )
         ).pipe(
           Effect.mapError(
@@ -1710,6 +1736,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
             );
           }
+          const activeLeases = yield* readActiveManagedRuntimeLeases({ leasesDirectory });
+          if (hasActiveManagedRuntimeLeaseWithin(activeLeases, managedDirectory)) {
+            return yield* installationError(
+              "remove",
+              "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
+            );
+          }
           if ((yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory))) {
             const homeDirectory = yield* HostProcess.HomeDirectory;
             yield* withManagedLock(
@@ -1746,6 +1779,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   if (!(yield* isSymlink(versionsDirectory))) {
                     yield* unlockDirectoryTree(versionsDirectory);
                   }
+                }
+                const lockedActiveLeases = yield* readActiveManagedRuntimeLeases({
+                  leasesDirectory,
+                });
+                if (hasActiveManagedRuntimeLeaseWithin(lockedActiveLeases, managedDirectory)) {
+                  return yield* installationError(
+                    "remove",
+                    "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
+                  );
                 }
                 yield* fs
                   .remove(managedDirectory, { recursive: true, force: true })

@@ -328,4 +328,66 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
       }
     }),
   );
+
+  it.effect("redacts credentials from apply_flag_settings protocol logs", () =>
+    Effect.gen(function* () {
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-provider-log-"));
+      const basePath = NodePath.join(tempDir, "events.log");
+      const threadId = ThreadId.make("thread-claude-redact");
+
+      try {
+        const store = yield* makeEventNdjsonLogStore(basePath, { batchWindowMs: 0 });
+        const logger = store.logger("native");
+        yield* logger.write(
+          {
+            provider: "claudeAgent",
+            protocol: "claude.agent-sdk.query",
+            kind: "protocol",
+            providerSessionId: "provider-session-claude-redact",
+            event: {
+              direction: "outgoing",
+              stage: "decoded",
+              payload: {
+                type: "query.apply_flag_settings",
+                settings: {
+                  fastMode: null,
+                  ultracode: null,
+                  env: {
+                    ANTHROPIC_BASE_URL: "https://relay.example.test/anthropic",
+                    ANTHROPIC_AUTH_TOKEN: "sk-secret-123",
+                    ANTHROPIC_API_KEY: "sk-ant-secret",
+                    ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4-pro",
+                    CLAUDE_CODE_EFFORT_LEVEL: "high",
+                  },
+                  headers: {
+                    Authorization: "Bearer header-secret",
+                    "X-Custom": "custom-header-secret",
+                  },
+                  http_headers: { "X-Api-Key": "nested-header-secret" },
+                },
+              },
+            },
+          },
+          threadId,
+        );
+        yield* store.close();
+
+        const contents = NodeFS.readFileSync(
+          ownedLogPath(basePath, "thread-claude-redact"),
+          "utf8",
+        );
+        assert.notInclude(contents, "sk-secret-123");
+        assert.notInclude(contents, "sk-ant-secret");
+        assert.notInclude(contents, "header-secret");
+        assert.notInclude(contents, "custom-header-secret");
+        assert.notInclude(contents, "nested-header-secret");
+        assert.include(contents, "https://relay.example.test/anthropic");
+        assert.include(contents, '"ANTHROPIC_DEFAULT_OPUS_MODEL":"deepseek-v4-pro"');
+        assert.include(contents, '"CLAUDE_CODE_EFFORT_LEVEL":"high"');
+        assert.include(contents, '"fastMode":null');
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }),
+  );
 });

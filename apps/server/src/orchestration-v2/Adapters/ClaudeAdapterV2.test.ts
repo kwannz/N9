@@ -762,6 +762,86 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(JSON.stringify(logged), "secret-settings-key");
   });
+
+  it.effect("redacts custom endpoint credentials from apply_flag_settings protocol logs", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-claude-redact");
+      const selection = compileClaudeModelSelection({
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "deepseek-v4-pro",
+      });
+      const flag = ClaudeAdapterV2.claudeLiveSelectionFlagSettings(
+        {
+          options: {
+            env: {
+              ANTHROPIC_BASE_URL: "https://relay.example.test/anthropic",
+              ANTHROPIC_AUTH_TOKEN: "sk-secret-123",
+              ANTHROPIC_API_KEY: "sk-ant-secret",
+              CLAUDE_CODE_EFFORT_LEVEL: "high",
+            },
+            settings: {
+              env: {
+                ANTHROPIC_BASE_URL: "https://relay.example.test/anthropic",
+                ANTHROPIC_AUTH_TOKEN: "sk-secret-123",
+                ANTHROPIC_API_KEY: "sk-ant-secret",
+                CLAUDE_CODE_EFFORT_LEVEL: "high",
+                ANTHROPIC_MODEL: "deepseek-v4-pro",
+                CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-v4-pro",
+              },
+            },
+          },
+          launchArgSettings: {
+            env: {
+              ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4-pro",
+              ANTHROPIC_AUTH_TOKEN: "sk-secret-123",
+              ANTHROPIC_API_KEY: "sk-ant-secret",
+            },
+          },
+        },
+        selection,
+      );
+      assert.strictEqual(flag.env?.ANTHROPIC_AUTH_TOKEN, "sk-secret-123");
+      const captured: Array<{ readonly event: unknown; readonly id: ThreadId | null }> = [];
+      const settings = {
+        ...flag,
+        headers: { Authorization: "Bearer header-secret", "X-Custom": "custom-header-secret" },
+        http_headers: { "X-Api-Key": "nested-header-secret" },
+      };
+      const logged = ClaudeAdapterV2.makeClaudeAgentSdkProtocolLogger({
+        nativeEventLogger: {
+          filePath: "/tmp/unused.ndjson",
+          write: (event, id) =>
+            Effect.sync(() => {
+              captured.push({ event, id });
+            }),
+          close: () => Effect.void,
+        },
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-claude-redact"),
+      });
+      assert.isDefined(logged);
+      yield* logged!({
+        direction: "outgoing",
+        stage: "decoded",
+        payload: {
+          type: "query.apply_flag_settings",
+          settings: settings as unknown as Parameters<ClaudeQuery["applyFlagSettings"]>[0],
+        },
+      });
+      const loggedText = JSON.stringify(captured);
+      for (const secret of [
+        "sk-secret-123",
+        "sk-ant-secret",
+        "header-secret",
+        "custom-header-secret",
+        "nested-header-secret",
+      ]) {
+        assert.notInclude(loggedText, secret);
+      }
+      assert.include(loggedText, "https://relay.example.test/anthropic");
+      assert.include(loggedText, '"ANTHROPIC_MODEL":"deepseek-v4-pro"');
+    }),
+  );
 });
 
 describe("ClaudeAdapterV2 N9 tool instructions", () => {

@@ -27,7 +27,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Predicate from "effect/Predicate";
 import * as NodeCrypto from "node:crypto";
+import { lock } from "proper-lockfile";
 import * as ServerConfig from "../config.ts";
 import {
   isLauncherExecutable,
@@ -35,6 +37,12 @@ import {
   makeLocalBinaryProbeCache,
 } from "./localBinaryProbe.ts";
 import { selectManagedRelease } from "./managedRelease.ts";
+import {
+  acquireManagedRuntimeLease,
+  hasActiveManagedRuntimeLease,
+  hasActiveManagedRuntimeLeaseWithin,
+  readActiveManagedRuntimeLeases,
+} from "./ManagedRuntimeLeases.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 
 const DRIVER = ProviderDriverKind.make("codex");
@@ -215,6 +223,36 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const gate = yield* Semaphore.make(1);
   const updateCheckGate = yield* Semaphore.make(1);
   const leases = new Map<string, number>();
+  const leasesDirectory = path.join(managedDirectory, "leases");
+  const withManagedLock = <A, E, R>(
+    operation: "activate" | "prune" | "remove" | "resolve",
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | CodexInstallationError, R> =>
+    Effect.scoped(
+      Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () =>
+            lock(managedDirectory, {
+              realpath: false,
+              stale: 30_000,
+              update: 10_000,
+              retries: { retries: 60, minTimeout: 25, maxTimeout: 150 },
+              onCompromised: () => {},
+            }),
+          catch: (cause) =>
+            installationError(
+              operation,
+              Predicate.isObject(cause) &&
+                Predicate.hasProperty(cause, "code") &&
+                cause.code === "ELOCKED"
+                ? "Another Codex installation is already in progress. Try again."
+                : "Could not lock the managed Codex directory. Try again.",
+              cause,
+            ),
+        }),
+        (release) => Effect.promise(() => release().catch(() => undefined)),
+      ).pipe(Effect.andThen(effect)),
+    );
   let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
   let upstream: CodexReleaseAsset | null = null;
   let upstreamCheckedAt: number | null = null;
@@ -378,7 +416,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       }),
     )
     .pipe(Effect.ignore);
-  const resolveManaged = Effect.fn("CodexInstallation.resolveManaged")(
+  const resolveManagedBody = Effect.fn("CodexInstallation.resolveManagedBody")(
     function* () {
       const active = yield* readRecord(activePath, ActiveRelease);
       const executable = yield* completedRelease(active.version);
@@ -394,26 +432,59 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       wrapFailure("resolve", "Codex is not installed in N9. Install it to continue."),
     ),
   );
+  const resolveManaged = Effect.fn("CodexInstallation.resolveManaged")(function* () {
+    const managedDirectoryExists = yield* fs
+      .exists(managedDirectory)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!managedDirectoryExists) return yield* resolveManagedBody();
+    return yield* withManagedLock("resolve", resolveManagedBody());
+  });
   const acquire = Effect.fn("CodexInstallation.acquire")(function* () {
-    return yield* Effect.acquireRelease(
+    const resource = yield* Effect.acquireRelease(
       gate.withPermit(
-        resolve().pipe(
-          Effect.tap((executable) =>
-            Effect.sync(() => {
-              const key = executable.managedVersionDirectory ?? executable.executablePath;
-              leases.set(key, (leases.get(key) ?? 0) + 1);
-            }),
-          ),
-        ),
+        Effect.gen(function* () {
+          const local = yield* resolveLocal();
+          if (local !== null) return { executable: local, runtimeLease: undefined } as const;
+          const resolveManagedWithLease = Effect.gen(function* () {
+            const executable = yield* resolveManagedBody();
+            const directory = executable.managedVersionDirectory;
+            if (directory === null)
+              return yield* installationError(
+                "resolve",
+                "The managed Codex installation record has no version directory.",
+              );
+            const runtimeLease = yield* acquireManagedRuntimeLease({
+              leasesDirectory,
+              directory,
+            }).pipe(
+              Effect.mapError(
+                wrapFailure("resolve", "Could not lease the managed Codex runtime. Try again."),
+              ),
+            );
+            return { executable, runtimeLease } as const;
+          });
+          const managedDirectoryExists = yield* fs
+            .exists(managedDirectory)
+            .pipe(Effect.orElseSucceed(() => false));
+          const resolved = managedDirectoryExists
+            ? yield* withManagedLock("resolve", resolveManagedWithLease)
+            : yield* resolveManagedWithLease;
+          const key =
+            resolved.executable.managedVersionDirectory ?? resolved.executable.executablePath;
+          leases.set(key, (leases.get(key) ?? 0) + 1);
+          return { executable: resolved.executable, runtimeLease: resolved.runtimeLease } as const;
+        }),
       ),
-      (executable) =>
-        Effect.sync(() => {
+      ({ executable, runtimeLease }) =>
+        Effect.gen(function* () {
           const key = executable.managedVersionDirectory ?? executable.executablePath;
           const remaining = (leases.get(key) ?? 1) - 1;
           if (remaining > 0) leases.set(key, remaining);
           else leases.delete(key);
+          if (runtimeLease !== undefined) yield* runtimeLease.release;
         }),
     );
+    return resource.executable;
   });
   const runCommand = Effect.fn("CodexInstallation.runCommand")(function* (
     command: string,
@@ -585,8 +656,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     );
   // Each update lands in its own directory. Best effort: a busy gate means a session is
   // resolving, so the next start or update finishes the cleanup.
-  const pruneInactiveReleases = Effect.gen(function* () {
+  const pruneInactiveReleasesBody = Effect.gen(function* () {
     const active = yield* readRecord(activePath, ActiveRelease);
+    const activeLeases = yield* readActiveManagedRuntimeLeases({ leasesDirectory });
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
       if (
         entry === active.version ||
@@ -594,9 +666,15 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       )
         continue;
       const directory = path.join(managedDirectory, entry);
-      if (leases.has(directory)) continue;
+      if (leases.has(directory) || hasActiveManagedRuntimeLease(activeLeases, directory)) {
+        continue;
+      }
       yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
     }
+  });
+  const pruneInactiveReleases = Effect.gen(function* () {
+    if (!(yield* fs.exists(managedDirectory))) return;
+    yield* withManagedLock("activate", pruneInactiveReleasesBody);
   }).pipe(
     gate.withPermitsIfAvailable(1),
     Effect.ignore,
@@ -619,31 +697,40 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       const destination = path.join(managedDirectory, release.version);
       const activate = Effect.fn("CodexInstallation.activate")(
         function* () {
-          const executable = yield* completedRelease(release.version);
           const temporary = yield* fs.makeTempDirectoryScoped({
             directory: managedDirectory,
             prefix: ".active-",
           });
           const pointer = path.join(temporary, "active.json");
-          yield* fs.writeFileString(pointer, yield* encodeActive({ version: release.version }), {
-            mode: 0o600,
-            flag: "wx",
-          });
-          yield* ensureEligible();
-          yield* fs.rename(pointer, activePath);
-          yield* pruneInactiveReleases;
-          yield* SubscriptionRef.update(
-            state,
-            (current) =>
-              ({
-                ...current,
-                ...offer(release.version),
-                phase: "succeeded",
-                source: "managed",
-                installedVersion: release.version,
-                executablePath: executable.executablePath,
-                message: null,
-              }) satisfies ProviderInstallState,
+          yield* withManagedLock(
+            "activate",
+            Effect.gen(function* () {
+              const executable = yield* completedRelease(release.version);
+              yield* fs.writeFileString(
+                pointer,
+                yield* encodeActive({ version: release.version }),
+                {
+                  mode: 0o600,
+                  flag: "wx",
+                },
+              );
+              yield* ensureEligible();
+              yield* fs.rename(pointer, activePath);
+              yield* pruneInactiveReleasesBody.pipe(Effect.ignore);
+              yield* SubscriptionRef.update(
+                state,
+                (current) =>
+                  ({
+                    ...current,
+                    ...offer(release.version),
+                    phase: "succeeded",
+                    source: "managed",
+                    installedVersion: release.version,
+                    executablePath: executable.executablePath,
+                    message: null,
+                  }) satisfies ProviderInstallState,
+              );
+            }),
           );
         },
         Effect.scoped,
@@ -822,6 +909,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
             message: null,
           }) satisfies ProviderInstallState,
       );
+      if (yield* fs.exists(managedDirectory)) {
+        yield* withManagedLock("activate", pruneInactiveReleasesBody).pipe(Effect.ignore);
+      }
     },
     Effect.mapError(
       wrapFailure(
@@ -913,36 +1003,53 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
               "Stop Codex sessions and sign-in flows before removing its managed runtime.",
             );
           }
-          const realManaged = yield* fs.realPath(managedDirectory).pipe(Effect.option);
-          if (Option.isSome(realManaged)) {
-            for (const binary of protectedBinaryPaths) {
-              const resolved = yield* fs.realPath(binary).pipe(Effect.option);
-              const candidate = Option.getOrElse(resolved, () => path.resolve(binary));
-              if (candidate.startsWith(`${realManaged.value}${path.sep}`))
-                return yield* installationError(
-                  "remove",
-                  "A provider instance uses a custom path inside managed Codex. Clear that path before removing it.",
-                );
+          const removeUnlocked = Effect.gen(function* () {
+            const activeLeases = yield* readActiveManagedRuntimeLeases({ leasesDirectory });
+            if (
+              leases.size > 0 ||
+              hasActiveManagedRuntimeLeaseWithin(activeLeases, managedDirectory)
+            ) {
+              return yield* installationError(
+                "remove",
+                "Stop Codex sessions and sign-in flows before removing its managed runtime.",
+              );
             }
+            const realManaged = yield* fs.realPath(managedDirectory).pipe(Effect.option);
+            if (Option.isSome(realManaged)) {
+              for (const binary of protectedBinaryPaths) {
+                const resolved = yield* fs.realPath(binary).pipe(Effect.option);
+                const candidate = Option.getOrElse(resolved, () => path.resolve(binary));
+                if (candidate.startsWith(`${realManaged.value}${path.sep}`))
+                  return yield* installationError(
+                    "remove",
+                    "A provider instance uses a custom path inside managed Codex. Clear that path before removing it.",
+                  );
+              }
+            }
+            yield* fs.remove(managedDirectory, { recursive: true, force: true });
+            yield* SubscriptionRef.update(
+              state,
+              (current) =>
+                ({
+                  ...current,
+                  ...offer(null),
+                  operationId: null,
+                  phase: "idle",
+                  downloadedBytes: 0,
+                  installedVersion: null,
+                  executablePath: null,
+                  source: null,
+                  canRemove: false,
+                  message: null,
+                }) satisfies ProviderInstallState,
+            );
+            yield* reuseLocal();
+          }).pipe(Effect.uninterruptible);
+          if (yield* fs.exists(managedDirectory)) {
+            yield* withManagedLock("remove", removeUnlocked);
+          } else {
+            yield* removeUnlocked;
           }
-          yield* fs.remove(managedDirectory, { recursive: true, force: true });
-          yield* SubscriptionRef.update(
-            state,
-            (current) =>
-              ({
-                ...current,
-                ...offer(null),
-                operationId: null,
-                phase: "idle",
-                downloadedBytes: 0,
-                installedVersion: null,
-                executablePath: null,
-                source: null,
-                canRemove: false,
-                message: null,
-              }) satisfies ProviderInstallState,
-          );
-          yield* reuseLocal();
         }).pipe(Effect.uninterruptible),
       );
     },
