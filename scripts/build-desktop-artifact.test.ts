@@ -444,7 +444,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       for (const file of [shPath, psPath]) {
         const text = yield* fs.readFileString(file);
         assert.notMatch(text, /t[34]code|T[34]_|\bt[34]\b/iu);
-        assert.include(text, "https://n9.codes/n9");
+        assert.include(text, "https://github.com/kwannz/N9/releases");
         assert.include(text, "latest-release.json");
         assert.include(text, "N9CODE_RELEASE_BASE_URL");
       }
@@ -471,7 +471,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const workflow = yield* fs.readFileString(
         yield* path.fromFileUrl(new URL("../.github/workflows/release-fork.yml", import.meta.url)),
       );
-      for (const runner of ["macos-15", "ubuntu-24.04", "windows-2025"]) {
+      for (const runner of ["macos-26", "ubuntu-24.04", "windows-2025"]) {
         assert.include(workflow, runner);
       }
       for (const forbidden of [
@@ -919,6 +919,46 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isAbove(error.fileCount ?? 0, 2);
       }),
     ),
+  );
+
+  it.effect("budgets the prepared compile cache by its manifest, not the file limit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+        const validate = (fileLimit: number) =>
+          validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+            fileLimit,
+          });
+        const { fileCount } = yield* validate(WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT);
+
+        const cacheDir = path.join(fixture.packagedAppDir, "resources", "server-compile-cache");
+        yield* fs.makeDirectory(cacheDir);
+        const entries = Array.from({ length: 5 }, (_, index) => ({
+          module: `server.asar/apps/server/dist/chunk-${String(index)}.mjs`,
+          file: index.toString(16).padStart(8, "0"),
+        }));
+        for (const entry of entries) {
+          yield* fs.writeFileString(path.join(cacheDir, entry.file), "cache");
+        }
+        yield* fs.writeFileString(
+          path.join(cacheDir, "manifest.json"),
+          JSON.stringify({ format: 1, runtime: "test", entries }),
+        );
+        assert.equal((yield* validate(fileCount)).fileCount, fileCount);
+
+        yield* fs.writeFileString(path.join(cacheDir, "stray.js"), "loose");
+        const error = yield* validate(fileCount).pipe(Effect.flip);
+        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+        assert.equal(error.reason, "compile-cache-invalid");
+        assert.deepStrictEqual(error.missingFiles, ["server-compile-cache/stray.js"]);
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("rejects a sidecar whose extracted server bundle cannot resolve", () =>

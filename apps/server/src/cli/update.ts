@@ -8,10 +8,10 @@ import {
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
   isSameReleaseFeedOrigin,
+  latestReleaseFileUrl,
   latestReleaseManifestUrl,
   newestCliReleaseVersion,
   parseLatestReleaseMetadata,
-  releaseAssetUrl,
   resolveConfiguredReleaseFeedUrl,
   resolveServerReleaseFeed,
   resolveTrustedReleaseFeedUrl,
@@ -197,7 +197,7 @@ const resolveFeedFileVersion = Effect.fn("cli.update.resolve_feed_file_version")
     yield* HostProcess.Platform,
     yield* HostProcess.Architecture,
   );
-  const url = releaseAssetUrl(trustedFeedUrl, fileName);
+  const url = latestReleaseFileUrl(trustedFeedUrl, fileName);
   // Not the URL, whose query can hold the mirror's access token.
   const unreadable = new CliUpdateError({
     reason: `Could not read ${fileName} from ${input.organization}'s update mirror.`,

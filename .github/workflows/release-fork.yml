@@ -49,7 +49,7 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            runner: macos-15
+            runner: macos-26
             platform: mac
             target: dmg
             arch: arm64
@@ -124,6 +124,9 @@ jobs:
         env:
           N9CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || format('https://github.com/{0}/releases/latest/download', github.repository) }}
           N9CODE_DESKTOP_UNTRUSTED_BUNDLE: "false"
+          N9CODE_TELEMETRY_HOST: ${{ vars.N9CODE_TELEMETRY_HOST }}
+          N9CODE_TELEMETRY_KEY: ${{ vars.N9CODE_TELEMETRY_KEY }}
+          N9CODE_TELEMETRY_CHANNEL: stable
           # Without CSC_LINK / notarization secrets macOS Desktop is ad-hoc signed only; Squirrel.Mac
           # refuses automatic replacement, so macOS Desktop users reinstall from the new DMG manually.
           # Server boot-service and Linux AppImage update automatically without a commercial certificate.
@@ -153,6 +156,10 @@ jobs:
 
       - name: Build CLI archive
         shell: bash
+        env:
+          N9CODE_TELEMETRY_HOST: ${{ vars.N9CODE_TELEMETRY_HOST }}
+          N9CODE_TELEMETRY_KEY: ${{ vars.N9CODE_TELEMETRY_KEY }}
+          N9CODE_TELEMETRY_CHANNEL: stable
         run: |
           set -euo pipefail
           node apps/server/scripts/cli.ts build-exe --verbose ${{ matrix.cli_target_args }}

@@ -84,9 +84,11 @@ describe("desktop update button state", () => {
     expect(listeners.size).toBe(0);
   });
 
-  it("falls back to the trusted Generic Feed when no repository is configured", () => {
+  it("falls back to the fork's GitHub releases when no repository is configured", () => {
     expect(getDesktopUpdateReleaseHistoryUrl("")).toBe(DEFAULT_RELEASE_FEED_URL);
-    expect(getDesktopUpdateReleaseUrl("1.2.3", "")).toBe(`${DEFAULT_RELEASE_FEED_URL}/v1.2.3/`);
+    expect(getDesktopUpdateReleaseUrl("1.2.3", "")).toBe(
+      "https://github.com/kwannz/N9/releases/tag/v1.2.3",
+    );
     expect(getDesktopUpdateReleaseHistoryUrl("pingdotgg/n9code")).toBe(
       "https://github.com/pingdotgg/n9code/releases",
     );

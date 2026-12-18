@@ -13,7 +13,13 @@ import {
   isLoopbackFeedHostname,
   isSameReleaseFeedOrigin,
   isTrustedReleaseFeedUrl,
+  cliReleaseAssetUrl,
+  cliReleaseIndexPageUrl,
+  cliReleaseVersionBaseUrl,
+  CLI_RELEASES_PAGE_URL,
+  latestReleaseFileUrl,
   latestReleaseManifestUrl,
+  releaseDownloadPageUrl,
   newestCliReleaseVersion,
   parseChecksums,
   parseLatestReleaseMetadata,
@@ -31,7 +37,7 @@ describe("cliRelease", () => {
     expect(resolveServerReleaseFeed({ envFeedUrl: DEFAULT_RELEASE_FEED_URL })).toEqual({
       ok: true,
       url: DEFAULT_RELEASE_FEED_URL,
-      origin: "https://n9.codes",
+      origin: "https://github.com",
       configuredByPolicy: false,
     });
     expect(resolveServerReleaseFeed({ envFeedUrl: "https://evil.example/n9" })).toEqual({
@@ -82,6 +88,65 @@ describe("cliRelease", () => {
     );
     expect(isLoopbackFeedHostname("localhost")).toBe(true);
     expect(isLoopbackFeedHostname("127.0.0.2")).toBe(false);
+  });
+
+  it("reads the fork's GitHub Releases as a flat feed and follows only GitHub asset redirects", () => {
+    const feed = "https://github.com/kwannz/N9/releases";
+    expect(DEFAULT_RELEASE_FEED_URL).toBe(feed);
+    expect(resolveTrustedReleaseFeedUrl(`${feed}/`)).toBe(feed);
+    expect(resolveTrustedReleaseFeedUrl(`${feed}/latest/download`)).toBe(feed);
+    expect(isTrustedReleaseFeedUrl("https://github.com/evil/N9/releases")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://github.com/kwannz/N9/issues")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("http://github.com/kwannz/N9/releases")).toBe(false);
+    expect(resolveConfiguredReleaseFeedUrl("https://github.com/other/fork/releases/")).toBe(
+      "https://github.com/other/fork/releases",
+    );
+
+    expect(latestReleaseManifestUrl(feed)).toBe(`${feed}/latest/download/latest-release.json`);
+    expect(latestReleaseFileUrl(feed, "latest.yml")).toBe(`${feed}/latest/download/latest.yml`);
+    expect(cliReleaseAssetUrl("0.3.0", "SHA256SUMS", feed)).toBe(
+      `${feed}/download/v0.3.0/SHA256SUMS`,
+    );
+    expect(cliReleaseAssetUrl("0.3.0", "n9-0.3.0-linux-x64.tar.gz")).toBe(
+      `${feed}/download/v0.3.0/n9-0.3.0-linux-x64.tar.gz`,
+    );
+    expect(releaseDownloadPageUrl("0.3.0")).toBe(`${feed}/tag/v0.3.0`);
+    expect(releaseDownloadPageUrl("1.2.3", "https://n9.codes/n9")).toBe(
+      "https://n9.codes/n9/v1.2.3/",
+    );
+    expect(cliReleaseAssetUrl("1.2.3", "SHA256SUMS", "https://n9.codes/n9")).toBe(
+      "https://n9.codes/n9/v1.2.3/SHA256SUMS",
+    );
+    expect(cliReleaseVersionBaseUrl("0.3.0")).toBe(`${feed}/download/v0.3.0`);
+    expect(cliReleaseVersionBaseUrl("1.2.3", "https://n9.codes/n9/")).toBe(
+      "https://n9.codes/n9/v1.2.3",
+    );
+    expect(CLI_RELEASES_PAGE_URL).toBe(feed);
+    expect(cliReleaseIndexPageUrl(2)).toBe(
+      "https://api.github.com/repos/kwannz/N9/releases?per_page=100&page=2",
+    );
+
+    for (const redirect of [
+      "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sig=x",
+      "https://objects.githubusercontent.com/github-production-release-asset-2e65be/1/2",
+      `${feed}/download/v0.3.0/SHA256SUMS`,
+    ]) {
+      expect(isSameReleaseFeedOrigin(redirect, feed)).toBe(true);
+    }
+    for (const redirect of [
+      "http://release-assets.githubusercontent.com/a",
+      "https://evil.githubusercontent.com/a",
+      "https://github.com/evil/N9/releases/download/v0.3.0/SHA256SUMS",
+      "https://github.com/kwannz/N9/archive/v0.3.0.zip",
+    ]) {
+      expect(isSameReleaseFeedOrigin(redirect, feed)).toBe(false);
+    }
+    expect(
+      isSameReleaseFeedOrigin(
+        "https://release-assets.githubusercontent.com/a",
+        "https://n9.codes/n9",
+      ),
+    ).toBe(false);
   });
 
   it("allows configured build/admin HTTPS mirrors but rejects untrusted env injection", () => {

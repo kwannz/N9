@@ -1,4 +1,4 @@
-# Installs the N9 CLI from the trusted Generic HTTPS update feed on Windows.
+# Installs the N9 CLI from N9's GitHub releases or a trusted HTTPS update feed on Windows.
 # Needs only PowerShell 5.1+; no Node, npm, or compiler.
 #
 #   irm https://n9.codes/install.ps1 | iex
@@ -9,8 +9,9 @@
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
 #   N9_HOME              N9 home directory (default: ~\.n9)
 #   N9_INSTALL_BIN_DIR   where n9.cmd goes (default: ~\.local\bin)
-#   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
-#                        (default: https://n9.codes/n9; loopback allowed for local tests)
+#   N9_RELEASE_BASE_URL  trusted update feed: N9's GitHub releases, or a Generic Feed with
+#                        v<version>/ folders (default: https://github.com/kwannz/N9/releases;
+#                        loopback allowed for local tests)
 #
 # The archive is unpacked into $N9_HOME\runtime\versions\<version>, the
 # same layout `n9 service install` uses, so the service reuses this download.
@@ -23,9 +24,16 @@ foreach ($suffix in "CHANNEL", "VERSION", "HOME", "INSTALL_BIN_DIR", "RELEASE_BA
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$repo = "pingdotgg/n9code"
-$baseUrl = if ($env:N9CODE_RELEASE_BASE_URL) { $env:N9CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://n9.codes/n9" }
+$repo = "kwannz/N9"
+$githubFeed = "https://github.com/$repo/releases"
+$baseUrl = if ($env:N9CODE_RELEASE_BASE_URL) { $env:N9CODE_RELEASE_BASE_URL.TrimEnd("/") } else { $githubFeed }
+# A GitHub feed keeps each release's files on its tag; a Generic Feed has v<version>/ folders.
+$githubLayout = $baseUrl -ceq $githubFeed
+$latestUrl = if ($githubLayout) { "$baseUrl/latest/download" } else { $baseUrl }
+$latestReleaseUrl = if ($githubLayout) { "$baseUrl/latest" } else { "$baseUrl/$repo/releases/latest" }
+$apiUrl = if ($githubLayout) { "https://api.github.com" } else { $baseUrl }
 function Test-TrustedFeedUrl([string] $candidate) {
+  if ($candidate -ceq $githubFeed) { return $true }
   $parsed = $null
   if (-not [Uri]::TryCreate($candidate, [UriKind]::Absolute, [ref]$parsed)) { return $false }
   if ($parsed.UserInfo -ne "") { return $false }
@@ -176,17 +184,17 @@ if (-not $version) {
     # the same trusted origin remains only as a compatibility fallback.
     $tag = $null
     try {
-      $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/latest-release.json" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
+      $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$latestUrl/latest-release.json" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
       if ($manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
     } catch {}
     if (-not $tag) {
-      $release = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/$repo/releases/latest" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
+      $release = Invoke-Retrying { Invoke-RestMethod -Uri $latestReleaseUrl -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
       $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
     }
   } else {
     $tag = $null
     for ($page = 1; -not $tag -and $page -le 10; $page++) {
-      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "$baseUrl/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "n9-install" } }
+      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "$apiUrl/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "n9-install" } }
       $tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match $tagPattern } | Select-Object -First 1).tag_name
       if (-not $releases) { break }
     }
@@ -217,8 +225,9 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
     [Console]::Error.WriteLine("  ${muted}Installing$reset N9 $bold$version$reset`n")
     Step "Downloading..."
+    $versionUrl = if ($githubLayout) { "$baseUrl/download/v$version" } else { "$baseUrl/v$version" }
     try {
-      Fetch "$baseUrl/v$version/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
+      Fetch "$versionUrl/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
@@ -226,7 +235,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
       }
       throw
     }
-    Fetch "$baseUrl/v$version/$archive" (Join-Path $staging $archive) -progress
+    Fetch "$versionUrl/$archive" (Join-Path $staging $archive) -progress
 
     Step "Verifying the download..."
 

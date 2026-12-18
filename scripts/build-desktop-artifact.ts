@@ -760,6 +760,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "resource-monitor-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
+  "compile-cache-invalid",
   "file-limit-exceeded",
 ]);
 
@@ -789,6 +790,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "wsl-runtime-invalid") {
       return "Windows packaged payload contains an invalid WSL runtime archive.";
+    }
+    if (this.reason === "compile-cache-invalid") {
+      return "Windows packaged payload contains an invalid resources/server-compile-cache.";
     }
     if (this.reason === "sidecar-invalid") {
       return "Windows packaged payload contains an invalid server.asar sidecar.";
@@ -1072,7 +1076,9 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
+// Budgets loose files outside the prepared compile cache, which holds one file per server chunk.
 export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 80;
+export const SERVER_COMPILE_CACHE_RESOURCE = "server-compile-cache";
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
@@ -2149,6 +2155,11 @@ const NativeMarkerManifest = Schema.Struct({
   dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   optionalDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
+const decodeCompileCacheManifest = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ entries: Schema.Array(Schema.Struct({ file: Schema.String })) }),
+  ),
+);
 const decodeServerSourceMap = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String) })),
 );
@@ -3321,7 +3332,10 @@ function collectUnpackedAsarFiles(
   return output;
 }
 
-const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (root: string) {
+const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (
+  root: string,
+  excludedDirectory: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const pendingDirectories = [root];
@@ -3335,7 +3349,7 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
       const entryPath = path.join(directory, entry);
       const stat = yield* fs.stat(entryPath);
       if (stat.type === "Directory") {
-        pendingDirectories.push(entryPath);
+        if (entryPath !== excludedDirectory) pendingDirectories.push(entryPath);
       } else if (stat.type === "File") {
         count += 1;
       }
@@ -3652,7 +3666,31 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
-  const fileCount = yield* countPayloadFiles(packagedAppDir);
+  const compileCacheDir = path.join(resourcesDir, SERVER_COMPILE_CACHE_RESOURCE);
+  if (yield* fs.exists(compileCacheDir).pipe(Effect.orElseSucceed(() => false))) {
+    const invalidCompileCache = (cause: unknown) =>
+      new WindowsPackagedPayloadValidationError({
+        reason: "compile-cache-invalid",
+        packagedAppDir,
+        cause,
+      });
+    const { entries } = yield* fs
+      .readFileString(path.join(compileCacheDir, "manifest.json"))
+      .pipe(Effect.flatMap(decodeCompileCacheManifest), Effect.mapError(invalidCompileCache));
+    const listed = new Set(["manifest.json", ...entries.map((entry) => entry.file)]);
+    const unlisted = (yield* fs
+      .readDirectory(compileCacheDir)
+      .pipe(Effect.mapError(invalidCompileCache))).filter((file) => !listed.has(file));
+    if (entries.length === 0 || unlisted.length > 0) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "compile-cache-invalid",
+        packagedAppDir,
+        missingFiles: unlisted.map((file) => `${SERVER_COMPILE_CACHE_RESOURCE}/${file}`),
+      });
+    }
+  }
+
+  const fileCount = yield* countPayloadFiles(packagedAppDir, compileCacheDir);
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",

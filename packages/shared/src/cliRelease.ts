@@ -6,14 +6,22 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/n9code";
-export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
+const RELEASE_FEED_REPOSITORY = "kwannz/N9";
+export const CLI_RELEASES_PAGE_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "N9CODE_RELEASE_BASE_URL";
 export const N9CODE_DESKTOP_UPDATE_FEED_URL_ENV = "N9CODE_DESKTOP_UPDATE_FEED_URL";
-/** 统一 Generic HTTPS 静态更新源默认根地址；fork 可在受信域名常量中替换。 */
-export const DEFAULT_RELEASE_FEED_URL = "https://n9.codes/n9";
+/** The fork's release-fork.yml publishes each vX.Y.Z tag as a flat GitHub Release, read as a feed. */
+export const DEFAULT_RELEASE_FEED_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
 const TRUSTED_RELEASE_FEED_HOSTS = ["n9.codes", "releases.n9.codes"] as const;
+// github.com hosts every repository, so only these repositories' release feeds are trusted.
+const TRUSTED_GITHUB_RELEASE_REPOSITORIES = [RELEASE_FEED_REPOSITORY] as const;
+// Where github.com/<owner>/<repo>/releases/download redirects asset downloads.
+const GITHUB_RELEASE_ASSET_HOSTS = [
+  "release-assets.githubusercontent.com",
+  "objects.githubusercontent.com",
+] as const;
+const GITHUB_RELEASE_FEED_PATH = /^\/([^/]+)\/([^/]+)\/releases(?:\/latest\/download)?\/*$/u;
 const LATEST_RELEASE_MANIFEST_FILE = "latest-release.json";
 const RELEASE_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
@@ -48,23 +56,74 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
 const CLI_RELEASE_DEFAULT_BASE_URL = DEFAULT_RELEASE_FEED_URL;
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
-export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<string>): string {
+function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<string>): string {
   const url = new URL(baseUrl);
   url.pathname = [url.pathname.replace(/\/+$/, ""), ...segments.map(encodeURIComponent)].join("/");
   return url.toString();
 }
 
-/** A file of release `version`, from `baseUrl` laid out with `v<version>/` under it. */
+/**
+ * `https://github.com/<owner>/<repo>/releases` when `baseUrl` is a GitHub-release feed, whose
+ * files sit flat on each release instead of under `v<version>/`.
+ */
+function githubReleaseFeedBase(baseUrl: string): string | undefined {
+  const url = URL.parse(baseUrl.trim());
+  if (url === null || url.protocol !== "https:" || url.hostname.toLowerCase() !== "github.com") {
+    return undefined;
+  }
+  if (url.port !== "" || url.username !== "" || url.password !== "" || url.search !== "") {
+    return undefined;
+  }
+  const match = GITHUB_RELEASE_FEED_PATH.exec(url.pathname);
+  if (match === null) return undefined;
+  return `https://github.com/${match[1]}/${match[2]}/releases`;
+}
+
+function isTrustedGithubReleaseFeed(baseUrl: string): boolean {
+  const base = githubReleaseFeedBase(baseUrl)?.toLowerCase();
+  return TRUSTED_GITHUB_RELEASE_REPOSITORIES.some(
+    (repository) => base === `https://github.com/${repository}/releases`.toLowerCase(),
+  );
+}
+
+/** Where release `version`'s files sit: `v<version>` under a feed, or that tag's GitHub downloads. */
+export function cliReleaseVersionBaseUrl(
+  version: string,
+  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
+): string {
+  const feed = baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL;
+  const github = githubReleaseFeedBase(feed);
+  if (github !== undefined) return releaseAssetUrl(github, "download", `v${version}`);
+  return releaseAssetUrl(feed, `v${version}`);
+}
+
 export function cliReleaseAssetUrl(
   version: string,
   fileName: string,
   baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
 ): string {
-  return releaseAssetUrl(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL, `v${version}`, fileName);
+  return releaseAssetUrl(cliReleaseVersionBaseUrl(version, baseUrl), fileName);
+}
+
+/** A file at the feed root (latest-release.json, latest*.yml), or the latest GitHub release's asset. */
+export function latestReleaseFileUrl(baseUrl: string, fileName: string): string {
+  const github = githubReleaseFeedBase(baseUrl);
+  if (github !== undefined) return releaseAssetUrl(github, "latest", "download", fileName);
+  return releaseAssetUrl(baseUrl, fileName);
 }
 
 export function latestReleaseManifestUrl(baseUrl: string): string {
-  return releaseAssetUrl(baseUrl, LATEST_RELEASE_MANIFEST_FILE);
+  return latestReleaseFileUrl(baseUrl, LATEST_RELEASE_MANIFEST_FILE);
+}
+
+/** The page a person opens to download release `version` by hand. */
+export function releaseDownloadPageUrl(
+  version: string,
+  baseUrl: string = CLI_RELEASE_DEFAULT_BASE_URL,
+): string {
+  const github = githubReleaseFeedBase(baseUrl);
+  if (github !== undefined) return releaseAssetUrl(github, "tag", `v${version}`);
+  return `${releaseAssetUrl(baseUrl, `v${version}`)}/`;
 }
 
 export function isLoopbackFeedHostname(hostname: string): boolean {
@@ -91,6 +150,8 @@ function parseFeedUrl(raw: string): URL | undefined {
 }
 
 function normalizeFeedBaseUrl(url: URL): string {
+  const github = githubReleaseFeedBase(url.toString());
+  if (github !== undefined) return github;
   const pathname = url.pathname.replace(/\/+$/u, "");
   return `${url.origin}${pathname}${url.search}`;
 }
@@ -130,6 +191,9 @@ export function resolveTrustedReleaseFeedUrl(
   }
   if (url.protocol !== "https:") return undefined;
   if (options.allowAnyHttpsHost === true) return normalizeFeedBaseUrl(url);
+  if (options.trustedHosts === undefined && isTrustedGithubReleaseFeed(trimmed)) {
+    return normalizeFeedBaseUrl(url);
+  }
   const trustedHosts = options.trustedHosts ?? TRUSTED_RELEASE_FEED_HOSTS;
   if (!isTrustedHostname(url.hostname, trustedHosts)) return undefined;
   return normalizeFeedBaseUrl(url);
@@ -155,10 +219,23 @@ function releaseFeedOriginOf(raw: string | undefined | null): string | undefined
   return url?.origin;
 }
 
+/**
+ * Whether a response that ended at `candidateUrl` stayed within the feed. A GitHub-release feed
+ * may end in its own repository's releases or on GitHub's release-asset hosts.
+ */
 export function isSameReleaseFeedOrigin(candidateUrl: string, trustedBaseUrl: string): boolean {
   const candidate = parseFeedUrl(candidateUrl);
   const trusted = parseFeedUrl(trustedBaseUrl);
-  return candidate !== undefined && trusted !== undefined && candidate.origin === trusted.origin;
+  if (candidate === undefined || trusted === undefined) return false;
+  const github = githubReleaseFeedBase(trustedBaseUrl);
+  if (github === undefined) return candidate.origin === trusted.origin;
+  if (candidate.protocol !== "https:" || candidate.port !== "") return false;
+  const host = candidate.hostname.toLowerCase();
+  if (GITHUB_RELEASE_ASSET_HOSTS.some((assetHost) => host === assetHost)) return true;
+  return (
+    host === "github.com" &&
+    `${candidate.origin}${candidate.pathname}`.toLowerCase().startsWith(`${github.toLowerCase()}/`)
+  );
 }
 
 export type ServerReleaseFeedResolution =
@@ -269,7 +346,7 @@ export function acceptsTrackSwitchRelease(
 
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
 export function cliReleaseIndexPageUrl(page: number): string {
-  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
+  return `https://api.github.com/repos/${RELEASE_FEED_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
 
 /** Draft assets are not publicly downloadable; include them only when authenticated. */

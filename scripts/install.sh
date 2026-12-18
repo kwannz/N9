@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the N9 CLI from the trusted Generic HTTPS update feed. Needs only sh,
+# Installs the N9 CLI from N9's GitHub releases or a trusted HTTPS update feed. Needs only sh,
 # tar, sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
 #   curl -fsSL https://n9.codes/install.sh | sh
@@ -10,8 +10,9 @@
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
 #   N9_HOME              N9 home directory (default: ~/.n9)
 #   N9_INSTALL_BIN_DIR   where the `n9` command goes (default: ~/.local/bin)
-#   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
-#                        (default: https://n9.codes/n9; loopback allowed for local tests)
+#   N9_RELEASE_BASE_URL  trusted update feed: N9's GitHub releases, or a Generic Feed with
+#                        v<version>/ folders (default: https://github.com/kwannz/N9/releases;
+#                        loopback allowed for local tests)
 #
 # The archive is unpacked into $N9_HOME/runtime/versions/<version>, the
 # same layout `n9 service install` uses, so the service reuses this download
@@ -23,10 +24,24 @@ for n9_suffix in CHANNEL VERSION HOME INSTALL_BIN_DIR RELEASE_BASE_URL; do
   eval "if [ -n \"\${N9_${n9_suffix}+x}\" ]; then N9CODE_${n9_suffix}=\"\$N9_${n9_suffix}\"; fi"
 done
 
-repo="pingdotgg/n9code"
-base_url="${N9CODE_RELEASE_BASE_URL:-https://n9.codes/n9}"
+repo="kwannz/N9"
+github_feed="https://github.com/${repo}/releases"
+base_url="${N9CODE_RELEASE_BASE_URL:-$github_feed}"
 while [ "${base_url%/}" != "$base_url" ] && [ "$base_url" != / ]; do base_url="${base_url%/}"; done
+# A GitHub feed keeps each release's files on its tag; a Generic Feed has v<version>/ folders.
+if [ "$base_url" = "$github_feed" ]; then
+  latest_url="${base_url}/latest/download"
+  latest_release_url="${base_url}/latest"
+  api_url="https://api.github.com"
+  release_dir() { printf '%s/download/v%s' "$base_url" "$1"; }
+else
+  latest_url="$base_url"
+  latest_release_url="${base_url}/${repo}/releases/latest"
+  api_url="$base_url"
+  release_dir() { printf '%s/v%s' "$base_url" "$1"; }
+fi
 trusted_feed_url() {
+  [ "$1" = "$github_feed" ] && return 0
   case "$1" in
     https://n9.codes|https://n9.codes/*|https://releases.n9.codes|https://releases.n9.codes/*) return 0 ;;
     http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*|http://\[::1\]|http://\[::1\]:*|http://\[::1\]/*) return 0 ;;
@@ -216,20 +231,20 @@ if [ -z "$version" ]; then
   if [ "$channel" = stable ]; then
     # Unified Generic Feed manifest is authoritative; legacy release metadata on
     # the same trusted origin remains only as a compatibility fallback.
-    if fetch "${base_url}/latest-release.json" "$tmp_index" application/json; then
+    if fetch "${latest_url}/latest-release.json" "$tmp_index" application/json; then
       version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp_index" | head -n 1)"
       case "$version" in
         ""|*[!0-9A-Za-z.+-]*) version="" ;;
       esac
     fi
     if [ -z "$version" ]; then
-      fetch "${base_url}/${repo}/releases/latest" "$tmp_index" application/json
+      fetch "$latest_release_url" "$tmp_index" application/json
       version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
     fi
   else
     page=1
     while [ -z "$version" ] && [ "$page" -le 10 ]; do
-      fetch "${base_url}/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
+      fetch "${api_url}/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
       version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
       grep -q '"tag_name"' "$tmp_index" || break
       page=$((page + 1))
@@ -270,7 +285,8 @@ else
   printf '  %sInstalling%s N9 %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
   step "Downloading..."
   fetch_status=0
-  fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
+  version_url="$(release_dir "$version")"
+  fetch "${version_url}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
   if [ "$fetch_status" -eq 44 ]; then
     fail "N9 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g n9@${version}\`"
   elif [ "$fetch_status" -ne 0 ]; then
@@ -278,7 +294,7 @@ else
   fi
   expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
   [ -n "$expected" ] || fail "N9 ${version} has no release archive for ${platform}-${arch}"
-  download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
+  download "${version_url}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
 
   step "Verifying the download..."
   actual="$(checksum "${staging}/${archive}")"

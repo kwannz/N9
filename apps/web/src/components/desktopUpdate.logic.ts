@@ -7,7 +7,11 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
 } from "@n9tools/contracts";
-import { DEFAULT_RELEASE_FEED_URL, desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
+import {
+  DEFAULT_RELEASE_FEED_URL,
+  desktopUpdateChannelOf,
+  releaseDownloadPageUrl,
+} from "@n9tools/shared/cliRelease";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -38,7 +42,7 @@ function releaseLinks(repository: string | undefined): {
   }
   return {
     history: DEFAULT_RELEASE_FEED_URL,
-    version: (version) => `${DEFAULT_RELEASE_FEED_URL}/v${encodeURIComponent(version)}/`,
+    version: (version) => releaseDownloadPageUrl(version),
   };
 }
 

@@ -173,6 +173,14 @@ describe("ssh tunnel scripts", () => {
       SshTunnel.SshUntrustedReleaseBaseUrlError,
     );
     const script = SshTunnel.buildRemoteN9RunnerScript(ARCHIVE);
+    assert.include(
+      script,
+      `N9_RELEASE_DIR_URL='https://github.com/kwannz/N9/releases/download/v${ARCHIVE.archiveVersion}'`,
+    );
+    assert.include(
+      SshTunnel.buildRemoteN9RunnerScript({ ...ARCHIVE, releaseBaseUrl: "https://n9.codes/n9/" }),
+      `N9_RELEASE_DIR_URL='https://n9.codes/n9/v${ARCHIVE.archiveVersion}'`,
+    );
     assert.include(script, "darwin-arm64");
     assert.include(script, "linux-x64");
     assert.include(script, "win32-x64");

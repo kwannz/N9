@@ -11,7 +11,11 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@n9tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@n9tools/shared/httpReadiness";
-import { DEFAULT_RELEASE_FEED_URL, resolveTrustedReleaseFeedUrl } from "@n9tools/shared/cliRelease";
+import {
+  DEFAULT_RELEASE_FEED_URL,
+  cliReleaseVersionBaseUrl,
+  resolveTrustedReleaseFeedUrl,
+} from "@n9tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@n9tools/shared/httpObservability";
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import * as NetService from "@n9tools/shared/Net";
@@ -508,7 +512,7 @@ if [ -n "$N9_SYSTEM_EXECUTABLE" ] && N9_SYSTEM_VERSION="$("$N9_SYSTEM_EXECUTABLE
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`n9 service install\` reuses it.
-N9_RELEASE_BASE_URL=@@N9_RELEASE_BASE_URL@@
+N9_RELEASE_DIR_URL=@@N9_RELEASE_DIR_URL@@
 N9_RELEASE_BASE_URL_SHOWN=@@N9_RELEASE_BASE_URL_SHOWN@@
 N9_RUNTIME_DIR="$HOME/.n9/runtime/versions/$N9_ARCHIVE_VERSION"
 case "$(uname -s)" in
@@ -584,8 +588,8 @@ if ! n9_runtime_ready; then
       exit 1
     }
   }
-  n9_fetch "$N9_RELEASE_BASE_URL/v$N9_ARCHIVE_VERSION/SHA256SUMS" "$N9_STAGING/SHA256SUMS" @@N9_ARCHIVE_CHECKSUMS_SECONDS@@
-  n9_fetch "$N9_RELEASE_BASE_URL/v$N9_ARCHIVE_VERSION/$N9_ARCHIVE" "$N9_STAGING/$N9_ARCHIVE" @@N9_ARCHIVE_DOWNLOAD_SECONDS@@
+  n9_fetch "$N9_RELEASE_DIR_URL/SHA256SUMS" "$N9_STAGING/SHA256SUMS" @@N9_ARCHIVE_CHECKSUMS_SECONDS@@
+  n9_fetch "$N9_RELEASE_DIR_URL/$N9_ARCHIVE" "$N9_STAGING/$N9_ARCHIVE" @@N9_ARCHIVE_DOWNLOAD_SECONDS@@
   N9_EXPECTED="$(grep " \\*\\{0,1\\}$N9_ARCHIVE$" "$N9_STAGING/SHA256SUMS" | cut -d' ' -f1)"
   if command -v sha256sum >/dev/null 2>&1; then
     N9_ACTUAL="$(sha256sum < "$N9_STAGING/$N9_ARCHIVE" | cut -d' ' -f1)"
@@ -1319,7 +1323,9 @@ export function buildRemoteN9RunnerScript(input?: RemoteN9RunnerOptions): string
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       N9_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       N9_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
-      N9_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
+      N9_RELEASE_DIR_URL: shellSingleQuote(
+        archiveVersion === "" ? "" : cliReleaseVersionBaseUrl(archiveVersion, releaseBaseUrl),
+      ),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
       N9_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),

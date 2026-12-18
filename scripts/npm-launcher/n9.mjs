@@ -10,6 +10,7 @@ const { version } = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
 );
 
+const RELEASES_URL = "https://github.com/kwannz/N9/releases";
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
@@ -84,10 +85,12 @@ async function download(url, file) {
 
 async function install(dir, key) {
   const archive = `n9-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
-  const base = (
-    process.env.N9CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/n9code/releases/download"
-  ).replace(/\/+$/, "");
-  const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
+  const base = (process.env.N9CODE_RELEASE_BASE_URL || RELEASES_URL).replace(/\/+$/, "");
+  // A GitHub releases feed keeps each tag's files under download/; a Generic Feed has v<version>/.
+  const releaseUrl = /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases$/i.test(base)
+    ? `${base}/download/v${version}`
+    : `${base}/v${version}`;
+  const sums = await (await get(`${releaseUrl}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
   const line = sums
     .split(/\r?\n/)
@@ -100,7 +103,7 @@ async function install(dir, key) {
   const staging = fs.mkdtempSync(`${dir}.staging-`);
   try {
     const file = path.join(staging, archive);
-    if ((await download(`${base}/v${version}/${archive}`, file)) !== line[1].toLowerCase()) {
+    if ((await download(`${releaseUrl}/${archive}`, file)) !== line[1].toLowerCase()) {
       throw new Error(`checksum mismatch for ${archive}`);
     }
     // Windows' own tar.exe reads zip; a Git-for-Windows tar on PATH cannot.
@@ -186,7 +189,7 @@ async function main() {
   if (!SUPPORTED.includes(key)) {
     throw new Error(
       `no N9 CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
-        "The desktop app is at https://github.com/pingdotgg/n9code/releases",
+        `The desktop app is at ${RELEASES_URL}`,
     );
   }
   const dir = path.join(n9Home(), "runtime", "versions", version);
