@@ -692,17 +692,22 @@ const makeRoomMemberService = Effect.gen(function* () {
     instanceId: RoomMemberInstanceId,
   ) {
     const instance = yield* loadInstance(roomId, instanceId);
-    const roomCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`
-      SELECT runtime_mode_ceiling FROM rooms WHERE room_id = ${roomId} LIMIT 1
+    const roomCeilingRows = yield* sql<{
+      readonly runtime_mode_ceiling: string;
+      readonly archived_at: string | null;
+    }>`
+      SELECT runtime_mode_ceiling, archived_at FROM rooms WHERE room_id = ${roomId} LIMIT 1
     `.pipe(Effect.orElseSucceed(() => []));
     const roomCeiling = Option.getOrElse(
       decodeRuntimeMode(roomCeilingRows[0]?.runtime_mode_ceiling ?? ""),
       () => "approval-required" as const,
     );
+    const archivedAt = roomCeilingRows[0]?.archived_at ?? null;
     return {
       instance,
       effective: resolveEffectiveMemberConfig(instance.baseline, instance.overrides, roomCeiling),
       allowedByProject: yield* readEffectiveAllowedFolders(roomId, instance.folderAccess),
+      terminated: instance.status === "removed" || archivedAt !== null,
     };
   });
 
@@ -731,11 +736,20 @@ const makeRoomMemberService = Effect.gen(function* () {
       FROM room_instance_threads
       WHERE room_id = ${roomId} AND instance_id = ${instanceId}
     `.pipe(Effect.orElseSucceed(() => []));
+    const tombstonedRows = yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM room_deleted_tombstoned_threads
+      WHERE thread_id IN ${sql.in(fences.map((fence) => String(fence.threadId)))}
+    `.pipe(Effect.orElseSucceed(() => []));
+    const tombstonedThreadIds = new Set(tombstonedRows.map((row) => row.thread_id));
     const rowsByThreadId = new Map(rows.map((row) => [row.thread_id, row]));
     const kept: Array<ThreadStopFence> = [];
     for (const fence of fences) {
       const row = rowsByThreadId.get(fence.threadId);
-      if (row === undefined) {
+      if (
+        row === undefined ||
+        row.binding_status !== "active" ||
+        tombstonedThreadIds.has(fence.threadId)
+      ) {
         kept.push(fence);
         continue;
       }
@@ -748,11 +762,7 @@ const makeRoomMemberService = Effect.gen(function* () {
           : ceiling;
       const persistedTarget = targetFor(persisted.allowedByProject, persisted.baseCeiling);
       const liveTarget = targetFor(live.allowedByProject, live.effectiveCeiling);
-      const targetRelaxed = isRuntimeModeAbove(liveTarget, persistedTarget);
-      const projectRelaxed =
-        persisted.allowedByProject.get(row.project_id) !== "read-write" &&
-        live.allowedByProject.get(row.project_id) === "read-write";
-      if (!targetRelaxed && !projectRelaxed) {
+      if (!isRuntimeModeAbove(liveTarget, persistedTarget)) {
         kept.push(fence);
         continue;
       }
@@ -1325,7 +1335,7 @@ const makeRoomMemberService = Effect.gen(function* () {
             allowedByProject: live.allowedByProject,
           };
           const fencesToKeep =
-            persistedClampSpec === null
+            persistedClampSpec === null || live.terminated
               ? fencesToExecute
               : yield* selectReplayStopFences(
                   input.roomId,
@@ -1659,7 +1669,7 @@ const makeRoomMemberService = Effect.gen(function* () {
             allowedByProject: live.allowedByProject,
           };
           const fencesToKeep =
-            persistedClampSpec === null
+            persistedClampSpec === null || live.terminated
               ? fencesToExecute
               : yield* selectReplayStopFences(
                   input.roomId,

@@ -703,4 +703,49 @@ describe("HtmlRender", () => {
       }
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "refuses in-root symlinks to UNC shares for images and pages without native realpath",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-r9-" });
+        const root = path.join(directory, "root");
+        yield* fileSystem.makeDirectory(root);
+        const forwardImage = path.join(root, "forward.png");
+        const backslashImage = path.join(root, "backslash.png");
+        const forwardPage = path.join(root, "forward.html");
+        const backslashPage = path.join(root, "backslash.html");
+        yield* fileSystem.symlink("//attacker/share/leak.png", forwardImage);
+        yield* fileSystem.symlink("\\\\attacker\\share\\leak.png", backslashImage);
+        yield* fileSystem.symlink("//attacker/share/page.html", forwardPage);
+        yield* fileSystem.symlink("\\\\attacker\\share\\page.html", backslashPage);
+        const realpathNative = vi.spyOn(NodeFS.realpathSync, "native");
+        try {
+          for (const link of [forwardImage, backslashImage]) {
+            const error = yield* htmlRender
+              .prepare(`<img src="${link}">`, true, () => true)
+              .pipe(Effect.flip);
+            expect(error).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+          }
+          for (const link of [forwardPage, backslashPage]) {
+            const error = yield* htmlRender
+              .publish({
+                localImages: true,
+                threadId: ThreadId.make("thread-html-r9-unc"),
+                path: link,
+                title: "X",
+                height: 200,
+              })
+              .pipe(Effect.flip);
+            expect(error).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
+          }
+          expect(realpathNative).not.toHaveBeenCalled();
+        } finally {
+          realpathNative.mockRestore();
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
 });

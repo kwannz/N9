@@ -1,10 +1,6 @@
-// oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves symlinks and .. at the OS layer before opening local images.
-import * as NodeFS from "node:fs";
-
 import type { ThreadId } from "@n9tools/contracts";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@n9tools/shared/HostProcess";
-import { isNetworkPath } from "@n9tools/shared/path";
 import {
   clampHtmlRenderHeight,
   HTML_RENDER_COLUMN_WIDTH,
@@ -40,6 +36,11 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
+import {
+  canonicalizeExistingLocalPath,
+  isUncOrNetworkPath,
+  resolveExistingLocalPath,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import { filePathCandidatesFor, findLocalImages } from "./localImageReferences.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -332,17 +333,10 @@ const afterDoctype = (text: string, from: number) => {
   return -1;
 };
 
-const isNetworkImagePath = (value: string): boolean =>
-  isNetworkPath(value) || /^[\\/]{2}/.test(value);
-
 const canonicalRealPath = (filePath: string): string | undefined => {
-  if (isNetworkImagePath(filePath)) return undefined;
-  try {
-    const realPath = NodeFS.realpathSync.native(filePath);
-    return isNetworkImagePath(realPath) ? undefined : realPath;
-  } catch {
-    return undefined;
-  }
+  if (isUncOrNetworkPath(filePath)) return undefined;
+  const realPath = canonicalizeExistingLocalPath(filePath);
+  return realPath === null || isUncOrNetworkPath(realPath) ? undefined : realPath;
 };
 
 interface ResolvedLocalImageFile {
@@ -372,19 +366,22 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
         let sawDenied = false;
         for (const candidate of filePathCandidatesFor(path)) {
           // Reject network/UNC candidates before any filesystem call can touch a share.
-          if (isNetworkImagePath(candidate)) {
+          if (isUncOrNetworkPath(candidate)) {
             return { path, filePath: undefined, size: undefined, denied: true };
           }
-          // Resolve symlinks and `..` with the OS before authorizing, statting, or reading the file.
+          // Resolve symlinks and `..` per component before authorizing, statting, or reading the file.
           const filePath = canonicalRealPath(candidate);
           if (filePath === undefined) {
+            if (resolveExistingLocalPath(candidate).kind === "denied") {
+              return { path, filePath: undefined, size: undefined, denied: true };
+            }
             // Missing paths still go through the authorizer so unauthorized paths cannot probe existence.
             if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(candidate)) {
               sawDenied = true;
             }
             continue;
           }
-          if (isNetworkImagePath(filePath)) {
+          if (isUncOrNetworkPath(filePath)) {
             return { path, filePath: undefined, size: undefined, denied: true };
           }
           // Authorize before stat so an unauthorized path cannot reveal whether it exists.
@@ -578,11 +575,10 @@ const make = Effect.gen(function* () {
     authorizeLocalPath?: HtmlRenderLocalImageAuthorizer,
   ) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
-    if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
-    // Check the resolved file, so a symlink named .html cannot reach another file.
-    const realPath = yield* fileSystem
-      .realPath(filePath)
-      .pipe(Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })));
+    if (!path.isAbsolute(filePath) || isUncOrNetworkPath(filePath)) return yield* unreadable;
+    // Check the resolved file per component, so a symlink named .html cannot reach a UNC share.
+    const realPath = canonicalizeExistingLocalPath(filePath);
+    if (realPath === null || isUncOrNetworkPath(realPath)) return yield* unreadable;
     // Authorize the resolved page before opening it, closing the gate-to-read TOCTOU window.
     if (authorizeLocalPath !== undefined && !authorizeLocalPath(realPath)) {
       return yield* new HtmlRenderLocalImagesDeniedError({ paths: [filePath] });

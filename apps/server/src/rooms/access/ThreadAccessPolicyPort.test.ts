@@ -6,7 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { symlinksSupported } from "@n9tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
 
-import { isRealPathWithinRoot } from "./ThreadAccessPolicyPort.ts";
+import { canonicalizeExistingLocalPath, isRealPathWithinRoot } from "./ThreadAccessPolicyPort.ts";
 
 describe("ThreadAccessPolicyPort isRealPathWithinRoot network guard", () => {
   it("rejects UNC and network paths before touching the filesystem", () => {
@@ -56,10 +56,66 @@ describe("ThreadAccessPolicyPort isRealPathWithinRoot network guard", () => {
           expect(isRealPathWithinRoot(forwardLink, allowed)).toBe(false);
           expect(isRealPathWithinRoot(backslashLink, allowed)).toBe(false);
           expect(isRealPathWithinRoot(mixedLink, allowed)).toBe(false);
+          expect(realpathNative).not.toHaveBeenCalled();
           expect(isRealPathWithinRoot(file, rootLink)).toBe(false);
           expect(isRealPathWithinRoot(NodePath.join(rootLink, "leak.png"), rootLink)).toBe(false);
           expect(isRealPathWithinRoot(file, allowed)).toBe(true);
+          for (const [called] of realpathNative.mock.calls) {
+            expect(String(called)).not.toMatch(/attacker|root-link/u);
+          }
+        } finally {
+          realpathNative.mockRestore();
+        }
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("canonicalizes existing local paths and fails closed on missing or UNC symlink paths", () => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-canonical-"));
+    try {
+      const file = NodePath.join(directory, "ok.png");
+      NodeFS.writeFileSync(file, "");
+      const expectedFile = NodeFS.realpathSync(file);
+      const missing = NodePath.join(directory, "missing.png");
+      const realpathNative = vi.spyOn(NodeFS.realpathSync, "native");
+      try {
+        expect(canonicalizeExistingLocalPath("//attacker/share/x")).toBe(null);
+        expect(canonicalizeExistingLocalPath("\\\\attacker\\share\\x")).toBe(null);
+        expect(realpathNative).not.toHaveBeenCalled();
+        expect(canonicalizeExistingLocalPath(file)).toBe(expectedFile);
+        expect(realpathNative).toHaveBeenCalledTimes(1);
+        expect(canonicalizeExistingLocalPath(missing)).toBe(null);
+      } finally {
+        realpathNative.mockRestore();
+      }
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!symlinksSupported)(
+    "fails closed on symlinks targeting UNC shares without calling realpathSync.native",
+    () => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-symlink-"));
+      try {
+        const allowed = NodePath.join(directory, "allowed");
+        NodeFS.mkdirSync(allowed);
+        const target = NodePath.join(allowed, "target.png");
+        NodeFS.writeFileSync(target, "");
+        const expectedTarget = NodeFS.realpathSync(target);
+        const forwardLink = NodePath.join(allowed, "forward.png");
+        NodeFS.symlinkSync("//attacker/share/leak.png", forwardLink);
+        const backslashLink = NodePath.join(allowed, "backslash.png");
+        NodeFS.symlinkSync("\\\\attacker\\share\\leak.png", backslashLink);
+        const realpathNative = vi.spyOn(NodeFS.realpathSync, "native");
+        try {
+          expect(canonicalizeExistingLocalPath(forwardLink)).toBe(null);
+          expect(canonicalizeExistingLocalPath(backslashLink)).toBe(null);
           expect(realpathNative).not.toHaveBeenCalled();
+          expect(canonicalizeExistingLocalPath(target)).toBe(expectedTarget);
+          expect(canonicalizeExistingLocalPath(NodePath.join(directory, "missing.png"))).toBe(null);
         } finally {
           realpathNative.mockRestore();
         }
