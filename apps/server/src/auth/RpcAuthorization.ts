@@ -28,6 +28,9 @@ import {
   AuthRelayWriteScope,
   AuthTerminalOperateScope,
   ORCHESTRATION_V2_WS_METHODS,
+  ROOM_ACTIONS,
+  ROOM_ACTION_PRIMARY_SCOPES,
+  type RoomActionName,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadLaunchInput,
   AuthTerminalReadScope,
@@ -189,36 +192,7 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.issuesTemplates]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesLinkedThreads]: AuthOrchestrationReadScope,
-  [WS_METHODS.roomsListBots]: AuthOrchestrationReadScope,
-  [WS_METHODS.roomsList]: AuthOrchestrationReadScope,
-  [WS_METHODS.roomsGet]: AuthOrchestrationReadScope,
-  [WS_METHODS.roomsTimeline]: AuthOrchestrationReadScope,
-  [WS_METHODS.roomsContext]: AuthOrchestrationReadScope,
-  [WS_METHODS.roomsBotNotes]: AuthOrchestrationReadScope,
-  [WS_METHODS.roomsCreateBot]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsUpdateBot]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsCreate]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAddMember]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRemoveMember]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAddFolder]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRemoveFolder]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsSummon]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsPostMessage]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsStop]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsUpdateMemberHeartbeat]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRunHeartbeatNow]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsArchive]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsUnarchive]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsDelete]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsResume]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAcceptPending]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAddPin]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRemovePin]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAddBotNote]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsUpdateBotNote]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRemoveBotNote]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRebuildSummary]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRotateMemberSession]: AuthOrchestrationOperateScope,
+  ...ROOM_ACTION_PRIMARY_SCOPES,
   [WS_METHODS.issueTrackersList]: AuthOrchestrationReadScope,
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
@@ -419,6 +393,9 @@ const requiredScopesForRpcCall = (
   }
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
+  }
+  if (Object.hasOwn(ROOM_ACTIONS, method)) {
+    return ROOM_ACTIONS[method as RoomActionName].requiredScopes;
   }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];

@@ -1,0 +1,345 @@
+// 职责：定义房间目录挂载权限、成员目录授权计算与单一权威 RPC 权限清单 ROOM_ACTIONS。
+// 边界：纯 Schema 与纯函数；客户端预检与服务端授权中间件均从 ROOM_ACTIONS 派生，避免双处维护漂移。
+// 不变量：effectiveInstanceFolders 只能收敛不能放大房间挂载权限；botTemplates 管理操作固定要求 providers:manage（导入/导出额外叠加文件系统作用域）且禁止 bot_mcp 调用。
+import * as Schema from "effect/Schema";
+
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  type AuthEnvironmentScope,
+} from "./auth.ts";
+import { IsoDateTime, NonNegativeInt, ProjectId } from "./baseSchemas.ts";
+import { BOT_TEMPLATE_WS_METHODS } from "./botTemplate.ts";
+
+export const RoomFolderAccessMode = Schema.Literals(["read-only", "read-write"]);
+export type RoomFolderAccessMode = typeof RoomFolderAccessMode.Type;
+
+export const RoomFolderMount = Schema.Struct({
+  projectId: ProjectId,
+  access: RoomFolderAccessMode,
+  mountedAt: IsoDateTime,
+  sortOrder: NonNegativeInt,
+});
+export type RoomFolderMount = typeof RoomFolderMount.Type;
+
+export const MemberFolderGrant = Schema.Struct({
+  projectId: ProjectId,
+  access: RoomFolderAccessMode,
+});
+export type MemberFolderGrant = typeof MemberFolderGrant.Type;
+
+export const MemberFolderAccess = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("none") }),
+  Schema.Struct({ kind: Schema.Literal("all_mounted") }),
+  Schema.Struct({
+    kind: Schema.Literal("subset"),
+    folders: Schema.Array(MemberFolderGrant),
+  }),
+]);
+export type MemberFolderAccess = typeof MemberFolderAccess.Type;
+
+const clampFolderAccess = (
+  roomAccess: RoomFolderAccessMode,
+  memberAccess: RoomFolderAccessMode,
+): RoomFolderAccessMode =>
+  roomAccess === "read-write" && memberAccess === "read-write" ? "read-write" : "read-only";
+
+/**
+ * Intersects a room's mounted folders with a member's folder grant.
+ * Never grants a folder absent from `roomMounts`, and always clamps access to the narrower mode.
+ */
+export function effectiveInstanceFolders(
+  roomMounts: ReadonlyArray<Pick<RoomFolderMount, "projectId" | "access">>,
+  memberAccess: MemberFolderAccess,
+): ReadonlyArray<MemberFolderGrant> {
+  switch (memberAccess.kind) {
+    case "none":
+      return [];
+    case "all_mounted":
+      return roomMounts.map(({ projectId, access }) => ({ projectId, access }));
+    case "subset": {
+      const grantedByProject = new Map<ProjectId, RoomFolderAccessMode>();
+      for (const entry of memberAccess.folders) {
+        const existing = grantedByProject.get(entry.projectId);
+        // Narrow on duplicate entries so a repeated projectId never widens access.
+        grantedByProject.set(
+          entry.projectId,
+          existing === undefined ? entry.access : clampFolderAccess(existing, entry.access),
+        );
+      }
+      const effective: Array<MemberFolderGrant> = [];
+      for (const mount of roomMounts) {
+        const memberGrant = grantedByProject.get(mount.projectId);
+        if (memberGrant === undefined) continue;
+        effective.push({
+          projectId: mount.projectId,
+          access: clampFolderAccess(mount.access, memberGrant),
+        });
+      }
+      return effective;
+    }
+    default: {
+      const _exhaustive: never = memberAccess;
+      return _exhaustive;
+    }
+  }
+}
+
+export const RoomMemberCapability = Schema.Literals([
+  "room.read_timeline",
+  "room.ask",
+  "room.tell",
+  "room.pin.write",
+  "room.note.write",
+  "room.context.read",
+  "room.context.write",
+]);
+export type RoomMemberCapability = typeof RoomMemberCapability.Type;
+
+export interface RoomActionPolicy {
+  readonly requiredScopes: readonly [AuthEnvironmentScope, ...AuthEnvironmentScope[]];
+  readonly destructive: boolean;
+  readonly allowBotCaller: boolean;
+}
+
+export const ROOM_ACTIONS = {
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesList]: {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesGet]: {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesGetVersion]: {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesListVersions]: {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesCreate]: {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesUpdate]: {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesClone]: {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesRemove]: {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesRestore]: {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesImportDirectory]: {
+    requiredScopes: [AuthProvidersManageScope, AuthFilesystemReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  [BOT_TEMPLATE_WS_METHODS.botTemplatesExportDirectory]: {
+    requiredScopes: [AuthProvidersManageScope, AuthFilesystemWriteScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+
+  "rooms.listBots": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.list": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.get": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.timeline": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.context": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.botNotes": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.createBot": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.updateBot": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.create": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.addMember": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.removeMember": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.addFolder": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.removeFolder": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.summon": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.postMessage": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.stop": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.archive": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.unarchive": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.delete": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.resume": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.acceptPending": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.updateMemberHeartbeat": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.runHeartbeatNow": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.addPin": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.removePin": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.addBotNote": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.updateBotNote": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.removeBotNote": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.rebuildSummary": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.rotateMemberSession": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+} as const satisfies Readonly<Record<string, RoomActionPolicy>>;
+
+export type RoomActionName = keyof typeof ROOM_ACTIONS;
+
+export type RoomActionPrimaryScopes = {
+  readonly [K in RoomActionName]: (typeof ROOM_ACTIONS)[K]["requiredScopes"][0];
+};
+
+export const ROOM_ACTION_PRIMARY_SCOPES = Object.fromEntries(
+  (Object.entries(ROOM_ACTIONS) as ReadonlyArray<readonly [RoomActionName, RoomActionPolicy]>).map(
+    ([method, policy]) => [method, policy.requiredScopes[0]],
+  ),
+) as RoomActionPrimaryScopes;
+
+type GuardedRoomActionName = {
+  [
+    K in RoomActionName
+  ]: (typeof ROOM_ACTIONS)[K]["requiredScopes"][0] extends typeof AuthOrchestrationReadScope
+    ? never
+    : K;
+}[RoomActionName];
+
+export type ClientGuardedRoomActionScopes = {
+  readonly [K in GuardedRoomActionName]: (typeof ROOM_ACTIONS)[K]["requiredScopes"][0];
+};
+
+export const CLIENT_GUARDED_ROOM_ACTION_SCOPES = Object.fromEntries(
+  (Object.entries(ROOM_ACTIONS) as ReadonlyArray<readonly [RoomActionName, RoomActionPolicy]>)
+    .filter(([, policy]) => policy.requiredScopes[0] !== AuthOrchestrationReadScope)
+    .map(([method, policy]) => [method, policy.requiredScopes[0]]),
+) as ClientGuardedRoomActionScopes;

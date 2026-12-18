@@ -18,6 +18,11 @@ import {
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import {
+  CLIENT_GUARDED_ROOM_ACTION_SCOPES,
+  ROOM_ACTIONS,
+  type RoomActionName,
+} from "./roomAccess.ts";
 import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
@@ -68,32 +73,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.issuesUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.issuesSetState]: AuthSourceControlWriteScope,
   [WS_METHODS.issuesReact]: AuthSourceControlWriteScope,
-  [WS_METHODS.roomsCreateBot]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsUpdateBot]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsCreate]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAddMember]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRemoveMember]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAddFolder]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRemoveFolder]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsSummon]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsPostMessage]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsStop]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsArchive]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsUnarchive]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsDelete]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsResume]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAcceptPending]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsUpdateMemberHeartbeat]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRunHeartbeatNow]: AuthOrchestrationOperateScope,
-  // Pins and notes shape what every bot member reads next; reading them is not guarded here.
-  [WS_METHODS.roomsAddPin]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRemovePin]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsAddBotNote]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsUpdateBotNote]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRemoveBotNote]: AuthOrchestrationOperateScope,
-  // A summary rebuild and a member session rotation change what every member reads next.
-  [WS_METHODS.roomsRebuildSummary]: AuthOrchestrationOperateScope,
-  [WS_METHODS.roomsRotateMemberSession]: AuthOrchestrationOperateScope,
+  ...CLIENT_GUARDED_ROOM_ACTION_SCOPES,
   // A tracker credential and a project's binding are settings, saved under the same grant.
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
@@ -208,6 +188,9 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (Object.hasOwn(CLIENT_GUARDED_ROOM_ACTION_SCOPES, method)) {
+    return ROOM_ACTIONS[method as RoomActionName].requiredScopes;
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

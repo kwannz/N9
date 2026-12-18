@@ -44,6 +44,28 @@ import {
   RoomWorkLedger,
 } from "./room.ts";
 import {
+  BOT_TEMPLATE_WS_METHODS,
+  BotTemplate,
+  BotTemplateCloneInput,
+  BotTemplateCreateInput,
+  BotTemplateError,
+  BotTemplateExportDirectoryInput,
+  BotTemplateExportDirectoryResult,
+  BotTemplateGetInput,
+  BotTemplateGetVersionInput,
+  BotTemplateImportDirectoryInput,
+  BotTemplateImportDirectoryResult,
+  BotTemplateListInput,
+  BotTemplateListResult,
+  BotTemplateListVersionsInput,
+  BotTemplateListVersionsResult,
+  BotTemplateRemoveInput,
+  BotTemplateRemoveResult,
+  BotTemplateRestoreInput,
+  BotTemplateUpdateInput,
+  BotTemplateVersion,
+} from "./botTemplate.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -868,6 +890,8 @@ export const WS_METHODS = {
   issuesSetState: "issues.setState",
   issuesReact: "issues.react",
   issuesLinkedThreads: "issues.linkedThreads",
+
+  ...BOT_TEMPLATE_WS_METHODS,
 
   roomsListBots: "rooms.listBots",
   roomsCreateBot: "rooms.createBot",
@@ -1860,6 +1884,72 @@ const IssueTrackerRpcError = Schema.Union([
   IssueTrackerConnectionError,
   EnvironmentAuthorizationError,
 ]);
+
+const WsBotTemplatesListRpc = Rpc.make(WS_METHODS.botTemplatesList, {
+  payload: BotTemplateListInput,
+  success: BotTemplateListResult,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesGetRpc = Rpc.make(WS_METHODS.botTemplatesGet, {
+  payload: BotTemplateGetInput,
+  success: BotTemplate,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesGetVersionRpc = Rpc.make(WS_METHODS.botTemplatesGetVersion, {
+  payload: BotTemplateGetVersionInput,
+  success: BotTemplateVersion,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesListVersionsRpc = Rpc.make(WS_METHODS.botTemplatesListVersions, {
+  payload: BotTemplateListVersionsInput,
+  success: BotTemplateListVersionsResult,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesCreateRpc = Rpc.make(WS_METHODS.botTemplatesCreate, {
+  payload: BotTemplateCreateInput,
+  success: BotTemplate,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesUpdateRpc = Rpc.make(WS_METHODS.botTemplatesUpdate, {
+  payload: BotTemplateUpdateInput,
+  success: BotTemplate,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesCloneRpc = Rpc.make(WS_METHODS.botTemplatesClone, {
+  payload: BotTemplateCloneInput,
+  success: BotTemplate,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesRemoveRpc = Rpc.make(WS_METHODS.botTemplatesRemove, {
+  payload: BotTemplateRemoveInput,
+  success: BotTemplateRemoveResult,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesRestoreRpc = Rpc.make(WS_METHODS.botTemplatesRestore, {
+  payload: BotTemplateRestoreInput,
+  success: BotTemplate,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesImportDirectoryRpc = Rpc.make(WS_METHODS.botTemplatesImportDirectory, {
+  payload: BotTemplateImportDirectoryInput,
+  success: BotTemplateImportDirectoryResult,
+  error: BotTemplateError,
+});
+
+const WsBotTemplatesExportDirectoryRpc = Rpc.make(WS_METHODS.botTemplatesExportDirectory, {
+  payload: BotTemplateExportDirectoryInput,
+  success: BotTemplateExportDirectoryResult,
+  error: BotTemplateError,
+});
 
 const WsRoomsListBotsRpc = Rpc.make(WS_METHODS.roomsListBots, {
   payload: Schema.Struct({}),
@@ -3319,6 +3409,17 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsIssuesUpdateRpc,
   WsIssuesSetStateRpc,
   WsIssuesReactRpc,
+  WsBotTemplatesListRpc,
+  WsBotTemplatesGetRpc,
+  WsBotTemplatesGetVersionRpc,
+  WsBotTemplatesListVersionsRpc,
+  WsBotTemplatesCreateRpc,
+  WsBotTemplatesUpdateRpc,
+  WsBotTemplatesCloneRpc,
+  WsBotTemplatesRemoveRpc,
+  WsBotTemplatesRestoreRpc,
+  WsBotTemplatesImportDirectoryRpc,
+  WsBotTemplatesExportDirectoryRpc,
   WsRoomsListBotsRpc,
   WsRoomsCreateBotRpc,
   WsRoomsUpdateBotRpc,

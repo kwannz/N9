@@ -19,7 +19,11 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
-import { FORK_MIGRATIONS_TABLE, hasPendingForkMigrations } from "./ForkMigrations.ts";
+import {
+  FORK_MIGRATIONS_TABLE,
+  forkMigrationManifest,
+  hasPendingForkMigrations,
+} from "./ForkMigrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const workerData = vi.hoisted((): Array<unknown> => []);
@@ -213,3 +217,81 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
 });
+
+it.effect(
+  "automatically executes pending fork migrations (F016) on a file-backed DB already at BUILD_MIGRATION_HEAD + F015",
+  () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-sqlite-fork-f016-"));
+    const dbPath = NodePath.join(tempDir, "state.sqlite");
+
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        yield* runMigrations();
+        yield* sql`DROP TABLE IF EXISTS bot_template_versions`;
+        yield* sql`DROP TABLE IF EXISTS bot_templates`;
+        yield* sql`DROP TABLE IF EXISTS room_command_receipts`;
+        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 16`;
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
+          ) VALUES (
+            'bot-legacy-1',
+            'LegacyAdmin',
+            'legacyadmin',
+            'Helpful architect',
+            '{"instanceId":"n9","model":"deepseek-chat"}',
+            'approval-required',
+            1,
+            '2026-01-01T00:00:00.000Z',
+            '2026-01-02T00:00:00.000Z'
+          )
+        `;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const forkRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+          SELECT migration_id, name FROM ${sql(FORK_MIGRATIONS_TABLE)} ORDER BY migration_id
+        `;
+        assert.deepStrictEqual(
+          forkRows.map((row) => [row.migration_id, row.name] as const),
+          forkMigrationManifest,
+        );
+
+        const templates = yield* sql<{
+          readonly template_id: string;
+          readonly name: string;
+          readonly status: string;
+          readonly head_version: number;
+          readonly spec_json: string;
+        }>`
+          SELECT t.template_id, t.name, t.status, t.head_version, v.spec_json
+          FROM bot_templates t
+          JOIN bot_template_versions v
+            ON v.template_id = t.template_id AND v.version = t.head_version
+          WHERE t.template_id = 'tpl:legacy:bot-legacy-1'
+        `;
+        assert.strictEqual(templates.length, 1);
+        assert.strictEqual(templates[0]!.name, "LegacyAdmin");
+        assert.strictEqual(templates[0]!.status, "active");
+        assert.strictEqual(templates[0]!.head_version, 1);
+        const spec = JSON.parse(templates[0]!.spec_json) as Record<string, unknown>;
+        assert.strictEqual("admin" in spec, false);
+        assert.strictEqual(spec.persona, "Helpful architect");
+
+        const legacyBots = yield* sql<{ readonly bot_id: string; readonly admin: number }>`
+          SELECT bot_id, admin FROM bots WHERE bot_id = 'bot-legacy-1'
+        `;
+        assert.deepStrictEqual(legacyBots, [{ bot_id: "bot-legacy-1", admin: 1 }]);
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  },
+);

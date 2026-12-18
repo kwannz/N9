@@ -152,6 +152,7 @@ import {
   ChatAttachmentId,
   PersistChatAttachmentsError,
   RpcClientId,
+  BotTemplateError,
   EnvironmentAuthorizationError,
   OrchestrationV2ThreadContextError,
   ProjectId,
@@ -354,6 +355,8 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
+import * as BotTemplateService from "./bots/BotTemplateService.ts";
+import { CurrentCaller } from "./rooms/access/RoomManagementGuard.ts";
 import * as RoomService from "./rooms/RoomService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
@@ -2255,6 +2258,25 @@ export const layerWsRpc = (
       const issues = yield* IssueService.IssueService;
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
       const rooms = yield* RoomService.RoomService;
+      const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
+      const wsCaller = {
+        kind: "ws_session" as const,
+        sessionId: currentSession.sessionId,
+        scopes: currentSession.scopes,
+      };
+      const withBotTemplates = <A>(
+        run: (
+          service: BotTemplateService.BotTemplateServiceShape,
+        ) => Effect.Effect<A, BotTemplateError>,
+      ): Effect.Effect<A, BotTemplateError> =>
+        Option.isNone(botTemplatesOption)
+          ? Effect.fail(
+              new BotTemplateError({
+                code: "internal",
+                message: "BotTemplateService is not available on this server.",
+              }),
+            )
+          : run(botTemplatesOption.value).pipe(Effect.provideService(CurrentCaller, wsCaller));
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -3256,6 +3278,27 @@ export const layerWsRpc = (
         [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
+        [WS_METHODS.botTemplatesList]: (input) =>
+          withBotTemplates((service) => service.list(input)),
+        [WS_METHODS.botTemplatesGet]: (input) => withBotTemplates((service) => service.get(input)),
+        [WS_METHODS.botTemplatesGetVersion]: (input) =>
+          withBotTemplates((service) => service.getVersion(input)),
+        [WS_METHODS.botTemplatesListVersions]: (input) =>
+          withBotTemplates((service) => service.listVersions(input)),
+        [WS_METHODS.botTemplatesCreate]: (input) =>
+          withBotTemplates((service) => service.create(input)),
+        [WS_METHODS.botTemplatesUpdate]: (input) =>
+          withBotTemplates((service) => service.update(input)),
+        [WS_METHODS.botTemplatesClone]: (input) =>
+          withBotTemplates((service) => service.clone(input)),
+        [WS_METHODS.botTemplatesRemove]: (input) =>
+          withBotTemplates((service) => service.remove(input)),
+        [WS_METHODS.botTemplatesRestore]: (input) =>
+          withBotTemplates((service) => service.restore(input)),
+        [WS_METHODS.botTemplatesImportDirectory]: (input) =>
+          withBotTemplates((service) => service.importDirectory(input)),
+        [WS_METHODS.botTemplatesExportDirectory]: (input) =>
+          withBotTemplates((service) => service.exportDirectory(input)),
         [WS_METHODS.roomsListBots]: () => rooms.listBots(),
         [WS_METHODS.roomsCreateBot]: (input) => rooms.createBot(input),
         [WS_METHODS.roomsUpdateBot]: (input) => rooms.updateBot(input),
@@ -5699,6 +5742,7 @@ export const layer = Layer.unwrap(
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const rooms = yield* RoomService.RoomService;
+    const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
@@ -5763,6 +5807,11 @@ export const layer = Layer.unwrap(
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
+            Effect.provideService(CurrentCaller, {
+              kind: "ws_session",
+              sessionId: session.sessionId,
+              scopes: session.scopes,
+            }),
             Effect.provide(
               Layer.merge(
                 RpcAuthorization.layer(
@@ -5824,6 +5873,13 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
               Layer.provide(Layer.succeed(RoomService.RoomService, rooms)),
+              Layer.provide(
+                Option.isSome(botTemplatesOption)
+                  ? Layer.succeed(BotTemplateService.BotTemplateService, botTemplatesOption.value)
+                  : BotTemplateService.layer.pipe(
+                      Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+                    ),
+              ),
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),

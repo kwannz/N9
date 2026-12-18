@@ -1,0 +1,387 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Test uses temp directories for importDirectory/exportDirectory coverage.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  AuthSessionId,
+  ProviderInstanceId,
+  ThreadId,
+  type AuthEnvironmentScope,
+  type BotTemplateSpec,
+} from "@n9tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { runMigrations } from "../persistence/Migrations.ts";
+import { CurrentCaller } from "../rooms/access/RoomManagementGuard.ts";
+import * as BotTemplateService from "./BotTemplateService.ts";
+
+const baseSpec: BotTemplateSpec = {
+  persona: "Disciplined engineer",
+  defaultModel: {
+    instanceId: ProviderInstanceId.make("n9"),
+    model: "deepseek-chat",
+  },
+  runtimeModeLimit: "approval-required",
+  allowMcp: true,
+  skills: [],
+  seedNotes: ["Keep changes minimal"],
+};
+
+const makeOwnerCaller = (
+  scopes: ReadonlyArray<AuthEnvironmentScope> = [
+    AuthOrchestrationReadScope,
+    AuthProvidersManageScope,
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+  ],
+) => ({
+  kind: "ws_session" as const,
+  sessionId: AuthSessionId.make("sess-owner"),
+  scopes,
+});
+
+const withTemplateDb = <A, E>(
+  run: (
+    service: BotTemplateService.BotTemplateServiceShape,
+  ) => Effect.Effect<A, E, SqlClient.SqlClient>,
+) =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const service = yield* BotTemplateService.BotTemplateService;
+    return yield* run(service);
+  }).pipe(
+    Effect.provide(
+      BotTemplateService.layer.pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    ),
+  );
+
+describe("BotTemplateService", () => {
+  it.effect("enforces commandId idempotent replay vs conflicting payload", () =>
+    withTemplateDb((service) =>
+      Effect.gen(function* () {
+        const first = yield* service.create({
+          name: "Builder",
+          spec: baseSpec,
+          commandId: "cmd-create-1",
+        });
+        const replay = yield* service.create({
+          name: "Builder",
+          spec: baseSpec,
+          commandId: "cmd-create-1",
+        });
+        expect(replay).toEqual(first);
+
+        const conflict = yield* service
+          .create({
+            name: "Builder-Different",
+            spec: baseSpec,
+            commandId: "cmd-create-1",
+          })
+          .pipe(Effect.flip);
+        expect(conflict.code).toBe("conflict");
+
+        const crossActionConflict = yield* service
+          .update({
+            templateId: first.templateId,
+            expectedHeadVersion: 1,
+            name: "BuilderV2",
+            commandId: "cmd-create-1",
+          })
+          .pipe(Effect.flip);
+        expect(crossActionConflict.code).toBe("conflict");
+      }).pipe(Effect.provideService(CurrentCaller, makeOwnerCaller())),
+    ),
+  );
+
+  it.effect("enforces CAS expectedHeadVersion on update and tracks immutable versions", () =>
+    withTemplateDb((service) =>
+      Effect.gen(function* () {
+        const created = yield* service.create({
+          name: "Architect",
+          spec: baseSpec,
+          changeNote: "initial",
+        });
+        expect(created.headVersion).toBe(1);
+
+        const updated = yield* service.update({
+          templateId: created.templateId,
+          expectedHeadVersion: 1,
+          spec: { ...baseSpec, persona: "Updated architect" },
+          changeNote: "v2 persona",
+        });
+        expect(updated.headVersion).toBe(2);
+        expect(updated.spec.persona).toBe("Updated architect");
+
+        const stale = yield* service
+          .update({
+            templateId: created.templateId,
+            expectedHeadVersion: 1,
+            spec: { ...baseSpec, persona: "Stale write" },
+          })
+          .pipe(Effect.flip);
+        expect(stale.code).toBe("conflict");
+
+        const v1 = yield* service.getVersion({ templateId: created.templateId, version: 1 });
+        expect(v1.spec.persona).toBe("Disciplined engineer");
+
+        const versions = yield* service.listVersions({ templateId: created.templateId });
+        expect(versions.versions.map((v) => v.version)).toEqual([2, 1]);
+
+        const cloned = yield* service.clone({
+          sourceTemplateId: created.templateId,
+          sourceVersion: 1,
+          name: "ArchitectClone",
+        });
+        expect(cloned.headVersion).toBe(1);
+        expect(cloned.spec.persona).toBe("Disciplined engineer");
+        expect(cloned.source).toEqual({
+          kind: "cloned",
+          sourceTemplateId: created.templateId,
+          sourceVersion: 1,
+        });
+      }).pipe(Effect.provideService(CurrentCaller, makeOwnerCaller())),
+    ),
+  );
+
+  it.effect(
+    "handles soft-delete, restore name_key conflict with newName resolution, and hard-delete in_use guard",
+    () =>
+      withTemplateDb((service) =>
+        Effect.gen(function* () {
+          const original = yield* service.create({ name: "Lead", spec: baseSpec });
+          const removed = yield* service.remove({ templateId: original.templateId });
+          expect(removed.mode).toBe("soft");
+          expect(removed.deletedAt).not.toBeNull();
+
+          expect((yield* service.list({})).templates).toEqual([]);
+          expect((yield* service.list({ includeDeleted: true })).templates.length).toBe(1);
+
+          // Another active template can now claim "Lead" (case-insensitive).
+          const replacement = yield* service.create({ name: "lead", spec: baseSpec });
+          expect(replacement.name).toBe("lead");
+
+          // Restoring original without newName must fail with conflict.
+          const restoreConflict = yield* service
+            .restore({ templateId: original.templateId })
+            .pipe(Effect.flip);
+          expect(restoreConflict.code).toBe("conflict");
+
+          // Restoring with newName succeeds cleanly.
+          const restored = yield* service.restore({
+            templateId: original.templateId,
+            newName: "Lead-Restored",
+          });
+          expect(restored.status).toBe("active");
+          expect(restored.name).toBe("Lead-Restored");
+          expect(restored.deletedAt).toBeNull();
+
+          // Hard delete must fail closed if room_member_instances references this template.
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            CREATE TABLE room_member_instances (
+              instance_id TEXT PRIMARY KEY,
+              template_id TEXT NOT NULL,
+              status TEXT NOT NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_member_instances (instance_id, template_id, status)
+            VALUES ('rmi:1', ${restored.templateId}, 'removed')
+          `;
+
+          const hardInUse = yield* service
+            .remove({ templateId: restored.templateId, mode: "hard" })
+            .pipe(Effect.flip);
+          expect(hardInUse.code).toBe("in_use");
+
+          // Unreferenced template can be hard-deleted.
+          const hardOk = yield* service.remove({
+            templateId: replacement.templateId,
+            mode: "hard",
+          });
+          expect(hardOk.mode).toBe("hard");
+          const notFound = yield* service
+            .get({ templateId: replacement.templateId })
+            .pipe(Effect.flip);
+          expect(notFound.code).toBe("not_found");
+        }).pipe(Effect.provideService(CurrentCaller, makeOwnerCaller())),
+      ),
+  );
+
+  it.effect("fails closed when caller is missing, bot_mcp, or lacks filesystem scopes", () =>
+    withTemplateDb((service) =>
+      Effect.gen(function* () {
+        const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-tpl-svc-"));
+        try {
+          NodeFS.writeFileSync(NodePath.join(tempDir, "SOUL.md"), "Imported persona");
+
+          const noCaller = yield* service.list({}).pipe(Effect.flip);
+          expect(noCaller.code).toBe("forbidden");
+
+          const botCaller = yield* service.create({ name: "BotAttempt", spec: baseSpec }).pipe(
+            Effect.provideService(CurrentCaller, {
+              kind: "bot_mcp",
+              threadId: ThreadId.make("thread-1"),
+            }),
+            Effect.flip,
+          );
+          expect(botCaller.code).toBe("forbidden");
+
+          const missingFsRead = yield* service
+            .importDirectory({ directoryPath: tempDir })
+            .pipe(
+              Effect.provideService(CurrentCaller, makeOwnerCaller([AuthProvidersManageScope])),
+              Effect.flip,
+            );
+          expect(missingFsRead.code).toBe("forbidden");
+
+          const imported = yield* service
+            .importDirectory({
+              directoryPath: tempDir,
+              name: "ImportedBot",
+              commandId: "cmd-import-1",
+            })
+            .pipe(
+              Effect.provideService(
+                CurrentCaller,
+                makeOwnerCaller([AuthProvidersManageScope, AuthFilesystemReadScope]),
+              ),
+            );
+          expect(imported.template.name).toBe("ImportedBot");
+          expect(imported.template.spec.persona).toBe("Imported persona");
+
+          const exportTarget = NodePath.join(tempDir, "out");
+          const missingFsWrite = yield* service
+            .exportDirectory({
+              templateId: imported.template.templateId,
+              directoryPath: exportTarget,
+            })
+            .pipe(
+              Effect.provideService(
+                CurrentCaller,
+                makeOwnerCaller([AuthProvidersManageScope, AuthFilesystemReadScope]),
+              ),
+              Effect.flip,
+            );
+          expect(missingFsWrite.code).toBe("forbidden");
+
+          const exported = yield* service
+            .exportDirectory({
+              templateId: imported.template.templateId,
+              directoryPath: exportTarget,
+              commandId: "cmd-export-1",
+            })
+            .pipe(
+              Effect.provideService(
+                CurrentCaller,
+                makeOwnerCaller([AuthProvidersManageScope, AuthFilesystemWriteScope]),
+              ),
+            );
+          expect(exported.filesWritten).toContain("SOUL.md");
+
+          // Idempotent replay of exportDirectory succeeds even though directory is now non-empty.
+          const replayedExport = yield* service
+            .exportDirectory({
+              templateId: imported.template.templateId,
+              directoryPath: exportTarget,
+              commandId: "cmd-export-1",
+            })
+            .pipe(
+              Effect.provideService(
+                CurrentCaller,
+                makeOwnerCaller([AuthProvidersManageScope, AuthFilesystemWriteScope]),
+              ),
+            );
+          expect(replayedExport).toEqual(exported);
+
+          // Removing the source directory after import must NOT break idempotent commandId replay.
+          NodeFS.rmSync(NodePath.join(tempDir, "SOUL.md"));
+          const replayedImport = yield* service
+            .importDirectory({
+              directoryPath: tempDir,
+              name: "ImportedBot",
+              commandId: "cmd-import-1",
+            })
+            .pipe(
+              Effect.provideService(
+                CurrentCaller,
+                makeOwnerCaller([AuthProvidersManageScope, AuthFilesystemReadScope]),
+              ),
+            );
+          expect(replayedImport).toEqual(imported);
+
+          // Reusing an export commandId for importDirectory fails closed with conflict before scanning disk.
+          const crossActionImportConflict = yield* service
+            .importDirectory({
+              directoryPath: NodePath.join(tempDir, "non-existent-dir"),
+              commandId: "cmd-export-1",
+            })
+            .pipe(
+              Effect.provideService(
+                CurrentCaller,
+                makeOwnerCaller([AuthProvidersManageScope, AuthFilesystemReadScope]),
+              ),
+              Effect.flip,
+            );
+          expect(crossActionImportConflict.code).toBe("conflict");
+
+          // Concurrent exportDirectory calls with the same commandId serialize cleanly without double-write conflict.
+          const concurrentExportDir = NodePath.join(tempDir, "concurrent-out");
+          const [firstConcurrent, secondConcurrent] = yield* Effect.all(
+            [
+              service.exportDirectory({
+                templateId: imported.template.templateId,
+                directoryPath: concurrentExportDir,
+                commandId: "cmd-export-concurrent",
+              }),
+              service.exportDirectory({
+                templateId: imported.template.templateId,
+                directoryPath: concurrentExportDir,
+                commandId: "cmd-export-concurrent",
+              }),
+            ],
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.provideService(
+              CurrentCaller,
+              makeOwnerCaller([AuthProvidersManageScope, AuthFilesystemWriteScope]),
+            ),
+          );
+          expect(secondConcurrent).toEqual(firstConcurrent);
+
+          // Mismatched payload on an existing export commandId fails with conflict without overwriting disk.
+          const sentinelPath = NodePath.join(concurrentExportDir, "SOUL.md");
+          NodeFS.writeFileSync(sentinelPath, "sentinel-untouched");
+          const exportConflict = yield* service
+            .exportDirectory({
+              templateId: imported.template.templateId,
+              directoryPath: concurrentExportDir,
+              overwrite: true,
+              commandId: "cmd-export-concurrent",
+            })
+            .pipe(
+              Effect.provideService(
+                CurrentCaller,
+                makeOwnerCaller([AuthProvidersManageScope, AuthFilesystemWriteScope]),
+              ),
+              Effect.flip,
+            );
+          expect(exportConflict.code).toBe("conflict");
+          expect(NodeFS.readFileSync(sentinelPath, "utf8")).toBe("sentinel-untouched");
+        } finally {
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }),
+    ),
+  );
+});

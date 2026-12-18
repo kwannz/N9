@@ -1019,3 +1019,135 @@ it.effect("refuses work, but not reads, until the required gateway account is si
     expect(handled).toEqual(["hello"]);
   }).pipe(Effect.scoped),
 );
+
+describe("botTemplates RPC authorization matrix", () => {
+  const botTemplateMethods = [
+    WS_METHODS.botTemplatesList,
+    WS_METHODS.botTemplatesCreate,
+    WS_METHODS.botTemplatesImportDirectory,
+    WS_METHODS.botTemplatesExportDirectory,
+  ] as const;
+
+  const group = WsRpcGroup.omit(
+    ...[...WsRpcGroup.requests.keys()].filter(
+      (
+        tag,
+      ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof botTemplateMethods)[number]> =>
+        !(botTemplateMethods as ReadonlyArray<string>).includes(tag),
+    ),
+  );
+
+  it.effect(
+    "rejects missing providers:manage, MCP full-access scopes, and missing filesystem:read/write before handlers run",
+    () =>
+      Effect.gen(function* () {
+        const handled: Array<string> = [];
+        const handlers = Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.botTemplatesList, () =>
+            Effect.sync(() => {
+              handled.push("list");
+              return { templates: [] };
+            }),
+          ),
+          group.toLayerHandler(WS_METHODS.botTemplatesCreate, () =>
+            Effect.sync(() => handled.push("create")).pipe(Effect.andThen(Effect.never)),
+          ),
+          group.toLayerHandler(WS_METHODS.botTemplatesImportDirectory, () =>
+            Effect.sync(() => handled.push("import")).pipe(Effect.andThen(Effect.never)),
+          ),
+          group.toLayerHandler(WS_METHODS.botTemplatesExportDirectory, () =>
+            Effect.sync(() => handled.push("export")).pipe(Effect.andThen(Effect.never)),
+          ),
+        );
+
+        const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+          );
+
+        const readerOnly = yield* clientWith([AuthOrchestrationReadScope]);
+        expect((yield* readerOnly[WS_METHODS.botTemplatesList]({})).templates).toEqual([]);
+        expect(
+          yield* readerOnly[WS_METHODS.botTemplatesCreate]({
+            name: "Bot",
+            spec: {
+              persona: "p",
+              defaultModel: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthProvidersManageScope,
+        });
+
+        const operateOnly = yield* clientWith([
+          AuthOrchestrationReadScope,
+          AuthOrchestrationOperateScope,
+          AuthFilesystemReadScope,
+        ]);
+        expect(
+          yield* operateOnly[WS_METHODS.botTemplatesImportDirectory]({
+            directoryPath: "/tmp/example",
+          }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthProvidersManageScope,
+        });
+
+        const providersOnly = yield* clientWith([AuthProvidersManageScope]);
+        expect(
+          yield* providersOnly[WS_METHODS.botTemplatesImportDirectory]({
+            directoryPath: "/tmp/example",
+          }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthFilesystemReadScope,
+        });
+        expect(
+          yield* providersOnly[WS_METHODS.botTemplatesExportDirectory]({
+            templateId: "tpl:1234" as never,
+            directoryPath: "/tmp/example",
+          }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: "filesystem:write",
+        });
+
+        expect(handled).toEqual(["list"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it("declares exact required scopes across all 11 botTemplates.* RPC methods", () => {
+    for (const readMethod of [
+      WS_METHODS.botTemplatesList,
+      WS_METHODS.botTemplatesGet,
+      WS_METHODS.botTemplatesGetVersion,
+      WS_METHODS.botTemplatesListVersions,
+    ]) {
+      expect(requiredScopeForRpcMethod(readMethod)).toBe(AuthOrchestrationReadScope);
+    }
+    for (const manageMethod of [
+      WS_METHODS.botTemplatesCreate,
+      WS_METHODS.botTemplatesUpdate,
+      WS_METHODS.botTemplatesClone,
+      WS_METHODS.botTemplatesRemove,
+      WS_METHODS.botTemplatesRestore,
+      WS_METHODS.botTemplatesImportDirectory,
+      WS_METHODS.botTemplatesExportDirectory,
+    ]) {
+      expect(requiredScopeForRpcMethod(manageMethod)).toBe(AuthProvidersManageScope);
+    }
+    expect(clientRpcRequiredScopes(WS_METHODS.botTemplatesImportDirectory, undefined)).toEqual([
+      AuthProvidersManageScope,
+      AuthFilesystemReadScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.botTemplatesExportDirectory, undefined)).toEqual([
+      AuthProvidersManageScope,
+      "filesystem:write",
+    ]);
+  });
+});

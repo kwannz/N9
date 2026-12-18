@@ -13,6 +13,7 @@ import * as fc from "fast-check";
 import F009_OrchHotPathIndexes from "./ForkMigrations/F009_OrchHotPathIndexes.ts";
 import F010_RoomTimelineSourceMessageId from "./ForkMigrations/F010_RoomTimelineSourceMessageId.ts";
 import F011_RoomFoldersAdminBots from "./ForkMigrations/F011_RoomFoldersAdminBots.ts";
+import F016_BotTemplates from "./ForkMigrations/F016_BotTemplates.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -66,6 +67,7 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
+        [16, "F016_BotTemplates"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -222,6 +224,7 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
+        [16, "F016_BotTemplates"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -307,6 +310,7 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
+        [16, "F016_BotTemplates"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -705,6 +709,77 @@ describe("fork migrations", () => {
         );
       }
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "F016 backfills malformed model JSON, whitespace bot_ids, and name collisions idempotently without dropping rows",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+
+        yield* sql`
+          INSERT INTO bot_templates (
+            template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+          ) VALUES (
+            'tpl:existing-1', 'Alpha', 'alpha', 'active', 1, '{"kind":"manual"}',
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+          )
+        `;
+        yield* sql`
+          INSERT INTO bot_template_versions (
+            template_id, version, spec_json, content_hash, change_note, created_at
+          ) VALUES (
+            'tpl:existing-1', 1,
+            '{"persona":"p","defaultModel":{"instanceId":"n9","model":"deepseek-chat"},"runtimeModeLimit":"approval-required","allowMcp":true,"skills":[],"seedNotes":[]}',
+            '0123456789abcdef', NULL, '2026-01-01T00:00:00.000Z'
+          )
+        `;
+
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
+          ) VALUES
+            ('bot 1', '  Alpha  ', 'alpha', 'Colliding bot', '{}', 'invalid-mode', 1, '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z'),
+            ('bot-2', '   ', 'blank', 'Blank name bot', 'not-json', 'full-access', 0, '2026-01-03T00:00:00.000Z', '2026-01-03T00:00:00.000Z')
+        `;
+
+        yield* F016_BotTemplates;
+        yield* F016_BotTemplates;
+
+        const rows = yield* sql<{
+          readonly template_id: string;
+          readonly name: string;
+          readonly name_key: string;
+          readonly spec_json: string;
+        }>`
+          SELECT t.template_id, t.name, t.name_key, v.spec_json
+          FROM bot_templates t
+          JOIN bot_template_versions v
+            ON v.template_id = t.template_id AND v.version = t.head_version
+          WHERE t.template_id LIKE 'tpl:legacy:%'
+          ORDER BY t.template_id ASC
+        `;
+        assert.strictEqual(rows.length, 2);
+        assert.strictEqual(rows[0]!.template_id, "tpl:legacy:bot-2");
+        assert.strictEqual(rows[0]!.name, "bot-2");
+        const spec2 = JSON.parse(rows[0]!.spec_json) as {
+          defaultModel: { instanceId: string; model: string };
+          runtimeModeLimit: string;
+        };
+        assert.deepStrictEqual(spec2.defaultModel, { instanceId: "n9", model: "deepseek-chat" });
+        assert.strictEqual(spec2.runtimeModeLimit, "full-access");
+
+        assert.strictEqual(rows[1]!.template_id, "tpl:legacy:bot_1");
+        assert.strictEqual(rows[1]!.name, "Alpha (bot_1)");
+        assert.strictEqual(rows[1]!.name_key, "alpha (bot_1)");
+        const spec1 = JSON.parse(rows[1]!.spec_json) as {
+          defaultModel: { instanceId: string; model: string };
+          runtimeModeLimit: string;
+        };
+        assert.deepStrictEqual(spec1.defaultModel, { instanceId: "n9", model: "deepseek-chat" });
+        assert.strictEqual(spec1.runtimeModeLimit, "approval-required");
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it("keeps fork migration names numbered from F001", () => {
