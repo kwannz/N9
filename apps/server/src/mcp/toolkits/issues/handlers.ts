@@ -1,5 +1,6 @@
 import {
   IssueOperationError,
+  OrchestratorMcpFailure,
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
@@ -16,7 +17,11 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { checkRoomProjectAccess, resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
+import {
+  checkRoomProjectAccess,
+  checkRoomTargetThreadWrite,
+  resolveLiveRoomPrincipal,
+} from "../../roomAccessGate.ts";
 import {
   IssueLinkFailedError,
   IssueProjectNotFoundError,
@@ -99,6 +104,19 @@ const make = Effect.gen(function* () {
     if (denial !== undefined) return yield* denial;
   });
 
+  const requireRoomThreadWrite = Effect.fn("IssuesToolkit.requireRoomThreadWrite")(function* (
+    thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId">,
+  ) {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const principal = yield* resolveLiveRoomPrincipal(scope);
+    const denial = yield* checkRoomTargetThreadWrite(
+      principal,
+      { id: thread.id, projectId: thread.projectId },
+      scope.thread?.threadId,
+    );
+    if (denial !== undefined) return yield* denial;
+  });
+
   /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
   const requireProjectScope = Effect.fn("IssuesToolkit.requireProjectScope")(function* (
     requested: ProjectId | undefined,
@@ -127,16 +145,80 @@ const make = Effect.gen(function* () {
     options?: { readonly write?: boolean },
   ) {
     yield* McpInvocationContext.requireMcpCapability("issues");
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const principal = yield* resolveLiveRoomPrincipal(scope);
+    if (principal.kind === "tombstoned") {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "The calling room member has been removed.",
+      });
+    }
+    const roomAccess = principal.kind === "active_room_member" ? principal.roomAccess : undefined;
+    if (roomAccess !== undefined) {
+      if (!roomAccess.allowMcp) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "This room member is not allowed to use N9 MCP tools.",
+        });
+      }
+      if (roomAccess.isScratchZeroFolder || roomAccess.allowedFolders.length === 0) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Zero-folder room members cannot access project-scoped resources.",
+        });
+      }
+    }
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
-      const resolved = yield* issues.resolveUrl(input.url, preferred);
+      if (
+        roomAccess !== undefined &&
+        input.projectId !== undefined &&
+        !roomAccess.allowedFolders.some((folder) => folder.projectId === input.projectId)
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "This room member is not authorized for that project.",
+        });
+      }
+      const resolved = yield* issues.resolveUrl(input.url, preferred, {
+        requireBoundProject: roomAccess !== undefined,
+        ...(roomAccess === undefined
+          ? {}
+          : { allowedProjectIds: roomAccess.allowedFolders.map((folder) => folder.projectId) }),
+      });
       yield* requireRoomProject(resolved.projectId, options);
+      if (roomAccess !== undefined) {
+        if (!resolved.writable) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "This room member is not authorized for that issue's repository or tracker.",
+          });
+        }
+        const bound =
+          typeof issues.projectScope === "function"
+            ? yield* issues.projectScope(resolved.projectId, { scope: resolved.scope }).pipe(
+                Effect.asSome,
+                Effect.catchCause(() => Effect.succeedNone),
+              )
+            : Option.none();
+        if (
+          Option.isNone(bound) ||
+          bound.value.tracker !== resolved.tracker ||
+          bound.value.host.toLowerCase() !== resolved.host.toLowerCase() ||
+          bound.value.scope.toLowerCase() !== resolved.scope.toLowerCase()
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "This room member is not authorized for that issue tracker.",
+          });
+        }
+      }
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
-    const scope = yield* requireProjectScope(input.projectId, { key: input.key }, options);
+    const scopeRef = yield* requireProjectScope(input.projectId, { key: input.key }, options);
     return {
-      ...scope,
+      ...scopeRef,
       key: input.key,
       url: null,
       writable: true,
@@ -291,6 +373,7 @@ const make = Effect.gen(function* () {
     link_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
+        yield* requireRoomThreadWrite(thread);
         const projectId = input.projectId ?? thread.projectId;
         const target: ResolvedTarget = yield* resolveTarget(
           { ...input, projectId },
@@ -323,6 +406,7 @@ const make = Effect.gen(function* () {
     unlink_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
+        yield* requireRoomThreadWrite(thread);
         const target = yield* resolveTarget(
           {
             ...input,

@@ -390,6 +390,7 @@ describe("MCP room access gate", () => {
         "n9_environment_link",
         "n9_environment_unlink",
         "n9_theme_set",
+        "n9_environment_preferences_update",
         "n9_mcp_servers_read",
         "n9_mcp_server_update",
       ]) {
@@ -419,6 +420,15 @@ describe("MCP room access gate", () => {
         yield* checkRoomToolCall(
           "n9_project_list",
           { environmentId: remote },
+          active(),
+          callerThread,
+          local,
+        ),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "n9_project_list",
+          { environmentId: "" },
           active(),
           callerThread,
           local,
@@ -644,6 +654,224 @@ describe("MCP room access gate", () => {
           "create_issue",
           { projectId: projectAllowed },
           active(),
+          callerThread,
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "restricts link, watch, and thread-update tools to active same-room read-write targets",
+    () =>
+      Effect.gen(function* () {
+        const unmanagedTarget = ThreadId.make("thread:link-unmanaged");
+        const sameRoomTarget = ThreadId.make("thread:link-same-room");
+        const shells = new Map<
+          ThreadId,
+          { readonly projectId: ProjectId; readonly worktreePath: string | null }
+        >([
+          [sameRoomTarget, { projectId: projectOther, worktreePath: "/workspace/other/wt" }],
+          [unmanagedTarget, { projectId: projectOther, worktreePath: "/workspace/other/wt" }],
+        ]);
+        const threadsLayer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+          getThreadShell: (tid: ThreadId) => Effect.succeed(shells.get(tid) ?? null),
+        } as never);
+        const port = {
+          resolveThreadAccess: (threadId: ThreadId) =>
+            Effect.succeed(
+              threadId === sameRoomTarget
+                ? {
+                    kind: "active_room_member" as const,
+                    roomId: roomA,
+                    instanceId: instanceB,
+                    effectiveRuntimeModeCeiling: "approval-required" as const,
+                    allowedFolders: new Map([[projectOther, "read-only" as const]]),
+                    isScratchZeroFolder: false,
+                    boundProjectId: projectOther,
+                    allowMcp: true,
+                  }
+                : { kind: "unmanaged" as const },
+            ),
+        };
+        const mixed = active({
+          allowedFolders: [
+            { projectId: projectAllowed, access: "read-write" },
+            { projectId: projectOther, access: "read-only" },
+          ],
+        });
+        for (const tool of [
+          "watch_pull_request",
+          "unwatch_pull_request",
+          "link_pull_request",
+          "link_pull_requests",
+          "unlink_pull_request",
+          "unlink_pull_requests",
+          "link_issue",
+          "unlink_issue",
+          "n9_thread_update",
+        ]) {
+          expectDenied(
+            yield* checkRoomToolCall(tool, { threadId: unmanagedTarget }, mixed, callerThread).pipe(
+              Effect.provide(threadsLayer),
+              Effect.provideService(ThreadAccessPolicyPort, port),
+            ),
+          );
+          expectDenied(
+            yield* checkRoomToolCall(tool, { threadId: sameRoomTarget }, mixed, callerThread).pipe(
+              Effect.provide(threadsLayer),
+              Effect.provideService(ThreadAccessPolicyPort, port),
+            ),
+          );
+        }
+      }),
+  );
+
+  it.effect(
+    "keeps zero-folder members from seeing unmanaged threads in the shared scratch project",
+    () =>
+      Effect.gen(function* () {
+        const sameRoomZero = ThreadId.make("thread:zero-same-room");
+        const unmanagedZero = ThreadId.make("thread:zero-unmanaged");
+        const zeroFolder = active({
+          allowedFolders: [],
+          isScratchZeroFolder: true,
+          boundProjectId: projectAllowed,
+        });
+        const port = {
+          resolveThreadAccess: (threadId: ThreadId) =>
+            Effect.succeed(
+              threadId === callerThread || threadId === sameRoomZero
+                ? {
+                    kind: "active_room_member" as const,
+                    roomId: roomA,
+                    instanceId: threadId === callerThread ? instanceA : instanceB,
+                    effectiveRuntimeModeCeiling: "approval-required" as const,
+                    allowedFolders: new Map(),
+                    isScratchZeroFolder: true,
+                    boundProjectId: projectAllowed,
+                    allowMcp: true,
+                  }
+                : { kind: "unmanaged" as const },
+            ),
+        };
+        const filtered = yield* filterRoomToolResult(
+          "n9_thread_search",
+          {
+            matches: [
+              { threadId: callerThread, projectId: projectAllowed },
+              { threadId: sameRoomZero, projectId: projectAllowed },
+              { threadId: unmanagedZero, projectId: projectAllowed },
+            ],
+          },
+          zeroFolder,
+        ).pipe(Effect.provideService(ThreadAccessPolicyPort, port));
+        assert.deepEqual(
+          (
+            filtered as { readonly matches: ReadonlyArray<{ readonly threadId: string }> }
+          ).matches.map((match) => match.threadId),
+          [callerThread, sameRoomZero],
+        );
+        const shells = new Map<
+          ThreadId,
+          { readonly projectId: ProjectId; readonly worktreePath: string | null }
+        >([
+          [sameRoomZero, { projectId: projectAllowed, worktreePath: null }],
+          [unmanagedZero, { projectId: projectAllowed, worktreePath: null }],
+        ]);
+        const threadsLayer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+          getThreadShell: (tid: ThreadId) => Effect.succeed(shells.get(tid) ?? null),
+        } as never);
+        expectDenied(
+          yield* checkRoomToolCall(
+            "n9_thread_read",
+            { threadId: unmanagedZero },
+            zeroFolder,
+            callerThread,
+          ).pipe(Effect.provide(threadsLayer), Effect.provideService(ThreadAccessPolicyPort, port)),
+        );
+        assert.isUndefined(
+          yield* checkRoomToolCall(
+            "n9_thread_read",
+            { threadId: sameRoomZero },
+            zeroFolder,
+            callerThread,
+          ).pipe(Effect.provide(threadsLayer), Effect.provideService(ThreadAccessPolicyPort, port)),
+        );
+      }),
+  );
+
+  it.effect("validates local HTML file and image paths within allowed room folders", () =>
+    Effect.gen(function* () {
+      const projectsLayer = Layer.succeed(ProjectService.ProjectService, {
+        getById: (pid: ProjectId) =>
+          Effect.succeed(
+            pid === projectAllowed
+              ? Option.some({ workspaceRoot: "/workspace/allowed" } as never)
+              : Option.none(),
+          ),
+      } as never);
+      const zeroFolder = active({ allowedFolders: [], isScratchZeroFolder: true });
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { path: "/workspace/allowed/page.html" },
+          zeroFolder,
+          callerThread,
+        ),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { html: `<img src="/workspace/allowed/a.png">` },
+          zeroFolder,
+          callerThread,
+        ),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { path: "/workspace/other/page.html" },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { html: `<img src="/workspace/other/a.png">` },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "html_render",
+          { path: "relative/page.html", title: "t", height: 200 },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { path: "/workspace/allowed/page.html" },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "html_render",
+          { html: `<img src="/workspace/allowed/a.png">`, title: "t", height: 200 },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projectsLayer)),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "html_preview",
+          { html: "<p>no local paths</p>" },
+          zeroFolder,
           callerThread,
         ),
       );

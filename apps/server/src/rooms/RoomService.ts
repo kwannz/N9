@@ -703,13 +703,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       if (isPendingSyntheticThreadId(rawId) || seen.has(rawId)) continue;
       seen.add(rawId);
       const threadId = ThreadId.make(rawId);
-      const records = yield* threads
+      const read = yield* threads
         .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
-        .pipe(Effect.orElseSucceed(() => null));
+        .pipe(
+          Effect.map((records) => ({ records, captureUnknown: false as const })),
+          Effect.catchCause(() => Effect.succeed({ records: null, captureUnknown: true as const })),
+        );
       fences.push(
         captureThreadStopFence({
           threadId,
-          records: records as unknown as ThreadStopRecords,
+          records: read.records as unknown as ThreadStopRecords,
+          captureUnknown: read.captureUnknown,
           roomId,
           epoch,
           routeGeneration,
@@ -794,9 +798,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     roomId: RoomId,
     ceiling: RuntimeMode,
     onlyProjectId?: ProjectId,
-    options?: { readonly forceStopActive?: boolean },
   ) {
-    const forceStopActive = options?.forceStopActive === true;
     const activeThreads =
       onlyProjectId === undefined
         ? yield* sql<{ readonly thread_id: string }>`
@@ -821,7 +823,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       const records = yield* threads.getThreadRecords(threadId, []).pipe(Effect.option);
       if (Option.isNone(records)) continue;
       const needsModeClamp = isRuntimeModeAbove(records.value.thread.runtimeMode, ceiling);
-      if (!needsModeClamp && !forceStopActive) continue;
+      if (!needsModeClamp) continue;
       yield* threads
         .dispatch({
           type: "thread.stop",
@@ -3841,9 +3843,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder downgraded");
         }
         if (input.access === "read-only") {
-          yield* clampRoomThreadsToCeiling(input.roomId, "approval-required", input.projectId, {
-            forceStopActive: previousAccess !== "read-only" || fencesToExecute.length > 0,
-          });
+          yield* clampRoomThreadsToCeiling(input.roomId, "approval-required", input.projectId);
         }
         return yield* getRoom(input.roomId);
       }),

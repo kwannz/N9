@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Absolute path checks for preview uploads.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import {
   type EnvironmentId,
@@ -20,6 +21,7 @@ import {
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { findLocalImages } from "../htmlRender/localImageReferences.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 export type McpRoomFolderGrant = McpInvocationContext.McpRoomFolderGrant;
@@ -33,6 +35,8 @@ export type McpRoomPrincipal =
       readonly instanceId?: RoomMemberInstanceId | undefined;
     }
   | { readonly kind: "active_room_member"; readonly roomAccess: McpRoomAccess };
+
+const MAX_HTML_FILE_BYTES = 25 * 1024 * 1024;
 
 const THREAD_ESCAPE_TOOLS = new Set([
   "n9_thread_launch",
@@ -52,6 +56,7 @@ const THREAD_ESCAPE_TOOLS = new Set([
   "n9_environment_link",
   "n9_environment_unlink",
   "n9_theme_set",
+  "n9_environment_preferences_update",
   "n9_mcp_servers_read",
   "n9_mcp_server_update",
 ]);
@@ -79,7 +84,6 @@ const WRITE_EXTERNAL_TOOLS = new Set([
   "pull_request_review",
   "pull_request_merge",
   "ci_rerun",
-  "n9_environment_preferences_update",
 ]);
 const PREVIEW_WRITE_TOOLS = new Set([
   "preview_act",
@@ -105,6 +109,15 @@ const THREAD_DRIVING_TOOLS = new Set([
   "n9_thread_force_stop",
   "n9_pending_request",
   "n9_workflow_stop",
+  "watch_pull_request",
+  "unwatch_pull_request",
+  "link_pull_request",
+  "link_pull_requests",
+  "unlink_pull_request",
+  "unlink_pull_requests",
+  "link_issue",
+  "unlink_issue",
+  "n9_thread_update",
 ]);
 const REQUIRES_READ_WRITE = new Set([
   ...WRITE_EXTERNAL_TOOLS,
@@ -181,11 +194,8 @@ const roomDenied = (message: string) =>
 const projectAllowedIds = (access: McpRoomAccess): ReadonlySet<ProjectId> =>
   new Set(access.allowedFolders.map((entry) => entry.projectId));
 
-const threadAllowedIds = (access: McpRoomAccess): ReadonlySet<ProjectId> => {
-  const set = new Set(access.allowedFolders.map((entry) => entry.projectId));
-  if (access.isScratchZeroFolder) set.add(access.boundProjectId);
-  return set;
-};
+const threadAllowedIds = (access: McpRoomAccess): ReadonlySet<ProjectId> =>
+  new Set(access.allowedFolders.map((entry) => entry.projectId));
 
 const getShell = Effect.fn("mcp.roomAccessGate.getShell")(function* (threadId: ThreadId) {
   const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
@@ -226,6 +236,9 @@ const checkTargetThread = Effect.fn("mcp.roomAccessGate.checkTargetThread")(func
       activeSameRoomMember = true;
     }
   }
+  if (access.isScratchZeroFolder && !activeSameRoomMember) {
+    return roomDenied("Zero-folder room members can only access their own room's threads.");
+  }
   if (driving && !activeSameRoomMember) {
     return roomDenied(
       "Room members can only drive their own thread or an active member of the same room.",
@@ -235,7 +248,7 @@ const checkTargetThread = Effect.fn("mcp.roomAccessGate.checkTargetThread")(func
   if (!loaded.available || loaded.shell === null) {
     return roomDenied("The target thread is not available to this room member.");
   }
-  if (!threadAllowedIds(access).has(loaded.shell.projectId)) {
+  if (!access.isScratchZeroFolder && !threadAllowedIds(access).has(loaded.shell.projectId)) {
     return roomDenied("This room member is not authorized for the target thread's folder.");
   }
   if (driving && folderAccessFor(access, loaded.shell.projectId) !== "read-write") {
@@ -271,6 +284,43 @@ export const checkRoomProjectAccess = (
   }
   return Effect.undefined;
 };
+
+export const checkRoomTargetThreadWrite = Effect.fn(
+  "mcp.roomAccessGate.checkRoomTargetThreadWrite",
+)(function* (
+  principal: McpRoomPrincipal,
+  thread: { readonly id: ThreadId; readonly projectId: ProjectId },
+  callerThreadId: ThreadId | undefined,
+): Effect.fn.Return<OrchestratorMcpFailure | undefined> {
+  if (principal.kind === "tombstoned") {
+    return roomDenied("The calling room member has been removed.");
+  }
+  if (principal.kind !== "active_room_member") return undefined;
+  const access = principal.roomAccess;
+  if (!access.allowMcp) {
+    return roomDenied("This room member is not allowed to use N9 MCP tools.");
+  }
+  const projectDenial = yield* checkRoomProjectAccess(principal, thread.projectId, {
+    write: true,
+  });
+  if (projectDenial !== undefined) return projectDenial;
+  if (callerThreadId !== undefined && thread.id === callerThreadId) return undefined;
+  const port = yield* ThreadAccessPolicyPort;
+  if (port === undefined) {
+    return roomDenied(
+      "Room members can only modify their own thread or an active member of the same room.",
+    );
+  }
+  const resolution = yield* port
+    .resolveThreadAccess(thread.id)
+    .pipe(Effect.catchCause(failClosedTombstoned));
+  if (resolution.kind !== "active_room_member" || resolution.roomId !== access.roomId) {
+    return roomDenied(
+      "Room members can only modify their own thread or an active member of the same room.",
+    );
+  }
+  return undefined;
+});
 
 const checkWorktreePath = Effect.fn("mcp.roomAccessGate.checkWorktreePath")(function* (
   access: McpRoomAccess,
@@ -350,6 +400,72 @@ const checkPreviewUpload = Effect.fn("mcp.roomAccessGate.checkPreviewUpload")(fu
   return undefined;
 });
 
+const readHtmlFileReferences = (filePath: string): Array<string> => {
+  try {
+    const info = NodeFS.statSync(filePath);
+    if (!info.isFile() || info.size > MAX_HTML_FILE_BYTES) return [];
+    return findLocalImages(NodeFS.readFileSync(filePath, "utf8")).map(
+      (reference) => reference.path,
+    );
+  } catch {
+    return [];
+  }
+};
+
+const checkHtmlLocalPaths = Effect.fn("mcp.roomAccessGate.checkHtmlLocalPaths")(function* (
+  access: McpRoomAccess,
+  params: Readonly<Record<string, unknown>>,
+) {
+  const htmlPath = typeof params.path === "string" ? params.path : undefined;
+  const candidates: Array<string> = [];
+  if (params.path !== undefined && params.path !== null) {
+    if (typeof params.path !== "string" || params.path.length === 0) {
+      return roomDenied("html path must be a non-empty string.");
+    }
+    candidates.push(params.path);
+  }
+  if (typeof params.html === "string") {
+    for (const reference of findLocalImages(params.html)) {
+      candidates.push(reference.path);
+    }
+  }
+  if (candidates.length === 0) return undefined;
+  if (access.isScratchZeroFolder || access.allowedFolders.length === 0) {
+    return roomDenied("Zero-folder room members cannot read local HTML files or images.");
+  }
+  const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+  if (Option.isNone(projects)) return roomDenied("Project workspace root is unavailable.");
+  const roots: Array<string> = [];
+  for (const folder of access.allowedFolders) {
+    const project = yield* projects.value
+      .getById(folder.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(project) && typeof project.value.workspaceRoot === "string") {
+      roots.push(project.value.workspaceRoot);
+    }
+  }
+  if (roots.length === 0) {
+    return roomDenied("No authorized project folder is available for local HTML files.");
+  }
+  for (const candidate of candidates) {
+    if (!NodePath.isAbsolute(candidate) || !isRealPathWithinAnyRoot(candidate, roots)) {
+      return roomDenied(
+        "Local HTML file and image paths must stay inside this room member's allowed folders.",
+      );
+    }
+  }
+  if (htmlPath !== undefined && typeof params.html !== "string") {
+    for (const reference of readHtmlFileReferences(htmlPath)) {
+      if (!NodePath.isAbsolute(reference) || !isRealPathWithinAnyRoot(reference, roots)) {
+        return roomDenied(
+          "Local HTML file and image paths must stay inside this room member's allowed folders.",
+        );
+      }
+    }
+  }
+  return undefined;
+});
+
 export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall")(function* (
   name: string,
   params: Readonly<Record<string, unknown>>,
@@ -369,7 +485,7 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
     }
   }
   const environmentTarget = params.environmentId;
-  if (environmentTarget !== undefined && environmentTarget !== null && environmentTarget !== "") {
+  if (environmentTarget !== undefined && environmentTarget !== null) {
     const localEnvironmentId =
       callerEnvironmentId ??
       Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext))
@@ -411,6 +527,10 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   }
   if (name === "preview_act" && params.action === "upload") {
     const denial = yield* checkPreviewUpload(access, params);
+    if (denial !== undefined) return denial;
+  }
+  if (name === "html_preview" || name === "html_render") {
+    const denial = yield* checkHtmlLocalPaths(access, params);
     if (denial !== undefined) return denial;
   }
   const requiresReadWrite =
@@ -506,8 +626,15 @@ const threadVisible = Effect.fn("mcp.roomAccessGate.threadVisible")(function* (
   projectId: ProjectId | undefined,
   access: McpRoomAccess,
 ) {
-  if (projectId !== undefined && !threadAllowedIds(access).has(projectId)) return false;
   const port = yield* ThreadAccessPolicyPort;
+  if (access.isScratchZeroFolder) {
+    if (port === undefined) return false;
+    const resolution = yield* port
+      .resolveThreadAccess(threadId)
+      .pipe(Effect.catchCause(failClosedTombstoned));
+    return resolution.kind === "active_room_member" && resolution.roomId === access.roomId;
+  }
+  if (projectId !== undefined && !threadAllowedIds(access).has(projectId)) return false;
   if (port === undefined) return true;
   const resolution = yield* port
     .resolveThreadAccess(threadId)

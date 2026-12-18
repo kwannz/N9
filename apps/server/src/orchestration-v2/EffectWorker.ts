@@ -787,6 +787,10 @@ export const layerExecutor: Layer.Layer<
                   ...(request.providerSessionId === undefined
                     ? {}
                     : { providerSessionId: request.providerSessionId }),
+                  ...(request.queuedRunIds === undefined || request.queuedRunIds.length === 0
+                    ? {}
+                    : { queuedRunIds: request.queuedRunIds }),
+                  ...(request.captureUnknown === true ? { captureUnknown: true } : {}),
                   ...(request.roomId === undefined ? {} : { roomId: request.roomId }),
                   ...(request.epoch === undefined ? {} : { epoch: request.epoch }),
                   ...(request.routeGeneration === undefined

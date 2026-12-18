@@ -153,6 +153,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     runId: Schema.optional(RunId),
     providerTurnId: Schema.optional(ProviderTurnId),
     providerSessionId: Schema.optional(ProviderSessionId),
+    queuedRunIds: Schema.optional(Schema.Array(RunId)),
+    captureUnknown: Schema.optional(Schema.Boolean),
     roomId: Schema.optional(RoomId),
     epoch: Schema.optional(NonNegativeInt),
     routeGeneration: Schema.optional(NonNegativeInt),

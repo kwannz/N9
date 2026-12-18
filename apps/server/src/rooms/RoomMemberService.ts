@@ -166,7 +166,6 @@ const encodePersistedClampSpec = (
   spec: {
     readonly baseCeiling: RuntimeMode;
     readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
-    readonly forceStopProjectIds?: ReadonlySet<string>;
   } | null,
 ) =>
   spec === null
@@ -174,9 +173,6 @@ const encodePersistedClampSpec = (
     : {
         baseCeiling: spec.baseCeiling,
         allowedByProject: [...spec.allowedByProject.entries()],
-        ...(spec.forceStopProjectIds === undefined
-          ? {}
-          : { forceStopProjectIds: [...spec.forceStopProjectIds] }),
       };
 
 const decodePersistedClampSpec = (
@@ -184,7 +180,6 @@ const decodePersistedClampSpec = (
 ): {
   readonly baseCeiling: RuntimeMode;
   readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
-  readonly forceStopProjectIds?: ReadonlySet<string>;
 } | null => {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as {
@@ -194,7 +189,6 @@ const decodePersistedClampSpec = (
   const spec = record.clampSpec as {
     readonly baseCeiling?: unknown;
     readonly allowedByProject?: unknown;
-    readonly forceStopProjectIds?: unknown;
   };
   const baseCeiling = decodeRuntimeMode(spec.baseCeiling);
   if (Option.isNone(baseCeiling)) return null;
@@ -211,15 +205,9 @@ const decodePersistedClampSpec = (
     }
     allowedByProject.set(entry[0], entry[1]);
   }
-  const forceStopProjectIds =
-    Array.isArray(spec.forceStopProjectIds) &&
-    spec.forceStopProjectIds.every((id): id is string => typeof id === "string")
-      ? new Set(spec.forceStopProjectIds)
-      : undefined;
   return {
     baseCeiling: baseCeiling.value,
     allowedByProject,
-    ...(forceStopProjectIds === undefined ? {} : { forceStopProjectIds }),
   };
 };
 
@@ -534,16 +522,22 @@ const makeRoomMemberService = Effect.gen(function* () {
         if (rawId.startsWith("pending:") || seen.has(rawId)) continue;
         seen.add(rawId);
         const threadId = ThreadId.make(rawId);
-        const records =
+        const read =
           stopThreads === undefined
-            ? null
+            ? { records: null, captureUnknown: true as const }
             : yield* stopThreads
                 .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
-                .pipe(Effect.orElseSucceed(() => null));
+                .pipe(
+                  Effect.map((records) => ({ records, captureUnknown: false as const })),
+                  Effect.catchCause(() =>
+                    Effect.succeed({ records: null, captureUnknown: true as const }),
+                  ),
+                );
         fences.push(
           captureThreadStopFence({
             threadId,
-            records: records as unknown as ThreadStopRecords,
+            records: read.records as unknown as ThreadStopRecords,
+            captureUnknown: read.captureUnknown,
             roomId,
             epoch,
             routeGeneration,
@@ -688,15 +682,9 @@ const makeRoomMemberService = Effect.gen(function* () {
       instanceId: RoomMemberInstanceId,
       ceiling: RuntimeMode,
       allowedByProject?: ReadonlyMap<string, RoomFolderAccessMode>,
-      options?: {
-        readonly forceStopActive?: boolean;
-        readonly forceStopProjectIds?: ReadonlySet<string>;
-      },
     ) {
       if (Option.isNone(maybeOrchestrator)) return;
       const orchestrator = maybeOrchestrator.value;
-      const forceStopAll = options?.forceStopActive === true;
-      const forceStopProjectIds = options?.forceStopProjectIds;
       const activeThreads = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -718,10 +706,7 @@ const makeRoomMemberService = Effect.gen(function* () {
         const records = yield* orchestrator.getThreadRecords(threadId, []).pipe(Effect.option);
         if (Option.isNone(records)) continue;
         const needsModeClamp = isRuntimeModeAbove(records.value.thread.runtimeMode, targetCeiling);
-        const mustForceStop =
-          forceStopAll ||
-          (forceStopProjectIds !== undefined && forceStopProjectIds.has(row.project_id));
-        if (!needsModeClamp && !mustForceStop) continue;
+        if (!needsModeClamp) continue;
         yield* orchestrator
           .dispatch({
             type: "thread.stop",
@@ -963,7 +948,6 @@ const makeRoomMemberService = Effect.gen(function* () {
           clampSpec: {
             readonly baseCeiling: RuntimeMode;
             readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
-            readonly forceStopProjectIds: ReadonlySet<string>;
           } | null;
           stopFences: Array<ThreadStopFence>;
         } = {
@@ -1224,7 +1208,6 @@ const makeRoomMemberService = Effect.gen(function* () {
                   postCommit.clampSpec = {
                     baseCeiling: effective.effectiveRuntimeModeLimit,
                     allowedByProject,
-                    forceStopProjectIds,
                   };
                 } else if (metadataChanged) {
                   yield* sql`
@@ -1276,9 +1259,6 @@ const makeRoomMemberService = Effect.gen(function* () {
             input.instanceId,
             persistedClampSpec.baseCeiling,
             persistedClampSpec.allowedByProject,
-            persistedClampSpec.forceStopProjectIds === undefined
-              ? undefined
-              : { forceStopProjectIds: persistedClampSpec.forceStopProjectIds },
           );
         }
         const roomCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`

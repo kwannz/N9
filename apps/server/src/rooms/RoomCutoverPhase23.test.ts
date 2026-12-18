@@ -2164,7 +2164,13 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               `;
             }
 
-            // Path A: rooms.setFolderAccess(projA -> read-only) must stop threadA even though
+            const stopFencesFor = (threadId: ThreadId) =>
+              sql<{ readonly payload_json: string }>`
+                SELECT payload_json FROM orchestration_v2_effect_outbox
+                WHERE thread_id = ${threadId} AND effect_type = 'thread.stop'
+              `;
+
+            // Path A: rooms.setFolderAccess(projA -> read-only) must fence threadA even though
             // threadA is already in "approval-required".
             dispatchedCommands.length = 0;
             yield* rooms.setFolderAccess({
@@ -2173,16 +2179,15 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               access: "read-only",
             });
             assert.isTrue(
-              dispatchedCommands.some(
-                (c) =>
-                  c.type === "thread.stop" &&
-                  c.threadId === threadA &&
-                  c.stopDelegatedTasks === true,
+              (yield* stopFencesFor(threadA)).some(
+                (row) =>
+                  (JSON.parse(row.payload_json) as { readonly type?: string }).type ===
+                  "thread.stop",
               ),
-              "setFolderAccess(read-only) must stop approval-required thread on affected folder",
+              "setFolderAccess(read-only) must persist a fenced stop for the affected thread",
             );
 
-            // Path B: members.updateInstance narrowing projB from read-write -> read-only must stop
+            // Path B: members.updateInstance narrowing projB from read-write -> read-only must fence
             // threadB even though threadB is already in "approval-required".
             dispatchedCommands.length = 0;
             yield* members.updateInstance({
@@ -2197,13 +2202,12 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               },
             });
             assert.isTrue(
-              dispatchedCommands.some(
-                (c) =>
-                  c.type === "thread.stop" &&
-                  c.threadId === threadB &&
-                  c.stopDelegatedTasks === true,
+              (yield* stopFencesFor(threadB)).some(
+                (row) =>
+                  (JSON.parse(row.payload_json) as { readonly type?: string }).type ===
+                  "thread.stop",
               ),
-              "updateInstance(read-only) must stop approval-required thread on narrowed folder",
+              "updateInstance(read-only) must persist a fenced stop for the narrowed thread",
             );
 
             // P3: In a 0-folder room, if the newest scratch row is soft-deleted, placeDelivery must

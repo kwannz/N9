@@ -59,7 +59,11 @@ import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { checkRoomProjectAccess, resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
+import {
+  checkRoomProjectAccess,
+  checkRoomTargetThreadWrite,
+  resolveLiveRoomPrincipal,
+} from "../../roomAccessGate.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
   type ListThreadPullRequestsResult,
@@ -505,6 +509,19 @@ const make = Effect.gen(function* () {
     if (denial !== undefined) return yield* denial;
   });
 
+  const requireRoomThreadWrite = Effect.fn("PullRequestsToolkit.requireRoomThreadWrite")(function* (
+    thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId">,
+  ) {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const principal = yield* resolveLiveRoomPrincipal(scope);
+    const denial = yield* checkRoomTargetThreadWrite(
+      principal,
+      { id: thread.id, projectId: thread.projectId },
+      scope.thread?.threadId,
+    );
+    if (denial !== undefined) return yield* denial;
+  });
+
   const resolveRoomTargetProject = Effect.fn("PullRequestsToolkit.resolveRoomTargetProject")(
     function* (
       target: { readonly host: string; readonly repository: string },
@@ -601,6 +618,7 @@ const make = Effect.gen(function* () {
       }
       const denial = yield* checkRoomProjectAccess(principal, project.id, { write: true });
       if (denial !== undefined) return yield* denial;
+      yield* requireRoomThreadWrite(thread);
       const resolvedTarget = yield* resolveTarget(input, project);
       yield* resolveRoomTargetProject(resolvedTarget, project, { write: true });
     }
@@ -1087,6 +1105,7 @@ const make = Effect.gen(function* () {
     link_pull_request: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestLinkFailedError, input.threadId);
+        yield* requireRoomThreadWrite(thread);
         const next =
           thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
@@ -1121,7 +1140,7 @@ const make = Effect.gen(function* () {
     link_pull_requests: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestLinkFailedError, input.threadId);
-        yield* requireRoomProject(thread.projectId, { write: true });
+        yield* requireRoomThreadWrite(thread);
         const targets: Array<ResolvedTarget> = [];
         const invalidUrls: Array<string> = [];
         for (const url of input.urls) {
@@ -1174,6 +1193,7 @@ const make = Effect.gen(function* () {
     unlink_pull_request: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestUnlinkFailedError, input.threadId);
+        yield* requireRoomThreadWrite(thread);
         const project = yield* projectOf(thread, PullRequestUnlinkFailedError);
         const target = yield* resolveTarget(input, project);
         yield* resolveRoomTargetProject(target, project, { write: true });
@@ -1213,7 +1233,7 @@ const make = Effect.gen(function* () {
     unlink_pull_requests: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestUnlinkFailedError, input.threadId);
-        yield* requireRoomProject(thread.projectId, { write: true });
+        yield* requireRoomThreadWrite(thread);
         const visible = visibleThreadPullRequests(threadPullRequestsOf(thread));
         const matching = visible.flatMap((link) => {
           const state = link.snapshot?.state;

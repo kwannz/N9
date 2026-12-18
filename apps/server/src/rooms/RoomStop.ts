@@ -56,6 +56,8 @@ export interface ThreadStopFence {
   readonly runId?: RunId | undefined;
   readonly providerTurnId?: ProviderTurnId | undefined;
   readonly providerSessionId?: ProviderSessionId | undefined;
+  readonly queuedRunIds?: ReadonlyArray<RunId> | undefined;
+  readonly captureUnknown?: boolean | undefined;
   readonly roomId?: RoomId | undefined;
   readonly epoch?: number | undefined;
   readonly routeGeneration?: number | undefined;
@@ -72,6 +74,7 @@ export interface ThreadStopSnapshotData {
   readonly latestRunId?: RunId | undefined;
   readonly runningProviderTurnId?: ProviderTurnId | undefined;
   readonly providerSessionId?: ProviderSessionId | undefined;
+  readonly queuedRunIds?: ReadonlyArray<RunId> | undefined;
 }
 
 export interface ThreadStopRecords {
@@ -86,6 +89,7 @@ export interface ThreadStopRecords {
     readonly ordinal?: number;
     readonly status?: string;
     readonly providerThreadId?: string | null;
+    readonly activeAttemptId?: string | null;
   }>;
   readonly providerThreads?: ReadonlyArray<{
     readonly id?: string;
@@ -96,6 +100,7 @@ export interface ThreadStopRecords {
   readonly providerTurns?: ReadonlyArray<{
     readonly id?: ProviderTurnId;
     readonly providerThreadId?: string;
+    readonly runAttemptId?: string | null;
     readonly status?: string;
     readonly ordinal?: number;
   }>;
@@ -119,6 +124,33 @@ const ACTIVE_RUN_STATUSES = new Set<string>(ThreadManagementService.ACTIVE_RUN_S
 const isActiveRunStatus = (status: unknown): boolean =>
   typeof status === "string" && ACTIVE_RUN_STATUSES.has(status);
 
+type StopRunRecord = NonNullable<ThreadStopRecords["runs"]>[number];
+type StopProviderThreadRecord = NonNullable<ThreadStopRecords["providerThreads"]>[number];
+type StopTurnRecord = NonNullable<ThreadStopRecords["providerTurns"]>[number];
+
+const turnOwnedByTarget = (
+  turn: StopTurnRecord,
+  targetRun: StopRunRecord | undefined,
+  providerThreads: ReadonlyArray<StopProviderThreadRecord>,
+): boolean => {
+  if (targetRun === undefined) return false;
+  if (turn.runAttemptId != null && targetRun.activeAttemptId != null) {
+    return turn.runAttemptId === targetRun.activeAttemptId;
+  }
+  if (targetRun.providerThreadId != null && turn.providerThreadId != null) {
+    return targetRun.providerThreadId === turn.providerThreadId;
+  }
+  const knownThreads = providerThreads.filter(
+    (providerThread): providerThread is StopProviderThreadRecord & { readonly id: string } =>
+      typeof providerThread.id === "string",
+  );
+  if (knownThreads.length !== 1) return false;
+  const onlyThread = knownThreads[0]!;
+  if (turn.providerThreadId != null) return turn.providerThreadId === onlyThread.id;
+  if (targetRun.providerThreadId != null) return targetRun.providerThreadId === onlyThread.id;
+  return true;
+};
+
 const threadFenceState = (
   records: ThreadStopRecords | null | undefined,
 ): ThreadStopSnapshotData => {
@@ -130,21 +162,38 @@ const threadFenceState = (
   const sortedRuns = [...runs].toSorted(order);
   const activeRun = sortedRuns.findLast((run) => isActiveRunStatus(run.status));
   const latestRun = sortedRuns.at(-1);
-  const targetRun = activeRun ?? latestRun;
-  const runningTurn = providerTurns
-    .filter((turn) => turn.status === "running")
-    .toSorted(order)
-    .at(-1);
-  const selectedProviderThread =
-    (targetRun?.providerThreadId == null
+  const queuedRuns = sortedRuns.filter((run) => run.status === "queued");
+  const targetRun = activeRun ?? queuedRuns.at(-1) ?? latestRun;
+  const runningTurns = providerTurns
+    .filter(
+      (turn) => turn.status === "running" && turnOwnedByTarget(turn, targetRun, providerThreads),
+    )
+    .toSorted(order);
+  const undeclaredRunningTurns = providerTurns
+    .filter((turn) => turn.status === "running" && turn.providerThreadId == null)
+    .toSorted(order);
+  const runningTurn =
+    targetRun?.status === "queued"
       ? undefined
-      : providerThreads.find(
-          (providerThread) => providerThread.id === targetRun.providerThreadId,
-        )) ??
-    providerThreads.findLast((providerThread) => providerThread.providerSessionId != null);
+      : (runningTurns.at(-1) ??
+        (targetRun?.providerThreadId != null && undeclaredRunningTurns.length === 1
+          ? undeclaredRunningTurns[0]
+          : undefined));
+  const providerThreadId = targetRun?.providerThreadId ?? runningTurn?.providerThreadId;
+  const selectedProviderThread =
+    providerThreadId != null
+      ? providerThreads.find((providerThread) => providerThread.id === providerThreadId)
+      : targetRun?.status !== "queued" && providerThreads.length === 1
+        ? providerThreads[0]
+        : undefined;
   return {
     ...(activeRun?.id === undefined ? {} : { activeRunId: activeRun.id }),
     ...(latestRun?.id === undefined ? {} : { latestRunId: latestRun.id }),
+    ...(queuedRuns.length === 0
+      ? {}
+      : {
+          queuedRunIds: queuedRuns.flatMap((run) => (run.id === undefined ? [] : [run.id])),
+        }),
     ...(runningTurn?.id === undefined ? {} : { runningProviderTurnId: runningTurn.id }),
     ...(selectedProviderThread?.providerSessionId == null
       ? {}
@@ -155,12 +204,21 @@ const threadFenceState = (
 export const captureThreadStopFence = (input: {
   readonly threadId: ThreadId;
   readonly records: ThreadStopRecords | null | undefined;
+  readonly captureUnknown?: boolean | undefined;
   readonly roomId?: RoomId | undefined;
   readonly epoch?: number | undefined;
   readonly routeGeneration?: number | undefined;
 }): ThreadStopFence => {
+  const roomFields = {
+    ...(input.roomId === undefined ? {} : { roomId: input.roomId }),
+    ...(input.epoch === undefined ? {} : { epoch: input.epoch }),
+    ...(input.routeGeneration === undefined ? {} : { routeGeneration: input.routeGeneration }),
+  };
+  if (input.captureUnknown === true || input.records == null) {
+    return { threadId: input.threadId, captureUnknown: true, ...roomFields };
+  }
   const state = threadFenceState(input.records);
-  const runId = state.latestRunId ?? state.activeRunId;
+  const runId = state.activeRunId ?? state.queuedRunIds?.at(-1) ?? state.latestRunId;
   return {
     threadId: input.threadId,
     ...(runId === undefined ? {} : { runId }),
@@ -170,9 +228,8 @@ export const captureThreadStopFence = (input: {
     ...(state.providerSessionId === undefined
       ? {}
       : { providerSessionId: state.providerSessionId }),
-    ...(input.roomId === undefined ? {} : { roomId: input.roomId }),
-    ...(input.epoch === undefined ? {} : { epoch: input.epoch }),
-    ...(input.routeGeneration === undefined ? {} : { routeGeneration: input.routeGeneration }),
+    ...(state.queuedRunIds === undefined ? {} : { queuedRunIds: state.queuedRunIds }),
+    ...roomFields,
   };
 };
 
@@ -185,14 +242,26 @@ export const stopFenceMatches = (
 ): boolean => {
   const thread = snapshot.thread;
   if (thread === undefined) return false;
+  if (fence.captureUnknown === true) return true;
   // Room-level epoch/routeGeneration are provenance only: unrelated member/folder updates bump
   // them while the same run continues. Only a different run or provider session supersedes.
   if (fence.runId === undefined) {
     if (thread.activeRunId !== undefined || thread.latestRunId !== undefined) return false;
   } else {
-    const matchesRun = thread.activeRunId === fence.runId || thread.latestRunId === fence.runId;
-    const noRuns = thread.activeRunId === undefined && thread.latestRunId === undefined;
-    if (!matchesRun && !noRuns) return false;
+    const activeRunId = thread.activeRunId;
+    const matchesActive = activeRunId === fence.runId;
+    const matchesLatest = activeRunId === undefined && thread.latestRunId === fence.runId;
+    const matchesQueued =
+      activeRunId !== undefined &&
+      (fence.queuedRunIds ?? []).some((queuedRunId) => queuedRunId === activeRunId);
+    const capturedQueuedRun =
+      fence.runId !== undefined &&
+      (fence.queuedRunIds ?? []).some((runId) => runId === fence.runId);
+    const noRuns = activeRunId === undefined && thread.latestRunId === undefined;
+    if (!matchesActive && !matchesLatest && !matchesQueued && !noRuns) return false;
+    // A captured queued run promoted to running is identified by its run id alone; the
+    // fence's turn/session belong to the earlier run and must not veto the promotion.
+    if (matchesQueued && (!matchesActive || capturedQueuedRun)) return true;
   }
   if (
     fence.providerSessionId !== undefined &&
@@ -270,6 +339,8 @@ export const roomStopEffectId = (fence: ThreadStopFence): string =>
       fence.runId ?? "",
       fence.providerTurnId ?? "",
       fence.providerSessionId ?? "",
+      fence.queuedRunIds?.join(",") ?? "",
+      fence.captureUnknown === true ? "unknown" : "",
       fence.roomId ?? "",
       String(fence.epoch ?? ""),
       String(fence.routeGeneration ?? ""),
@@ -294,6 +365,10 @@ export const persistThreadStopIntent = Effect.fn("RoomStop.persistThreadStopInte
     ...(fence.providerSessionId === undefined
       ? {}
       : { providerSessionId: fence.providerSessionId }),
+    ...(fence.queuedRunIds === undefined || fence.queuedRunIds.length === 0
+      ? {}
+      : { queuedRunIds: fence.queuedRunIds }),
+    ...(fence.captureUnknown === true ? { captureUnknown: true } : {}),
     ...(fence.roomId === undefined ? {} : { roomId: fence.roomId }),
     ...(fence.epoch === undefined ? {} : { epoch: fence.epoch }),
     ...(fence.routeGeneration === undefined ? {} : { routeGeneration: fence.routeGeneration }),
@@ -351,23 +426,39 @@ export const revokeThreadMcpAccess = Effect.fn("RoomStop.revokeThreadMcpAccess")
   return undefined;
 });
 
-const shouldRevokeOnStale = Effect.fn("RoomStop.shouldRevokeOnStale")(function* (
+interface ThreadStopAccessAudit {
+  readonly isTombstonedOrTerminated: boolean;
+  readonly shouldRevokeMcpOnStale: boolean;
+}
+
+const auditThreadStopAccess = Effect.fn("RoomStop.auditThreadStopAccess")(function* (
   sql: SqlClient.SqlClient | undefined,
   threadId: ThreadId,
-) {
+): Effect.fn.Return<ThreadStopAccessAudit> {
+  let isTombstonedOrTerminated = false;
+  let shouldRevokeMcpOnStale = false;
   const port = yield* ThreadAccessPolicyPort;
   if (port !== undefined) {
     const resolution = yield* port
       .resolveThreadAccess(threadId)
       .pipe(Effect.catchCause(() => Effect.succeed({ kind: "tombstoned" as const })));
-    if (resolution.kind === "tombstoned") return true;
-    if (resolution.kind === "active_room_member" && !resolution.allowMcp) return true;
+    if (resolution.kind === "tombstoned") {
+      isTombstonedOrTerminated = true;
+      shouldRevokeMcpOnStale = true;
+    } else if (resolution.kind === "active_room_member" && !resolution.allowMcp) {
+      shouldRevokeMcpOnStale = true;
+    }
   }
-  if (sql === undefined) return false;
+  if (sql === undefined) {
+    return { isTombstonedOrTerminated, shouldRevokeMcpOnStale };
+  }
   const deleted = yield* sql<{ readonly thread_id: string }>`
     SELECT thread_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId} LIMIT 1
   `.pipe(Effect.orElseSucceed(() => []));
-  if (deleted.length > 0) return true;
+  if (deleted.length > 0) {
+    isTombstonedOrTerminated = true;
+    shouldRevokeMcpOnStale = true;
+  }
   const bindings = yield* sql<{
     readonly binding_status: string;
     readonly member_status: string;
@@ -381,10 +472,15 @@ const shouldRevokeOnStale = Effect.fn("RoomStop.shouldRevokeOnStale")(function* 
     LIMIT 1
   `.pipe(Effect.orElseSucceed(() => []));
   const row = bindings[0];
-  return (
+  const terminated =
     row !== undefined &&
-    (row.binding_status !== "active" || row.member_status === "removed" || row.archived_at !== null)
-  );
+    (row.binding_status !== "active" ||
+      row.member_status === "removed" ||
+      row.archived_at !== null);
+  return {
+    isTombstonedOrTerminated: isTombstonedOrTerminated || terminated,
+    shouldRevokeMcpOnStale: shouldRevokeMcpOnStale || terminated,
+  };
 });
 
 export interface ExecuteThreadStopInput {
@@ -420,6 +516,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
       .pipe(
         Effect.map((records) => records as unknown as ThreadStopRecords),
         Effect.orElseSucceed(() => null),
+        Effect.catchDefect(() => Effect.succeed(null)),
       );
   const readRoom = () =>
     sql === undefined || fence.roomId === undefined
@@ -459,16 +556,30 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   const classify = Effect.fn("RoomStop.classify")(function* () {
     const state = yield* readState();
     if (state.records === null) {
-      return { kind: "unknown" as const };
+      return { kind: "unknown" as const } as const;
     }
-    const forced = yield* shouldRevokeOnStale(sql, fence.threadId);
+    const access = yield* auditThreadStopAccess(sql, fence.threadId);
+    const forced = access.isTombstonedOrTerminated;
     if (!forced && !stopFenceMatches(fence, state.snapshot)) {
-      return { kind: "stale" as const };
+      return {
+        kind: "stale" as const,
+        revokeMcp: access.shouldRevokeMcpOnStale,
+      } as const;
     }
     if (isThreadObservedTerminal(state.records)) {
-      return { kind: "terminal" as const, forced };
+      return {
+        kind: "terminal" as const,
+        forced,
+        revokeMcp: access.shouldRevokeMcpOnStale,
+        thread: state.snapshot.thread,
+      } as const;
     }
-    return { kind: "active" as const, forced };
+    return {
+      kind: "active" as const,
+      forced,
+      revokeMcp: access.shouldRevokeMcpOnStale,
+      thread: state.snapshot.thread,
+    } as const;
   });
   // A read failure must retry instead of settling as a successful stale stop.
   const unconfirmedOutcome = (commandId: CommandId) => ({
@@ -476,9 +587,15 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     forced: false,
     commandId,
   });
-
-  const staleOutcome = Effect.fn("RoomStop.staleOutcome")(function* () {
-    if (yield* shouldRevokeOnStale(sql, fence.threadId)) {
+  const unknownOutcome = Effect.fn("RoomStop.unknownOutcome")(function* (commandId: CommandId) {
+    const access = yield* auditThreadStopAccess(sql, fence.threadId);
+    if (access.shouldRevokeMcpOnStale) {
+      yield* revoke();
+    }
+    return unconfirmedOutcome(commandId);
+  });
+  const staleOutcome = Effect.fn("RoomStop.staleOutcome")(function* (revokeMcp: boolean) {
+    if (revokeMcp) {
       yield* revoke();
     }
     return { status: "stale" as const, forced: false, commandId: stopCommandId };
@@ -497,8 +614,8 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
       : Effect.void;
 
   const initial = yield* classify();
-  if (initial.kind === "unknown") return unconfirmedOutcome(stopCommandId);
-  if (initial.kind === "stale") return yield* staleOutcome();
+  if (initial.kind === "unknown") return yield* unknownOutcome(stopCommandId);
+  if (initial.kind === "stale") return yield* staleOutcome(initial.revokeMcp);
   if (initial.kind === "terminal") {
     if (initial.forced) yield* dispatchStop();
     yield* revoke();
@@ -510,8 +627,8 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   }
   yield* dispatchStop();
   const afterDispatch = yield* classify();
-  if (afterDispatch.kind === "unknown") return unconfirmedOutcome(stopCommandId);
-  if (afterDispatch.kind === "stale") return yield* staleOutcome();
+  if (afterDispatch.kind === "unknown") return yield* unknownOutcome(stopCommandId);
+  if (afterDispatch.kind === "stale") return yield* staleOutcome(afterDispatch.revokeMcp);
   if (afterDispatch.kind === "terminal") {
     yield* revoke();
     return { status: "stopped" as const, forced: false, commandId: stopCommandId };
@@ -520,8 +637,8 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   const deadline = waitMs > 0 ? Date.now() + waitMs : 0;
   while (waitMs > 0) {
     const current = yield* classify();
-    if (current.kind === "unknown") return unconfirmedOutcome(stopCommandId);
-    if (current.kind === "stale") return yield* staleOutcome();
+    if (current.kind === "unknown") return yield* unknownOutcome(stopCommandId);
+    if (current.kind === "stale") return yield* staleOutcome(current.revokeMcp);
     if (current.kind === "terminal") {
       yield* revoke();
       return { status: "stopped" as const, forced: false, commandId: stopCommandId };
@@ -532,8 +649,8 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     );
   }
   const beforeForce = yield* classify();
-  if (beforeForce.kind === "unknown") return unconfirmedOutcome(stopCommandId);
-  if (beforeForce.kind === "stale") return yield* staleOutcome();
+  if (beforeForce.kind === "unknown") return yield* unknownOutcome(stopCommandId);
+  if (beforeForce.kind === "stale") return yield* staleOutcome(beforeForce.revokeMcp);
   if (beforeForce.kind === "terminal") {
     yield* revoke();
     return { status: "stopped" as const, forced: false, commandId: stopCommandId };
@@ -544,17 +661,22 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     return { status: "unconfirmed" as const, forced: false, commandId: forceCommandId };
   }
   const forceFence = beforeForce.forced;
+  const matchedThread = forceFence ? undefined : beforeForce.thread;
   const forcedExit = yield* Effect.exit(
     forceMethod.call(input.threads, {
       threadId: fence.threadId,
       ...(forceFence
         ? {}
         : {
-            ...(fence.runId === undefined ? {} : { runId: fence.runId }),
-            ...(fence.providerTurnId === undefined ? {} : { providerTurnId: fence.providerTurnId }),
-            ...(fence.providerSessionId === undefined
+            ...(matchedThread?.activeRunId === undefined
               ? {}
-              : { providerSessionId: fence.providerSessionId }),
+              : { runId: matchedThread.activeRunId }),
+            ...(matchedThread?.runningProviderTurnId === undefined
+              ? {}
+              : { providerTurnId: matchedThread.runningProviderTurnId }),
+            ...(matchedThread?.providerSessionId === undefined
+              ? {}
+              : { providerSessionId: matchedThread.providerSessionId }),
           }),
       commandId: forceCommandId,
     }),
@@ -562,7 +684,9 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   if (Exit.isFailure(forcedExit)) {
     const failure = Cause.findErrorOption(forcedExit.cause);
     const error = Option.getOrUndefined(failure) as { readonly reason?: string } | undefined;
-    if (error?.reason === "superseded" && !forceFence) return yield* staleOutcome();
+    if (error?.reason === "superseded" && !forceFence) {
+      return yield* staleOutcome(beforeForce.revokeMcp);
+    }
     yield* Effect.logWarning("room-stop.force-stop-failed", {
       threadId: fence.threadId,
       cause: forcedExit.cause,

@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   IssueTrackerKind,
+  IssueUnavailableError,
   ProjectId,
   ProviderInstanceId,
   RoomId,
@@ -27,6 +28,7 @@ import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
+import { ThreadAccessPolicyPort } from "../../../rooms/access/ThreadAccessPolicyPort.ts";
 import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -526,6 +528,138 @@ describe("issue toolkit handlers", () => {
             url: "https://github.com/acme/other/issues/1",
             body: "hello",
           })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+    }),
+  );
+
+  it.effect(
+    "room members reject tombstones, allowMcp=false, and zero-folder URL resolution early",
+    () =>
+      Effect.gen(function* () {
+        const calls = { resolveUrl: 0 };
+        const issueLayer = Layer.mock(IssueService.IssueService)({
+          detail: () => Effect.succeed(detail),
+          linkMetadata: () => Effect.succeed(detail),
+          projectScope: (projectId) =>
+            Effect.succeed({
+              projectId,
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "n9tools/n9code",
+            }),
+          resolveUrl: () => {
+            calls.resolveUrl += 1;
+            return Effect.succeed({
+              projectId: PROJECT_ID,
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "acme/secret",
+              key: "1",
+              writable: false,
+            });
+          },
+        });
+        const baseRoomAccess: McpInvocationContext.McpRoomAccess = {
+          roomId: RoomId.make("room:1"),
+          instanceId: RoomMemberInstanceId.make("rmi:1"),
+          allowedFolders: [{ projectId: PROJECT_ID, access: "read-write" }],
+          isScratchZeroFolder: false,
+          boundProjectId: PROJECT_ID,
+          allowMcp: true,
+          allowedTools: null,
+        };
+        const zeroHarness = yield* makeHarness([], issueLayer, {
+          ...baseRoomAccess,
+          allowedFolders: [],
+          isScratchZeroFolder: true,
+        });
+        expect(
+          yield* zeroHarness
+            .call("read_issue", { url: "https://github.com/acme/secret/issues/1" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+        expect(calls.resolveUrl).toBe(0);
+
+        const noMcpHarness = yield* makeHarness([], issueLayer, {
+          ...baseRoomAccess,
+          allowMcp: false,
+        });
+        expect(
+          yield* noMcpHarness
+            .call("read_issue", { url: "https://github.com/acme/secret/issues/1" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+        expect(calls.resolveUrl).toBe(0);
+
+        const tombstonePort = {
+          resolveThreadAccess: () =>
+            Effect.succeed({
+              kind: "tombstoned" as const,
+              roomId: RoomId.make("room:1"),
+              instanceId: RoomMemberInstanceId.make("rmi:1"),
+            }),
+        };
+        const tombstoneHarness = yield* makeHarness([], issueLayer, baseRoomAccess);
+        expect(
+          yield* tombstoneHarness
+            .call("read_issue", { url: "https://github.com/acme/secret/issues/1" })
+            .pipe(Effect.provideService(ThreadAccessPolicyPort, tombstonePort), Effect.flip),
+        ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+        expect(calls.resolveUrl).toBe(0);
+      }),
+  );
+
+  it.effect("room members reject lender and unbound standalone issue URLs", () =>
+    Effect.gen(function* () {
+      const roomAccess: McpInvocationContext.McpRoomAccess = {
+        roomId: RoomId.make("room:1"),
+        instanceId: RoomMemberInstanceId.make("rmi:1"),
+        allowedFolders: [{ projectId: PROJECT_ID, access: "read-write" }],
+        isScratchZeroFolder: false,
+        boundProjectId: PROJECT_ID,
+        allowMcp: true,
+        allowedTools: null,
+      };
+      const lenderLayer = Layer.mock(IssueService.IssueService)({
+        detail: () => Effect.succeed(detail),
+        linkMetadata: () => Effect.succeed(detail),
+        resolveUrl: () =>
+          Effect.succeed({
+            projectId: PROJECT_ID,
+            tracker: GITHUB,
+            host: "github.com",
+            scope: "acme/secret",
+            key: "1",
+            writable: false,
+          }),
+      });
+      const lenderHarness = yield* makeHarness([], lenderLayer, roomAccess);
+      expect(
+        yield* lenderHarness
+          .call("read_issue", { url: "https://github.com/acme/secret/issues/1" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+
+      const unboundLayer = Layer.mock(IssueService.IssueService)({
+        detail: () => Effect.succeed(detail),
+        linkMetadata: () => Effect.succeed(detail),
+        projectScope: () =>
+          Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
+        resolveUrl: () =>
+          Effect.succeed({
+            projectId: PROJECT_ID,
+            tracker: IssueTrackerKind.make("linear"),
+            host: "linear.app",
+            scope: "ENG",
+            key: "ENG-7",
+            writable: true,
+          }),
+      });
+      const unboundHarness = yield* makeHarness([], unboundLayer, roomAccess);
+      expect(
+        yield* unboundHarness
+          .call("read_issue", { url: "https://linear.app/acme/issue/ENG-7" })
           .pipe(Effect.flip),
       ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
     }),
