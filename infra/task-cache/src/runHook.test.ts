@@ -1,10 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- exercises the real native runner and local HTTP collector.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
+
+// install-ci.ts serves only the maintainer repository, whose cache endpoint lives in this file.
+const hasProjectCacheConfig = NodeFS.existsSync(
+  NodePath.join(import.meta.dirname, "../../../.task-cache.json"),
+);
 
 it("rejects invalid setup credentials before installing anything and never prints the token", async () => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-setup-"));
@@ -22,6 +28,7 @@ it("rejects invalid setup credentials before installing anything and never print
           env: {
             ...process.env,
             HOME: home,
+            USERPROFILE: home,
             N9_CACHE_SETUP_URL: `http://127.0.0.1:${address.port}/projects/test`,
             N9_CACHE_SETUP_NAME: "maria",
             N9_CACHE_SETUP_TOKEN: token,
@@ -57,7 +64,7 @@ it("installs without masking .profile and configures CI through bash", async () 
   const run = (args: string[], env: NodeJS.ProcessEnv) =>
     new Promise<string>((resolve, reject) => {
       const child = NodeChildProcess.spawn(args[0]!, args.slice(1), {
-        env: { ...process.env, ...env, HOME: home, NODE_OPTIONS: "" },
+        env: { ...process.env, ...env, HOME: home, USERPROFILE: home, NODE_OPTIONS: "" },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let output = "";
@@ -96,23 +103,30 @@ it("installs without masking .profile and configures CI through bash", async () 
     expect(await NodeFSP.readFile(NodePath.join(home, ".profile"), "utf8")).toContain(
       "EXISTING_PROFILE=preserved",
     );
-    const githubEnv = NodePath.join(home, "github-env");
-    await run([process.execPath, NodePath.join(import.meta.dirname, "../scripts/install-ci.ts")], {
-      N9_TASK_CACHE_READ_TOKEN: "read-only-fixture-token-01234567890123456789",
-      GITHUB_REPOSITORY: "pingdotgg/n9code",
-      GITHUB_ACTIONS: "true",
-      GITHUB_ENV: githubEnv,
-      RUNNER_TEMP: home,
-    });
-    const values = await NodeFSP.readFile(githubEnv, "utf8");
-    expect(values).not.toContain("\nNODE_OPTIONS=");
-    const bashEnv = values
-      .split("\n")
-      .find((line) => line.startsWith("BASH_ENV="))
-      ?.slice(9);
-    const output = await run(["bash", "-c", 'printf "%s" "$NODE_OPTIONS"'], { BASH_ENV: bashEnv });
-    expect(output).toContain("--import=file:");
-    expect(output).toContain("/infra/task-cache/src/preload.mjs");
+    if (hasProjectCacheConfig) {
+      const githubEnv = NodePath.join(home, "github-env");
+      await run(
+        [process.execPath, NodePath.join(import.meta.dirname, "../scripts/install-ci.ts")],
+        {
+          N9_TASK_CACHE_READ_TOKEN: "read-only-fixture-token-01234567890123456789",
+          GITHUB_REPOSITORY: "pingdotgg/n9code",
+          GITHUB_ACTIONS: "true",
+          GITHUB_ENV: githubEnv,
+          RUNNER_TEMP: home,
+        },
+      );
+      const values = await NodeFSP.readFile(githubEnv, "utf8");
+      expect(values).not.toContain("\nNODE_OPTIONS=");
+      const bashEnv = values
+        .split("\n")
+        .find((line) => line.startsWith("BASH_ENV="))
+        ?.slice(9);
+      const output = await run(["bash", "-c", 'printf "%s" "$NODE_OPTIONS"'], {
+        BASH_ENV: bashEnv,
+      });
+      expect(output).toContain("--import=file:");
+      expect(output).toContain("/infra/task-cache/src/preload.mjs");
+    }
     await NodeFSP.rm(NodePath.join(home, ".local/share/n9-task-cache/preload.mjs"));
     const missing = await run(["bash", "-c", `node -e 'console.log("missing preload is safe")'`], {
       BASH_ENV: NodePath.join(home, ".config/n9-task-cache/env"),

@@ -65,8 +65,16 @@ if (process.argv.includes("--uninstall")) {
   process.exit(0);
 }
 
-const { endpoint: defaultEndpoint } = JSON.parse(
-  await NodeFSP.readFile(NodePath.join(root, ".task-cache.json"), "utf8"),
+// Forks have no project cache config; they must pass N9_CACHE_SETUP_URL instead.
+const defaultEndpoint: string | undefined = await NodeFSP.readFile(
+  NodePath.join(root, ".task-cache.json"),
+  "utf8",
+).then(
+  (text) => JSON.parse(text).endpoint,
+  (error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  },
 );
 let credentials: Record<string, { name: string; token: string }> = {};
 try {
@@ -84,7 +92,7 @@ const prompt = NodeReadlinePromises.createInterface({
   input: process.stdin,
   output: process.stdout,
 });
-let endpoint = process.env.N9_CACHE_SETUP_URL || defaultEndpoint;
+let endpoint = process.env.N9_CACHE_SETUP_URL || defaultEndpoint || "";
 let name = process.env.N9_CACHE_SETUP_NAME || credentials[endpoint]?.name;
 let token = process.env.N9_CACHE_SETUP_TOKEN || credentials[endpoint]?.token;
 const initialEndpoint = endpoint;
@@ -137,6 +145,7 @@ try {
 }
 if (!name || !token || !/^[a-z0-9-]{1,64}$/.test(name) || token.length < 32)
   throw new Error("A valid developer name and credential token are required.");
+if (!endpoint) throw new Error("Set N9_CACHE_SETUP_URL: this repository has no .task-cache.json.");
 const url = new URL(endpoint);
 if (
   (url.protocol !== "https:" &&
