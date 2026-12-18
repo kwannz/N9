@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@n9tools/shared/HostProcess";
@@ -731,6 +732,91 @@ describe("ssh tunnel scripts", () => {
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
+
+  it.effect("fails at once when sshd refuses port forwarding", () =>
+    Effect.gen(function* () {
+      const refusal = "channel 2: open failed: administratively prohibited: open failed\r\n";
+      let tunnelKilled = false;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.succeed(
+          commandArgs(command).includes("-N")
+            ? {
+                ...makeRunningProcess(() => {
+                  tunnelKilled = true;
+                }),
+                stderr: Stream.make(new TextEncoder().encode(refusal)),
+              }
+            : makeSuccessfulProcess('{"remotePort":3773}\n'),
+        ),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        // The TestClock never advances, so the 20s readiness timeout cannot fire here.
+        const result = yield* Effect.result(
+          manager.ensureEnvironment({
+            alias: "devbox",
+            hostname: "devbox",
+            username: null,
+            port: null,
+          }),
+        );
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result)) {
+          assert.instanceOf(result.failure, SshCommandError);
+          assert.include(result.failure.message, "devbox refuses SSH port forwarding");
+          assert.include(result.failure.message, "AllowTcpForwarding local");
+        }
+        assert.isTrue(tunnelKilled);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  describe("classifyTunnelStderr", () => {
+    const refusalLine = (channel: number) =>
+      `channel ${channel}: open failed: administratively prohibited: open failed`;
+
+    it("classifies the real sshd refusal line", () => {
+      assert.equal(
+        SshTunnel.classifyTunnelStderr(
+          "channel 2: open failed: administratively prohibited: open failed\r\n",
+        ),
+        "forwardingRefused",
+      );
+      assert.isNull(SshTunnel.classifyTunnelStderr(""));
+      assert.isNull(
+        SshTunnel.classifyTunnelStderr(
+          "channel 2: open failed: connect failed: Connection refused",
+        ),
+      );
+    });
+
+    it("classifies any stderr that contains a refusal line", () => {
+      fc.assert(
+        fc.property(fc.string(), fc.nat(), fc.string(), (before, channel, after) => {
+          const stderr = `${before}\n${refusalLine(channel)}\r\n${after}`;
+          return SshTunnel.classifyTunnelStderr(stderr) === "forwardingRefused";
+        }),
+      );
+    });
+
+    it("does not classify stderr without a refusal line", () => {
+      fc.assert(
+        fc.property(
+          fc.string().filter((text) => !text.includes("administratively prohibited")),
+          (stderr) => SshTunnel.classifyTunnelStderr(stderr) === null,
+        ),
+      );
+    });
+  });
 
   it.effect.each([
     {
