@@ -15049,7 +15049,7 @@
   "867aad9fa51d58df": "Skonfiguruj wszystkie",
   "dc4d16fb9889cc47": "Zaloguj się do NOEXP, aby od razu zacząć czatować.",
   "31738fcb40c2da31": "Utwórz konto NOEXP",
-  "ae4e1b8ecd58440b": "Zaloguj się lub utwórz konto BerserkAPI; N9 skonfiguruje za Ciebie Codex i N9 Harness.",
+  "fed7cae7ff8a9da0": "Zaloguj się lub załóż konto BerserkAPI; N9 skonfiguruje za Ciebie Claude Code, Codex i N9 Harness.",
   "540fe76da16e96ad": "Lub użyj agentów, którzy są już na tym komputerze",
   "d45aa3e45e1f98e3": [
     "Sprawdzanie ",
@@ -18257,7 +18257,7 @@
   "364094e9d4baef48": "Wpisz adres https:// bez ścieżki.",
   "998379d5e3e4de29": "Opcjonalnie: certyfikat główny PEM zaufany tylko dla tej bramy",
   "74c6fceb11c5aad6": "Certyfikat CA bramy",
-  "ab8cf739d3c4db6c": ["Skonfigurowano Codex i N9 Harness z ", ["models"], "."],
+  "bd1cb3beea6a4762": ["Skonfigurowano Claude Code, Codex i N9 Harness z ", ["models"], "."],
   "f9808ed6776e5b04": "Prefiks statyczny",
   "902116e86a4329e5": "Prefiks semantyczny",
   "696d4f99ef8a6902": "Niestandardowe instrukcje",

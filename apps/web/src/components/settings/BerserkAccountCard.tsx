@@ -373,7 +373,7 @@ export function BerserkAccountCard({
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
       {configured ? (
         <div className="text-xs text-muted-foreground">
-          {gt`Set up Codex and N9 Harness with ${{ models: configured.join(", ") }}.`}
+          {gt`Set up Claude Code, Codex and N9 Harness with ${{ models: configured.join(", ") }}.`}
         </div>
       ) : null}
     </SettingsGroup>

@@ -784,7 +784,8 @@ function AgentsSection({
           <div className="space-y-2 py-1">
             <p className="text-sm text-foreground">
               <T>
-                Sign in or create a BerserkAPI account; N9 sets up Codex and N9 Harness for you.
+                Sign in or create a BerserkAPI account; N9 sets up Claude Code, Codex and N9 Harness
+                for you.
               </T>
             </p>
             {canManageProviders ? (

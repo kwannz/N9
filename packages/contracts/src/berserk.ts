@@ -9,8 +9,11 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 
-/** 灰度网关（Caddy 内部 CA 签发的 IP 证书）；正式域名就绪后改这里。 */
-export const BERSERK_DEFAULT_GATEWAY_ORIGIN = "https://35.220.233.163";
+/**
+ * 公开域名。测试网关等其他地址只由用户在卡片「网关」里填写，登录后保存在 N9 Harness 实例中；
+ * 本仓库公开，源码与默认配置里不放任何测试网关地址。
+ */
+export const BERSERK_DEFAULT_GATEWAY_ORIGIN = "https://api.berserkapi.com";
 /** 余额低于该值（人民币元）时客户端提示充值；网关本身不提供阈值。 */
 export const BERSERK_LOW_BALANCE_CNY = 10;
 const BERSERK_TOP_UP_PATH = "/purchase";

@@ -1,7 +1,7 @@
 // 职责：把 BerserkAPI 网关的「地址 + N9 Key + 模型 + 可选 CA 文件」纯映射成提供方实例，并给出合并、停用与回读规则。
 // 边界：纯函数，不触网络、文件与设置存储；BerserkAccount 负责取数与落盘。
-// 不变量：只写 berserk-t4 / berserk-codex（与 noexp-* 及用户自建 id 不相交），且只指向 v2 已提供的 `/v1`；
-// v2 恢复 Anthropic 入口（用户决定 2）之前不写 Claude Code 实例；重复合并幂等；唯一密钥是 N9 Key；CA 只以文件路径进入环境变量。
+// 不变量：只写 berserk-t4 / berserk-codex / berserk-claude（与 noexp-* 及用户自建 id 不相交）；前两个走 `/v1`，
+// Claude Code 走 `<origin>/anthropic`；N9 Harness 恒排第一；重复合并幂等；唯一密钥是 N9 Key；CA 只以文件路径进入环境变量。
 import {
   BERSERK_HARNESS_INSTANCE_ID,
   BERSERK_INSTANCE_ID_PREFIX,
@@ -29,11 +29,13 @@ export const BERSERK_FALLBACK_MODELS: ReadonlyArray<DiscoveredRelayModel> = [
   { id: "deepseek-v4.1-flash" },
 ];
 
+const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const CODEX = ProviderDriverKind.make("codex");
 const T4 = ProviderDriverKind.make("t4");
 
 export const BERSERK_INSTANCE_IDS = {
   codex: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}codex`),
+  claude: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}claude`),
   t4: BERSERK_HARNESS_INSTANCE_ID,
 } as const;
 
@@ -46,6 +48,8 @@ export interface BerserkAccess {
 }
 
 export const berserkOpenAiBaseUrl = (origin: string): string => `${origin}/v1`;
+/** Claude Code 自己补 `/v1/messages`，v2 在 `/anthropic/v1/messages` 提供 Anthropic 兼容入口。 */
+const berserkAnthropicBaseUrl = (origin: string): string => `${origin}/anthropic`;
 
 const plain = (name: string, value: string): ProviderInstanceEnvironmentVariable => ({
   name,
@@ -60,6 +64,10 @@ const secret = (name: string, value: string): ProviderInstanceEnvironmentVariabl
 
 /** 每次登录都会整体改写的变量；其余用户自加的变量保留。 */
 export const BERSERK_MANAGED_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set([
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
   "OPENAI_BASE_URL",
   "OPENAI_API_KEY",
   "NODE_EXTRA_CA_CERTS",
@@ -73,7 +81,7 @@ const customModels = (models: ReadonlyArray<DiscoveredRelayModel>): CustomModelS
       : model.id,
   );
 
-/** N9 Harness 与 Codex 两个实例（顺序即客户端默认选中顺序）；没有模型时返回空表（调用方据此报错，不写半套配置）。 */
+/** N9 Harness、Codex、Claude Code 三个实例（顺序即客户端默认选中顺序）；没有模型时返回空表（调用方据此报错，不写半套配置）。 */
 export function buildBerserkInstances(
   access: BerserkAccess,
 ): ReadonlyArray<readonly [ProviderInstanceId, ProviderInstanceConfig]> {
@@ -112,6 +120,22 @@ export function buildBerserkInstances(
             : [plain("CODEX_CA_CERTIFICATE", access.caFilePath)]),
         ],
         config: { setupMode: "existing", customModels: models },
+      },
+    ],
+    [
+      BERSERK_INSTANCE_IDS.claude,
+      {
+        driver: CLAUDE,
+        displayName: BERSERK_DISPLAY_NAME,
+        enabled: true,
+        // Same shape as the NOEXP Claude Code instance; the adapter pins subagent models to the selection.
+        environment: [
+          plain("ANTHROPIC_BASE_URL", berserkAnthropicBaseUrl(access.origin)),
+          secret("ANTHROPIC_AUTH_TOKEN", access.apiKey),
+          plain("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+          ...nodeCa,
+        ],
+        config: { customModels: models },
       },
     ],
   ];

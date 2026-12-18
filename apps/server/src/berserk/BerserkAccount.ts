@@ -1,4 +1,4 @@
-// 职责：BerserkAPI 账号：邮箱验证码注册、登录（含两步验证）后复用或新建名为「N9」的 Key，配置两个 berserk-* 实例；退出只停用；读人民币余额（缓存 60s）。
+// 职责：BerserkAPI 账号：邮箱验证码注册、登录（含两步验证）后复用或新建名为「N9」的 Key，配置三个 berserk-* 实例（N9 Harness、Codex、Claude Code）；退出只停用；读人民币余额（缓存 60s）。
 // 余额为 0 的新账号 /v1/models 被拒时用固定模型表写实例；status 恒给出不带地址登录时实际使用的网关。
 // 边界：网关 HTTP 与 CA 文件只在这里；映射与合并规则在 berserkInstances.ts；模型探测复用 relayModelDiscovery。
 // 不变量：密码/JWT 只活在本次调用内存、拿到 Key 后总会注销 JWT；只新建、从不删除网关 Key；自签 CA 只加给发往该网关的请求，

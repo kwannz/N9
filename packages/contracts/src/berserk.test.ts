@@ -21,7 +21,7 @@ const harness = (baseUrl: unknown, enabled: boolean): ProviderInstanceConfig => 
 const originArb = fc
   .tuple(
     fc.constantFrom("https", "http"),
-    fc.constantFrom("35.220.233.163", "gw.example", "localhost", "127.0.0.1", "api.test"),
+    fc.constantFrom("203.0.113.7", "gw.example", "localhost", "127.0.0.1", "api.test"),
     fc.option(fc.integer({ min: 1, max: 65535 }), { nil: undefined }),
   )
   .map(([scheme, host, port]) => `${scheme}://${host}${port === undefined ? "" : `:${port}`}`)
