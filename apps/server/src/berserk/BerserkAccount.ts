@@ -37,7 +37,7 @@ import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { Agent, fetch as undiciFetch } from "undici";
+import type * as Undici from "undici";
 
 import * as ServerConfig from "../config.ts";
 import { noexpMonthSpend } from "../noexp/noexpInstances.ts";
@@ -47,6 +47,7 @@ import {
   redactRelayCredentials,
   relayInstanceCredentialSource,
 } from "../provider/relayModelDiscovery.ts";
+import { loadUndici } from "../outboundHttp.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   BERSERK_FALLBACK_MODELS,
@@ -227,19 +228,20 @@ export class BerserkAccount extends Context.Service<
 >()("n9/berserk/BerserkAccount") {}
 
 /** 只给该网关的连接额外信任 `caPem`，系统根证书照常生效；同一证书复用一个连接池。 */
-const caAgents = new Map<string, Agent>();
+const caAgents = new Map<string, Undici.Agent>();
 const caFetch = (caPem: string): typeof globalThis.fetch => {
+  const undici = loadUndici();
   let agent = caAgents.get(caPem);
   if (agent === undefined) {
     for (const stale of caAgents.values()) void stale.close().catch(() => {});
     caAgents.clear();
-    agent = new Agent({ connect: { ca: [...NodeTls.rootCertificates, caPem] } });
+    agent = new undici.Agent({ connect: { ca: [...NodeTls.rootCertificates, caPem] } });
     caAgents.set(caPem, agent);
   }
   const dispatcher = agent;
-  return ((input: Parameters<typeof undiciFetch>[0], init?: Parameters<typeof undiciFetch>[1]) =>
-    undiciFetch(input, { ...init, dispatcher } as Parameters<
-      typeof undiciFetch
+  return ((input: Parameters<typeof Undici.fetch>[0], init?: Parameters<typeof Undici.fetch>[1]) =>
+    undici.fetch(input, { ...init, dispatcher } as Parameters<
+      typeof Undici.fetch
     >[1])) as unknown as typeof globalThis.fetch;
 };
 
