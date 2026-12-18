@@ -24311,5 +24311,17 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "4b4347a583a51a97": "Precisa de você",
+  "0f8bf9c96f5dc5c4": [["count"], " ativas"],
+  "fead2da31d774527": "Nenhum bot ainda",
+  "99231380acfad1a2": "Adicionar bot",
+  "f05f8990250a96a0": [
+    "Todos os bots (+",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ]
 }
