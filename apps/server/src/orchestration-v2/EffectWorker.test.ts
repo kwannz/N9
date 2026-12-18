@@ -51,7 +51,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { executeThreadStop } from "../rooms/RoomStop.ts";
+import { captureThreadStopFence, executeThreadStop } from "../rooms/RoomStop.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const oldSessionId = ProviderSessionId.make("provider-session:effect-worker-restart:old");
@@ -1157,7 +1157,7 @@ it.effect("thread.stop fence still rejects a superseded run or provider session"
   }),
 );
 
-it.effect("thread.stop stale tombstoned thread still revokes MCP access", () =>
+it.effect("thread.stop forces a tombstoned thread whose active run changed", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
@@ -1174,6 +1174,55 @@ it.effect("thread.stop stale tombstoned thread still revokes MCP access", () =>
       VALUES (${threadId}, ${roomId}, 'rmi:tombstoned', '2026-01-01T00:00:00.000Z')
     `;
     const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const forceCalls = yield* Ref.make<ReadonlyArray<unknown>>([]);
+    const revoked: Array<string> = [];
+    let active = true;
+    const outcome = yield* executeThreadStop({
+      fence: {
+        threadId,
+        runId: RunId.make("run:superseded"),
+        providerTurnId: ProviderTurnId.make("turn:superseded"),
+        providerSessionId: ProviderSessionId.make("session:superseded"),
+        roomId,
+        epoch: 1,
+        routeGeneration: 1,
+      },
+      effectId: "effect:thread-stop:tombstoned-stale",
+      threads: {
+        getThreadRecords: () => Effect.sync(() => makeStopRecords(active) as never),
+        dispatch: () =>
+          Ref.update(events, (current) => [...current, "thread.stop"]).pipe(
+            Effect.as({ sequence: 1, storedEvents: [] } as never),
+          ),
+        forceStopThread: (input: unknown) =>
+          Ref.update(forceCalls, (current) => [...current, input]).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                active = false;
+              }),
+            ),
+            Effect.as({ outcome: "killed" as const, sharedWithThreadIds: [] } as never),
+          ),
+      } as never,
+      waitTimeoutMs: 0,
+      mcpRegistry: {
+        revokeThread: (id: ThreadId) =>
+          Effect.sync(() => {
+            revoked.push(String(id));
+          }),
+      } as never,
+    });
+    assert.equal(outcome.status, "forced");
+    assert.deepEqual(yield* Ref.get(events), ["thread.stop"]);
+    const calls = yield* Ref.get(forceCalls);
+    assert.lengthOf(calls, 1);
+    assert.isFalse(Object.prototype.hasOwnProperty.call(calls[0] as never, "runId"));
+    assert.deepEqual(revoked, [String(threadId)]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+it.effect("thread.stop stale fence does not revoke a newer run's MCP access", () =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
     const revoked: Array<string> = [];
     const outcome = yield* executeThreadStop({
       fence: {
@@ -1181,18 +1230,14 @@ it.effect("thread.stop stale tombstoned thread still revokes MCP access", () =>
         runId: RunId.make("run:superseded"),
         providerTurnId,
         providerSessionId: oldSessionId,
-        roomId,
-        epoch: 1,
-        routeGeneration: 1,
       },
-      effectId: "effect:thread-stop:tombstoned-stale",
+      effectId: "effect:thread-stop:stale-revoke",
       threads: {
         getThreadRecords: () => Effect.succeed(makeStopRecords(true) as never),
         dispatch: (command: { readonly type: string }) =>
           Ref.update(events, (current) => [...current, command.type]).pipe(
             Effect.as({ sequence: 1, storedEvents: [] } as never),
           ),
-        forceStopThread: () => Effect.die("stale tombstoned thread must not be force-stopped"),
       } as never,
       mcpRegistry: {
         revokeThread: (id: ThreadId) =>
@@ -1202,11 +1247,177 @@ it.effect("thread.stop stale tombstoned thread still revokes MCP access", () =>
       } as never,
     });
     assert.equal(outcome.status, "stale");
-    assert.deepEqual(yield* Ref.get(events), []);
-    assert.deepEqual(revoked, [String(threadId)]);
-  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+    assert.lengthOf(revoked, 0);
+  }),
 );
 
+it.effect("thread.stop returns unconfirmed when thread records cannot be read", () =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const outcome = yield* executeThreadStop({
+      fence: { threadId, runId, providerTurnId, providerSessionId: oldSessionId },
+      effectId: "effect:thread-stop:unreadable",
+      threads: {
+        getThreadRecords: () => Effect.fail("unreadable records"),
+        dispatch: (command: { readonly type: string }) =>
+          Ref.update(events, (current) => [...current, command.type]).pipe(
+            Effect.as({ sequence: 1, storedEvents: [] } as never),
+          ),
+      } as never,
+    });
+    assert.equal(outcome.status, "unconfirmed");
+    assert.deepEqual(yield* Ref.get(events), []);
+  }),
+);
+
+it.effect("thread.stop stops a queued run after it starts with the same run id", () =>
+  Effect.gen(function* () {
+    const queuedRun = RunId.make("run:fence:queued");
+    const fence = captureThreadStopFence({
+      threadId,
+      records: {
+        thread: { id: threadId, deletedAt: null },
+        runs: [{ id: queuedRun, ordinal: 1, status: "queued" }],
+        providerThreads: [],
+        providerTurns: [],
+      },
+    });
+    assert.equal(fence.runId, queuedRun);
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    let active = true;
+    const outcome = yield* executeThreadStop({
+      fence,
+      effectId: "effect:thread-stop:queued-run",
+      waitTimeoutMs: 0,
+      threads: {
+        getThreadRecords: () =>
+          Effect.sync(
+            () =>
+              ({
+                thread: { id: threadId, deletedAt: null },
+                runs: [{ id: queuedRun, ordinal: 1, status: active ? "running" : "cancelled" }],
+                providerThreads: [
+                  { id: "pt:1", appThreadId: threadId, providerSessionId: oldSessionId },
+                ],
+                providerTurns: [],
+              }) as never,
+          ),
+        dispatch: (command: { readonly type: string }) =>
+          Ref.update(events, (current) => [...current, command.type]).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                active = false;
+              }),
+            ),
+            Effect.as({ sequence: 1, storedEvents: [] } as never),
+          ),
+      } as never,
+    });
+    assert.equal(outcome.status, "stopped");
+    assert.deepEqual(yield* Ref.get(events), ["thread.stop"]);
+  }),
+);
+
+it.effect("thread.stop treats idle subagents as terminal", () =>
+  Effect.gen(function* () {
+    const outcome = yield* executeThreadStop({
+      fence: {
+        threadId,
+        runId,
+        providerTurnId,
+        providerSessionId: oldSessionId,
+      },
+      effectId: "effect:thread-stop:idle-subagent",
+      threads: {
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { id: threadId, deletedAt: null },
+            runs: [{ id: runId, ordinal: 1, status: "cancelled" }],
+            providerThreads: [
+              { id: "pt:1", appThreadId: threadId, providerSessionId: oldSessionId },
+            ],
+            providerTurns: [],
+            subagents: [{ id: "subagent:idle", status: "idle" }],
+          } as never),
+        dispatch: () => Effect.void,
+      } as never,
+    });
+    assert.equal(outcome.status, "terminal");
+  }),
+);
+
+it.effect("thread.stop treats pending background tasks and active turn items as non-terminal", () =>
+  Effect.gen(function* () {
+    const base = makeStopRecords(false);
+    const pendingBackground = yield* executeThreadStop({
+      fence: { threadId, runId, providerTurnId, providerSessionId: oldSessionId },
+      effectId: "effect:thread-stop:pending-background",
+      waitTimeoutMs: 0,
+      threads: {
+        getThreadRecords: () =>
+          Effect.succeed({
+            ...base,
+            providerThreads: [
+              {
+                id: "pt:1",
+                appThreadId: threadId,
+                providerSessionId: oldSessionId,
+                pendingBackgroundTasks: [{ taskId: "task:1", kind: "command" }],
+              },
+            ],
+          } as never),
+        dispatch: () => Effect.void,
+      } as never,
+    });
+    assert.equal(pendingBackground.status, "unconfirmed");
+    const pendingTurnItem = yield* executeThreadStop({
+      fence: { threadId, runId, providerTurnId, providerSessionId: oldSessionId },
+      effectId: "effect:thread-stop:pending-turn-item",
+      waitTimeoutMs: 0,
+      threads: {
+        getThreadRecords: () =>
+          Effect.succeed({
+            ...base,
+            turnItems: [{ id: "turn-item:1", type: "command_execution", status: "pending" }],
+          } as never),
+        dispatch: () => Effect.void,
+      } as never,
+    });
+    assert.equal(pendingTurnItem.status, "unconfirmed");
+  }),
+);
+
+it.effect("thread.stop rejects a superseded turn on the same run", () =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const outcome = yield* executeThreadStop({
+      fence: {
+        threadId,
+        runId,
+        providerTurnId: ProviderTurnId.make("turn:superseded"),
+        providerSessionId: oldSessionId,
+      },
+      effectId: "effect:thread-stop:superseded-turn",
+      threads: {
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { id: threadId, deletedAt: null },
+            runs: [{ id: runId, ordinal: 1, status: "running" }],
+            providerThreads: [
+              { id: "pt:1", appThreadId: threadId, providerSessionId: oldSessionId },
+            ],
+            providerTurns: [{ id: providerTurnId, status: "running", ordinal: 1 }],
+          } as never),
+        dispatch: (command: { readonly type: string }) =>
+          Ref.update(events, (current) => [...current, command.type]).pipe(
+            Effect.as({ sequence: 1, storedEvents: [] } as never),
+          ),
+      } as never,
+    });
+    assert.equal(outcome.status, "stale");
+    assert.deepEqual(yield* Ref.get(events), []);
+  }),
+);
 it.effect("thread.stop with active subagents stays unconfirmed even after force stop", () =>
   Effect.gen(function* () {
     const events = yield* Ref.make<ReadonlyArray<string>>([]);

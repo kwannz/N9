@@ -124,8 +124,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
-import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
-import * as McpGateway from "./mcp/McpGateway.ts";
+import * as McpGatewayRuntime from "./mcp/mcpGatewayRuntime.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
@@ -1404,6 +1403,12 @@ const layerMakeServer = Layer.unwrap(
       ).pipe(Effect.asVoid),
     }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
 
+    // One gateway for the sessions that route through it and the /mcp/up route that serves them.
+    const layerRuntimeServicesWithMcp = McpGatewayRuntime.layerRuntimeWithMcpGateway(
+      layerRuntimeServices,
+      layerPersistence,
+    );
+
     const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
       disableLogger: !config.logWebSocketEvents,
       routerConfig: HTTP_ROUTER_CONFIG,
@@ -1426,14 +1431,7 @@ const layerMakeServer = Layer.unwrap(
 
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
-      // One gateway for the sessions that route through it and the /mcp/up route that serves them.
-      // Built after the runtime services so McpGateway sees the real ThreadAccessPolicyPort.
-      Layer.provideMerge(
-        McpGateway.layer.pipe(
-          Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-        ),
-      ),
-      Layer.provideMerge(layerRuntimeServices),
+      Layer.provideMerge(layerRuntimeServicesWithMcp),
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),

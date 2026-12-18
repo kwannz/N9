@@ -16,6 +16,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { checkRoomProjectAccess, resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
 import {
   IssueLinkFailedError,
   IssueProjectNotFoundError,
@@ -88,15 +89,27 @@ const make = Effect.gen(function* () {
     return thread.value;
   });
 
+  const requireRoomProject = Effect.fn("IssuesToolkit.requireRoomProject")(function* (
+    projectId: ProjectId,
+    options?: { readonly write?: boolean },
+  ) {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const principal = yield* resolveLiveRoomPrincipal(scope);
+    const denial = yield* checkRoomProjectAccess(principal, projectId, options);
+    if (denial !== undefined) return yield* denial;
+  });
+
   /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
   const requireProjectScope = Effect.fn("IssuesToolkit.requireProjectScope")(function* (
     requested: ProjectId | undefined,
     select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
+    options?: { readonly write?: boolean },
   ) {
     // A named project skips the caller's thread, so the capability is checked here too.
     yield* McpInvocationContext.requireMcpCapability("issues");
     const projectId = requested ?? (yield* callerThread())?.projectId;
     if (projectId === undefined) return yield* new IssueProjectRequiredError();
+    yield* requireRoomProject(projectId, options);
     return yield* issues.projectScope(projectId, select).pipe(
       Effect.catchTags({
         IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
@@ -111,15 +124,17 @@ const make = Effect.gen(function* () {
    */
   const resolveTarget = Effect.fn("IssuesToolkit.resolveTarget")(function* (
     input: IssueTargetInput,
+    options?: { readonly write?: boolean },
   ) {
     yield* McpInvocationContext.requireMcpCapability("issues");
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
       const resolved = yield* issues.resolveUrl(input.url, preferred);
+      yield* requireRoomProject(resolved.projectId, options);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
-    const scope = yield* requireProjectScope(input.projectId, { key: input.key });
+    const scope = yield* requireProjectScope(input.projectId, { key: input.key }, options);
     return {
       ...scope,
       key: input.key,
@@ -235,7 +250,11 @@ const make = Effect.gen(function* () {
     ),
     create_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
+        const scope = yield* requireProjectScope(
+          input.projectId,
+          { scope: input.scope },
+          { write: true },
+        );
         const created = yield* issues.create({
           ...scope,
           title: input.title,
@@ -254,14 +273,14 @@ const make = Effect.gen(function* () {
     ),
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const target = yield* resolveTarget(input);
+        const target = yield* resolveTarget(input, { write: true });
         yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
         return identityOf(target);
       }),
     ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const target = yield* resolveTarget(input);
+        const target = yield* resolveTarget(input, { write: true });
         yield* issues.setState({
           ...refOf(target),
           state: input.state,
@@ -273,7 +292,10 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
         const projectId = input.projectId ?? thread.projectId;
-        const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
+        const target: ResolvedTarget = yield* resolveTarget(
+          { ...input, projectId },
+          { write: true },
+        );
         // A project that only lent its tracker to read the issue does not own the link: the
         // asked-for project's issues would never show it.
         if (!target.writable && target.projectId !== projectId) {
@@ -301,10 +323,13 @@ const make = Effect.gen(function* () {
     unlink_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
-        const target = yield* resolveTarget({
-          ...input,
-          projectId: input.projectId ?? thread.projectId,
-        });
+        const target = yield* resolveTarget(
+          {
+            ...input,
+            projectId: input.projectId ?? thread.projectId,
+          },
+          { write: true },
+        );
         const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues

@@ -538,7 +538,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
               ? (params as Readonly<Record<string, unknown>>)
               : {};
           const denial = yield* withPolicy(
-            checkRoomToolCall(name, record, principal, callerThreadId),
+            checkRoomToolCall(name, record, principal, callerThreadId, scope.environmentId),
           );
           if (denial !== undefined) return yield* denial;
           const result = yield* withPolicy(invoke(handle, params));

@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   OrchestratorMcpFailure,
   ProjectId,
   RoomId,
@@ -380,28 +381,161 @@ describe("MCP room access gate", () => {
         "schedule_task",
         "list_scheduled_tasks",
         "delete_scheduled_task",
+        "run_scheduled_task_now",
+        "n9_workflow",
         "n9_dynamic_workflow",
         "n9_thread_handoff",
+        "write_pull_request_guides",
+        "n9_environment_links",
+        "n9_environment_link",
+        "n9_environment_unlink",
+        "n9_theme_set",
         "n9_mcp_servers_read",
-        "n9_mcp_servers_update",
         "n9_mcp_server_update",
       ]) {
-        expectDenied(
-          yield* checkRoomToolCall(tool, { thread: otherRoomThread }, active(), callerThread),
-        );
-      }
-      for (const tool of [
-        "delegate_task",
-        "schedule_task",
-        "list_scheduled_tasks",
-        "delete_scheduled_task",
-        "n9_dynamic_workflow",
-        "n9_thread_handoff",
-        "n9_mcp_servers_read",
-        "n9_mcp_servers_update",
-      ]) {
+        expectDenied(yield* checkRoomToolCall(tool, {}, active(), callerThread));
         assert.isUndefined(yield* checkRoomToolCall(tool, {}, { kind: "unmanaged" }, callerThread));
       }
+    }),
+  );
+
+  it.effect("rejects non-local environmentId for room members", () =>
+    Effect.gen(function* () {
+      const local = EnvironmentId.make("env:local");
+      const remote = EnvironmentId.make("env:remote");
+      assert.isUndefined(
+        yield* checkRoomToolCall("n9_project_list", {}, active(), callerThread, local),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "n9_project_list",
+          { environmentId: local },
+          active(),
+          callerThread,
+          local,
+        ),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "n9_project_list",
+          { environmentId: remote },
+          active(),
+          callerThread,
+          local,
+        ),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall("n9_workflow", {}, { kind: "unmanaged" }, callerThread, local),
+      );
+    }),
+  );
+
+  it.effect(
+    "rejects writes to read-only projects and host write tools without a read-write folder",
+    () =>
+      Effect.gen(function* () {
+        const mixed = active({
+          allowedFolders: [
+            { projectId: projectAllowed, access: "read-write" },
+            { projectId: projectOther, access: "read-only" },
+          ],
+        });
+        expectDenied(
+          yield* checkRoomToolCall(
+            "create_issue",
+            { projectId: projectOther },
+            mixed,
+            callerThread,
+          ),
+        );
+        assert.isUndefined(
+          yield* checkRoomToolCall(
+            "create_issue",
+            { projectId: projectAllowed },
+            mixed,
+            callerThread,
+          ),
+        );
+        const readOnly = active({
+          allowedFolders: [{ projectId: projectAllowed, access: "read-only" }],
+        });
+        expectDenied(yield* checkRoomToolCall("device_open", {}, readOnly, callerThread));
+        assert.isUndefined(yield* checkRoomToolCall("device_open", {}, active(), callerThread));
+        expectDenied(
+          yield* checkRoomToolCall("preview_snapshot", { save: true }, readOnly, callerThread),
+        );
+        assert.isUndefined(
+          yield* checkRoomToolCall("preview_snapshot", { save: true }, active(), callerThread),
+        );
+      }),
+  );
+
+  it.effect("rejects driving unmanaged threads and targets in read-only folders", () =>
+    Effect.gen(function* () {
+      const unmanagedTarget = ThreadId.make("thread:target");
+      const sameRoomTarget = ThreadId.make("thread:same-room");
+      const shells = new Map<
+        ThreadId,
+        { readonly projectId: ProjectId; readonly worktreePath: string | null }
+      >([
+        [unmanagedTarget, { projectId: projectAllowed, worktreePath: "/workspace/allowed/wt" }],
+        [sameRoomTarget, { projectId: projectAllowed, worktreePath: "/workspace/allowed/wt" }],
+      ]);
+      const threadsLayer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+        getThreadShell: (tid: ThreadId) => Effect.succeed(shells.get(tid) ?? null),
+      } as never);
+      const sameRoomPort = {
+        resolveThreadAccess: (threadId: ThreadId) =>
+          Effect.succeed(
+            threadId === sameRoomTarget
+              ? {
+                  kind: "active_room_member" as const,
+                  roomId: roomA,
+                  instanceId: instanceB,
+                  effectiveRuntimeModeCeiling: "approval-required" as const,
+                  allowedFolders: new Map([[projectAllowed, "read-only" as const]]),
+                  isScratchZeroFolder: false,
+                  boundProjectId: projectAllowed,
+                  allowMcp: true,
+                }
+              : { kind: "unmanaged" as const },
+          ),
+      };
+      expectDenied(
+        yield* checkRoomToolCall(
+          "n9_thread_send",
+          { threadId: unmanagedTarget },
+          active(),
+          callerThread,
+        ).pipe(
+          Effect.provide(threadsLayer),
+          Effect.provideService(ThreadAccessPolicyPort, sameRoomPort),
+        ),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "n9_thread_send",
+          { threadId: sameRoomTarget },
+          active({
+            allowedFolders: [{ projectId: projectAllowed, access: "read-only" }],
+          }),
+          callerThread,
+        ).pipe(
+          Effect.provide(threadsLayer),
+          Effect.provideService(ThreadAccessPolicyPort, sameRoomPort),
+        ),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "n9_thread_read",
+          { threadId: sameRoomTarget },
+          active(),
+          callerThread,
+        ).pipe(
+          Effect.provide(threadsLayer),
+          Effect.provideService(ThreadAccessPolicyPort, sameRoomPort),
+        ),
+      );
     }),
   );
 

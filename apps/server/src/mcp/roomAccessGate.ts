@@ -1,8 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Absolute path checks for preview uploads.
 import * as NodePath from "node:path";
 import {
+  type EnvironmentId,
   OrchestratorMcpFailure,
   type ProjectId,
+  type RoomFolderAccessMode,
   type RoomId,
   type RoomMemberInstanceId,
   type ThreadId,
@@ -18,7 +20,7 @@ import {
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import type * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 export type McpRoomFolderGrant = McpInvocationContext.McpRoomFolderGrant;
 export type McpRoomAccess = McpInvocationContext.McpRoomAccess;
@@ -41,10 +43,16 @@ const THREAD_ESCAPE_TOOLS = new Set([
   "schedule_task",
   "list_scheduled_tasks",
   "delete_scheduled_task",
+  "run_scheduled_task_now",
+  "n9_workflow",
   "n9_dynamic_workflow",
   "n9_thread_handoff",
+  "write_pull_request_guides",
+  "n9_environment_links",
+  "n9_environment_link",
+  "n9_environment_unlink",
+  "n9_theme_set",
   "n9_mcp_servers_read",
-  "n9_mcp_servers_update",
   "n9_mcp_server_update",
 ]);
 const PROJECT_MUTATION_TOOLS = new Set([
@@ -85,7 +93,24 @@ const PREVIEW_WRITE_TOOLS = new Set([
   "preview_recording_stop",
   "n9_preview_close",
 ]);
-const WORKFLOW_READ_ACTIONS = new Set(["list", "read", "questions", "hooks", "store"]);
+const HOST_WRITE_TOOLS = new Set(["device_open", "device_close"]);
+const THREAD_DRIVING_TOOLS = new Set([
+  "n9_thread_send",
+  "n9_thread_send_attachments",
+  "n9_queue",
+  "n9_thread_organize",
+  "n9_thread_group",
+  "n9_thread_configure",
+  "n9_thread_interrupt",
+  "n9_thread_force_stop",
+  "n9_pending_request",
+  "n9_workflow_stop",
+]);
+const REQUIRES_READ_WRITE = new Set([
+  ...WRITE_EXTERNAL_TOOLS,
+  ...PREVIEW_WRITE_TOOLS,
+  ...HOST_WRITE_TOOLS,
+]);
 
 const failClosedTombstoned = () => Effect.succeed({ kind: "tombstoned" as const });
 
@@ -171,13 +196,22 @@ const getShell = Effect.fn("mcp.roomAccessGate.getShell")(function* (threadId: T
   return { available: true as const, shell };
 });
 
+const folderAccessFor = (
+  access: McpRoomAccess,
+  projectId: ProjectId,
+): RoomFolderAccessMode | undefined =>
+  access.allowedFolders.find((entry) => entry.projectId === projectId)?.access;
+
 const checkTargetThread = Effect.fn("mcp.roomAccessGate.checkTargetThread")(function* (
   targetThreadId: ThreadId,
   access: McpRoomAccess,
   callerThreadId: ThreadId | undefined,
+  toolName: string,
 ) {
   if (targetThreadId === callerThreadId) return undefined;
+  const driving = THREAD_DRIVING_TOOLS.has(toolName);
   const port = yield* ThreadAccessPolicyPort;
+  let activeSameRoomMember = false;
   if (port !== undefined) {
     const resolution = yield* port
       .resolveThreadAccess(targetThreadId)
@@ -185,9 +219,17 @@ const checkTargetThread = Effect.fn("mcp.roomAccessGate.checkTargetThread")(func
     if (resolution.kind === "tombstoned") {
       return roomDenied("The target thread belongs to a removed room member.");
     }
-    if (resolution.kind === "active_room_member" && resolution.roomId !== access.roomId) {
-      return roomDenied("Cross-room thread access is not allowed.");
+    if (resolution.kind === "active_room_member") {
+      if (resolution.roomId !== access.roomId) {
+        return roomDenied("Cross-room thread access is not allowed.");
+      }
+      activeSameRoomMember = true;
     }
+  }
+  if (driving && !activeSameRoomMember) {
+    return roomDenied(
+      "Room members can only drive their own thread or an active member of the same room.",
+    );
   }
   const loaded = yield* getShell(targetThreadId);
   if (!loaded.available || loaded.shell === null) {
@@ -196,8 +238,39 @@ const checkTargetThread = Effect.fn("mcp.roomAccessGate.checkTargetThread")(func
   if (!threadAllowedIds(access).has(loaded.shell.projectId)) {
     return roomDenied("This room member is not authorized for the target thread's folder.");
   }
+  if (driving && folderAccessFor(access, loaded.shell.projectId) !== "read-write") {
+    return roomDenied("This room member cannot write to the target thread's read-only folder.");
+  }
   return undefined;
 });
+
+export const checkRoomProjectAccess = (
+  principal: McpRoomPrincipal,
+  projectId: ProjectId,
+  options?: { readonly write?: boolean },
+): Effect.Effect<OrchestratorMcpFailure | undefined> => {
+  if (principal.kind === "tombstoned") {
+    return Effect.succeed(roomDenied("The calling room member has been removed."));
+  }
+  if (principal.kind !== "active_room_member") return Effect.undefined;
+  const access = principal.roomAccess;
+  if (!access.allowMcp) {
+    return Effect.succeed(roomDenied("This room member is not allowed to use N9 MCP tools."));
+  }
+  if (access.isScratchZeroFolder || access.allowedFolders.length === 0) {
+    return Effect.succeed(
+      roomDenied("Zero-folder room members cannot access project-scoped resources."),
+    );
+  }
+  const folder = access.allowedFolders.find((entry) => entry.projectId === projectId);
+  if (folder === undefined) {
+    return Effect.succeed(roomDenied("This room member is not authorized for that project."));
+  }
+  if (options?.write === true && folder.access !== "read-write") {
+    return Effect.succeed(roomDenied("This room member has read-only access to that project."));
+  }
+  return Effect.undefined;
+};
 
 const checkWorktreePath = Effect.fn("mcp.roomAccessGate.checkWorktreePath")(function* (
   access: McpRoomAccess,
@@ -282,6 +355,7 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   params: Readonly<Record<string, unknown>>,
   principal: McpRoomPrincipal,
   callerThreadId: ThreadId | undefined,
+  callerEnvironmentId?: EnvironmentId | undefined,
 ): Effect.fn.Return<OrchestratorMcpFailure | undefined> {
   if (principal.kind === "tombstoned") {
     return roomDenied("The calling room member has been removed.");
@@ -292,6 +366,20 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   if (access.allowedTools !== undefined && access.allowedTools !== null) {
     if (access.allowedTools.length === 0 || !access.allowedTools.includes(name)) {
       return roomDenied(`Tool '${name}' is not in this room member's allowedTools.`);
+    }
+  }
+  const environmentTarget = params.environmentId;
+  if (environmentTarget !== undefined && environmentTarget !== null && environmentTarget !== "") {
+    const localEnvironmentId =
+      callerEnvironmentId ??
+      Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext))
+        ?.environmentId;
+    if (
+      typeof environmentTarget !== "string" ||
+      localEnvironmentId === undefined ||
+      environmentTarget !== localEnvironmentId
+    ) {
+      return roomDenied("Room members cannot target another environment.");
     }
   }
   if (THREAD_ESCAPE_TOOLS.has(name)) {
@@ -325,19 +413,19 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
     const denial = yield* checkPreviewUpload(access, params);
     if (denial !== undefined) return denial;
   }
-  if (
-    !hasReadWriteFolder(access) &&
-    (WRITE_EXTERNAL_TOOLS.has(name) || PREVIEW_WRITE_TOOLS.has(name))
-  ) {
+  const requiresReadWrite =
+    REQUIRES_READ_WRITE.has(name) || (name === "preview_snapshot" && params.save === true);
+  if (!hasReadWriteFolder(access) && requiresReadWrite) {
     return roomDenied(`Tool '${name}' requires a read-write room folder.`);
   }
-  if (name === "n9_workflow") {
-    const action = typeof params.action === "string" ? params.action : undefined;
-    if (action === undefined || !WORKFLOW_READ_ACTIONS.has(action)) {
-      if (!hasReadWriteFolder(access)) {
-        return roomDenied("This room member cannot change workflows without a read-write folder.");
-      }
-    }
+  if (
+    requiresReadWrite &&
+    typeof params.projectId === "string" &&
+    !access.allowedFolders.some(
+      (entry) => entry.projectId === params.projectId && entry.access === "read-write",
+    )
+  ) {
+    return roomDenied("This room member has read-only access to that project.");
   }
   const targets = new Set<ThreadId>();
   if (typeof params.threadId === "string") targets.add(params.threadId as ThreadId);
@@ -346,7 +434,7 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   }
   if (typeof params.thread === "string") targets.add(params.thread as ThreadId);
   for (const target of targets) {
-    const denial = yield* checkTargetThread(target, access, callerThreadId);
+    const denial = yield* checkTargetThread(target, access, callerThreadId, name);
     if (denial !== undefined) return denial;
   }
   if (name.startsWith("n9_worktree_")) {

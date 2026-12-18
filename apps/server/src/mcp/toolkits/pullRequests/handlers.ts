@@ -3,6 +3,7 @@ import {
   GitCommandError,
   GitManagerError,
   NonNegativeInt,
+  OrchestratorMcpFailure,
   type ProviderApprovalPushHooks,
   type PullRequestActivity,
   PullRequestListCursors,
@@ -11,6 +12,7 @@ import {
   type PullRequestCheck,
   type PullRequestReviewThread,
   type OrchestrationProjectShell,
+  type ProjectId,
   type PullRequestState,
   type PullRequestWatchUntil,
   type OrchestrationV2ThreadShell,
@@ -57,6 +59,7 @@ import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { checkRoomProjectAccess, resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
   type ListThreadPullRequestsResult,
@@ -267,20 +270,23 @@ function projectForPullRequest(
   projects: ReadonlyArray<OrchestrationProjectShell>,
   target: { readonly host: string; readonly repository: string },
   preferred: OrchestrationProjectShell | undefined,
+  allowedProjectIds?: ReadonlySet<ProjectId>,
 ): OrchestrationProjectShell | undefined {
   // Match the guide service's host-level repository key, including Azure DevOps org/project/_git/repo.
-  const matches = (project: OrchestrationProjectShell) => {
-    const own = pullRequestSyncKey(
-      { projectId: project.id, host: target.host, repository: target.repository, number: 1 },
-      project.repositoryIdentity ?? undefined,
-    );
-    return (
-      own !== null &&
-      ownPullRequestRepositories(project.repositoryIdentity).some(
-        ({ key }) => own.host === key.host && own.repository === key.repository,
-      )
-    );
-  };
+  const matches = (project: OrchestrationProjectShell) =>
+    (allowedProjectIds === undefined || allowedProjectIds.has(project.id)) &&
+    (() => {
+      const own = pullRequestSyncKey(
+        { projectId: project.id, host: target.host, repository: target.repository, number: 1 },
+        project.repositoryIdentity ?? undefined,
+      );
+      return (
+        own !== null &&
+        ownPullRequestRepositories(project.repositoryIdentity).some(
+          ({ key }) => own.host === key.host && own.repository === key.repository,
+        )
+      );
+    })();
   if (preferred !== undefined && matches(preferred)) return preferred;
   return projects.find(matches);
 }
@@ -486,6 +492,51 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
+  const roomDenial = (message: string) =>
+    new OrchestratorMcpFailure({ code: "capability_denied", message });
+
+  const requireRoomProject = Effect.fn("PullRequestsToolkit.requireRoomProject")(function* (
+    projectId: ProjectId,
+    options?: { readonly write?: boolean },
+  ) {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const principal = yield* resolveLiveRoomPrincipal(scope);
+    const denial = yield* checkRoomProjectAccess(principal, projectId, options);
+    if (denial !== undefined) return yield* denial;
+  });
+
+  const resolveRoomTargetProject = Effect.fn("PullRequestsToolkit.resolveRoomTargetProject")(
+    function* (
+      target: { readonly host: string; readonly repository: string },
+      preferred: OrchestrationProjectShell | undefined,
+      options?: { readonly write?: boolean },
+    ) {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const principal = yield* resolveLiveRoomPrincipal(scope);
+      if (principal.kind === "tombstoned") {
+        return yield* roomDenial("The calling room member has been removed.");
+      }
+      if (principal.kind !== "active_room_member") return preferred;
+      const access = principal.roomAccess;
+      if (access.isScratchZeroFolder || access.allowedFolders.length === 0) {
+        return yield* roomDenial("Zero-folder room members cannot access pull requests.");
+      }
+      const allowedIds = new Set(access.allowedFolders.map((folder) => folder.projectId));
+      const known = yield* projects
+        .listShells()
+        .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+      const matched = projectForPullRequest(known, target, preferred, allowedIds);
+      if (matched === undefined) {
+        return yield* roomDenial(
+          "This room member is not authorized for that pull request's repository.",
+        );
+      }
+      const denial = yield* checkRoomProjectAccess(principal, matched.id, options);
+      if (denial !== undefined) return yield* denial;
+      return matched;
+    },
+  );
+
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
   // the one repository the thread works in there.
   const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
@@ -538,6 +589,21 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = input.threadId ?? scope.thread?.threadId;
     if (threadId === undefined) return yield* new PullRequestThreadRequiredError();
+    const principal = yield* resolveLiveRoomPrincipal(scope);
+    if (principal.kind === "tombstoned") {
+      return yield* roomDenial("The calling room member has been removed.");
+    }
+    if (principal.kind === "active_room_member") {
+      const thread = yield* requireThread(PullRequestForgeError, threadId);
+      const project = yield* projectOf(thread, PullRequestForgeError);
+      if (project === undefined) {
+        return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
+      }
+      const denial = yield* checkRoomProjectAccess(principal, project.id, { write: true });
+      if (denial !== undefined) return yield* denial;
+      const resolvedTarget = yield* resolveTarget(input, project);
+      yield* resolveRoomTargetProject(resolvedTarget, project, { write: true });
+    }
     return yield* watches
       .setWatching({ threadId, target: input, watching, until: input.until })
       .pipe(
@@ -561,6 +627,21 @@ const make = Effect.gen(function* () {
     targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+    const principal = yield* resolveLiveRoomPrincipal(scope);
+    if (principal.kind === "tombstoned") {
+      return yield* roomDenial("The calling room member has been removed.");
+    }
+    const roomAccess = principal.kind === "active_room_member" ? principal.roomAccess : undefined;
+    if (roomAccess !== undefined && !roomAccess.allowMcp) {
+      return yield* roomDenial("This room member is not allowed to use N9 MCP tools.");
+    }
+    const allowedIds =
+      roomAccess === undefined
+        ? undefined
+        : new Set(roomAccess.allowedFolders.map((folder) => folder.projectId));
+    if (roomAccess !== undefined && (roomAccess.isScratchZeroFolder || allowedIds!.size === 0)) {
+      return yield* roomDenial("Zero-folder room members cannot access pull requests.");
+    }
     const callerThread =
       scope.thread === undefined
         ? undefined
@@ -568,15 +649,29 @@ const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => null),
             Effect.map((shell) => shell ?? undefined),
           );
-    const known = yield* projects
+    const allKnown = yield* projects
       .listShells()
       .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    const callerProject =
+    const known =
+      allowedIds === undefined
+        ? allKnown
+        : allKnown.filter((project) => allowedIds.has(project.id));
+    const rawCallerProject =
       callerThread === undefined
         ? undefined
         : yield* pullRequests
             .addressedProject(callerThread.projectId)
             .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+    const callerProject =
+      rawCallerProject !== undefined &&
+      (allowedIds === undefined || allowedIds.has(rawCallerProject.id))
+        ? rawCallerProject
+        : allowedIds === undefined
+          ? rawCallerProject
+          : undefined;
+    if (roomAccess !== undefined && rawCallerProject !== undefined && callerProject === undefined) {
+      return yield* roomDenial("This room member is not authorized for its thread's project.");
+    }
     // A pull request named by host and repository builds its URL through the project that holds
     // it, which need not be the caller's.
     const urlProject = (input: PullRequestTargetInput) =>
@@ -588,24 +683,28 @@ const make = Effect.gen(function* () {
           ) ?? callerProject)
         : callerProject;
     return yield* Effect.forEach(targets, (input) =>
-      resolveTarget(input, urlProject(input)).pipe(
-        Effect.map((target) => ({
-          input,
-          target,
-          project: projectForPullRequest(known, target, callerProject),
-          callerProject,
-          failure: null,
-        })),
-        Effect.catch((error) =>
-          Effect.succeed({
+      Effect.gen(function* () {
+        const attempt = yield* resolveTarget(input, urlProject(input)).pipe(
+          Effect.map((target) => ({ ok: true as const, target })),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, failure: error.message })),
+        );
+        if (!attempt.ok) {
+          return {
             input,
             target: null,
             project: undefined,
             callerProject,
-            failure: error.message,
-          }),
-        ),
-      ),
+            failure: attempt.failure,
+          };
+        }
+        const project = projectForPullRequest(known, attempt.target, callerProject, allowedIds);
+        if (roomAccess !== undefined && project === undefined) {
+          return yield* roomDenial(
+            "This room member is not authorized for that pull request's repository.",
+          );
+        }
+        return { input, target: attempt.target, project, callerProject, failure: null };
+      }),
     );
   });
 
@@ -733,11 +832,34 @@ const make = Effect.gen(function* () {
   });
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
+  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
+    input: ThreadPullRequestInput,
+    options?: { readonly write?: boolean },
+  ) {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const principal = yield* resolveLiveRoomPrincipal(scope);
+    if (principal.kind === "tombstoned") {
+      return yield* roomDenial("The calling room member has been removed.");
+    }
+    const roomAccess = principal.kind === "active_room_member" ? principal.roomAccess : undefined;
+    if (roomAccess !== undefined && !roomAccess.allowMcp) {
+      return yield* roomDenial("This room member is not allowed to use N9 MCP tools.");
+    }
+    const allowedIds =
+      roomAccess === undefined
+        ? undefined
+        : new Set(roomAccess.allowedFolders.map((folder) => folder.projectId));
+    if (roomAccess !== undefined && (roomAccess.isScratchZeroFolder || allowedIds!.size === 0)) {
+      return yield* roomDenial("Zero-folder room members cannot access pull requests.");
+    }
     const thread = yield* requireThread(PullRequestForgeError, undefined);
-    const project = yield* projectOf(thread, PullRequestForgeError);
+    let project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
+    }
+    if (roomAccess !== undefined) {
+      const denial = yield* checkRoomProjectAccess(principal, project.id);
+      if (denial !== undefined) return yield* denial;
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
@@ -762,6 +884,22 @@ const make = Effect.gen(function* () {
           : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
+    if (roomAccess !== undefined) {
+      const shells = yield* projects
+        .listShells()
+        .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+      const matched = projectForPullRequest(shells, target, project, allowedIds);
+      if (matched === undefined) {
+        return yield* roomDenial(
+          "This room member is not authorized for that pull request's repository.",
+        );
+      }
+      const denial = yield* checkRoomProjectAccess(principal, matched.id, {
+        write: options?.write === true,
+      });
+      if (denial !== undefined) return yield* denial;
+      project = matched;
+    }
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -955,6 +1093,7 @@ const make = Effect.gen(function* () {
             : {};
         const project = yield* projectOf(thread, PullRequestLinkFailedError);
         const target = yield* resolveTarget(input, project);
+        yield* resolveRoomTargetProject(target, project, { write: true });
         const existing = threadPullRequestsOf(thread).find((link) =>
           threadPullRequestKeysEqual(link, target),
         );
@@ -982,13 +1121,17 @@ const make = Effect.gen(function* () {
     link_pull_requests: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestLinkFailedError, input.threadId);
+        yield* requireRoomProject(thread.projectId, { write: true });
         const targets: Array<ResolvedTarget> = [];
         const invalidUrls: Array<string> = [];
         for (const url of input.urls) {
           const target = yield* resolveTarget({ url }, undefined).pipe(Effect.option);
           if (Option.isNone(target)) invalidUrls.push(url);
-          else if (!targets.some((seen) => threadPullRequestKeysEqual(seen, target.value)))
-            targets.push(target.value);
+          else {
+            yield* resolveRoomTargetProject(target.value, undefined, { write: true });
+            if (!targets.some((seen) => threadPullRequestKeysEqual(seen, target.value)))
+              targets.push(target.value);
+          }
         }
         const links = threadPullRequestsOf(thread);
         const isLinked = (target: ResolvedTarget) =>
@@ -1033,6 +1176,7 @@ const make = Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestUnlinkFailedError, input.threadId);
         const project = yield* projectOf(thread, PullRequestUnlinkFailedError);
         const target = yield* resolveTarget(input, project);
+        yield* resolveRoomTargetProject(target, project, { write: true });
         if (
           !threadPullRequestsOf(thread).some(
             (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
@@ -1069,6 +1213,7 @@ const make = Effect.gen(function* () {
     unlink_pull_requests: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestUnlinkFailedError, input.threadId);
+        yield* requireRoomProject(thread.projectId, { write: true });
         const visible = visibleThreadPullRequests(threadPullRequestsOf(thread));
         const matching = visible.flatMap((link) => {
           const state = link.snapshot?.state;
@@ -1238,6 +1383,7 @@ const make = Effect.gen(function* () {
     pull_request_list: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestForgeError, undefined);
+        yield* requireRoomProject(thread.projectId);
         const listed = yield* pullRequests
           .list({
             projectId: thread.projectId,
@@ -1290,6 +1436,7 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
+        yield* requireRoomProject(project.id, { write: true });
         const cwd = yield* pullRequestCwd(thread, project);
         const create = (
           pushHooks?: Parameters<
@@ -1418,7 +1565,7 @@ const make = Effect.gen(function* () {
             detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, { write: true });
         if (input.title !== undefined || input.body !== undefined) {
           yield* pullRequests
             .update({
@@ -1474,7 +1621,7 @@ const make = Effect.gen(function* () {
             detail: "resolved needs reviewThreadId.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, { write: true });
         const reviewThreadId = input.reviewThreadId;
         if (input.body !== undefined) {
           yield* (
@@ -1514,7 +1661,7 @@ const make = Effect.gen(function* () {
               "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, { write: true });
         const comments = yield* reviewComments(ref, input.comments ?? []);
         yield* pullRequests
           .submitReview({
@@ -1532,7 +1679,7 @@ const make = Effect.gen(function* () {
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, { write: true });
         const stack = input.stack === true ? yield* stackMergeScope(ref, input) : {};
         yield* pullRequests
           .runAction({
@@ -1572,7 +1719,7 @@ const make = Effect.gen(function* () {
     ),
     ci_rerun: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { thread, target, ref } = yield* locate(input);
+        const { thread, target, ref } = yield* locate(input, { write: true });
         const checks = yield* pullRequests
           .rerunChecks({ ...ref, ...(input.check === undefined ? {} : { check: input.check }) })
           .pipe(Effect.mapError(forgeFailure));
