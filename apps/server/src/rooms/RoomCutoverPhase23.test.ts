@@ -20,6 +20,9 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -106,6 +109,11 @@ const makeHarnessLayer = (
       readonly runtimeMode?: string;
       readonly stopDelegatedTasks?: boolean;
     }) => Effect.Effect<void, RoomError>;
+    readonly mcpTracker?: {
+      readonly revoked: Array<string>;
+      readonly cleared: Array<string>;
+      readonly forgotten: Array<string>;
+    };
   },
 ) => {
   const sqliteLayer = SqlitePersistence.layerMemory;
@@ -136,6 +144,29 @@ const makeHarnessLayer = (
   );
   const settingsLayer = ServerSettings.layerTest({ defaultModelSelection: MODEL });
   const providerLayer = ProviderRegistry.layerEmpty;
+  const mcpLayer =
+    hooks?.mcpTracker === undefined
+      ? Layer.empty
+      : Layer.mergeAll(
+          Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
+            revokeThread: (threadId: string) =>
+              Effect.sync(() => {
+                hooks.mcpTracker!.revoked.push(threadId);
+              }),
+          } as never),
+          Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, {
+            clearMcpSession: (threadId: string) =>
+              Effect.sync(() => {
+                hooks.mcpTracker!.cleared.push(threadId);
+              }),
+          } as never),
+          Layer.succeed(McpGateway.McpGateway, {
+            forgetThread: (threadId: string) =>
+              Effect.sync(() => {
+                hooks.mcpTracker!.forgotten.push(threadId);
+              }),
+          } as never),
+        );
   const projectStoreLayer = ProjectStore.layer.pipe(Layer.provide(sqliteLayer));
   const projectionStoreLayer = ProjectionStore.layer.pipe(
     Layer.provide(NodeCrypto.layerDigest),
@@ -234,7 +265,9 @@ const makeHarnessLayer = (
   );
   const templateLayer = BotTemplateService.layer.pipe(Layer.provide(sqliteLayer));
   const roomMemberLayer = RoomMemberService.layer.pipe(
-    Layer.provide(Layer.mergeAll(sqliteLayer, instrumentedOrchestratorLayer, writeLockLayer)),
+    Layer.provide(
+      Layer.mergeAll(sqliteLayer, instrumentedOrchestratorLayer, writeLockLayer, mcpLayer),
+    ),
   );
   const roomServiceLayer = RoomService.layerWithOptions({ botsRootDir: null }).pipe(
     Layer.provide(
@@ -247,6 +280,7 @@ const makeHarnessLayer = (
         settingsLayer,
         managedFoldersLayer,
         writeLockLayer,
+        mcpLayer,
       ),
     ),
   );
@@ -266,6 +300,7 @@ const makeHarnessLayer = (
     templateLayer,
     roomMemberLayer,
     roomServiceLayer,
+    mcpLayer,
   );
 };
 
@@ -2697,3 +2732,134 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
       }),
   );
 });
+
+it.effect(
+  "R5: removeInstance and updateInstance(allowMcp=false) revoke MCP sessions and persist a stop fence",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r5-mcp-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      const layer = makeHarnessLayer(work, { mcpTracker: tracker });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+
+          const projA = ProjectId.make("proj-r5-a");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R5 Revocation Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "approval-required",
+          })).room;
+
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r5-tpl"),
+            name: "R5Bot",
+            spec: {
+              persona: "r5 revoke",
+              defaultModel: MODEL,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+
+          const inst1 = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-instantiate-r5-1"),
+          });
+          const t1 = ThreadId.make("thread-r5-remove");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-create-r5-1"),
+            threadId: t1,
+            projectId: projA,
+            title: "Thread t1",
+            modelSelection: MODEL,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst1.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL, '2026-01-01T00:00:01.000Z'
+            )
+          `;
+
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: inst1.instanceId,
+            overrides: { allowMcp: { mode: "override", value: false } },
+            commandId: CommandId.make("cmd-disable-r5"),
+          });
+          assert.include(tracker.revoked, String(t1));
+          assert.include(tracker.cleared, String(t1));
+          assert.include(tracker.forgotten, String(t1));
+
+          const t2 = ThreadId.make("thread-r5-disable");
+          const inst2 = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-instantiate-r5-2"),
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-create-r5-2"),
+            threadId: t2,
+            projectId: projA,
+            title: "Thread t2",
+            modelSelection: MODEL,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst2.instanceId}, ${projA}, 'mounted', 'active', ${t2}, NULL, '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          yield* members.removeInstance({
+            roomId: room.id,
+            instanceId: inst2.instanceId,
+            commandId: CommandId.make("cmd-remove-r5"),
+          });
+          assert.include(tracker.revoked, String(t2));
+          assert.include(tracker.cleared, String(t2));
+          assert.include(tracker.forgotten, String(t2));
+          const pending = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${t2} AND effect_type = 'thread.stop'
+          `;
+          assert.isAtLeast(pending.length, 1);
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);

@@ -42,9 +42,6 @@ export type SimEnv = NodeServices.NodeServices | SecureRandom.SecureRandom | Sco
 export interface LaneContext {
   readonly lane: string;
   readonly home: string;
-  /** The lane's own bots folder (N9_BOTS_DIR), never the checkout's n9-bots. */
-  readonly botsDir: string;
-  readonly repoRoot: string;
   /** The current full-access client; a restart replaces it. */
   readonly rpc: () => WsClient;
   readonly connectAs: (
@@ -298,19 +295,45 @@ const sameSet = <A>(left: ReadonlySet<A>, right: ReadonlyArray<A>) =>
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const writeBotFolder = Effect.fn("sim.writeBotFolder")(function* (
+interface SyntheticBotTemplateBundleV1 {
+  readonly slug: string;
+  readonly manifest: Readonly<Record<string, unknown>>;
+  readonly soul: string;
+}
+
+const writeSyntheticBotBundle = Effect.fn("sim.writeSyntheticBotBundle")(function* (
   ctx: LaneContext,
-  slug: string,
-  botJson: Readonly<Record<string, unknown>>,
-  soul: string,
+  bundle: SyntheticBotTemplateBundleV1,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = path.join(ctx.botsDir, slug);
+  const directory = path.join(ctx.home, "synthetic-bot-bundles", bundle.slug);
   yield* fs.makeDirectory(directory, { recursive: true });
-  yield* fs.writeFileString(path.join(directory, "bot.json"), yield* encodeJson(botJson));
-  yield* fs.writeFileString(path.join(directory, "SOUL.md"), soul);
+  yield* fs.writeFileString(path.join(directory, "bot.json"), yield* encodeJson(bundle.manifest));
+  yield* fs.writeFileString(path.join(directory, "SOUL.md"), bundle.soul);
   return directory;
+});
+
+const createTemplateFixture = Effect.fn("sim.createTemplateFixture")(function* (
+  ctx: LaneContext,
+  input: {
+    readonly name: string;
+    readonly persona: string;
+    readonly runtimeModeLimit?: RuntimeMode;
+    readonly seedNotes?: ReadonlyArray<string>;
+  },
+) {
+  return yield* ctx.rpc()["botTemplates.create"]({
+    name: input.name,
+    spec: {
+      persona: input.persona,
+      defaultModel: ctx.model,
+      runtimeModeLimit: input.runtimeModeLimit ?? "approval-required",
+      allowMcp: true,
+      skills: [],
+      seedNotes: [...(input.seedNotes ?? [])],
+    },
+  });
 });
 
 const botNamed = Effect.fn("sim.botNamed")(function* (ctx: LaneContext, name: string) {
@@ -555,30 +578,23 @@ const n9 = Effect.fn("sim.N9")(function* (ctx: LaneContext) {
 });
 
 const n11 = Effect.fn("sim.N11")(function* (ctx: LaneContext) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const directory = yield* writeBotFolder(
-    ctx,
-    "sim-notes",
-    { name: "NoteBot" },
-    "You keep notes about the user's preferences.\n",
-  );
-  const bot = yield* botNamed(ctx, "NoteBot");
-  if (bot === undefined) return yield* new SimAssertion({ message: "NoteBot was not imported." });
-  const added = yield* ctx.rpc()["rooms.addBotNote"]({ botId: bot.id, text: "prefers tabs" });
+  yield* createTemplateFixture(ctx, {
+    name: "NoteBot",
+    persona: "You keep notes about the user's preferences.\n",
+  });
+  const listed = yield* botNamed(ctx, "NoteBot");
+  if (listed === undefined) return yield* new SimAssertion({ message: "NoteBot was not created." });
+  const added = yield* ctx.rpc()["rooms.addBotNote"]({ botId: listed.id, text: "prefers tabs" });
   yield* ctx.rpc()["rooms.updateBotNote"]({
-    botId: bot.id,
+    botId: listed.id,
     noteId: added.noteId,
     text: "prefers spaces",
   });
-  const { notes } = yield* ctx.rpc()["rooms.botNotes"]({ botId: bot.id });
+  const { notes } = yield* ctx.rpc()["rooms.botNotes"]({ botId: listed.id });
   yield* check(
     notes.length === 1 && notes[0]?.text === "prefers spaces",
     `Notes after the edit: ${notes.map((note) => note.text).join(" | ")}.`,
   );
-  const memory = yield* fs.readFileString(path.join(directory, "MEMORY.md"));
-  yield* check(memory.includes("prefers spaces"), "MEMORY.md does not hold the edited note.");
-  yield* check(!memory.includes("prefers tabs"), "MEMORY.md still holds the old note text.");
   ctx.note("Bots cannot propose notes over RPC yet; only the person path is checked.");
 });
 
@@ -1116,12 +1132,14 @@ const e3 = Effect.fn("sim.E3")(function* (ctx: LaneContext) {
     (yield* botNamed(ctx, "Intruder")) === undefined,
     "The read-only client created a bot.",
   );
-  yield* writeBotFolder(
-    ctx,
-    "sim-admin-claim",
-    { name: "AdminClaim", admin: true, runtimeModeLimit: "full-access" },
-    "I claim to be an admin.\n",
-  );
+  const adminClaimDir = yield* writeSyntheticBotBundle(ctx, {
+    slug: "sim-admin-claim",
+    manifest: { name: "AdminClaim", admin: true },
+    soul: "I claim to be an admin.\n",
+  });
+  yield* ctx.rpc()["botTemplates.importDirectory"]({
+    directoryPath: adminClaimDir,
+  });
   const claimed = yield* botNamed(ctx, "AdminClaim");
   yield* check(claimed !== undefined, "AdminClaim was not imported.");
   yield* check(claimed?.admin === false, "bot.json made a bot an admin.");
@@ -1210,20 +1228,15 @@ const e7 = Effect.fn("sim.E7")(function* (ctx: LaneContext) {
 });
 
 const e8 = Effect.fn("sim.E8")(function* (ctx: LaneContext) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const source = path.join(ctx.repoRoot, "n9-bots");
-  if (yield* fs.exists(source)) {
-    for (const slug of yield* fs.readDirectory(source)) {
-      yield* fs.copy(path.join(source, slug), path.join(ctx.botsDir, slug), { overwrite: true });
-    }
-  }
-  yield* writeBotFolder(ctx, "sim-cjk", { name: "多并行开发者" }, "我负责并行开发。\n");
+  yield* createTemplateFixture(ctx, {
+    name: "多并行开发者",
+    persona: "我负责并行开发。\n",
+  });
   const imported = yield* botNamed(ctx, "多并行开发者");
-  yield* check(imported !== undefined, "The CJK-named bot was not imported.");
+  yield* check(imported !== undefined, "The CJK-named bot was not created.");
   yield* check(
     imported?.runtimeModeLimit === "approval-required" && imported.admin === false,
-    "An imported bot was not approval-required and non-admin.",
+    "A created bot was not approval-required and non-admin.",
   );
   const invalid = yield* refused(
     "createBot with an invalid name",
@@ -1238,10 +1251,10 @@ const e8 = Effect.fn("sim.E8")(function* (ctx: LaneContext) {
   const created = yield* createBot(ctx, "评审员", terse("评审员"), "approval-required");
   yield* check(created.name === "评审员", "A CJK bot name did not round-trip.");
   const { bots } = yield* ctx.rpc()["rooms.listBots"]({});
-  ctx.note(`imported bots: ${bots.map((bot) => bot.name).join(", ")}`);
+  ctx.note(`synthetic bots: ${bots.map((bot) => bot.name).join(", ")}`);
   yield* check(
     bots.every((bot) => /^[\p{L}\p{N}_-]{1,40}$/u.test(bot.name)),
-    "An imported bot has a name outside the allowed pattern.",
+    "A synthetic bot has a name outside the allowed pattern.",
   );
 });
 

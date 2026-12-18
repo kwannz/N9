@@ -81,7 +81,6 @@ const serverEnv = (input: {
   readonly separator: string;
   readonly bin: string;
   readonly lane: string;
-  readonly botsDir: string;
   readonly extra: Readonly<Record<string, string>>;
 }): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {};
@@ -95,7 +94,6 @@ const serverEnv = (input: {
     .join(input.separator);
   return {
     ...env,
-    N9_BOTS_DIR: input.botsDir,
     N9CODE_DEV_INSTANCE: input.lane,
     N9CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     N9CODE_TELEMETRY_ENABLED: "false",
@@ -275,7 +273,6 @@ export const runLane = Effect.fn("berserkLane.run")(function* (input: LaneInput)
   const hostEnv = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   const laneHome = path.join(NodeOS.tmpdir(), `n9lane-${input.lane}-${process.pid}`);
-  const botsDir = path.join(laneHome, "n9-bots");
 
   const body = Effect.gen(function* () {
     const rawKey = hostEnv.DEEPSEEK_API_KEY?.trim();
@@ -284,14 +281,12 @@ export const runLane = Effect.fn("berserkLane.run")(function* (input: LaneInput)
     }
     const apiKey = Redacted.make(rawKey);
     yield* prepareHome(laneHome);
-    yield* fs.makeDirectory(botsDir, { recursive: true });
     const port = yield* net.reserveLoopbackPort();
     const env = serverEnv({
       host: hostEnv,
       separator: platform === "win32" ? ";" : ":",
       bin: path.join(laneHome, "bin"),
       lane: input.lane,
-      botsDir,
       extra: scenario.serverEnv ?? {},
     });
     const boot = startServer({ repoRoot, home: laneHome, port, env, log: serverLog });
@@ -323,8 +318,6 @@ export const runLane = Effect.fn("berserkLane.run")(function* (input: LaneInput)
     const ctx: LaneContext = {
       lane: input.lane,
       home: laneHome,
-      botsDir,
-      repoRoot,
       rpc: () => client!,
       connectAs: (scopes) =>
         Effect.flatMap(issueToken(laneHome, scopes), (token) =>

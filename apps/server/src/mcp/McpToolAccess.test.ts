@@ -3,8 +3,11 @@ import {
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
+  RoomId,
+  RoomMemberInstanceId,
   RuntimeMode,
   ThreadId,
 } from "@n9tools/contracts";
@@ -21,6 +24,10 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import {
+  ThreadAccessPolicyPort,
+  type ThreadAccessResolution,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
 const supervisedThreadId = ThreadId.make("thread:supervised");
@@ -540,4 +547,68 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
       "reads_as_caller acts as its calling thread",
     );
   }),
+);
+
+it.effect("room member gate rejects disallowed tools through the registered handler layer", () =>
+  Effect.gen(function* () {
+    const roomId = RoomId.make("room:t");
+    const instanceId = RoomMemberInstanceId.make("rmi:t");
+    const projectId = ProjectId.make("project:t");
+    const activeResolution = (
+      allowMcp: boolean,
+      allowedTools: ReadonlyArray<string>,
+    ): ThreadAccessResolution => ({
+      kind: "active_room_member",
+      roomId,
+      instanceId,
+      effectiveRuntimeModeCeiling: "approval-required",
+      allowedFolders: new Map(),
+      isScratchZeroFolder: false,
+      boundProjectId: projectId,
+      allowMcp,
+      allowedTools,
+    });
+    const attempt = (allowedTools: ReadonlyArray<string>, resolution: ThreadAccessResolution) =>
+      McpServer.McpServer.pipe(
+        Effect.flatMap((server) => server.callTool({ name: "reads", arguments: {} })),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...fullAccess,
+          roomMember: true,
+          roomAccess: {
+            roomId,
+            instanceId,
+            allowedFolders: [{ projectId, access: "read-write" }],
+            isScratchZeroFolder: false,
+            boundProjectId: projectId,
+            allowMcp: true,
+            allowedTools,
+          },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        Effect.provideService(ThreadAccessPolicyPort, {
+          resolveThreadAccess: () => Effect.succeed(resolution),
+        }),
+      );
+
+    const tombstoned = yield* attempt(["reads"], {
+      kind: "tombstoned",
+      roomId,
+      instanceId,
+    });
+    expect(JSON.stringify(tombstoned.content)).toContain("removed");
+
+    const blocked = yield* attempt([], activeResolution(true, []));
+    expect(JSON.stringify(blocked.content)).toContain("capability_denied");
+
+    const allowed = yield* attempt(["reads"], activeResolution(true, ["reads"]));
+    expect(JSON.stringify(allowed.content)).toContain("ran");
+  }).pipe(
+    Effect.provide(
+      probeServer(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+        }),
+      ),
+    ),
+  ),
 );

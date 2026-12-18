@@ -8,8 +8,11 @@ import {
   EnvironmentId,
   EventId,
   type OrchestrationV2DomainEvent,
+  ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
+  RoomId,
+  RoomMemberInstanceId,
   type ResolvedMcpServer,
   RunId,
   ThreadId,
@@ -33,6 +36,11 @@ import * as McpGateway from "./McpGateway.ts";
 import * as McpGatewayHttp from "./McpGatewayHttp.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import {
+  ThreadAccessPolicyPort,
+  type ThreadAccessPolicyPortShape,
+  type ThreadAccessResolution,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 // Live clock throughout: the sign-in's expiry and the handler's refresh check must agree.
@@ -223,12 +231,14 @@ const sessions = new Map<string, McpThreadInvocationScope>([
   // Still resolves, but thread A has since been given credential-a.
   ["session-a-old", scopeOf(threadA, "credential-a-old")],
 ]);
+const revokedHints = new Map<string, ThreadId>();
 
 const registry = Layer.succeed(
   McpSessionRegistry.McpSessionRegistry,
   McpSessionRegistry.McpSessionRegistry.of({
     issue: () => Effect.die("unused"),
     resolve: (token) => Effect.succeed(sessions.get(token)),
+    resolveRevokedThread: (token) => Effect.succeed(revokedHints.get(token)),
     touch: () => Effect.void,
     revokeProviderSession: () => Effect.void,
     revokeThread: () => Effect.void,
@@ -284,33 +294,41 @@ const shared = McpGateway.layer.pipe(
 /** The relay as settings currently configure it: these servers, and the Labs switch. */
 const handlerFor = (
   services: Context.Context<McpGateway.McpGateway | McpClientOAuth.McpClientOAuth>,
-  options: { readonly enabled: boolean; readonly servers: ReadonlyArray<ResolvedMcpServer> },
+  options: {
+    readonly enabled: boolean;
+    readonly servers: ReadonlyArray<ResolvedMcpServer>;
+    readonly roomPolicy?: ThreadAccessPolicyPortShape;
+  },
 ) =>
   Effect.acquireRelease(
-    Effect.sync(() =>
-      HttpRouter.toWebHandler(
-        McpGatewayHttp.layer.pipe(
-          Layer.provide(Layer.succeedContext(services)),
-          Layer.provide(registry),
-          Layer.provide(projections),
-          Layer.provide(
-            McpSignInNotices.layer.pipe(Layer.provide(Layer.mergeAll(projections, eventSink, ids))),
-          ),
-          Layer.provide(
-            ServerSettings.ServerSettingsService.layerTest({
-              mcpGatewayEnabled: options.enabled,
-              mcpServers: Object.fromEntries(
-                options.servers.map((server) => [
-                  server.name,
-                  { enabled: true, transport: server.transport },
-                ]),
-              ),
-            }),
-          ),
+    Effect.sync(() => {
+      const baseLayer = McpGatewayHttp.layer.pipe(
+        Layer.provide(Layer.succeedContext(services)),
+        Layer.provide(registry),
+        Layer.provide(projections),
+        Layer.provide(
+          McpSignInNotices.layer.pipe(Layer.provide(Layer.mergeAll(projections, eventSink, ids))),
         ),
-        { disableLogger: true },
-      ),
-    ),
+        Layer.provide(
+          ServerSettings.ServerSettingsService.layerTest({
+            mcpGatewayEnabled: options.enabled,
+            mcpServers: Object.fromEntries(
+              options.servers.map((server) => [
+                server.name,
+                { enabled: true, transport: server.transport },
+              ]),
+            ),
+          }),
+        ),
+      );
+      const layer =
+        options.roomPolicy === undefined
+          ? baseLayer
+          : baseLayer.pipe(
+              Layer.provide(Layer.succeed(ThreadAccessPolicyPort, options.roomPolicy)),
+            );
+      return HttpRouter.toWebHandler(layer, { disableLogger: true });
+    }),
     ({ dispose }) => Effect.promise(dispose),
   );
 
@@ -746,5 +764,50 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it.live("refuses room members that are tombstoned or have MCP disabled with 403", () =>
+  Effect.gen(function* () {
+    const { services, route, servers } = yield* setup;
+    yield* route();
+    let resolution: ThreadAccessResolution = {
+      kind: "active_room_member",
+      roomId: RoomId.make("room:gateway-test"),
+      instanceId: RoomMemberInstanceId.make("rmi:gateway-test"),
+      effectiveRuntimeModeCeiling: "approval-required",
+      allowedFolders: new Map<ProjectId, "read-write">([
+        [ProjectId.make("project:gateway-test"), "read-write"],
+      ]),
+      isScratchZeroFolder: false,
+      boundProjectId: ProjectId.make("project:gateway-test"),
+      allowMcp: true,
+    };
+    const policy: ThreadAccessPolicyPortShape = {
+      resolveThreadAccess: () => Effect.sync(() => resolution),
+    };
+    const { handler } = yield* handlerFor(services, {
+      enabled: true,
+      servers,
+      roomPolicy: policy,
+    });
+    assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 200);
+    resolution = { ...resolution, allowMcp: false };
+    assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 403);
+    resolution = {
+      kind: "tombstoned",
+      roomId: RoomId.make("room:gateway-test"),
+      instanceId: RoomMemberInstanceId.make("rmi:gateway-test"),
+    } as ThreadAccessResolution;
+    assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 403);
+    const token = "session-revoked";
+    revokedHints.set(token, threadA);
+    resolution = {
+      kind: "tombstoned",
+      roomId: RoomId.make("room:gateway-test"),
+      instanceId: RoomMemberInstanceId.make("rmi:gateway-test"),
+    } as ThreadAccessResolution;
+    assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: token })).status, 403);
+    revokedHints.delete(token);
   }).pipe(Effect.scoped),
 );

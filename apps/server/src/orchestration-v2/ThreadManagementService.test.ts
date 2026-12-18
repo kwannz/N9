@@ -11,6 +11,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
   ProviderThreadId,
+  ProviderTurnId,
   ProviderDriverKind,
   ProviderSessionId,
   type OrchestrationV2StoredEvent,
@@ -1365,7 +1366,7 @@ it.effect.each([
             } as unknown as OrchestrationV2ThreadProjection),
           dispatch: (command) =>
             Effect.sync(() => {
-              dispatched.push(command);
+              dispatched.push(command as OrchestrationV2Command);
               return { sequence: 1, storedEvents: [] } as never;
             }),
         }),
@@ -2029,4 +2030,93 @@ it.effect(
         });
       }
     }),
+);
+
+it.effect("Force stop reuses a deterministic commandId and honors explicit commandIds", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:thread-management:deterministic");
+    const runId = RunId.make("run:deterministic");
+    const providerSessionId = ProviderSessionId.make("provider-session:deterministic");
+    const providerThreadId = ProviderThreadId.make("provider-thread:deterministic");
+    const providerTurnId = ProviderTurnId.make("provider-turn:deterministic");
+    const dispatched: Array<OrchestrationV2Command> = [];
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          isLive: () => Effect.succeed(false),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: { id: threadId, deletedAt: null },
+              runs: [
+                {
+                  id: runId,
+                  ordinal: 1,
+                  status: "running",
+                  activeAttemptId: "attempt",
+                  providerThreadId,
+                },
+              ],
+              providerThreads: [{ id: providerThreadId, appThreadId: threadId, providerSessionId }],
+              providerTurns: [
+                {
+                  id: providerTurnId,
+                  providerThreadId,
+                  runAttemptId: "attempt",
+                  status: "running",
+                },
+              ],
+            } as unknown as OrchestrationV2ThreadProjection),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command as OrchestrationV2Command);
+              return { sequence: 1, storedEvents: [] } as never;
+            }),
+        }),
+      ),
+      Layer.provide(
+        Layer.succeed(AgentScope, {
+          ...AgentScope.defaultValue(),
+          kill: () => Effect.succeed(false),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      yield* service.forceStopThread({ threadId, runId });
+      yield* service.forceStopThread({ threadId, runId });
+      expect(dispatched[0]?.commandId).toBe(
+        `server:force-stop:${runId}:${providerTurnId}:${providerSessionId}`,
+      );
+      expect(dispatched[1]?.commandId).toBe(dispatched[0]?.commandId);
+      yield* service.forceStopThread({
+        threadId,
+        runId,
+        commandId: CommandId.make("explicit:force-stop"),
+      });
+      expect(dispatched.at(-1)?.commandId).toBe("explicit:force-stop");
+      const wrongTurn = yield* Effect.flip(
+        service.forceStopThread({
+          threadId,
+          runId,
+          providerTurnId: ProviderTurnId.make("provider-turn:wrong"),
+        }),
+      );
+      expect(wrongTurn.reason).toBe("superseded");
+      const wrongSession = yield* Effect.flip(
+        service.forceStopThread({
+          threadId,
+          runId,
+          providerTurnId,
+          providerSessionId: ProviderSessionId.make("provider-session:wrong"),
+        }),
+      );
+      expect(wrongSession.reason).toBe("superseded");
+    }).pipe(Effect.provide(layerTest));
+  }),
 );

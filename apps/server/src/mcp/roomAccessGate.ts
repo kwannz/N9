@@ -1,0 +1,312 @@
+import {
+  OrchestratorMcpFailure,
+  type ProjectId,
+  type RoomId,
+  type RoomMemberInstanceId,
+  type ThreadId,
+} from "@n9tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+
+import {
+  isRealPathWithinRoot,
+  ThreadAccessPolicyPort,
+  type ThreadAccessPolicyPortShape,
+  type ThreadAccessResolution,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import type * as McpInvocationContext from "./McpInvocationContext.ts";
+
+export type McpRoomFolderGrant = McpInvocationContext.McpRoomFolderGrant;
+export type McpRoomAccess = McpInvocationContext.McpRoomAccess;
+
+export type McpRoomPrincipal =
+  | { readonly kind: "unmanaged" }
+  | {
+      readonly kind: "tombstoned";
+      readonly roomId?: RoomId | undefined;
+      readonly instanceId?: RoomMemberInstanceId | undefined;
+    }
+  | { readonly kind: "active_room_member"; readonly roomAccess: McpRoomAccess };
+
+const THREAD_ESCAPE_TOOLS = new Set([
+  "n9_thread_launch",
+  "n9_thread_import",
+  "create_threads",
+  "n9_worktree_handoff",
+]);
+const PROJECT_MUTATION_TOOLS = new Set([
+  "n9_project_create",
+  "n9_project_update",
+  "n9_project_delete",
+  "n9_project_clone",
+]);
+
+const failClosedTombstoned = () => Effect.succeed({ kind: "tombstoned" as const });
+
+const toRoomAccess = (
+  access: Extract<ThreadAccessResolution, { readonly kind: "active_room_member" }>,
+): McpRoomAccess => ({
+  roomId: access.roomId,
+  instanceId: access.instanceId,
+  allowedFolders: [...access.allowedFolders]
+    .map(([projectId, folderAccess]) => ({ projectId, access: folderAccess }))
+    .sort((left, right) => left.projectId.localeCompare(right.projectId)),
+  isScratchZeroFolder: access.isScratchZeroFolder,
+  boundProjectId: access.boundProjectId,
+  ...(access.scratchDir === undefined ? {} : { scratchDir: access.scratchDir }),
+  allowMcp: access.allowMcp,
+  ...(access.allowedTools === undefined ? {} : { allowedTools: access.allowedTools }),
+});
+
+export const resolveRoomPrincipalForThreadWithPort = Effect.fn(
+  "mcp.roomAccessGate.resolveRoomPrincipalForThreadWithPort",
+)(function* (threadId: ThreadId | undefined, port: ThreadAccessPolicyPortShape | undefined) {
+  if (threadId === undefined || port === undefined) return { kind: "unmanaged" } as const;
+  const resolution = yield* port
+    .resolveThreadAccess(threadId)
+    .pipe(Effect.catchCause(failClosedTombstoned));
+  if (resolution.kind === "unmanaged") return { kind: "unmanaged" } as const;
+  if (resolution.kind === "tombstoned") {
+    const roomId = "roomId" in resolution ? resolution.roomId : undefined;
+    const instanceId = "instanceId" in resolution ? resolution.instanceId : undefined;
+    return {
+      kind: "tombstoned",
+      ...(roomId === undefined ? {} : { roomId }),
+      ...(instanceId === undefined ? {} : { instanceId }),
+    } as const;
+  }
+  return { kind: "active_room_member", roomAccess: toRoomAccess(resolution) } as const;
+});
+
+export const resolveLiveRoomPrincipal = Effect.fn("mcp.roomAccessGate.resolveLiveRoomPrincipal")(
+  function* (scope: McpInvocationContext.McpInvocationScope): Effect.fn.Return<McpRoomPrincipal> {
+    if (scope.thread === undefined) return { kind: "unmanaged" };
+    const port = yield* ThreadAccessPolicyPort;
+    if (port === undefined) {
+      return scope.roomAccess === undefined
+        ? { kind: "unmanaged" }
+        : { kind: "active_room_member", roomAccess: scope.roomAccess };
+    }
+    const resolution = yield* port
+      .resolveThreadAccess(scope.thread.threadId)
+      .pipe(Effect.catchCause(failClosedTombstoned));
+    if (resolution.kind === "unmanaged") return { kind: "unmanaged" };
+    if (resolution.kind === "tombstoned") {
+      const roomId = "roomId" in resolution ? resolution.roomId : undefined;
+      const instanceId = "instanceId" in resolution ? resolution.instanceId : undefined;
+      return {
+        kind: "tombstoned",
+        ...(roomId === undefined ? {} : { roomId }),
+        ...(instanceId === undefined ? {} : { instanceId }),
+      };
+    }
+    return { kind: "active_room_member", roomAccess: toRoomAccess(resolution) };
+  },
+);
+
+const roomDenied = (message: string) =>
+  new OrchestratorMcpFailure({ code: "capability_denied", message });
+
+const projectAllowedIds = (access: McpRoomAccess): ReadonlySet<ProjectId> =>
+  new Set(access.allowedFolders.map((entry) => entry.projectId));
+
+const threadAllowedIds = (access: McpRoomAccess): ReadonlySet<ProjectId> => {
+  const set = new Set(access.allowedFolders.map((entry) => entry.projectId));
+  if (access.isScratchZeroFolder) set.add(access.boundProjectId);
+  return set;
+};
+
+const getShell = Effect.fn("mcp.roomAccessGate.getShell")(function* (threadId: ThreadId) {
+  const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+  if (Option.isNone(threads)) return { available: false as const, shell: null };
+  const shell = yield* threads.value
+    .getThreadShell(threadId)
+    .pipe(Effect.orElseSucceed(() => null));
+  return { available: true as const, shell };
+});
+
+const checkTargetThread = Effect.fn("mcp.roomAccessGate.checkTargetThread")(function* (
+  targetThreadId: ThreadId,
+  access: McpRoomAccess,
+  callerThreadId: ThreadId | undefined,
+) {
+  if (targetThreadId === callerThreadId) return undefined;
+  const port = yield* ThreadAccessPolicyPort;
+  if (port !== undefined) {
+    const resolution = yield* port
+      .resolveThreadAccess(targetThreadId)
+      .pipe(Effect.catchCause(failClosedTombstoned));
+    if (resolution.kind === "tombstoned") {
+      return roomDenied("The target thread belongs to a removed room member.");
+    }
+    if (resolution.kind === "active_room_member" && resolution.roomId !== access.roomId) {
+      return roomDenied("Cross-room thread access is not allowed.");
+    }
+  }
+  const loaded = yield* getShell(targetThreadId);
+  if (!loaded.available || loaded.shell === null) {
+    return roomDenied("The target thread is not available to this room member.");
+  }
+  if (!threadAllowedIds(access).has(loaded.shell.projectId)) {
+    return roomDenied("This room member is not authorized for the target thread's folder.");
+  }
+  return undefined;
+});
+
+const checkWorktreePath = Effect.fn("mcp.roomAccessGate.checkWorktreePath")(function* (
+  access: McpRoomAccess,
+  shell: { readonly projectId: ProjectId; readonly worktreePath: string | null },
+) {
+  if (shell.worktreePath === null) return undefined;
+  if (access.isScratchZeroFolder) {
+    if (
+      access.scratchDir === undefined ||
+      !isRealPathWithinRoot(shell.worktreePath, access.scratchDir)
+    ) {
+      return roomDenied("The thread's worktree is outside this room member's scratch folder.");
+    }
+    return undefined;
+  }
+  const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+  if (Option.isNone(projects)) return roomDenied("Project workspace root is unavailable.");
+  const project = yield* projects.value
+    .getById(shell.projectId)
+    .pipe(Effect.orElseSucceed(() => Option.none()));
+  if (Option.isNone(project)) return roomDenied("The thread's project was not found.");
+  if (!isRealPathWithinRoot(shell.worktreePath, project.value.workspaceRoot)) {
+    return roomDenied("The thread's worktree is outside the allowed project folder.");
+  }
+  return undefined;
+});
+
+export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall")(function* (
+  name: string,
+  params: Readonly<Record<string, unknown>>,
+  principal: McpRoomPrincipal,
+  callerThreadId: ThreadId | undefined,
+): Effect.fn.Return<OrchestratorMcpFailure | undefined> {
+  if (principal.kind === "tombstoned") {
+    return roomDenied("The calling room member has been removed.");
+  }
+  if (principal.kind !== "active_room_member") return undefined;
+  const access = principal.roomAccess;
+  if (!access.allowMcp) return roomDenied("This room member is not allowed to use N9 MCP tools.");
+  if (access.allowedTools !== undefined && access.allowedTools !== null) {
+    if (access.allowedTools.length === 0 || !access.allowedTools.includes(name)) {
+      return roomDenied(`Tool '${name}' is not in this room member's allowedTools.`);
+    }
+  }
+  if (THREAD_ESCAPE_TOOLS.has(name)) {
+    return roomDenied(`Tool '${name}' is not available to room members.`);
+  }
+  if (name === "n9_thread_transfer" && params.action !== "status") {
+    return roomDenied("Room members cannot fork or transfer threads.");
+  }
+  if (PROJECT_MUTATION_TOOLS.has(name)) {
+    return roomDenied(`Tool '${name}' is not available to room members.`);
+  }
+  if (name === "n9_project_read") {
+    const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
+    if (projectId === undefined || !projectAllowedIds(access).has(projectId as ProjectId)) {
+      return roomDenied("This room member is not authorized for that project.");
+    }
+  }
+  const targets = new Set<ThreadId>();
+  if (typeof params.threadId === "string") targets.add(params.threadId as ThreadId);
+  if (typeof params.targetThreadId === "string") {
+    targets.add(params.targetThreadId as ThreadId);
+  }
+  for (const target of targets) {
+    const denial = yield* checkTargetThread(target, access, callerThreadId);
+    if (denial !== undefined) return denial;
+  }
+  if (
+    (name === "n9_thread_list" || name === "n9_thread_search") &&
+    typeof params.projectId === "string" &&
+    !projectAllowedIds(access).has(params.projectId as ProjectId)
+  ) {
+    return roomDenied("This room member is not authorized for that project.");
+  }
+  if (name.startsWith("n9_worktree_")) {
+    const wtTargets =
+      targets.size > 0 ? [...targets] : callerThreadId !== undefined ? [callerThreadId] : [];
+    for (const target of wtTargets) {
+      const loaded = yield* getShell(target);
+      if (!loaded.available || loaded.shell === null) {
+        return roomDenied("The thread's worktree is not available to this room member.");
+      }
+      const worktreeDenial = yield* checkWorktreePath(access, loaded.shell);
+      if (worktreeDenial !== undefined) return worktreeDenial;
+    }
+  }
+  return undefined;
+});
+
+export const filterRoomToolResult = Effect.fn("mcp.roomAccessGate.filterRoomToolResult")(function* (
+  name: string,
+  result: unknown,
+  principal: McpRoomPrincipal,
+): Effect.fn.Return<unknown> {
+  if (principal.kind !== "active_room_member") return result;
+  if (result === null || typeof result !== "object") return result;
+  const access = principal.roomAccess;
+  if (name === "n9_project_list") {
+    const page = result as { readonly projects?: ReadonlyArray<{ readonly id: ProjectId }> };
+    if (!Array.isArray(page.projects)) return result;
+    const allowed = projectAllowedIds(access);
+    return {
+      ...page,
+      projects: page.projects.filter((project) => allowed.has(project.id)),
+    };
+  }
+  if (name === "n9_thread_list" || name === "n9_thread_search") {
+    const items =
+      name === "n9_thread_list"
+        ? ((
+            result as {
+              readonly threads?: ReadonlyArray<{
+                readonly threadId: ThreadId;
+                readonly projectId: ProjectId;
+              }>;
+            }
+          ).threads ?? [])
+        : ((
+            result as {
+              readonly matches?: ReadonlyArray<{
+                readonly threadId: ThreadId;
+                readonly projectId: ProjectId;
+              }>;
+            }
+          ).matches ?? []);
+    const kept = yield* Effect.forEach(items, (item) =>
+      threadVisible(item.threadId, item.projectId, access).pipe(
+        Effect.map((visible) => (visible ? item : undefined)),
+      ),
+    );
+    const visible = kept.filter((item): item is (typeof items)[number] => item !== undefined);
+    return name === "n9_thread_list"
+      ? { ...(result as object), threads: visible, total: visible.length }
+      : { ...(result as object), matches: visible };
+  }
+  return result;
+});
+
+const threadVisible = Effect.fn("mcp.roomAccessGate.threadVisible")(function* (
+  threadId: ThreadId,
+  projectId: ProjectId | undefined,
+  access: McpRoomAccess,
+) {
+  if (projectId !== undefined && !threadAllowedIds(access).has(projectId)) return false;
+  const port = yield* ThreadAccessPolicyPort;
+  if (port === undefined) return true;
+  const resolution = yield* port
+    .resolveThreadAccess(threadId)
+    .pipe(Effect.catchCause(failClosedTombstoned));
+  if (resolution.kind === "tombstoned") return false;
+  if (resolution.kind === "active_room_member" && resolution.roomId !== access.roomId) {
+    return false;
+  }
+  return true;
+});

@@ -16,6 +16,7 @@ import {
   ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
+  RoomId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -147,6 +148,18 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
+  Schema.Struct({
+    type: Schema.Literal("thread.stop"),
+    runId: Schema.optional(RunId),
+    providerTurnId: Schema.optional(ProviderTurnId),
+    providerSessionId: Schema.optional(ProviderSessionId),
+    roomId: Schema.optional(RoomId),
+    epoch: Schema.optional(NonNegativeInt),
+    routeGeneration: Schema.optional(NonNegativeInt),
+    stopDelegatedTasks: Schema.optional(Schema.Boolean),
+    reason: Schema.optional(Schema.String),
+    forceAfterMs: Schema.optional(NonNegativeInt),
+  }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -162,6 +175,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-content.purge",
   "thread-title.generate",
   "delegated-tasks.stop",
+  "thread.stop",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -311,6 +325,9 @@ type EffectRow = {
 };
 
 const encodeRequest = Schema.encodeSync(Schema.fromJsonString(OrchestrationEffectRequestV2));
+
+export const encodeOrchestrationEffectRequestV2 = (request: OrchestrationEffectRequestV2): string =>
+  encodeRequest(request);
 const decodeRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationEffectRequestV2),
 );

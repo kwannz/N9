@@ -1,1 +1,0 @@
-补充确认 (监督方再次提醒): WS-4 已终审签收, 我即将合入集成基线。之前发你的跨切片预警仍有效, 请回执确认已纳入实现: 你的 accounts_hot.sql 热路径列表查询 (ListSchedulableAccountsByGroupAndPlatform / GetAccountWithProxyAndGroups) 对 ProxyID != nil 的账号必须 LEFT JOIN proxies 水合 Account.Proxy (含 status 与 expires_at) —— 否则与 WS-4 的 openAIBoundProxyBindingVetoReason 组合后绑定代理账号 100% 被否决 → 全局 503。在你的最终报告中注明这一点及 SQL 片段。

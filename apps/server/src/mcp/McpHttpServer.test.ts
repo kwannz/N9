@@ -14,6 +14,8 @@ import {
   PreviewTabId,
   ProjectId,
   ProviderInstanceId,
+  RoomId,
+  RoomMemberInstanceId,
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
@@ -67,6 +69,10 @@ import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import {
+  ThreadAccessPolicyPort,
+  type ThreadAccessResolution,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
@@ -2351,3 +2357,106 @@ describe("dynamic workflow visibility with built-in default instances", () => {
     }),
   );
 });
+
+it.effect(
+  "refuses room member MCP credentials with 403 when tombstoned, MCP disabled, or revoked",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const roomThread = ThreadId.make("thread:room-access-gate");
+        const roomId = RoomId.make("room:access-gate");
+        const instanceId = RoomMemberInstanceId.make("rmi:access-gate");
+        const projectId = ProjectId.make("project:access-gate");
+        const activeResolution = (allowMcp: boolean): ThreadAccessResolution => ({
+          kind: "active_room_member",
+          roomId,
+          instanceId,
+          effectiveRuntimeModeCeiling: "approval-required",
+          allowedFolders: new Map([[projectId, "read-write"]]),
+          isScratchZeroFolder: false,
+          boundProjectId: projectId,
+          allowMcp,
+        });
+        let resolution: ThreadAccessResolution = {
+          kind: "tombstoned",
+          roomId,
+          instanceId,
+        };
+        let tokenValid = true;
+        let revokedHint: ThreadId | undefined = roomThread;
+        const threadScope: McpInvocationContext.McpInvocationScope = {
+          environmentId,
+          requestNamespace: "provider-session-room",
+          thread: {
+            threadId: roomThread,
+            providerSessionId: "provider-session-room",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const registryLayer = Layer.succeed(
+          McpSessionRegistry.McpSessionRegistry,
+          McpSessionRegistry.McpSessionRegistry.of({
+            issue: () => Effect.die("unused"),
+            resolve: (token: string) =>
+              Effect.succeed(
+                token === "room-token" && tokenValid
+                  ? (threadScope as McpInvocationContext.McpThreadInvocationScope)
+                  : undefined,
+              ),
+            resolveRevokedThread: (token: string) =>
+              Effect.succeed(token === "room-token" ? revokedHint : undefined),
+            touch: () => Effect.void,
+            revokeProviderSession: () => Effect.void,
+            revokeThread: () => Effect.void,
+            revokeAll: Effect.void,
+          }),
+        );
+        const serverLayer = McpHttpServer.layerMcpTransport(Layer.empty).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provideMerge(
+            Layer.succeed(ThreadAccessPolicyPort, {
+              resolveThreadAccess: () => Effect.sync(() => resolution),
+            }),
+          ),
+          Layer.provide(registryLayer),
+        );
+        yield* HttpRouter.serve(serverLayer, {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(Layer.build);
+        const httpClient = yield* HttpClient.HttpClient;
+        const initialize = () =>
+          httpClient.post("/mcp", {
+            headers: {
+              accept: "application/json, text/event-stream",
+              authorization: "Bearer room-token",
+            },
+            body: HttpBody.text(
+              `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp-test","version":"1.0.0"}}}`,
+              "application/json",
+            ),
+          });
+
+        resolution = activeResolution(true);
+        expect((yield* initialize()).status).toBe(200);
+        resolution = activeResolution(false);
+        expect((yield* initialize()).status).toBe(403);
+        resolution = { kind: "tombstoned", roomId, instanceId };
+        expect((yield* initialize()).status).toBe(403);
+        resolution = { kind: "unmanaged" };
+        expect((yield* initialize()).status).toBe(200);
+
+        tokenValid = false;
+        revokedHint = roomThread;
+        resolution = { kind: "tombstoned", roomId, instanceId };
+        expect((yield* initialize()).status).toBe(403);
+        resolution = activeResolution(false);
+        expect((yield* initialize()).status).toBe(403);
+        resolution = activeResolution(true);
+        expect((yield* initialize()).status).toBe(401);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

@@ -15,7 +15,6 @@ const TEST_EXCLUDE = [
   // Agent worktrees hold copies of every test; running them duplicates or breaks a focused run.
   "**/.claude/worktrees/**",
   "**/.n9/**",
-  "n9-bots/**",
   "**/node_modules/**",
   "**/dist/**",
   "**/dist-electron/**",
@@ -369,8 +368,6 @@ export default defineConfig({
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
       ".alchemy",
-      "n9-bots",
-      "n9-bots/**",
       "dist",
       "dist-electron",
       "node_modules",
@@ -408,8 +405,6 @@ export default defineConfig({
       ".repos",
       ".repos/**",
       "infra/task-cache/vendor/**",
-      "n9-bots",
-      "n9-bots/**",
       "dist",
       "dist-electron",
       "node_modules",

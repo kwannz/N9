@@ -36,6 +36,7 @@ export type ThreadAccessResolution =
       /** Per-thread isolated scratch root for 0-folder members; required to validate non-null worktreePath. */
       readonly scratchDir?: string;
       readonly allowMcp: boolean;
+      readonly allowedTools?: ReadonlyArray<string> | null;
     };
 
 export interface ThreadAccessPolicyPortShape {

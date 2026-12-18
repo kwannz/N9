@@ -1,12 +1,15 @@
-// 职责：验证 N9 Bot 文件路径安全校验、解析工具，以及 Phase 2.3 已断开运行期 n9-bots 磁盘自动同步的不变量。
 // oxlint-disable effecttsgo/node-builtin-import -- Tests create real temporary directories and SQLite files on the Node filesystem.
 import { assert, describe, it } from "@effect/vitest";
 import {
   AuthProvidersManageScope,
   AuthSessionId,
+  BotTemplateSpec,
   ProviderInstanceId,
   type ModelSelection,
 } from "@n9tools/contracts";
+import * as Schema from "effect/Schema";
+import { importBotBundleDirectory } from "../bots/botBundleAdapter.ts";
+import { SYNTHETIC_BOT_TEMPLATE_BUNDLES } from "./__fixtures__/syntheticBotTemplates.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -35,7 +38,6 @@ import {
   parseN9BotMemory,
   renameWithRetry,
   resolveBotDirectory,
-  resolveDefaultN9BotsRootDir,
   stableN9BotId,
 } from "./n9BotFiles.ts";
 
@@ -45,6 +47,17 @@ const model = {
 } as const satisfies ModelSelection;
 
 const tempDir = (prefix: string) => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
+
+const setBotsDirEnv = (value: string): (() => void) => {
+  const previous = process.env.N9_BOTS_DIR;
+  process.env.N9_BOTS_DIR = value;
+  return () => {
+    if (previous === undefined) delete process.env.N9_BOTS_DIR;
+    else process.env.N9_BOTS_DIR = previous;
+  };
+};
+
+const isBotTemplateSpec = Schema.is(BotTemplateSpec);
 
 const writeText = (path: string, content: string) => {
   NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
@@ -171,24 +184,32 @@ describe("n9 bot file path safety", () => {
     }),
   );
 
-  it("default bots root prefers N9_BOTS_DIR, then baseDir's n9-bots", () => {
-    const previous = process.env.N9_BOTS_DIR;
-    const base = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "bots-base-"));
-    try {
-      delete process.env.N9_BOTS_DIR;
-      assert.strictEqual(
-        resolveDefaultN9BotsRootDir({ baseDir: base }),
-        NodePath.join(base, "n9-bots"),
-      );
-      const override = NodePath.join(base, "override-bots");
-      process.env.N9_BOTS_DIR = override;
-      assert.strictEqual(resolveDefaultN9BotsRootDir({ baseDir: base }), override);
-    } finally {
-      NodeFS.rmSync(base, { recursive: true, force: true });
-      if (previous === undefined) delete process.env.N9_BOTS_DIR;
-      else process.env.N9_BOTS_DIR = previous;
-    }
-  });
+  it.effect(
+    "synthesized bundles decode as BotTemplateSpec; runtime never scans n9-bots/ or reads N9_BOTS_DIR",
+    () =>
+      Effect.gen(function* () {
+        for (const bundle of SYNTHETIC_BOT_TEMPLATE_BUNDLES) {
+          assert.isTrue(isBotTemplateSpec(bundle.spec));
+          assert.isFalse(Object.hasOwn(bundle.spec, "admin"));
+        }
+        const botsRoot = NodePath.join(tempDir("n9-bot-fixture-"), "n9-bots");
+        const fixtureDir = NodePath.join(botsRoot, "synthetic-reviewer");
+        writeText(
+          NodePath.join(fixtureDir, "bot.json"),
+          JSON.stringify({ name: "Synthetic Reviewer", runtimeModeLimit: "approval-required" }),
+        );
+        writeText(NodePath.join(fixtureDir, "SOUL.md"), "synthetic persona");
+
+        const imported = yield* importBotBundleDirectory(fixtureDir);
+        assert.strictEqual(imported.spec.runtimeModeLimit, "approval-required");
+
+        const n9BotFilesSource = NodeFS.readFileSync(
+          NodePath.join(import.meta.dirname, "n9BotFiles.ts"),
+          "utf8",
+        ).replace(/\/\/.*$/gmu, "");
+        assert.isFalse(/N9_BOTS_DIR|n9-bots/u.test(n9BotFilesSource));
+      }),
+  );
 
   it.effect("property: Windows rename retry delays are bounded and non-decreasing", () =>
     Effect.sync(() => {
@@ -298,6 +319,7 @@ describe("Phase 2.3 disconnected runtime disk sync", () => {
           soul: "# DiskOnly\nshould not auto-import\n",
           memory: `${N9_BOT_MEMORY_HEADER}- disk fact\n`,
         });
+        const restoreBotsDir = yield* Effect.sync(() => setBotsDirEnv(botsRoot));
 
         const database = NodeSqliteClient.layer({
           filename: NodePath.join(work, "statev2.sqlite"),
@@ -366,6 +388,7 @@ describe("Phase 2.3 disconnected runtime disk sync", () => {
             Effect.provide(runtime),
           );
         } finally {
+          restoreBotsDir();
           NodeFS.rmSync(work, { recursive: true, force: true });
         }
       }),

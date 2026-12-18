@@ -45,6 +45,7 @@ interface ThreadBindingRow {
   readonly overrides_json: string;
   readonly folder_access_json: string;
   readonly runtime_mode_ceiling: string;
+  readonly archived_at: string | null;
 }
 
 interface DeletedTombstoneRow {
@@ -86,7 +87,8 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         rmi.baseline_json,
         rmi.overrides_json,
         rmi.folder_access_json,
-        r.runtime_mode_ceiling
+        r.runtime_mode_ceiling,
+        r.archived_at
       FROM room_instance_threads rit
       JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
       JOIN rooms r ON r.room_id = rit.room_id
@@ -116,7 +118,11 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
     const roomId = RoomId.make(row.room_id);
     const instanceId = RoomMemberInstanceId.make(row.instance_id);
 
-    if (row.member_status === "removed" || row.binding_status !== "active") {
+    if (
+      row.member_status === "removed" ||
+      row.binding_status !== "active" ||
+      row.archived_at !== null
+    ) {
       return {
         kind: "tombstoned",
         roomId,
@@ -159,10 +165,12 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
 
     let effectiveRuntimeModeCeiling: RuntimeMode = "approval-required";
     let allowMcp = false;
+    let allowedTools: ReadonlyArray<string> | null = null;
     if (Option.isSome(parsedBaseline)) {
       const effective = resolveEffectiveMemberConfig(parsedBaseline.value, overrides, roomCeiling);
       effectiveRuntimeModeCeiling = effective.effectiveRuntimeModeLimit;
       allowMcp = effective.allowMcp;
+      allowedTools = effective.allowedTools;
     }
 
     const isScratchZeroFolder =
@@ -181,6 +189,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         ? { scratchDir: trimmedScratchDir }
         : {}),
       allowMcp,
+      ...(allowedTools === null ? {} : { allowedTools }),
     } as const;
   }, Effect.orDie);
 

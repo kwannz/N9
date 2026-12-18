@@ -45,7 +45,23 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  captureThreadStopFence,
+  executeThreadStop,
+  persistThreadStopIntent,
+  revokeThreadMcpAccess,
+  roomStopEffectId,
+  ROOM_STOP_WAIT_TIMEOUT_MS,
+  type RoomStopReceipt,
+  type StopReceiptCarrier,
+  type ThreadStopFence,
+  type ThreadStopRecords,
+  withStopReceipt,
+} from "./RoomStop.ts";
 import { authorizeRoomAction } from "./access/RoomManagementGuard.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import {
@@ -295,7 +311,7 @@ export interface RoomMemberServiceShape {
   readonly removeInstance: (
     input: RoomRemoveMemberInstanceInput,
   ) => Effect.Effect<
-    { readonly roomId: RoomId; readonly instanceId: RoomMemberInstanceId },
+    StopReceiptCarrier<{ readonly roomId: RoomId; readonly instanceId: RoomMemberInstanceId }>,
     RoomError
   >;
   readonly listNotes: (
@@ -368,6 +384,136 @@ const makeRoomMemberService = Effect.gen(function* () {
           stopDelegatedTasks: true,
         })
         .pipe(Effect.ignore);
+    }
+  });
+
+  const resolveStopThreads = Effect.gen(function* () {
+    const maybeThreads = yield* Effect.serviceOption(
+      ThreadManagementService.ThreadManagementService,
+    );
+    if (Option.isSome(maybeThreads)) return maybeThreads.value;
+    if (Option.isSome(maybeOrchestrator)) {
+      const orchestrator = maybeOrchestrator.value;
+      return {
+        getThreadRecords: (threadId: ThreadId, fields: ReadonlyArray<string>, filter?: unknown) =>
+          orchestrator.getThreadRecords(threadId, fields as never, filter as never),
+        dispatch: (command: unknown) => orchestrator.dispatch(command as never),
+      } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+    }
+    return undefined;
+  });
+
+  const captureMemberThreadFences = Effect.fn("RoomMemberService.captureMemberThreadFences")(
+    function* (
+      roomId: RoomId,
+      epoch: number,
+      routeGeneration: number,
+      threadIds: ReadonlyArray<string>,
+    ) {
+      const stopThreads = yield* resolveStopThreads;
+      const fences: Array<ThreadStopFence> = [];
+      const seen = new Set<string>();
+      for (const rawId of threadIds) {
+        if (rawId.startsWith("pending:") || seen.has(rawId)) continue;
+        seen.add(rawId);
+        const threadId = ThreadId.make(rawId);
+        const records =
+          stopThreads === undefined
+            ? null
+            : yield* stopThreads
+                .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
+                .pipe(Effect.orElseSucceed(() => null));
+        fences.push(
+          captureThreadStopFence({
+            threadId,
+            records: records as unknown as ThreadStopRecords,
+            roomId,
+            epoch,
+            routeGeneration,
+          }),
+        );
+      }
+      return fences;
+    },
+  );
+
+  const persistMemberStopFences = Effect.fn("RoomMemberService.persistMemberStopFences")(function* (
+    fences: ReadonlyArray<ThreadStopFence>,
+    nowIso: string,
+    reason: string | undefined,
+  ) {
+    for (const fence of fences) {
+      yield* persistThreadStopIntent(sql, fence, {
+        stopDelegatedTasks: true,
+        reason,
+        nowIso,
+      }).pipe(Effect.mapError((cause) => mapSqlError(cause as never)));
+    }
+  });
+
+  const executeMemberStopFences = Effect.fn("RoomMemberService.executeMemberStopFences")(function* (
+    roomId: RoomId,
+    fences: ReadonlyArray<ThreadStopFence>,
+    reason: string | undefined,
+  ) {
+    const stopThreads = yield* resolveStopThreads;
+    const providerSessions = Option.getOrUndefined(
+      yield* Effect.serviceOption(ProviderSessionManager.ProviderSessionManagerV2),
+    );
+    const mcpRegistry = Option.getOrUndefined(
+      yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry),
+    );
+    const confirmedThreads: Array<ThreadId> = [];
+    const unconfirmed: Array<ThreadId> = [];
+    for (const fence of fences) {
+      yield* revokeThreadMcpAccess(fence.threadId, {
+        ...(providerSessions === undefined ? {} : { providerSessions }),
+        ...(mcpRegistry === undefined ? {} : { mcpRegistry }),
+      }).pipe(Effect.ignore);
+      const outcome =
+        stopThreads === undefined
+          ? Effect.succeed({ status: "unconfirmed" as const })
+          : executeThreadStop({
+              fence,
+              effectId: roomStopEffectId(fence),
+              threads: stopThreads,
+              providerSessions,
+              mcpRegistry,
+              stopDelegatedTasks: true,
+              reason,
+              waitTimeoutMs: ROOM_STOP_WAIT_TIMEOUT_MS,
+            }).pipe(Effect.catchCause(() => Effect.succeed({ status: "unconfirmed" as const })));
+      const resolvedOutcome = yield* outcome;
+      if (
+        resolvedOutcome.status === "terminal" ||
+        resolvedOutcome.status === "stopped" ||
+        resolvedOutcome.status === "forced"
+      ) {
+        confirmedThreads.push(fence.threadId);
+      } else {
+        unconfirmed.push(fence.threadId);
+      }
+    }
+    return {
+      roomId,
+      confirmedThreads,
+      confirmedIsolatedSessions: [],
+      unconfirmed,
+    } satisfies RoomStopReceipt;
+  });
+
+  const revokeInstanceMcp = Effect.fn("RoomMemberService.revokeInstanceMcp")(function* (
+    roomId: RoomId,
+    instanceId: RoomMemberInstanceId,
+  ) {
+    const rows = yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM room_instance_threads
+      WHERE room_id = ${roomId}
+        AND instance_id = ${instanceId}
+    `.pipe(Effect.orElseSucceed(() => []));
+    for (const row of rows) {
+      if (row.thread_id.startsWith("pending:")) continue;
+      yield* revokeThreadMcpAccess(ThreadId.make(row.thread_id));
     }
   });
 
@@ -706,9 +852,11 @@ const makeRoomMemberService = Effect.gen(function* () {
             readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
             readonly forceStopProjectIds: ReadonlySet<string>;
           } | null;
+          stopFences: Array<ThreadStopFence>;
         } = {
           detachedThreadIds: [],
           clampSpec: null,
+          stopFences: [],
         };
         const { value: instance, replayed } = yield* sql
           .withTransaction(
@@ -789,6 +937,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                     nextFolderAccess,
                   );
                   const forceStopProjectIds = new Set<string>();
+                  const narrowedThreadIds = new Set<string>();
                   if (input.folderAccess !== undefined) {
                     const previousAllowedByProject = yield* readEffectiveAllowedFolders(
                       input.roomId,
@@ -816,6 +965,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                     const detachedIds = activeMounted
                       .filter((row) => !allowedByProject.has(row.project_id))
                       .map((row) => row.thread_id);
+                    for (const detachedId of detachedIds) narrowedThreadIds.add(detachedId);
                     if (detachedIds.length > 0) {
                       postCommit.detachedThreadIds = detachedIds;
                       yield* sql`
@@ -859,6 +1009,16 @@ const makeRoomMemberService = Effect.gen(function* () {
                       }
                     }
                   }
+                  if (forceStopProjectIds.size > 0) {
+                    const forceStoppedRows = yield* sql<{ readonly thread_id: string }>`
+                      SELECT thread_id FROM room_instance_threads
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${input.instanceId}
+                        AND binding_status = 'active'
+                        AND project_id IN ${sql.in([...forceStopProjectIds])}
+                    `.pipe(Effect.orElseSucceed(() => []));
+                    for (const row of forceStoppedRows) narrowedThreadIds.add(row.thread_id);
+                  }
 
                   yield* sql`
                     UPDATE rooms
@@ -874,6 +1034,70 @@ const makeRoomMemberService = Effect.gen(function* () {
                     nextOverrides,
                     roomCeiling,
                   );
+                  const previousEffective = resolveEffectiveMemberConfig(
+                    current.baseline,
+                    current.overrides,
+                    roomCeiling,
+                  );
+                  if (
+                    isRuntimeModeAbove(
+                      previousEffective.effectiveRuntimeModeLimit,
+                      effective.effectiveRuntimeModeLimit,
+                    )
+                  ) {
+                    const stopThreads = yield* resolveStopThreads;
+                    const activeRows = yield* sql<{
+                      readonly thread_id: string;
+                      readonly project_id: string;
+                      readonly binding_kind: string;
+                    }>`
+                      SELECT thread_id, project_id, binding_kind
+                      FROM room_instance_threads
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${input.instanceId}
+                        AND binding_status = 'active'
+                    `.pipe(Effect.orElseSucceed(() => []));
+                    for (const row of activeRows) {
+                      if (row.thread_id.startsWith("pending:")) continue;
+                      const targetCeiling: RuntimeMode =
+                        row.binding_kind === "scratch" ||
+                        allowedByProject.get(row.project_id) !== "read-write"
+                          ? "approval-required"
+                          : effective.effectiveRuntimeModeLimit;
+                      const records =
+                        stopThreads === undefined
+                          ? null
+                          : yield* stopThreads
+                              .getThreadRecords(ThreadId.make(row.thread_id), [])
+                              .pipe(Effect.orElseSucceed(() => null));
+                      const mode = (
+                        records as {
+                          readonly thread?: { readonly runtimeMode?: RuntimeMode };
+                        } | null
+                      )?.thread?.runtimeMode;
+                      if (mode !== undefined && isRuntimeModeAbove(mode, targetCeiling)) {
+                        narrowedThreadIds.add(row.thread_id);
+                      }
+                    }
+                  }
+                  if (narrowedThreadIds.size > 0) {
+                    const roomStateRows = yield* sql<{
+                      readonly epoch: number;
+                      readonly route_generation: number;
+                    }>`
+                      SELECT epoch, route_generation FROM rooms
+                      WHERE room_id = ${input.roomId}
+                      LIMIT 1
+                    `.pipe(Effect.orElseSucceed(() => []));
+                    const fences = yield* captureMemberThreadFences(
+                      input.roomId,
+                      roomStateRows[0]?.epoch ?? 0,
+                      roomStateRows[0]?.route_generation ?? 0,
+                      [...narrowedThreadIds],
+                    );
+                    yield* persistMemberStopFences(fences, now, "Room folder downgraded");
+                    postCommit.stopFences.push(...fences);
+                  }
                   postCommit.clampSpec = {
                     baseCeiling: effective.effectiveRuntimeModeLimit,
                     allowedByProject,
@@ -906,6 +1130,20 @@ const makeRoomMemberService = Effect.gen(function* () {
               { forceStopProjectIds: postCommit.clampSpec.forceStopProjectIds },
             );
           }
+        }
+        const roomCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`
+          SELECT runtime_mode_ceiling FROM rooms WHERE room_id = ${input.roomId} LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const effectiveNow = resolveEffectiveMemberConfig(
+          instance.baseline,
+          instance.overrides,
+          Option.getOrElse(
+            decodeRuntimeMode(roomCeilingRows[0]?.runtime_mode_ceiling ?? ""),
+            () => "approval-required" as const,
+          ),
+        );
+        if (!effectiveNow.allowMcp) {
+          yield* revokeInstanceMcp(input.roomId, input.instanceId);
         }
         return instance;
       }),
@@ -987,7 +1225,8 @@ const makeRoomMemberService = Effect.gen(function* () {
             readonly baseCeiling: RuntimeMode;
             readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
           } | null;
-        } = { clampSpec: null };
+          stopFences: Array<ThreadStopFence>;
+        } = { clampSpec: null, stopFences: [] };
         const { value: instance, replayed } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -1106,6 +1345,55 @@ const makeRoomMemberService = Effect.gen(function* () {
                     baseCeiling: effective.effectiveRuntimeModeLimit,
                     allowedByProject,
                   };
+                  const stopThreads = yield* resolveStopThreads;
+                  const activeThreads = yield* sql<{
+                    readonly thread_id: string;
+                    readonly project_id: string;
+                    readonly binding_kind: string;
+                  }>`
+                    SELECT thread_id, project_id, binding_kind
+                    FROM room_instance_threads
+                    WHERE room_id = ${input.roomId}
+                      AND instance_id = ${input.instanceId}
+                      AND binding_status = 'active'
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  const narrowedIds: Array<string> = [];
+                  for (const row of activeThreads) {
+                    if (row.thread_id.startsWith("pending:")) continue;
+                    const targetCeiling: RuntimeMode =
+                      row.binding_kind === "scratch" ||
+                      allowedByProject.get(row.project_id) !== "read-write"
+                        ? "approval-required"
+                        : effective.effectiveRuntimeModeLimit;
+                    const records =
+                      stopThreads === undefined
+                        ? null
+                        : yield* stopThreads
+                            .getThreadRecords(row.thread_id as ThreadId, [])
+                            .pipe(Effect.orElseSucceed(() => null));
+                    const mode = (
+                      records as { readonly thread?: { readonly runtimeMode?: RuntimeMode } } | null
+                    )?.thread?.runtimeMode;
+                    if (mode !== undefined && isRuntimeModeAbove(mode, targetCeiling)) {
+                      narrowedIds.push(row.thread_id);
+                    }
+                  }
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  const fences = yield* captureMemberThreadFences(
+                    input.roomId,
+                    roomStateRows[0]?.epoch ?? 0,
+                    roomStateRows[0]?.route_generation ?? 0,
+                    narrowedIds,
+                  );
+                  yield* persistMemberStopFences(fences, now, "Room upgraded");
+                  postCommit.stopFences.push(...fences);
                 }
                 return yield* loadInstance(input.roomId, input.instanceId);
               }),
@@ -1121,6 +1409,20 @@ const makeRoomMemberService = Effect.gen(function* () {
             postCommit.clampSpec.allowedByProject,
           );
         }
+        const roomCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`
+          SELECT runtime_mode_ceiling FROM rooms WHERE room_id = ${input.roomId} LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const effectiveNow = resolveEffectiveMemberConfig(
+          instance.baseline,
+          instance.overrides,
+          Option.getOrElse(
+            decodeRuntimeMode(roomCeilingRows[0]?.runtime_mode_ceiling ?? ""),
+            () => "approval-required" as const,
+          ),
+        );
+        if (!effectiveNow.allowMcp) {
+          yield* revokeInstanceMcp(input.roomId, input.instanceId);
+        }
         return instance;
       }),
     );
@@ -1134,7 +1436,8 @@ const makeRoomMemberService = Effect.gen(function* () {
       input.roomId,
       Effect.gen(function* () {
         let threadsToStop: Array<string> = [];
-        const { value: result, replayed } = yield* sql
+        let stopFences: Array<ThreadStopFence> = [];
+        const { value: result } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
               sql,
@@ -1249,6 +1552,21 @@ const makeRoomMemberService = Effect.gen(function* () {
                   SET route_generation = route_generation + 1, updated_at = ${now}
                   WHERE room_id = ${input.roomId}
                 `.pipe(Effect.mapError(mapSqlError));
+                const roomStateRows = yield* sql<{
+                  readonly epoch: number;
+                  readonly route_generation: number;
+                }>`
+                  SELECT epoch, route_generation FROM rooms
+                  WHERE room_id = ${input.roomId}
+                  LIMIT 1
+                `.pipe(Effect.orElseSucceed(() => []));
+                stopFences = yield* captureMemberThreadFences(
+                  input.roomId,
+                  roomStateRows[0]?.epoch ?? 0,
+                  roomStateRows[0]?.route_generation ?? 0,
+                  threadsToStop,
+                );
+                yield* persistMemberStopFences(stopFences, now, "Room member removed");
 
                 return { roomId: input.roomId, instanceId: input.instanceId };
               }),
@@ -1256,10 +1574,17 @@ const makeRoomMemberService = Effect.gen(function* () {
           )
           .pipe(Effect.mapError((e) => (isRoomError(e) ? e : mapSqlError(e))));
 
-        if (!replayed && threadsToStop.length > 0) {
-          yield* stopThreadsBestEffort(threadsToStop);
-        }
-        return result;
+        const receipt =
+          stopFences.length > 0
+            ? yield* executeMemberStopFences(input.roomId, stopFences, "Room member removed")
+            : {
+                roomId: input.roomId,
+                confirmedThreads: [],
+                confirmedIsolatedSessions: [],
+                unconfirmed: [],
+              };
+        yield* revokeInstanceMcp(input.roomId, input.instanceId);
+        return withStopReceipt(result, receipt);
       }),
     );
   });

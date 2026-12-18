@@ -54,6 +54,9 @@ import { runMigrations } from "../persistence/Migrations.ts";
 import F014RoomMemberHeartbeat from "../persistence/ForkMigrations/F014_RoomMemberHeartbeat.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { CurrentCaller, type CallerContext } from "./access/RoomManagementGuard.ts";
 import * as RoomService from "./RoomService.ts";
@@ -116,6 +119,7 @@ interface Harness {
   readonly deferCreatedThreadShells: Ref.Ref<boolean>;
   readonly busy: Ref.Ref<ReadonlySet<string>>;
   readonly waiting: Ref.Ref<ReadonlySet<string>>;
+  readonly forceStopCalls: Ref.Ref<ReadonlyArray<unknown>>;
   readonly modes: Ref.Ref<Readonly<Record<string, RuntimeMode>>>;
   readonly usage: Ref.Ref<Readonly<Record<string, ThreadUsage>>>;
   readonly compactions: Ref.Ref<Readonly<Record<string, ReadonlyArray<string>>>>;
@@ -162,10 +166,21 @@ const instrumentSqlClient = (
 const withHarness = <A, E>(
   file: string,
   use: (harness: Harness) => Effect.Effect<A, E, SqlClient.SqlClient>,
-  options: { readonly instrumentSql?: boolean; readonly emitDispatchEvents?: boolean } = {},
+  options: {
+    readonly instrumentSql?: boolean;
+    readonly emitDispatchEvents?: boolean;
+    readonly stopWaitTimeoutMs?: number;
+    readonly forceStopClearsActive?: boolean;
+    readonly trackMcp?: {
+      readonly revoked: Array<string>;
+      readonly cleared: Array<string>;
+      readonly forgotten: Array<string>;
+    };
+  } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<DispatchedMessage>>([]);
+    const forceStopCalls = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const threadCreates = yield* Ref.make<ReadonlyArray<ThreadCreateCommand>>([]);
     const threadDeletes = yield* Ref.make<ReadonlyArray<ThreadDeleteCommand>>([]);
     const shellReads = yield* Ref.make(0);
@@ -302,6 +317,25 @@ const withHarness = <A, E>(
                 : [],
           } as never;
         }),
+      ...(options.trackMcp === undefined && options.forceStopClearsActive !== true
+        ? {}
+        : {
+            forceStopThread: (input: unknown) =>
+              Effect.gen(function* () {
+                yield* Ref.update(forceStopCalls, (current) => [...current, input]);
+                if (options.forceStopClearsActive === true) {
+                  const threadId = (input as { readonly threadId?: string } | undefined)?.threadId;
+                  if (threadId !== undefined) {
+                    yield* Ref.update(busy, (current) => {
+                      const next = new Set(current);
+                      next.delete(threadId);
+                      return next;
+                    });
+                  }
+                }
+                return { outcome: "killed" as const, sharedWithThreadIds: [] };
+              }),
+          }),
       // `start` forks the live event stream; the harness has no real orchestration stream.
       streamDomainEventsFrom: () => Stream.empty,
     };
@@ -331,13 +365,42 @@ const withHarness = <A, E>(
       SecureRandom.SecureRandom,
       SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
     );
-    const layer = RoomService.layerWithOptions({ botsRootDir: null }).pipe(
+    const baseLayer = RoomService.layerWithOptions({
+      botsRootDir: null,
+      ...(options.stopWaitTimeoutMs === undefined
+        ? {}
+        : { stopWaitTimeoutMs: options.stopWaitTimeoutMs }),
+    }).pipe(
       Layer.provide(threads),
       Layer.provide(database),
       Layer.provide(secureRandom),
       Layer.provide(ServerSettings.layerTest({ defaultModelSelection: model })),
       Layer.provide(ProviderRegistry.layerEmpty),
     );
+    const mcpLayer =
+      options.trackMcp === undefined
+        ? Layer.empty
+        : Layer.mergeAll(
+            Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
+              revokeThread: (threadId: string) =>
+                Effect.sync(() => {
+                  options.trackMcp!.revoked.push(threadId);
+                }),
+            } as never),
+            Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, {
+              clearMcpSession: (threadId: string) =>
+                Effect.sync(() => {
+                  options.trackMcp!.cleared.push(threadId);
+                }),
+            } as never),
+            Layer.succeed(McpGateway.McpGateway, {
+              forgetThread: (threadId: string) =>
+                Effect.sync(() => {
+                  options.trackMcp!.forgotten.push(threadId);
+                }),
+            } as never),
+          );
+    const layer = baseLayer.pipe(Layer.provide(mcpLayer));
     return yield* Effect.gen(function* () {
       yield* runMigrations();
       const rooms = yield* RoomService.RoomService;
@@ -358,10 +421,11 @@ const withHarness = <A, E>(
         usage,
         compactions,
         providerThreadFixtures,
+        forceStopCalls,
       });
     }).pipe(
       Effect.provideService(CurrentCaller, TEST_OWNER_CALLER),
-      Effect.provide(Layer.merge(database, layer)),
+      Effect.provide(Layer.mergeAll(database, layer, mcpLayer)),
     );
   });
 
@@ -4321,7 +4385,7 @@ describe("rooms without a host thread first", () => {
           assert.isNull(restored.room.archivedAt);
           assert.isTrue(restored.room.paused);
 
-          assert.deepStrictEqual(yield* harness.rooms.deleteRoom(roomId), { roomId });
+          assert.strictEqual((yield* harness.rooms.deleteRoom(roomId)).roomId, roomId);
           assert.lengthOf(yield* harness.rooms.listRooms(), 0);
           assert.strictEqual(
             errorCode(yield* harness.rooms.getRoom(roomId).pipe(Effect.flip)),
@@ -4432,6 +4496,188 @@ describe("room heartbeats and ask deadlines", () => {
           );
           assert.lengthOf((yield* harness.rooms.getRoom(roomId)).state.openAsks, 0);
         }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("Phase 2.4 ordered stop and MCP revocation", () => {
+  it.effect("stopWithReceipt reports only observed-terminal threads and revokes MCP sessions", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId } = yield* seed(harness.rooms, 4);
+            yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+            const receipt = yield* harness.rooms.stopWithReceipt(roomId);
+            assert.sameMembers([...receipt.confirmedThreads].map(String), [String(blueThread)]);
+            assert.sameMembers([...receipt.unconfirmed].map(String), [String(redThread)]);
+            assert.include(tracker.revoked.map(String), String(redThread));
+            assert.include(tracker.revoked.map(String), String(blueThread));
+            assert.include(tracker.cleared.map(String), String(redThread));
+            assert.include(tracker.cleared.map(String), String(blueThread));
+            assert.include(tracker.forgotten.map(String), String(redThread));
+            assert.include(tracker.forgotten.map(String), String(blueThread));
+            const forced = yield* Ref.get(harness.forceStopCalls);
+            assert.lengthOf(forced, 1);
+            assert.strictEqual((forced[0] as { readonly threadId?: ThreadId }).threadId, redThread);
+            assert.isTrue(
+              String((forced[0] as { readonly commandId?: string }).commandId).endsWith(
+                ":force-stop",
+              ),
+            );
+          }),
+        { stopWaitTimeoutMs: 0, trackMcp: tracker },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("archive revokes every member thread's MCP access", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId } = yield* seed(harness.rooms, 4);
+            yield* harness.rooms.archive(roomId);
+            assert.include(tracker.revoked.map(String), String(redThread));
+            assert.include(tracker.revoked.map(String), String(blueThread));
+            assert.include(tracker.cleared.map(String), String(redThread));
+            assert.include(tracker.cleared.map(String), String(blueThread));
+            assert.include(tracker.forgotten.map(String), String(redThread));
+            assert.include(tracker.forgotten.map(String), String(blueThread));
+          }),
+        { stopWaitTimeoutMs: 0, trackMcp: tracker },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("removeMember revokes only the removed member's threads", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId, redMemberId } = yield* seed(harness.rooms, 4);
+            yield* harness.rooms.removeMember({ roomId, memberId: redMemberId });
+            assert.include(tracker.revoked.map(String), String(redThread));
+            assert.include(tracker.cleared.map(String), String(redThread));
+            assert.include(tracker.forgotten.map(String), String(redThread));
+          }),
+        { stopWaitTimeoutMs: 0, trackMcp: tracker },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "deleteRoom keeps pending outbox stop work and completes force stop for active runtime",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const tracker = {
+          revoked: [] as Array<string>,
+          cleared: [] as Array<string>,
+          forgotten: [] as Array<string>,
+        };
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              const { roomId } = yield* seed(harness.rooms, 4);
+              yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`
+              INSERT INTO orchestration_v2_effect_outbox (
+                effect_id, command_id, thread_id, effect_type, payload_json,
+                status, attempt_count, available_at, created_at, updated_at
+              ) VALUES (
+                'pending-stop-1', 'pending-stop-1', ${redThread}, 'thread.stop',
+                '{"type":"thread.stop"}', 'pending', 0,
+                '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+              )
+            `;
+              yield* harness.rooms.deleteRoom(roomId);
+              const pending = yield* sql<{ readonly effect_id: string }>`
+              SELECT effect_id FROM orchestration_v2_effect_outbox WHERE effect_id = 'pending-stop-1'
+            `;
+              assert.lengthOf(pending, 1);
+              assert.include(tracker.revoked.map(String), String(redThread));
+              assert.include(tracker.cleared.map(String), String(redThread));
+              assert.include(tracker.forgotten.map(String), String(redThread));
+              const forced = yield* Ref.get(harness.forceStopCalls);
+              assert.lengthOf(forced, 1);
+              assert.strictEqual(
+                (forced[0] as { readonly threadId?: ThreadId }).threadId,
+                redThread,
+              );
+            }),
+          { stopWaitTimeoutMs: 0, forceStopClearsActive: true, trackMcp: tracker },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("setFolderAccess downgrade persists a concrete thread.stop fence on replay", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId } = yield* seed(harness.rooms, 4);
+            yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+            const sql = yield* SqlClient.SqlClient;
+            const input = {
+              roomId,
+              projectId,
+              access: "read-only" as const,
+              commandId: "cmd-downgrade-1",
+            };
+            yield* harness.rooms.setFolderAccess(input);
+            const rows = yield* sql<{ readonly payload_json: string }>`
+              SELECT payload_json FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${redThread} AND effect_type = 'thread.stop'
+            `;
+            assert.isAtLeast(rows.length, 1);
+            const payload = JSON.parse(rows[0]!.payload_json) as {
+              readonly type: string;
+              readonly roomId: string;
+              readonly epoch: number;
+              readonly routeGeneration: number;
+            };
+            assert.strictEqual(payload.type, "thread.stop");
+            assert.strictEqual(payload.roomId, String(roomId));
+            yield* harness.rooms.setFolderAccess(input).pipe(Effect.ignore);
+            const replayed = yield* sql<{ readonly effect_id: string }>`
+              SELECT effect_id FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${redThread} AND effect_type = 'thread.stop'
+            `;
+            assert.lengthOf(replayed, 1);
+          }),
+        { stopWaitTimeoutMs: 0 },
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),

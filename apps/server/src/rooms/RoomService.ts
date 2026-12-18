@@ -93,7 +93,22 @@ import * as ServerSettings from "../serverSettings.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run git.
 import * as NodeChildProcess from "node:child_process";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  captureThreadStopFence,
+  executeThreadStop,
+  persistThreadStopIntent,
+  revokeThreadMcpAccess,
+  roomStopEffectId,
+  ROOM_STOP_WAIT_TIMEOUT_MS,
+  type RoomStopReceipt,
+  type StopReceiptCarrier,
+  type ThreadStopFence,
+  type ThreadStopRecords,
+  withStopReceipt,
+} from "./RoomStop.ts";
 import { DEFAULT_MEMBER_CAPABILITIES, executeWithRoomReceipt } from "./RoomMemberService.ts";
 import { authorizeRoomAction } from "./access/RoomManagementGuard.ts";
 import {
@@ -521,15 +536,18 @@ export interface RoomServiceShape {
   readonly summon: (input: RoomSummonInput) => Effect.Effect<RoomSummonResult, RoomError>;
   readonly removeMember: (
     input: import("@n9tools/contracts").RoomRemoveMemberInput,
-  ) => Effect.Effect<RoomSummary, RoomError>;
+  ) => Effect.Effect<StopReceiptCarrier<RoomSummary>, RoomError>;
   readonly postHumanMessage: (
     input: RoomPostMessageInput,
   ) => Effect.Effect<RoomPostMessageResult, RoomError>;
-  readonly stop: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
+  readonly stop: (roomId: RoomId) => Effect.Effect<StopReceiptCarrier<RoomSummary>, RoomError>;
+  readonly stopWithReceipt: (roomId: RoomId) => Effect.Effect<RoomStopReceipt, RoomError>;
   readonly resume: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
-  readonly archive: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
+  readonly archive: (roomId: RoomId) => Effect.Effect<StopReceiptCarrier<RoomSummary>, RoomError>;
   readonly unarchive: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
-  readonly deleteRoom: (roomId: RoomId) => Effect.Effect<{ readonly roomId: RoomId }, RoomError>;
+  readonly deleteRoom: (
+    roomId: RoomId,
+  ) => Effect.Effect<StopReceiptCarrier<{ readonly roomId: RoomId }>, RoomError>;
   readonly acceptPending: (
     input: import("@n9tools/contracts").RoomAcceptPendingInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
@@ -636,7 +654,7 @@ const handoffText = (handoff: RoomTellHandoff): string =>
     ...(handoff.pin === undefined ? [] : [`Pin: ${handoff.pin}`]),
   ].join("\n");
 
-const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServiceOptions) {
+const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServiceOptions) {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -678,6 +696,99 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
         })
         .pipe(Effect.ignore);
     }
+  });
+
+  const captureRoomThreadFences = Effect.fn("RoomService.captureRoomThreadFences")(function* (
+    roomId: RoomId,
+    epoch: number,
+    routeGeneration: number,
+    threadIds: ReadonlyArray<string>,
+  ) {
+    const fences: Array<ThreadStopFence> = [];
+    const seen = new Set<string>();
+    for (const rawId of threadIds) {
+      if (isPendingSyntheticThreadId(rawId) || seen.has(rawId)) continue;
+      seen.add(rawId);
+      const threadId = ThreadId.make(rawId);
+      const records = yield* threads
+        .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
+        .pipe(Effect.orElseSucceed(() => null));
+      fences.push(
+        captureThreadStopFence({
+          threadId,
+          records: records as unknown as ThreadStopRecords,
+          roomId,
+          epoch,
+          routeGeneration,
+        }),
+      );
+    }
+    return fences;
+  });
+
+  const persistRoomStopFences = Effect.fn("RoomService.persistRoomStopFences")(function* (
+    fences: ReadonlyArray<ThreadStopFence>,
+    nowIso: string,
+    reason: string | undefined,
+  ) {
+    for (const fence of fences) {
+      yield* persistThreadStopIntent(sql, fence, {
+        stopDelegatedTasks: true,
+        reason,
+        nowIso,
+        forceAfterMs: options.stopWaitTimeoutMs,
+      }).pipe(Effect.mapError((cause) => toRoomError("persist room stop intent")(cause)));
+    }
+  });
+
+  const executeRoomStopFences = Effect.fn("RoomService.executeRoomStopFences")(function* (
+    roomId: RoomId,
+    fences: ReadonlyArray<ThreadStopFence>,
+    reason: string | undefined,
+  ) {
+    const providerSessions = Option.getOrUndefined(
+      yield* Effect.serviceOption(ProviderSessionManager.ProviderSessionManagerV2),
+    );
+    const mcpRegistry = Option.getOrUndefined(
+      yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry),
+    );
+    const confirmedThreads: Array<ThreadId> = [];
+    const unconfirmed: Array<ThreadId> = [];
+    for (const fence of fences) {
+      yield* revokeThreadMcpAccess(fence.threadId, {
+        ...(providerSessions === undefined ? {} : { providerSessions }),
+        ...(mcpRegistry === undefined ? {} : { mcpRegistry }),
+      }).pipe(Effect.ignore);
+      const outcome = yield* executeThreadStop({
+        fence,
+        effectId: roomStopEffectId(fence),
+        threads,
+        providerSessions,
+        mcpRegistry,
+        stopDelegatedTasks: true,
+        reason,
+        waitTimeoutMs: options.stopWaitTimeoutMs,
+      }).pipe(
+        Effect.catchCause(() =>
+          Effect.succeed({ status: "unconfirmed" as const, forced: false } as const),
+        ),
+      );
+      if (
+        outcome.status === "terminal" ||
+        outcome.status === "stopped" ||
+        outcome.status === "forced"
+      ) {
+        confirmedThreads.push(fence.threadId);
+      } else {
+        unconfirmed.push(fence.threadId);
+      }
+    }
+    return {
+      roomId,
+      confirmedThreads,
+      confirmedIsolatedSessions: [],
+      unconfirmed,
+    } satisfies RoomStopReceipt;
   });
 
   const clampRoomThreadsToCeiling = Effect.fn("RoomService.clampRoomThreadsToCeiling")(function* (
@@ -3679,6 +3790,29 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
                   SET route_generation = route_generation + 1, updated_at = ${now}
                   WHERE room_id = ${input.roomId}
                 `.pipe(Effect.mapError(toRoomError("bump room route generation")));
+                if (input.access === "read-only" && previousAccess !== "read-only") {
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  const activeThreads = yield* sql<{ readonly thread_id: string }>`
+                    SELECT thread_id FROM room_instance_threads
+                    WHERE room_id = ${input.roomId}
+                      AND project_id = ${input.projectId}
+                      AND binding_status = 'active'
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  const fences = yield* captureRoomThreadFences(
+                    input.roomId,
+                    roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
+                    activeThreads.map((row) => row.thread_id),
+                  );
+                  yield* persistRoomStopFences(fences, now, "Room folder downgraded");
+                }
                 return { ok: true };
               }),
             }),
@@ -4490,6 +4624,12 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
         const ownedThreadIds = [
           ...new Set([member.threadId, ...member.threads.map((thread) => thread.threadId)]),
         ].filter((tid) => !isPendingSyntheticThreadId(tid));
+        const fences = yield* captureRoomThreadFences(
+          input.roomId,
+          loaded.state.epoch,
+          (loaded.room.routeGeneration ?? 0) + 1,
+          ownedThreadIds,
+        );
         const removedBotId = member.botId;
         const isAuthoredByRemovedMember = (author: RoomMessageAuthor): boolean => {
           if (author.kind !== "bot") return false;
@@ -4563,6 +4703,7 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
                 SET route_generation = route_generation + 1, updated_at = ${now}
                 WHERE room_id = ${input.roomId}
               `;
+              yield* persistRoomStopFences(fences, now, "Room member removed");
               yield* saveRouteState(nextState, now);
             }),
           )
@@ -4571,9 +4712,7 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
               isRoomError(e) ? e : toRoomError("tombstone a room member")(e),
             ),
           );
-        if (ownedThreadIds.length > 0) {
-          yield* stopThreadsBestEffort(ownedThreadIds);
-        }
+        const receipt = yield* executeRoomStopFences(input.roomId, fences, "Room member removed");
         // The member's thread left the timeline; rebuild so stored pointers and counts cannot
         // outlive it (I40/I41).
         const after = yield* loadRoom(input.roomId);
@@ -4584,7 +4723,7 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
         yield* refreshSummaryForRoom(after, pins, deriveWorkLedger(after.state), {
           force: true,
         }).pipe(Effect.ignore);
-        return yield* getRoom(input.roomId);
+        return withStopReceipt(yield* getRoom(input.roomId), receipt);
       }),
     );
 
@@ -4674,11 +4813,40 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
       }),
     );
 
+  const activeRoomThreadIds = Effect.fn("RoomService.activeRoomThreadIds")(function* (
+    roomId: RoomId,
+  ) {
+    return yield* sql<{ readonly thread_id: string }>`
+      SELECT rit.thread_id
+      FROM room_instance_threads rit
+      JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
+      WHERE rit.room_id = ${roomId}
+        AND rit.binding_status = 'active'
+        AND rmi.status <> 'removed'
+    `.pipe(Effect.orElseSucceed(() => []));
+  });
+
   const stopUnlocked = Effect.fn("RoomService.stopUnlocked")(function* (roomId: RoomId) {
     const loaded = yield* loadRoom(roomId);
     const now = yield* nowIso;
     const next = stopRoom(loaded.state);
     yield* saveRouteState(next, now);
+    const roomRows = yield* activeRoomThreadIds(roomId);
+    const roomStateRows = yield* sql<{
+      readonly epoch: number;
+      readonly route_generation: number;
+    }>`
+      SELECT epoch, route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => []));
+    const epoch = roomStateRows[0]?.epoch ?? next.epoch;
+    const routeGeneration = roomStateRows[0]?.route_generation ?? loaded.room.routeGeneration ?? 0;
+    const fences = yield* captureRoomThreadFences(
+      roomId,
+      epoch,
+      routeGeneration,
+      roomRows.map((row) => row.thread_id),
+    );
+    yield* persistRoomStopFences(fences, now, "Room stopped");
     // Stop closes every open item; the stored summary must stop listing them too.
     const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
       Effect.mapError(toRoomError("read room pins")),
@@ -4687,7 +4855,8 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
     yield* refreshSummaryForRoom({ ...loaded, state: next }, pins, deriveWorkLedger(next), {
       force: true,
     }).pipe(Effect.ignore);
-    return yield* getRoom(roomId);
+    const receipt = yield* executeRoomStopFences(roomId, fences, "Room stopped");
+    return { summary: yield* getRoom(roomId), receipt };
   });
 
   const archive = Effect.fn("RoomService.archive")(function* (roomId: RoomId) {
@@ -4696,19 +4865,13 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
       roomId,
       Effect.gen(function* () {
         const stopped = yield* stopUnlocked(roomId);
-        if (stopped.room.archivedAt !== null) return stopped;
-        const activeThreads = yield* sql<{ readonly thread_id: string }>`
-          SELECT thread_id
-          FROM room_instance_threads
-          WHERE room_id = ${roomId} AND binding_status = 'active'
-        `.pipe(Effect.orElseSucceed(() => []));
+        if (stopped.summary.room.archivedAt !== null) {
+          return withStopReceipt(stopped.summary, stopped.receipt);
+        }
         yield* sql`
           UPDATE rooms SET archived_at = ${yield* nowIso} WHERE room_id = ${roomId}
         `.pipe(Effect.mapError(toRoomError("archive a room")));
-        if (activeThreads.length > 0) {
-          yield* stopThreadsBestEffort(activeThreads.map((row) => row.thread_id));
-        }
-        return yield* getRoom(roomId);
+        return withStopReceipt(yield* getRoom(roomId), stopped.receipt);
       }),
     );
   });
@@ -4734,7 +4897,7 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
       roomId,
       Effect.gen(function* () {
         yield* authorizeAction("rooms.delete");
-        yield* loadRoom(roomId);
+        const loaded = yield* loadRoom(roomId);
         const now = yield* nowIso;
         const boundThreads = yield* sql<{
           readonly thread_id: string;
@@ -4744,6 +4907,12 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
           FROM room_instance_threads
           WHERE room_id = ${roomId}
         `.pipe(Effect.mapError(toRoomError("read room threads before delete")));
+        const fences = yield* captureRoomThreadFences(
+          roomId,
+          loaded.state.epoch,
+          loaded.room.routeGeneration ?? 0,
+          boundThreads.map((row) => row.thread_id),
+        );
         yield* sql
           .withTransaction(
             Effect.gen(function* () {
@@ -4754,6 +4923,7 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
                   ) VALUES (${row.thread_id}, ${roomId}, ${row.instance_id}, ${now})
                 `;
               }
+              yield* persistRoomStopFences(fences, now, "Room deleted");
               for (const table of [
                 "room_timeline_run_owners",
                 "room_timeline_messages",
@@ -4774,14 +4944,21 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
             }),
           )
           .pipe(Effect.mapError(toRoomError("delete a room")));
-        if (boundThreads.length > 0) {
-          yield* stopThreadsBestEffort(boundThreads.map((row) => row.thread_id));
-        }
-        return { roomId };
+        const receipt = yield* executeRoomStopFences(roomId, fences, "Room deleted");
+        return withStopReceipt({ roomId }, receipt);
       }),
     );
 
-  const stop = (roomId: RoomId) => lockRoom(roomId, stopUnlocked(roomId));
+  const stop = (roomId: RoomId) =>
+    lockRoom(
+      roomId,
+      stopUnlocked(roomId).pipe(
+        Effect.map(({ summary, receipt }) => withStopReceipt(summary, receipt)),
+      ),
+    );
+
+  const stopWithReceipt = (roomId: RoomId) =>
+    lockRoom(roomId, stopUnlocked(roomId).pipe(Effect.map(({ receipt }) => receipt)));
 
   const resume = (roomId: RoomId) =>
     lockRoom(
@@ -5844,6 +6021,7 @@ const make = Effect.fn("RoomService.make")(function* (_options: ResolvedRoomServ
     summon,
     postHumanMessage,
     stop,
+    stopWithReceipt,
     resume,
     archive,
     unarchive,
@@ -5898,16 +6076,21 @@ const decodeProjectionMessage = (raw: string): OrchestrationV2ConversationMessag
 
 interface ResolvedRoomServiceOptions {
   readonly botsRootDir: string | null;
+  readonly stopWaitTimeoutMs: number;
 }
 
 export interface RoomServiceOptions {
   readonly botsRootDir?: string | null;
+  readonly stopWaitTimeoutMs?: number | undefined;
 }
 
 const makeWithOptions = Effect.fn("RoomService.makeWithOptions")(function* (
   options: RoomServiceOptions = {},
 ) {
-  return yield* make({ botsRootDir: options.botsRootDir ?? null });
+  return yield* make({
+    botsRootDir: options.botsRootDir ?? null,
+    stopWaitTimeoutMs: options.stopWaitTimeoutMs ?? ROOM_STOP_WAIT_TIMEOUT_MS,
+  });
 });
 
 export const layerWithOptions = (options: RoomServiceOptions = {}) =>

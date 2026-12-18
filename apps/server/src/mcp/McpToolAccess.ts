@@ -32,6 +32,12 @@ import {
   callerLinkOrigin,
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import {
+  checkRoomToolCall,
+  filterRoomToolResult,
+  resolveLiveRoomPrincipal,
+} from "./roomAccessGate.ts";
+import { ThreadAccessPolicyPort } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
   assertBroadestAccess,
@@ -462,6 +468,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const threadAccessPolicy = yield* ThreadAccessPolicyPort;
+  const withPolicy = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    threadAccessPolicy === undefined
+      ? effect
+      : Effect.provideService(effect, ThreadAccessPolicyPort, threadAccessPolicy);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
@@ -501,11 +512,40 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       });
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
+  type Failure = Tool.Failure<Tools[keyof Tools]>;
+  const invoke = (handle: unknown, params: unknown): Effect.Effect<unknown, Failure> =>
+    (handle as (params: unknown) => Effect.Effect<unknown, Failure>)(params);
   for (const [name, handle] of Object.entries(handlers)) {
     handlers[name] = (params: unknown) =>
-      (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
-        params,
-      ).pipe(
+      Effect.gen(function* () {
+        const scope = Option.getOrUndefined(
+          yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+        );
+        if (scope?.thread === undefined) {
+          return yield* withPolicy(invoke(handle, params));
+        }
+        const callerThreadId = scope.thread.threadId;
+        const principal = yield* withPolicy(resolveLiveRoomPrincipal(scope));
+        if (principal.kind === "tombstoned") {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "The calling room member has been removed.",
+          });
+        }
+        if (principal.kind === "active_room_member") {
+          const record =
+            typeof params === "object" && params !== null && !Array.isArray(params)
+              ? (params as Readonly<Record<string, unknown>>)
+              : {};
+          const denial = yield* withPolicy(
+            checkRoomToolCall(name, record, principal, callerThreadId),
+          );
+          if (denial !== undefined) return yield* denial;
+          const result = yield* withPolicy(invoke(handle, params));
+          return yield* withPolicy(filterRoomToolResult(name, result, principal));
+        }
+        return yield* withPolicy(invoke(handle, params));
+      }).pipe(
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;

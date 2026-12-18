@@ -1,1 +1,0 @@
-提审前 1 行修正 (监督方抽查): backend/cmd/server/wire.go:436-441 (//go:build wireinject) 仍残留 entClient.Close(), 而 wire_gen.go 已切 db.Close()。请把 wire.go:436-441 一并改为 db.Close(), 保证 wire.go 与 wire_gen.go 严格一致。其余任务与门禁不变 (含 5 项隐式等价自查)。

@@ -1,4 +1,6 @@
 import { OrchestratorMcpFailure } from "@n9tools/contracts";
+import { isRealPathWithinRoot } from "../../../rooms/access/ThreadAccessPolicyPort.ts";
+import { resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
 import * as Option from "effect/Option";
 import * as Project from "../../../project/ProjectService.ts";
 import { readThread, unavailable } from "../../threadAccess.ts";
@@ -29,6 +31,35 @@ const handlers = {
           code: "invalid_request",
           message: "The project was not found.",
         });
+      const roomPrincipal = yield* resolveLiveRoomPrincipal(context);
+      if (roomPrincipal.kind === "tombstoned") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "The calling room member has been removed.",
+        });
+      }
+      if (roomPrincipal.kind === "active_room_member") {
+        const access = roomPrincipal.roomAccess;
+        if (!access.allowedFolders.some((entry) => entry.projectId === thread.projectId)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "This room member is not authorized for the target thread's folder.",
+          });
+        }
+        if (
+          thread.worktreePath !== null &&
+          !isRealPathWithinRoot(thread.worktreePath, project.value.workspaceRoot) &&
+          !(
+            access.scratchDir !== undefined &&
+            isRealPathWithinRoot(thread.worktreePath, access.scratchDir)
+          )
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "The thread's worktree is outside the allowed room folder.",
+          });
+        }
+      }
       const service = yield* WorktreeMcpService.WorktreeMcpService;
       return yield* service
         .listRefs({
@@ -42,6 +73,13 @@ const handlers = {
   n9_worktree_handoff: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      const roomPrincipal = yield* resolveLiveRoomPrincipal(scope);
+      if (roomPrincipal.kind !== "unmanaged") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Room members cannot use worktree tools.",
+        });
+      }
       const service = yield* WorktreeMcpService.WorktreeMcpService;
       return yield* service.handoff(scope, input);
     }),

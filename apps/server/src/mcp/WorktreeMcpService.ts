@@ -32,6 +32,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import { isRealPathWithinRoot } from "../rooms/access/ThreadAccessPolicyPort.ts";
+import { resolveLiveRoomPrincipal } from "./roomAccessGate.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -497,6 +499,10 @@ const make = Effect.gen(function* () {
     function* (callerScope, input) {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope);
+      const roomPrincipal = yield* resolveLiveRoomPrincipal(callerScope);
+      if (roomPrincipal.kind !== "unmanaged") {
+        return yield* failure("capability_denied", "Room members cannot use worktree tools.");
+      }
       // Acquire and register cleanup atomically so cancellation cannot strand the guard until restart.
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.suspend(() => {
@@ -525,6 +531,35 @@ const make = Effect.gen(function* () {
       const scope = yield* requireThreadScope(callerScope);
       const projection = yield* loadThread(scope);
       const project = yield* loadProject(scope, projection.thread.projectId);
+      const roomPrincipal = yield* resolveLiveRoomPrincipal(callerScope);
+      if (roomPrincipal.kind === "tombstoned") {
+        return yield* failure("capability_denied", "The calling room member has been removed.");
+      }
+      if (roomPrincipal.kind === "active_room_member") {
+        const access = roomPrincipal.roomAccess;
+        if (
+          !access.isScratchZeroFolder &&
+          !access.allowedFolders.some((entry) => entry.projectId === project.id)
+        ) {
+          return yield* failure(
+            "capability_denied",
+            "This room member is not authorized for the target thread's folder.",
+          );
+        }
+        const allowedScratch =
+          access.scratchDir !== undefined &&
+          isRealPathWithinRoot(projection.thread.worktreePath ?? "", access.scratchDir);
+        if (
+          projection.thread.worktreePath !== null &&
+          !allowedScratch &&
+          !isRealPathWithinRoot(projection.thread.worktreePath, project.workspaceRoot)
+        ) {
+          return yield* failure(
+            "capability_denied",
+            "The thread's worktree is outside the allowed room folder.",
+          );
+        }
+      }
 
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;

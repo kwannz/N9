@@ -15,6 +15,8 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 import * as McpClientOAuth from "./McpClientOAuth.ts";
+import { ThreadAccessPolicyPort } from "../rooms/access/ThreadAccessPolicyPort.ts";
+import { resolveRoomPrincipalForThreadWithPort } from "./roomAccessGate.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { agentTools } from "./resolveAgentTools.ts";
@@ -120,6 +122,7 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
+  const threadAccessPolicy = yield* ThreadAccessPolicyPort;
   const policyEpoch = yield* Ref.make(yield* Deferred.make<void>());
   const serverEpochs = yield* Ref.make(new Map<string, Deferred.Deferred<void>>());
   const serverEpoch = Effect.fnUntraced(function* (name: string) {
@@ -222,6 +225,18 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     name: string,
   ) {
+    if (threadAccessPolicy !== undefined) {
+      const principal = yield* resolveRoomPrincipalForThreadWithPort(
+        scope.thread.threadId,
+        threadAccessPolicy,
+      ).pipe(Effect.catchCause(() => Effect.succeed({ kind: "tombstoned" } as const)));
+      if (
+        principal.kind === "tombstoned" ||
+        (principal.kind === "active_room_member" && !principal.roomAccess.allowMcp)
+      ) {
+        return undefined;
+      }
+    }
     const binding = (yield* Ref.get(bindings)).get(scope.thread.threadId);
     if (binding === undefined) return undefined;
     // A credential the thread has since replaced reaches nothing, even while it still resolves.

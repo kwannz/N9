@@ -8,6 +8,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RoomId,
   RunId,
   ThreadId,
 } from "@n9tools/contracts";
@@ -22,6 +23,12 @@ import * as fc from "fast-check";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import {
+  captureThreadStopFence,
+  persistThreadStopIntent,
+  roomStopEffectId,
+  stopFenceMatches,
+} from "../rooms/RoomStop.ts";
 
 const makeOutboxLayer = () => EffectOutbox.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
 
@@ -253,6 +260,109 @@ it.effect("enqueue deduplicates by effect id and claim respects lease ownership"
       assert.equal(claimed.value.leaseOwner, "slot-a");
       assert.isFalse(yield* outbox.succeed({ effectId: claimed.value.id, workerId: "slot-b" }));
       assert.isTrue(yield* outbox.succeed({ effectId: claimed.value.id, workerId: "slot-a" }));
+    }
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
+it.effect("thread.stop fence matching rejects stale room generations and newer runs", () =>
+  Effect.sync(() => {
+    const threadId = ThreadId.make("thread:fence");
+    const roomId = RoomId.make("room:fence");
+    const fence = captureThreadStopFence({
+      threadId,
+      records: {
+        runs: [
+          {
+            id: RunId.make("run:new"),
+            ordinal: 2,
+            status: "running",
+            providerThreadId: "pt:1",
+          },
+        ],
+        providerThreads: [{ id: "pt:1", providerSessionId: ProviderSessionId.make("s:1") }],
+        providerTurns: [{ id: ProviderTurnId.make("turn:new"), status: "running", ordinal: 1 }],
+      },
+      roomId,
+      epoch: 3,
+      routeGeneration: 7,
+    });
+    assert.deepEqual(fence, {
+      threadId,
+      roomId,
+      runId: RunId.make("run:new"),
+      providerTurnId: ProviderTurnId.make("turn:new"),
+      providerSessionId: ProviderSessionId.make("s:1"),
+      epoch: 3,
+      routeGeneration: 7,
+    });
+    assert.isTrue(
+      stopFenceMatches(fence, {
+        room: { roomFound: true, roomEpoch: 3, roomRouteGeneration: 7 },
+        thread: {
+          activeRunId: RunId.make("run:new"),
+          latestRunId: RunId.make("run:new"),
+          runningProviderTurnId: ProviderTurnId.make("turn:new"),
+          providerSessionId: ProviderSessionId.make("s:1"),
+        },
+      }),
+    );
+    assert.isFalse(
+      stopFenceMatches(fence, {
+        room: { roomFound: true, roomEpoch: 4, roomRouteGeneration: 8 },
+        thread: { activeRunId: RunId.make("run:new") },
+      }),
+    );
+    assert.isFalse(
+      stopFenceMatches(fence, {
+        thread: { activeRunId: RunId.make("run:newer") },
+      }),
+    );
+    assert.isTrue(
+      stopFenceMatches(fence, {
+        room: { roomFound: false },
+        thread: {
+          activeRunId: RunId.make("run:new"),
+          runningProviderTurnId: ProviderTurnId.make("turn:new"),
+        },
+      }),
+    );
+  }),
+);
+
+it.effect("thread.stop intent persists fence fields through EffectOutbox", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:fence:outbox");
+    const roomId = RoomId.make("room:fence:outbox");
+    const fence = {
+      threadId,
+      runId: RunId.make("run:fence:outbox"),
+      providerTurnId: ProviderTurnId.make("turn:fence:outbox"),
+      providerSessionId: ProviderSessionId.make("session:fence:outbox"),
+      roomId,
+      epoch: 2,
+      routeGeneration: 9,
+    } as const;
+    const effectId = yield* persistThreadStopIntent(sql, fence, {
+      stopDelegatedTasks: true,
+      reason: "Room stopped",
+    });
+    assert.equal(effectId, roomStopEffectId(fence));
+    const stored = yield* outbox.get(effectId);
+    assert.isTrue(Option.isSome(stored));
+    if (Option.isSome(stored)) {
+      assert.deepEqual(stored.value.request, {
+        type: "thread.stop",
+        runId: fence.runId,
+        providerTurnId: fence.providerTurnId,
+        providerSessionId: fence.providerSessionId,
+        roomId,
+        epoch: 2,
+        routeGeneration: 9,
+        stopDelegatedTasks: true,
+        reason: "Room stopped",
+      });
     }
   }).pipe(Effect.provide(makeOutboxLayer())),
 );

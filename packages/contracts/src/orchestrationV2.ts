@@ -5163,6 +5163,11 @@ export const OrchestrationV2ForceStopThreadInput = Schema.Struct({
   threadId: ThreadId,
   /** The run the user saw ignore Stop; Force stop refuses once a newer run has started. */
   runId: Schema.optionalKey(RunId),
+  /** Optional idempotency key for the force-stop command. */
+  commandId: Schema.optionalKey(CommandId),
+  /** Optional provider turn/session fence captured by the caller. */
+  providerTurnId: Schema.optionalKey(ProviderTurnId),
+  providerSessionId: Schema.optionalKey(ProviderSessionId),
 });
 export type OrchestrationV2ForceStopThreadInput = typeof OrchestrationV2ForceStopThreadInput.Type;
 

@@ -35,6 +35,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { executeThreadStop } from "../rooms/RoomStop.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
@@ -770,6 +771,47 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "thread.stop": {
+            const request = effect.request as Extract<
+              EffectOutbox.OrchestrationEffectRequestV2,
+              { readonly type: "thread.stop" }
+            >;
+            return Effect.gen(function* () {
+              const outcome = yield* executeThreadStop({
+                fence: {
+                  threadId: effect.threadId,
+                  ...(request.runId === undefined ? {} : { runId: request.runId }),
+                  ...(request.providerTurnId === undefined
+                    ? {}
+                    : { providerTurnId: request.providerTurnId }),
+                  ...(request.providerSessionId === undefined
+                    ? {}
+                    : { providerSessionId: request.providerSessionId }),
+                  ...(request.roomId === undefined ? {} : { roomId: request.roomId }),
+                  ...(request.epoch === undefined ? {} : { epoch: request.epoch }),
+                  ...(request.routeGeneration === undefined
+                    ? {}
+                    : { routeGeneration: request.routeGeneration }),
+                },
+                effectId: effect.id,
+                threads,
+                providerSessions,
+                stopDelegatedTasks: request.stopDelegatedTasks,
+                reason: request.reason,
+                ...(request.forceAfterMs === undefined
+                  ? {}
+                  : { waitTimeoutMs: request.forceAfterMs }),
+              });
+              if (outcome.status === "unconfirmed") {
+                return yield* new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: request.type,
+                  cause: "The thread did not reach a terminal state.",
+                });
+              }
+              return;
+            });
+          }
         }
       }),
       terminalizeStartingRun: Effect.fn("OrchestrationEffectExecutorV2.terminalizeStartingRun")(

@@ -55,6 +55,7 @@ import {
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -337,6 +338,13 @@ const launchesThread = McpToolAccess.startsThreads(
   (input, { runtimeMode, interactionMode, linkOrigin }) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      const roomPrincipal = yield* resolveLiveRoomPrincipal(scope);
+      if (roomPrincipal.kind !== "unmanaged") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Room members cannot launch threads outside their room.",
+        });
+      }
       const context = yield* readCaller();
       const { caller } = context;
       // A retry with the same key replays the first launch: the ids derive
@@ -729,6 +737,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       Effect.gen(function* () {
         // The receiving half of a move, which only arrives over a link.
         const scope = yield* McpInvocationContext.McpInvocationContext;
+        const roomPrincipal = yield* resolveLiveRoomPrincipal(scope);
+        if (roomPrincipal.kind !== "unmanaged") {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Room members cannot launch threads outside their room.",
+          });
+        }
         if (scope.client?.linked !== true)
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
@@ -838,16 +853,52 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   n9_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const roomPrincipal = yield* resolveLiveRoomPrincipal(scope);
+      if (roomPrincipal.kind === "tombstoned") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "The calling room member has been removed.",
+        });
+      }
       const projects = yield* access;
       // Identities are resolved: linked environments find this side's project by repository.
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      const allowed =
+        roomPrincipal.kind === "active_room_member"
+          ? new Set(roomPrincipal.roomAccess.allowedFolders.map((entry) => entry.projectId))
+          : null;
+      return {
+        ...page,
+        projects: page.projects
+          .filter((project) => allowed === null || allowed.has(project.id))
+          .map(yield* withSavedProjectSettings),
+      };
     }),
   ),
   n9_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const roomPrincipal = yield* resolveLiveRoomPrincipal(scope);
+      if (roomPrincipal.kind === "tombstoned") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "The calling room member has been removed.",
+        });
+      }
+      if (
+        roomPrincipal.kind === "active_room_member" &&
+        !roomPrincipal.roomAccess.allowedFolders.some(
+          (entry) => entry.projectId === input.projectId,
+        )
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "This room member is not authorized for that project.",
+        });
+      }
       const projects = yield* access;
       const result = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
       if (Option.isNone(result))

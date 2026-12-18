@@ -16,6 +16,7 @@ import { topOfPinnedRunOrderKey } from "@n9tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -270,6 +271,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       (input) => [input.threadId, input.targetThreadId],
       (input) =>
         Effect.gen(function* () {
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const roomPrincipal = yield* resolveLiveRoomPrincipal(scope);
+          if (roomPrincipal.kind !== "unmanaged") {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Room members cannot fork or transfer threads.",
+            });
+          }
           const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
           const { threads, projection } = yield* readThread(input.threadId);
           const commandId = yield* newCommandId();

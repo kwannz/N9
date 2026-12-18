@@ -56,7 +56,6 @@ import { derivePendingBackgroundWork } from "@n9tools/shared/orchestrationV2Pend
 import { latestUnheldRun, runRanAfter } from "@n9tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@n9tools/shared/threadTranscript";
 import { AgentScope } from "@n9tools/shared/AgentScope";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1890,6 +1889,25 @@ const make = Effect.gen(function* () {
                 })).providerTurns.findLast(
                   (turn) => !isActiveRun(target) || turn.status === "running",
                 );
+          if (input.providerTurnId !== undefined && providerTurn?.id !== input.providerTurnId) {
+            return yield* new OrchestrationV2ForceStopThreadError({
+              threadId: input.threadId,
+              reason: "superseded",
+            });
+          }
+          if (
+            input.providerSessionId !== undefined &&
+            !records.providerThreads.some(
+              (providerThread) =>
+                providerThread.appThreadId === input.threadId &&
+                providerThread.providerSessionId === input.providerSessionId,
+            )
+          ) {
+            return yield* new OrchestrationV2ForceStopThreadError({
+              threadId: input.threadId,
+              reason: "superseded",
+            });
+          }
           // Shared scopes are never tracked per thread, so this only kills the thread's own agent.
           const killed = yield* agentScope.kill(input.threadId);
           return { providerThreads: records.providerThreads, providerTurn, target, killed };
@@ -1906,9 +1924,20 @@ const make = Effect.gen(function* () {
       const run = target;
       if (run !== undefined) {
         const active = isActiveRun(run);
-        const commandId = CommandId.make(
-          `server:force-stop:${run.id}:${yield* Clock.currentTimeMillis}`,
-        );
+        const effectiveSessionId =
+          input.providerSessionId ??
+          (providerTurn === undefined
+            ? providerThreads.find(
+                (providerThread) => providerThread.appThreadId === input.threadId,
+              )?.providerSessionId
+            : providerThreads.find(
+                (providerThread) => providerThread.id === providerTurn.providerThreadId,
+              )?.providerSessionId);
+        const commandId =
+          input.commandId ??
+          CommandId.make(
+            `server:force-stop:${run.id}:${providerTurn?.id ?? "no-turn"}:${effectiveSessionId ?? "no-session"}`,
+          );
         yield* providerTurn === undefined && !active
           ? Effect.void
           : providerTurn === undefined
