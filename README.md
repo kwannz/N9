@@ -31,13 +31,20 @@ N9 把 Claude Code、Codex、Cursor、OpenCode 等编程 Agent 放进同一个�
 | macOS（Apple 芯片 M 系列） | `N9-*.dmg`      | 打开 dmg，把 N9 拖进“应用程序”               |
 | Linux（x64）               | `N9-*.AppImage` | `chmod +x N9-*.AppImage`，然后双击或直接运行 |
 
-**在哪里下载**：打开本仓库的 [Actions → Release fork update feed](../../actions/workflows/release-fork.yml)，点最新一次成功的运行，在页面底部的 **Artifacts** 里下载对应系统的安装包（需登录 GitHub）。每次推送 `v*.*.*` 标签都会自动构建一次。
+**在哪里下载**：到本仓库的 [Releases](../../releases/latest) 页面，在 **Assets** 里下载对应系统的安装包。
 
 **第一次打开时的提示**：安装包还没有商业签名，系统会提醒一次，按下面操作即可。
 
 - **Windows**：出现“Windows 已保护你的电脑”时，点 **更多信息 → 仍要运行**。
 - **macOS**：提示“无法打开”时，到 **系统设置 → 隐私与安全性**，在底部点 **仍要打开**。如果提示“已损坏”，在终端运行 `xattr -cr /Applications/N9.app` 后再打开。
 - **Linux**：AppImage 需要 FUSE。Ubuntu 22.04 及以上如果打不开，先运行 `sudo apt install libfuse2`。
+
+## 自动更新
+
+N9 启动时和之后每小时会自动检查新版本，也可以随时点 **设置 → 关于 → 检查更新**（或菜单里的“检查更新…”）。有新版本时侧边栏会出现更新提示，点一下下载，下载完成后点“安装”重启即完成更新。
+
+- **Windows、Linux（AppImage）**：一键下载并安装。
+- **macOS**：能检查和下载新版本，但安装包暂未使用 Apple 开发者签名，系统不允许自动替换，请从 [Releases](../../releases/latest) 下载新的 dmg 覆盖安装。
 
 ## 第一次使用
 
