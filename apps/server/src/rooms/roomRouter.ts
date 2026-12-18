@@ -215,7 +215,7 @@ export function resolveMemberByName(
 }
 
 /** Only bot-to-bot traffic spends the per-utterance budget; human and server-authored kinds do not. */
-export const countsAsHandoff = (kind: RoomDeliveryKind): boolean =>
+const countsAsHandoff = (kind: RoomDeliveryKind): boolean =>
   kind === "ask" || kind === "tell" || kind === "answer";
 
 const boundedPush = <A>(items: ReadonlyArray<A>, item: A, limit: number): ReadonlyArray<A> =>

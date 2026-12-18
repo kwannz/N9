@@ -19,6 +19,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import "~/index.css";
 
 const state = vi.hoisted(() => ({
   overview: null as RoomContextOverview | null,

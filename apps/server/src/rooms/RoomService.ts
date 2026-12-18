@@ -436,7 +436,7 @@ const heartbeatDecode = Schema.decodeUnknownOption(RoomMemberHeartbeat);
 const messageAuthorDecode = Schema.decodeUnknownOption(RoomMessageAuthor);
 
 /** A status post is a short note, about as long as a bot note. */
-export const ROOM_POST_MAX_LENGTH = 2_000;
+const ROOM_POST_MAX_LENGTH = 2_000;
 
 function decodeHeartbeat(raw: string | null | undefined): RoomMemberHeartbeat | undefined {
   if (raw === null || raw === undefined) return undefined;

@@ -23,13 +23,13 @@ function askDeadlineOverride(raw: string | undefined): number {
 }
 
 /** How long after a slot starts it still fires; a server that was down longer skips the slot. */
-export const HEARTBEAT_SLOT_GRACE_MS = 15 * 60_000;
+const HEARTBEAT_SLOT_GRACE_MS = 15 * 60_000;
 /** N9CODE_ROOM_ASK_DEADLINE_MS (or N9_…) overrides the 30-minute default once at startup, for testing. */
 export const ROOM_ASK_DEFAULT_DEADLINE_MS = askDeadlineOverride(
   readN9Env(process.env, "ROOM_ASK_DEADLINE_MS"),
 );
-export const ROOM_MEMBER_STALL_MS = 15 * 60_000;
-export const ROOM_NO_REPLY = "NO_REPLY";
+const ROOM_MEMBER_STALL_MS = 15 * 60_000;
+const ROOM_NO_REPLY = "NO_REPLY";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 

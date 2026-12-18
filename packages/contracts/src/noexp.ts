@@ -189,10 +189,6 @@ export const NoexpLogoutResult = Schema.Struct({
 });
 export type NoexpLogoutResult = typeof NoexpLogoutResult.Type;
 
-/** Below this wallet balance (USD) clients warn; the gateway exposes no threshold of its own. */
-export const NOEXP_LOW_BALANCE_USD = 2;
-export const NOEXP_TOP_UP_URL = "https://ai.noexp.net";
-
 export const NoexpKeyState = Schema.Literals(["active", "invalid", "unavailable"]);
 export type NoexpKeyState = typeof NoexpKeyState.Type;
 
@@ -230,9 +226,6 @@ export type NoexpAccountStatus = typeof NoexpAccountStatus.Type;
 /** Enabled `noexp-*` instances all come from one sign-in, so there is at most one account. */
 export const NoexpStatusResult = Schema.Struct({ account: Schema.NullOr(NoexpAccountStatus) });
 export type NoexpStatusResult = typeof NoexpStatusResult.Type;
-
-export const NOEXP_INSTANCE_ID_PREFIX = "noexp-";
-export const isNoexpInstanceId = (id: string): boolean => id.startsWith(NOEXP_INSTANCE_ID_PREFIX);
 
 export const gatewayInstancePrefix = (gateway: GatewayAccountId): string => `${gateway}-`;
 /** 由某个网关账号登录写出的实例（`noexp-*`、`berserk-*`）。 */

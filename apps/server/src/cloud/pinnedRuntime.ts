@@ -861,7 +861,7 @@ export const CLI_LAUNCHER_NAME = { posix: "n9", win32: "n9.cmd" } as const;
 /** What occupies a launcher slot: nothing, a launcher of this home (`ours`), or someone else's. */
 export type CliLauncherSlot = "empty" | "ours" | "foreign";
 
-export const classifyCliLauncherSlot = Effect.fn("cloud.pinned_runtime.classify_launcher_slot")(
+const classifyCliLauncherSlot = Effect.fn("cloud.pinned_runtime.classify_launcher_slot")(
   function* (input: {
     readonly slot: string;
     readonly versionsDir: string;

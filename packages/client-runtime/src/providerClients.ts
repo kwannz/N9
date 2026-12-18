@@ -50,7 +50,7 @@ export const xaiIcon: ProviderIcon = {
 };
 
 // The gateways' own marks (served by each gateway, viewBox 0 0 64 64); their stroke is a filled capsule.
-export const noexpIcon: ProviderIcon = {
+const noexpIcon: ProviderIcon = {
   viewBox: "0 0 64 64",
   fill: { light: "#f4f4f2", dark: "#f4f4f2" },
   paths: [
@@ -75,7 +75,7 @@ export const noexpIcon: ProviderIcon = {
   ],
 };
 
-export const berserkIcon: ProviderIcon = {
+const berserkIcon: ProviderIcon = {
   viewBox: "0 0 64 64",
   fill: { light: "#f2f4f7", dark: "#f2f4f7" },
   paths: [

@@ -55,6 +55,9 @@
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
         "build-pi-extension.ts",
+        // The Berserk sim harness runs by path; run-all.ts spawns berserkLane.ts by path.
+        "sim/run-all.ts",
+        "sim/berserkLane.ts",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `n9` npm package's files: copied into the package, never imported.

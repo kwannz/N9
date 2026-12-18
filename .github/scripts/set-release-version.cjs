@@ -6,6 +6,7 @@ const RELEASE_PACKAGE_FILES = [
   "apps/desktop/package.json",
   "apps/web/package.json",
   "packages/contracts/package.json",
+  "packages/dynamic-workflow/package.json",
 ];
 const VERSION_LINE = /^( {2}"version": ")[^"]*(",?)$/gm;
 

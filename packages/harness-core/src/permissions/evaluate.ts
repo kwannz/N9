@@ -40,8 +40,7 @@ const DEFAULT_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [
 const N9_ROOM_TOOL_PREFIX = "mcp__n9-code__n9_room_";
 const N9_ROOM_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [`${N9_ROOM_TOOL_PREFIX}members`];
 
-export const isN9RoomToolName = (toolName: string): boolean =>
-  toolName.startsWith(N9_ROOM_TOOL_PREFIX);
+const isN9RoomToolName = (toolName: string): boolean => toolName.startsWith(N9_ROOM_TOOL_PREFIX);
 
 export const DEFAULT_FILE_CHANGE_TOOL_NAMES: ReadonlyArray<string> = ["edit", "write"];
 
