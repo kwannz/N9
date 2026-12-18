@@ -37,9 +37,9 @@ import {
   useEnvironmentScope,
 } from "~/state/session";
 import {
-  type T4ConnectAccountPageUrl,
-  useT4ConnectAccountPage,
-} from "../clerk/T4ConnectAccountPages";
+  type N9ConnectAccountPageUrl,
+  useN9ConnectAccountPage,
+} from "../clerk/N9ConnectAccountPages";
 import {
   CloudEnvironmentConnectRows,
   RemoteEnvironmentRowsSkeleton,
@@ -107,7 +107,7 @@ function ConfiguredConnectOnboardingDialog() {
     primaryEnvironmentId === null ? environmentsReady : primarySessionState._tag !== "Initial";
 
   const controller = useCloudLinkController(primaryEnvironmentId);
-  const accountPage = useT4ConnectAccountPage();
+  const accountPage = useN9ConnectAccountPage();
   const showPublishStep = canManageRelay && controller.linkState.target !== null;
   const steps: ReadonlyArray<OnboardingStep> = showPublishStep
     ? ["publish", "devices"]
@@ -239,7 +239,7 @@ function ConfiguredConnectOnboardingDialog() {
   const openAccountPage = accountPage.open;
   // The account page is a Clerk modal, so close this dialog before it opens.
   const leaveForAccountPage = openAccountPage
-    ? (page: T4ConnectAccountPageUrl) => {
+    ? (page: N9ConnectAccountPageUrl) => {
         complete();
         openAccountPage(page);
       }
@@ -363,7 +363,7 @@ function PublishStep({
   readonly disabled: boolean;
   readonly operationError: string | null;
   readonly tunnelLimit: number | null;
-  readonly onOpenAccountPage: ((page: T4ConnectAccountPageUrl) => void) | null;
+  readonly onOpenAccountPage: ((page: N9ConnectAccountPageUrl) => void) | null;
   readonly onExposeEnvironmentChange: (enabled: boolean) => void;
   readonly onPublishAgentActivityChange: (enabled: boolean) => void;
 }) {
@@ -406,14 +406,14 @@ function PublishStep({
 function OnboardingTunnelLimitAlert({
   onOpenAccountPage,
 }: {
-  readonly onOpenAccountPage: ((page: T4ConnectAccountPageUrl) => void) | null;
+  readonly onOpenAccountPage: ((page: N9ConnectAccountPageUrl) => void) | null;
 }) {
   const { upgrade } = useManagedTunnelUsage();
   return (
     <TunnelLimitAlert
       upgrade={upgrade}
-      onLinkT4Chat={onOpenAccountPage ? () => onOpenAccountPage("t4-chat") : null}
-      onManageTunnels={onOpenAccountPage ? () => onOpenAccountPage("t4-connect") : null}
+      onLinkN9Chat={onOpenAccountPage ? () => onOpenAccountPage("n9-chat") : null}
+      onManageTunnels={onOpenAccountPage ? () => onOpenAccountPage("n9-connect") : null}
     />
   );
 }

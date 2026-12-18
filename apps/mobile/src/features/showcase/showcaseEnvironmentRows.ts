@@ -5,7 +5,7 @@ import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-typ
 
 const SHOWCASE_LOCAL_ENVIRONMENT_DISPLAY_URLS: Readonly<Record<string, string>> = {
   "Moonbase Terminal": "https://moonbase.tail9f3a.ts.net/",
-  "Suspense Station": "https://suspense-vps.hel1.t4.sh/",
+  "Suspense Station": "https://suspense-vps.hel1.n9.sh/",
   "Kernel Cabin": "http://100.82.16.5:3773/",
 };
 
@@ -32,17 +32,17 @@ export function resolveShowcaseEnvironmentUpdateDisplayUrl(input: {
 
 const pocketPiId = EnvironmentId.make("showcase-pocket-pi");
 const pocketPiEndpoint = {
-  httpBaseUrl: "https://pocket-pi.t4.sh",
-  wsBaseUrl: "wss://pocket-pi.t4.sh",
-  providerKind: "t4_relay" as const,
+  httpBaseUrl: "https://pocket-pi.n9.sh",
+  wsBaseUrl: "wss://pocket-pi.n9.sh",
+  providerKind: "n9_relay" as const,
 };
 
 export const SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS: ReadonlyArray<ConnectedEnvironmentSummary> = [
   {
     environmentId: EnvironmentId.make("showcase-studio-gpu"),
-    // oxlint-disable-next-line t4code/no-untranslated-copy -- showcase fixture data
+    // oxlint-disable-next-line n9code/no-untranslated-copy -- showcase fixture data
     environmentLabel: "Studio GPU Pod",
-    displayUrl: "https://studio-gpu.t4.sh",
+    displayUrl: "https://studio-gpu.n9.sh",
     isRelayManaged: true,
     isEnabled: true,
     isPinned: false,
@@ -56,7 +56,7 @@ export const SHOWCASE_AVAILABLE_CLOUD_ENVIRONMENTS: ReadonlyArray<RelayEnvironme
   {
     environment: {
       environmentId: pocketPiId,
-      // oxlint-disable-next-line t4code/no-untranslated-copy -- showcase fixture data
+      // oxlint-disable-next-line n9code/no-untranslated-copy -- showcase fixture data
       label: "Pocket Pi",
       endpoint: pocketPiEndpoint,
       linkedAt: "2026-07-16T08:00:00.000Z",

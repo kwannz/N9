@@ -352,7 +352,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				APP_DISPLAY_NAME = "N9 Nitro Dev";
 				APP_URL_SCHEME = "n9nitro-dev";
-				APP_URL_SCHEME_LEGACY = "t4nitro-dev";
+				APP_URL_SCHEME_LEGACY = "n9nitro-dev";
 				PRODUCT_BUNDLE_IDENTIFIER = com.n9tools.nitrotrial.dev;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 47;
@@ -389,7 +389,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				APP_DISPLAY_NAME = "N9 Nitro";
 				APP_URL_SCHEME = n9nitro;
-				APP_URL_SCHEME_LEGACY = t4nitro;
+				APP_URL_SCHEME_LEGACY = n9nitro;
 				PRODUCT_BUNDLE_IDENTIFIER = com.n9tools.nitrotrial;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 47;

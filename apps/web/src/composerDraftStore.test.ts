@@ -550,7 +550,7 @@ describe("composerDraftStore context persistence", () => {
     store.addTerminalContexts(threadRef, [terminal]);
     store.addPreviewAnnotation(threadRef, annotation);
     const terminalLink = formatTerminalContextReference(terminal);
-    const prompt = `Inspect ${terminalLink}. Apply [Retry note](t4-context://v1/preview-annotation/preview-annotation_retry-note). Compare ${terminalLink} again.`;
+    const prompt = `Inspect ${terminalLink}. Apply [Retry note](n9-context://v1/preview-annotation/preview-annotation_retry-note). Compare ${terminalLink} again.`;
     store.setPrompt(threadRef, prompt);
     let state = useComposerDraftStore.getState();
     const merge = useComposerDraftStore.persist.getOptions().merge!;
@@ -620,7 +620,7 @@ describe("composerDraftStore thread contexts", () => {
     expect(draft?.threadContexts).toEqual([attached]);
     expect(attached.label).toBe("Fix login flow");
     expect(draft?.prompt).toBe(
-      `Compare with [${attached.label}](t4-context://v1/thread/${attached.contextId}) `,
+      `Compare with [${attached.label}](n9-context://v1/thread/${attached.contextId}) `,
     );
 
     const merge = useComposerDraftStore.persist.getOptions().merge!;
@@ -654,7 +654,7 @@ describe("composerDraftStore environment contexts", () => {
     expect(draft?.environmentContexts).toEqual([vps]);
     expect(vps.label).toBe("Hetzner vps");
     expect(draft?.prompt).toBe(
-      `Run it on [${vps.label}](t4-context://v1/environment/${vps.contextId}) `,
+      `Run it on [${vps.label}](n9-context://v1/environment/${vps.contextId}) `,
     );
 
     const merge = useComposerDraftStore.persist.getOptions().merge!;
@@ -1824,7 +1824,7 @@ describe("composerDraftStore inline context references", () => {
     text: "Why?",
     diff: "const x = 1;",
   };
-  const reviewLink = "[b.ts L4](t4-context://v1/review-comment/review-comment_rc-1)";
+  const reviewLink = "[b.ts L4](n9-context://v1/review-comment/review-comment_rc-1)";
 
   beforeEach(() => {
     resetComposerDraftStore();
@@ -1853,8 +1853,8 @@ describe("composerDraftStore inline context references", () => {
 describe("composerDraftStore attachment references", () => {
   const threadId = ThreadId.make("thread-attachment-refs");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-  const fileLink = "[notes.txt](t4-context://v1/file/file_file-1)";
-  const imageLink = "[shot.png](t4-context://v1/image/image_img-1)";
+  const fileLink = "[notes.txt](n9-context://v1/file/file_file-1)";
+  const imageLink = "[shot.png](n9-context://v1/image/image_img-1)";
 
   beforeEach(() => {
     resetComposerDraftStore();

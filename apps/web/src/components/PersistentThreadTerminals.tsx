@@ -137,7 +137,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const storeCloseTerminal = useTerminalUiStateStore((state) => state.closeTerminal);
   const reconcileTerminalIds = useTerminalUiStateStore((state) => state.reconcileTerminalIds);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- feeds the server's terminal list into the terminal UI store, which owns how local ids follow it
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- feeds the server's terminal list into the terminal UI store, which owns how local ids follow it
   useEffect(() => {
     if (snapshotId === undefined) return;
     reconcileTerminalIds(threadRef, serverOrderedTerminalIds, snapshotId);
@@ -399,7 +399,7 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
 export function RightPanelTerminalReconciler({ threadRef }: { threadRef: ScopedThreadRef }) {
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadRef.threadId);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- feeds the server's terminal list into the right panel store, which drops panel terminals it no longer lists
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- feeds the server's terminal list into the right panel store, which drops panel terminals it no longer lists
   useEffect(() => {
     if (!metadata) return;
     useRightPanelStore.getState().reconcileTerminalSurfaces(

@@ -16,7 +16,7 @@ vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
   session: {
     fromPartition: vi.fn(() => ({
-      getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t4code/1.2.3"),
+      getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 n9code/1.2.3"),
       setPermissionRequestHandler: vi.fn(),
       setUserAgent: vi.fn(),
     })),
@@ -84,7 +84,7 @@ function makeFakeBrowserWindow() {
     copyImageAt: vi.fn(),
     focus: vi.fn(),
     isDestroyed: vi.fn(() => false),
-    getURL: vi.fn(() => "t4code-dev://app/"),
+    getURL: vi.fn(() => "n9code-dev://app/"),
     getZoomLevel: vi.fn(() => zoomLevel),
     getZoomFactor: vi.fn(() => 1.2 ** zoomLevel),
     setZoomLevel: vi.fn((level: number) => {
@@ -217,7 +217,7 @@ const layerDesktopEnvironmentFor = (platform: NodeJS.Platform) =>
       Layer.mergeAll(
         NodeServices.layer,
         DesktopConfig.layerTest({
-          T4CODE_PORT: "3773",
+          N9CODE_PORT: "3773",
           VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
         }),
       ),
@@ -375,8 +375,8 @@ function layerTest(input: {
           getBrowserSession: () => Effect.succeed({} as Electron.Session),
           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
           prepareWebview: () => Effect.void,
-          isBrowserPartition: (partition) => partition.startsWith("persist:t4code-preview-"),
-          getBrowserPartition: () => Effect.succeed("persist:t4code-preview-test"),
+          isBrowserPartition: (partition) => partition.startsWith("persist:n9code-preview-"),
+          getBrowserPartition: () => Effect.succeed("persist:n9code-preview-test"),
           reapplyZoom: () =>
             Effect.sync(() => {
               input.previewZoomReapplies?.push(input.window.webContents.getZoomLevel());
@@ -410,7 +410,7 @@ describe("DesktopWindow", () => {
   });
 
   it("rejects renderer navigations whose origin only serializes as null", () => {
-    for (const applicationUrl of ["t4code://app/", "t4code-dev://app/"]) {
+    for (const applicationUrl of ["n9code://app/", "n9code-dev://app/"]) {
       assert.isTrue(
         DesktopWindow.isSameOriginRendererNavigation({
           applicationUrl,
@@ -420,21 +420,21 @@ describe("DesktopWindow", () => {
       );
     }
     for (const navigationUrl of [
-      "t4code://other/",
-      "t4code://app.example/",
-      "t4code://app:8080/",
-      "t4code://user@other/",
-      "t4code:app",
-      "t4code-dev://app/",
+      "n9code://other/",
+      "n9code://app.example/",
+      "n9code://app:8080/",
+      "n9code://user@other/",
+      "n9code:app",
+      "n9code-dev://app/",
       "file:///etc/passwd",
       "data:text/html,<p>hi</p>",
       "javascript:alert(1)",
       "about:blank",
-      "blob:t4code://app/0b5e2c4a",
+      "blob:n9code://app/0b5e2c4a",
     ]) {
       assert.isFalse(
         DesktopWindow.isSameOriginRendererNavigation({
-          applicationUrl: "t4code://app/",
+          applicationUrl: "n9code://app/",
           navigationUrl,
         }),
         navigationUrl,
@@ -834,7 +834,7 @@ describe("DesktopWindow", () => {
           }
           const webPreferences: Electron.WebPreferences = { preload: "/repo/elsewhere/other.cjs" };
           willAttachWebview({ preventDefault: () => {} }, webPreferences, {
-            partition: "persist:t4code-preview-test",
+            partition: "persist:n9code-preview-test",
           });
 
           assert.deepEqual(webPreferences.additionalArguments, expected);
@@ -870,9 +870,9 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("will-navigate listener was not registered");
         }
         for (const [url, expectedPrevented] of [
-          ["t4code-dev://app/threads?id=1#latest", false],
-          ["t4code-dev://other/", true],
-          ["t4code://app/", true],
+          ["n9code-dev://app/threads?id=1#latest", false],
+          ["n9code-dev://other/", true],
+          ["n9code://app/", true],
         ] as const) {
           const preventDefault = vi.fn();
           willNavigate({ preventDefault }, url);
@@ -938,10 +938,10 @@ describe("DesktopWindow", () => {
         // A thread pop-out needs a ticket for its exact name, and a ticket buys one window.
         const popout = {
           url: "about:blank",
-          frameName: "t4-thread-popout:1",
+          frameName: "n9-thread-popout:1",
         } as Electron.HandlerDetails;
         assert.deepEqual(openHandler(popout), { action: "deny" });
-        yield* desktopWindow.allowThreadPopout("t4-thread-popout:1");
+        yield* desktopWindow.allowThreadPopout("n9-thread-popout:1");
         assert.deepEqual(openHandler({ ...popout, frameName: "other" }), { action: "deny" });
         const admitted = openHandler(popout);
         assert.strictEqual(admitted.action, "allow");

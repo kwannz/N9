@@ -73,7 +73,7 @@ import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublish
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
-import * as T4ChatAccounts from "./t4chat/T4ChatAccounts.ts";
+import * as N9ChatAccounts from "./n9chat/N9ChatAccounts.ts";
 import * as MobileRegistrations from "./agentActivity/MobileRegistrations.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
@@ -181,14 +181,14 @@ export const layer = Api.make(
         (value) => Redacted.value(value).trim().length > 0,
       ),
     );
-    const t4ChatLinkSecret = Option.getOrUndefined(
+    const n9ChatLinkSecret = Option.getOrUndefined(
       Option.filter(
-        yield* Config.option(Config.Redacted("T4CHAT_LINK_SECRET")),
+        yield* Config.option(Config.Redacted("N9CHAT_LINK_SECRET")),
         (value) => Redacted.value(value).trim().length > 0,
       ),
     );
-    const t4ChatBaseUrl = yield* Config.String("T4CHAT_URL").pipe(
-      Config.withDefault("https://t4.chat"),
+    const n9ChatBaseUrl = yield* Config.String("N9CHAT_URL").pipe(
+      Config.withDefault("https://n9.chat"),
     );
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
@@ -314,8 +314,8 @@ export const layer = Api.make(
         managedEndpointCleanupMode,
         legacyManagedEndpointCleanupMode,
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
-        ...(t4ChatLinkSecret
-          ? { t4Chat: { baseUrl: t4ChatBaseUrl, linkSecret: t4ChatLinkSecret } }
+        ...(n9ChatLinkSecret
+          ? { n9Chat: { baseUrl: n9ChatBaseUrl, linkSecret: n9ChatLinkSecret } }
           : {}),
       });
     });
@@ -428,7 +428,7 @@ export const layer = Api.make(
           ManagedTunnelLimits.layer,
         ),
       ),
-      Layer.provideMerge(Layer.mergeAll(LiveActivities.layer, T4ChatAccounts.layer)),
+      Layer.provideMerge(Layer.mergeAll(LiveActivities.layer, N9ChatAccounts.layer)),
       Layer.provideMerge(DeliveryAttempts.layer),
       Layer.provideMerge(RelayTokens.layer.pipe(Layer.provideMerge(CloudMintSigner.layer))),
       Layer.provideMerge(
@@ -717,7 +717,7 @@ export const layer = Api.make(
           Layer.unwrap(
             Effect.map(RelayObservability, (observability) =>
               Axiom.Telemetry({
-                serviceName: "t4code-relay",
+                serviceName: "n9code-relay",
                 token: observability.workerIngestToken,
                 traces: observability.traces,
               }),

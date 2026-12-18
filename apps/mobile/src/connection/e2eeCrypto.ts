@@ -7,7 +7,7 @@ import { type NativeAesGcm, resolveAesGcm } from "./e2eeAesGcm";
 function loadNativeAesGcm(): Partial<NativeAesGcm> | null {
   try {
     return typeof requireOptionalNativeModule === "function"
-      ? requireOptionalNativeModule<Partial<NativeAesGcm>>("T4NativeControls")
+      ? requireOptionalNativeModule<Partial<NativeAesGcm>>("N9NativeControls")
       : null;
   } catch {
     return null;

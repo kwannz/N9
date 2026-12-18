@@ -8,13 +8,13 @@ import * as FileSystem from "effect/FileSystem";
 
 import type { McpProviderSessionConfig } from "@n9tools/provider-core/server/mcpSession";
 import {
-  PI_T4_MCP_EXTENSION_FILENAME,
-  PI_T4_MCP_EXTENSION_SOURCE,
-  T4_MCP_BEARER_ENV,
-  T4_MCP_BROWSER_TOOLS_ENV,
-  T4_MCP_URL_ENV,
-  T4_PI_RUNTIME_MODE_ENV,
-  T4_PI_MCP_EXTENSION_PATH_ENV,
+  PI_N9_MCP_EXTENSION_FILENAME,
+  PI_N9_MCP_EXTENSION_SOURCE,
+  N9_MCP_BEARER_ENV,
+  N9_MCP_BROWSER_TOOLS_ENV,
+  N9_MCP_URL_ENV,
+  N9_PI_RUNTIME_MODE_ENV,
+  N9_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
@@ -171,7 +171,7 @@ function bearerTokenFromAuthorizationHeader(header: string): string {
   return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : header;
 }
 
-const SHORT_LIVED_COMPACTION_EXTENSION_FILENAME = "t4-harness-compaction.mjs";
+const SHORT_LIVED_COMPACTION_EXTENSION_FILENAME = "n9-harness-compaction.mjs";
 
 export function isShortLivedCompactionExtension(extensionPath: string): boolean {
   const normalized = extensionPath.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -237,25 +237,25 @@ function withoutToolSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<st
   return filtered;
 }
 
-function piT4McpExtensionDestPath(cacheDir: string): string {
-  return `${cacheDir.replace(/\\/g, "/")}/${PI_T4_MCP_EXTENSION_FILENAME}`;
+function piN9McpExtensionDestPath(cacheDir: string): string {
+  return `${cacheDir.replace(/\\/g, "/")}/${PI_N9_MCP_EXTENSION_FILENAME}`;
 }
 
-export const materializePiT4McpExtension = Effect.fn("materializePiT4McpExtension")(function* (
+export const materializePiN9McpExtension = Effect.fn("materializePiN9McpExtension")(function* (
   cacheDir: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(cacheDir, { recursive: true });
-  const dest = piT4McpExtensionDestPath(cacheDir);
+  const dest = piN9McpExtensionDestPath(cacheDir);
   const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
-  if (existing !== PI_T4_MCP_EXTENSION_SOURCE) {
+  if (existing !== PI_N9_MCP_EXTENSION_SOURCE) {
     // Concurrent pi launches read this file: stage it in a per-call directory
     // and rename so readers and other writers never see a partial file.
     yield* Effect.scoped(
       Effect.gen(function* () {
         const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });
-        const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_T4_MCP_EXTENSION_FILENAME}`;
-        yield* fs.writeFileString(staging, PI_T4_MCP_EXTENSION_SOURCE);
+        const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_N9_MCP_EXTENSION_FILENAME}`;
+        yield* fs.writeFileString(staging, PI_N9_MCP_EXTENSION_SOURCE);
         yield* fs.rename(staging, dest).pipe(Effect.retry({ times: 3 }));
       }),
     );
@@ -284,8 +284,8 @@ export function buildPiRpcLaunch(input: {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
 } {
-  const hasT4Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
-  const hasT4Mcp = hasT4Extension && input.mcpSession !== undefined;
+  const hasN9Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
+  const hasN9Mcp = hasN9Extension && input.mcpSession !== undefined;
   const extensionSafeArgs =
     input.disableExtensions === true
       ? withoutExplicitExtensions(input.launchArgs)
@@ -307,7 +307,7 @@ export function buildPiRpcLaunch(input: {
     ...(input.disableTools === true ? ["--no-tools"] : []),
   ];
   if (
-    hasT4Extension &&
+    hasN9Extension &&
     input.extensionPath !== undefined &&
     !hasExplicitExtension(args, input.extensionPath)
   ) {
@@ -334,30 +334,30 @@ export function buildPiRpcLaunch(input: {
   }
   const environment = { ...input.environment };
   // MCP credentials belong to this N9 session; discard inherited server/parent credentials.
-  delete environment[T4_MCP_URL_ENV];
-  delete environment[T4_MCP_BEARER_ENV];
-  delete environment[T4_MCP_BROWSER_TOOLS_ENV];
-  delete environment[T4_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[N9_MCP_URL_ENV];
+  delete environment[N9_MCP_BEARER_ENV];
+  delete environment[N9_MCP_BROWSER_TOOLS_ENV];
+  delete environment[N9_PI_MCP_EXTENSION_PATH_ENV];
 
   return {
     args,
     env: {
       ...environment,
-      ...(hasT4Extension && input.extensionPath !== undefined
-        ? { [T4_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
+      ...(hasN9Extension && input.extensionPath !== undefined
+        ? { [N9_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
         : {}),
-      ...(hasT4Extension && input.runtimeMode !== undefined
+      ...(hasN9Extension && input.runtimeMode !== undefined
         ? {
-            [T4_PI_RUNTIME_MODE_ENV]:
+            [N9_PI_RUNTIME_MODE_ENV]:
               input.runtimeMode === "auto" ? "approval-required" : input.runtimeMode,
           }
         : {}),
-      ...(hasT4Mcp && input.mcpSession !== undefined
+      ...(hasN9Mcp && input.mcpSession !== undefined
         ? {
-            [T4_MCP_URL_ENV]: input.mcpSession.endpoint,
-            [T4_MCP_BROWSER_TOOLS_ENV]:
+            [N9_MCP_URL_ENV]: input.mcpSession.endpoint,
+            [N9_MCP_BROWSER_TOOLS_ENV]:
               input.mcpSession.capabilities?.has("preview") === true ? "1" : "0",
-            [T4_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
+            [N9_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),
           }

@@ -106,7 +106,7 @@ export const HostDiskSnapshot = Schema.Struct({
   freeBytes: NonNegativeInt,
   totalBytes: NonNegativeInt,
   /** True when N9 keeps its data or worktrees on this volume. */
-  isT4Storage: Schema.optionalKey(Schema.Boolean),
+  isN9Storage: Schema.optionalKey(Schema.Boolean),
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 
@@ -142,7 +142,7 @@ export const ResourceTelemetryProcessCategory = Schema.Literals([
   "electron-gpu",
   "electron-utility",
   "resource-monitor",
-  "unknown-t4",
+  "unknown-n9",
 ]);
 export type ResourceTelemetryProcessCategory = typeof ResourceTelemetryProcessCategory.Type;
 
@@ -451,10 +451,10 @@ export const ShellEnvironmentPatch = Schema.Struct({
   SSL_CERT_FILE: Schema.optionalKey(Schema.NullOr(Schema.String)),
   SSL_CERT_DIR: Schema.optionalKey(Schema.NullOr(Schema.String)),
   NODE_EXTRA_CA_CERTS: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  T4CODE_TELEMETRY_ENABLED: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  N9CODE_TELEMETRY_ENABLED: Schema.optionalKey(Schema.NullOr(Schema.String)),
   DO_NOT_TRACK: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  T4CODE_FEATURE_FLAGS: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  T4CODE_RELEASE_BASE_URL: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  N9CODE_FEATURE_FLAGS: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  N9CODE_RELEASE_BASE_URL: Schema.optionalKey(Schema.NullOr(Schema.String)),
   __MISE_DIFF: Schema.optionalKey(Schema.NullOr(Schema.String)),
   JAVA_HOME: Schema.optionalKey(Schema.NullOr(Schema.String)),
   PNPM_HOME: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -596,7 +596,7 @@ export const ResourceTelemetryGroups = Schema.Struct({
   backend: ResourceTelemetryAggregate,
   electron: ResourceTelemetryAggregate,
   monitor: ResourceTelemetryAggregate,
-  allT3: ResourceTelemetryAggregate,
+  allN9: ResourceTelemetryAggregate,
 });
 export type ResourceTelemetryGroups = typeof ResourceTelemetryGroups.Type;
 

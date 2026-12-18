@@ -85,7 +85,7 @@ import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublishSignatures.ts";
 import * as MobileRegistrations from "../agentActivity/MobileRegistrations.ts";
-import * as T4ChatAccounts from "../t4chat/T4ChatAccounts.ts";
+import * as N9ChatAccounts from "../n9chat/N9ChatAccounts.ts";
 import { withSpanAttributes } from "../observability.ts";
 import { isRelayHookPath, redactRelayHookUrl } from "../hooks/HookForwarder.ts";
 import * as RelayDb from "../db.ts";
@@ -593,10 +593,10 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     publicKey: input.environmentPublicKey,
     token: input.proof,
     typ: RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
-    issuer: `t4-env:${input.environmentId}`,
+    issuer: `n9-env:${input.environmentId}`,
     audience: normalizeRelayIssuer(config.relayIssuer),
   }).pipe(
-    // oxlint-disable-next-line t4code/require-error-cause -- auth failure; the response must not say why the proof was rejected
+    // oxlint-disable-next-line n9code/require-error-cause -- auth failure; the response must not say why the proof was rejected
     Effect.mapError(() => new HttpApiError.Unauthorized({})),
   );
 
@@ -1065,7 +1065,7 @@ export const layerClientApi = HttpApiBuilder.group(
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
     const devices = yield* Devices.Devices;
-    const t4Chat = yield* T4ChatAccounts.T4ChatAccounts;
+    const n9Chat = yield* N9ChatAccounts.N9ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
     const hostRequests = yield* HostRequests.HostRequests;
     return handlers
@@ -1216,12 +1216,12 @@ export const layerClientApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
-        "getT4ChatLink",
-        Effect.fn("relay.api.client.getT4ChatLink")(function* () {
+        "getN9ChatLink",
+        Effect.fn("relay.api.client.getN9ChatLink")(function* () {
           yield* appendRelayCredentialResponseHeaders;
           const { userId } = yield* RelayClientPrincipal;
-          const link = t4Chat.available
-            ? yield* t4Chat
+          const link = n9Chat.available
+            ? yield* n9Chat
                 .getLink({ userId })
                 .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")))
             : null;
@@ -1229,19 +1229,19 @@ export const layerClientApi = HttpApiBuilder.group(
             .getOverride({ userId })
             .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
           return {
-            available: t4Chat.available,
+            available: n9Chat.available,
             link,
             ...(maxTunnelsOverride === null ? {} : { maxTunnelsOverride }),
           };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
-        "createT4ChatLinkRequest",
-        Effect.fn("relay.api.client.createT4ChatLinkRequest")(function* () {
+        "createN9ChatLinkRequest",
+        Effect.fn("relay.api.client.createN9ChatLinkRequest")(function* () {
           const { userId } = yield* RelayClientPrincipal;
-          const url = yield* t4Chat.createLinkUrl({ userId }).pipe(
+          const url = yield* n9Chat.createLinkUrl({ userId }).pipe(
             Effect.catchTags({
-              T4ChatNotConfigured: () => relayInternalErrorResponse("internal_error"),
+              N9ChatNotConfigured: () => relayInternalErrorResponse("internal_error"),
               ClerkUserLookupFailed: () => relayInternalErrorResponse("upstream_unavailable"),
             }),
           );
@@ -1249,10 +1249,10 @@ export const layerClientApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
-        "unlinkT4Chat",
-        Effect.fn("relay.api.client.unlinkT4Chat")(function* () {
+        "unlinkN9Chat",
+        Effect.fn("relay.api.client.unlinkN9Chat")(function* () {
           const { userId } = yield* RelayClientPrincipal;
-          yield* t4Chat
+          yield* n9Chat
             .unlink({ userId })
             .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
           return { ok: true };

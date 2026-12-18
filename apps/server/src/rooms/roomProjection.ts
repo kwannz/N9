@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import {
   BotId,
   type Room,
+  type MessageId,
   type RoomMember,
   type RoomMessageAuthor,
   type RoomTimelineItem,
@@ -13,12 +14,22 @@ import {
 } from "@n9tools/contracts";
 import { roomEnvelopePayload, roomHandoffPausedNotice, roomMarkerOf } from "@n9tools/contracts";
 
+import { isNoReply } from "./roomHeartbeat.ts";
 import { roomDeliveryId, type RoomRouteState } from "./roomRouter.ts";
 
 export interface RoomTimelineRow {
   readonly message: OrchestrationV2ConversationMessage;
   /** The sequence of the first orchestration event that carried this message. */
   readonly eventSequence: number;
+}
+
+/** A bot's status post, stored outside any thread; it woke nobody. */
+export interface RoomPostRow {
+  readonly messageId: MessageId;
+  readonly author: RoomMessageAuthor;
+  readonly text: string;
+  readonly eventSequence: number;
+  readonly createdAt: string;
 }
 
 export interface RoomProjectionInput {
@@ -32,10 +43,15 @@ export interface RoomProjectionInput {
   readonly ringUtteranceNumbers?: ReadonlySet<number>;
   /** Bot delivery sources already emitted at or below the window cursor. */
   readonly seenBotSourceIds?: ReadonlySet<string>;
+  readonly posts?: ReadonlyArray<RoomPostRow>;
 }
 
 function roomStoppedNotice(handoffCount: number): string {
   return `房间已停止，回复以继续（已移交 ${handoffCount} 次）`;
+}
+
+function roomAskExpiredNotice(askeeName: string, askerName: string): string {
+  return `${askeeName} 未在期限内回答 ${askerName} 的提问，提问已过期`;
 }
 
 /** Every thread a member owns: its current thread plus one per folder it has worked in. */
@@ -88,6 +104,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     if (message.role === "assistant") {
       if (message.streaming || message.runId === null || !roomRunIds.has(message.runId)) continue;
       if (seenAssistantMessages.has(message.id)) continue;
+      if (isNoReply(message.text)) continue;
       const member = memberByThread.get(message.threadId);
       if (member === undefined) continue;
       seenAssistantMessages.add(message.id);
@@ -144,6 +161,20 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       });
       continue;
     }
+    // 心跳与提醒是服务端写给单个 bot 的，不进时间线；过期只留一条通知。
+    if (marker.kind === "heartbeat" || marker.kind === "nudge") continue;
+    if (marker.kind === "ask_expired") {
+      const asker = memberByThread.get(message.threadId);
+      if (asker === undefined || asker.kind !== "bot" || marker.author.kind !== "bot") continue;
+      items.push({
+        type: "notice",
+        order: eventSequence,
+        kind: "ask_expired",
+        handoffCount: input.state.handoffCount,
+        text: roomAskExpiredNotice(marker.author.name, asker.name),
+      });
+      continue;
+    }
     // 投递副本来自源 bot；作者必须是房间里的另一个 bot 成员，不能借标记自称任意身份。
     // 优先按 botId 匹配，改名后仍能找回成员；缺失 botId 的旧行再退化到名称匹配。
     const target = memberByThread.get(message.threadId);
@@ -182,6 +213,18 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     });
   }
 
+  for (const post of input.posts ?? []) {
+    items.push({
+      type: "post",
+      order: post.eventSequence,
+      eventSequence: post.eventSequence,
+      messageId: post.messageId,
+      author: post.author,
+      text: post.text,
+      createdAt: post.createdAt,
+    });
+  }
+
   // 事件序号缺失会退化成 0；同序消息先按发言编号升序，再用稳定的条目 id 兜底，
   // 避免连续人类发言共享 eventSequence 时随 messageId 排序颠倒或随实现漂移。
   const utteranceRank = (item: RoomTimelineItem): number =>
@@ -189,7 +232,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       ? item.utteranceNumber
       : Number.MAX_SAFE_INTEGER;
   const tiebreak = (item: RoomTimelineItem): string =>
-    item.type === "message"
+    item.type === "message" || item.type === "post"
       ? item.messageId
       : item.type === "proposal"
         ? item.delivery.deliveryId

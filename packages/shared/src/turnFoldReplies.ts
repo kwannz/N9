@@ -35,7 +35,7 @@ const QUESTION_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question)$/i;
 const INTERACTIVE_PAUSE_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question|request_secret)$/i;
 // Tools an agent calls to wait or tidy up after it has already answered.
 const HOUSEKEEPING_TOOL_RE =
-  /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t4_background_wait|taskstop|manage_task|t4_preview_close|preview_close|device_close|t4_thread_organize)$/i;
+  /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|n9_background_wait|taskstop|manage_task|n9_preview_close|preview_close|device_close|n9_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
 const MIN_ANSWER_LENGTH = 180;
 // Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)

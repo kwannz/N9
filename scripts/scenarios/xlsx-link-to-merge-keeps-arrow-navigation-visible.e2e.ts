@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import JSZip from "jszip";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 function workbook() {
   const ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -32,9 +32,9 @@ function workbook() {
 test(
   "ArrowDown stays in the visible grid after following a link to a merged cell",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo", { "budget.xlsx": await workbook() });
-    await t4.open();
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo", { "budget.xlsx": await workbook() });
+    await n9.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("budget.xlsx");

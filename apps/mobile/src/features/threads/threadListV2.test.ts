@@ -1365,7 +1365,7 @@ describe("thread list search filtering and multi-environment metadata", () => {
       environmentId: null,
       searchQuery: "beebox compaction",
       now: NOW,
-      projectTitleByKey: new Map([[`${envBee}:${listed.projectId}`, "t4code"]]),
+      projectTitleByKey: new Map([[`${envBee}:${listed.projectId}`, "n9code"]]),
       environmentLabelById: new Map([
         [environmentId, "MacBook"],
         [envBee, "BeeBox"],

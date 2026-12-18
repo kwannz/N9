@@ -2,6 +2,7 @@
 // 边界：只依赖 @n9tools/contracts 与 providerRelay.logic，禁止引入 React、DOM、RPC 或读写实例配置。
 // 不变量：预设切换幂等且不泄露旧官方端点；claudeAgent 预设不改写 autoCompactWindow；空输入不污染实例结构。
 import {
+  GATEWAY_ACCOUNTS,
   isManagedDriverAllowed,
   ProviderDriverKind,
   type CustomModelSetting,
@@ -29,7 +30,7 @@ const ACP_REGISTRY_IDENTITY_STEP = 1;
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const CLAUDE_AGENT_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
-const T4_HARNESS_DRIVER_KIND = ProviderDriverKind.make("t4");
+const N9_HARNESS_DRIVER_KIND = ProviderDriverKind.make("n9");
 const PRESET_DISPLAY_NAMES: ReadonlySet<string> = new Set(
   RELAY_STATION_PRESETS.map((preset) => preset.displayName),
 );
@@ -159,7 +160,7 @@ export function resolveAcpRegistryWizardNavigation(
   });
 }
 
-/** 添加提供方首屏候选：ACP Registry 走独立入口，其余仅按管理员策略过滤；t4 不再受 Labs 开关隐藏。 */
+/** 添加提供方首屏候选：ACP Registry 走独立入口，其余仅按管理员策略过滤；n9 不再受 Labs 开关隐藏。 */
 export function filterAddProviderDriverOptions<
   Option extends { readonly driverKind: ProviderDriverKind },
 >(options: ReadonlyArray<Option>, managedPolicy: ManagedPolicySummary | undefined): Option[] {
@@ -199,12 +200,12 @@ export function resolveAddProviderDriverSelection<
     : null;
 }
 
-/** 新建 t4 实例时若 Labs 开关尚未开启，随创建一并打开。 */
-export function shouldEnableT4HarnessOnCreate(
+/** 新建 n9 实例时若 Labs 开关尚未开启，随创建一并打开。 */
+export function shouldEnableN9HarnessOnCreate(
   driver: ProviderDriverKind,
-  t4HarnessEnabled: boolean | undefined,
+  n9HarnessEnabled: boolean | undefined,
 ): boolean {
-  return driver === T4_HARNESS_DRIVER_KIND && t4HarnessEnabled !== true;
+  return driver === N9_HARNESS_DRIVER_KIND && n9HarnessEnabled !== true;
 }
 
 export interface RelayPresetSelectionState {
@@ -226,11 +227,11 @@ export function resetRelaySelectionForPresetSwitch(
   };
 }
 
-/** 把中转站预设写入配置草稿：t4 写协议/端点，claudeAgent 保持现有配置不改写自动压缩窗口。 */
+/** 把中转站预设写入配置草稿：n9 写协议/端点，claudeAgent 保持现有配置不改写自动压缩窗口。 */
 export function applyRelayStationPreset(
   existingConfig: Readonly<Record<string, unknown>> | undefined,
   preset: RelayStationPreset,
-  runtime: ThirdPartyRelayRuntime = "t4",
+  runtime: ThirdPartyRelayRuntime = "n9",
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...existingConfig };
   if (runtime === "claudeAgent") return next;
@@ -249,7 +250,7 @@ export function applyRelayStationPreset(
 
 export function relayRuntimeForDriver(driver: ProviderDriverKind): ThirdPartyRelayRuntime | null {
   if (driver === CLAUDE_AGENT_DRIVER_KIND) return "claudeAgent";
-  if (driver === T4_HARNESS_DRIVER_KIND) return "t4";
+  if (driver === N9_HARNESS_DRIVER_KIND) return "n9";
   return null;
 }
 
@@ -282,6 +283,8 @@ export function relayLabelFromBaseUrl(baseUrl: string): string | null {
   if (hostname === "siliconflow.cn" || hostname.endsWith(".siliconflow.cn")) return "SiliconFlow";
   if (hostname === "anthropic.com" || hostname.endsWith(".anthropic.com")) return "Anthropic";
   if (hostname === "noexp.net" || hostname.endsWith(".noexp.net")) return "NOEXP";
+  if (hostname === "berserkapi.com" || hostname.endsWith(".berserkapi.com"))
+    return GATEWAY_ACCOUNTS.berserk.label;
   const withoutApiPrefix = hostname.replace(/^api\./u, "");
   return withoutApiPrefix.length > 0 ? withoutApiPrefix : hostname;
 }
@@ -333,7 +336,7 @@ export function buildCreateProviderInstanceConfig(
   const next: Record<string, unknown> = { ...config };
   let hasConfig = config !== undefined && Object.keys(config).length > 0;
 
-  if (driver === T4_HARNESS_DRIVER_KIND) {
+  if (driver === N9_HARNESS_DRIVER_KIND) {
     const binaryPath = next.binaryPath;
     if (typeof binaryPath !== "string" || binaryPath.trim().length === 0) {
       next.binaryPath = "pi";
@@ -345,7 +348,7 @@ export function buildCreateProviderInstanceConfig(
   }
 
   const takesRelayModels =
-    driver === T4_HARNESS_DRIVER_KIND ||
+    driver === N9_HARNESS_DRIVER_KIND ||
     driver === CLAUDE_AGENT_DRIVER_KIND ||
     driver === CODEX_DRIVER_KIND;
   const selectedSlugs: string[] = [];

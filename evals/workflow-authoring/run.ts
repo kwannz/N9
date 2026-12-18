@@ -149,7 +149,7 @@ const runCli = async () => {
   const outDirectory = values.out;
   const models = values.model ?? ["gpt-6.1-terra", "gpt-6-luna"];
   const skillFile =
-    values.skill ?? NodePath.resolve(import.meta.dirname, "../../skills/t4-workflows/SKILL.md");
+    values.skill ?? NodePath.resolve(import.meta.dirname, "../../skills/n9-workflows/SKILL.md");
   // An agent is given the skill's body; the front matter only decides when it loads.
   const skill = NodeFS.readFileSync(skillFile, "utf8")
     .replace(/^---\n[\s\S]*?\n---\n/, "")

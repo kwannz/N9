@@ -3,6 +3,8 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import acpRegistryLight from "./acpRegistry-light.svg";
 import acpRegistryDark from "./acpRegistry-dark.svg";
+import berserkLight from "./berserk-light.svg";
+import berserkDark from "./berserk-dark.svg";
 import claudeAgentLight from "./claudeAgent-light.svg";
 import claudeAgentDark from "./claudeAgent-dark.svg";
 import codexLight from "./codex-light.svg";
@@ -15,27 +17,31 @@ import kiroLight from "./kiro-light.svg";
 import kiroDark from "./kiro-dark.svg";
 import museLight from "./muse-light.svg";
 import museDark from "./muse-dark.svg";
+import noexpLight from "./noexp-light.svg";
+import noexpDark from "./noexp-dark.svg";
 import opencodeLight from "./opencode-light.svg";
 import opencodeDark from "./opencode-dark.svg";
 import openrouterLight from "./openrouter-light.svg";
 import openrouterDark from "./openrouter-dark.svg";
 import piLight from "./pi-light.svg";
 import piDark from "./pi-dark.svg";
-import t4Light from "./t4-light.svg";
-import t4Dark from "./t4-dark.svg";
+import n9Light from "./n9-light.svg";
+import n9Dark from "./n9-dark.svg";
 import antigravity from "./antigravity.png";
 
 export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoader }> = {
   acpRegistry: { light: acpRegistryLight, dark: acpRegistryDark },
+  berserk: { light: berserkLight, dark: berserkDark },
   claudeAgent: { light: claudeAgentLight, dark: claudeAgentDark },
   codex: { light: codexLight, dark: codexDark },
   cursor: { light: cursorLight, dark: cursorDark },
   fx: { light: fxLight, dark: fxDark },
   kiro: { light: kiroLight, dark: kiroDark },
   muse: { light: museLight, dark: museDark },
+  noexp: { light: noexpLight, dark: noexpDark },
   opencode: { light: opencodeLight, dark: opencodeDark },
   openrouter: { light: openrouterLight, dark: openrouterDark },
   pi: { light: piLight, dark: piDark },
-  t4: { light: t4Light, dark: t4Dark },
+  n9: { light: n9Light, dark: n9Dark },
   antigravity: { light: antigravity, dark: antigravity },
 };

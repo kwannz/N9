@@ -20,12 +20,12 @@ import * as Effect from "effect/Effect";
 
 import { makeManagedProviders } from "./managedProviders.ts";
 
-const T4 = ProviderDriverKind.make("t4");
+const N9 = ProviderDriverKind.make("n9");
 const CODEX = ProviderDriverKind.make("codex");
-const T4_INSTANCE = ProviderInstanceId.make("t4");
+const N9_INSTANCE = ProviderInstanceId.make("n9");
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
 
-const t4Config = {
+const n9Config = {
   enabled: true,
   baseUrl: "https://api.example.com/v1",
   protocol: "openai-chat",
@@ -60,21 +60,21 @@ describe("maxRuntimeMode and unpinnable fields", () => {
   it.effect("keeps an N9 instance's saved baseUrl instead of deleting it", () =>
     Effect.sync(() => {
       const settings = settingsWith({
-        [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },
+        [N9_INSTANCE]: { driver: N9, enabled: true, config: n9Config },
       });
       const providers = providersFrom({ maxRuntimeMode: "auto-accept-edits" });
       const effective = providers.applyLimits(settings);
-      const instance = effective.providerInstances[T4_INSTANCE]!;
+      const instance = effective.providerInstances[N9_INSTANCE]!;
       assert.equal((instance.config as { baseUrl?: string }).baseUrl, "https://api.example.com/v1");
       assert.isTrue(resolveProviderInstanceEnabled(instance));
       // It is still the administrator's field: clients see it locked and cannot move it.
-      assert.include(providers.lockedInstanceFields["t4"] ?? [], "config.baseUrl");
+      assert.include(providers.lockedInstanceFields["n9"] ?? [], "config.baseUrl");
 
       const changed = {
         ...effective,
         providerInstances: {
           ...effective.providerInstances,
-          [T4_INSTANCE]: {
+          [N9_INSTANCE]: {
             ...instance,
             config: { ...(instance.config as object), baseUrl: "https://elsewhere.example.com" },
           },
@@ -86,7 +86,7 @@ describe("maxRuntimeMode and unpinnable fields", () => {
       assert.equal(echoed._tag, "Allowed");
       if (echoed._tag === "Allowed") {
         assert.equal(
-          (echoed.settings.providerInstances[T4_INSTANCE]!.config as { baseUrl?: string }).baseUrl,
+          (echoed.settings.providerInstances[N9_INSTANCE]!.config as { baseUrl?: string }).baseUrl,
           "https://api.example.com/v1",
         );
       }
@@ -98,23 +98,23 @@ describe("allowedDrivers", () => {
   it.effect("marks instances of excluded drivers disabled in the effective settings", () =>
     Effect.sync(() => {
       const settings = settingsWith({
-        [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },
+        [N9_INSTANCE]: { driver: N9, enabled: true, config: n9Config },
         [CODEX_INSTANCE]: { driver: CODEX, enabled: true, config: {} },
       });
       const providers = providersFrom({ allowedDrivers: [CODEX] });
       const effective = providers.applyLimits(settings);
-      assert.isFalse(providers.isDriverAllowed(T4));
-      assert.isFalse(resolveProviderInstanceEnabled(effective.providerInstances[T4_INSTANCE]!));
+      assert.isFalse(providers.isDriverAllowed(N9));
+      assert.isFalse(resolveProviderInstanceEnabled(effective.providerInstances[N9_INSTANCE]!));
       assert.isTrue(resolveProviderInstanceEnabled(effective.providerInstances[CODEX_INSTANCE]!));
     }),
   );
 
   it.effect("clears requirements and builder selections on excluded drivers", () =>
     Effect.sync(() => {
-      const selection = { instanceId: T4_INSTANCE, model: "deepseek-flash" };
+      const selection = { instanceId: N9_INSTANCE, model: "deepseek-flash" };
       const settings: ServerSettings = {
         ...settingsWith({
-          [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },
+          [N9_INSTANCE]: { driver: N9, enabled: true, config: n9Config },
           [CODEX_INSTANCE]: { driver: CODEX, enabled: true, config: {} },
         }),
         requirementsModelSelection: selection,
@@ -132,11 +132,11 @@ describe("allowedDrivers", () => {
   it.effect("clears disallowed project-level role selections and keeps allowed ones", () =>
     Effect.sync(() => {
       const projectId = ProjectId.make("project:selection");
-      const excluded = { instanceId: T4_INSTANCE, model: "deepseek-flash" };
+      const excluded = { instanceId: N9_INSTANCE, model: "deepseek-flash" };
       const allowed = { instanceId: CODEX_INSTANCE, model: "gpt-5" };
       const settings: ServerSettings = {
         ...settingsWith({
-          [T4_INSTANCE]: { driver: T4, enabled: true, config: t4Config },
+          [N9_INSTANCE]: { driver: N9, enabled: true, config: n9Config },
           [CODEX_INSTANCE]: { driver: CODEX, enabled: true, config: {} },
         }),
         projectSettingsOverrides: {

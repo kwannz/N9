@@ -43,7 +43,7 @@
   "bc591349dc46f66c": "N9 använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "cc9d37d7e6b321ea": "Faller tillbaka på Windows-backend så att N9 kan öppnas. Aktivera WSL-backend igen under Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "22070d95c4c48a61": "En annan N9-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `n9 update`. Om den äldre startaren inte kan uppdateras, kör `n9 service uninstall` och installera eventuellt om med `n9 service install` från en aktuell CLI. Använd `npx t4@latest` om `n9` saknas eller är inaktuell, och skicka `--base-dir` med tjänstens N9-hem till varje kommando. Öppna sedan N9 igen. Du kan också ange en separat N9_HOME och parkoppla med den körande servern.",
+  "1fb8f2496c554c19": "En annan N9-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `n9 update`. Om den äldre startaren inte kan uppdateras, kör `n9 service uninstall` och installera eventuellt om med `n9 service install` från en aktuell CLI. Använd `npx n9@latest` om `n9` saknas eller är inaktuell, och skicka `--base-dir` med tjänstens N9-hem till varje kommando. Öppna sedan N9 igen. Du kan också ange en separat N9_HOME och parkoppla med den körande servern.",
   "9e2cae1cf0540360": [
     "N9:s bakgrundstjänst använder det här N9-hemmet (PID ",
     ["pid"],

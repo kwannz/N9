@@ -11,13 +11,13 @@ const { registry, phaseAtom, configAtom, runAttachmentUploadCycle } = vi.hoisted
   runAttachmentUploadCycle: vi.fn(),
 }));
 
-vi.mock("app-t4uikit", () => ({ T4UIKit: vi.fn() }));
+vi.mock("app-n9uikit", () => ({ N9UIKit: vi.fn() }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t4Platform: () => ({ writeCacheFile: async () => {} }),
+  n9Platform: () => ({ writeCacheFile: async () => {} }),
 }));
 vi.mock("../platform/e2ee.ts", () => ({ environmentFetch: vi.fn(), isPinned: () => false }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));

@@ -758,7 +758,7 @@ it.effect(
               parentCheckpointId: null,
               ordinalWithinScope: 1,
               appRunOrdinal: 1,
-              ref: CheckpointRef.make("refs/t4/checkpoints/new"),
+              ref: CheckpointRef.make("refs/n9/checkpoints/new"),
               status: "ready" as const,
               files: checkpointFiles,
               capturedAt: now,

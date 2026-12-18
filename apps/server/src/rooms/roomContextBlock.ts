@@ -469,7 +469,7 @@ const ROOM_CONTEXT_APPCONTEXT_DRIVERS: ReadonlySet<string> = new Set([
   "codex",
   "acp",
   "acpRegistry",
-  "t4",
+  "n9",
 ]);
 
 export type RoomContextChannel = "appContext" | "inline";

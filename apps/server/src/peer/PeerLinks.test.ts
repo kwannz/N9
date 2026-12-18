@@ -231,7 +231,7 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
       );
       // Answers as B, then sends every linking request on to another address.
       const front = yield* serveRaw((request) =>
-        request.url.startsWith("/.well-known/t4/environment")
+        request.url.startsWith("/.well-known/n9/environment")
           ? HttpClient.get(`${b.url}${request.url}`).pipe(
               Effect.flatMap((response) => response.text),
               Effect.map((body) =>
@@ -424,7 +424,7 @@ it.effect("lists a peer as reachable at another address while its first one slee
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
-      const described = yield* HttpClient.get(`${b.url}/.well-known/t4/environment`).pipe(
+      const described = yield* HttpClient.get(`${b.url}/.well-known/n9/environment`).pipe(
         Effect.flatMap((response) => response.text),
         Effect.provide(FetchHttpClient.layer),
       );
@@ -451,7 +451,7 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
-      const described = yield* HttpClient.get(`${b.url}/.well-known/t4/environment`).pipe(
+      const described = yield* HttpClient.get(`${b.url}/.well-known/n9/environment`).pipe(
         Effect.flatMap((response) => response.text),
         Effect.provide(FetchHttpClient.layer),
       );

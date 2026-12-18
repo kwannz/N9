@@ -1,6 +1,6 @@
 // 职责：协调服务端远推更新（下载校验、__service-preflight、launcher 交接与 desktop-managed 委托）。
 // 边界：受信 Generic Feed 与本地服务/桌面 IPC；不改 contracts 形状，不触碰托管遥测服务。
-// 不变量：T4_HOSTED_SERVICES_ENABLED 保持 false；仅在独立自更新开关开启且 Feed URL 通过信任校验时允许升级。
+// 不变量：N9_HOSTED_SERVICES_ENABLED 保持 false；仅在独立自更新开关开启且 Feed URL 通过信任校验时允许升级。
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   ServerSelfUpdateError,
@@ -11,7 +11,7 @@ import {
   type ServerSelfUpdateResult,
 } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
-import { T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -59,7 +59,7 @@ export function resolveServerSelfUpdateCapability(input: {
   readonly launcherManaged: boolean;
   readonly feedUrl?: string | null | undefined;
 }): ServerSelfUpdateCapability | null {
-  if (!T4_SELF_UPDATE_ENABLED) return null;
+  if (!N9_SELF_UPDATE_ENABLED) return null;
   if (
     input.feedUrl !== undefined &&
     (input.feedUrl === null || !isTrustedReleaseFeedUrl(input.feedUrl))
@@ -85,12 +85,12 @@ export class ServerSelfUpdate extends Context.Service<
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
   }
->()("t4/cloud/selfUpdate/ServerSelfUpdate") {}
+>()("n9/cloud/selfUpdate/ServerSelfUpdate") {}
 
 /**
  * A server starting from the runtime its launcher settled on means runtimes left by earlier
  * updates can go. The boot service says so through its IPC context. The SSH launcher and the
- * install script's `t4` start this home's pinned runtime directly, without one.
+ * install script's `n9` start this home's pinned runtime directly, without one.
  */
 export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on_start")(
   function* (input: { readonly baseDir: string; readonly managed: boolean }) {
@@ -174,7 +174,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   );
 
   const capability: ServerSelfUpdateCapability | null =
-    T4_SELF_UPDATE_ENABLED && feed.ok
+    N9_SELF_UPDATE_ENABLED && feed.ok
       ? serverConfig.mode === "desktop"
         ? "desktop-managed"
         : launcher.managed
@@ -204,7 +204,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);
     }
-    if (!T4_SELF_UPDATE_ENABLED) {
+    if (!N9_SELF_UPDATE_ENABLED) {
       return yield* failWith("Self-update is turned off in this build.");
     }
     if (!feed.ok) {

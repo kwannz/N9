@@ -16,7 +16,7 @@ const thread = {
 const clipboard = (data: Record<string, string>) =>
   readPastedComposerClipboard({ getData: (type) => data[type] ?? "" });
 const chip = (title: string) =>
-  `[${title}](t4-context://v1/thread/${threadContextRecord(thread, title).contextId})`;
+  `[${title}](n9-context://v1/thread/${threadContextRecord(thread, title).contextId})`;
 
 /** Imports every record it is offered, as the composer does for a thread its agent can read. */
 const importAll =
@@ -41,7 +41,7 @@ describe("importPastedComposerText", () => {
     expect(imported.map((fragment) => fragment.records)).toEqual([target.fragment!.records]);
   });
 
-  it.each(["t4code://app", "null"])(
+  it.each(["n9code://app", "null"])(
     "copies a thread from origin %j as the app link, which pastes back as its chip",
     (origin) => {
       const target = threadChipCopyTarget(thread, "Fix the login flow", origin);
@@ -56,12 +56,12 @@ describe("importPastedComposerText", () => {
 
   it("makes a chip of a v2 link pasted without N9's clipboard format", () => {
     const text = importPastedComposerText(
-      clipboard({ "text/plain": "[Login](t4-thread://v2/env-1/thread-1)" }),
+      clipboard({ "text/plain": "[Login](n9-thread://v2/env-1/thread-1)" }),
       importAll([]),
     );
     expect(text).toBe(chip("Login"));
     const withBrackets = clipboard({
-      "text/plain": String.raw`[Fix \[login\]](https://app.t4.codes/threads/env-1/thread-1)`,
+      "text/plain": String.raw`[Fix \[login\]](https://app.n9.codes/threads/env-1/thread-1)`,
     });
     expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
   });

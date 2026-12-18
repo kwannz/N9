@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
 
-const DATABASE_NAME = "t4code-client.db";
+const DATABASE_NAME = "n9code-client.db";
 const DATABASE_SCHEMA_VERSION = 2;
 
 export const ClientCacheKind = Schema.Literals([

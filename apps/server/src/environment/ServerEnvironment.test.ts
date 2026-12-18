@@ -83,15 +83,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       const platform = yield* HostProcess.Platform;
       const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const prefix = `${baseDir}/node`;
-      const entry = `${prefix}/lib/node_modules/t4/dist/bin.mjs`;
-      yield* fs.makeDirectory(`${prefix}/lib/node_modules/t4/dist`, { recursive: true });
+      const entry = `${prefix}/lib/node_modules/n9/dist/bin.mjs`;
+      yield* fs.makeDirectory(`${prefix}/lib/node_modules/n9/dist`, { recursive: true });
       yield* fs.makeDirectory(`${prefix}/bin`, { recursive: true });
       yield* fs.writeFileString(entry, "");
       yield* fs.writeFileString(
-        `${prefix}/lib/node_modules/t4/package.json`,
-        '{"name":"t4","version":"0.0.45","bin":{"t4":"./dist/bin.mjs"}}',
+        `${prefix}/lib/node_modules/n9/package.json`,
+        '{"name":"n9","version":"0.0.45","bin":{"n9":"./dist/bin.mjs"}}',
       );
-      yield* fs.symlink(entry, `${prefix}/bin/t4`);
+      yield* fs.symlink(entry, `${prefix}/bin/n9`);
       const config = yield* makeServerConfig(baseDir);
       yield* fs.makeDirectory(config.stateDir, { recursive: true });
       for (const mode of ["web", "desktop"] as const) {
@@ -179,7 +179,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-server-environment-speech-test-",
+        prefix: "n9-server-environment-speech-test-",
       });
       const descriptor = yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -201,7 +201,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       const fileSystem = yield* FileSystem.FileSystem;
       const random = yield* SecureRandom.SecureRandom;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-server-environment-concurrent-test-",
+        prefix: "n9-server-environment-concurrent-test-",
       });
       const serverConfig = yield* makeServerConfig(baseDir);
       yield* fileSystem.makeDirectory(serverConfig.stateDir, { recursive: true });
@@ -267,7 +267,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-server-environment-test-",
+        prefix: "n9-server-environment-test-",
       });
 
       const first = yield* Effect.gen(function* () {
@@ -303,7 +303,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-server-environment-name-test-",
+        prefix: "n9-server-environment-name-test-",
       });
       yield* Effect.gen(function* () {
         const settings = yield* ServerSettings.ServerSettingsService;
@@ -331,7 +331,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-server-environment-publish-test-",
+        prefix: "n9-server-environment-publish-test-",
       });
       const layerTest = Layer.mergeAll(
         ServerEnvironment.layer.pipe(

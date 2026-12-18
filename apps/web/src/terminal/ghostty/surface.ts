@@ -747,7 +747,7 @@ export class GhosttyTerminalSurface {
     canvas.setAttribute("aria-hidden", "true");
 
     const input = document.createElement("textarea");
-    input.className = "t4-ghostty-input";
+    input.className = "n9-ghostty-input";
     input.autocapitalize = "off";
     input.autocomplete = "off";
     input.spellcheck = false;

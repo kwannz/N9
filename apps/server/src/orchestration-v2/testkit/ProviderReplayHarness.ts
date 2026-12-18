@@ -72,7 +72,7 @@ export function makeReplayServerConfig(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({
-      prefix: `t4-orchestration-v2-replay-${safeScenario}-`,
+      prefix: `n9-orchestration-v2-replay-${safeScenario}-`,
     });
     const stateDir = path.join(baseDir, "userdata");
     const logsDir = path.join(stateDir, "logs");
@@ -184,6 +184,16 @@ export const enabledInstanceSettings = (variant: {
     [variant.modelSelection.instanceId]: { driver: variant.driver, enabled: true },
   },
 });
+
+/**
+ * Settings the replays were recorded under, whatever the product defaults. Prompt suggestions
+ * ask the provider for more; background compaction changes Codex's thread config and Pi's startup.
+ */
+export const replayRecordedSettings = {
+  promptSuggestionsEnabled: false,
+  backgroundCompactionEnabled: false,
+  mcpGatewayEnabled: false,
+};
 
 export interface ProviderReplayLayerOptions {
   readonly databaseLayer?: Layer.Layer<
@@ -310,8 +320,7 @@ export function layerWithRegistry<Error>(
     Effect.map(ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy), (policy) =>
       ServerSettings.layerTest(
         {
-          // Replays were recorded without prompt suggestions, which ask the provider for more.
-          promptSuggestionsEnabled: false,
+          ...replayRecordedSettings,
           responseStreamingMode: options.responseStreamingMode ?? "turn",
           ...(options.continueThreadsAfterServerUpdate === undefined
             ? {}

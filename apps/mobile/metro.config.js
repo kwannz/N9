@@ -21,7 +21,7 @@ config.resolver = {
       : config.resolver?.blockList
         ? [config.resolver.blockList]
         : []),
-    new RegExp(`${escapedWorkspaceRoot}[/\\\\]\\.t4[/\\\\].*`),
+    new RegExp(`${escapedWorkspaceRoot}[/\\\\]\\.n9[/\\\\].*`),
   ],
   extraNodeModules: {
     ...config.resolver?.extraNodeModules,

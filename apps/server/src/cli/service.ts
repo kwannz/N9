@@ -93,7 +93,7 @@ export const readServiceEnv = Effect.fn("cli.service.read_env")(function* (baseD
   const entries = Object.entries(NodeUtil.parseEnv(contents)).flatMap(([key, value]) =>
     value === undefined ? [] : [[key, value] as const],
   );
-  // A user may write N9_LAN; it wins over T4CODE_LAN, as in the service launcher.
+  // A user may write N9_LAN; it wins over N9CODE_LAN, as in the service launcher.
   return { path, contents, entries: withN9EnvAliases(Object.fromEntries(entries)) };
 });
 
@@ -134,8 +134,8 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
   if (status.supported && !status.installed) {
     // A new service listens on this machine only, until `n9 up` opens the local network.
     const { entries } = yield* readServiceEnv(baseDir);
-    if (entries.T4CODE_LAN === undefined && entries.T4CODE_HOST === undefined) {
-      yield* writeServiceEnv(baseDir, { T4CODE_LAN: "false" });
+    if (entries.N9CODE_LAN === undefined && entries.N9CODE_HOST === undefined) {
+      yield* writeServiceEnv(baseDir, { N9CODE_LAN: "false" });
     }
   }
   if (

@@ -331,7 +331,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const replayDir = yield* fileSystem.makeTempDirectoryScoped({
-    prefix: `t4-kiro-${input.scenario}-`,
+    prefix: `n9-kiro-${input.scenario}-`,
   });
   const statusPath = path.join(replayDir, "status.json");
   const transcript = yield* decodeAcpReplayTranscript(
@@ -1015,16 +1015,16 @@ describe("KiroAdapterV2 early Stop", () => {
 });
 
 describe("KiroAdapterV2 MCP tools", () => {
-  // Probed live on Kiro 2.33.1 against a stdio MCP server named t4-code, without
-  // the permission round trip. Kiro titles the call "@t4-code/html_render", names
+  // Probed live on Kiro 2.33.1 against a stdio MCP server named n9-code, without
+  // the permission round trip. Kiro titles the call "@n9-code/html_render", names
   // it in `tool_id`, and keeps only the result's text.
   it.effect("shows N9's html_render as N9's tool with the page N9 published", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const toolCallId = "tooluse_4N3LnlI9PRlphUtzdBQGDD";
       const args = { html: "<p>hi</p>", title: "Probe", height: 120 };
-      const rawInput = { tool_id: "t4-code::html_render", arguments: args };
-      const kiroMeta = { kiro: { serverName: "t4-code", toolOrigin: "default" } };
+      const rawInput = { tool_id: "n9-code::html_render", arguments: args };
+      const kiroMeta = { kiro: { serverName: "n9-code", toolOrigin: "default" } };
       const page = { attachmentId: "kiro-mcp-html-render-page", title: "Probe", height: 120 };
       yield* runKiroScript({
         scenario: "mcp-html-render",
@@ -1037,7 +1037,7 @@ describe("KiroAdapterV2 MCP tools", () => {
           update({
             sessionUpdate: "tool_call",
             toolCallId,
-            title: "@t4-code/html_render",
+            title: "@n9-code/html_render",
             kind: "other",
             status: "pending",
             rawInput,
@@ -1054,7 +1054,7 @@ describe("KiroAdapterV2 MCP tools", () => {
             sessionUpdate: "tool_call_update",
             toolCallId,
             status: "completed",
-            title: "@t4-code/html_render",
+            title: "@n9-code/html_render",
             rawInput,
             rawOutput: { response: "Rendered.", imageBase64Urls: [], message: "Rendered." },
             content: [{ type: "content", content: { type: "text", text: "Rendered." } }],
@@ -1083,7 +1083,7 @@ describe("KiroAdapterV2 MCP tools", () => {
             const completed = items.at(-1);
             assert.deepEqual(
               items.map((item) => item.toolName),
-              items.map(() => "t4-code.html_render"),
+              items.map(() => "n9-code.html_render"),
             );
             assert.equal(completed?.status, "completed");
             assert.deepEqual(completed?.input, args);

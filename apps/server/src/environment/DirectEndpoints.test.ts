@@ -211,7 +211,7 @@ const layerTailscaleUp = Layer.succeed(
   ),
 );
 
-const T4_DESCRIPTOR_BODY = JSON.stringify({
+const N9_DESCRIPTOR_BODY = JSON.stringify({
   environmentId: "serve-test",
   label: "Serve test",
   platform: { os: "darwin", arch: "arm64" },
@@ -222,7 +222,7 @@ const T4_DESCRIPTOR_BODY = JSON.stringify({
 const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status: number) =>
   HttpClientResponse.fromWeb(
     request,
-    new Response(status === 200 ? T4_DESCRIPTOR_BODY : null, { status }),
+    new Response(status === 200 ? N9_DESCRIPTOR_BODY : null, { status }),
   );
 
 const layerServeConfig = (host = "127.0.0.1") =>
@@ -236,7 +236,7 @@ const layerServeConfig = (host = "127.0.0.1") =>
       tailscaleServePort: 443,
     })),
   ).pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-direct-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-direct-" })),
     Layer.provide(NodeServices.layer),
     Layer.merge(
       Layer.succeed(ServerEnvironment.ServerEnvironment, {

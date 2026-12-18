@@ -77,7 +77,7 @@ export function clientPresentationMetadata(input: {
 }): AuthClientPresentationMetadata {
   if (input.desktopBridge !== undefined) {
     return {
-      // oxlint-disable-next-line t4code/no-untranslated-copy -- client label stored on the server
+      // oxlint-disable-next-line n9code/no-untranslated-copy -- client label stored on the server
       label: "N9 Desktop",
       deviceType: "desktop",
       os: clientOsFromElectronPlatform(input.desktopBridge.getClientPlatform()),
@@ -87,7 +87,7 @@ export function clientPresentationMetadata(input: {
   }
 
   return {
-    // oxlint-disable-next-line t4code/no-untranslated-copy -- client label stored on the server
+    // oxlint-disable-next-line n9code/no-untranslated-copy -- client label stored on the server
     label: "N9 Web",
     deviceType: browserDeviceType(input.identity),
     os: browserClientOs(input.identity),

@@ -4,9 +4,9 @@ import { resolveDesktopAppControlAddress } from "./desktopAppControl.ts";
 
 describe("resolveDesktopAppControlAddress", () => {
   it.each([
-    ["linux", "/tmp", "/tmp/t4code-1000", 107],
-    ["linux", `/tmp/${"x".repeat(120)}`, "/tmp/t4code-1000", 107],
-    ["darwin", `/tmp/${"x".repeat(56)}`, `/tmp/${"x".repeat(56)}/t4code-1000`, 103],
+    ["linux", "/tmp", "/tmp/n9code-1000", 107],
+    ["linux", `/tmp/${"x".repeat(120)}`, "/tmp/n9code-1000", 107],
+    ["darwin", `/tmp/${"x".repeat(56)}`, `/tmp/${"x".repeat(56)}/n9code-1000`, 103],
   ] as const)("keeps %s sockets short under %s", (platform, tempDir, directory, maxBytes) => {
     const first = resolveDesktopAppControlAddress({
       stateDir: `/home/user/${"long/".repeat(40)}userdata`,
@@ -16,7 +16,7 @@ describe("resolveDesktopAppControlAddress", () => {
       joinPath: (...segments) => segments.join("/"),
     });
     const second = resolveDesktopAppControlAddress({
-      stateDir: "/home/user/.t4/other/userdata",
+      stateDir: "/home/user/.n9/other/userdata",
       platform,
       tempDir,
       userId: 1000,
@@ -30,7 +30,7 @@ describe("resolveDesktopAppControlAddress", () => {
 
   it("uses a Windows named pipe", () => {
     const result = resolveDesktopAppControlAddress({
-      stateDir: "C:\\Users\\user\\.t4\\userdata",
+      stateDir: "C:\\Users\\user\\.n9\\userdata",
       platform: "win32",
       tempDir: "C:\\Temp",
       userId: undefined,
@@ -38,6 +38,6 @@ describe("resolveDesktopAppControlAddress", () => {
     });
 
     expect(result.directory).toBeNull();
-    expect(result.address).toMatch(/^\\\\\.\\pipe\\t4code-app-[a-f0-9]{24}$/);
+    expect(result.address).toMatch(/^\\\\\.\\pipe\\n9code-app-[a-f0-9]{24}$/);
   });
 });

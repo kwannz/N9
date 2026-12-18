@@ -13,7 +13,7 @@ import {
 import {
   applyThreadToolOverrides,
   isSkillDisabled,
-  isT4McpServer,
+  isN9McpServer,
 } from "@n9tools/shared/agentTools";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 
@@ -39,7 +39,7 @@ export function resolveAgentTools(
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server N9 itself gives the agent has its own switch; the list only reaches the agent's own.
   const agentServersOff = settings.disabledAgentMcpServers.filter(
-    (name) => !isT4McpServer(settings, name),
+    (name) => !isN9McpServer(settings, name),
   );
   return agentTools(servers, effective.disabledSkills, agentServersOff);
 }

@@ -52,7 +52,7 @@ export default Effect.gen(function* () {
     , json_each(m.payload_json, '$.context.records') AS record
     WHERE m.run_id IS NOT NULL
       AND m.role <> 'assistant'
-      AND json_extract(record.value, '$.kind') = 't4-room'
+      AND json_extract(record.value, '$.kind') = 'n9-room'
       AND json_extract(record.value, '$.payload.roomId') = rm.room_id
     ORDER BY m.created_at, m.message_id
   `;
@@ -86,7 +86,7 @@ export default Effect.gen(function* () {
       AND e.application_event_version = 2
       AND e.event_type = 'message.updated'
       AND json_extract(e.payload_json, '$.id') = m.message_id
-    WHERE json_extract(record.value, '$.kind') = 't4-room'
+    WHERE json_extract(record.value, '$.kind') = 'n9-room'
       AND m.role <> 'assistant'
       AND COALESCE(owner.room_id, json_extract(record.value, '$.payload.roomId')) IS NOT NULL
     GROUP BY rm.room_id, m.message_id
@@ -145,7 +145,7 @@ export default Effect.gen(function* () {
       FROM (
         SELECT json_extract(record.value, '$.payload.roomId') AS room_id
         FROM json_each(NEW.payload_json, '$.context.records') AS record
-        WHERE json_extract(record.value, '$.kind') = 't4-room'
+        WHERE json_extract(record.value, '$.kind') = 'n9-room'
         LIMIT 1
       ) AS marker
       WHERE marker.room_id IS NOT NULL
@@ -171,7 +171,7 @@ export default Effect.gen(function* () {
       LEFT JOIN (
         SELECT json_extract(record.value, '$.payload.roomId') AS room_id
         FROM json_each(NEW.payload_json, '$.context.records') AS record
-        WHERE json_extract(record.value, '$.kind') = 't4-room'
+        WHERE json_extract(record.value, '$.kind') = 'n9-room'
         LIMIT 1
       ) AS marker ON 1 = 1
       LEFT JOIN room_timeline_run_owners owner

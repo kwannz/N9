@@ -71,8 +71,8 @@ export function PullRequestCardRow(props: {
         <Text
           className={
             props.destructive
-              ? "text-sm font-t4-medium text-danger-foreground"
-              : "text-sm font-t4-medium"
+              ? "text-sm font-n9-medium text-danger-foreground"
+              : "text-sm font-n9-medium"
           }
         >
           {props.title}

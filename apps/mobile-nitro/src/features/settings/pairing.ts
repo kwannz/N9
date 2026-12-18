@@ -75,8 +75,8 @@ export function parsePairingUrl(url: string): PairingFields {
   }
 }
 
-/** QR deep links: `n9:`, or `t4code:` from servers older than the N9 rename. */
-const PAIRING_LINK_PROTOCOL = /^(?:n9|t4code):$/;
+/** QR deep links: `n9:`, or `n9code:` from servers older than the N9 rename. */
+const PAIRING_LINK_PROTOCOL = /^(?:n9|n9code):$/;
 
 /** The pairing link in a scanned QR code: an app deep link's `pairingUrl`, or the text. */
 export function extractPairingUrlFromQrPayload(payload: string): string {

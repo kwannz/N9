@@ -11,9 +11,9 @@ describe("scrubFeedback", () => {
     ],
     [
       "known values only as whole words",
-      "t4_feedback failed for t4 and Bob, not bobcat",
-      ["t4", "Bob", "x"],
-      "t4_feedback failed for t4 and [redacted], not bobcat",
+      "n9_feedback failed for n9 and Bob, not bobcat",
+      ["n9", "Bob", "x"],
+      "n9_feedback failed for n9 and [redacted], not bobcat",
     ],
     [
       "URLs with credentials before emails inside them",
@@ -29,9 +29,9 @@ describe("scrubFeedback", () => {
     ],
     [
       "long random runs, not long identifiers or paths",
-      "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW t4_environment_preferences_update apps/server/src/persistence/Migrations/088",
+      "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW n9_environment_preferences_update apps/server/src/persistence/Migrations/088",
       [],
-      "[redacted] t4_environment_preferences_update apps/server/src/persistence/Migrations/088",
+      "[redacted] n9_environment_preferences_update apps/server/src/persistence/Migrations/088",
     ],
     [
       "whole absolute paths",
@@ -47,9 +47,9 @@ describe("scrubFeedback", () => {
     ],
     [
       "nothing that only looks like a path",
-      "See https://github.com/org/repo for t4 thread send and t4_thread_read: 3/10 and/or a / b /mcp /compact /secret.env",
+      "See https://github.com/org/repo for n9 thread send and n9_thread_read: 3/10 and/or a / b /mcp /compact /secret.env",
       [],
-      "See https://github.com/org/repo for t4 thread send and t4_thread_read: 3/10 and/or a / b /mcp /compact /secret.env",
+      "See https://github.com/org/repo for n9 thread send and n9_thread_read: 3/10 and/or a / b /mcp /compact /secret.env",
     ],
     [
       "quoted paths with spaces",

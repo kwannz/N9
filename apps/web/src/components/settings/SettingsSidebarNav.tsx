@@ -85,14 +85,14 @@ const SnapShotIcon = createLucideIcon("snap-shot", [
   ["circle", { cx: "12", cy: "12", r: "1.5", key: "lens" }],
 ]);
 
-const T4ConnectSidebarSignIn = lazy(() =>
-  import("../clerk/T4ConnectSidebarSignIn").then((module) => ({
-    default: module.T4ConnectSidebarSignIn,
+const N9ConnectSidebarSignIn = lazy(() =>
+  import("../clerk/N9ConnectSidebarSignIn").then((module) => ({
+    default: module.N9ConnectSidebarSignIn,
   })),
 );
-const T4ConnectSidebarAvatar = lazy(() =>
-  import("../clerk/T4ConnectSidebarSignIn").then((module) => ({
-    default: module.T4ConnectSidebarAvatar,
+const N9ConnectSidebarAvatar = lazy(() =>
+  import("../clerk/N9ConnectSidebarSignIn").then((module) => ({
+    default: module.N9ConnectSidebarAvatar,
   })),
 );
 
@@ -171,7 +171,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setActiveResultIndex(maxResultIndex);
   }
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- window keydown listener for the find and slash search shortcuts
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- window keydown listener for the find and slash search shortcuts
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -211,7 +211,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- focuses the search input DOM node after the compact search opens
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the search input DOM node after the compact search opens
   useEffect(() => {
     if (compactSearchOpen) searchInputRef.current?.focus();
   }, [compactSearchOpen]);
@@ -511,10 +511,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       </SidebarContent>
       <SidebarFooter className="max-md:hidden">
         <Suspense fallback={null}>
-          <T4ConnectSidebarSignIn />
+          <N9ConnectSidebarSignIn />
         </Suspense>
         <Suspense fallback={null}>
-          <T4ConnectSidebarAvatar />
+          <N9ConnectSidebarAvatar />
         </Suspense>
       </SidebarFooter>
     </nav>

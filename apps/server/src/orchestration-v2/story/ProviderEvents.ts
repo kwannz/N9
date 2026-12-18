@@ -566,14 +566,14 @@ export const ProviderEvents = {
   streamEnded: (threadId: ThreadId) =>
     builder(threadId, "event stream ended", () => Effect.succeed({ events: [], end: "eof" })),
 
-  /** The event stream fails; `raisedByT3` marks a release N9 started, not a dead process. */
+  /** The event stream fails; `raisedByN9` marks a release N9 started, not a dead process. */
   streamFailed: (
     threadId: ThreadId,
-    input: { readonly cause: string; readonly raisedByT3?: boolean },
+    input: { readonly cause: string; readonly raisedByN9?: boolean },
   ) =>
     builder(
       threadId,
-      `event stream failed (${input.raisedByT3 === true ? "released by N9" : input.cause})`,
+      `event stream failed (${input.raisedByN9 === true ? "released by N9" : input.cause})`,
       (turn) =>
         Effect.succeed({
           events: [],
@@ -581,7 +581,7 @@ export const ProviderEvents = {
             driver: turn.driver,
             providerSessionId: turn.providerSessionId,
             cause: input.cause,
-            ...(input.raisedByT3 === undefined ? {} : { raisedByT3: input.raisedByT3 }),
+            ...(input.raisedByN9 === undefined ? {} : { raisedByN9: input.raisedByN9 }),
           }),
         }),
     ),

@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
-import { PI_T4_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
+import { PI_N9_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
 
 interface RegisteredTool {
   readonly name: string;
@@ -70,7 +70,7 @@ export async function loadMcpBridge(
   const tools: RegisteredTool[] = [];
   const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
   let activeTools = ["read"];
-  let bridgeSourcePath = "/fixture/pi-t4-extension.ts";
+  let bridgeSourcePath = "/fixture/pi-n9-extension.ts";
   const transports: Array<{
     readonly url: string;
     readonly authorization: string;
@@ -96,19 +96,19 @@ export async function loadMcpBridge(
     outputSchema: { type: "object", properties: { count: { type: "number" } } },
   }));
   const source = NodeModule.stripTypeScriptTypes(
-    PI_T4_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+    PI_N9_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
       "async function",
     ),
   );
-  await NodeVM.runInNewContext(`${source}\nt4McpExtension(pi)`, {
+  await NodeVM.runInNewContext(`${source}\nn9McpExtension(pi)`, {
     process: {
       env: {
-        T4_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
-        T4_MCP_URL: "http://fixture.invalid/mcp",
-        T4_MCP_BEARER_TOKEN: "fixture-token",
-        T4_PI_MCP_EXTENSION_PATH: "/fixture/pi-t4-extension.ts",
-        T4_PI_RUNTIME_MODE: options.runtimeMode,
+        N9_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
+        N9_MCP_URL: "http://fixture.invalid/mcp",
+        N9_MCP_BEARER_TOKEN: "fixture-token",
+        N9_PI_MCP_EXTENSION_PATH: "/fixture/pi-n9-extension.ts",
+        N9_PI_RUNTIME_MODE: options.runtimeMode,
       },
     },
     AbortSignal,

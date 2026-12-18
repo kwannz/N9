@@ -68,7 +68,7 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const contentRoot = path.join(input.root, "content");
   const members = [
-    `${input.stem}/t4`,
+    `${input.stem}/n9`,
     `${input.stem}/client/index.html`,
     `${input.stem}/node_modules/node-pty/package.json`,
     `${input.stem}/node_modules/node-pty/build/Release/pty.node`,
@@ -105,7 +105,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const tempDir = yield* fs.makeTempDirectoryScoped({
-    prefix: "t4-windows-payload-test-",
+    prefix: "n9-windows-payload-test-",
   });
   const sourceDir = path.join(tempDir, "server-source");
   const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
@@ -130,10 +130,10 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
     );
   }
   yield* fs.writeFileString(
-    path.join(resourcesDir, "resource-monitor/t4-resource-monitor.exe"),
+    path.join(resourcesDir, "resource-monitor/n9-resource-monitor.exe"),
     "monitor",
   );
-  const appExecutableName = "t4code.exe";
+  const appExecutableName = "n9code.exe";
   yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
 
@@ -144,7 +144,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
         ? yield* makeLinuxCliArchiveFixture({
             root: path.join(tempDir, "wsl-runtime"),
             stem: "apps",
-            omitMembers: ["apps/t4", "apps/client/index.html"],
+            omitMembers: ["apps/n9", "apps/client/index.html"],
             extraMembers: ["apps/server/dist/bin.mjs", "node_modules/node-pty/package.json"],
           })
         : yield* makeLinuxCliArchiveFixture({
@@ -184,7 +184,7 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-mac-payload-test-" });
+  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-mac-payload-test-" });
   const sourceDir = path.join(tempDir, "app-source");
   const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
   yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
@@ -216,7 +216,7 @@ const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture"
   function* (input: { readonly nativeElfMachine: number }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-linux-payload-test-" });
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-linux-payload-test-" });
     const sourceDir = path.join(tempDir, "app-source");
     const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
     yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
@@ -244,7 +244,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-desktop-build-version-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-desktop-build-version-" });
         const packageJson = `{
           "name": "desktop-version-fixture",
           "version": "0.0.42",
@@ -354,21 +354,21 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         {
           provider: "github",
           owner: "pingdotgg",
-          repo: "t4code",
+          repo: "n9code",
           releaseType: "release",
         },
       ]);
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t4code" } }),
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/n9code" } }),
         ),
       ),
     ),
   );
 
   it.effect(
-    "emits provider=generic app-update.yml from T4CODE_DESKTOP_UPDATE_FEED_URL and rejects bad URLs",
+    "emits provider=generic app-update.yml from N9CODE_DESKTOP_UPDATE_FEED_URL and rejects bad URLs",
     () =>
       Effect.gen(function* () {
         const env = (extra: Record<string, string>) =>
@@ -384,22 +384,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ).pipe(
           Effect.provide(
             env({
-              GITHUB_REPOSITORY: "pingdotgg/t4code",
-              T4CODE_DESKTOP_UPDATE_FEED_URL: "https://t4.codes/t4/",
+              GITHUB_REPOSITORY: "pingdotgg/n9code",
+              N9CODE_DESKTOP_UPDATE_FEED_URL: "https://n9.codes/n9/",
             }),
           ),
         );
         assert.deepStrictEqual(config.publish, [
-          { provider: "generic", url: "https://t4.codes/t4" },
+          { provider: "generic", url: "https://n9.codes/n9" },
         ]);
         assert.equal(config.productName, "N9");
         assert.equal(resolveDesktopProductName("1.2.3-nightly.20261214.1"), "N9");
         assert.equal(
-          renderGenericAppUpdateYml("https://t4.codes/t4/"),
-          "provider: generic\nurl: https://t4.codes/t4\n",
+          renderGenericAppUpdateYml("https://n9.codes/n9/"),
+          "provider: generic\nurl: https://n9.codes/n9\n",
         );
         assert.throws(
-          () => renderGenericAppUpdateYml("http://evil.example/t4"),
+          () => renderGenericAppUpdateYml("http://evil.example/n9"),
           DesktopUpdateFeedUrlError,
         );
 
@@ -412,7 +412,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           undefined,
           undefined,
         ).pipe(
-          Effect.provide(env({ T4CODE_DESKTOP_UPDATE_FEED_URL: "http://evil.example/t4" })),
+          Effect.provide(env({ N9CODE_DESKTOP_UPDATE_FEED_URL: "http://evil.example/n9" })),
           Effect.flip,
         );
         assert.instanceOf(invalid, DesktopUpdateFeedUrlError);
@@ -432,7 +432,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
-  it.effect("installers are syntax-valid, trusted-feed based, and free of t3 remnants", () =>
+  it.effect("installers are syntax-valid, trusted-feed based, and free of old brands", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -443,10 +443,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(bash.status, 0, bash.stderr);
       for (const file of [shPath, psPath]) {
         const text = yield* fs.readFileString(file);
-        assert.notMatch(text, /t3code|T3_|\bt3\b/iu);
-        assert.include(text, "https://t4.codes/t4");
+        assert.notMatch(text, /t[34]code|T[34]_|\bt[34]\b/iu);
+        assert.include(text, "https://github.com/kwannz/N9/releases");
         assert.include(text, "latest-release.json");
-        assert.include(text, "T4CODE_RELEASE_BASE_URL");
+        assert.include(text, "N9CODE_RELEASE_BASE_URL");
       }
       const ps = yield* fs.readFileString(psPath);
       assert.equal((ps.match(/\{/gu) ?? []).length, (ps.match(/\}/gu) ?? []).length);
@@ -471,7 +471,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const workflow = yield* fs.readFileString(
         yield* path.fromFileUrl(new URL("../.github/workflows/release-fork.yml", import.meta.url)),
       );
-      for (const runner of ["macos-15", "ubuntu-24.04", "windows-2025"]) {
+      for (const runner of ["macos-26", "ubuntu-24.04", "windows-2025"]) {
         assert.include(workflow, runner);
       }
       for (const forbidden of [
@@ -487,7 +487,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }
       for (const required of [
         "v[0-9]*.[0-9]*.[0-9]*",
-        "T4CODE_DESKTOP_UPDATE_FEED_URL",
+        "N9CODE_DESKTOP_UPDATE_FEED_URL",
         "AppImage",
         "SHA256SUMS",
         "latest-release.json",
@@ -508,7 +508,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           Effect.map((config) => config.electronFuses),
         );
 
-      // The desktop app starts its server and the `t4` shim by running its own binary as Node.
+      // The desktop app starts its server and the `n9` shim by running its own binary as Node.
       assert.deepEqual(yield* fuses("linux", "AppImage", false), {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: false,
@@ -545,7 +545,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t4code" } }),
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/n9code" } }),
         ),
       ),
     ),
@@ -621,7 +621,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-cursor-helpers-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-cursor-helpers-" });
         const nodeModules = path.join(root, "node_modules");
         const destination = path.join(root, "resources/node_modules/@cursor");
         const cursorDirectory = symlinksSupported
@@ -698,7 +698,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const tempDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "t4-windows-architecture-test-",
+          prefix: "n9-windows-architecture-test-",
         });
         const sourceDir = path.join(tempDir, "server");
         const nativeFiles = [
@@ -755,7 +755,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  // The fixture's t4code.exe is a text placeholder, not an executable. These
+  // The fixture's n9code.exe is a text placeholder, not an executable. These
   // cases reach the native-load probe, so pin only that host-platform check to
   // Linux. Host-native paths and the real Windows tar/archive checks still run.
   it.effect("validates every ASAR-unpacked native in the packaged Windows payload", () =>
@@ -921,13 +921,53 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("budgets the prepared compile cache by its manifest, not the file limit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+        const validate = (fileLimit: number) =>
+          validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+            fileLimit,
+          });
+        const { fileCount } = yield* validate(WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT);
+
+        const cacheDir = path.join(fixture.packagedAppDir, "resources", "server-compile-cache");
+        yield* fs.makeDirectory(cacheDir);
+        const entries = Array.from({ length: 5 }, (_, index) => ({
+          module: `server.asar/apps/server/dist/chunk-${String(index)}.mjs`,
+          file: index.toString(16).padStart(8, "0"),
+        }));
+        for (const entry of entries) {
+          yield* fs.writeFileString(path.join(cacheDir, entry.file), "cache");
+        }
+        yield* fs.writeFileString(
+          path.join(cacheDir, "manifest.json"),
+          JSON.stringify({ format: 1, runtime: "test", entries }),
+        );
+        assert.equal((yield* validate(fileCount)).fileCount, fileCount);
+
+        yield* fs.writeFileString(path.join(cacheDir, "stray.js"), "loose");
+        const error = yield* validate(fileCount).pipe(Effect.flip);
+        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+        assert.equal(error.reason, "compile-cache-invalid");
+        assert.deepStrictEqual(error.missingFiles, ["server-compile-cache/stray.js"]);
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
   it.effect("rejects a sidecar whose extracted server bundle cannot resolve", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const fixture = yield* makeWindowsPayloadFixture({
           copyUnpackedNatives: true,
-          serverEntrySource: 'import "t4code-deliberately-missing-package";\n',
+          serverEntrySource: 'import "n9code-deliberately-missing-package";\n',
         });
         const error = yield* verifyPackagedBundleIsSelfContained({
           asarPath: path.join(fixture.packagedAppDir, "resources", WINDOWS_SERVER_ASAR_RESOURCE),
@@ -935,7 +975,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         }).pipe(Effect.flip);
 
         assert.instanceOf(error, BundleNotSelfContainedError);
-        assert.include(error.output, "t4code-deliberately-missing-package");
+        assert.include(error.output, "n9code-deliberately-missing-package");
       }),
     ),
   );
@@ -962,14 +1002,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = yield* makePackagedAppFixture({
-          serverEntrySource: 'import "t4code-deliberately-missing-package";\n',
+          serverEntrySource: 'import "n9code-deliberately-missing-package";\n',
         });
         const error = yield* validateMacPackagedPayload({
           stageDistDir: fixture.stageDistDir,
         }).pipe(Effect.flip);
 
         assert.instanceOf(error, BundleNotSelfContainedError);
-        assert.include(error.output, "t4code-deliberately-missing-package");
+        assert.include(error.output, "n9code-deliberately-missing-package");
       }),
     ),
   );
@@ -989,7 +1029,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ).pipe(
       Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { T4CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
+          ConfigProvider.fromEnv({ env: { N9CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
         ),
       ),
     ),
@@ -1027,24 +1067,24 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it("derives macOS passkey signing configuration from the Clerk publishable key", () => {
     const configuration = resolveMacPasskeySigningConfiguration({
-      T4CODE_APPLE_TEAM_ID: "abc1234567",
-      T4CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t4code.provisionprofile",
-      T4CODE_CLERK_PUBLISHABLE_KEY: `pk_test_${btoa("example.clerk.accounts.dev$")}`,
+      N9CODE_APPLE_TEAM_ID: "abc1234567",
+      N9CODE_MACOS_PROVISIONING_PROFILE: "/tmp/n9code.provisionprofile",
+      N9CODE_CLERK_PUBLISHABLE_KEY: `pk_test_${btoa("example.clerk.accounts.dev$")}`,
     });
 
     assert.deepStrictEqual(configuration, {
       appId: "com.n9tools.n9",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
-      provisioningProfilePath: "/tmp/t4code.provisionprofile",
+      provisioningProfilePath: "/tmp/n9code.provisionprofile",
     });
   });
 
   it("normalizes explicit macOS passkey RP domains and renders required entitlements", () => {
     const configuration = resolveMacPasskeySigningConfiguration({
-      T4CODE_APPLE_TEAM_ID: "ABC1234567",
-      T4CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t4code.provisionprofile",
-      T4CODE_CLERK_PASSKEY_RP_DOMAINS:
+      N9CODE_APPLE_TEAM_ID: "ABC1234567",
+      N9CODE_MACOS_PROVISIONING_PROFILE: "/tmp/n9code.provisionprofile",
+      N9CODE_CLERK_PASSKEY_RP_DOMAINS:
         " Clerk.Example.com,example.clerk.accounts.dev,clerk.example.com ",
     });
     const entitlements = renderMacPasskeyEntitlements(configuration, {
@@ -1176,10 +1216,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-wsl-runtime-stage-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-wsl-runtime-stage-" });
         const sourceArchivePath = yield* makeLinuxCliArchiveFixture({
           root,
-          stem: "t4-1.2.3-linux-x64",
+          stem: "n9-1.2.3-linux-x64",
         });
         const stageAppDir = path.join(root, "app");
         const archivePath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from);

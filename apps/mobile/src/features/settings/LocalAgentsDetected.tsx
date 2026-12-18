@@ -68,7 +68,7 @@ export function LocalAgentsDetected({ environment }: { readonly environment: Set
   if (rows.length === 0) return null;
   return (
     <View className="gap-1 border-b border-separator p-4">
-      <Text className="text-xs font-t4-medium text-foreground-muted">
+      <Text className="text-xs font-n9-medium text-foreground-muted">
         {gt`Found on ${{ environment: environment.label }}`}
       </Text>
       {rows.map((row) => (
@@ -103,7 +103,7 @@ export function ProviderInstanceSwitches({
   if (toggles.length === 0) return null;
   return (
     <View className="gap-1 border-b border-separator p-4">
-      <Text className="text-xs font-t4-medium text-foreground-muted">{gt`Provider instances`}</Text>
+      <Text className="text-xs font-n9-medium text-foreground-muted">{gt`Provider instances`}</Text>
       {toggles.map((toggle) => (
         <ListToggleRow
           key={toggle.instanceId}

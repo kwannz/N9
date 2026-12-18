@@ -84,15 +84,15 @@ import {
 import {
   buildPiRpcLaunch,
   isShortLivedCompactionExtension,
-  materializePiT4McpExtension,
+  materializePiN9McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
 import {
   PI_FILE_CHANGE_TOOLS,
-  PI_T4_COMPACTION_POINT_COMMAND,
-  PI_T4_COMPACTION_POINT_STATUS,
-  PI_T4_PREPARED_COMPACTION_COMMAND,
-  PI_T4_SERVICE_TIER_COMMAND,
+  PI_N9_COMPACTION_POINT_COMMAND,
+  PI_N9_COMPACTION_POINT_STATUS,
+  PI_N9_PREPARED_COMPACTION_COMMAND,
+  PI_N9_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
@@ -599,7 +599,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         );
       // Always inject the permission hook even without MCP credentials; otherwise Supervised becomes unrestricted.
       const extensionPath = yield* provideCacheFs(
-        materializePiT4McpExtension(host.paths.providerStatusCacheDir),
+        materializePiN9McpExtension(host.paths.providerStatusCacheDir),
       );
       const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs);
       if (!resolvedLaunchArgs.ok) {
@@ -637,7 +637,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-            environment: { ...options.environment, T4CODE_THREAD_ID: input.threadId },
+            environment: { ...options.environment, N9CODE_THREAD_ID: input.threadId },
             mcpSession,
             extensionPath,
             sessionPath,
@@ -665,7 +665,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             env: launch.env,
             hold: scopeUnit === undefined ? undefined : (pid) => agentScope.hold(scopeUnit, pid),
           });
-          // Its tools carry T4CODE_THREAD_ID, so port discovery must scan while Pi runs.
+          // Its tools carry N9CODE_THREAD_ID, so port discovery must scan while Pi runs.
           const trackAgent = host.trackAgent;
           if (trackAgent !== undefined) {
             yield* Effect.acquireRelease(Effect.sync(trackAgent), (release) =>
@@ -858,7 +858,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           heldPrompts.push(prompt);
           return;
         }
-        const id = `t4-prompt-${nextPromptId++}`;
+        const id = `n9-prompt-${nextPromptId++}`;
         yield* connection.send({ ...prompt.record, id });
         pendingPromptResponsesDrained ??= yield* Deferred.make<
           void,
@@ -1129,7 +1129,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           return yield* Effect.gen(function* () {
             // RPC responses bypass the pump. Reset after all earlier native notifications.
             if (
-              !(yield* Queue.offer(connection.events, { type: "t4.extension_status_reset", reset }))
+              !(yield* Queue.offer(connection.events, { type: "n9.extension_status_reset", reset }))
             )
               return yield* protocolError("Pi transport closed during status reset");
             yield* Deferred.await(reset.ready);
@@ -2310,7 +2310,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           ).pipe(
             Effect.andThen(
               Queue.offer(connection.events, {
-                type: "t4.ui_request_expired",
+                type: "n9.ui_request_expired",
                 requestId: String(requestId),
                 pending,
               }),
@@ -2555,7 +2555,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           Effect.matchEffect({
             onSuccess: (data) =>
               Queue.offer(connection.events, {
-                type: "t4.settle_probe",
+                type: "n9.settle_probe",
                 providerTurnId,
                 settleAfterAgentActivity,
                 settleProbeGeneration,
@@ -2565,7 +2565,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             // Failed probes must reach the pump; command-only turns emit no agent events to settle them.
             onFailure: () =>
               Queue.offer(connection.events, {
-                type: "t4.settle_probe",
+                type: "n9.settle_probe",
                 providerTurnId,
                 settleAfterAgentActivity,
                 settleProbeGeneration,
@@ -2587,7 +2587,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       });
 
       const handleSessionEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
-        if (event["type"] === "t4.extension_status_reset") {
+        if (event["type"] === "n9.extension_status_reset") {
           const reset = extensionStatusReset;
           if (reset !== null && event["reset"] === reset) {
             // Extensions restart with the session; their startup notices belong to no turn.
@@ -2601,7 +2601,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         }
         // A native wake may wait for a turn owner; status belongs to the live session immediately.
         if (event["type"] === "extension_ui_request" && event["method"] === "setStatus") {
-          if (recordString(event, "statusKey") === PI_T4_COMPACTION_POINT_STATUS) {
+          if (recordString(event, "statusKey") === PI_N9_COMPACTION_POINT_STATUS) {
             const point = Option.getOrUndefined(
               decodePiJson(recordString(event, "statusText") ?? ""),
             );
@@ -2634,7 +2634,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           pendingWake !== null &&
           openToolTurn === undefined &&
           !interactiveUiRequest &&
-          !String(event["type"]).startsWith("t4.") &&
+          !String(event["type"]).startsWith("n9.") &&
           event["type"] !== "response"
         ) {
           pendingWake.events.push(event);
@@ -3128,7 +3128,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             }
             return;
           }
-          case "t4.ui_request_expired": {
+          case "n9.ui_request_expired": {
             const requestId = recordString(event, "requestId");
             if (requestId === undefined) return;
             const pending = pendingPrompts.get(requestId);
@@ -3137,18 +3137,18 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             yield* cancelPrompt(pending, yield* DateTime.now);
             return;
           }
-          case "t4.flush_extension_errors": {
+          case "n9.flush_extension_errors": {
             for (const extensionError of outOfTurnExtensionErrors.splice(0)) {
               yield* emitExtensionError(extensionError);
             }
             return;
           }
-          case "t4.rollback_barrier": {
+          case "n9.rollback_barrier": {
             if (rollbackBarrier !== null && event["barrier"] === rollbackBarrier)
               yield* Deferred.succeed(rollbackBarrier, undefined);
             return;
           }
-          case "t4.settle_probe": {
+          case "n9.settle_probe": {
             const data = event["data"];
             const probeFailed = event["probeFailed"] === true;
             const settleAfterAgentActivity = event["settleAfterAgentActivity"] === true;
@@ -3425,7 +3425,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             // Extension commands run at once, even while a turn streams.
             const result = yield* request({
               type: "prompt",
-              message: `/${PI_T4_PREPARED_COMPACTION_COMMAND} ${encoded}`.trimEnd(),
+              message: `/${PI_N9_PREPARED_COMPACTION_COMMAND} ${encoded}`.trimEnd(),
             });
             const disposition = recordString(result, "disposition");
             if (disposition !== undefined && disposition !== "handled") {
@@ -3484,7 +3484,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             isShortLivedCompactionExtension,
           );
           const helper = Effect.gen(function* () {
-            const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-pi-compaction-" });
+            const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-pi-compaction-" });
             // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
             const bytes = yield* fileSystem.readFile(sessionFile);
             const end = bytes.lastIndexOf(10);
@@ -4016,7 +4016,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           serviceTierMayBeSet = true;
           const result = yield* request({
             type: "prompt",
-            message: `/${PI_T4_SERVICE_TIER_COMMAND} ${serviceTier ?? ""}`.trimEnd(),
+            message: `/${PI_N9_SERVICE_TIER_COMMAND} ${serviceTier ?? ""}`.trimEnd(),
           });
           // Pi before 0.99 acknowledges a handled extension command without a disposition.
           const disposition = recordString(result, "disposition");
@@ -4032,7 +4032,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         if (yield* backgroundCompactionEnabled) {
           if (continuation) return;
           // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
-          yield* request({ type: "prompt", message: `/${PI_T4_COMPACTION_POINT_COMMAND}` }).pipe(
+          yield* request({ type: "prompt", message: `/${PI_N9_COMPACTION_POINT_COMMAND}` }).pipe(
             Effect.tap(() => Effect.sync(() => (compactionPointReporting = true))),
             Effect.ignore,
           );
@@ -4041,7 +4041,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         // Turned off since: nothing N9 handed over may outlive the setting.
         yield* clearPreparedCompaction;
         if (!compactionPointReporting) return;
-        yield* request({ type: "prompt", message: `/${PI_T4_COMPACTION_POINT_COMMAND} off` }).pipe(
+        yield* request({ type: "prompt", message: `/${PI_N9_COMPACTION_POINT_COMMAND} off` }).pipe(
           Effect.tap(() => Effect.sync(() => (compactionPointReporting = false))),
           Effect.ignore,
         );
@@ -4335,7 +4335,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                   yield* finalizeTurn(state);
                 }
                 if (outOfTurnExtensionErrors.length > 0) {
-                  yield* Queue.offer(connection.events, { type: "t4.flush_extension_errors" });
+                  yield* Queue.offer(connection.events, { type: "n9.flush_extension_errors" });
                 }
                 return null;
               }).pipe(
@@ -4978,7 +4978,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                   }
                   // RPC responses bypass the pump; drain prior native events before replacing their binding.
                   const queued = yield* Queue.offer(connection.events, {
-                    type: "t4.rollback_barrier",
+                    type: "n9.rollback_barrier",
                     barrier,
                   });
                   if (!queued) return yield* protocolError("Pi transport closed during rollback");
@@ -5523,7 +5523,7 @@ const rpivField = (input: unknown, key: string) =>
   recordString(input, key)?.replace(/\r\n/g, "\n").replace(/\r/g, "");
 
 const rpivOptionLine = (option: unknown, index: number) =>
-  // oxlint-disable-next-line t4code/no-em-dash-copy -- Matches the extension's option line format.
+  // oxlint-disable-next-line n9code/no-em-dash-copy -- Matches the extension's option line format.
   `${index + 1}. ${rpivField(option, "label")} — ${rpivField(option, "description")}`;
 
 /** The extension folds option previews into the select title, the only place clients show them. */

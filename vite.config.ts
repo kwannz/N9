@@ -4,14 +4,14 @@ import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
-import legacyMockSoupAllowlist from "./oxlint-plugin-t4code/legacy-mock-soup-allowlist.json" with { type: "json" };
+import legacyMockSoupAllowlist from "./oxlint-plugin-n9code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
   // Agent worktrees hold copies of every test; running them duplicates or breaks a focused run.
   "**/.claude/worktrees/**",
-  "**/.t4/**",
-  "t4-bots/**",
+  "**/.n9/**",
+  "n9-bots/**",
   "**/node_modules/**",
   "**/dist/**",
   "**/dist-electron/**",
@@ -281,7 +281,7 @@ export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.T4_CACHED_TESTS),
+      ...cachedTestTasks(process.env.N9_CACHED_TESTS),
     },
   },
   resolve: {
@@ -292,7 +292,7 @@ export default defineConfig({
   test: {
     environment: "node",
     // Fixture subprocesses must not inherit the outer task runner’s cache policy.
-    env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", T4_CACHED_TEST_INCLUDE: "" },
+    env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", N9_CACHED_TEST_INCLUDE: "" },
     include: cachedInclude ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: TEST_EXCLUDE,
     hookTimeout: 60_000,
@@ -359,8 +359,8 @@ export default defineConfig({
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
       ".alchemy",
-      "t4-bots",
-      "t4-bots/**",
+      "n9-bots",
+      "n9-bots/**",
       "dist",
       "dist-electron",
       "node_modules",
@@ -376,11 +376,11 @@ export default defineConfig({
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
       // Vendored and generated C.
-      "apps/mobile/modules/t4-highlights/Vendor/**",
-      "apps/mobile/modules/t4-highlights/cpp/generated/**",
-      "apps/mobile/modules/t4-highlights/nitrogen/generated/**",
-      "apps/mobile-nitro/Modules/T4Highlights/lexer/Vendor/**",
-      "apps/mobile-nitro/Modules/T4Highlights/lexer/generated/**",
+      "apps/mobile/modules/n9-highlights/Vendor/**",
+      "apps/mobile/modules/n9-highlights/cpp/generated/**",
+      "apps/mobile/modules/n9-highlights/nitrogen/generated/**",
+      "apps/mobile-nitro/Modules/N9Highlights/lexer/Vendor/**",
+      "apps/mobile-nitro/Modules/N9Highlights/lexer/generated/**",
       "*.icon/**",
     ],
     sortPackageJson: {},
@@ -398,8 +398,8 @@ export default defineConfig({
       ".repos",
       ".repos/**",
       "infra/task-cache/vendor/**",
-      "t4-bots",
-      "t4-bots/**",
+      "n9-bots",
+      "n9-bots/**",
       "dist",
       "dist-electron",
       "node_modules",
@@ -426,7 +426,7 @@ export default defineConfig({
       // Only the Effect build of Oxlint knows this plugin, so lint runs through `effect-tsgo vp`.
       "effecttsgo" as never,
     ],
-    jsPlugins: ["./oxlint-plugin-t4code/index.ts", "@shadcn/lint"],
+    jsPlugins: ["./oxlint-plugin-n9code/index.ts", "@shadcn/lint"],
     settings: {
       shadcn: { ui: "~/components/ui" },
     },
@@ -509,29 +509,29 @@ export default defineConfig({
         { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
       ],
       ...EFFECT_RULES,
-      "t4code/no-global-process-runtime": "error",
-      "t4code/no-inline-schema-compile": "error",
-      "t4code/no-low-value-comments": "error",
-      "t4code/no-manual-effect-runtime-in-tests": "error",
-      "t4code/no-native-title-tooltip": "error",
+      "n9code/no-global-process-runtime": "error",
+      "n9code/no-inline-schema-compile": "error",
+      "n9code/no-low-value-comments": "error",
+      "n9code/no-manual-effect-runtime-in-tests": "error",
+      "n9code/no-native-title-tooltip": "error",
       // Test files only (the rule checks the filename).
-      "t4code/no-polling-loop-in-tests": "error",
-      "t4code/no-layout-command-approval-writes": "error",
-      "t4code/no-raw-mcp-registration": "error",
-      "t4code/no-real-time-wait-in-tests": "error",
-      "t4code/no-test-in-loop": "error",
-      "t4code/no-test-timeout-or-unreasoned-skip": "error",
-      "t4code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }],
-      "t4code/no-unbounded-retry": "error",
-      "t4code/no-unscoped-has": "error",
-      "t4code/no-wall-clock-in-tests": "error",
-      "t4code/namespace-node-imports": "error",
-      "t4code/prefer-catch-tags": "error",
-      "t4code/prefer-effect-fn": "error",
-      "t4code/prefer-redacted-config": "error",
-      "t4code/require-centered-scroll-gutter": "error",
-      "t4code/require-error-cause": "error",
-      "t4code/require-suppression-reason": "error",
+      "n9code/no-polling-loop-in-tests": "error",
+      "n9code/no-layout-command-approval-writes": "error",
+      "n9code/no-raw-mcp-registration": "error",
+      "n9code/no-real-time-wait-in-tests": "error",
+      "n9code/no-test-in-loop": "error",
+      "n9code/no-test-timeout-or-unreasoned-skip": "error",
+      "n9code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }],
+      "n9code/no-unbounded-retry": "error",
+      "n9code/no-unscoped-has": "error",
+      "n9code/no-wall-clock-in-tests": "error",
+      "n9code/namespace-node-imports": "error",
+      "n9code/prefer-catch-tags": "error",
+      "n9code/prefer-effect-fn": "error",
+      "n9code/prefer-redacted-config": "error",
+      "n9code/require-centered-scroll-gutter": "error",
+      "n9code/require-error-cause": "error",
+      "n9code/require-suppression-reason": "error",
     },
     overrides: [
       {
@@ -540,7 +540,7 @@ export default defineConfig({
           "**/{test,tests,testkit,testing,fixtures,integration}/**",
           "packages/provider-testing/**",
         ],
-        rules: { "t4code/prefer-effect-fn": "off" },
+        rules: { "n9code/prefer-effect-fn": "off" },
       },
       {
         files: [
@@ -586,29 +586,29 @@ export default defineConfig({
           "apps/server/src/orchestration-v2/story/**/*.{ts,tsx}",
         ],
         excludeFiles: legacyMockSoupAllowlist,
-        rules: { "t4code/no-mock-soup-in-tests": "error" },
+        rules: { "n9code/no-mock-soup-in-tests": "error" },
       },
       {
         files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
         // Users still pick their own project icon from the full Lucide set.
         excludeFiles: ["apps/web/src/projectIconOptions.ts"],
-        rules: { "t4code/no-sparkles-icon": "error" },
+        rules: { "n9code/no-sparkles-icon": "error" },
       },
       {
         files: ["apps/web/**/*.test.{ts,tsx}"],
-        rules: { "t4code/require-disposable-render": "error" },
+        rules: { "n9code/require-disposable-render": "error" },
       },
       {
         files: ["apps/web/src/**/*.browser.test.{ts,tsx}"],
-        rules: { "t4code/no-frame-waits-in-browser-tests": "error" },
+        rules: { "n9code/no-frame-waits-in-browser-tests": "error" },
       },
       {
         files: ["apps/**/src/**", "packages/**/src/**"],
-        rules: { "t4code/no-dom-test-environment": "error" },
+        rules: { "n9code/no-dom-test-environment": "error" },
       },
       {
         files: ["packages/client-runtime/src/state/**", "apps/{web,mobile,desktop}/src/**"],
-        rules: { "t4code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: false }] },
+        rules: { "n9code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: false }] },
       },
       {
         files: [
@@ -616,7 +616,7 @@ export default defineConfig({
           "packages/client-runtime/src/state/vcsAction.ts",
         ],
         rules: {
-          "t4code/no-rpc-permission-bypass": [
+          "n9code/no-rpc-permission-bypass": [
             "error",
             { allowGuardInstallation: true, allowRawClientAccess: false },
           ],
@@ -629,34 +629,34 @@ export default defineConfig({
           "apps/web/src/components/device/DevicePhoneViewport.tsx",
           "apps/web/src/components/device/DeviceDuoViewport.tsx",
         ],
-        rules: { "t4code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }] },
+        rules: { "n9code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }] },
       },
       {
         files: ["packages/client-runtime/src/connection/outdatedHostUpdate.ts"],
-        rules: { "t4code/no-rpc-permission-bypass": "off" },
+        rules: { "n9code/no-rpc-permission-bypass": "off" },
       },
       {
         files: [
           "packages/client-runtime/src/rpc/**",
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
-        rules: { "t4code/no-rpc-permission-bypass": "off" },
+        rules: { "n9code/no-rpc-permission-bypass": "off" },
       },
       {
         files: ["packages/shared/src/HostProcess.ts"],
-        rules: { "t4code/no-global-process-runtime": "off" },
+        rules: { "n9code/no-global-process-runtime": "off" },
       },
       {
-        // The `t4` npm launcher is published as plain, dependency-free Node.
+        // The `n9` npm launcher is published as plain, dependency-free Node.
         files: ["scripts/npm-launcher/**"],
         rules: {
-          "t4code/no-global-process-runtime": "off",
-          "t4code/namespace-node-imports": "off",
+          "n9code/no-global-process-runtime": "off",
+          "n9code/namespace-node-imports": "off",
         },
       },
       {
         files: ["apps/server/src/mcp/McpHttpServer.ts"],
-        rules: { "t4code/no-raw-mcp-registration": "off" },
+        rules: { "n9code/no-raw-mcp-registration": "off" },
       },
       {
         // The client RPC, the layer that builds it, and the tests that stand in for a person.
@@ -666,7 +666,7 @@ export default defineConfig({
           "apps/server/src/ws.test.ts",
           "apps/server/src/workspace/TaskFolders.testkit.ts",
         ],
-        rules: { "t4code/no-layout-command-approval-writes": "off" },
+        rules: { "n9code/no-layout-command-approval-writes": "off" },
       },
       {
         files: ["apps/web/src/**"],
@@ -748,8 +748,8 @@ export default defineConfig({
       {
         files: ["apps/mobile/src/**"],
         rules: {
-          "t4code/no-mobile-uniwind-theme-escape-hatches": "error",
-          "t4code/require-registered-list-scroll": "error",
+          "n9code/no-mobile-uniwind-theme-escape-hatches": "error",
+          "n9code/require-registered-list-scroll": "error",
         },
       },
       {
@@ -759,12 +759,12 @@ export default defineConfig({
           "apps/mobile/src/components/ui/AppSymbol.android.tsx",
           "apps/mobile/src/features/pull-requests/pullRequestGlyphs.ts",
         ],
-        rules: { "t4code/no-mobile-pull-request-glyph-literals": "error" },
+        rules: { "n9code/no-mobile-pull-request-glyph-literals": "error" },
       },
       {
         files: ["apps/mobile/src/**"],
         excludeFiles: ["**/*.test.{ts,tsx}"],
-        rules: { "t4code/no-ambiguous-detail-navigation": "error" },
+        rules: { "n9code/no-ambiguous-detail-navigation": "error" },
       },
       {
         // Raw ResizeObserver state commits miss the paint; observeResize flushes derived layout together.
@@ -773,7 +773,7 @@ export default defineConfig({
           "apps/web/src/lib/observeResize.ts",
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
-        rules: { "t4code/no-raw-resize-observer": "error" },
+        rules: { "n9code/no-raw-resize-observer": "error" },
       },
       {
         files: ["apps/web/src/**"],
@@ -781,11 +781,11 @@ export default defineConfig({
       },
       {
         files: ["apps/web/src/**"],
-        rules: { "t4code/no-outset-state-indicators": "error" },
+        rules: { "n9code/no-outset-state-indicators": "error" },
       },
       {
         files: ["apps/web/src/**"],
-        rules: { "t4code/max-settings-description-length": "error" },
+        rules: { "n9code/max-settings-description-length": "error" },
       },
       {
         files: ["apps/*/src/**", "packages/*/src/**"],
@@ -796,7 +796,7 @@ export default defineConfig({
           // Real user quotes stay verbatim.
           "apps/marketing/src/lib/tweets.ts",
         ],
-        rules: { "t4code/no-em-dash-copy": "error" },
+        rules: { "n9code/no-em-dash-copy": "error" },
       },
       {
         files: ["apps/web/src/**"],
@@ -873,7 +873,7 @@ export default defineConfig({
           "apps/mobile/src/features/development/**",
           "packages/client-runtime/src/rpc/**",
         ],
-        rules: { "t4code/no-untranslated-copy": "error" },
+        rules: { "n9code/no-untranslated-copy": "error" },
       },
       {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
@@ -896,7 +896,7 @@ export default defineConfig({
           "react/set-state-in-render": "error",
           "react/static-components": "error",
           "react/unsupported-syntax": "error",
-          "t4code/no-manual-memo": "error",
+          "n9code/no-manual-memo": "error",
         },
       },
       {
@@ -908,22 +908,22 @@ export default defineConfig({
           "packages/shared/src/**",
         ],
         excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
-        rules: { "t4code/no-hermes-unsupported-apis": "error" },
+        rules: { "n9code/no-hermes-unsupported-apis": "error" },
       },
       {
         // Directives hide bailouts from mobile's compiler-coverage check; retain hooks until its allowlist is empty.
         files: ["apps/mobile/src/**/*.{ts,tsx}"],
-        rules: { "t4code/no-manual-memo": ["error", { allowMemoHooks: true }] },
+        rules: { "n9code/no-manual-memo": ["error", { allowMemoHooks: true }] },
       },
       {
         files: ["apps/web/src/**", "apps/mobile/src/**", "packages/*/src/**"],
-        rules: { "t4code/no-unreasoned-state-sync": "error" },
+        rules: { "n9code/no-unreasoned-state-sync": "error" },
       },
       {
         // React Compiler caches use* functions only if they call a hook.
         files: ["apps/web/src/**/*.{ts,tsx}", "apps/mobile/src/**/*.{ts,tsx}"],
         excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
-        rules: { "t4code/no-hookless-use-function": "error" },
+        rules: { "n9code/no-hookless-use-function": "error" },
       },
       {
         files: [
@@ -946,13 +946,13 @@ export default defineConfig({
           "apps/mobile/src/features/threads/thread-list-v2-items.tsx",
           "apps/mobile/src/components/ui/SecretTextInput.android.tsx",
           "apps/mobile/src/lib/useMobileNavigationTheme.ts",
-          "apps/mobile/src/native/T4ComposerEditor.ios.tsx",
-          "apps/mobile/src/native/T4ComposerEditor.native.tsx",
+          "apps/mobile/src/native/N9ComposerEditor.ios.tsx",
+          "apps/mobile/src/native/N9ComposerEditor.native.tsx",
           "apps/mobile/src/native/SelectableMarkdownText.tsx",
           "apps/mobile/src/native/useEnrichedLinkVariants.ts",
         ],
         rules: {
-          "t4code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
+          "n9code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
         },
       },
     ],

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- leases go through mobile-behavior's Promise-based pool helpers.
 /**
- * Measures the mobile app like client-metrics measures the web one: thread switches, tabs, a pull
+ * Measures the mobile app: thread switches, tabs, a pull
  * request, typing and scrolling on a Simlock iOS simulator, through mobile:behavior's server,
  * Metro and probe. See docs/internals/16_performance-regressions.md#mobile-switch-metrics.
  */
@@ -69,7 +69,7 @@ const prepareBenchProject = (forge: FakeGitHub) =>
   Effect.fn("mobileMetrics.prepareProject")(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;
     const git = (args: ReadonlyArray<string>) => run("git", args, { cwd: workspace });
-    const author = ["-c", "user.email=bench@t4.codes", "-c", "user.name=bench"];
+    const author = ["-c", "user.email=bench@n9.codes", "-c", "user.name=bench"];
     yield* git(["branch", "-M", "main"]);
     yield* fs.makeDirectory(NodePath.join(workspace, "src"), { recursive: true });
     for (let index = 0; index < DIFF_FILES; index++)
@@ -112,7 +112,7 @@ const memorySample = Effect.fn("mobileMetrics.memory")(function* (
   label: string,
   out: string,
 ) {
-  const heap = yield* device.evaluate("__t4Behavior.heap()").pipe(
+  const heap = yield* device.evaluate("__n9Behavior.heap()").pipe(
     Effect.map((value) => {
       // Older probes return the byte count itself.
       if (typeof value === "number") return value;
@@ -168,7 +168,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
       ? SCROLL_HOME_THREAD_COUNT
       : 0,
     checkout: options.checkout,
-    metroEnv: options.renders ? { EXPO_PUBLIC_T4_RENDER_COUNTER: "1" } : {},
+    metroEnv: options.renders ? { EXPO_PUBLIC_N9_RENDER_COUNTER: "1" } : {},
     build: options.build,
     environment: {
       serverEnv: forge.env,
@@ -192,7 +192,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
     long: { id: session.longThread, title: session.longTitle },
   };
   const supported = yield* device
-    .evaluate("typeof __t4Behavior.perfStart")
+    .evaluate("typeof __n9Behavior.perfStart")
     .pipe(Effect.orElseSucceed(() => "undefined"));
   if (supported !== "function") {
     const reason = "this checkout's behavior probe has no perf window";
@@ -257,7 +257,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
     soak.push({ iteration, case: name, heapMB: at.heapMB, processMB: at.processMB });
     // What the app retains, so heap growth can be traced to atoms or mounted components.
     const retention = yield* device
-      .evaluate("__t4Behavior.retention()")
+      .evaluate("__n9Behavior.retention()")
       .pipe(Effect.orElseSucceed(() => null));
     if (typeof retention === "string")
       yield* Effect.promise(() =>
@@ -721,7 +721,7 @@ const compareCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Markdown table of two result files, gated like client-metrics: each app launch's median is one sample, and a metric counts only with 2+ launches a side when its bootstrap interval clears the threshold and floor. Exits 1 on a regression.",
+    "Markdown table of two result files, gated per launch: each app launch's median is one sample, and a metric counts only with 2+ launches a side when its bootstrap interval clears the threshold and floor. Exits 1 on a regression.",
   ),
 );
 

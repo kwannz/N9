@@ -548,7 +548,7 @@ describe("real filesystem symlink policy", () => {
   const reads: string[] = [];
 
   beforeAll(async () => {
-    base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-context-i6-"));
+    base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-context-i6-"));
     await NodeFSP.mkdir(NodePath.join(base, "ws", "rules"), { recursive: true });
     await NodeFSP.mkdir(NodePath.join(base, "outside"), { recursive: true });
     await NodeFSP.writeFile(NodePath.join(base, "ws", "AGENTS.md"), "root\n@rules/linked.md\n");

@@ -21,6 +21,8 @@ export function ChatBannerLane(props: {
   providerStatus: ServerProvider | null;
   providerStatusDismissalKey: string | null;
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
+  onSelectModel: (instanceId: ProviderInstanceId, model: string) => void;
+  currentModel: string | null;
   threadId: ThreadId;
   threadError: string | null;
   threadErrorClass: OrchestrationV2ProviderFailureClass | null;
@@ -48,6 +50,8 @@ export function ChatBannerLane(props: {
         status={providerStatus}
         onDismiss={() => dismissProviderStatusBannerForSession(providerStatusDismissalKey)}
         onOpenProviderSetup={onOpenProviderSetup}
+        onSelectModel={props.onSelectModel}
+        currentModel={props.currentModel}
       />
       <ThreadErrorBanner
         error={threadError}

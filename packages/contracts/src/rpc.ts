@@ -39,6 +39,8 @@ import {
   RoomTimeline,
   RoomTimelineInput,
   RoomUpdateBotInput,
+  RoomUpdateMemberHeartbeatInput,
+  RoomRunHeartbeatNowInput,
   RoomWorkLedger,
 } from "./room.ts";
 import {
@@ -254,11 +256,19 @@ import {
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
+  GatewaySelector,
+  NoexpKeyLoginInput,
+  NoexpSetCustomModelsInput,
+  NoexpSetCustomModelsResult,
   NoexpLoginError,
   NoexpLoginInput,
   NoexpLoginResult,
   NoexpLogoutResult,
   NoexpStatusResult,
+  GatewayDevicePollInput,
+  GatewayDevicePollResult,
+  GatewayDeviceStartInput,
+  GatewayDeviceStartResult,
 } from "./noexp.ts";
 import {
   BerserkAccountError,
@@ -282,10 +292,10 @@ import {
   DiscoverProviderModelsResult,
 } from "./providerRelayDiscovery.ts";
 import {
-  T4HarnessConformanceError,
-  T4HarnessConformanceRunInput,
-  T4HarnessConformanceRunResult,
-} from "./t4HarnessConformance.ts";
+  N9HarnessConformanceError,
+  N9HarnessConformanceRunInput,
+  N9HarnessConformanceRunResult,
+} from "./n9HarnessConformance.ts";
 import {
   IssueCandidates,
   IssueCandidatesInput,
@@ -661,7 +671,7 @@ export const WS_METHODS = {
   providerInstallCancel: "provider.install.cancel",
   providerInstallSubscribe: "provider.install.subscribe",
   providerInstallRemove: "provider.install.remove",
-  t4HarnessConformanceRun: "provider.t4Harness.conformanceRun",
+  n9HarnessConformanceRun: "provider.n9Harness.conformanceRun",
   providerDiscoverModels: "provider.discoverModels",
 
   vcsPull: "vcs.pull",
@@ -758,8 +768,12 @@ export const WS_METHODS = {
   serverDisableAcpRegistryProvider: "server.disableAcpRegistryProvider",
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
   serverNoexpLogin: "server.noexpLogin",
+  serverNoexpKeyLogin: "server.noexpKeyLogin",
+  serverNoexpSetCustomModels: "server.noexpSetCustomModels",
   serverNoexpLogout: "server.noexpLogout",
   serverNoexpStatus: "server.noexpStatus",
+  serverGatewayDeviceStart: "server.gatewayDeviceStart",
+  serverGatewayDevicePoll: "server.gatewayDevicePoll",
   serverBerserkSendCode: "server.berserkSendCode",
   serverBerserkRegister: "server.berserkRegister",
   serverBerserkLogin: "server.berserkLogin",
@@ -898,6 +912,8 @@ export const WS_METHODS = {
   roomsAddBotNote: "rooms.addBotNote",
   roomsUpdateBotNote: "rooms.updateBotNote",
   roomsRemoveBotNote: "rooms.removeBotNote",
+  roomsUpdateMemberHeartbeat: "rooms.updateMemberHeartbeat",
+  roomsRunHeartbeatNow: "rooms.runHeartbeatNow",
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
@@ -1019,10 +1035,10 @@ const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
   error: Schema.Union([ServerProviderUpdateError, EnvironmentAuthorizationError]),
 });
 
-const WsT4HarnessConformanceRunRpc = Rpc.make(WS_METHODS.t4HarnessConformanceRun, {
-  payload: T4HarnessConformanceRunInput,
-  success: T4HarnessConformanceRunResult,
-  error: Schema.Union([T4HarnessConformanceError, EnvironmentAuthorizationError]),
+const WsN9HarnessConformanceRunRpc = Rpc.make(WS_METHODS.n9HarnessConformanceRun, {
+  payload: N9HarnessConformanceRunInput,
+  success: N9HarnessConformanceRunResult,
+  error: Schema.Union([N9HarnessConformanceError, EnvironmentAuthorizationError]),
 });
 
 const WsProviderDiscoverModelsRpc = Rpc.make(WS_METHODS.providerDiscoverModels, {
@@ -1421,14 +1437,38 @@ const WsServerNoexpLoginRpc = Rpc.make(WS_METHODS.serverNoexpLogin, {
   error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
+const WsServerNoexpSetCustomModelsRpc = Rpc.make(WS_METHODS.serverNoexpSetCustomModels, {
+  payload: NoexpSetCustomModelsInput,
+  success: NoexpSetCustomModelsResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpKeyLoginRpc = Rpc.make(WS_METHODS.serverNoexpKeyLogin, {
+  payload: NoexpKeyLoginInput,
+  success: NoexpLoginResult,
+  error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
 const WsServerNoexpLogoutRpc = Rpc.make(WS_METHODS.serverNoexpLogout, {
-  payload: Schema.Struct({}),
+  payload: GatewaySelector,
   success: NoexpLogoutResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
+const WsServerGatewayDeviceStartRpc = Rpc.make(WS_METHODS.serverGatewayDeviceStart, {
+  payload: GatewayDeviceStartInput,
+  success: GatewayDeviceStartResult,
+  error: Schema.Union([NoexpLoginError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGatewayDevicePollRpc = Rpc.make(WS_METHODS.serverGatewayDevicePoll, {
+  payload: GatewayDevicePollInput,
+  success: GatewayDevicePollResult,
+  error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
 const WsServerNoexpStatusRpc = Rpc.make(WS_METHODS.serverNoexpStatus, {
-  payload: Schema.Struct({}),
+  payload: GatewaySelector,
   success: NoexpStatusResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
@@ -2140,6 +2180,18 @@ const WsRoomsUpdateBotNoteRpc = Rpc.make(WS_METHODS.roomsUpdateBotNote, {
 const WsRoomsRemoveBotNoteRpc = Rpc.make(WS_METHODS.roomsRemoveBotNote, {
   payload: RoomBotNoteRemoveInput,
   success: Schema.Boolean,
+  error: RoomError,
+});
+
+const WsRoomsUpdateMemberHeartbeatRpc = Rpc.make(WS_METHODS.roomsUpdateMemberHeartbeat, {
+  payload: RoomUpdateMemberHeartbeatInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsRunHeartbeatNowRpc = Rpc.make(WS_METHODS.roomsRunHeartbeatNow, {
+  payload: RoomRunHeartbeatNowInput,
+  success: RoomSummary,
   error: RoomError,
 });
 
@@ -3296,7 +3348,7 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
 });
 
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
-  "t4/contracts/RpcScopeAuthorization",
+  "n9/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
 ) {}
 
@@ -3340,6 +3392,8 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsAddBotNoteRpc,
   WsRoomsUpdateBotNoteRpc,
   WsRoomsRemoveBotNoteRpc,
+  WsRoomsUpdateMemberHeartbeatRpc,
+  WsRoomsRunHeartbeatNowRpc,
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
@@ -3416,14 +3470,18 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsServerDeleteAcpRegistrySessionRpc,
   WsServerListAcpRegistryProvidersRpc,
   WsServerGetProviderRuntimeModeLimitsRpc,
-  WsT4HarnessConformanceRunRpc,
+  WsN9HarnessConformanceRunRpc,
   WsProviderDiscoverModelsRpc,
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
   WsServerNoexpLoginRpc,
+  WsServerNoexpKeyLoginRpc,
+  WsServerNoexpSetCustomModelsRpc,
   WsServerNoexpLogoutRpc,
   WsServerNoexpStatusRpc,
+  WsServerGatewayDeviceStartRpc,
+  WsServerGatewayDevicePollRpc,
   WsServerBerserkSendCodeRpc,
   WsServerBerserkRegisterRpc,
   WsServerBerserkLoginRpc,

@@ -3,6 +3,8 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
+  RoomError,
+  type RoomId,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -63,6 +65,7 @@ import {
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as RoomService from "../rooms/RoomService.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { backgroundWorkHoldsCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
@@ -106,6 +109,7 @@ const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const GATE_TIMEOUT = "60 seconds";
+const ROOMS_UNAVAILABLE = "Rooms are not available on this server.";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -151,7 +155,7 @@ export function relayHookBaseUrl(input: {
 }
 
 export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<WebhookOrigin>>(
-  "t4/scheduledTasks/ScheduledTaskWebhookOrigin",
+  "n9/scheduledTasks/ScheduledTaskWebhookOrigin",
   {
     defaultValue: () => Effect.succeed({ relayHookBaseUrl: null }),
   },
@@ -249,6 +253,7 @@ interface ScheduledTaskRow {
   readonly project_id: string;
   readonly thread_id: string | null;
   readonly thread_mode: string;
+  readonly room_id: string | null;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
   readonly runtime_mode: string;
@@ -332,7 +337,7 @@ export class ScheduledTaskService extends Context.Service<
       request: WebhookTriggerRequest,
     ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>;
   }
->()("t4/scheduledTasks/ScheduledTaskService") {}
+>()("n9/scheduledTasks/ScheduledTaskService") {}
 
 function taskError(message: string, input?: { taskId?: ScheduledTaskId; cause?: unknown }) {
   return new ScheduledTaskError({
@@ -421,6 +426,16 @@ function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   return errorMessage(failure);
 }
 
+const isRoomError = Schema.is(RoomError);
+
+/** A room stopped, archived or deleted after the pre-run check; the run is skipped, not failed. */
+function roomRunSkipReason(cause: Cause.Cause<unknown>): string | null {
+  const failure = Cause.squash(cause);
+  if (!isRoomError(failure)) return null;
+  if (failure.code === "paused") return failure.message;
+  return failure.code === "not_found" ? "The room no longer exists." : null;
+}
+
 /** A thread that moved to another environment refuses every later run here too. */
 function threadMovedAway(cause: Cause.Cause<unknown>): boolean {
   const failure = Cause.squash(cause);
@@ -460,6 +475,7 @@ const decodeRow = Effect.fnUntraced(
       projectId: row.project_id,
       threadId: row.thread_id,
       threadMode: row.thread_mode,
+      ...(row.room_id === null ? {} : { roomId: row.room_id }),
       workspaceStrategy,
       modelSelection,
       runtimeMode: row.runtime_mode,
@@ -538,6 +554,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const rooms = yield* Effect.serviceOption(RoomService.RoomService);
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -600,6 +617,7 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        room_id,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -643,6 +661,7 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        room_id,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -737,6 +756,7 @@ export const layer = Layer.effect(
           project_id,
           thread_id,
           thread_mode,
+          room_id,
           workspace_strategy_json,
           model_selection_json,
           runtime_mode,
@@ -763,6 +783,7 @@ export const layer = Layer.effect(
           ${task.projectId},
           ${task.threadId},
           ${scheduledTaskThreadMode(task)},
+          ${task.roomId ?? null},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
@@ -796,6 +817,7 @@ export const layer = Layer.effect(
             ELSE COALESCE(excluded.thread_id, NULLIF(scheduled_tasks.thread_id, ${unboundThreadId}))
           END,
           thread_mode = excluded.thread_mode,
+          room_id = excluded.room_id,
           workspace_strategy_json = excluded.workspace_strategy_json,
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
@@ -1180,6 +1202,58 @@ export const layer = Layer.effect(
       return result.success.code === 0 ? "passed" : "skipped";
     });
 
+    // Posting as the user would resume a stopped room, so a run checks first and skips instead.
+    const roomSkipReason = Effect.fn("ScheduledTaskService.roomSkipReason")(function* (
+      roomId: RoomId,
+    ) {
+      if (Option.isNone(rooms)) return ROOMS_UNAVAILABLE;
+      const found = yield* Effect.result(rooms.value.getRoom(roomId));
+      if (Result.isFailure(found)) {
+        return found.failure.code === "not_found"
+          ? "The room no longer exists."
+          : `Could not read the room: ${found.failure.message}`;
+      }
+      const { room } = found.success;
+      if (room.archivedAt !== null) return "The room is archived.";
+      return room.paused ? "The room is stopped." : null;
+    });
+
+    const recordSkipped = Effect.fn("ScheduledTaskService.recordSkipped")(function* (
+      task: ScheduledTask,
+      startedAtIso: string,
+      reason: string,
+    ) {
+      const now = yield* localNow;
+      yield* Effect.logInfo("Skipping schedule task run", { taskId: task.id, reason });
+      // An edit since `task` was read wins; the next poll reads the saved task.
+      const updated = yield* sql`
+        UPDATE scheduled_tasks
+        SET last_run_at = ${startedAtIso},
+            last_run_status = 'skipped',
+            last_run_error = ${reason},
+            next_run_at = ${nextRunAfterRun({ ...task, lastRunAt: startedAtIso }, now)},
+            updated_at = ${iso(now)}
+        WHERE task_id = ${task.id} AND updated_at = ${task.updatedAt}
+        RETURNING task_id
+      `.pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not record a skipped schedule task run.", { taskId: task.id, cause }),
+        ),
+      );
+      if (updated.length > 0) yield* notifyChanged;
+      return (yield* findTask(task.id)) ?? task;
+    });
+
+    const postToRoom = Effect.fn("ScheduledTaskService.postToRoom")(function* (
+      roomId: RoomId,
+      text: string,
+      commandId: CommandId,
+    ) {
+      if (Option.isNone(rooms)) return yield* taskError(ROOMS_UNAVAILABLE);
+      yield* rooms.value.postHumanMessage({ roomId, text, commandId, ifRunning: true });
+      return null;
+    });
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1287,6 +1361,17 @@ export const layer = Layer.effect(
                     : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
+        if (active.roomId !== undefined) {
+          const reason = yield* roomSkipReason(active.roomId);
+          if (reason !== null) {
+            if (webhook !== undefined) return yield* new WebhookDeliverySkipped({ reason });
+            return {
+              task: yield* recordSkipped(active, startedAtIso, reason),
+              threadId: null,
+              dispatchFailed: false,
+            };
+          }
+        }
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
@@ -1354,43 +1439,61 @@ export const layer = Layer.effect(
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const result =
-          active.threadId === null
-            ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
-                  Effect.flatMap((workspaceStrategy) =>
-                    threadLaunch.launch({
-                      commandId,
-                      projectId: active.projectId,
-                      title: active.title,
-                      titleRenamed: true,
-                      modelSelection: active.modelSelection,
-                      runtimeMode: active.runtimeMode,
-                      interactionMode: active.interactionMode,
-                      workspaceStrategy,
-                      initialMessage: {
-                        messageId,
-                        scheduledTaskId: active.id,
-                        text: prompt,
-                        attachments: [],
-                      },
-                      createdBy: active.createdBy,
-                      creationSource: active.creationSource,
-                    }),
+          active.roomId !== undefined
+            ? yield* Effect.exit(postToRoom(active.roomId, prompt, commandId))
+            : active.threadId === null
+              ? yield* Effect.exit(
+                  resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+                    Effect.flatMap((workspaceStrategy) =>
+                      threadLaunch.launch({
+                        commandId,
+                        projectId: active.projectId,
+                        title: active.title,
+                        titleRenamed: true,
+                        modelSelection: active.modelSelection,
+                        runtimeMode: active.runtimeMode,
+                        interactionMode: active.interactionMode,
+                        workspaceStrategy,
+                        initialMessage: {
+                          messageId,
+                          scheduledTaskId: active.id,
+                          text: prompt,
+                          attachments: [],
+                        },
+                        createdBy: active.createdBy,
+                        creationSource: active.creationSource,
+                      }),
+                    ),
+                    Effect.map((launched) => launched.threadId),
+                    Effect.tap((threadId) =>
+                      threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+                    ),
                   ),
-                  Effect.map((launched) => launched.threadId),
-                  Effect.tap((threadId) =>
-                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+                )
+              : yield* Effect.exit(
+                  // The stored selection only seeds fresh threads. A bound run
+                  // follows the thread's current provider, so it passes none.
+                  sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
+                    Effect.as(ThreadId.make(active.threadId)),
                   ),
-                ),
-              )
-            : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
-                sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
-                  Effect.as(ThreadId.make(active.threadId)),
-                ),
-              );
+                );
 
+        const roomSkip =
+          active.roomId !== undefined && webhook === undefined && result._tag === "Failure"
+            ? roomRunSkipReason(result.cause)
+            : null;
+        if (roomSkip !== null) {
+          // markRunning stamped updated_at with startedAtIso; the skip overwrites that run.
+          return {
+            task: yield* recordSkipped(
+              { ...active, updatedAt: startedAtIso },
+              startedAtIso,
+              roomSkip,
+            ),
+            threadId: null,
+            dispatchFailed: false,
+          };
+        }
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;
@@ -1771,6 +1874,28 @@ export const layer = Layer.effect(
       },
     );
 
+    /** The room a save targets; an unchanged target that has since gone stays editable. */
+    const requireRoomTarget = Effect.fn("ScheduledTaskService.requireRoomTarget")(function* (
+      roomId: RoomId,
+      changed: boolean,
+      taskId: ScheduledTaskId,
+    ) {
+      if (Option.isNone(rooms)) {
+        return changed ? yield* taskError(ROOMS_UNAVAILABLE, { taskId }) : null;
+      }
+      const found = yield* Effect.result(rooms.value.getRoom(roomId));
+      if (Result.isFailure(found)) {
+        return changed ? yield* taskError(found.failure.message, { taskId }) : null;
+      }
+      const { room } = found.success;
+      if (changed && room.archivedAt !== null) {
+        return yield* taskError("That room is archived. Restore it or pick another room.", {
+          taskId,
+        });
+      }
+      return room;
+    });
+
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
     )(function* (input) {
@@ -1801,25 +1926,34 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
-      const threadMode = resolveThreadMode(input, existingTask);
+      const roomId =
+        input.roomId === undefined ? existingTask?.roomId : (input.roomId ?? undefined);
+      const room =
+        roomId === undefined
+          ? null
+          : yield* requireRoomTarget(roomId, roomId !== existingTask?.roomId, id);
+      const projectId = room?.projectId ?? input.projectId;
+      // A room task posts into its room, so it never binds a thread.
+      const threadMode =
+        roomId === undefined ? resolveThreadMode(input, existingTask) : "new_thread";
       const keptThreadId =
         input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
       // A bound thread belongs to its project, so moving the task leaves it for a new one.
       const movedOffThread =
         existingTask !== null &&
-        existingTask.projectId !== input.projectId &&
+        existingTask.projectId !== projectId &&
         keptThreadId === existingTask.threadId;
       const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
       // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
       if (threadId !== null && threadId !== existingTask?.threadId) {
-        yield* requireDestinationThread(threadId, input.projectId, id);
+        yield* requireDestinationThread(threadId, projectId, id);
       }
       // Refused on save rather than at run time; a disabled task can still be saved, so one
       // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
       // thread runs in that thread's mode, which the orchestrator checks instead. Checked before
       // the save consumes a webhook secret.
       const modeDenial =
-        input.enabled && threadId === null
+        input.enabled && threadId === null && roomId === undefined
           ? managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode)
           : undefined;
       if (modeDenial !== undefined) return yield* taskError(modeDenial, { taskId: id });
@@ -1870,7 +2004,7 @@ export const layer = Layer.effect(
           signature?.secretRef === undefined
             ? undefined
             : yield* secretRequests
-                .consume({ ref: signature.secretRef, projectId: input.projectId })
+                .consume({ ref: signature.secretRef, projectId })
                 .pipe(
                   Effect.catch((error) =>
                     replay ? Effect.void : Effect.fail(taskError(error.message, { taskId: id })),
@@ -1890,10 +2024,7 @@ export const layer = Layer.effect(
       } else {
         webhook = { token: null, secret: null, secretChanged: true };
       }
-      const workspaceStrategy = yield* resolveWorkspaceStrategy(
-        input.projectId,
-        input.workspaceStrategy,
-      );
+      const workspaceStrategy = yield* resolveWorkspaceStrategy(projectId, input.workspaceStrategy);
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
@@ -1908,9 +2039,10 @@ export const layer = Layer.effect(
         prompt: input.prompt,
         enabled: input.enabled,
         schedule,
-        projectId: input.projectId,
+        projectId,
         threadId,
         threadMode,
+        ...(roomId === undefined ? {} : { roomId }),
         workspaceStrategy,
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,
@@ -1952,7 +2084,7 @@ export const layer = Layer.effect(
         return yield* taskError(webhookPolicyBlock, { taskId: input.id });
       }
       const modeDenial =
-        input.enabled && existing.threadId === null
+        input.enabled && existing.threadId === null && existing.roomId === undefined
           ? managedRuntimeModeDenial(managedPolicy.summary, existing.runtimeMode)
           : undefined;
       if (modeDenial !== undefined) {

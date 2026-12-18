@@ -2,14 +2,14 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t4.ts";
+import { makeState, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "An open thread detects a Git repository initialized in the terminal",
   WEB,
-  async ({ t4, app, screen }) => {
+  async ({ n9, app, screen }) => {
     const project = await runPromise(
       FileSystem.FileSystem.pipe(
         Effect.flatMap((fs) => fs.makeTempDirectory({ prefix: "scenario-git-init-" })),
@@ -17,12 +17,12 @@ test(
     );
     try {
       const added = await runPromise(
-        makeState(T4_HOME).cli(["project", "add", project, "--title", "demo"]),
+        makeState(N9_HOME).cli(["project", "add", project, "--title", "demo"]),
       );
       const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
       if (!projectId) throw new Error("The fixture project was not added.");
-      t4.trackProject(projectId);
-      await t4.open();
+      n9.trackProject(projectId);
+      await n9.open();
       await screen.getByRole("button", "New thread in demo", { exact: true }).first().tap();
       const details = screen.getByRole("button", "Toggle thread details panel", { exact: true });
       if ((await details.getAttribute("aria-pressed")) !== "true") await details.tap();

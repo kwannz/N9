@@ -13,7 +13,7 @@ interface DevToolsHook {
     root: { current: Fiber & { readonly actualDuration?: number } },
     ...rest: unknown[]
   ) => unknown;
-  __t4BehaviorProbe?: true;
+  __n9BehaviorProbe?: true;
 }
 interface ListState {
   readonly scroll: number;
@@ -45,8 +45,8 @@ function installCommitHook() {
     setTimeout(installCommitHook, 50);
     return;
   }
-  if (hook.__t4BehaviorProbe) return;
-  hook.__t4BehaviorProbe = true;
+  if (hook.__n9BehaviorProbe) return;
+  hook.__n9BehaviorProbe = true;
   const original = hook.onCommitFiberRoot.bind(hook);
   hook.onCommitFiberRoot = (id, next, ...rest) => {
     roots.add(next);
@@ -69,7 +69,7 @@ const perfInput = (kind: string) => perf?.inputs.push({ kind, at: performance.no
 
 // The app's input points (see perf-probe-hooks.ts); they record only inside a window.
 Object.assign(globalThis, {
-  __t4PerfProbe: {
+  __n9PerfProbe: {
     touchStart: () => perfInput("touch-start"),
     touchEnd: () => perfInput("touch-end"),
     menuAction: () => perfInput("menu-action"),
@@ -279,12 +279,12 @@ function jsFrame(time: number) {
 
 function uiFramesStart() {
   "worklet";
-  const ui = globalThis as { __t4UiFrames?: number[]; __t4UiFramesOn?: boolean };
-  ui.__t4UiFrames = [];
-  ui.__t4UiFramesOn = true;
+  const ui = globalThis as { __n9UiFrames?: number[]; __n9UiFramesOn?: boolean };
+  ui.__n9UiFrames = [];
+  ui.__n9UiFramesOn = true;
   const tick = (time: number) => {
-    if (!ui.__t4UiFramesOn) return;
-    ui.__t4UiFrames!.push(time);
+    if (!ui.__n9UiFramesOn) return;
+    ui.__n9UiFrames!.push(time);
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -292,9 +292,9 @@ function uiFramesStart() {
 
 function uiFramesStop() {
   "worklet";
-  const ui = globalThis as { __t4UiFrames?: number[]; __t4UiFramesOn?: boolean };
-  ui.__t4UiFramesOn = false;
-  return ui.__t4UiFrames ?? [];
+  const ui = globalThis as { __n9UiFrames?: number[]; __n9UiFramesOn?: boolean };
+  ui.__n9UiFramesOn = false;
+  return ui.__n9UiFrames ?? [];
 }
 
 let samples: Array<Record<string, unknown>> = [];
@@ -316,7 +316,7 @@ function visibleFeed(feeds: ReadonlyArray<Feed>) {
 installCommitHook();
 
 Object.assign(globalThis, {
-  __t4Behavior: {
+  __n9Behavior: {
     open(url: string) {
       const { Linking } = require("react-native") as typeof import("react-native");
       void Linking.openURL(url);
@@ -374,8 +374,8 @@ Object.assign(globalThis, {
     /** Opens a perf window: inputs, commits, timeline content and frames until `perfStop`. */
     perfStart() {
       perf = { startedAt: performance.now(), inputs: [], commits: [], content: [], keys: [] };
-      const counter = globalThis as { __t4RenderCounterStart?: () => boolean };
-      counter.__t4RenderCounterStart?.();
+      const counter = globalThis as { __n9RenderCounterStart?: () => boolean };
+      counter.__n9RenderCounterStart?.();
       return this.recordStart(false);
     },
     /** Cheap progress of the open window, so the harness can wait for quiet without a tree walk. */
@@ -396,7 +396,7 @@ Object.assign(globalThis, {
     perfStop() {
       const window = perf;
       perf = null;
-      const counter = globalThis as { __t4RenderCounterStop?: () => unknown };
+      const counter = globalThis as { __n9RenderCounterStop?: () => unknown };
       const { js, ui } = JSON.parse(this.recordStop()) as { js: number[]; ui: number[] };
       const hermes = (
         globalThis as { HermesInternal?: { getInstrumentedStats?: () => Record<string, number> } }
@@ -405,7 +405,7 @@ Object.assign(globalThis, {
         ...window,
         js,
         ui,
-        renders: counter.__t4RenderCounterStop?.() ?? null,
+        renders: counter.__n9RenderCounterStop?.() ?? null,
         heapBytes: hermes?.js_heapSize ?? null,
       });
     },

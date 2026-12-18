@@ -77,8 +77,8 @@ const flag = (
   );
 
 // `Config.Boolean`'s literals, which effect does not export on their own.
-const T4CODE_TRUE = ["true", "yes", "on", "1", "y"];
-const T4CODE_FALSE = ["false", "no", "off", "0", "n"];
+const N9CODE_TRUE = ["true", "yes", "on", "1", "y"];
+const N9CODE_FALSE = ["false", "no", "off", "0", "n"];
 
 const RESOURCE_ATTRIBUTES = "OTEL_RESOURCE_ATTRIBUTES";
 
@@ -252,11 +252,11 @@ const endpointSignal = (name: OtlpSignalName, own: Settings, generic: Settings):
 };
 
 const sdkFlags = {
-  t4: flag(
-    "T4CODE_OTEL_SDK_DISABLED",
-    T4CODE_TRUE,
-    T4CODE_FALSE,
-    (value) => `T4CODE_OTEL_SDK_DISABLED=${value} is not a yes or a no and was ignored`,
+  n9: flag(
+    "N9CODE_OTEL_SDK_DISABLED",
+    N9CODE_TRUE,
+    N9CODE_FALSE,
+    (value) => `N9CODE_OTEL_SDK_DISABLED=${value} is not a yes or a no and was ignored`,
   ),
   // OTEL booleans are true only for case-insensitive true; warn on unrecognized values.
   spec: flag(
@@ -264,7 +264,7 @@ const sdkFlags = {
     ["true"],
     ["false"],
     (value) =>
-      `OTEL_SDK_DISABLED=${value} was read as false; the OpenTelemetry specification recognizes only the string true, so use OTEL_SDK_DISABLED=true or T4CODE_OTEL_SDK_DISABLED to say it any other way`,
+      `OTEL_SDK_DISABLED=${value} was read as false; the OpenTelemetry specification recognizes only the string true, so use OTEL_SDK_DISABLED=true or N9CODE_OTEL_SDK_DISABLED to say it any other way`,
   ),
 };
 
@@ -281,8 +281,8 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
     logs: exporter("OTEL_LOGS_EXPORTER"),
   }),
 }).pipe(
-  Effect.map(({ t4, spec, resource, generic, exporters, ...own }) => {
-    const disabled = t4.value ?? spec.value ?? false;
+  Effect.map(({ n9, spec, resource, generic, exporters, ...own }) => {
+    const disabled = n9.value ?? spec.value ?? false;
     const signals = disabled
       ? undefined
       : {
@@ -294,16 +294,16 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
       signals === undefined ? [] : Object.values(signals).flatMap((resolved) => resolved.used),
     );
     const warnings = [
-      t4.warning,
+      n9.warning,
       spec.warning,
       resource.warning,
       ...Array.from(used, (setting) => setting.warning),
     ].filter((warning) => warning !== undefined);
     if (disabled) {
       warnings.push(
-        t4.value
-          ? "T4CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it"
-          : "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set T4CODE_OTEL_SDK_DISABLED=false to export anyway",
+        n9.value
+          ? "N9CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it"
+          : "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set N9_OTEL_SDK_DISABLED=false to export anyway",
       );
     }
     return {
@@ -335,7 +335,7 @@ const CI_VARIABLES = [
   "APPVEYOR",
 ] as const;
 
-/** CI runs are not installs, so telemetry is off there unless `T4CODE_TELEMETRY_ENABLED` says otherwise. */
+/** CI runs are not installs, so telemetry is off there unless `N9CODE_TELEMETRY_ENABLED` says otherwise. */
 export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
   CI_VARIABLES.some((name) => {
     const value = env[name]?.trim().toLowerCase();
@@ -344,18 +344,18 @@ export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>
 
 /** The cross-tool `DO_NOT_TRACK=1` convention turns off product analytics and relay tracing. */
 export const isDoNotTrackSet = (env: Readonly<Record<string, string | undefined>>) =>
-  T4CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
+  N9CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
 
 export const isRelayTracingEnabled = (env: Readonly<Record<string, string | undefined>>) =>
   Config.all({
     ...sdkFlags,
-    telemetry: flag("T4CODE_TELEMETRY_ENABLED", T4CODE_TRUE, T4CODE_FALSE, String),
+    telemetry: flag("N9CODE_TELEMETRY_ENABLED", N9CODE_TRUE, N9CODE_FALSE, String),
   }).pipe(
     Effect.map(
-      ({ telemetry, t4, spec }) =>
+      ({ telemetry, n9, spec }) =>
         (telemetry.value ?? !isCiEnvironment(env)) &&
         !isDoNotTrackSet(env) &&
-        !(t4.value ?? spec.value ?? false),
+        !(n9.value ?? spec.value ?? false),
     ),
     Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
     Effect.orDie,
@@ -375,25 +375,25 @@ export interface SignalEndpoint {
 export const resolveSignalEndpoint = (
   otel: OtelEnvironment,
   signal: SignalName,
-  t4: { readonly url: string | undefined; readonly export: SignalExport },
+  n9: { readonly url: string | undefined; readonly export: SignalExport },
   fallback: { readonly bootstrapUrl: string | undefined; readonly settingsUrl: string | undefined },
 ): SignalEndpoint | undefined => {
   if (otel.disabled) {
     return undefined;
   }
-  const t4Url = blankAsUnset(t4.url);
-  if (t4Url !== undefined) {
+  const n9Url = blankAsUnset(n9.url);
+  if (n9Url !== undefined) {
     return {
-      url: t4Url,
-      export: t4.export,
+      url: n9Url,
+      export: n9.export,
       source: "environment",
-      variable: `T4CODE_OTLP_${signal.toUpperCase()}_URL`,
+      variable: `N9CODE_OTLP_${signal.toUpperCase()}_URL`,
     };
   }
   return OtelSignal.$match(otel[signal], {
     Export: ({ url, variable, protocol, headers }): SignalEndpoint => ({
       url,
-      export: { protocol, headers, exportIntervalMs: t4.export.exportIntervalMs },
+      export: { protocol, headers, exportIntervalMs: n9.export.exportIntervalMs },
       source: "environment",
       variable,
     }),
@@ -404,9 +404,9 @@ export const resolveSignalEndpoint = (
       // the desktop's own.
       const url = blankAsUnset(fallback.bootstrapUrl) ?? settingsUrl;
       if (url === undefined) return undefined;
-      if (url !== settingsUrl) return { url, export: t4.export, source: "bootstrap" };
-      // A saved endpoint is not the operator's, so it does not get their T4CODE_OTLP_HEADERS.
-      return { url, export: { ...t4.export, headers: undefined }, source: "settings" };
+      if (url !== settingsUrl) return { url, export: n9.export, source: "bootstrap" };
+      // A saved endpoint is not the operator's, so it does not get their N9CODE_OTLP_HEADERS.
+      return { url, export: { ...n9.export, headers: undefined }, source: "settings" };
     },
   });
 };

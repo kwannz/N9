@@ -514,7 +514,7 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
       claudeDefaultModels: ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
       claudeEffortLevel: "max",
       claudeAutoCompactWindow: "786432",
-      t4DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
+      n9DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
     });
   });
 
@@ -557,10 +557,18 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
       defaultBaseUrl: "https://ai.noexp.net/v1",
       codexBaseUrl: "https://ai.noexp.net/v1",
     });
+    expect(presetById("berserk")).toMatchObject({
+      supportsClaudeCode: true,
+      claudeBaseUrl: "https://api.berserkapi.com:20898",
+      protocol: "openai-responses",
+      defaultBaseUrl: "https://api.berserkapi.com:20898/v1",
+      codexBaseUrl: "https://api.berserkapi.com:20898/v1",
+    });
+    expect(RELAY_STATION_PRESETS[0].id).toBe("berserk");
   });
 
   it("offers Codex only presets with a fixed Responses endpoint", () => {
-    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["noexp"]);
+    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["berserk", "noexp"]);
     fc.assert(
       fc.property(fc.constantFrom(...RELAY_STATION_PRESETS), (preset) => {
         const offered = codexRelayPresets().includes(preset);
@@ -578,15 +586,15 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
     expect(claudePresets.length).toBeGreaterThan(0);
     expect(claudePresets.every((preset) => preset.supportsClaudeCode)).toBe(true);
     expect(claudePresets.some((preset) => preset.id === "responses-relay")).toBe(false);
-    expect(relayPresetsForRuntime("t4")).toStrictEqual([...RELAY_STATION_PRESETS]);
+    expect(relayPresetsForRuntime("n9")).toStrictEqual([...RELAY_STATION_PRESETS]);
 
     fc.assert(
       fc.property(
-        fc.constantFrom("claudeAgent", "t4" as const),
+        fc.constantFrom("claudeAgent", "n9" as const),
         fc.constantFrom(...RELAY_STATION_PRESETS),
         (runtime, preset) => {
           const offered = relayPresetsForRuntime(runtime).includes(preset);
-          expect(offered).toBe(runtime === "t4" || preset.supportsClaudeCode);
+          expect(offered).toBe(runtime === "n9" || preset.supportsClaudeCode);
           const models = relayPresetSelectedModels(preset, runtime);
           expect(new Set(models).size).toBe(models.length);
           const baseUrl = relayPresetBaseUrl(preset, runtime);
@@ -609,7 +617,7 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
     expect(relayPresetModelMetadata([" deepseek-flash[1m] ", "deepseek-flash"])).toStrictEqual([
       { id: "deepseek-flash[1m]", contextWindow: 1_000_000 },
     ]);
-    expect(relayPresetModelMetadata(relayPresetSelectedModels(deepseek, "t4"))).toStrictEqual([]);
+    expect(relayPresetModelMetadata(relayPresetSelectedModels(deepseek, "n9"))).toStrictEqual([]);
   });
 });
 
@@ -1347,17 +1355,17 @@ describe("relay model set algebra", () => {
 });
 
 describe("providerDriverDiscoveryProtocol", () => {
-  const t4 = ProviderDriverKind.make("t4");
+  const n9 = ProviderDriverKind.make("n9");
   const validProtocols = ["anthropic", "openai-responses", "openai-chat"] as const;
 
-  it("maps built-in relay drivers and validates the t4 raw protocol", () => {
+  it("maps built-in relay drivers and validates the n9 raw protocol", () => {
     expect(providerDriverDiscoveryProtocol(CLAUDE)).toBe("anthropic");
     expect(providerDriverDiscoveryProtocol(CODEX)).toBe("openai-responses");
     for (const protocol of validProtocols) {
-      expect(providerDriverDiscoveryProtocol(t4, protocol)).toBe(protocol);
+      expect(providerDriverDiscoveryProtocol(n9, protocol)).toBe(protocol);
     }
     for (const invalid of [undefined, "", " google ", "ANTHROPIC", "bogus"]) {
-      expect(providerDriverDiscoveryProtocol(t4, invalid)).toBe("openai-chat");
+      expect(providerDriverDiscoveryProtocol(n9, invalid)).toBe("openai-chat");
     }
     for (const driver of [
       ProviderDriverKind.make("pi"),
@@ -1373,7 +1381,7 @@ describe("providerDriverDiscoveryProtocol", () => {
     const drivers = [
       CLAUDE,
       CODEX,
-      t4,
+      n9,
       ProviderDriverKind.make("pi"),
       ProviderDriverKind.make("opencode"),
       null,
@@ -1391,7 +1399,7 @@ describe("providerDriverDiscoveryProtocol", () => {
           expect(result).toBe("anthropic");
         } else if (driver === CODEX) {
           expect(result).toBe("openai-responses");
-        } else if (driver === t4) {
+        } else if (driver === n9) {
           expect(result).toBe(
             typeof rawProtocol === "string" &&
               (validProtocols as ReadonlyArray<string>).includes(rawProtocol)

@@ -13,7 +13,7 @@ const decodeWriters = Schema.decodeEffect(Writers);
 const encodeWriters = Schema.encodeEffect(Writers);
 
 const stateDirectory = Config.String("HOME").pipe(
-  Effect.map((home) => `${home}/.config/t4-task-cache`),
+  Effect.map((home) => `${home}/.config/n9-task-cache`),
 );
 
 const Credential = Schema.fromJsonString(

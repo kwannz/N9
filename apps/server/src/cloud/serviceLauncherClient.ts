@@ -16,8 +16,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { boundServiceLog, SERVICE_LOG_CHECK_INTERVAL_MS } from "../serviceLauncher.ts";
 import { bootServiceUnitPath } from "./bootService.ts";
 import {
-  CLI_LAUNCHER_NAMES,
-  forwardedCliLauncher,
+  CLI_LAUNCHER_NAME,
   generatedWindowsShimTarget,
   isVersionExecutable,
   launcherOwnsVersionsDir,
@@ -100,7 +99,7 @@ interface ServiceLauncherProcess {
 }
 
 export const ServiceLauncherHostProcess = Context.Reference<ServiceLauncherProcess>(
-  "t4/cloud/serviceLauncherHostProcess",
+  "n9/cloud/serviceLauncherHostProcess",
   {
     defaultValue: () => ({
       connected: process.connected && process.send !== undefined,
@@ -129,12 +128,12 @@ export class ServiceLauncherClient extends Context.Service<
       readonly targetVersion: string;
       readonly dbPath: string;
     }) => Effect.Effect<string, ServiceLauncherClientError | ServiceLauncherRejectedError>;
-    /** Owned `t4` launchers move to the new runtime only when this start commits the trial. */
+    /** Owned `n9` launchers move to the new runtime only when this start commits the trial. */
     readonly prepareTrial: (input: {
       readonly baseDir: string;
     }) => Effect.Effect<ServerSelfUpdateOutcome | undefined, ServiceLauncherClientError>;
   }
->()("t4/cloud/serviceLauncherClient") {}
+>()("n9/cloud/serviceLauncherClient") {}
 
 const resolveStartup = Effect.fn("cloud.service_launcher_client.resolve_startup")(
   function* (options?: { readonly currentVersion?: string }) {
@@ -165,18 +164,6 @@ export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_clie
   },
 );
 
-/** Records both launcher names in `directory` in runtime/launchers. */
-const recordBoth = Effect.fn("cloud.service_launcher_client.record_launchers")(function* (
-  baseDir: string,
-  directory: string,
-  names: ReadonlyArray<string>,
-) {
-  const path = yield* Path.Path;
-  for (const name of names) {
-    yield* recordPinnedRuntimeLauncher({ baseDir, launcher: path.join(directory, name) });
-  }
-});
-
 const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_windows_shims")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;
@@ -188,7 +175,7 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
       .pipe(Effect.orElseSucceed(() => versionsDir));
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, "win32");
     const installBinDir =
-      environment["T4CODE_INSTALL_BIN_DIR"] ||
+      environment["N9CODE_INSTALL_BIN_DIR"] ||
       (environment["USERPROFILE"]
         ? path.join(environment["USERPROFILE"], ".local", "bin")
         : undefined);
@@ -198,29 +185,19 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
       .pipe(Effect.orElseSucceed(() => ""));
     const candidates = new Set(
       [
-        ...(installBinDir === undefined
-          ? []
-          : CLI_LAUNCHER_NAMES.win32.map((name) => path.join(installBinDir, name))),
+        ...(installBinDir === undefined ? [] : [path.join(installBinDir, CLI_LAUNCHER_NAME.win32)]),
         ...(environment["PATH"] ?? environment["Path"] ?? "")
           .split(";")
           .filter((directory) => directory.trim().length > 0)
-          .flatMap((directory) =>
-            CLI_LAUNCHER_NAMES.win32.map((name) => path.join(directory, name)),
-          ),
+          .map((directory) => path.join(directory, CLI_LAUNCHER_NAME.win32)),
         ...recorded
           .split(/\r?\n/)
-          .filter((shim) =>
-            (CLI_LAUNCHER_NAMES.win32 as ReadonlyArray<string>).includes(
-              path.basename(shim).toLowerCase(),
-            ),
-          ),
+          .filter((shim) => path.basename(shim).toLowerCase() === CLI_LAUNCHER_NAME.win32),
       ]
         .filter((shim) => path.isAbsolute(shim))
         .map((shim) => path.resolve(shim)),
     );
-    for (const found of candidates) {
-      // A recorded `t4.cmd` that only calls `n9.cmd` stands for it.
-      const shim = yield* forwardedCliLauncher(found);
+    for (const shim of candidates) {
       yield* Effect.gen(function* () {
         const contents = yield* fs.readFileString(shim).pipe(Effect.option);
         if (Option.isNone(contents)) return;
@@ -236,9 +213,8 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
           )
         )
           return;
-        // Also moves `t4.cmd` to forward to `n9.cmd`, as `n9 update` does. Both are recorded
-        // first, so prune keeps whatever version `n9.cmd` runs even when nothing else finds it.
-        yield* recordBoth(input.baseDir, path.dirname(shim), CLI_LAUNCHER_NAMES.win32);
+        // Recorded first, so prune keeps whatever version `n9.cmd` runs even when nothing else finds it.
+        yield* recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher: shim });
         yield* syncCliLaunchers({
           directory: path.dirname(shim),
           executable: target.entryPath,
@@ -267,46 +243,41 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
     if (platform === "win32") return yield* repointWindowsShims(input);
     if (platform !== "linux" && platform !== "darwin") return;
     const installBinDir =
-      environment["T4CODE_INSTALL_BIN_DIR"] ||
+      environment["N9CODE_INSTALL_BIN_DIR"] ||
       (environment["HOME"] ? path.join(environment["HOME"], ".local", "bin") : undefined);
     const candidates = new Set<string>();
     if (installBinDir !== undefined) {
-      for (const name of CLI_LAUNCHER_NAMES.posix) candidates.add(path.join(installBinDir, name));
+      candidates.add(path.join(installBinDir, CLI_LAUNCHER_NAME.posix));
     }
     const searchPath = environment["PATH"] ?? "";
     const cwd = yield* HostProcess.WorkingDirectory;
-    for (const name of CLI_LAUNCHER_NAMES.posix)
-      for (const directory of searchPath.split(":")) {
-        // Like the shell, an empty entry of a nonempty PATH is the working directory.
-        if (directory.length === 0 && searchPath.length === 0) continue;
-        const candidate = path.join(directory || cwd, name);
-        if (directory.length === 0) {
-          // The shell passes over a working-directory entry it cannot run and keeps searching.
-          const info = yield* fs.stat(candidate).pipe(Effect.option);
-          if (
-            Option.isNone(info) ||
-            info.value.type !== "File" ||
-            (info.value.mode & 0o111) === 0
-          ) {
-            continue;
-          }
-          candidates.add(candidate);
-          break;
+    for (const directory of searchPath.split(":")) {
+      // Like the shell, an empty entry of a nonempty PATH is the working directory.
+      if (directory.length === 0 && searchPath.length === 0) continue;
+      const candidate = path.join(directory || cwd, CLI_LAUNCHER_NAME.posix);
+      if (directory.length === 0) {
+        // The shell passes over a working-directory entry it cannot run and keeps searching.
+        const info = yield* fs.stat(candidate).pipe(Effect.option);
+        if (Option.isNone(info) || info.value.type !== "File" || (info.value.mode & 0o111) === 0) {
+          continue;
         }
-        if (
-          yield* fs.exists(candidate).pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not check the n9 command on PATH", {
-                launchedAs: candidate,
-                cause,
-              }).pipe(Effect.as(false)),
-            ),
-          )
-        ) {
-          candidates.add(candidate);
-          break;
-        }
+        candidates.add(candidate);
+        break;
       }
+      if (
+        yield* fs.exists(candidate).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not check the n9 command on PATH", {
+              launchedAs: candidate,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        )
+      ) {
+        candidates.add(candidate);
+        break;
+      }
+    }
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
     const realVersionsDir = yield* fs
       .realPath(versionsDir)
@@ -316,17 +287,12 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
       .readFileString(path.join(path.dirname(versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
     for (const launcher of recorded.split(/\r?\n/)) {
-      if (
-        path.isAbsolute(launcher) &&
-        (CLI_LAUNCHER_NAMES.posix as ReadonlyArray<string>).includes(path.basename(launcher))
-      ) {
+      if (path.isAbsolute(launcher) && path.basename(launcher) === CLI_LAUNCHER_NAME.posix) {
         candidates.add(path.resolve(launcher));
       }
     }
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform);
-    for (const found of candidates) {
-      // A `t4` that only links to `n9` stands for it.
-      const launchedAs = yield* forwardedCliLauncher(found);
+    for (const launchedAs of candidates) {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const linkTarget = yield* fs.readLink(launchedAs).pipe(
@@ -353,9 +319,8 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
             )
           )
             return;
-          // Also turns `t4` into a link to `n9`, as `n9 update` does. Both are recorded first,
-          // so the next update and prune find `n9` even when only `t4` was recorded before.
-          yield* recordBoth(input.baseDir, path.dirname(launchedAs), CLI_LAUNCHER_NAMES.posix);
+          // Recorded first, so the next update and prune find it even when nothing else does.
+          yield* recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher: launchedAs });
           yield* syncCliLaunchers({
             directory: path.dirname(launchedAs),
             executable: target.entryPath,

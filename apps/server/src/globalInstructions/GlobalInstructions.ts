@@ -36,7 +36,7 @@ export class GlobalInstructions extends Context.Service<
       input: GlobalInstructionsWriteInput,
     ) => Effect.Effect<GlobalInstructionsFile, GlobalInstructionsError>;
   }
->()("t4/globalInstructions/GlobalInstructions") {}
+>()("n9/globalInstructions/GlobalInstructions") {}
 
 export const make = Effect.fn("GlobalInstructions.make")(function* () {
   const fs = yield* FileSystem.FileSystem;

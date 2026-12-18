@@ -1,5 +1,5 @@
 import { m, type MessageResolver } from "../i18n/messages.ts";
-import { t4Platform } from "../platform/native.ts";
+import { n9Platform } from "../platform/native.ts";
 import {
   buildAgentActivityWidgetPayload,
   type AgentActivityWidgetSource,
@@ -37,7 +37,7 @@ function writeAgentActivityWidget(
 ): void {
   try {
     const { props, expiries } = buildAgentActivityWidgetPayload(source, now, resolve);
-    t4Platform().setWidgetSnapshot("AgentActivity", JSON.stringify(props), expiries);
+    n9Platform().setWidgetSnapshot("AgentActivity", JSON.stringify(props), expiries);
   } catch {
     // Non-fatal in test/headless environments without native widget host.
   }

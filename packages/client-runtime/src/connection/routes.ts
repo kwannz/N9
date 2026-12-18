@@ -246,13 +246,13 @@ function routeAddressKey(route: ConnectionRoute): string | null {
   }
 }
 
-const T4_CONNECT_NAME = "N9 Connect";
+const N9_CONNECT_NAME = "N9 Connect";
 
 /** @public */
 export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mFallback): string {
   switch (connectionRouteKind(route)) {
     case "relay":
-      return T4_CONNECT_NAME;
+      return N9_CONNECT_NAME;
     case "loopback":
       return resolve(msg("This device"));
     case "lan":
@@ -313,8 +313,8 @@ export function mergeLearnedRoutes(input: {
   const authorization =
     active._tag === "RelayConnectionTarget" ||
     (activeProfile?._tag === "BearerConnectionProfile" &&
-      activeProfile.authorization === "t4-connect")
-      ? ("t4-connect" as const)
+      activeProfile.authorization === "n9-connect")
+      ? ("n9-connect" as const)
       : undefined;
   const sharedCredential =
     authorization === undefined && active._tag === "BearerConnectionTarget"
@@ -438,7 +438,7 @@ export function sendsTokenInClear(
   const profile = Option.getOrNull(route.profile);
   if (
     profile?._tag !== "BearerConnectionProfile" ||
-    profile.authorization === "t4-connect" ||
+    profile.authorization === "n9-connect" ||
     // A pinned route sends nothing in the clear: the tunnel carries the token.
     profile.hostE2eeKey !== undefined
   ) {
@@ -514,7 +514,7 @@ export function isRelayLearnedRoute(route: ConnectionRoute): boolean {
   return (
     profile?._tag === "BearerConnectionProfile" &&
     profile.learned === true &&
-    profile.authorization === "t4-connect"
+    profile.authorization === "n9-connect"
   );
 }
 
@@ -528,7 +528,7 @@ export function signsInThroughConnect(route: ConnectionRoute | undefined): boole
 
 export function isPairedOverConnect(route: ConnectionRoute): boolean {
   const profile = Option.getOrNull(route.profile);
-  return profile?._tag === "BearerConnectionProfile" && profile.pairedOver === "t4-connect";
+  return profile?._tag === "BearerConnectionProfile" && profile.pairedOver === "n9-connect";
 }
 
 /**

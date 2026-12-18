@@ -4,7 +4,7 @@
 
 import type { ServerSettings } from "@n9tools/contracts";
 import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
-import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
+import { N9_HARNESS_DRIVER_KIND } from "@n9tools/provider-n9/settings";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -31,15 +31,15 @@ const harnessConfig = {
 
 const settings = (input: {
   readonly roleModels?: string;
-  readonly t4HarnessEnabled?: boolean;
+  readonly n9HarnessEnabled?: boolean;
   readonly driver?: ProviderDriverKind;
   readonly config?: unknown;
-}): Pick<ServerSettings, "roleModels" | "t4HarnessEnabled" | "providerInstances"> => ({
+}): Pick<ServerSettings, "roleModels" | "n9HarnessEnabled" | "providerInstances"> => ({
   roleModels: input.roleModels ?? `judgment and prose: ${model}`,
-  t4HarnessEnabled: input.t4HarnessEnabled ?? true,
+  n9HarnessEnabled: input.n9HarnessEnabled ?? true,
   providerInstances: {
     [ProviderInstanceId.make("harness")]: {
-      driver: input.driver ?? T4_HARNESS_DRIVER_KIND,
+      driver: input.driver ?? N9_HARNESS_DRIVER_KIND,
       enabled: true,
       config: input.config ?? harnessConfig,
     },
@@ -62,7 +62,7 @@ const targetSettings = (input: {
   const providerInstances = Object.fromEntries(
     Object.entries(
       input.providerInstances ?? {
-        harness: { driver: T4_HARNESS_DRIVER_KIND, enabled: true },
+        harness: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
         codex: { driver: "codex", enabled: true },
       },
     ).map(([instanceId, config]) => [
@@ -98,7 +98,7 @@ describe("process classifier target", () => {
       ...base,
       providerInstances: {
         other: {
-          driver: T4_HARNESS_DRIVER_KIND,
+          driver: N9_HARNESS_DRIVER_KIND,
           enabled: true,
           config: harnessConfig,
         },
@@ -111,7 +111,7 @@ describe("process classifier target", () => {
   });
 
   it("refuses when the Labs toggle is off, the model is absent, or the role is empty", () => {
-    expect(classifierTargetFor(settings({ t4HarnessEnabled: false }), model)).toBeUndefined();
+    expect(classifierTargetFor(settings({ n9HarnessEnabled: false }), model)).toBeUndefined();
     expect(classifierTargetFor(settings({}), "another-model")).toBeUndefined();
     expect(
       classifierTargetFor(settings({ driver: ProviderDriverKind.make("codex") }), model),
@@ -271,7 +271,7 @@ describe("resolveProcessClassifierTarget", () => {
           requirementsModelSelection: { instanceId: "disabled", model: "req-model" },
           providerInstances: {
             disabled: { driver: "codex", enabled: false },
-            harness: { driver: T4_HARNESS_DRIVER_KIND, enabled: true },
+            harness: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
           },
           roleModels: "judgment and prose: judge-a",
         }),
@@ -287,7 +287,7 @@ describe("resolveProcessClassifierTarget", () => {
           roleModels: "judgment and prose: judge-a",
           providerInstances: {
             first: { driver: "codex", enabled: true },
-            thread: { driver: T4_HARNESS_DRIVER_KIND, enabled: true },
+            thread: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
           },
         }),
         { instanceId: "thread", model: "thread-model" },
@@ -300,7 +300,7 @@ describe("resolveProcessClassifierTarget", () => {
           roleModels: "judgment and prose: judge-a",
           providerInstances: {
             disabled: { driver: "codex", enabled: false },
-            second: { driver: T4_HARNESS_DRIVER_KIND, enabled: true },
+            second: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
           },
         }),
         { instanceId: "disabled", model: "thread-model" },
@@ -315,7 +315,7 @@ describe("resolveProcessClassifierTarget", () => {
           roleModels: "",
           providerInstances: {
             disabled: { driver: "codex", enabled: false },
-            thread: { driver: T4_HARNESS_DRIVER_KIND, enabled: true },
+            thread: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
           },
         }),
         { instanceId: "thread", model: "thread-model" },
@@ -366,7 +366,7 @@ describe("resolveProcessClassifierTarget", () => {
         targetSettings({
           roleModels: "judgment and prose: judge-a",
           providerInstances: {
-            configured: { driver: T4_HARNESS_DRIVER_KIND, enabled: true },
+            configured: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
           },
         }),
       ),

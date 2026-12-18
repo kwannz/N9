@@ -33,7 +33,7 @@ runs:
       env:
         CACHE_NAME: ${{ inputs.environment == 'production' && 'store' || 'preview' }}
       run: |
-        cache="$HOME/.cache/t4-android-$CACHE_NAME"
+        cache="$HOME/.cache/n9-android-$CACHE_NAME"
         {
           echo "GRADLE_USER_HOME=$cache/gradle"
           echo "CCACHE_DIR=$cache/ccache"
@@ -55,7 +55,7 @@ runs:
       uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
       with:
         key: ${{ github.repository }}-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}-build
-        path: ~/.cache/t4-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}
+        path: ~/.cache/n9-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}
 
     - name: Configure Gradle and ccache
       if: inputs.platform == 'android' && inputs.cache == 'true'
@@ -152,12 +152,12 @@ runs:
         import { appendFileSync, readFileSync } from "node:fs";
         import { parseEnv } from "node:util";
         const env = parseEnv(readFileSync(".env.local", "utf8"));
-        const googleServicesFile = env.T4CODE_ANDROID_GOOGLE_SERVICES_FILE;
+        const googleServicesFile = env.N9CODE_ANDROID_GOOGLE_SERVICES_FILE;
         if (!googleServicesFile && process.env.PLATFORM === "android") {
-          throw new Error(`T4CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the ${process.env.ENVIRONMENT} environment`);
+          throw new Error(`N9CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the ${process.env.ENVIRONMENT} environment`);
         }
         if (googleServicesFile) {
-          appendFileSync(process.env.GITHUB_ENV, `T4CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
+          appendFileSync(process.env.GITHUB_ENV, `N9CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
         }
         NODE
 

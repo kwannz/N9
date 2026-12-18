@@ -71,7 +71,7 @@ function StatusFadeIn(props: {
 }) {
   const { animate } = props;
   const [opacity] = useState(() => new Animated.Value(0));
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- runs the Animated opacity fade-in and stops it on cleanup
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- runs the Animated opacity fade-in and stops it on cleanup
   useEffect(() => {
     if (!animate) return;
     const animation = Animated.timing(opacity, {
@@ -163,7 +163,7 @@ export function WorkspaceConnectionTitle(props: {
         )}
         <Text
           className={cn(
-            "font-t4-bold",
+            "font-n9-bold",
             status.syncing ? "text-primary-text" : "text-foreground-muted",
           )}
           numberOfLines={1}

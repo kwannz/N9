@@ -98,10 +98,10 @@ it("orders exact semantic versions without treating build metadata as precedence
 });
 
 const unitPlan = (root: string, version: string) => ({
-  program: [`${root}/runtime/versions/${version}/t4`, "__service-launcher"],
+  program: [`${root}/runtime/versions/${version}/n9`, "__service-launcher"],
   baseDir: root,
   logPath: `${root}/logs/boot-service.log`,
-  unitPath: `${root}/unit/t4code.service`,
+  unitPath: `${root}/unit/n9.service`,
 });
 
 const writeFakeRuntime = (
@@ -111,7 +111,7 @@ const writeFakeRuntime = (
   childSource: string,
 ) =>
   Effect.gen(function* () {
-    const entryPath = path.join(versionDir, "t4");
+    const entryPath = path.join(versionDir, "n9");
     yield* fs.makeDirectory(versionDir, { recursive: true });
     yield* fs.writeFileString(entryPath, `#!${process.execPath}\n${childSource}`);
     yield* fs.chmod(entryPath, 0o755);
@@ -123,7 +123,7 @@ const writeFakeRuntime = (
   });
 
 const runLauncher = async (root: string) => {
-  vi.stubEnv("T4CODE_HOME", root);
+  vi.stubEnv("N9CODE_HOME", root);
   try {
     await main();
   } finally {
@@ -172,7 +172,7 @@ it.layer(NodeServices.layer)("service state persistence", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-disk-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-disk-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "statev2.sqlite");
       let backupPath = path.join(root, "runtime", "db-backup", "disk-update");
@@ -187,7 +187,7 @@ it.layer(NodeServices.layer)("service state persistence", (it) => {
       yield* fs.writeFileString(databasePath, "before trial");
       const childSource = `
 const fs = require("node:fs");
-const context = JSON.parse(process.env.T4_SERVICE_LAUNCHER_CONTEXT);
+const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") {
   if (context.childVersion !== context.update.targetVersion) throw new Error("wrong trial version");
   if (fs.readFileSync(${JSON.stringify(path.dirname(backupPath))} + "/" + context.update.id + "/database", "utf8") !== "before trial") {
@@ -372,13 +372,13 @@ setInterval(() => {}, 1_000);
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-env-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-env-" });
         const inherited = Object.freeze({
           PATH: "inherited-path",
-          T4CODE_HOME: root,
-          T4_BOOT_SERVICE_UNIT: "managed-unit",
-          T4_SERVICE_LAUNCHER_CONTEXT: "managed-context",
-          T4CODE_PORT: "ambient",
+          N9CODE_HOME: root,
+          N9CODE_BOOT_SERVICE_UNIT: "managed-unit",
+          N9CODE_SERVICE_LAUNCHER_CONTEXT: "managed-context",
+          N9CODE_PORT: "ambient",
         });
         assert.deepEqual(
           yield* Effect.promise(() => readServiceEnvironment(root, inherited)),
@@ -388,24 +388,24 @@ setInterval(() => {}, 1_000);
           path.join(root, SERVICE_ENV_FILE),
           [
             "# service configuration",
-            "export T4CODE_PORT=1234 # inline comment",
-            'T4CODE_TOKEN="literal $HOME ${USER} $(whoami) # token"',
+            "export N9CODE_PORT=1234 # inline comment",
+            'N9CODE_TOKEN="literal $HOME ${USER} $(whoami) # token"',
             'MULTILINE="first\nsecond"',
             "EMPTY=",
             "PATH=/bad",
             "Path=/bad",
-            "T4CODE_HOME=/bad",
-            "t4code_home=/bad",
-            "T4_BOOT_SERVICE_UNIT=bad",
-            "t4_boot_service_unit=bad",
-            "T4_SERVICE_LAUNCHER_CONTEXT=bad",
-            "t4_service_launcher_context=bad",
+            "N9CODE_HOME=/bad",
+            "n9code_home=/bad",
+            "N9CODE_BOOT_SERVICE_UNIT=bad",
+            "n9code_boot_service_unit=bad",
+            "N9CODE_SERVICE_LAUNCHER_CONTEXT=bad",
+            "n9code_service_launcher_context=bad",
           ].join("\n"),
         );
         assert.deepEqual(yield* Effect.promise(() => readServiceEnvironment(root, inherited)), {
           ...inherited,
-          T4CODE_PORT: "1234",
-          T4CODE_TOKEN: "literal $HOME ${USER} $(whoami) # token",
+          N9CODE_PORT: "1234",
+          N9CODE_TOKEN: "literal $HOME ${USER} $(whoami) # token",
           MULTILINE: "first\nsecond",
           EMPTY: "",
         });
@@ -416,8 +416,8 @@ setInterval(() => {}, 1_000);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-task-" });
-      const unitPath = path.join(root, "t4code-task.xml");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-task-" });
+      const unitPath = path.join(root, "n9-task.xml");
       const unit = renderBootServiceTask(unitPlan(root, "1.1.0"), {
         userId: "PC\\theo",
         homeDir: "C:\\Users\\theo",
@@ -431,12 +431,12 @@ setInterval(() => {}, 1_000);
         return { stdout: task };
       };
 
-      yield* Effect.promise(() => registerServiceTask(unitPath, "t4code-PC-theo", schtasks));
+      yield* Effect.promise(() => registerServiceTask(unitPath, "n9-PC-theo", schtasks));
       assert.equal(task, disabledServiceTask(unit));
-      assert.deepEqual(yield* fs.readDirectory(root), ["t4code-task.xml"]);
+      assert.deepEqual(yield* fs.readDirectory(root), ["n9-task.xml"]);
 
       task = unit.replace("1.1.0", "1.0.0");
-      yield* Effect.promise(() => registerServiceTask(unitPath, "t4code-PC-theo", schtasks));
+      yield* Effect.promise(() => registerServiceTask(unitPath, "n9-PC-theo", schtasks));
       assert.equal(task, unit);
     }),
   );
@@ -447,10 +447,10 @@ setInterval(() => {}, 1_000);
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-xdg-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-xdg-" });
         const home = path.join(root, "home");
         const managerUnitDir = path.join(home, ".config", "systemd", "user");
-        const unitPath = path.join(managerUnitDir, "t4code.service");
+        const unitPath = path.join(managerUnitDir, "n9.service");
         const render = (version: string) =>
           renderBootServiceUnit({ ...unitPlan(root, version), unitPath });
         yield* fs.makeDirectory(managerUnitDir, { recursive: true });
@@ -494,7 +494,7 @@ setInterval(() => {}, 1_000);
         vi.stubEnv("HOME", home);
         // environment.d changes what services inherit, not where the manager reads units.
         vi.stubEnv("XDG_CONFIG_HOME", path.join(home, "service-config"));
-        vi.stubEnv("T4_BOOT_SERVICE_UNIT", "t4code.service");
+        vi.stubEnv("N9CODE_BOOT_SERVICE_UNIT", "n9.service");
 
         yield* Effect.promise(() =>
           expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
@@ -509,7 +509,7 @@ setInterval(() => {}, 1_000);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-migrate-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-migrate-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const activeVersion = "0.0.43-nightly.20260919.1962+build.1";
       const versionDir = path.join(root, "runtime", "versions", activeVersion);
@@ -542,7 +542,7 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-no-state-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-no-state-" });
       const versionDir = path.join(root, "runtime", "versions", "1.0.0");
       yield* writeFakeRuntime(
         fs,
@@ -567,7 +567,7 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-reject-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-reject-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       yield* writeFakeRuntime(
         fs,
@@ -611,7 +611,7 @@ process.exit(0);
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-repoint-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-repoint-" });
         const statePath = path.join(root, "runtime", "service-state.json");
         yield* writeFakeRuntime(
           fs,
@@ -705,7 +705,7 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-reclaim-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-reclaim-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
       yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
@@ -778,7 +778,7 @@ process.exit(0);
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-reclaim-update-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-reclaim-update-" });
         const statePath = path.join(root, "runtime", "service-state.json");
         const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
         const databasePath = path.join(root, "userdata", "state.sqlite");
@@ -794,7 +794,7 @@ process.exit(0);
               `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
               `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
               `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
-              "const context = JSON.parse(process.env.T4_SERVICE_LAUNCHER_CONTEXT);",
+              "const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);",
               `require("node:fs").appendFileSync(${JSON.stringify(startsPath)}, context.childVersion + "\\n");`,
               'if (context.update?.status === "pending") {',
               `  require("node:fs").writeFileSync(${JSON.stringify(databasePath)}, "migrated by failed trial");`,
@@ -875,7 +875,7 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service 100% & <test>-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service 100% & <test>-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const activatedPath = path.join(root, "activated");
@@ -886,7 +886,7 @@ process.exit(0);
       const childSource = `
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-const context = JSON.parse(process.env.T4_SERVICE_LAUNCHER_CONTEXT);
+const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);
 assert.equal(context.protocol, ${SERVICE_LAUNCHER_PROTOCOL});
 if (context.update?.status === "pending") {
   const state = JSON.parse(readFileSync(${JSON.stringify(statePath)}, "utf8"));
@@ -1029,29 +1029,29 @@ if (context.update?.status === "pending") {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-rollback-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-rollback-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const observationsPath = path.join(root, "environment-observations.jsonl");
       const envPath = path.join(root, SERVICE_ENV_FILE);
-      yield* fs.writeFileString(envPath, "T4CODE_TEST_SERVICE_TOKEN=initial\n");
-      vi.stubEnv("T4CODE_HOME", root);
-      vi.stubEnv("T4CODE_TEST_SERVICE_TOKEN", "inherited");
+      yield* fs.writeFileString(envPath, "N9CODE_TEST_SERVICE_TOKEN=initial\n");
+      vi.stubEnv("N9CODE_HOME", root);
+      vi.stubEnv("N9CODE_TEST_SERVICE_TOKEN", "inherited");
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
       yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
       yield* fs.writeFileString(databasePath, "before trial");
       const encodedDatabasePath = JSON.stringify(databasePath);
       const childSource = `
 import { appendFileSync, writeFileSync } from "node:fs";
-const context = JSON.parse(process.env.T4_SERVICE_LAUNCHER_CONTEXT);
+const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);
 appendFileSync(${JSON.stringify(observationsPath)}, JSON.stringify({
-  token: process.env.T4CODE_TEST_SERVICE_TOKEN,
+  token: process.env.N9CODE_TEST_SERVICE_TOKEN,
   update: context.update?.status ?? "active",
 }) + "\\n");
 if (context.update?.status === "pending") {
   process.send({ type: "prepared", updateId: "wrong-update" });
 } else if (context.update === undefined) {
-  writeFileSync(${JSON.stringify(envPath)}, "T4CODE_TEST_SERVICE_TOKEN=changed\\n");
+  writeFileSync(${JSON.stringify(envPath)}, "N9CODE_TEST_SERVICE_TOKEN=changed\\n");
   process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: ${encodedDatabasePath} });
   setInterval(() => {}, 1_000);
 } else {
@@ -1110,8 +1110,8 @@ if (context.update?.status === "pending") {
         { token: "initial", update: "pending" },
         { token: "initial", update: "rolled-back" },
       ]);
-      assert.equal((yield* HostProcess.Environment).T4CODE_TEST_SERVICE_TOKEN, "inherited");
-      assert.equal(yield* fs.readFileString(envPath), "T4CODE_TEST_SERVICE_TOKEN=changed\n");
+      assert.equal((yield* HostProcess.Environment).N9CODE_TEST_SERVICE_TOKEN, "inherited");
+      assert.equal(yield* fs.readFileString(envPath), "N9CODE_TEST_SERVICE_TOKEN=changed\n");
     }),
   );
 
@@ -1121,7 +1121,7 @@ if (context.update?.status === "pending") {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-db-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-db-" });
         const statePath = path.join(root, "runtime", "service-state.json");
         const databasePath = path.join(root, "userdata", "state.sqlite");
         const databaseFile =
@@ -1140,7 +1140,7 @@ if (context.update?.status === "pending") {
         const encodedDatabasePath = JSON.stringify(databasePath);
         const childSource = `
 import { realpathSync, unlinkSync, writeFileSync } from "node:fs";
-const context = JSON.parse(process.env.T4_SERVICE_LAUNCHER_CONTEXT);
+const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") {
   writeFileSync(context.update.dbPath, "database after migration");
   writeFileSync(context.update.dbPath + "-wal", "trial wal");
@@ -1202,7 +1202,7 @@ if (context.update?.status === "pending") {
         const path = yield* Path.Path;
         const journalMode = scenario === "delete" ? "delete" : "wal";
         const crash = scenario === "wal-crash";
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-online-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-online-" });
         const statePath = path.join(root, "runtime", "service-state.json");
         const databasePath = path.join(root, "userdata", "state.sqlite");
         const observationsPath = path.join(root, "observations.json");
@@ -1229,7 +1229,7 @@ if (context.update?.status === "pending") {
 import { readdirSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 const paths = ${encoded};
-const context = JSON.parse(process.env.T4_SERVICE_LAUNCHER_CONTEXT);
+const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") {
   writeFileSync(paths.observationsPath + ".trial", JSON.stringify(
     readdirSync(paths.root + "/runtime/db-backup/" + context.update.id).sort(),
@@ -1336,7 +1336,7 @@ if (context.update?.status === "pending") {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-space-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-space-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const replyPath = path.join(root, "rejection.txt");
@@ -1347,7 +1347,7 @@ if (context.update?.status === "pending") {
       const childSource = `
 import { writeFileSync } from "node:fs";
 const paths = ${encoded};
-const context = JSON.parse(process.env.T4_SERVICE_LAUNCHER_CONTEXT);
+const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") {
   writeFileSync(paths.trialMarker, "started");
   process.exit(1);
@@ -1417,7 +1417,7 @@ if (context.update?.status === "pending") {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-control-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-control-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const reportPath = path.join(root, "stopped-with-marker");
@@ -1486,7 +1486,7 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-backup-stop-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-backup-stop-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const childSource = "setInterval(() => {}, 1000);\n";
       for (const version of ["1.0.0", "1.1.0"]) {
@@ -1536,7 +1536,7 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-service-launcher-blocker-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-launcher-blocker-" });
       const databasePath = path.join(root, "state.sqlite");
       yield* writeSparseFile(databasePath, 10 * 1024 ** 3);
       const check = (free: number, cloneable: boolean) =>

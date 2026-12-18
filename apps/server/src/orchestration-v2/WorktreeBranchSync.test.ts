@@ -28,13 +28,13 @@ it.effect.each([true])(
       schemaVersion: 2,
       snapshotSequence: 0,
       threads: [
-        thread("generated", "t4/unify-converter-branches", "/worktree"),
-        thread("shared", "t4/bfc349ae", "/link/worktree"),
+        thread("generated", "n9/unify-converter-branches", "/worktree"),
+        thread("shared", "n9/bfc349ae", "/link/worktree"),
         thread("current", "union", "/worktree"),
         thread("root", "main", null),
         thread("other", "feature", "/other"),
       ],
-      archivedThreads: [thread("archived", "t4/bfc349ae", "/worktree")],
+      archivedThreads: [thread("archived", "n9/bfc349ae", "/worktree")],
     };
     return Effect.gen(function* () {
       yield* Layer.build(WorktreeBranchSync.layer);
@@ -51,9 +51,9 @@ it.effect.each([true])(
           ];
         }),
         [
-          ["generated", "union", "t4/unify-converter-branches", "/worktree"],
-          ["shared", "union", "t4/bfc349ae", "/link/worktree"],
-          ["archived", "union", "t4/bfc349ae", "/worktree"],
+          ["generated", "union", "n9/unify-converter-branches", "/worktree"],
+          ["shared", "union", "n9/bfc349ae", "/link/worktree"],
+          ["archived", "union", "n9/bfc349ae", "/worktree"],
         ],
       );
     }).pipe(
@@ -73,7 +73,7 @@ it.effect.each([true])(
               ),
           }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
-            streamBranchChanges: Stream.fromIterable([null, "t4/bfc349ae", "union"]).pipe(
+            streamBranchChanges: Stream.fromIterable([null, "n9/bfc349ae", "union"]).pipe(
               Stream.map((refName) => ({
                 cwd: "/worktree",
                 refName,

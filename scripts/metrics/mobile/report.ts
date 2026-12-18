@@ -1,5 +1,5 @@
 // The pure half of mobile-metrics.ts: what one probe window measured, the JSON a run
-// writes, its tables, and the series `compare` and `noise` share with client-metrics.
+// writes, its tables, and the series `compare` and `noise` share.
 import * as Schema from "effect/Schema";
 
 import { frameStats } from "../../mobile-behavior/grade.ts";

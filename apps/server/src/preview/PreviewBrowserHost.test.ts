@@ -61,7 +61,7 @@ const diagnose = (input: {
     version: input.version ?? LOADER_ERROR,
   });
   return PreviewBrowserHost.diagnoseLaunchFailure({
-    executable: "/home/me/.t4/tools/chrome-headless-shell/linux64/154/chrome-headless-shell",
+    executable: "/home/me/.n9/tools/chrome-headless-shell/linux64/154/chrome-headless-shell",
     output: input.output,
     setupCommand: "sudo n9 browser setup",
   }).pipe(

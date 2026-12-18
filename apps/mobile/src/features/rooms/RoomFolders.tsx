@@ -55,7 +55,7 @@ export function RoomFolders(props: {
 
   return (
     <View className="gap-1.5 rounded-2xl border border-border-subtle bg-subtle/40 p-3">
-      <Text className="font-t4-medium text-sm text-foreground">{m(msg("Folders"))}</Text>
+      <Text className="font-n9-medium text-sm text-foreground">{m(msg("Folders"))}</Text>
       {rows.map((row) => {
         const title = row.title ?? m(msg("Unavailable folder"));
         return (
@@ -74,7 +74,7 @@ export function RoomFolders(props: {
                 onPress={() => void remove(row.projectId)}
                 className="active:opacity-60"
               >
-                <Text className="font-t4-medium text-xs text-danger-foreground">
+                <Text className="font-n9-medium text-xs text-danger-foreground">
                   {m(msg("Remove folder"))}
                 </Text>
               </Pressable>
@@ -94,7 +94,7 @@ export function RoomFolders(props: {
           }}
         >
           <View className="self-start pt-1">
-            <Text className="font-t4-medium text-xs text-primary">{m(msg("Add folder"))}</Text>
+            <Text className="font-n9-medium text-xs text-primary">{m(msg("Add folder"))}</Text>
           </View>
         </Menu>
       ) : null}

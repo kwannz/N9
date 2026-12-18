@@ -220,13 +220,13 @@ export function useThreadFind({
       }));
     }
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- reruns a live refresh that was coalesced behind a server search once that search settles
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- reruns a live refresh that was coalesced behind a server search once that search settles
   useEffect(() => {
     if (!refreshAfterSearchRef.current || remote.isPending) return;
     refreshAfterSearchRef.current = false;
     if (!remote.error) refreshLiveResults();
   }, [remote.isPending, remote.error]);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
     const contentChanged = lastContentRef.current !== content;
     const skillsChanged = serverSkills && lastSkillsKeyRef.current !== skillsKey;
@@ -239,7 +239,7 @@ export function useThreadFind({
       refreshLiveResults();
     }, 300);
   }, [content, isOpen, serverSkills, skillsKey, state.query]);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- clears the pending refresh timer when the thread, open state or query changes
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears the pending refresh timer when the thread, open state or query changes
   useEffect(() => {
     if (!isOpen || threadKey === null || !state.query.trim()) return;
     return () => {

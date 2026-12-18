@@ -6,14 +6,14 @@ import {
 } from "./RemoteRequestHeaders.ts";
 
 const packagedPolicy: MainWindowRequestHeaderPolicy = {
-  desktopOrigin: "t4code://app",
+  desktopOrigin: "n9code://app",
   mainWebContentsId: 42,
-  clerkFrontendApiHostname: "clerk.t4.codes",
+  clerkFrontendApiHostname: "clerk.n9.codes",
   isDevelopment: false,
 };
 
 describe("RemoteRequestHeaders", () => {
-  it.each(["https://remote.example.com/.well-known/t4/environment"])(
+  it.each(["https://remote.example.com/.well-known/n9/environment"])(
     "strips Origin and Sec-Fetch-* on outbound main-window %s requests",
     (url) => {
       const headers = stripDesktopOriginHeaders(packagedPolicy, {
@@ -21,7 +21,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 42,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "t4code://app",
+          Origin: "n9code://app",
           "Sec-Fetch-Site": "cross-site",
           "Sec-Fetch-Mode": "cors",
           "Sec-Fetch-Dest": "empty",
@@ -44,7 +44,7 @@ describe("RemoteRequestHeaders", () => {
       webContentsId: 42,
       frame: null,
       requestHeaders: {
-        origin: "t4code://app",
+        origin: "n9code://app",
         "Sec-Fetch-Site": "cross-site",
         Upgrade: "websocket",
       },
@@ -56,13 +56,13 @@ describe("RemoteRequestHeaders", () => {
   });
 
   it("preserves headers for Clerk frontend API requests", () => {
-    for (const url of ["https://clerk.t4.codes/v1/client", "https://CLERK.T4.CODES./v1/client"]) {
+    for (const url of ["https://clerk.n9.codes/v1/client", "https://CLERK.N9.CODES./v1/client"]) {
       const headers = stripDesktopOriginHeaders(packagedPolicy, {
         url,
         webContentsId: 42,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "t4code://app",
+          Origin: "n9code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       });
@@ -89,7 +89,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 42,
         frame: { parent: {} },
         requestHeaders: {
-          Origin: "t4code://app",
+          Origin: "n9code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),
@@ -101,7 +101,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 99,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "t4code://app",
+          Origin: "n9code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),
@@ -113,7 +113,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: undefined,
         frame: null,
         requestHeaders: {
-          Origin: "t4code://app",
+          Origin: "n9code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),

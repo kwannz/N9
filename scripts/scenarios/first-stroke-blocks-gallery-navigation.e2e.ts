@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 // A complete 120×80 single-frame GIF, large enough for the drawing gesture.
 const GIF =
@@ -10,9 +10,9 @@ const GIF =
 test(
   "Gallery navigation keeps the image open during the first drawing stroke",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("Image work");
-    await t4.open();
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("Image work");
+    await n9.open();
 
     const input = '[data-chat-composer-form] input[type="file"]';
     await browser.locator(input).waitFor({ state: "attached" });

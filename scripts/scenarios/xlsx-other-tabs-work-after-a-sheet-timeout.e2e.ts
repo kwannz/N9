@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import JSZip from "jszip";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 async function workbook() {
   const zip = new JSZip();
@@ -28,9 +28,9 @@ async function workbook() {
 test(
   "Another sheet opens after a sheet switch times out",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo", { "budget.xlsx": await workbook() });
-    await t4.open();
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo", { "budget.xlsx": await workbook() });
+    await n9.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("budget.xlsx");

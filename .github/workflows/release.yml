@@ -53,7 +53,7 @@ jobs:
   # without it and checks the variable itself.
   resolve_commit:
     name: Resolve release commit
-    if: github.repository == 'pingdotgg/t4code' && (github.event_name != 'schedule' || vars.PAUSE_NIGHTLY != 'true')
+    if: github.repository == 'pingdotgg/n9code' && (github.event_name != 'schedule' || vars.PAUSE_NIGHTLY != 'true')
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
@@ -137,7 +137,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
@@ -261,7 +261,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter @n9tools/desktop ensure:electron
@@ -290,7 +290,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter @n9tools/desktop ensure:electron
@@ -303,7 +303,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
 
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!t4' --filter '!@n9tools/monorepo' --filter '!@n9tools/web' test
+        run: vp run --parallel --concurrency-limit 4 --filter '!n9' --filter '!@n9tools/monorepo' --filter '!@n9tools/web' test
 
   # Web browser tests time out when they share a runner with the other package
   # suites: Chromium gets too little CPU and diff workers miss their 10s start budget.
@@ -330,7 +330,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
 
       - name: Resolve Playwright version
         id: playwright_version
@@ -389,9 +389,9 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
 
-      # No Electron setup here: `t4` (apps/server) has no Electron dependency
+      # No Electron setup here: `n9` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
       # job, which covers @n9tools/desktop, needs the download.
       # Cache the pinned browser and skip apt unless shared libraries are missing.
@@ -419,7 +419,7 @@ jobs:
           fi
 
       - name: Test
-        run: vp run --filter t4 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: vp run --filter n9 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   relay_public_config:
     name: Resolve N9 Connect public config
@@ -463,7 +463,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=t4code-relay...
+          install-args: --filter=n9code-relay...
 
       # The deployed stack's outputs, read from Alchemy's state store without
       # planning or applying. Select the backend explicitly to avoid loading
@@ -476,7 +476,7 @@ jobs:
         working-directory: infra/relay
         run: |
           set -euo pipefail
-          output="$(npx alchemy state read T4CodeRelay/prod/output --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
+          output="$(npx alchemy state read N9CodeRelay/prod/output --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
           field() {
             jq -er --arg key "$1" '.[$key] | if type == "object" then .__redacted__ else . end | select(. != null and . != "")' <<<"$output" \
               || { echo "Relay stack output is missing $1" >&2; exit 1; }
@@ -486,9 +486,9 @@ jobs:
           token="$(field clientTracingToken)"
           echo "::add-mask::$token"
           {
-            echo "T4CODE_RELAY_CLIENT_OTLP_TRACES_URL=$url"
-            echo "T4CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=$dataset"
-            echo "T4CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=$token"
+            echo "N9CODE_RELAY_CLIENT_OTLP_TRACES_URL=$url"
+            echo "N9CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=$dataset"
+            echo "N9CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=$token"
           } > "$RUNNER_TEMP/relay-client-tracing.env"
 
       - name: Upload relay client tracing config
@@ -508,11 +508,11 @@ jobs:
           set -euo pipefail
 
           if [[ "$PREVIEW" == "true" ]]; then
-            env_example() { sed -n "s|^T4CODE_$1=||p" .env.example; }
+            env_example() { sed -n "s|^N9CODE_$1=||p" .env.example; }
             CLERK_PUBLISHABLE_KEY="$(env_example CLERK_PUBLISHABLE_KEY)"
             CLERK_JWT_TEMPLATE="$(env_example CLERK_JWT_TEMPLATE)"
             CLERK_CLI_OAUTH_CLIENT_ID="$(env_example CLERK_CLI_OAUTH_CLIENT_ID)"
-            RELAY_DOMAIN="$(sed -n 's|^T4CODE_RELAY_URL=https://||p' .env.example)"
+            RELAY_DOMAIN="$(sed -n 's|^N9CODE_RELAY_URL=https://||p' .env.example)"
           fi
 
           relay_domain="${RELAY_DOMAIN:-}"
@@ -556,10 +556,10 @@ jobs:
     outputs:
       npm_launcher_artifact_id: ${{ steps.npm_launcher.outputs.artifact-id }}
     env:
-      T4CODE_CLERK_PUBLISHABLE_KEY: ${{ needs.relay_public_config.outputs.clerk_publishable_key }}
-      T4CODE_CLERK_JWT_TEMPLATE: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
-      T4CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
-      T4CODE_RELAY_URL: ${{ needs.relay_public_config.outputs.relay_url }}
+      N9CODE_CLERK_PUBLISHABLE_KEY: ${{ needs.relay_public_config.outputs.clerk_publishable_key }}
+      N9CODE_CLERK_JWT_TEMPLATE: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
+      N9CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
+      N9CODE_RELAY_URL: ${{ needs.relay_public_config.outputs.relay_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -582,7 +582,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=t4... --filter=@n9tools/web... --filter=@n9tools/desktop... --filter=@n9tools/scripts...
+          install-args: --filter=n9... --filter=@n9tools/web... --filter=@n9tools/desktop... --filter=@n9tools/scripts...
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
@@ -596,7 +596,7 @@ jobs:
         shell: bash
         run: |
           config_path="$RUNNER_TEMP/relay-client-tracing/relay-client-tracing.env"
-          tracing_token="$(sed -n 's/^T4CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
+          tracing_token="$(sed -n 's/^N9CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
           echo "::add-mask::$tracing_token"
           cat "$config_path" >> "$GITHUB_ENV"
 
@@ -618,7 +618,7 @@ jobs:
         if: steps.bundle_build.outputs.script == 'build:desktop'
         run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
 
-      # Runs t4#build (which depends on @n9tools/web#build) and the desktop
+      # Runs n9#build (which depends on @n9tools/web#build) and the desktop
       # bundle, so apps/server/dist holds the server bundle plus the web client
       # and apps/desktop/dist-electron the Electron main. build:desktop:bundle
       # skips the Linux browser secret helper, which this artifact does not
@@ -627,7 +627,7 @@ jobs:
       # other repositories report "dev" telemetry.
       - name: Build JS bundle
         env:
-          T4CODE_TELEMETRY_CHANNEL: ${{ github.repository == 'pingdotgg/t4code' && needs.preflight.outputs.release_channel || 'dev' }}
+          N9CODE_TELEMETRY_CHANNEL: ${{ github.repository == 'pingdotgg/n9code' && needs.preflight.outputs.release_channel || 'dev' }}
         run: vp run ${{ steps.bundle_build.outputs.script }}
 
       # Upload only the expected hidden file, without opting all build outputs into hidden uploads.
@@ -663,7 +663,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-launcher
-          path: npm-packages/t4.tgz
+          path: npm-packages/n9.tgz
           if-no-files-found: error
           retention-days: 30
 
@@ -893,7 +893,7 @@ jobs:
         timeout-minutes: 5
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
-          PACKAGE_NAME: com.t4tools.t4code
+          PACKAGE_NAME: com.n9tools.n9code
           APK_OUTPUT_DIR: ${{ runner.temp }}/android-apk
         run: |
           if [ -n "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ]; then
@@ -922,7 +922,7 @@ jobs:
           set -euo pipefail
           cd release-assets
           shopt -s nullglob
-          archives=(t4-*.tar.gz t4-*.zip)
+          archives=(n9-*.tar.gz n9-*.zip)
           if [[ ${#archives[@]} -eq 0 ]]; then
             echo "No CLI archives were produced." >&2
             exit 1
@@ -1022,7 +1022,7 @@ jobs:
           > [!WARNING]
           > **This is a preview build. Do not install it unless you know exactly why you are here.**
           >
-          > Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, are never offered as updates, and are not supported. If you want N9, install the [latest release](https://github.com/pingdotgg/t4code/releases/latest) or a nightly instead.
+          > Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, are never offered as updates, and are not supported. If you want N9, install the [latest release](https://github.com/pingdotgg/n9code/releases/latest) or a nightly instead.
 
           Built from `${{ needs.preflight.outputs.ref }}`.
           EOF
@@ -1078,7 +1078,7 @@ jobs:
   update_feed:
     name: Check the update feed
     needs: [preflight, release]
-    if: ${{ !cancelled() && github.repository == 'pingdotgg/t4code' && ((github.event_name == 'schedule' && vars.PAUSE_NIGHTLY != 'true') || needs.preflight.outputs.release_channel == 'nightly') }}
+    if: ${{ !cancelled() && github.repository == 'pingdotgg/n9code' && ((github.event_name == 'schedule' && vars.PAUSE_NIGHTLY != 'true') || needs.preflight.outputs.release_channel == 'nightly') }}
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     permissions:
@@ -1139,7 +1139,7 @@ jobs:
             const { readNightlyPointer } = require('./.github/scripts/check-nightly-release.cjs');
             await readNightlyPointer({ context, expectedTag: process.env.RELEASE_TAG });
 
-  # The `t4` npm package is a launcher that downloads this version's CLI
+  # The `n9` npm package is a launcher that downloads this version's CLI
   # archive from the GitHub Release, so it publishes only once that release
   # exists. A preview release stays a draft, whose files are not public, so
   # a preview never publishes the launcher.
@@ -1149,7 +1149,7 @@ jobs:
     if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && needs.release.result == 'success' && needs.preflight.outputs.release_channel != 'preview' }}
     runs-on: ubuntu-24.04 # blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 15
-    # npm's trusted publisher for `t4` names this environment, which admits only
+    # npm's trusted publisher for `n9` names this environment, which admits only
     # main and v* tags.
     environment: production
     permissions:
@@ -1207,9 +1207,9 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          built="$(tar -xzOf npm-packages/t4.tgz package/package.json | jq -r .version)"
+          built="$(tar -xzOf npm-packages/n9.tgz package/package.json | jq -r .version)"
           if [[ "$built" != "$RELEASE_VERSION" ]]; then
-            echo "::error::npm-launcher holds t4@$built, expected t4@$RELEASE_VERSION." >&2
+            echo "::error::npm-launcher holds n9@$built, expected n9@$RELEASE_VERSION." >&2
             exit 1
           fi
 
@@ -1218,8 +1218,8 @@ jobs:
           DIST_TAG: ${{ needs.preflight.outputs.cli_dist_tag }}
         run: |
           # The ./ keeps npm from reading the path as a GitHub owner/repo spec.
-          if ! npm publish --access public --tag "$DIST_TAG" --provenance ./npm-packages/t4.tgz; then
-            echo "::error::npm publish failed. Make sure package t4 has a trusted publisher registered for .github/workflows/release.yml (see docs/operations/03_release.md)." >&2
+          if ! npm publish --access public --tag "$DIST_TAG" --provenance ./npm-packages/n9.tgz; then
+            echo "::error::npm publish failed. Make sure package n9 has a trusted publisher registered for .github/workflows/release.yml (see docs/operations/03_release.md)." >&2
             exit 1
           fi
 
@@ -1248,11 +1248,11 @@ jobs:
     outputs:
       deployment_url: ${{ steps.deploy.outputs.deployment_url }}
     env:
-      T4CODE_CLERK_PUBLISHABLE_KEY: ${{ needs.relay_public_config.outputs.clerk_publishable_key }}
-      T4CODE_CLERK_JWT_TEMPLATE: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
-      T4CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
-      T4CODE_RELAY_URL: ${{ needs.relay_public_config.outputs.relay_url }}
-      T4CODE_WEB_ROUTER_URL: ${{ vars.T4CODE_WEB_ROUTER_URL }}
+      N9CODE_CLERK_PUBLISHABLE_KEY: ${{ needs.relay_public_config.outputs.clerk_publishable_key }}
+      N9CODE_CLERK_JWT_TEMPLATE: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
+      N9CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
+      N9CODE_RELAY_URL: ${{ needs.relay_public_config.outputs.relay_url }}
+      N9CODE_WEB_ROUTER_URL: ${{ vars.N9CODE_WEB_ROUTER_URL }}
       VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
     steps:
       - name: Checkout
@@ -1279,7 +1279,7 @@ jobs:
         shell: bash
         run: |
           config_path="$RUNNER_TEMP/relay-client-tracing/relay-client-tracing.env"
-          tracing_token="$(sed -n 's/^T4CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
+          tracing_token="$(sed -n 's/^N9CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
           echo "::add-mask::$tracing_token"
           cat "$config_path" >> "$GITHUB_ENV"
 
@@ -1305,7 +1305,7 @@ jobs:
             exit 1
           fi
 
-          router_url="${T4CODE_WEB_ROUTER_URL:-https://app.t4.codes}"
+          router_url="${N9CODE_WEB_ROUTER_URL:-https://app.n9.codes}"
           if [[ "${{ needs.preflight.outputs.release_channel }}" == "stable" ]]; then
             channel_name="latest"
           else
@@ -1322,13 +1322,13 @@ jobs:
               --token "$VERCEL_TOKEN" \
               --scope "${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}" \
               --build-env "APP_VERSION=${{ needs.preflight.outputs.version }}" \
-              --build-env "T4CODE_CLERK_PUBLISHABLE_KEY=${T4CODE_CLERK_PUBLISHABLE_KEY:-}" \
-              --build-env "T4CODE_CLERK_JWT_TEMPLATE=${T4CODE_CLERK_JWT_TEMPLATE:-}" \
-              --build-env "T4CODE_CLERK_CLI_OAUTH_CLIENT_ID=${T4CODE_CLERK_CLI_OAUTH_CLIENT_ID:-}" \
-              --build-env "T4CODE_RELAY_URL=${T4CODE_RELAY_URL:-}" \
-              --build-env "T4CODE_RELAY_CLIENT_OTLP_TRACES_URL=${T4CODE_RELAY_CLIENT_OTLP_TRACES_URL:-}" \
-              --build-env "T4CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=${T4CODE_RELAY_CLIENT_OTLP_TRACES_DATASET:-}" \
-              --build-env "T4CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=${T4CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN:-}" \
+              --build-env "N9CODE_CLERK_PUBLISHABLE_KEY=${N9CODE_CLERK_PUBLISHABLE_KEY:-}" \
+              --build-env "N9CODE_CLERK_JWT_TEMPLATE=${N9CODE_CLERK_JWT_TEMPLATE:-}" \
+              --build-env "N9CODE_CLERK_CLI_OAUTH_CLIENT_ID=${N9CODE_CLERK_CLI_OAUTH_CLIENT_ID:-}" \
+              --build-env "N9CODE_RELAY_URL=${N9CODE_RELAY_URL:-}" \
+              --build-env "N9CODE_RELAY_CLIENT_OTLP_TRACES_URL=${N9CODE_RELAY_CLIENT_OTLP_TRACES_URL:-}" \
+              --build-env "N9CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=${N9CODE_RELAY_CLIENT_OTLP_TRACES_DATASET:-}" \
+              --build-env "N9CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=${N9CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN:-}" \
               --build-env "VITE_HOSTED_APP_URL=$router_url" \
               --build-env "VITE_HOSTED_APP_CHANNEL=$channel_name"
           )"
@@ -1353,9 +1353,9 @@ jobs:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-      T4CODE_WEB_ROUTER_URL: ${{ vars.T4CODE_WEB_ROUTER_URL }}
-      T4CODE_WEB_LATEST_DOMAIN: ${{ vars.T4CODE_WEB_LATEST_DOMAIN }}
-      T4CODE_WEB_NIGHTLY_DOMAIN: ${{ vars.T4CODE_WEB_NIGHTLY_DOMAIN }}
+      N9CODE_WEB_ROUTER_URL: ${{ vars.N9CODE_WEB_ROUTER_URL }}
+      N9CODE_WEB_LATEST_DOMAIN: ${{ vars.N9CODE_WEB_LATEST_DOMAIN }}
+      N9CODE_WEB_NIGHTLY_DOMAIN: ${{ vars.N9CODE_WEB_NIGHTLY_DOMAIN }}
       VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
     steps:
       # Only the nightly check and what setup-ci-deps reads to install vp and Node.
@@ -1396,9 +1396,9 @@ jobs:
             exit 1
           fi
 
-          router_url="${T4CODE_WEB_ROUTER_URL:-https://app.t4.codes}"
-          latest_domain="${T4CODE_WEB_LATEST_DOMAIN:-latest.app.t4.codes}"
-          nightly_domain="${T4CODE_WEB_NIGHTLY_DOMAIN:-nightly.app.t4.codes}"
+          router_url="${N9CODE_WEB_ROUTER_URL:-https://app.n9.codes}"
+          latest_domain="${N9CODE_WEB_LATEST_DOMAIN:-latest.app.n9.codes}"
+          nightly_domain="${N9CODE_WEB_NIGHTLY_DOMAIN:-nightly.app.n9.codes}"
           router_domain="${router_url#http://}"
           router_domain="${router_domain#https://}"
           router_domain="${router_domain%%/*}"
@@ -1426,7 +1426,7 @@ jobs:
           fi
 
   # Same split as the web app: build a production deployment early, then
-  # promote it to t4.codes once the release it links to exists. As above, the
+  # promote it to n9.codes once the release it links to exists. As above, the
   # project's own *.vercel.app hostname moves at build time.
   build_marketing:
     name: Build marketing site
@@ -1475,14 +1475,14 @@ jobs:
           github_stars="$(
             curl --fail --silent --show-error --retry 3 \
               --header "Authorization: Bearer $GITHUB_TOKEN" \
-              "https://api.github.com/repos/pingdotgg/t4code" \
+              "https://api.github.com/repos/pingdotgg/n9code" \
               | jq --exit-status '.stargazers_count'
           )"
 
           VERCEL_PROJECT_ID="$(
             curl --fail --silent --show-error \
               --header "Authorization: Bearer $VERCEL_TOKEN" \
-              "https://api.vercel.com/v9/projects/t4code-marketing?teamId=$VERCEL_ORG_ID" \
+              "https://api.vercel.com/v9/projects/n9code-marketing?teamId=$VERCEL_ORG_ID" \
               | jq --exit-status --raw-output '.id'
           )"
           export VERCEL_PROJECT_ID
@@ -1493,7 +1493,7 @@ jobs:
               --prod \
               --skip-domain \
               --yes \
-              --build-env "T4CODE_GITHUB_STARS=$github_stars" \
+              --build-env "N9CODE_GITHUB_STARS=$github_stars" \
               --token "$VERCEL_TOKEN" \
               --scope "${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}"
           )"

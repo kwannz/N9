@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, t4code/no-global-process-runtime -- Pi extensions run outside Effect and read the host platform directly.
+// oxlint-disable effecttsgo/node-builtin-import, n9code/no-global-process-runtime -- Pi extensions run outside Effect and read the host platform directly.
 // 职责：Pi 注入扩展的运行时模式解析、工具路径判定与审批摘要。
 // 边界：仅通过 Pi 的公开 tool_call 钩子工作，不替换 Pi 自身权限策略；路径判定依赖 node 内建模块。
 // 不变量：模式缺省或非法时按 full-access 处理；自动接受编辑只覆盖工作区内 nlink=1 的文件。
@@ -12,30 +12,30 @@ import { stripFrontmatter } from "@earendil-works/pi-coding-agent";
 
 import {
   PI_FILE_CHANGE_TOOLS,
-  T4_PI_RUNTIME_MODE_ENV,
-  t4ExtensionEnv,
-  type T4ExtensionRuntimeMode,
+  N9_PI_RUNTIME_MODE_ENV,
+  n9ExtensionEnv,
+  type N9ExtensionRuntimeMode,
 } from "./constants.ts";
 
-export const T4_FILE_CHANGE_TOOLS = new Set<string>(PI_FILE_CHANGE_TOOLS);
-export const T4_READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+export const N9_FILE_CHANGE_TOOLS = new Set<string>(PI_FILE_CHANGE_TOOLS);
+export const N9_READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 
 // Keep the skill loader here so the bundle imports each node builtin exactly once;
 // the runtime test harness strips imports and relies on stable global names.
-export async function readT4SkillBody(path: string): Promise<string> {
+export async function readN9SkillBody(path: string): Promise<string> {
   return stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
 }
 
-export function t4SkillReferenceDirectory(path: string): string {
+export function n9SkillReferenceDirectory(path: string): string {
   return NodePath.dirname(path);
 }
 
-export function isSameT4ExtensionPath(left: string, right: string): boolean {
+export function isSameN9ExtensionPath(left: string, right: string): boolean {
   return NodePath.resolve(left) === NodePath.resolve(right);
 }
 
-export function t4RuntimeMode(): T4ExtensionRuntimeMode {
-  const value = t4ExtensionEnv(T4_PI_RUNTIME_MODE_ENV);
+export function n9RuntimeMode(): N9ExtensionRuntimeMode {
+  const value = n9ExtensionEnv(N9_PI_RUNTIME_MODE_ENV);
   return value === "approval-required" ||
     value === "auto-accept-edits" ||
     value === "auto" ||
@@ -79,7 +79,7 @@ function resolveEditPath(input: string, cwd: string): string | undefined {
   return NodePath.resolve(cwd, path);
 }
 
-export async function isT4WorkspaceEdit(
+export async function isN9WorkspaceEdit(
   toolName: string,
   input: unknown,
   cwd: string,
@@ -132,7 +132,7 @@ export async function isT4WorkspaceEdit(
 
 // N9 keys "Always allow this session" on this text, so a cut summary ends with the
 // full input's hash: calls that differ only past the cut get separate grants.
-export function t4ToolInputSummary(input: unknown): string {
+export function n9ToolInputSummary(input: unknown): string {
   let text: string;
   try {
     text = JSON.stringify(input, null, 2) ?? String(input);

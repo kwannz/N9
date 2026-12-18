@@ -60,32 +60,32 @@ describe("AcpClientTerminals", () => {
           sessionId === "unknown"
             ? undefined
             : {
-                T4_ACP_MCP_AUTHORIZATION: sessionId === "session-a" ? "token-a" : "token-b",
-                T4CODE_THREAD_ID: sessionId,
+                N9_ACP_MCP_AUTHORIZATION: sessionId === "session-a" ? "token-a" : "token-b",
+                N9CODE_THREAD_ID: sessionId,
               },
       });
       yield* Effect.addFinalizer(() => terminals.disposeAll);
-      inheritedEnvironment.T4_TEST_INHERITED = "refreshed";
+      inheritedEnvironment.N9_TEST_INHERITED = "refreshed";
 
       for (const [sessionId, expected] of [
-        ["session-a", "token-a||session-a|refreshed|T4_TEST_OVERRIDE=request"],
-        ["session-b", "token-b||session-b|refreshed|T4_TEST_OVERRIDE=request"],
-        ["unknown", "|||refreshed|T4_TEST_OVERRIDE=inherited"],
+        ["session-a", "token-a||session-a|refreshed|N9_TEST_OVERRIDE=request"],
+        ["session-b", "token-b||session-b|refreshed|N9_TEST_OVERRIDE=request"],
+        ["unknown", "|||refreshed|N9_TEST_OVERRIDE=inherited"],
       ] as const) {
         const created = yield* terminals.create({
           sessionId,
           command: process.execPath,
           args: [
             "-e",
-            "const env = process.env; process.stdout.write([env.T4_ACP_MCP_AUTHORIZATION ?? '', env.t4_Acp_Mcp_Endpoint ?? '', env.T4CODE_THREAD_ID ?? '', env.T4_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'T4_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
+            "const env = process.env; process.stdout.write([env.N9_ACP_MCP_AUTHORIZATION ?? '', env.n9_Acp_Mcp_Endpoint ?? '', env.N9CODE_THREAD_ID ?? '', env.N9_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'N9_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
           ],
           ...(sessionId === "unknown"
             ? {}
             : {
                 env: [
-                  { name: "T4_TEST_OVERRIDE", value: "first" },
-                  { name: "t4_Test_Override", value: "second" },
-                  { name: "T4_TEST_OVERRIDE", value: "request" },
+                  { name: "N9_TEST_OVERRIDE", value: "first" },
+                  { name: "n9_Test_Override", value: "second" },
+                  { name: "N9_TEST_OVERRIDE", value: "request" },
                 ],
               }),
         });
@@ -96,11 +96,11 @@ describe("AcpClientTerminals", () => {
     }).pipe(
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
-        T4_ACP_MCP_AUTHORIZATION: "launching-thread-token",
-        t4_Acp_Mcp_Endpoint: "launching-thread-endpoint",
-        T4CODE_THREAD_ID: "launching-thread",
-        T4_TEST_INHERITED: "kept",
-        T4_TEST_OVERRIDE: "inherited",
+        N9_ACP_MCP_AUTHORIZATION: "launching-thread-token",
+        n9_Acp_Mcp_Endpoint: "launching-thread-endpoint",
+        N9CODE_THREAD_ID: "launching-thread",
+        N9_TEST_INHERITED: "kept",
+        N9_TEST_OVERRIDE: "inherited",
       }),
       // Exercise Windows' case-insensitive variable names on every OS.
       Effect.provideService(HostProcess.Platform, "win32"),
@@ -113,12 +113,12 @@ describe("AcpClientTerminals", () => {
       const terminals = yield* makeAcpClientTerminals({
         defaultCwd: process.cwd(),
         shellCommands: true,
-        environmentForSession: () => ({ T4_ACP_MCP_NODE: "mailbox-probe" }),
+        environmentForSession: () => ({ N9_ACP_MCP_NODE: "mailbox-probe" }),
       });
       yield* Effect.addFinalizer(() => terminals.disposeAll);
       const terminal = yield* terminals.create({
         sessionId: "devin",
-        command: 'printf "%s\\n" "$T4_ACP_MCP_NODE" | tr a-z A-Z',
+        command: 'printf "%s\\n" "$N9_ACP_MCP_NODE" | tr a-z A-Z',
       });
       const exit = yield* terminals.waitForExit({ sessionId: "devin", ...terminal });
       const output = yield* terminals.output({ sessionId: "devin", ...terminal });
@@ -327,14 +327,14 @@ describe("resolveEmbeddedTerminalContent", () => {
         toolCallId: "call-1",
         content: [
           { type: "content" as const, content: { type: "text" as const, text: "before" } },
-          { type: "terminal" as const, terminalId: "t4-term-1" },
-          { type: "terminal" as const, terminalId: "t4-term-unknown" },
+          { type: "terminal" as const, terminalId: "n9-term-1" },
+          { type: "terminal" as const, terminalId: "n9-term-unknown" },
         ],
       },
     };
 
     const resolved = resolveEmbeddedTerminalContent(notification, (sessionId, terminalId) =>
-      sessionId === "session" && terminalId === "t4-term-1"
+      sessionId === "session" && terminalId === "n9-term-1"
         ? { output: "compiled 3 files", truncated: false, exitStatus: undefined }
         : undefined,
     );
@@ -343,7 +343,7 @@ describe("resolveEmbeddedTerminalContent", () => {
       content: [
         { type: "content", content: { type: "text", text: "before" } },
         { type: "content", content: { type: "text", text: "compiled 3 files" } },
-        { type: "content", content: { type: "text", text: "[terminal t4-term-unknown]" } },
+        { type: "content", content: { type: "text", text: "[terminal n9-term-unknown]" } },
       ],
     });
   });

@@ -256,7 +256,7 @@ const makeTestRunner = (
     currentModels: {},
     compatibility: [CODEX_DRIVER, OPENCODE_DRIVER].map((driver) => ({
       driver,
-      t4CodeRange: ">=0.0.42",
+      n9CodeRange: ">=0.0.42",
       ranges: [],
     })),
   },
@@ -337,11 +337,11 @@ describe("providerMaintenanceRunner", () => {
 
   it.live("runs the update command without the server's AppImage runtime", () =>
     Effect.gen(function* () {
-      const appDir = "/tmp/.mount_T4-CodXXXX";
+      const appDir = "/tmp/.mount_N9-CodXXXX";
       const runtime = {
-        APPIMAGE: "/home/ada/T4-Code.AppImage",
+        APPIMAGE: "/home/ada/N9-Code.AppImage",
         APPDIR: appDir,
-        ARGV0: "/home/ada/T4-Code.AppImage",
+        ARGV0: "/home/ada/N9-Code.AppImage",
         OWD: "/home/ada",
         LD_LIBRARY_PATH: `${appDir}/usr/lib`,
       };
@@ -353,7 +353,7 @@ describe("providerMaintenanceRunner", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const seenPath = path.join(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-update-env-" }),
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-update-env-" }),
         "seen",
       );
       const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -977,7 +977,7 @@ it.effect.each([
       compatibility: [
         {
           driver: OPENCODE_DRIVER,
-          t4CodeRange: ">=0.0.42",
+          n9CodeRange: ">=0.0.42",
           recommendedVersion: "1.14.20",
           ranges: [{ range: "=1.14.20", status: "supported" }],
         },
@@ -1075,7 +1075,7 @@ it.effect("refuses incompatible latest versions and unapproved or unpinnable tar
     compatibility: [
       {
         driver: "codex",
-        t4CodeRange: ">=0.0.42",
+        n9CodeRange: ">=0.0.42",
         recommendedVersion: "2.0.0",
         ranges: [
           { range: "=2.0.0", status: "supported" },
@@ -1167,7 +1167,7 @@ it.effect(
       compatibility: [
         {
           driver: CODEX_DRIVER,
-          t4CodeRange: ">=0.0.42",
+          n9CodeRange: ">=0.0.42",
           recommendedVersion: "1.5.22",
           ranges: [{ range: "=1.5.25", status: "broken" }],
         },
@@ -1234,7 +1234,7 @@ it.effect(
       compatibility: [
         {
           driver: CODEX_DRIVER,
-          t4CodeRange: ">=0.0.42",
+          n9CodeRange: ">=0.0.42",
           recommendedVersion: "1.5.22",
           ranges: [{ range: "=1.5.25", status: "broken" }],
         },
@@ -1260,7 +1260,7 @@ it.effect(
                 compatibility: [
                   {
                     driver: CODEX_DRIVER,
-                    t4CodeRange: ">=0.0.42",
+                    n9CodeRange: ">=0.0.42",
                     recommendedVersion: "1.5.21",
                     ranges: [
                       { range: "=1.5.25", status: "broken" },

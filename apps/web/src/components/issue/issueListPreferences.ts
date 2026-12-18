@@ -32,7 +32,7 @@ const DEFAULT_ISSUE_LIST_PREFERENCES = {
   status: "open",
 } as const satisfies IssueListPreferences;
 
-const STORAGE_KEY = "t4.issues.preferences";
+const STORAGE_KEY = "n9.issues.preferences";
 
 const TEXT_MAX = 200;
 const LABELS_MAX = 20;

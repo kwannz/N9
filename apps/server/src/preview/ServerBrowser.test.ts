@@ -142,9 +142,9 @@ function makeSession(
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
       if (method === "Page.createIsolatedWorld") {
         const worldContexts: Record<string, number> = {
-          "t4-preview-viewport": 9,
-          "t4-preview-title": 11,
-          "t4-preview": 1,
+          "n9-preview-viewport": 9,
+          "n9-preview-title": 11,
+          "n9-preview": 1,
         };
         return {
           executionContextId: worldContexts[(input as { worldName: string }).worldName] ?? 7,
@@ -564,7 +564,7 @@ const dependencies = Layer.mergeAll(
   }),
   PreviewAgentActivity.layer,
 ).pipe(
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-server-browser-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layer = ServerBrowser.layer.pipe(Layer.provideMerge(dependencies));
@@ -1033,7 +1033,7 @@ it.effect.each([{ truncated: false }])(
         let stagedPath: string | undefined;
         const download = Promise.withResolvers<{ saveAs: (path: string) => Promise<void> }>();
         const sandbox = NodeVM.createContext({
-          __t4Recorder: {
+          __n9Recorder: {
             frame: async () => true,
             stop: async () => ({ mimeType: "video/webm", count: 1, bytes }),
             chunk: async () => {

@@ -19,7 +19,10 @@ import * as Effect from "effect/Effect";
 import {
   acceptProposal,
   applyAnswer,
+  applyAskExpiry,
+  applyAskNudge,
   applyBotDelivery,
+  applyHeartbeat,
   applyHumanUtterance,
   commitDelivery,
   demoteToProposal,
@@ -101,6 +104,10 @@ describe("room router", () => {
       assert.deepStrictEqual(parseRoomMentions("@Red fix this, @blue too", BOTS), {
         everyone: false,
         names: ["red", "blue"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("> @blue said this\n@Red look", BOTS), {
+        everyone: false,
+        names: ["red"],
       });
       assert.deepStrictEqual(parseRoomMentions("@everyone standup", BOTS), {
         everyone: true,
@@ -1186,5 +1193,137 @@ describe("room routing proposal acceptance queue order", () => {
           { numRuns: 250, seed: 0x51a7_2504 },
         );
       }),
+  );
+});
+
+describe("room heartbeats and ask deadlines", () => {
+  const [red, blue] = BOTS as [RoomRouteMember, RoomRouteMember];
+  const host = { kind: "human" as const, name: "You" };
+  const heartbeat = (state: RoomRouteState, memberId: RoomMemberId, slotKey = "2026-12-14T08") =>
+    applyHeartbeat(state, {
+      memberId,
+      slotKey,
+      text: "look around",
+      author: host,
+      createdAt: "2026-12-14T08:00:00.000Z",
+    });
+  const ask = (state: RoomRouteState) =>
+    applyBotDelivery(state, {
+      tool: "ask",
+      sourceKey: "ask-deadline",
+      sourceMessageId: MessageId.make("message:ask-deadline"),
+      target: blue,
+      author: { kind: "bot", botId: red.botId!, name: red.name },
+      authorMemberId: red.memberId,
+      authorRuntimeMode: red.runtimeMode,
+      text: "question",
+      envelopeText: "question",
+      createdAt: "2026-12-14T08:00:00.000Z",
+      epoch: state.epoch,
+      deadlineAt: "2026-12-14T08:30:00.000Z",
+    });
+
+  it.effect("a heartbeat neither spends nor is blocked by the handoff budget, once per slot", () =>
+    Effect.sync(() => {
+      const atLimit = { ...emptyRoomRouteState("room:hb", 1), handoffCount: 1 };
+      const first = heartbeat(atLimit, red.memberId);
+      assert.isNull(first.refusal);
+      const entry = nextPendingForMember(first.state, red.memberId);
+      assert.strictEqual(entry?.kind, "heartbeat");
+      const committed = commitDelivery(first.state, entry!);
+      assert.strictEqual(committed.handoffCount, 1);
+      assert.isFalse(committed.paused);
+      assert.strictEqual(heartbeat(committed, red.memberId).refusal, "duplicate");
+      assert.isNull(heartbeat(committed, red.memberId, "2026-12-14T12").refusal);
+    }),
+  );
+
+  it.effect("a heartbeat never reaches a stopped room or stacks on queued work", () =>
+    Effect.sync(() => {
+      const state = emptyRoomRouteState("room:hb", 4);
+      assert.strictEqual(heartbeat(stopRoom(state), red.memberId).refusal, "paused");
+      const queued = heartbeat(state, red.memberId).state;
+      assert.strictEqual(heartbeat(queued, red.memberId, "2026-12-14T12").refusal, "busy");
+      // Resuming drops the old epoch's heartbeat instead of catching it up.
+      assert.lengthOf(resumeRoom(stopRoom(queued)).pending, 0);
+    }),
+  );
+
+  it.effect(
+    "an unanswered ask is nudged once, then expires to the asker and refuses a late answer",
+    () =>
+      Effect.sync(() => {
+        const asked = ask(emptyRoomRouteState("room:ask", 8));
+        const askId = asked.state.openAsks[0]!.askId;
+        assert.strictEqual(asked.state.openAsks[0]?.deadlineAt, "2026-12-14T08:30:00.000Z");
+        // Still queued: the askee never received it, so there is nothing to remind it about.
+        const author = { kind: "bot" as const, botId: red.botId!, name: red.name };
+        const nudgeInput = {
+          askId,
+          author,
+          text: "reminder",
+          createdAt: "2026-12-14T08:15:00.000Z",
+        };
+        assert.strictEqual(applyAskNudge(asked.state, nudgeInput).refusal, "busy");
+        const delivered = commitDelivery(asked.state, asked.state.pending[0]!);
+        const nudged = applyAskNudge(delivered, nudgeInput);
+        assert.isNull(nudged.refusal);
+        assert.strictEqual(nudged.state.pending.at(-1)?.kind, "nudge");
+        assert.strictEqual(applyAskNudge(nudged.state, nudgeInput).refusal, "duplicate");
+
+        const expired = applyAskExpiry(nudged.state, {
+          askId,
+          askerPresent: true,
+          author: { kind: "bot", botId: blue.botId!, name: blue.name },
+          text: "expired",
+          createdAt: "2026-12-14T08:30:00.000Z",
+        });
+        assert.isNull(expired.refusal);
+        assert.lengthOf(expired.state.openAsks, 0);
+        assert.deepStrictEqual(
+          expired.state.pending.map((entry) => [entry.kind, entry.targetMemberId]),
+          [["ask_expired", red.memberId]],
+        );
+        assert.strictEqual(expired.state.handoffCount, 1);
+        const late = applyAnswer(expired.state, {
+          askId,
+          targetMemberId: blue.memberId,
+          asker: red,
+          author: { kind: "bot", botId: blue.botId!, name: blue.name },
+          authorRuntimeMode: blue.runtimeMode,
+          answerText: "late",
+          envelopeText: "late",
+          createdAt: "2026-12-14T08:31:00.000Z",
+        });
+        assert.strictEqual(late.refusal, "stale");
+      }),
+  );
+
+  it.effect("an answer drops the queued nudge for its ask", () =>
+    Effect.sync(() => {
+      const asked = ask(emptyRoomRouteState("room:ask", 8));
+      const askId = asked.state.openAsks[0]!.askId;
+      const delivered = commitDelivery(asked.state, asked.state.pending[0]!);
+      const nudged = applyAskNudge(delivered, {
+        askId,
+        author: { kind: "bot", botId: red.botId!, name: red.name },
+        text: "reminder",
+        createdAt: "2026-12-14T08:15:00.000Z",
+      }).state;
+      const answered = applyAnswer(nudged, {
+        askId,
+        targetMemberId: blue.memberId,
+        asker: red,
+        author: { kind: "bot", botId: blue.botId!, name: blue.name },
+        authorRuntimeMode: blue.runtimeMode,
+        answerText: "answer",
+        envelopeText: "answer",
+        createdAt: "2026-12-14T08:16:00.000Z",
+      });
+      assert.deepStrictEqual(
+        answered.state.pending.map((entry) => entry.kind),
+        ["answer"],
+      );
+    }),
   );
 });

@@ -29,7 +29,7 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
-  | "t4HarnessEnabled";
+  | "n9HarnessEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -157,7 +157,7 @@ export function LabsScreen() {
       )}
       {environments.length === 0 ? null : (
         <GroupedSection
-          key="t4-harness"
+          key="n9-harness"
           title={m(msg`Beta: ${{ feature: m(msg("N9 Harness")) }}`)}
           footer={m(
             msg(
@@ -169,7 +169,7 @@ export function LabsScreen() {
             <MachineBetaRow
               key={entry.environmentId}
               environment={entry}
-              setting="t4HarnessEnabled"
+              setting="n9HarnessEnabled"
             />
           ))}
         </GroupedSection>

@@ -567,7 +567,7 @@ export interface ProviderTurnStartServiceV2Shape {
 export class ProviderTurnStartServiceV2 extends Context.Service<
   ProviderTurnStartServiceV2,
   ProviderTurnStartServiceV2Shape
->()("t4/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
+>()("n9/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
@@ -1727,7 +1727,7 @@ export const layer: Layer.Layer<
                   updatedAt,
                 },
                 // N9 Harness freezes identity into its static prefix, where compaction cannot reach it.
-                ...(session.driver === "t4" && roomBlock.identityText !== ""
+                ...(session.driver === "n9" && roomBlock.identityText !== ""
                   ? [
                       {
                         key: `room_identity_${roomKey(roomBlock.roomId)}`,

@@ -25,7 +25,7 @@ export const ru: Messages = {
     description: "N9. Открытый пульт управления ИИ-агентами для программирования.",
     heroTitle: ["Открытый пульт", "управления", "ИИ-агентами для кода."],
     heroSub:
-      "Управляйте Claude Code, Codex, Antigravity, OpenCode, Grok Build и Muse Code из одного окна. Пользуйтесь своей подпиской или войдите в NOEXP. Форкайте всё целиком.",
+      "Управляйте Claude Code, Codex, Antigravity, OpenCode, Grok Build и Muse Code из одного окна. Пользуйтесь своей подпиской или войдите в Berserk. Форкайте всё целиком.",
     downloadForMac: "Скачать для macOS",
     downloadForWindows: "Скачать для Windows",
     downloadForLinux: "Скачать для Linux",
@@ -38,13 +38,13 @@ export const ru: Messages = {
     endorsementsSub: "Некоторые даже написали об этом в X.",
     endorsementsLabel: "Отзывы разработчиков",
     readPost: "Читать пост {handle} в X",
-    harnessTitle: "Своя подписка или NOEXP",
+    harnessTitle: "Своя подписка или Berserk",
     harnessBody:
-      "Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Нет подписки? Войдите в NOEXP прямо в N9, и он сам настроит Claude Code, Codex и N9 Harness.",
+      "Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Нет подписки? Войдите в Berserk прямо в N9, и он сам настроит Claude Code, Codex и N9 Harness.",
     noexpCta: "Пополнить NOEXP на ai.noexp.net",
     googleSignIn: "Вход через Google",
     harnessPoints: [
-      "Ваш тариф или предоплаченный баланс NOEXP.",
+      "Ваш тариф или предоплаченный баланс Berserk или NOEXP.",
       "Меняйте модель прямо посреди треда.",
       "Новые агенты каждую неделю.",
     ],
@@ -87,7 +87,7 @@ export const ru: Messages = {
       },
       {
         title: "Войдите в одного агента",
-        body: "N9 управляет агентами, которые уже есть на вашей машине. Достаточно один раз войти в любого из них или в NOEXP в Settings → Providers.",
+        body: "N9 управляет агентами, которые уже есть на вашей машине. Достаточно один раз войти в любого из них или в Berserk в Settings → Providers.",
         code: "claude auth login",
       },
       {
@@ -141,7 +141,7 @@ export const ru: Messages = {
           },
           {
             q: "Сколько стоит N9?",
-            a: "Сам N9 бесплатен. Вы по-прежнему платите своему провайдеру агента или модели либо пополняете предоплаченный аккаунт NOEXP на ai.noexp.net.",
+            a: "Сам N9 бесплатен. Вы по-прежнему платите своему провайдеру агента или модели либо пополняете предоплаченный аккаунт Berserk на api.berserkapi.com:20898 (или NOEXP на ai.noexp.net).",
           },
           {
             q: "Зачем N9, если у агента есть своё приложение?",
@@ -153,8 +153,12 @@ export const ru: Messages = {
         title: "Агенты и аккаунты",
         items: [
           {
+            q: "Что такое Berserk?",
+            a: "Рекомендуемый способ получить модели в N9: предоплаченный шлюз моделей на api.berserkapi.com:20898. Войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы вашего аккаунта и будет использовать Berserk в новых тредах. Пополнения и оплату обслуживает Berserk.",
+          },
+          {
             q: "Что такое NOEXP?",
-            a: "Рекомендуемый способ получить модели в N9: предоплаченный шлюз моделей на ai.noexp.net. Войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы вашего аккаунта. Пополнения, возвраты и конфиденциальность регулируются условиями NOEXP на ai.noexp.net/legal.",
+            a: "Альтернативный предоплаченный шлюз моделей на ai.noexp.net, который работает так же, как Berserk: войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы. Пополнения, возвраты и конфиденциальность регулируются условиями NOEXP на ai.noexp.net/legal.",
           },
           {
             q: "Можно использовать подписку Claude Code или Codex?",

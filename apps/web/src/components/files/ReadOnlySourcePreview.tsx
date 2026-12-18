@@ -84,7 +84,7 @@ export default function ReadOnlySourcePreview(props: {
       version: sourceRevision.version + 1,
     });
   }
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- follows the document's selection, which only it reports
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- follows the document's selection, which only it reports
   useEffect(() => {
     const root = () => wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const sync = () => {

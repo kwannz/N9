@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "n9terminal"],
+  "apple": {
+    "moduleName": "N9Terminal"
+  },
+  "android": {
+    "namespace": ["app", "n9terminal"],
+    "cxxLibName": "N9Terminal"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/Vendor"]
+}

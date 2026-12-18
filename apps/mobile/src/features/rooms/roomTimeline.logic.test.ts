@@ -469,7 +469,11 @@ const transientKeys = (items: ReadonlyArray<RoomTimelineItem>): ReadonlyArray<st
   items
     .filter((item) => item.type !== "message")
     .map((item) =>
-      item.type === "proposal" ? `proposal:${item.delivery.deliveryId}` : `notice:${item.kind}`,
+      item.type === "proposal"
+        ? `proposal:${item.delivery.deliveryId}`
+        : item.type === "post"
+          ? `post:${item.messageId}`
+          : `notice:${item.kind}`,
     );
 
 const messageIds = (items: ReadonlyArray<RoomTimelineItem>): ReadonlyArray<string> =>

@@ -2,14 +2,14 @@ import { BackgroundActivity } from "@n9tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
-import { randomUUID, t4Platform } from "../platform/native.ts";
+import { randomUUID, n9Platform } from "../platform/native.ts";
 
 // Same key as apps/mobile's agent-awareness device id; the keychain is per app, so it never shares.
-const DEVICE_ID_KEY = "t4code.agent-awareness.device-id";
+const DEVICE_ID_KEY = "n9code.agent-awareness.device-id";
 
 /** This install's id, as used for relay push registration and background-work leases. */
 export function loadDeviceId(): string | null {
-  const existing = t4Platform().getSecureItem(DEVICE_ID_KEY);
+  const existing = n9Platform().getSecureItem(DEVICE_ID_KEY);
   return existing?.trim() ? existing : null;
 }
 
@@ -18,7 +18,7 @@ export function loadOrCreateDeviceId(): string {
   const existing = loadDeviceId();
   if (existing !== null) return existing;
   const created = randomUUID();
-  t4Platform().setSecureItem(DEVICE_ID_KEY, created);
+  n9Platform().setSecureItem(DEVICE_ID_KEY, created);
   return created;
 }
 

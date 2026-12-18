@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { ScheduledTaskUpsertInput } from "@n9tools/contracts";
+import { RoomError, type RoomPostMessageInput, ScheduledTaskUpsertInput } from "@n9tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,6 +23,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import F013_ScheduledTaskRoomTarget from "../persistence/ForkMigrations/F013_ScheduledTaskRoomTarget.ts";
+import * as RoomService from "../rooms/RoomService.ts";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -291,4 +293,111 @@ it.effect.each([
         expect(yield* Queue.take(gateCwds)).toBe(expected);
       }).pipe(Effect.provide(gatedLayer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("posts a room task through the room and skips while the room cannot take it", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const room = yield* Ref.make<"running" | "stopped" | "archived" | "deleted">("running");
+    const posts = yield* Queue.unbounded<RoomPostMessageInput>();
+    const stoppedDuringPost = yield* Ref.make(false);
+    const roomLayer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          dependencies,
+          Layer.mock(RoomService.RoomService)({
+            getRoom: (roomId) =>
+              Ref.get(room).pipe(
+                Effect.flatMap((state) =>
+                  state === "deleted"
+                    ? Effect.fail(new RoomError({ code: "not_found", message: "gone" }))
+                    : Effect.succeed({
+                        room: {
+                          id: roomId,
+                          projectId: "project-room-home",
+                          paused: state !== "running",
+                          archivedAt: state === "archived" ? "2026-11-01T08:00:00.000Z" : null,
+                        },
+                      } as never),
+                ),
+              ),
+            // A room stopped between the check and the post refuses inside its own lock.
+            postHumanMessage: (post) =>
+              Ref.get(stoppedDuringPost).pipe(
+                Effect.flatMap((stopped) =>
+                  stopped
+                    ? Effect.fail(
+                        new RoomError({ code: "paused", message: "The room is stopped." }),
+                      )
+                    : Queue.offer(posts, post).pipe(Effect.as({} as never)),
+                ),
+              ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          roomId: "room-standup",
+          schedule: { type: "interval", everyMs: 60_000 },
+        }),
+      );
+      expect(task).toMatchObject({ roomId: "room-standup", projectId: "project-room-home" });
+      expect(task.threadId).toBeNull();
+
+      const ran = yield* service.runNow({ id: task.id });
+      expect(ran.task.lastRunStatus).toBe("succeeded");
+      expect(ran.threadId).toBeNull();
+      expect(yield* Queue.take(posts)).toMatchObject({
+        roomId: "room-standup",
+        text: input.prompt,
+        ifRunning: true,
+      });
+
+      yield* Ref.set(stoppedDuringPost, true);
+      const raced = yield* service.runNow({ id: task.id });
+      expect(raced.task).toMatchObject({
+        lastRunStatus: "skipped",
+        lastRunError: "The room is stopped.",
+        runCount: 1,
+      });
+      yield* Ref.set(stoppedDuringPost, false);
+
+      yield* Ref.set(room, "stopped");
+      const skipped = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "skipped"),
+          Stream.runHead,
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("66 seconds");
+      yield* Fiber.join(skipped);
+      expect((yield* service.list()).tasks[0]).toMatchObject({
+        lastRunStatus: "skipped",
+        lastRunError: "The room is stopped.",
+        runCount: 1,
+      });
+      expect((yield* service.list()).tasks[0]?.nextRunAt).not.toBeNull();
+
+      for (const [state, reason] of [
+        ["archived", "The room is archived."],
+        ["deleted", "The room no longer exists."],
+      ] as const) {
+        yield* Ref.set(room, state);
+        const result = yield* service.runNow({ id: task.id });
+        expect(result.task).toMatchObject({ lastRunStatus: "skipped", lastRunError: reason });
+      }
+      expect(yield* Queue.size(posts)).toBe(0);
+    }).pipe(Effect.provide(roomLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.effectDiscard(F013_ScheduledTaskRoomTarget).pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    ),
+  ),
 );

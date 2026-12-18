@@ -11,7 +11,7 @@ import type {
   ModelSelection,
   ProjectId,
   RuntimeMode,
-  ServerConfig as T4ServerConfig,
+  ServerConfig as N9ServerConfig,
 } from "@n9tools/contracts";
 import {
   isManagedDriverAllowed,
@@ -61,11 +61,11 @@ export type ModelOption = {
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
   readonly providerUpdateRequired?: ProviderUpdateRequired;
-  readonly providerSubProviders?: T4ServerConfig["providers"][number]["subProviders"];
+  readonly providerSubProviders?: N9ServerConfig["providers"][number]["subProviders"];
 };
 
 type ProviderUpdateRequired = Pick<
-  T4ServerConfig["providers"][number],
+  N9ServerConfig["providers"][number],
   "driver" | "updateRequiredModels" | "versionAdvisory"
 >;
 
@@ -91,7 +91,7 @@ function providerDisplayLabel(provider: {
 }
 
 function isProviderEnabledForProject(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   provider:
     | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
     | undefined,
@@ -106,7 +106,7 @@ function isProviderEnabledForProject(
 }
 
 function isProjectDisabledOverride(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   instanceId: ModelSelection["instanceId"],
   projectId: ProjectId | null,
 ): boolean {
@@ -120,7 +120,7 @@ function isProjectDisabledOverride(
 }
 
 function isDisabledForProject(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   provider:
     | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
     | undefined,
@@ -134,7 +134,7 @@ function isDisabledForProject(
 }
 
 function selectionDriver(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   instanceId: ModelSelection["instanceId"],
 ): string | undefined {
   return (
@@ -144,7 +144,7 @@ function selectionDriver(
 }
 
 /** Whether the environment's managed policy leaves this driver out; the server refuses its turns. */
-function isDriverDisallowed(config: T4ServerConfig | null | undefined, driver: string | undefined) {
+function isDriverDisallowed(config: N9ServerConfig | null | undefined, driver: string | undefined) {
   // Most environments have no policy, and the driver kind check runs a schema per provider.
   const policy = config?.managedPolicy;
   return (
@@ -180,13 +180,13 @@ function normalizeSelectionOptions(
       };
 }
 
-const configsForCwd = new WeakMap<T4ServerConfig, Map<string | null, T4ServerConfig>>();
+const configsForCwd = new WeakMap<N9ServerConfig, Map<string | null, N9ServerConfig>>();
 
 /**
  * The config as a project at `cwd` sees it, with that project's own provider models. The same
  * config and cwd give the same object, so options built from it stay cached.
  */
-export function serverConfigForCwd<C extends T4ServerConfig | null | undefined>(
+export function serverConfigForCwd<C extends N9ServerConfig | null | undefined>(
   config: C,
   cwd: string | null,
 ): C {
@@ -207,7 +207,7 @@ export function serverConfigForCwd<C extends T4ServerConfig | null | undefined>(
 
 /** A saved selection can name a model by an alias, such as Antigravity's default. */
 function findSelectedModel(
-  provider: T4ServerConfig["providers"][number] | undefined,
+  provider: N9ServerConfig["providers"][number] | undefined,
   model: string,
 ) {
   return (
@@ -218,7 +218,7 @@ function findSelectedModel(
 
 /** Require explicit projectId or null so omissions cannot bypass project provider disablement. */
 export function isModelSelectionUnavailable(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   selection: ModelSelection | null | undefined,
   projectId: ProjectId | null,
 ): boolean {
@@ -247,7 +247,7 @@ export function isModelSelectionUnavailable(
 }
 
 export function describeUnavailableModelSelection(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   selection: ModelSelection,
   projectId: ProjectId | null,
 ): { readonly title: string; readonly detail: string } {
@@ -284,7 +284,7 @@ export function describeUnavailableModelSelection(
 }
 
 export function resolveSelectableModelSelection(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   selection: ModelSelection | null,
   projectId: ProjectId | null,
 ): ModelSelection | null {
@@ -308,7 +308,7 @@ export function resolveSelectableModelSelection(
 }
 
 export function resolveDefaultableModelSelection(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   selection: ModelSelection | null,
   projectId: ProjectId | null,
 ): ModelSelection | null {
@@ -339,7 +339,7 @@ export function resolveNewTaskModelSelection(input: {
 
 /** The thread's model, or the first usable one when its unstarted seed's agent can't run. */
 export function resolveThreadModelSelection(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   thread: Parameters<typeof resolveUnstartedThreadModelSelection>[0] & {
     readonly projectId: ProjectId;
   },
@@ -372,10 +372,10 @@ export function withStoredThreadModelOptions(
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
 // settings each rebuild options for every model it offers, hundreds with some providers.
-const modelOptionsCache = new WeakMap<T4ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+const modelOptionsCache = new WeakMap<N9ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
 
 export function buildModelOptions(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   fallbackModelSelection: ModelSelection | null,
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
@@ -416,7 +416,7 @@ export function buildModelOptions(
 }
 
 function computeModelOptions(
-  config: T4ServerConfig | null | undefined,
+  config: N9ServerConfig | null | undefined,
   fallbackModelSelection: ModelSelection | null,
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
@@ -426,7 +426,7 @@ function computeModelOptions(
   const lockedProvider = config?.providers.find(
     (provider) => provider.instanceId === providerInstanceId,
   );
-  const matchesLockedProvider = (provider: T4ServerConfig["providers"][number]) => {
+  const matchesLockedProvider = (provider: N9ServerConfig["providers"][number]) => {
     if (providerInstanceId === undefined || provider.instanceId === providerInstanceId) return true;
     if (!lockedProvider || provider.driver !== lockedProvider.driver) return false;
     const groupKey = lockedProvider.continuation?.groupKey;
@@ -475,13 +475,13 @@ function computeModelOptions(
     };
   };
 
-  const t4HarnessEnabled = config?.settings?.t4HarnessEnabled === true;
+  const n9HarnessEnabled = config?.settings?.n9HarnessEnabled === true;
   for (const provider of config?.providers ?? []) {
     if (
       !isProviderOffered({
         driver: provider.driver,
         instanceId: provider.instanceId,
-        t4HarnessEnabled,
+        n9HarnessEnabled,
         ...(providerInstanceId === undefined ? {} : { currentInstanceId: providerInstanceId }),
         ...(fallbackModelSelection === null
           ? {}

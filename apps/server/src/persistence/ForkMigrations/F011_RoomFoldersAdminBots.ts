@@ -58,7 +58,7 @@ export default Effect.gen(function* () {
       FROM (
         SELECT json_extract(record.value, '$.payload.roomId') AS room_id
         FROM json_each(NEW.payload_json, '$.context.records') AS record
-        WHERE json_extract(record.value, '$.kind') = 't4-room'
+        WHERE json_extract(record.value, '$.kind') = 'n9-room'
         LIMIT 1
       ) AS marker
       WHERE marker.room_id IS NOT NULL
@@ -90,7 +90,7 @@ export default Effect.gen(function* () {
           json_extract(record.value, '$.payload.roomId') AS room_id,
           json_extract(record.value, '$.payload.sourceMessageId') AS source_message_id
         FROM json_each(NEW.payload_json, '$.context.records') AS record
-        WHERE json_extract(record.value, '$.kind') = 't4-room'
+        WHERE json_extract(record.value, '$.kind') = 'n9-room'
         LIMIT 1
       ) AS marker ON 1 = 1
       LEFT JOIN room_timeline_run_owners owner

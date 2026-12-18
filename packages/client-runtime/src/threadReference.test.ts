@@ -29,13 +29,13 @@ describe("resolveThreadReferenceCopyTarget", () => {
     expect(
       resolveThreadReferenceCopyTarget({
         ...thread,
-        openPanelPullRequestUrl: "https://github.com/t4/pr/14",
+        openPanelPullRequestUrl: "https://github.com/n9/pr/14",
         pullRequests: [crossRepositoryPullRequest],
-        linkedPullRequestUrl: "https://github.com/t4/pr/12",
+        linkedPullRequestUrl: "https://github.com/n9/pr/12",
       }),
     ).toMatchObject({
       kind: "pull-request",
-      value: "https://github.com/t4/pr/14",
+      value: "https://github.com/n9/pr/14",
       successTitle: "PR link copied",
     });
   });
@@ -62,9 +62,9 @@ describe("resolveThreadReferenceCopyTarget", () => {
       ],
     });
     // The plain text opens the thread anywhere and pastes back as the copied record's chip.
-    expect(target!.value).toBe("https://app.t4.codes/threads/env-1/thread-1");
+    expect(target!.value).toBe("https://app.n9.codes/threads/env-1/thread-1");
     expect(threadLinkContextReferences(target!.value, pasted!.records, () => undefined)).toEqual({
-      text: `[Fix the login flow](t4-context://v1/thread/${pasted!.records[0]!.contextId})`,
+      text: `[Fix the login flow](n9-context://v1/thread/${pasted!.records[0]!.contextId})`,
       records: pasted!.records,
     });
   });

@@ -1,11 +1,11 @@
-// 职责：守住 process-greenfield 的编排顺序、规格/t4.json 内容、recursive-dev 载荷、清理与取消零副作用。
+// 职责：守住 process-greenfield 的编排顺序、规格/n9.json 内容、recursive-dev 载荷、清理与取消零副作用。
 // 边界：纯/假执行器驱动 runGreenfield，不启动真实引擎、模型或 git；辅助函数验证邻近 worktree 位置与分支。
 // 核心不变量：Spec 取消不触发任何 git 变更；未合入保留 worktree/分支并补写规格；载荷满足 recursive-dev schema。
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { T4_PROJECT_FILE_SCHEMA_URL } from "@n9tools/contracts";
+import { PROJECT_FILE_SCHEMA_URL } from "@n9tools/contracts";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -48,7 +48,7 @@ import {
   greenfieldBootstrapVerificationFailure,
   greenfieldIntegrationLocation,
   greenfieldShortRunId,
-  greenfieldT4Json,
+  greenfieldN9Json,
   makeWorkflowGreenfieldExecutor,
   probeWorkspace,
   runGreenfield,
@@ -290,7 +290,7 @@ const runSingleWorkflow = (
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t4-greenfield-engine-",
+      prefix: "n9-greenfield-engine-",
     });
     const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
     yield* Effect.provide(
@@ -433,8 +433,8 @@ it.effect(
 
       const files = greenfieldBootstrapFiles(spec, spec.proposedScripts);
       assert.strictEqual(files[spec.specPath], spec.specMarkdown);
-      assert.strictEqual(files["t4.json"], greenfieldT4Json(spec.proposedScripts));
-      const parsed = JSON.parse(files["t4.json"]!) as {
+      assert.strictEqual(files["n9.json"], greenfieldN9Json(spec.proposedScripts));
+      const parsed = JSON.parse(files["n9.json"]!) as {
         readonly $schema: string;
         readonly scripts: ReadonlyArray<{
           readonly name: string;
@@ -442,8 +442,8 @@ it.effect(
           readonly icon?: string;
         }>;
       };
-      assert.strictEqual(parsed.$schema, T4_PROJECT_FILE_SCHEMA_URL);
-      assert.strictEqual(parsed.$schema, "t4.schema.json");
+      assert.strictEqual(parsed.$schema, PROJECT_FILE_SCHEMA_URL);
+      assert.strictEqual(parsed.$schema, "n9.schema.json");
       assert.deepStrictEqual(parsed.scripts, [{ name: "test", command: "echo ok", icon: "test" }]);
     }),
 );
@@ -597,14 +597,14 @@ it("keeps integration worktrees adjacent and branches deterministic for arbitrar
         const root = NodePath.join("/workspace", ...segments);
         const location = greenfieldIntegrationLocation(NodePath, root, runId);
         const short = greenfieldShortRunId(runId);
-        assert.strictEqual(location.branch, `t4/greenfield/${short}`);
+        assert.strictEqual(location.branch, `n9/greenfield/${short}`);
         assert.strictEqual(NodePath.dirname(location.path), NodePath.dirname(root));
         assert.strictEqual(
           NodePath.basename(location.path),
-          `${NodePath.basename(root)}.t4-integration-${short}`,
+          `${NodePath.basename(root)}.n9-integration-${short}`,
         );
         assert.isFalse(location.path.startsWith("/tmp/"));
-        assert.match(location.branch, /^t4\/greenfield\/[a-z0-9]+$/u);
+        assert.match(location.branch, /^n9\/greenfield\/[a-z0-9]+$/u);
         assert.isAtMost(short.length, 8);
         assert.strictEqual(
           greenfieldIntegrationLocation(NodePath, root, runId).path,
@@ -619,7 +619,7 @@ it("keeps integration worktrees adjacent and branches deterministic for arbitrar
 it.effect("updates a stale spec on the integration branch without touching workspaceRoot", () =>
   Effect.gen(function* () {
     const tempRoot = yield* Effect.sync(() =>
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-spec-update-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-greenfield-spec-update-")),
     );
     yield* Effect.gen(function* () {
       const runId = "run-existing-spec";
@@ -697,7 +697,7 @@ it.effect("updates a stale spec on the integration branch without touching works
 it.effect("probes an N9 template repo needing bootstrap and leaves project repos alone", () =>
   Effect.gen(function* () {
     const tempRoot = yield* Effect.sync(() =>
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-probe-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-greenfield-probe-")),
     );
     yield* Effect.gen(function* () {
       const templateRoot = NodePath.join(tempRoot, "template");
@@ -755,7 +755,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const tempRoot = yield* Effect.sync(() =>
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-template-bootstrap-")),
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-greenfield-template-bootstrap-")),
       );
       yield* Effect.gen(function* () {
         const workspaceRoot = NodePath.join(tempRoot, "repo");
@@ -815,7 +815,7 @@ it.effect(
           "Initial greenfield baseline",
         );
         assert.isTrue(NodeFS.existsSync(NodePath.join(workspaceRoot, spec.specPath)));
-        assert.isTrue(NodeFS.existsSync(NodePath.join(workspaceRoot, "t4.json")));
+        assert.isTrue(NodeFS.existsSync(NodePath.join(workspaceRoot, "n9.json")));
         assert.strictEqual(agents.starts.length, 1);
         assert.deepStrictEqual(agents.starts[0]?.model?.options, [
           { id: "reasoning", value: "high" },
@@ -834,7 +834,7 @@ it.effect(
 it.effect("Stage-0 bootstrap self-heals a failing script across three builder attempts", () =>
   Effect.gen(function* () {
     const tempRoot = yield* Effect.sync(() =>
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-heal-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-greenfield-heal-")),
     );
     yield* Effect.gen(function* () {
       const workspaceRoot = NodePath.join(tempRoot, "repo");
@@ -895,7 +895,7 @@ it.effect("Stage-0 bootstrap self-heals a failing script across three builder at
 it.effect("Stage-0 stops cleanly after three failed verification attempts instead of dying", () =>
   Effect.gen(function* () {
     const tempRoot = yield* Effect.sync(() =>
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-fail-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-greenfield-fail-")),
     );
     yield* Effect.gen(function* () {
       const workspaceRoot = NodePath.join(tempRoot, "repo");
@@ -975,12 +975,12 @@ it("property: bootstrap verification reports exactly the missing or nonzero scri
 it.effect("cleanup preserves worktree and branch when not merged and rewrites the spec", () =>
   Effect.gen(function* () {
     const tempRoot = yield* Effect.sync(() =>
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-cleanup-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-greenfield-cleanup-")),
     );
     yield* Effect.gen(function* () {
       const workspaceRoot = NodePath.join(tempRoot, "repo");
-      const worktreePath = `${workspaceRoot}.t4-integration-keep`;
-      const branch = "t4/greenfield/keep";
+      const worktreePath = `${workspaceRoot}.n9-integration-keep`;
+      const branch = "n9/greenfield/keep";
       const git = (cwd: string, args: ReadonlyArray<string>) =>
         NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
       yield* Effect.sync(() => {
@@ -1016,8 +1016,8 @@ it.effect("cleanup preserves worktree and branch when not merged and rewrites th
       );
       assert.include(git(workspaceRoot, ["worktree", "list"]), worktreePath);
 
-      const mergedWorktree = `${workspaceRoot}.t4-integration-merged`;
-      const mergedBranch = "t4/greenfield/merged";
+      const mergedWorktree = `${workspaceRoot}.n9-integration-merged`;
+      const mergedBranch = "n9/greenfield/merged";
       yield* Effect.sync(() => {
         git(workspaceRoot, ["worktree", "add", "-q", "-b", mergedBranch, mergedWorktree, "HEAD"]);
       });
@@ -1042,15 +1042,15 @@ it.effect("cleanup preserves worktree and branch when not merged and rewrites th
 it.effect("cleans an untracked workspace spec before merge and restores a tracked dirty spec", () =>
   Effect.gen(function* () {
     const tempRoot = yield* Effect.sync(() =>
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-greenfield-spec-conflict-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-greenfield-spec-conflict-")),
     );
     yield* Effect.gen(function* () {
       const git = (cwd: string, args: ReadonlyArray<string>) =>
         NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
       const spec = approvedSpec();
       const workspaceRoot = NodePath.join(tempRoot, "repo");
-      const worktreePath = `${workspaceRoot}.t4-integration-spec`;
-      const branch = "t4/greenfield/spec";
+      const worktreePath = `${workspaceRoot}.n9-integration-spec`;
+      const branch = "n9/greenfield/spec";
       yield* Effect.sync(() => {
         NodeFS.mkdirSync(workspaceRoot, { recursive: true });
         NodeFS.writeFileSync(NodePath.join(workspaceRoot, "README.md"), "# Repo\n");
@@ -1306,7 +1306,7 @@ it.effect("property: modelRefOf keeps vendor fallback and selection options acro
   }),
 );
 
-it("property: greenfield t4.json always references the shared local schema", () => {
+it("property: greenfield n9.json always references the shared local schema", () => {
   fc.assert(
     fc.property(
       fc.array(
@@ -1319,12 +1319,12 @@ it("property: greenfield t4.json always references the shared local schema", () 
         { minLength: 1, maxLength: 5 },
       ),
       (scripts) => {
-        const parsed = JSON.parse(greenfieldT4Json(scripts)) as {
+        const parsed = JSON.parse(greenfieldN9Json(scripts)) as {
           readonly $schema: string;
           readonly scripts: ReadonlyArray<{ readonly name: string; readonly command: string }>;
         };
-        assert.strictEqual(parsed.$schema, T4_PROJECT_FILE_SCHEMA_URL);
-        assert.strictEqual(parsed.$schema, "t4.schema.json");
+        assert.strictEqual(parsed.$schema, PROJECT_FILE_SCHEMA_URL);
+        assert.strictEqual(parsed.$schema, "n9.schema.json");
         assert.deepStrictEqual(
           parsed.scripts.map((script) => [script.name, script.command]),
           scripts.map((script) => [script.id, script.command]),

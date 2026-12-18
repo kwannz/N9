@@ -1,5 +1,5 @@
 import { AgentFeedbackKind, AgentFeedbackTrace } from "@n9tools/contracts";
-import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolId } from "@n9tools/shared/n9McpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -48,7 +48,7 @@ export const FeedbackReport = Schema.Struct({
   trace: Schema.NullOr(FeedbackTrace),
 });
 
-/** What `t4_feedback` answers: the report, with only the size of what its trace attached. */
+/** What `n9_feedback` answers: the report, with only the size of what its trace attached. */
 export const FeedbackSubmitResult = Schema.Struct({
   ...reportFields,
   ...storedFields,
@@ -58,7 +58,7 @@ export const FeedbackSubmitResult = Schema.Struct({
 export const FEEDBACK_AWAITING_APPROVAL_NOTE =
   "The user sees this report in a card and chooses there whether to send it and whether to include the conversation. Nothing is sent until they do, and you will not learn their choice. Do not wait for it or send it another way. Call again only if the user asks to change it; that shows a new card.";
 
-/** What `t4_feedback` answers for a requested report: shown to the user, not yet sent. */
+/** What `n9_feedback` answers for a requested report: shown to the user, not yet sent. */
 export const FeedbackAwaitingApproval = Schema.Struct({
   status: Schema.Literal("awaiting_approval"),
   note: Schema.String,
@@ -125,10 +125,10 @@ export class FeedbackStorageError extends Schema.TaggedError<FeedbackStorageErro
 }
 
 /** The MCP client label `n9 feedback` signs in with, so its reports count as `cli`. */
-export const FEEDBACK_CLI_CLIENT_LABEL = "t4 feedback cli";
+export const FEEDBACK_CLI_CLIENT_LABEL = "n9 feedback cli";
 
 /** Listed `n9` command paths a report may name. */
-const T4_CLI_COMMANDS: ReadonlyArray<string> = [
+const N9_CLI_COMMANDS: ReadonlyArray<string> = [
   "n9",
   "n9 help",
   "n9 serve",
@@ -226,15 +226,15 @@ export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
-// Codex also registers `t4-code-direct` for N9 tools it keeps out of Code Mode.
-const T4_PREFIX = /^(?:mcp[-_]{1,2})?t4[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
+// Codex also registers `n9-code-direct` for N9 tools it keeps out of Code Mode.
+const N9_PREFIX = /^(?:mcp[-_]{1,2})?n9[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
 /** The bare name of a registered N9 tool however a provider prefixed it, else undefined. */
-export const resolveT4ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
-  const tool = resolveT4McpToolId(name) ?? name.replace(T4_PREFIX, "");
+export const resolveN9ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
+  const tool = resolveN9McpToolId(name) ?? name.replace(N9_PREFIX, "");
   if (toolNames.includes(tool)) return tool;
-  // OpenCode 2 prefixes tools with `t4-code-<thread>_`, underscores and all: the longest name wins.
-  if (!/^t4-code-/iu.test(name)) return undefined;
+  // OpenCode 2 prefixes tools with `n9-code-<thread>_`, underscores and all: the longest name wins.
+  if (!/^n9-code-/iu.test(name)) return undefined;
   return toolNames
     .filter((candidate) => name.endsWith(`_${candidate}`))
     .toSorted((a, b) => b.length - a.length)[0];
@@ -247,6 +247,6 @@ export const resolveT4ToolName = (name: string, toolNames: ReadonlyArray<string>
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T4_CLI_COMMANDS.includes(subject)) return subject;
-  return resolveT4ToolName(subject, toolNames) ?? "general";
+  if (N9_CLI_COMMANDS.includes(subject)) return subject;
+  return resolveN9ToolName(subject, toolNames) ?? "general";
 };

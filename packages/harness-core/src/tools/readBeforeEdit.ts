@@ -13,7 +13,7 @@ import {
 } from "./fingerprint.ts";
 
 /** 模型可见的拒绝文案；登记在 apps/server/src/provider/modelVisibleSurface.ts。 */
-export const T4_TOOL_CONTRACT_REJECTION_REASON =
+export const N9_TOOL_CONTRACT_REJECTION_REASON =
   "FILE_UNEXPECTEDLY_MODIFIED_ERROR: File unread or modified externally on disk; read latest snapshot first.";
 
 export type FileWriteTool = "edit" | "write";
@@ -27,7 +27,7 @@ export type FileWriteAdmission =
 const rejection = (cause: RejectionCause): FileWriteAdmission => ({
   admission: "reject",
   cause,
-  reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+  reason: N9_TOOL_CONTRACT_REJECTION_REASON,
 });
 
 /**

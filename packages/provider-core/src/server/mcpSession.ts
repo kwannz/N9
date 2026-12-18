@@ -12,12 +12,12 @@ import type * as Effect from "effect/Effect";
  * keeps a fixed core set plus `tool_search` (with schemas) and `tool_call` (for clients that
  * freeze their toolbox per turn).
  */
-export const MCP_TOOL_EXPOSURE_HEADER = "t4-tool-exposure";
+export const MCP_TOOL_EXPOSURE_HEADER = "n9-tool-exposure";
 /** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
-export const MCP_DIRECT_TOOLS_HEADER = "t4-direct-tools";
-export const CODEX_DIRECT_ONLY_T4_TOOLS = ["t4_thread_wait", "delegate_task"] as const;
-export const CODEX_DIRECT_ONLY_T4_TOOL_SET: ReadonlySet<string> = new Set(
-  CODEX_DIRECT_ONLY_T4_TOOLS,
+export const MCP_DIRECT_TOOLS_HEADER = "n9-direct-tools";
+export const CODEX_DIRECT_ONLY_N9_TOOLS = ["n9_thread_wait", "delegate_task"] as const;
+export const CODEX_DIRECT_ONLY_N9_TOOL_SET: ReadonlySet<string> = new Set(
+  CODEX_DIRECT_ONLY_N9_TOOLS,
 );
 
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
@@ -31,7 +31,7 @@ export function parseMcpToolExposureMode(
 
 /**
  * The user's tools for one thread, resolved from settings and the thread's overrides when the
- * session is prepared. Adapters add the servers next to `t4-code` and hide
+ * session is prepared. Adapters add the servers next to `n9-code` and hide
  * the skills where their provider can.
  */
 export interface McpProviderSessionTools {

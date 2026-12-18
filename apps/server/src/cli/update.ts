@@ -8,10 +8,10 @@ import {
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
   isSameReleaseFeedOrigin,
+  latestReleaseFileUrl,
   latestReleaseManifestUrl,
   newestCliReleaseVersion,
   parseLatestReleaseMetadata,
-  releaseAssetUrl,
   resolveConfiguredReleaseFeedUrl,
   resolveServerReleaseFeed,
   resolveTrustedReleaseFeedUrl,
@@ -32,7 +32,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
-  CLI_LAUNCHER_NAMES,
+  CLI_LAUNCHER_NAME,
   ensurePinnedRuntimeInstalled,
   findPosixLaunchers,
   generatedWindowsShimTarget,
@@ -49,6 +49,7 @@ import {
   writePosixLauncher,
 } from "../cloud/pinnedRuntime.ts";
 import {
+  SERVICE_NAMES,
   compareExactServiceVersions,
   decodeServiceUnit,
   isExactServiceVersion,
@@ -169,7 +170,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       reason:
         githubToken === undefined
           ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
-          : "No preview release was found. Make sure your GitHub token has access to pingdotgg/t4code.",
+          : "No preview release was found. Make sure your GitHub token has access to pingdotgg/n9code.",
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
@@ -196,7 +197,7 @@ const resolveFeedFileVersion = Effect.fn("cli.update.resolve_feed_file_version")
     yield* HostProcess.Platform,
     yield* HostProcess.Architecture,
   );
-  const url = releaseAssetUrl(trustedFeedUrl, fileName);
+  const url = latestReleaseFileUrl(trustedFeedUrl, fileName);
   // Not the URL, whose query can hold the mirror's access token.
   const unreadable = new CliUpdateError({
     reason: `Could not read ${fileName} from ${input.organization}'s update mirror.`,
@@ -313,16 +314,10 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     );
   const couldNotRepoint = (launcher: string) => (cause: unknown) =>
     new CliUpdateError({ reason: `Could not repoint the launcher at ${launcher}.`, cause });
-  /**
-   * An `n9` or `t4` launcher also moves its sibling, so installs from before the rename gain `n9`
-   * as the real launcher with `t4` forwarding to it. The launcher users now run comes back.
-   */
   const repointOne = Effect.fn("cli.update.repoint_one")(function* (launcher: string) {
     const name = path.basename(launcher).toLowerCase();
-    const names: ReadonlyArray<string> =
-      platform === "win32" ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix;
-    if (!names.includes(name)) {
-      yield* remember(launcher);
+    yield* remember(launcher);
+    if (name !== (platform === "win32" ? CLI_LAUNCHER_NAME.win32 : CLI_LAUNCHER_NAME.posix)) {
       yield* (
         platform === "win32"
           ? fs.writeFileString(launcher, `@echo off\r\n"${input.targetEntryPath}" %*`)
@@ -330,11 +325,8 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       ).pipe(Effect.mapError(couldNotRepoint(launcher)));
       return launcher;
     }
-    const directory = path.dirname(launcher);
-    // Recorded before either moves, so prune never meets a launcher it does not know about.
-    for (const sibling of names) yield* remember(path.join(directory, sibling));
     const synced = yield* syncCliLaunchers({
-      directory,
+      directory: path.dirname(launcher),
       executable: input.targetEntryPath,
       versionsDir,
     }).pipe(Effect.mapError(couldNotRepoint(launcher)));
@@ -381,16 +373,14 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const candidates = [
-    ...(environment["T4CODE_INSTALL_BIN_DIR"] ? [environment["T4CODE_INSTALL_BIN_DIR"]] : []),
+    ...(environment["N9CODE_INSTALL_BIN_DIR"] ? [environment["N9CODE_INSTALL_BIN_DIR"]] : []),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ]
     .filter((entry) => entry.trim().length > 0)
-    .flatMap((directory) =>
-      CLI_LAUNCHER_NAMES.win32.map((name) => ({
-        shimPath: path.join(directory, name),
-        parseTarget: windowsShimTarget,
-      })),
-    );
+    .map((directory) => ({
+      shimPath: path.join(directory, CLI_LAUNCHER_NAME.win32),
+      parseTarget: windowsShimTarget,
+    }));
   if (versionsDir !== undefined) {
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(versionsDir), "launchers"))
@@ -398,9 +388,7 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
     for (const shimPath of recorded.split(/\r?\n/)) {
       if (
         path.isAbsolute(shimPath) &&
-        (CLI_LAUNCHER_NAMES.win32 as ReadonlyArray<string>).includes(
-          path.basename(shimPath).toLowerCase(),
-        )
+        path.basename(shimPath).toLowerCase() === CLI_LAUNCHER_NAME.win32
       ) {
         candidates.push({ shimPath, parseTarget: generatedWindowsShimTarget });
       }
@@ -513,7 +501,7 @@ const belongsToBootService = Effect.fn("cli.update.belongs_to_boot_service")(fun
   const runner = yield* ProcessRunner.ProcessRunner;
   if (platform === "linux") {
     const cgroup = yield* fs.readFileString(`/proc/${pid}/cgroup`).pipe(Effect.option);
-    return Option.isSome(cgroup) && cgroup.value.includes("/t4code.service");
+    return Option.isSome(cgroup) && cgroup.value.includes(`/${SERVICE_NAMES.unitFile}`);
   }
   if (platform === "darwin") {
     const parent = yield* runner

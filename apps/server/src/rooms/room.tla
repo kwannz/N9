@@ -1,6 +1,7 @@
 ------------------------------ MODULE room ------------------------------
 \* 职责：Bot 与 Room 路由的 TLA+ 规格：I20（至多投递一次、移交上限、暂停后不迟到投递）、I7（跨权提议）、
-\* 成员 watermark、原地 demoteToProposal、Accept 移到队尾与过期提议回收。
+\* 成员 watermark、原地 demoteToProposal、Accept 移到队尾与过期提议回收；
+\* 服务端投递（心跳、提问提醒、提问过期）建模为 system 项：只进运行中的房间、不叠加、不计移交。
 \* 边界：只建模服务端单写者路由状态，不建模线程内容、数据库事务与 provider 执行。
 \* 不变量：队序按 seq 严格递增、提议仍在队中、无待投项低于成员水位、每次真正投递更新水位且日志按人类前缀有序。
 EXTENDS Naturals, Sequences, FiniteSets
@@ -50,7 +51,7 @@ Entry(kind, msg, member, entryEpoch, seq, status, ceiling) ==
    ceiling |-> ceiling]
 
 EntryType ==
-  [kind : {"human", "bot"},
+  [kind : {"human", "bot", "system"},
    msg : Msg,
    member : Member,
    entryEpoch : Nat,
@@ -211,6 +212,28 @@ DropProposal(i) ==
        /\ handoff' = handoff
        /\ UNCHANGED <<epoch, paused, log, lastHuman, lastSeq, watermark>>
 
+\* 心跳/提醒/过期由调度器入队：只在运行中，且目标成员没有任何待投项时才入队（不叠加、不补发）。
+SystemEnqueue(msg, m) ==
+  /\ ~paused
+  /\ ~\E j \in 1..Len(pending) : pending[j].member = m
+  /\ pending' = Append(pending, Entry("system", msg, m, epoch, lastSeq + 1, "pending", MaxMode))
+  /\ lastSeq' = lastSeq + 1
+  /\ UNCHANGED <<epoch, paused, handoff, lastHuman, log, proposals, watermark>>
+
+\* system 项到达：丢弃规则同人类项；有效投递只落账、推进水位，不改移交数，也不唤醒其他成员。
+SystemDeliver(i) ==
+  /\ i \in 1..Len(pending)
+  /\ LET e == pending[i] IN
+       /\ e.kind = "system"
+       /\ e.status = "pending"
+       /\ IF paused \/ e.entryEpoch /= epoch \/ watermark[e.member] >= e.seq \/ LogKey(e) \in Delivered
+            THEN DropAt(i)
+            ELSE /\ IsOldestPendingForMember(i)
+                 /\ log' = Append(log, e)
+                 /\ pending' = RemoveAt(pending, i)
+                 /\ watermark' = [watermark EXCEPT ![e.member] = e.seq]
+                 /\ UNCHANGED <<epoch, paused, handoff, lastHuman, proposals, lastSeq>>
+
 \* 人类显式停止：纪元递增并使所有在途与待投的 bot 唤醒过期；在途项保留待丢弃。
 Stop ==
   /\ ~paused
@@ -228,6 +251,8 @@ Next ==
   \/ \E i \in 1..Len(pending) : BotTurn(i)
   \/ \E i \in 1..Len(pending) : Accept(i)
   \/ \E i \in 1..Len(pending) : DropProposal(i)
+  \/ \E msg \in Msg, m \in Member : SystemEnqueue(msg, m)
+  \/ \E i \in 1..Len(pending) : SystemDeliver(i)
   \/ Stop
   \/ StutterAtTerminal
 

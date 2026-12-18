@@ -190,7 +190,7 @@ describe("McpAppFrame", () => {
   });
 
   it("opens a same-environment thread link in N9 instead of a browser tab", async () => {
-    const target = "https://app.t4.codes/threads/environment/other-thread";
+    const target = "https://app.n9.codes/threads/environment/other-thread";
     setup(
       injectMcpAppDocumentBootstrap(
         `<script>
@@ -256,7 +256,7 @@ describe("McpApp document link", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: frame.contentWindow,
-          data: { t4: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" },
+          data: { n9: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" },
           ports: [channel.port1],
         }),
       );

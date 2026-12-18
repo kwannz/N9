@@ -251,7 +251,7 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
   const tree = processor.runSync(
     processor.parse(
-      '[Open thread](t4-thread://v1/thread)\n\n<t4-thread://v2/environment/thread:a%3A1>\n\n<a href="javascript:alert(1)">Unsafe</a>',
+      '[Open thread](n9-thread://v1/thread)\n\n<n9-thread://v2/environment/thread:a%3A1>\n\n<a href="javascript:alert(1)">Unsafe</a>',
     ),
   );
   expect(tree.children[0]).toMatchObject({
@@ -259,7 +259,7 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
     children: [
       {
         tagName: "a",
-        properties: { href: "t4-thread://v1/thread" },
+        properties: { href: "n9-thread://v1/thread" },
         children: [{ type: "text", value: "Open thread" }],
       },
     ],
@@ -269,8 +269,8 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
     children: [
       {
         tagName: "a",
-        properties: { href: "t4-thread://v2/environment/thread:a%3A1" },
-        children: [{ type: "text", value: "t4-thread://v2/environment/thread:a%3A1" }],
+        properties: { href: "n9-thread://v2/environment/thread:a%3A1" },
+        children: [{ type: "text", value: "n9-thread://v2/environment/thread:a%3A1" }],
       },
     ],
   });
@@ -442,14 +442,14 @@ it("keeps backslashes that CommonMark would read as escapes in prose Windows pat
   const render = (markdown: string) => text(processor.runSync(processor.parse(markdown)) as Node);
 
   expect(
-    render(String.raw`Saved to C:\Users\me\.t4\_build and (C:\.scratch) and C:/work\.config.`),
-  ).toBe(String.raw`Saved to C:\Users\me\.t4\_build and (C:\.scratch) and C:/work\.config.`);
+    render(String.raw`Saved to C:\Users\me\.n9\_build and (C:\.scratch) and C:/work\.config.`),
+  ).toBe(String.raw`Saved to C:\Users\me\.n9\_build and (C:\.scratch) and C:/work\.config.`);
   expect(render(String.raw`Escaped C:\\Users\\me`)).toBe(String.raw`Escaped C:\\Users\\me`);
   expect(render(String.raw`See C:\x and \*this\* and Note:\*that\*.`)).toBe(
     String.raw`See C:\x and *this* and Note:*that*.`,
   );
-  expect(render(String.raw`${"`"}C:\me\.t4${"`"} and C:\me\.t4`)).toBe(
-    String.raw`<code>C:\me\.t4</code> and C:\me\.t4`,
+  expect(render(String.raw`${"`"}C:\me\.n9${"`"} and C:\me\.n9`)).toBe(
+    String.raw`<code>C:\me\.n9</code> and C:\me\.n9`,
   );
 });
 
@@ -633,7 +633,7 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
   "links complete absolute paths in prose and skips shortened ones (%s)",
   (_, plugins) => {
     const path =
-      "/tmp/claude-1000/-home-user--t4-worktrees-app-t4-abc123/session/scratchpad/notes.md";
+      "/tmp/claude-1000/-home-user--n9-worktrees-app-n9-abc123/session/scratchpad/notes.md";
     const processor = unified().use(remarkParse).use(plugins);
     const links = (markdown: string) => {
       const urls: string[] = [];
@@ -701,7 +701,7 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       "/Users/me/app.ts:42",
     ]);
     expect(
-      links("Config lives in /Users/me/Library/Application Support/T4/settings.json now."),
+      links("Config lives in /Users/me/Library/Application Support/N9/settings.json now."),
     ).toEqual([]);
     expect(links(`/chat/settings and https://example.com${path}`)).toEqual([
       `https://example.com${path}`,

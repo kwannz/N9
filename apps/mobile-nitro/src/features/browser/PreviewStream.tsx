@@ -12,7 +12,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
-import { copyText, t4Platform } from "../../platform/native.ts";
+import { copyText, n9Platform } from "../../platform/native.ts";
 import { usePreviewStreamAccess } from "../../state/preview.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -229,11 +229,11 @@ function PreviewStreamDocumentView(
   });
   // The calls run synchronously in the page, so picture in picture keeps the tap's activation.
   const command = (input: PreviewStreamInput) =>
-    run.current?.(`window.T4PreviewStream?.command(${JSON.stringify(input)});`);
+    run.current?.(`window.N9PreviewStream?.command(${JSON.stringify(input)});`);
   // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
   // this view, so the text can never type into another tab.
   const paste = () =>
-    void t4Platform()
+    void n9Platform()
       .pastedText()
       .then(
         (text) => {
@@ -250,7 +250,7 @@ function PreviewStreamDocumentView(
     if (!active.current || failed.current) return;
     failed.current = true;
     clearBootstrapTimer();
-    run.current?.("window.T4PreviewStream?.stop();");
+    run.current?.("window.N9PreviewStream?.stop();");
     handlers.current.onStreamingChange?.(false);
     setControl(null);
     handlers.current.onControl?.(null);
@@ -273,7 +273,7 @@ function PreviewStreamDocumentView(
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
-      run.current?.("window.T4PreviewStream?.stop();");
+      run.current?.("window.N9PreviewStream?.stop();");
       handlers.current.onStreamingChange?.(false);
       handlers.current.onControl?.(null);
     };
@@ -288,7 +288,7 @@ function PreviewStreamDocumentView(
   useImperativeHandle(ref, () => ({
     command,
     paste,
-    togglePictureInPicture: () => run.current?.("window.T4PreviewStream?.pictureInPicture();"),
+    togglePictureInPicture: () => run.current?.("window.N9PreviewStream?.pictureInPicture();"),
   }));
   const processTerminated = () => {
     if (!active.current || failed.current) return;

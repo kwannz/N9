@@ -5,7 +5,7 @@ import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-rende
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import {
   type DraftAttachment,
@@ -79,7 +79,7 @@ function localImageLoader(path: string): ImageLoader {
   const cached = localLoaders.get(path);
   if (cached !== undefined) return cached;
   if (localLoaders.size >= 200) localLoaders.delete(localLoaders.keys().next().value!);
-  const loader = new ImageLoader(() => t4Platform().readCacheFileBytes(path), {
+  const loader = new ImageLoader(() => n9Platform().readCacheFileBytes(path), {
     allowCaching: true,
   });
   localLoaders.set(path, loader);

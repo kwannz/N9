@@ -15,7 +15,7 @@ export interface ProcessStartModelSelection {
 
 const NO_DEDICATED_PLAN_MODE_DRIVERS: ReadonlySet<string> = new Set([
   "pi",
-  "t4",
+  "n9",
   "muse",
   "kiro",
   "fx",

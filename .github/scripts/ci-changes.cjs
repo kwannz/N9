@@ -21,14 +21,14 @@ const RUNS_EVERYTHING = [
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
-  [/^scripts\/lib\//, ["@n9tools/desktop", "@n9tools/mobile", "@n9tools/web", "t4"]],
+  [/^scripts\/lib\//, ["@n9tools/desktop", "@n9tools/mobile", "@n9tools/web", "n9"]],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
   [/^apps\/desktop\/gnome-extension\//, ["@n9tools/scripts"]],
   [/^native\/browser-secret\//, ["@n9tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@n9tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@n9tools/web", "@n9tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
-  [/^docs\/user\/t4-connect-troubleshooting\.md$/, ["t4"]],
+  [/^docs\/user\/n9-connect-troubleshooting\.md$/, ["n9"]],
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
   [/^apps\/mobile\/gt\.config\.json$/, ["@n9tools/mobile-nitro"]],
   [/^apps\/mobile\/src\/i18n\/translations\//, ["@n9tools/mobile-nitro"]],
@@ -37,9 +37,9 @@ const EXTRA_OWNERS = [
     /^apps\/mobile\/src\/features\/(browser\/preview-stream|devices\/device-stream)\.browser\.ts$/,
     ["@n9tools/mobile-nitro"],
   ],
-  [/^apps\/mobile\/modules\/(t4-highlights|t4-terminal)\//, ["@n9tools/mobile-nitro"]],
+  [/^apps\/mobile\/modules\/(n9-highlights|n9-terminal)\//, ["@n9tools/mobile-nitro"]],
   [
-    /^apps\/mobile\/modules\/t4-preview-tunnel\/ios\/T4SocksListener\.swift$/,
+    /^apps\/mobile\/modules\/n9-preview-tunnel\/ios\/N9SocksListener\.swift$/,
     ["@n9tools/mobile-nitro"],
   ],
 ];
@@ -48,18 +48,18 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
   // Evals import the server's source to test its real model-facing text.
-  "@n9tools/evals": ["t4"],
+  "@n9tools/evals": ["n9"],
   "@n9tools/provider-pi": ["@n9tools/client-runtime"],
   "@n9tools/scripts": [
     "@n9tools/desktop",
     "@n9tools/mobile",
     "@n9tools/web",
-    "t4",
+    "n9",
     "@n9tools/provider-cursor",
   ],
 };
 // The server bundles the web build without importing it.
-const BUILD_ONLY_DEPS = { t4: ["@n9tools/web"] };
+const BUILD_ONLY_DEPS = { n9: ["@n9tools/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
@@ -79,7 +79,7 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["t4", "@n9tools/web", "@n9tools/monorepo"]);
+const OWN_TEST_JOB = new Set(["n9", "@n9tools/web", "@n9tools/monorepo"]);
 
 function readWorkspace() {
   const patterns = [];
@@ -188,13 +188,13 @@ function decide(files, packages, full) {
   return {
     affected: [...affected].sort(),
     outputs: {
-      build: has("@n9tools/desktop") || has("t4") || has("@n9tools/web") || desktopLaunch,
+      build: has("@n9tools/desktop") || has("n9") || has("@n9tools/web") || desktopLaunch,
       desktop_launch: desktopLaunch,
       test: tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
       test_web: has("@n9tools/web"),
-      test_server: has("t4"),
+      test_server: has("n9"),
       rust: everything || rust,
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),

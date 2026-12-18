@@ -2,20 +2,20 @@ import { expect } from "e2e";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "Automatic routing keeps a base branch just created on the destination machine",
   WEB,
-  async ({ t4, app, screen, browser }) => {
+  async ({ n9, app, screen, browser }) => {
     const repository = {
       ".git/config": '[remote "origin"]\n\turl = https://github.com/scenario/demo.git\n',
-      "t4.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }),
+      "n9.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }),
     };
-    await t4.project("demo", repository);
+    await n9.project("demo", repository);
     const configure = (home: string, origin: string) =>
       runPromise(
         Effect.scoped(
@@ -30,7 +30,7 @@ test(
           }),
         ),
       );
-    await configure(T4_HOME, app.baseUrl ?? "");
+    await configure(N9_HOME, app.baseUrl ?? "");
     const second = makeState(SECOND_HOME);
     const server = startSecondServer(app.baseUrl ?? "");
     try {
@@ -62,7 +62,7 @@ test(
         ),
       );
 
-      await t4.open();
+      await n9.open();
       await screen
         .getByRole("combobox", /^Branch: (From )?main/)
         .first()

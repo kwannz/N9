@@ -65,7 +65,7 @@ export interface SshChildEnvironmentOptions {
   readonly authSecret?: string | null;
 }
 
-const SSH_ASKPASS_DIR_NAME = "t4code-ssh-askpass";
+const SSH_ASKPASS_DIR_NAME = "n9code-ssh-askpass";
 
 function joinSshAskpassPath(
   directory: string,
@@ -79,12 +79,12 @@ function joinSshAskpassPath(
 const ASKPASS_POSIX_SCRIPT = `#!/bin/sh
 # Invoked by ssh via SSH_ASKPASS when N9 re-runs ssh with a cached password
 # from the renderer's in-app prompt. We never expose a native dialog here - if
-# T4_SSH_AUTH_SECRET is missing, that's a caller bug and we fail loudly.
-if [ "\${T4_SSH_AUTH_SECRET+x}" = "x" ]; then
-  printf "%s\\n" "$T4_SSH_AUTH_SECRET"
+# N9_SSH_AUTH_SECRET is missing, that's a caller bug and we fail loudly.
+if [ "\${N9_SSH_AUTH_SECRET+x}" = "x" ]; then
+  printf "%s\\n" "$N9_SSH_AUTH_SECRET"
   exit 0
 fi
-printf 'N9 ssh-askpass invoked without T4_SSH_AUTH_SECRET.\\n' >&2
+printf 'N9 ssh-askpass invoked without N9_SSH_AUTH_SECRET.\\n' >&2
 exit 1
 `;
 
@@ -92,14 +92,14 @@ exit 1
 // directly; Cygwin/MSYS ssh (Git for Windows) execs ssh-askpass.sh through its own sh. Either
 // way ssh appends the prompt as a plain trailing argument, which the helpers never read.
 const ASKPASS_WINDOWS_NODE_SCRIPT = `// Invoked by ssh via SSH_ASKPASS when N9 re-runs ssh with a cached password
-// from the renderer's in-app prompt. Answers from T4_SSH_AUTH_SECRET only and
+// from the renderer's in-app prompt. Answers from N9_SSH_AUTH_SECRET only and
 // never reads its arguments; if the secret is missing, that's a caller bug and
 // we fail loudly.
-if ("T4_SSH_AUTH_SECRET" in process.env) {
-  process.stdout.write((process.env.T4_SSH_AUTH_SECRET || "") + "\\n");
+if ("N9_SSH_AUTH_SECRET" in process.env) {
+  process.stdout.write((process.env.N9_SSH_AUTH_SECRET || "") + "\\n");
   process.exit(0);
 }
-process.stderr.write("N9 ssh-askpass invoked without T4_SSH_AUTH_SECRET.\\n");
+process.stderr.write("N9 ssh-askpass invoked without N9_SSH_AUTH_SECRET.\\n");
 process.exit(1);
 `;
 
@@ -188,7 +188,7 @@ const ensureDefaultSshAskpassHelpers = Effect.fn("ssh/auth.ensureDefaultSshAskpa
       }
     }
     runtimeDirectory ??= yield* fs.realPath(
-      yield* fs.makeTempDirectory({ prefix: "t4code-ssh-runtime-" }),
+      yield* fs.makeTempDirectory({ prefix: "n9code-ssh-runtime-" }),
     );
     const helperPath = yield* ensureSshAskpassHelpers({
       directory: path.join(runtimeDirectory, SSH_ASKPASS_DIR_NAME),
@@ -238,7 +238,7 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
       : yield* ensureSshAskpassHelpers({ directory: input.askpassDirectory });
 
   const authSecretEnv =
-    input.authSecret === undefined ? {} : { T4_SSH_AUTH_SECRET: input.authSecret ?? "" };
+    input.authSecret === undefined ? {} : { N9_SSH_AUTH_SECRET: input.authSecret ?? "" };
 
   if (platform === "win32") {
     if (!(yield* isWin32OpenSsh())) {
@@ -250,7 +250,7 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
       };
     }
     // Win32-OpenSSH uses a value that starts with a quote as the command line as written; an
-    // unquoted one is split after a lower-case ".exe" only. The single-executable t4.exe ignores
+    // unquoted one is split after a lower-case ".exe" only. The single-executable n9.exe ignores
     // a script argument, so it loads the helper through NODE_OPTIONS instead.
     const execPath = yield* HostProcess.ExecutablePath;
     const preload = (yield* HostProcess.IsExecutable)
@@ -271,7 +271,7 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
     SSH_ASKPASS: helperPath,
     SSH_ASKPASS_REQUIRE: "force",
     ...authSecretEnv,
-    ...(baseEnv.DISPLAY || hostDisplay ? {} : { DISPLAY: "t4code" }),
+    ...(baseEnv.DISPLAY || hostDisplay ? {} : { DISPLAY: "n9code" }),
   };
 });
 

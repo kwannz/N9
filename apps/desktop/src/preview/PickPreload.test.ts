@@ -128,7 +128,7 @@ it("keeps the tool while typing a tool key in the comment", () => {
   expect(shadowRoot.activeElement).toBe(comment);
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
-  expect(document.documentElement.getAttribute("data-t4code-annotation-tool")).toBe("select");
+  expect(document.documentElement.getAttribute("data-n9code-annotation-tool")).toBe("select");
   element.remove();
 });
 

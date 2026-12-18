@@ -18,7 +18,7 @@ export function Notice(props: {
 }) {
   const gt = useGT();
   const danger = props.tone === "danger";
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
@@ -46,7 +46,7 @@ export function Notice(props: {
         className={cn(
           "min-w-0 flex-1",
           danger ? "text-danger-foreground" : "text-foreground",
-          !props.floating && "font-t4-medium",
+          !props.floating && "font-n9-medium",
         )}
       >
         {props.message}

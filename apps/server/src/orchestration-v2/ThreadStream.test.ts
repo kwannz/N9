@@ -349,7 +349,7 @@ describe("compact bounded snapshots", () => {
           parentCheckpointId: null,
           ordinalWithinScope: 1,
           appRunOrdinal: 1,
-          ref: CheckpointRef.make("refs/t3/checkpoints/stream"),
+          ref: CheckpointRef.make("refs/n9/checkpoints/stream"),
           status: "ready",
           files: checkpointFiles,
           capturedAt: NOW,
@@ -824,7 +824,7 @@ describe("withLiveTextDeltas", () => {
         const t1 = atMs(50);
         const t2 = atMs(100);
         const t3 = atMs(150);
-        const t4 = atMs(200);
+        const n9 = atMs(200);
         const t5 = atMs(250);
         const batches: Array<ReadonlyArray<OrchestrationV2ThreadStreamItem>> = [
           // Initial chunk.
@@ -870,13 +870,13 @@ describe("withLiveTextDeltas", () => {
           [
             eventItem(7, {
               type: "message.updated",
-              occurredAt: t4,
-              payload: messagePayload("Hi there! More", { updatedAt: t4 }),
+              occurredAt: n9,
+              payload: messagePayload("Hi there! More", { updatedAt: n9 }),
             }),
             eventItem(8, {
               type: "turn-item.updated",
-              occurredAt: t4,
-              payload: replyItemPayload("Hi there! More", { phase: "final_answer", updatedAt: t4 }),
+              occurredAt: n9,
+              payload: replyItemPayload("Hi there! More", { phase: "final_answer", updatedAt: n9 }),
             }),
           ],
           // Terminal interrupted status: message completes via done:true, turn-item falls back with deduped text.

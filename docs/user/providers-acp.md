@@ -11,7 +11,7 @@ N9 negotiates ACP v2 preview when supported and falls back to ACP v1 automatical
 
 ## Installation and updates
 
-Registry agents run on your N9 server (including when accessed remotely) and install under `<t4-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. N9 checks for Registry updates in the background and installs them on the next provider refresh. Set **Executable override** to use your own local binary instead.
+Registry agents run on your N9 server (including when accessed remotely) and install under `<n9-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. N9 checks for Registry updates in the background and installs them on the next provider refresh. Set **Executable override** to use your own local binary instead.
 
 ## Sign in
 

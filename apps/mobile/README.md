@@ -37,18 +37,18 @@ and reuses a matching client. Otherwise it installs the build for that fingerpri
 `~/.cache/n9/native-clients/artifacts`, then the shared task cache, and builds only when
 neither has it. A build runs in the `Mobile Dev Client` workflow (Blacksmith runners with warm
 Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on
-`pingdotgg/t4code` and HEAD is pushed; the helper waits for the client in the shared cache.
-Otherwise, or when HEAD lacks your native edits or `T4_NATIVE_CLIENT_BUILD=local` is set, it builds
+`pingdotgg/n9code` and HEAD is pushed; the helper waits for the client in the shared cache.
+Otherwise, or when HEAD lacks your native edits or `N9_NATIVE_CLIENT_BUILD=local` is set, it builds
 on this machine. Main's client is built there on every native change, so most checkouts hit. One
 iOS simulator build serves every iPhone and iPad simulator, and one APK per ABI (x86_64 or
 arm64-v8a) serves every emulator and phone of that ABI. Build output goes to the log file it prints
-(`T4_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when your task-cache login
-(`bash infra/task-cache/install.sh`) can write. `T4_NATIVE_CLIENT_CACHE=read` skips the upload and
+(`N9_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when your task-cache login
+(`bash infra/task-cache/install.sh`) can write. `N9_NATIVE_CLIENT_CACHE=read` skips the upload and
 `off` skips the shared cache. Physical iPhones still use `vp run ios:dev`.
 
 A machine that must never build native clients (one short on memory, or shared with other work)
-can make this helper remote-only: create an empty `~/.config/t4-task-cache/remote-only` file, or set
-`T4_NATIVE_CLIENT_BUILD=remote`. The file wins over `T4_NATIVE_CLIENT_BUILD=local`, and a file the
+can make this helper remote-only: create an empty `~/.config/n9-task-cache/remote-only` file, or set
+`N9_NATIVE_CLIENT_BUILD=remote`. The file wins over `N9_NATIVE_CLIENT_BUILD=local`, and a file the
 helper cannot check counts as present. It still uses installed clients, local and shared cache hits,
 and Blacksmith builds (which need the task-cache login and a `gh` that may dispatch the workflow).
 When those miss, it fails with the next steps instead of building here or on EAS. Running
@@ -100,8 +100,8 @@ reduced-capability local build. Personal Team builds omit the widget and share e
 entitlement, and native Sign in with Apple entitlement; builds without this opt-in are unchanged.
 
 ```bash
-T4CODE_IOS_PERSONAL_TEAM=1 \
-T4CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.n9.dev \
+N9CODE_IOS_PERSONAL_TEAM=1 \
+N9CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.n9.dev \
 vp run ios:dev
 ```
 
@@ -114,8 +114,8 @@ vp run ios:release
 The Personal Team equivalent also needs a unique bundle identifier:
 
 ```bash
-T4CODE_IOS_PERSONAL_TEAM=1 \
-T4CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.n9 \
+N9CODE_IOS_PERSONAL_TEAM=1 \
+N9CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.n9 \
 vp run ios:release
 ```
 
@@ -146,8 +146,8 @@ Preview and production variants use Expo fingerprinting so OTA updates only reac
 
 The development variant uses `appVersion` to avoid recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can override either default. If you distribute a custom Release build with the development identity and publish OTA updates to it, set `MOBILE_VERSION_POLICY=fingerprint` for both its build and updates. Changing the runtime policy requires a native rebuild for OTA matching; an existing dev client can still load local Metro bundles.
 
-For preview or production EAS environments, set `T4CODE_CLERK_PUBLISHABLE_KEY`,
-`T4CODE_CLERK_JWT_TEMPLATE`, and `T4CODE_RELAY_URL`
+For preview or production EAS environments, set `N9CODE_CLERK_PUBLISHABLE_KEY`,
+`N9CODE_CLERK_JWT_TEMPLATE`, and `N9CODE_RELAY_URL`
 as EAS environment variables. Expo config maps the canonical values into the mobile build.
 
 Create a PR preview dev-client build manually:

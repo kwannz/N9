@@ -3,19 +3,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t4.ts";
+import { makeState, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "The worktree checklist excludes a repository that has no commits",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     const folder = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const workspaces = path.join(T4_HOME, "workspaces");
+        const workspaces = path.join(N9_HOME, "workspaces");
         yield* fs.makeDirectory(workspaces, { recursive: true });
         const folder = yield* fs.makeTempDirectory({ directory: workspaces, prefix: "services-" });
         const api = path.join(folder, "api");
@@ -23,7 +23,7 @@ test(
         yield* fs.makeDirectory(api);
         yield* fs.makeDirectory(scratch);
         yield* fs.writeFileString(
-          path.join(folder, "t4.json"),
+          path.join(folder, "n9.json"),
           '{"defaultThreadEnvMode":"worktree"}',
         );
         yield* run("git", ["init", "--quiet", "--initial-branch=main"], { cwd: api });
@@ -46,12 +46,12 @@ test(
         return folder;
       }),
     );
-    const added = await runPromise(makeState(T4_HOME).cli(["project", "add", folder]));
+    const added = await runPromise(makeState(N9_HOME).cli(["project", "add", folder]));
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!projectId) throw new Error("The fixture project was not added.");
-    t4.trackProject(projectId);
+    n9.trackProject(projectId);
 
-    await t4.open();
+    await n9.open();
     await screen.getByRole("button", /^Repositories in the new worktree/).click();
     await screen.getByRole("menuitemcheckbox", "api").waitFor();
     await app.screenshot("default-repositories");

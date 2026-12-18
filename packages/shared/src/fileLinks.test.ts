@@ -55,8 +55,8 @@ describe("fileLinkLabelParts", () => {
 describe("parseFileUrlHref", () => {
   it.each([
     [
-      "file:///D:/Programme/t4code/OpenInPicker.tsx#L69",
-      "D:/Programme/t4code/OpenInPicker.tsx",
+      "file:///D:/Programme/n9code/OpenInPicker.tsx#L69",
+      "D:/Programme/n9code/OpenInPicker.tsx",
       "#L69",
     ],
     ["file://localhost/home/me/notes.md", "/home/me/notes.md", ""],

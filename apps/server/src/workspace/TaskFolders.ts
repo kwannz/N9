@@ -18,7 +18,7 @@ import {
   type VcsCreateWorktreeResult,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
-  T4_PROJECT_FILE_NAME,
+  PROJECT_FILE_NAME,
 } from "@n9tools/contracts";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@n9tools/shared/path";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
@@ -26,7 +26,7 @@ import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { windowsSystem32Path } from "@n9tools/shared/windowsSystem";
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
-import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
+import { parseN9ProjectFile } from "@n9tools/shared/n9ProjectFile";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -261,12 +261,12 @@ export class TaskFolders extends Context.Service<
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
     }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
-    /** The project's layout commands as its `t4.json` holds them now, and whether each is approved. */
+    /** The project's layout commands as its `n9.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
     ) => Effect.Effect<WorkspaceLayoutCommandsResult, TaskFolderError>;
   }
->()("t4/workspace/TaskFolders") {}
+>()("n9/workspace/TaskFolders") {}
 
 const isTaskFolderError = Schema.is(TaskFolderError);
 
@@ -330,7 +330,7 @@ export const projectCommandsForAgent = (
 };
 
 /** Only `layoutCommand` makes one, so nothing runs that was not checked there. */
-const cleared: unique symbol = Symbol("t4/workspace/TaskFolders/cleared");
+const cleared: unique symbol = Symbol("n9/workspace/TaskFolders/cleared");
 interface ClearedLayoutCommand {
   readonly [cleared]: true;
   readonly text: string;
@@ -341,7 +341,7 @@ interface ClearedLayoutCommand {
 }
 
 const layoutRefusedDetail = (refusal: string) =>
-  `This project lays out its worktrees with its own command (worktreeLayout in ${T4_PROJECT_FILE_NAME}), ${refusal}`;
+  `This project lays out its worktrees with its own command (worktreeLayout in ${PROJECT_FILE_NAME}), ${refusal}`;
 
 /**
  * The bindings whose path is `worktreePath` or inside it, as written or once both sides are
@@ -492,11 +492,11 @@ const make = Effect.gen(function* () {
     (cause: unknown): TaskFolderError =>
       new TaskFolderError({ operation, detail: `${prefix}: ${failureDetail(cause)}`, cause });
 
-  // A project that lays its own thread folder out says so in its `t4.json`.
+  // A project that lays its own thread folder out says so in its project file.
   const projectFile = (projectRoot: string) =>
-    fileSystem.readFileString(path.join(projectRoot, T4_PROJECT_FILE_NAME)).pipe(
-      Effect.map(parseT4ProjectFile),
+    fileSystem.readFileString(path.join(projectRoot, PROJECT_FILE_NAME)).pipe(
       Effect.orElseSucceed(() => null),
+      Effect.map((contents) => (contents === null ? null : parseN9ProjectFile(contents))),
     );
   const worktreeLayout = (projectRoot: string) =>
     projectFile(projectRoot).pipe(Effect.map((config) => config?.worktreeLayout ?? null));
@@ -598,12 +598,12 @@ const make = Effect.gen(function* () {
               ...hostEnvironment,
               // A `GIT_DIR` the server inherited would point the command's Git at another repository.
               ...VcsProcess.unsetInheritedRepositoryEnv(hostEnvironment, hostPlatform),
-              T4_PROJECT_ROOT: taskFolder.projectRoot,
-              T4_WORKTREE_ROOT: taskFolder.root,
-              T4_WORKTREE_PROJECT_PATH: taskFolder.projectPath,
-              T4_WORKTREE_BRANCH: branch,
-              T4_WORKTREE_BASE: baseBranch ?? "",
-              T4_WORKTREE_REPOSITORIES: repositories.join("\n"),
+              N9_PROJECT_ROOT: taskFolder.projectRoot,
+              N9_WORKTREE_ROOT: taskFolder.root,
+              N9_WORKTREE_PROJECT_PATH: taskFolder.projectPath,
+              N9_WORKTREE_BRANCH: branch,
+              N9_WORKTREE_BASE: baseBranch ?? "",
+              N9_WORKTREE_REPOSITORIES: repositories.join("\n"),
             },
             timeoutMs: LAYOUT_COMMAND_TIMEOUT_MS,
           })

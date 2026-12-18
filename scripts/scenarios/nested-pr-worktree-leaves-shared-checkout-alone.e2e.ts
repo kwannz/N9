@@ -1,17 +1,17 @@
 import { writeFakeCli } from "@n9tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t4.ts";
+import { makeState, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "Worktree checkout from a nested project leaves the shared checkout alone",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const project = await t4.project("monorepo", {
+  async ({ n9, app, browser, screen }) => {
+    const project = await n9.project("monorepo", {
       "package/README.md": "The package is a project inside the monorepo.\n",
-      "package/t4.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+      "package/n9.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const nested = `${project}/package`;
     const upstream = `${project}-upstream.git`;
@@ -54,7 +54,7 @@ test(
       target_branch: "main",
     };
     writeFakeCli({
-      directory: `${T4_HOME}/bin`,
+      directory: `${N9_HOME}/bin`,
       name: "glab",
       source: `
         const [command, subcommand] = process.argv.slice(2);
@@ -63,20 +63,20 @@ test(
       `,
     });
     const added = await runPromise(
-      makeState(T4_HOME).cli(["project", "add", nested, "--title", "Nested package"]),
+      makeState(N9_HOME).cli(["project", "add", nested, "--title", "Nested package"]),
     );
     const nestedProjectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!nestedProjectId) throw new Error("The nested project was not added.");
-    t4.trackProject(nestedProjectId);
+    n9.trackProject(nestedProjectId);
 
     // Repository grouping folds the nested project into the monorepo's picker row.
     await browser.addInitScript(() => {
       localStorage.setItem(
-        "t4code:client-settings:v1",
+        "n9code:client-settings:v1",
         JSON.stringify({ language: "en", sidebarProjectGroupingMode: "separate" }),
       );
     });
-    await t4.open("/");
+    await n9.open("/");
     const projectPicker = browser.locator("[data-draft-project-trigger]");
     await projectPicker.tap();
     await screen.getByRole("option", "Nested package", { exact: true }).tap();

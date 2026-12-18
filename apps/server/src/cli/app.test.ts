@@ -135,9 +135,9 @@ const withTempDirectory = <A, E, R>(
     (root) => Effect.promise(() => NodeFSP.rm(root, { recursive: true, force: true })),
   );
 
-describe("t4 server command safety", () => {
+describe("n9 server command safety", () => {
   it.effect("rejects unknown command words without creating a home or project", () =>
-    withTempDirectory("t4-cli-unknown-", (root) =>
+    withTempDirectory("n9-cli-unknown-", (root) =>
       Effect.gen(function* () {
         const baseDir = NodePath.join(root, "home");
         for (const word of [
@@ -169,14 +169,14 @@ describe("n9 app", () => {
         const platform = yield* HostProcess.Platform;
         if (platform === "win32") return;
         yield* withTempDirectory(
-          "t4-app-unsafe-",
+          "n9-app-unsafe-",
           (root) =>
             Effect.gen(function* () {
               yield* Effect.acquireRelease(
                 Effect.sync(() => setProcessEnv("TMPDIR", root)),
                 (restore) => Effect.sync(restore),
               );
-              const baseDir = NodePath.join(root, ".t4");
+              const baseDir = NodePath.join(root, ".n9");
               const userId = yield* HostProcess.UserId;
               assert(userId !== undefined);
               const expectedUserId =
@@ -209,16 +209,16 @@ describe("n9 app", () => {
       }),
   );
 
-  it.effect("uses T4CODE_HOME or --base-dir and sends the default or explicit path", () =>
-    withTempDirectory("t4-app-command-test-", (root) =>
+  it.effect("uses N9CODE_HOME or --base-dir and sends the default or explicit path", () =>
+    withTempDirectory("n9-app-command-test-", (root) =>
       Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "t4-home");
+        const baseDir = NodePath.join(root, "n9-home");
         const explicitPath = NodePath.join(root, "project");
         const platform = yield* HostProcess.Platform;
         const workingDirectory = yield* HostProcess.WorkingDirectory;
         const desktop = yield* fakeDesktop({ baseDir });
 
-        yield* runCli(["app"], { T4CODE_HOME: baseDir });
+        yield* runCli(["app"], { N9CODE_HOME: baseDir });
         yield* runCli(["app", explicitPath, "--base-dir", baseDir]);
 
         expect(desktop.received.map((request) => request.workspaceRoot)).toEqual([

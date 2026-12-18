@@ -98,7 +98,7 @@ function QuestionCard(props: {
     <Card tone="input">
       {props.inline === true ? null : (
         <View className="flex-row items-center gap-2">
-          <Text className="font-t4-medium text-xs text-warning-foreground">
+          <Text className="font-n9-medium text-xs text-warning-foreground">
             {gt({ context: "workflow run status: it waits on a person" })`Needs you`}
           </Text>
           <Text className="text-xs text-foreground-muted">
@@ -111,7 +111,7 @@ function QuestionCard(props: {
           </Text>
         </View>
       )}
-      <Text className="font-t4-medium text-base text-foreground">{view.title}</Text>
+      <Text className="font-n9-medium text-base text-foreground">{view.title}</Text>
       {view.body === null ? null : (
         <Text className="text-sm text-foreground-secondary">{plain(view.body)}</Text>
       )}
@@ -279,7 +279,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
   const pause = (
     <Card tone="failed">
-      <Text className="font-t4-medium text-sm text-danger-foreground">
+      <Text className="font-n9-medium text-sm text-danger-foreground">
         {gt({ context: "workflow run status" })`Paused`}
       </Text>
       <Text className="text-sm text-foreground">{run.detail ?? gt`A step failed.`}</Text>
@@ -319,8 +319,8 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     >
       <View className="gap-1 px-1">
         <View className="flex-row items-start gap-3">
-          <Text className="min-w-0 flex-1 font-t4-bold text-lg text-foreground">{run.title}</Text>
-          <Text className={cn("font-t4-medium text-sm", WORKFLOW_TONE_CLASS[state.tone])}>
+          <Text className="min-w-0 flex-1 font-n9-bold text-lg text-foreground">{run.title}</Text>
+          <Text className={cn("font-n9-medium text-sm", WORKFLOW_TONE_CLASS[state.tone])}>
             {state.word}
           </Text>
         </View>

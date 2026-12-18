@@ -1,7 +1,7 @@
 import type { AesGcmProvider } from "@n9tools/client-runtime/e2ee";
 import { nobleAesGcm } from "@n9tools/shared/remoteE2ee/session";
 
-/** The synchronous AES-GCM functions of the `T4NativeControls` module (CryptoKit / javax.crypto). */
+/** The synchronous AES-GCM functions of the `N9NativeControls` module (CryptoKit / javax.crypto). */
 export interface NativeAesGcm {
   aesGcmSeal(key: Uint8Array, iv: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Uint8Array;
   aesGcmOpen(
@@ -22,7 +22,7 @@ const view = (bytes: Uint8Array) => {
 const probe = () => ({
   key: view(Uint8Array.from({ length: 32 }, (_, index) => index)),
   iv: view(Uint8Array.from({ length: 12 }, (_, index) => 0xa0 + index)),
-  aad: view(new TextEncoder().encode("t4")),
+  aad: view(new TextEncoder().encode("n9")),
   plaintext: view(new TextEncoder().encode("hello e2ee")),
 });
 

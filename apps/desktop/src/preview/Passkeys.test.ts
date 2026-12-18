@@ -64,7 +64,7 @@ const makeGuest = (origin = "https://accounts.example.com") => {
   return { guest: guest as unknown as Electron.WebContents, mainFrame, handlers, state, call };
 };
 
-const bridgeLayer = layerFor({ t4codeWebAuthn: { browserPasskeys: true } });
+const bridgeLayer = layerFor({ n9codeWebAuthn: { browserPasskeys: true } });
 
 const attestationObject = (authData: ReadonlyArray<number>) => {
   const text = (value: string) => [0x60 + value.length, ...Buffer.from(value)];
@@ -274,7 +274,7 @@ describe("PreviewPasskeys", () => {
       const entitled = yield* PreviewPasskeys.PreviewPasskeys.pipe(
         Effect.provide(
           layerFor({
-            t4codeWebAuthn: {
+            n9codeWebAuthn: {
               touchIdKeychainAccessGroup: "ABC1234567.com.n9tools.n9.webauthn",
               browserPasskeys: false,
             },
@@ -293,7 +293,7 @@ describe("PreviewPasskeys", () => {
       const unpackaged = yield* PreviewPasskeys.PreviewPasskeys.pipe(
         Effect.provide(
           layerFor(
-            { t4codeWebAuthn: { touchIdKeychainAccessGroup: "X", browserPasskeys: true } },
+            { n9codeWebAuthn: { touchIdKeychainAccessGroup: "X", browserPasskeys: true } },
             false,
           ),
         ),

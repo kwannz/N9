@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import { relayResourceNameForStage } from "./deploymentConfig.ts";
 
 const RUNBOOK_URL =
-  "https://github.com/pingdotgg/t4code/blob/main/docs/operations/05_relay-observability.md#alerts";
+  "https://github.com/pingdotgg/n9code/blob/main/docs/operations/05_relay-observability.md#alerts";
 
 const LINK_ROUTE = `"/v1/client/environment-links"`;
 const TUNNEL_ROUTES = `"/v1/environments/:environmentId/tunnel", "/v1/environments/:environmentId/tunnel/recovery"`;
@@ -303,7 +303,7 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
   const source = `['${dataset}']`;
   const linkRequests = `${source}\n| where kind == "server" and ['attributes.http.request.method'] == "POST" and ['attributes.http.route'] == ${LINK_ROUTE}`;
   const tunnelRequests = `${source}\n| where kind == "server" and ['attributes.http.request.method'] == "POST" and ['attributes.http.route'] in (${TUNNEL_ROUTES})`;
-  const clientConnections = `${source}\n| where name == "relay.connection.attempt" and error != true\n| extend surface = tostring(['resource.custom']['t4.client.surface'])\n| where isnotempty(surface)`;
+  const clientConnections = `${source}\n| where name == "relay.connection.attempt" and error != true\n| extend surface = tostring(['resource.custom']['n9.client.surface'])\n| where isnotempty(surface)`;
   return [
     timeSeries(
       "traffic",
@@ -393,7 +393,7 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
     timeSeries(
       "connect-outcomes",
       "Connecting: attempts by outcome",
-      `${source}\n| where name == "relay.connection.attempt" and isnotempty(['resource.custom']['t4.client.surface'])\n| summarize connected = countif(error != true), failed = countif(error == true) by bin_auto(_time)`,
+      `${source}\n| where name == "relay.connection.attempt" and isnotempty(['resource.custom']['n9.client.surface'])\n| summarize connected = countif(error != true), failed = countif(error == true) by bin_auto(_time)`,
     ),
     {
       id: "connect-phases",
@@ -404,13 +404,13 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
         // address before falling back to the relay is the slowest step.
         apl: [
           source,
-          `| where isnotempty(['resource.custom']['t4.client.surface'])`,
+          `| where isnotempty(['resource.custom']['n9.client.surface'])`,
           `| extend url = tostring(['attributes.url.full'])`,
           `| extend phase = case(`,
           `    name == "ConnectionDriver.checkRoute", "0. Direct route check, before any relay fallback",`,
           `    name == "relay.connection.cloudSessionToken.resolve", "1. Clerk session token",`,
           `    name == "clientRuntime.managedRelay.exchangeAccessToken", "2. Relay token exchange",`,
-          `    kind == "client" and url startswith "https://relay.t4.codes/v1/environments/" and url endswith "/connect", "3. Relay connect, minting a host credential",`,
+          `    kind == "client" and url startswith "https://relay.n9.codes/v1/environments/" and url endswith "/connect", "3. Relay connect, minting a host credential",`,
           `    name == "environment.authorization.descriptor", "4. Host descriptor",`,
           `    name == "environment.authorization.accessToken.exchange", "5. Host token exchange",`,
           `    name == "clientRuntime.connection.remote.createDpopSocketUrl", "6. Socket ticket",`,
@@ -472,7 +472,7 @@ export const RelayMonitoring = Effect.fn("RelayMonitoring")(function* (traces: A
     dashboard: Output.map(traces.name, (dataset) => {
       const charts = relayDashboardCharts(dataset);
       return {
-        name: relayResourceNameForStage("t4-code-relay-health", stage),
+        name: relayResourceNameForStage("n9-code-relay-health", stage),
         // Shared with the whole org. An empty owner only means that for API
         // tokens; deploys with a personal token would make it private.
         owner: "X-AXIOM-EVERYONE",

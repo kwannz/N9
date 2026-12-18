@@ -116,7 +116,7 @@ function PairingForm({
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
   const mountedRef = useRef(true);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -287,7 +287,7 @@ function PairingForm({
           />
 
           <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t4-medium text-foreground-muted">
+            <Text className="px-4 text-sm font-n9-medium text-foreground-muted">
               {gt`Or enter the address and code`}
             </Text>
             <View
@@ -330,7 +330,7 @@ function PairingForm({
             </Text>
           </View>
 
-          {account === "signed-in" ? <T4ConnectSection /> : null}
+          {account === "signed-in" ? <N9ConnectSection /> : null}
           {!signInFirst ? signIn : null}
         </View>
       </ScrollView>
@@ -430,7 +430,7 @@ function PairingScanCard(props: {
                 weight="light"
               />
               <Text
-                className={cn("font-t4-medium text-sm", light ? "text-black/70" : "text-white/80")}
+                className={cn("font-n9-medium text-sm", light ? "text-black/70" : "text-white/80")}
               >
                 <T>Tap to scan</T>
               </Text>
@@ -445,7 +445,7 @@ function PairingScanCard(props: {
   );
 }
 
-function T4ConnectSection() {
+function N9ConnectSection() {
   const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
     useRemoteConnections();
   const { connectedCloudEnvironments } = splitEnvironmentSections({
@@ -455,7 +455,7 @@ function T4ConnectSection() {
 
   return (
     <View collapsable={false} className="gap-2">
-      <Text className="px-4 text-sm font-t4-medium text-foreground-muted">
+      <Text className="px-4 text-sm font-n9-medium text-foreground-muted">
         <T>Or use the managed relay</T>
       </Text>
       <CloudEnvironmentRows

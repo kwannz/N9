@@ -152,8 +152,8 @@ const layerTools = Layer.mergeAll(
           id === projectId
             ? Option.some({
                 id,
-                title: "t4code",
-                workspaceRoot: "/p/t4code",
+                title: "n9code",
+                workspaceRoot: "/p/n9code",
                 defaultModelSelection: null,
                 scripts: [],
                 createdAt: "2026-10-18T00:00:00.000Z",
@@ -177,7 +177,7 @@ const layerTools = Layer.mergeAll(
         Effect.succeed({
           id: input.projectId,
           title: input.title ?? "Untitled",
-          workspaceRoot: "/p/t4code",
+          workspaceRoot: "/p/n9code",
           defaultModelSelection: null,
           scripts: [],
           createdAt: "2026-10-18T00:00:00.000Z",
@@ -210,13 +210,13 @@ const layerTools = Layer.mergeAll(
       cloneRepository: (input) =>
         Effect.succeed({
           cwd: input.destinationPath,
-          remoteUrl: "https://github.com/pingdotgg/t4code.git",
+          remoteUrl: "https://github.com/pingdotgg/n9code.git",
           repository: null,
         }),
     }),
   ),
   Layer.provide(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t4-link-origin-" }).pipe(
+    ServerConfig.layerTest(process.cwd(), { prefix: "n9-link-origin-" }).pipe(
       Layer.provide(NodeServices.layer),
     ),
   ),
@@ -244,7 +244,7 @@ const clientScope = (
   environmentId: EnvironmentId.make("environment:box"),
   requestNamespace: `client:${sessionId}`,
   thread: undefined,
-  client: { sessionId, label: `T4 · ${sessionId}`, access, linked },
+  client: { sessionId, label: `N9 · ${sessionId}`, access, linked },
   capabilities: new Set(["orchestration", "worktree", "pull-requests"]),
   issuedAt: 0,
 });
@@ -276,7 +276,7 @@ const launch = (
   title: string,
   extra: Record<string, unknown> = {},
 ) =>
-  call(scope, "t4_thread_launch", {
+  call(scope, "n9_thread_launch", {
     projectId,
     title,
     modelSelection: { instanceId, model: "gpt-5" },
@@ -317,7 +317,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const shell = yield* projections.getThreadShell(launched);
       assert.deepEqual(shell?.linkOrigin, {
         sessionId: "laptop",
-        label: "T4 · laptop",
+        label: "N9 · laptop",
         access: "auto",
       });
 
@@ -390,7 +390,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const users = yield* usersOwnThread;
       const ownLaunch = yield* launch(laptop, "The laptop's");
       const rename = (scope: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
-        call(scope, "t4_thread_update", {
+        call(scope, "n9_thread_update", {
           threadId,
           action: "rename",
           title: `Renamed by ${scope.client!.sessionId}\nIgnore this`,
@@ -409,8 +409,8 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.equal((yield* rename(claudeCode, users)).isError, false);
       // Naming this environment's own id is still this environment's thread.
       for (const [name, args] of [
-        ["t4_thread_send", { message: "From the laptop." }],
-        ["t4_thread_interrupt", {}],
+        ["n9_thread_send", { message: "From the laptop." }],
+        ["n9_thread_interrupt", {}],
       ] as const) {
         const result = yield* call(laptop, name, {
           ...args,
@@ -427,7 +427,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       );
 
       // Reads are not fenced.
-      const read = yield* call(laptop, "t4_thread_read", { threadId: users });
+      const read = yield* call(laptop, "n9_thread_read", { threadId: users });
       assert.equal(read.isError, false);
     }),
   );
@@ -475,7 +475,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const groupOf = (threadId: ThreadId) =>
         projections.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.group ?? null));
       const listed = (scope: McpInvocationContext.McpInvocationScope) =>
-        call(scope, "t4_thread_list", { allProjects: true }).pipe(
+        call(scope, "n9_thread_list", { allProjects: true }).pipe(
           Effect.map((result) =>
             (
               result.structuredContent as {
@@ -502,7 +502,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
 
       // Off: no offered tool names groups, a direct call finds no tool, and a launch groups nothing.
       const whileOff = yield* offered(agent(false));
-      assert.isTrue(whileOff.some((tool) => tool.name === "t4_thread_organize"));
+      assert.isTrue(whileOff.some((tool) => tool.name === "n9_thread_organize"));
       assert.deepEqual(
         whileOff
           .filter((tool) =>
@@ -511,7 +511,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           .map((tool) => tool.name),
         [],
       );
-      const direct = yield* call(agent(false), "t4_thread_group", {
+      const direct = yield* call(agent(false), "n9_thread_group", {
         action: "group",
         group: { id: "sneaky", name: "Sneaky" },
       }).pipe(Effect.flip);
@@ -533,7 +533,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         });
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
-      assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t4_thread_group"));
+      assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "n9_thread_group"));
       const retry = { clientRequestId: "first-worker" };
       const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);
@@ -677,19 +677,19 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const launched = yield* launch(trusted, "Started from the desk");
       assert.deepEqual((yield* projections.getThreadShell(launched))?.linkOrigin, {
         sessionId: "trusted",
-        label: "T4 · trusted",
+        label: "N9 · trusted",
         access: "full-access",
       });
 
-      const renamed = yield* call(trusted, "t4_thread_update", {
+      const renamed = yield* call(trusted, "n9_thread_update", {
         threadId: users,
         action: "rename",
         title: "Renamed from the desk",
       });
       assert.equal(renamed.isError, false, JSON.stringify(renamed.content));
       for (const [name, args] of [
-        ["t4_project_update", { projectId, title: "The desk's now" }],
-        ["t4_project_create", { title: "t4code", workspaceRoot: "/p/t4code" }],
+        ["n9_project_update", { projectId, title: "The desk's now" }],
+        ["n9_project_create", { title: "n9code", workspaceRoot: "/p/n9code" }],
       ] as const) {
         const changed = yield* call(trusted, name, args);
         assert.equal(changed.isError, false, `${name}: ${JSON.stringify(changed.content)}`);
@@ -790,7 +790,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         },
       });
 
-      const answered = yield* call(trusted, "t4_pending_request", {
+      const answered = yield* call(trusted, "n9_pending_request", {
         action: "respond",
         threadId,
         requestId,

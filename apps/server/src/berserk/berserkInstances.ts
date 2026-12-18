@@ -1,6 +1,6 @@
 // 职责：把 BerserkAPI 网关的「地址 + N9 Key + 模型 + 可选 CA 文件」纯映射成提供方实例，并给出合并、停用与回读规则。
 // 边界：纯函数，不触网络、文件与设置存储；BerserkAccount 负责取数与落盘。
-// 不变量：只写 berserk-t4 / berserk-codex / berserk-claude（与 noexp-* 及用户自建 id 不相交）；前两个走 `/v1`，
+// 不变量：只写 berserkapi-n9 / berserkapi-codex / berserkapi-claude（与 noexp-*、berserk-* 及用户自建 id 不相交）；前两个走 `/v1`，
 // Claude Code 走 `<origin>/anthropic`；N9 Harness 恒排第一；重复合并幂等；唯一密钥是 N9 Key；CA 只以文件路径进入环境变量。
 import {
   BERSERK_HARNESS_INSTANCE_ID,
@@ -31,12 +31,12 @@ export const BERSERK_FALLBACK_MODELS: ReadonlyArray<DiscoveredRelayModel> = [
 
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const CODEX = ProviderDriverKind.make("codex");
-const T4 = ProviderDriverKind.make("t4");
+const N9 = ProviderDriverKind.make("n9");
 
 export const BERSERK_INSTANCE_IDS = {
   codex: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}codex`),
   claude: ProviderInstanceId.make(`${BERSERK_INSTANCE_ID_PREFIX}claude`),
-  t4: BERSERK_HARNESS_INSTANCE_ID,
+  n9: BERSERK_HARNESS_INSTANCE_ID,
 } as const;
 
 export interface BerserkAccess {
@@ -91,9 +91,9 @@ export function buildBerserkInstances(
     access.caFilePath === undefined ? [] : [plain("NODE_EXTRA_CA_CERTS", access.caFilePath)];
   return [
     [
-      BERSERK_INSTANCE_IDS.t4,
+      BERSERK_INSTANCE_IDS.n9,
       {
-        driver: T4,
+        driver: N9,
         displayName: BERSERK_DISPLAY_NAME,
         enabled: true,
         ...(nodeCa.length === 0 ? {} : { environment: nodeCa }),
@@ -166,7 +166,7 @@ export function berserkSignedIn(current: Readonly<Record<string, ProviderInstanc
   | undefined {
   const entries = Object.entries(current).filter(([id]) => isBerserkInstanceId(id));
   if (!entries.some(([, instance]) => instance.enabled !== false)) return undefined;
-  const harness = current[BERSERK_INSTANCE_IDS.t4];
+  const harness = current[BERSERK_INSTANCE_IDS.n9];
   const origin = berserkSavedGatewayOrigin(current);
   if (harness === undefined || origin === undefined) return undefined;
   return { harness, origin, instanceIds: entries.map(([id]) => ProviderInstanceId.make(id)) };

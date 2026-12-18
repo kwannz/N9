@@ -48,7 +48,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const baseDir =
-    input.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t4-codex-install-test-" }));
+    input.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "n9-codex-install-test-" }));
   const localDirectory = `${baseDir}/local`;
   const localBinaryPath = `${localDirectory}/codex${input.platform === "win32" ? ".exe" : ""}`;
   const probeLog = `${baseDir}/local-probes.txt`;
@@ -186,11 +186,11 @@ it.effect("probes an installed Codex without the server's AppImage runtime", () 
       if (command._tag === "StandardCommand") probeEnvs.push(command.options.env);
       return nodeSpawner.spawn(command);
     });
-    const appDir = "/tmp/.mount_T4-CodXXXX";
+    const appDir = "/tmp/.mount_N9-CodXXXX";
     const h = yield* makeHarness({
       local: { version: "0.156.1" },
       spawner,
-      environment: { APPIMAGE: "/home/ada/T4-Code.AppImage", APPDIR: appDir },
+      environment: { APPIMAGE: "/home/ada/N9-Code.AppImage", APPDIR: appDir },
     });
     expect((yield* h.installation.resolve()).source).toBe("local");
     expect(probeEnvs).toHaveLength(2);
@@ -238,7 +238,7 @@ const compileNative = Effect.fn("test.compileNative")(function* (
 it.effect("recognizes an installed Codex after a temporary local probe failure clears", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-codex-probe-retry-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-codex-probe-retry-" });
     const packageDirectory = `${baseDir}/npm/lib/node_modules/@openai/codex`;
     const payload = `${packageDirectory}/bin/codex.js`;
     const unavailable = `${baseDir}/unavailable`;
@@ -274,7 +274,7 @@ it.effect.each([{ layout: "npm bin symlink", persists: true }])(
   ({ layout, persists }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-codex-install-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-codex-install-test-" });
       const packageDirectory =
         layout === "npm shim"
           ? `${baseDir}/local/node_modules/@openai/codex`
@@ -342,7 +342,7 @@ it.effect("rechecks a cached local executable when the shared manifest policy ch
       compatibility: [
         {
           driver: "codex",
-          t4CodeRange: ">=0.0.42",
+          n9CodeRange: ">=0.0.42",
           ranges: [
             { range: ">=0.156.1", status: "supported" },
             { range: "<0.156.1", status: "broken" },
@@ -623,7 +623,7 @@ it.effect("does not install a cached update the manifest has since withdrawn", (
       compatibility: [
         {
           driver: "codex",
-          t4CodeRange: ">=0.0.42",
+          n9CodeRange: ">=0.0.42",
           ranges: [
             { range: ">=0.160.0", status: "unsupported" },
             { range: ">=0.156.0 <0.160.0", status: "supported" },
@@ -667,7 +667,7 @@ it.effect("returns a managed install the manifest withdraws to the pinned releas
       compatibility: [
         {
           driver: "codex",
-          t4CodeRange: ">=0.0.42",
+          n9CodeRange: ">=0.0.42",
           ranges: [
             { range: ">=0.160.0", status: "unsupported" },
             { range: ">=0.156.0 <0.160.0", status: "supported" },

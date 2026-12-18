@@ -4,8 +4,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 // Windows Volta 2 writes `bin/<tool>` scripts that run `volta run`, not links to `volta-shim`.
 // The fake `volta` only reports a version, so nothing installs or reaches a model. The latest
@@ -26,7 +26,7 @@ const encodeSettings = Schema.encodeEffect(SettingsJson);
 const installVoltaOpenCode = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const voltaHome = path.join(T4_HOME, "Volta");
+  const voltaHome = path.join(N9_HOME, "Volta");
   const shim = path.join(voltaHome, "bin", "opencode");
   const executable = (file: string, text: string) =>
     fs
@@ -37,9 +37,9 @@ const installVoltaOpenCode = Effect.gen(function* () {
     recursive: true,
   });
   // The scenario home's `bin` is on the server's PATH.
-  yield* executable(path.join(T4_HOME, "bin", "volta"), FAKE_VOLTA);
+  yield* executable(path.join(N9_HOME, "bin", "volta"), FAKE_VOLTA);
 
-  const settingsPath = path.join(T4_HOME, "userdata", "settings.json");
+  const settingsPath = path.join(N9_HOME, "userdata", "settings.json");
   const settings = yield* decodeSettings(yield* fs.readFileString(settingsPath));
   const opencode = { driver: "opencode", enabled: true, config: { binaryPath: shim } };
   yield* fs.writeFileString(
@@ -54,11 +54,11 @@ const installVoltaOpenCode = Effect.gen(function* () {
 test(
   "OpenCode installed through a Volta script shim offers a Volta update",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     await browser.emulateMedia({ colorScheme: "dark" });
-    await t4.project("demo");
+    await n9.project("demo");
     await runPromise(installVoltaOpenCode);
-    await t4.open("/settings/providers?instanceId=opencode");
+    await n9.open("/settings/providers?instanceId=opencode");
 
     // The list row and the detail header both carry the button; take the header's.
     const details = screen.getByRole("button", /view details/).last();

@@ -181,17 +181,17 @@ function ProviderHeader(props: {
       )}
       {props.detail ? (
         <View className="min-w-0 flex-1 py-1">
-          <Text className="text-sm font-t4-medium text-foreground-muted">{props.label}</Text>
+          <Text className="text-sm font-n9-medium text-foreground-muted">{props.label}</Text>
           <Text className="text-xs text-foreground-muted">{props.detail}</Text>
         </View>
       ) : (
-        <Text className="text-sm font-t4-medium text-foreground-muted">{props.label}</Text>
+        <Text className="text-sm font-n9-medium text-foreground-muted">{props.label}</Text>
       )}
       {props.collapsible ? (
         <>
           <View className="flex-1" />
           {props.collapsed ? (
-            <Text className="text-2xs font-t4-medium text-foreground-muted">
+            <Text className="text-2xs font-n9-medium text-foreground-muted">
               {props.modelCount}
             </Text>
           ) : null}
@@ -253,7 +253,7 @@ function DisclosureRow(props: {
       )}
       style={{ minHeight: ROW_MIN_HEIGHT.item }}
     >
-      <Text className="text-sm font-t4-medium text-foreground">{props.label}</Text>
+      <Text className="text-sm font-n9-medium text-foreground">{props.label}</Text>
       <View className="flex-1" />
       {props.value ? (
         <Text className="text-sm text-foreground-muted" numberOfLines={1}>
@@ -283,7 +283,7 @@ function SwitchRow(props: {
         !props.isLast && "border-b border-border-subtle",
       )}
     >
-      <Text className="text-sm font-t4-medium text-foreground">{props.label}</Text>
+      <Text className="text-sm font-n9-medium text-foreground">{props.label}</Text>
       <ThemedSwitch
         accessibilityLabel={props.label}
         onValueChange={props.onValueChange}
@@ -425,7 +425,7 @@ function ThreadSettingsSessionProvider(
       input: { patch: subagentModelPatch(currentSettings, props.projectId, next) },
     });
   };
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- writes the one-time legacy model favorites migration to server settings once per connection
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- writes the one-time legacy model favorites migration to server settings once per connection
   useEffect(() => {
     if (
       !props.environmentId ||
@@ -1135,7 +1135,7 @@ function ThreadSettingsOptionsItem(props: {
   return (
     <View style={{ paddingBottom: insets.bottom + props.bottomInset + 12 }}>
       <ChatGptSharingStatus provider={selectedProvider} />
-      <Text className="px-5 pb-2 pt-2 text-sm font-t4-medium text-foreground-muted">
+      <Text className="px-5 pb-2 pt-2 text-sm font-n9-medium text-foreground-muted">
         <T>Options</T>
       </Text>
       <Animated.View
@@ -1209,7 +1209,7 @@ function ThreadSettingsOptionsItem(props: {
         </Animated.View>
       </Animated.View>
 
-      <Text className="px-5 pb-2 pt-7 text-sm font-t4-medium text-foreground-muted">
+      <Text className="px-5 pb-2 pt-7 text-sm font-n9-medium text-foreground-muted">
         {gt({ context: "section heading for the model catalog" })`Catalog`}
       </Text>
       <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
@@ -1245,7 +1245,7 @@ function ThreadSettingsMainContent(props: {
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
     void refreshProvidersCommand({ environmentId, input: { modelCatalogOnly: true } });
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- asks the server for newly released models when the model list opens
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- asks the server for newly released models when the model list opens
   useEffect(() => {
     refreshModelCatalog();
   }, []);
@@ -1338,7 +1338,7 @@ function ThreadSettingsMainContent(props: {
   };
 
   return (
-    // oxlint-disable-next-line t4code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
+    // oxlint-disable-next-line n9code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
     <AnimatedLegendList
       alwaysBounceVertical
       automaticallyAdjustsScrollIndicatorInsets

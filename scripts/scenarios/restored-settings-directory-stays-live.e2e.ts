@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 const decodeSettings = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -13,12 +13,12 @@ const decodeSettings = Schema.decodeSync(
 test(
   "Maintenance reflects edits to a symlinked settings file after restoring its directory",
   WEB,
-  async ({ t4, app, screen }) => {
-    await t4.project("settings-restore");
-    const settingsPath = `${T4_HOME}/userdata/settings.json`;
-    const active = `${T4_HOME}/active-settings`;
-    const previous = `${T4_HOME}/old-settings`;
-    const restored = `${T4_HOME}/restored-settings`;
+  async ({ n9, app, screen }) => {
+    await n9.project("settings-restore");
+    const settingsPath = `${N9_HOME}/userdata/settings.json`;
+    const active = `${N9_HOME}/active-settings`;
+    const previous = `${N9_HOME}/old-settings`;
+    const restored = `${N9_HOME}/restored-settings`;
     const original = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -44,7 +44,7 @@ test(
       }),
     );
     try {
-      await t4.open("/settings/maintenance");
+      await n9.open("/settings/maintenance");
       const days = screen.getByLabel("Delete old rotated logs in days");
       await days.scrollIntoView();
       await expect(days).toHaveValue("5");

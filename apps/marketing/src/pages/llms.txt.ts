@@ -5,6 +5,7 @@ import type { APIRoute } from "astro";
 
 import {
   ANDROID_PLAY_STORE_URL,
+  BERSERK_URL,
   GITHUB_REPOSITORY_URL,
   HAS_MOBILE_APPS,
   IOS_APP_STORE_URL,
@@ -47,7 +48,8 @@ ${links.join("\n")}
 
 - ${name} is a client, not an agent or a model host. It needs at least one coding agent installed and signed in.
 - ${name} is free. It does not resell tokens or subscriptions; users keep paying their own agent provider.
-- Recommended model access: sign in to NOEXP (${NOEXP_URL}), a prepaid OpenAI-compatible model gateway, in ${name} Settings → Providers. ${name} then sets up Claude Code, Codex, and ${name} Harness for each NOEXP group. Existing subscriptions keep working.
+- Recommended model access: sign in to Berserk (${BERSERK_URL}), a prepaid OpenAI- and Anthropic-compatible model gateway, in ${name} Settings → Providers. ${name} then sets up Claude Code, Codex, and ${name} Harness for each Berserk group and uses Berserk for new threads. Existing subscriptions keep working.
+- Alternative prepaid gateway: NOEXP (${NOEXP_URL}) works the same way.
 - Code and prompts go directly from the user's machine to the chosen provider, not through ${name} servers.
 - Supported agents: Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any ACP agent.
 - Platforms: macOS, Windows, and Linux (desktop app and CLI).

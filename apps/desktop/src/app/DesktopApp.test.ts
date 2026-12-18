@@ -346,26 +346,26 @@ it.effect.each([false])(
 );
 
 it.effect(
-  "points a stale t4 launcher at the updated AppImage and accepts t4 <dir> with Local environment off",
+  "points a stale n9 launcher at the updated AppImage and accepts n9 <dir> with Local environment off",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-desktop-app-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-desktop-app-" });
       const launcher = DesktopCliShim.launcherPath({
         path,
         baseDir,
         platform: "linux",
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const removedAppImage = path.join(baseDir, "T4-Code-0.1.6-x86_64.AppImage");
-      const updatedAppImage = path.join(baseDir, "T4-Code-0.1.7-x86_64.AppImage");
+      const removedAppImage = path.join(baseDir, "N9-Code-0.1.6-x86_64.AppImage");
+      const updatedAppImage = path.join(baseDir, "N9-Code-0.1.7-x86_64.AppImage");
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.writeFileString(
         launcher,
         DesktopCliShim.renderCliShim({
-          target: { kind: "appimage", appImage: removedAppImage, executableName: "t4code" },
+          target: { kind: "appimage", appImage: removedAppImage, executableName: "n9code" },
           shimPath: launcher,
-          t4Home: baseDir,
+          n9Home: baseDir,
         }),
       );
       yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
@@ -394,11 +394,11 @@ it.effect(
       assert.include(
         content,
         `app='${updatedAppImage}'`,
-        "startup left the t4 launcher pointing at the removed AppImage",
+        "startup left the n9 launcher pointing at the removed AppImage",
       );
       assert.isTrue(
         yield* Deferred.isDone(activationStarted),
-        "startup left the t4 <dir> control socket closed",
+        "startup left the n9 <dir> control socket closed",
       );
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

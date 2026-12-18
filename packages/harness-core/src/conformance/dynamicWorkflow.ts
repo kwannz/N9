@@ -133,7 +133,7 @@ export function evaluateC11(observation: C11Observation): ProbeVerdictCheck {
 }
 
 /**
- * 工具准入：只有记录为 pass 的模型拿到 t4_dynamic_workflow。没有记录（尚未跑过 C11）
+ * 工具准入：只有记录为 pass 的模型拿到 n9_dynamic_workflow。没有记录（尚未跑过 C11）
  * 同样拒绝，符合「未过 C11 的模型看不到工具」；非 N9 Harness 线程不调用本函数。
  */
 export function admitDynamicWorkflow(
@@ -144,12 +144,12 @@ export function admitDynamicWorkflow(
     return {
       admitted: false,
       reason:
-        "Conformance probe C11 failed: this model cannot write a runnable dynamic workflow from the authoring guide, so t4_dynamic_workflow is unavailable.",
+        "Conformance probe C11 failed: this model cannot write a runnable dynamic workflow from the authoring guide, so n9_dynamic_workflow is unavailable.",
     };
   }
   return {
     admitted: false,
     reason:
-      "Conformance probe C11 has not passed for this model, so t4_dynamic_workflow is unavailable. Re-run the admission test.",
+      "Conformance probe C11 has not passed for this model, so n9_dynamic_workflow is unavailable. Re-run the admission test.",
   };
 }

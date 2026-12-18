@@ -169,7 +169,7 @@ export function handoffSettings(tool: string, args: unknown, result: unknown): F
         targetChosen: threads.some((thread) => asFields(thread).target !== undefined),
       };
     }
-    case "t4_thread_launch":
+    case "n9_thread_launch":
       return defined({
         targetChosen: input.modelSelection !== undefined,
         workspace:
@@ -181,7 +181,7 @@ export function handoffSettings(tool: string, args: unknown, result: unknown): F
                 "existing_worktree",
               ]) ?? "root"),
       });
-    case "t4_thread_send":
+    case "n9_thread_send":
       return defined({
         delivery: oneOf(stringField(output, "delivery"), [
           "started",
@@ -190,7 +190,7 @@ export function handoffSettings(tool: string, args: unknown, result: unknown): F
           "restarted",
         ]),
       });
-    case "t4_thread_send_attachments":
+    case "n9_thread_send_attachments":
       return { delivery: "auto" };
     case "schedule_task": {
       // Omitting the input lets the server decide, so read the saved task.

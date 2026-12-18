@@ -51,7 +51,7 @@ function isRepositoryPath(repository: string): boolean {
 export const APP_SIGN_IN: SourceControlAppSignIn = {
   appName: "N9 for GitHub",
   hosts: ["github.com"],
-  installUrl: "https://github.com/apps/t4-code-for-github/installations/new",
+  installUrl: "https://github.com/apps/n9-code-for-github/installations/new",
   revokeUrl: "https://github.com/settings/apps/authorizations",
 };
 

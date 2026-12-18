@@ -117,7 +117,7 @@ export function AgentActivityWidget(
     <HStack
       modifiers={[frame({ width: (height * 90) / 71, height }), foregroundStyle(primaryForeground)]}
     >
-      <Image assetName="T4Mark" modifiers={[resizable()]} />
+      <Image assetName="N9Mark" modifiers={[resizable()]} />
     </HStack>
   );
 

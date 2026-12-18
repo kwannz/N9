@@ -145,7 +145,7 @@ export function CloudEnvironmentConnectRows({
       .map((environment) => environment.environmentId),
   );
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- fetches relay discovery when its inputs change, unless hidden polling covers it, and reports readiness
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- fetches relay discovery when its inputs change, unless hidden polling covers it, and reports readiness
   useEffect(() => {
     let active = true;
     // A single row belongs to a view that already listed the machines; listing again empties it.
@@ -193,7 +193,7 @@ export function CloudEnvironmentConnectRows({
     const message =
       thrownErrorMessage(cause, m) ?? gt`Could not connect the N9 Connect environment.`;
     const traceId = findErrorTraceId(cause);
-    console.error("[t4-connect] Could not connect environment", { message, traceId, cause });
+    console.error("[n9-connect] Could not connect environment", { message, traceId, cause });
     toastManager.add({
       type: "error",
       title: gt`Could not connect environment`,
@@ -224,7 +224,7 @@ export function CloudEnvironmentConnectRows({
   const shouldRefreshWhileEmpty =
     refreshWhileEmpty && visibleEnvironments.length === 0 && !environmentsState.offline;
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- polls relay discovery on a timer, focus and visibility change while no machine is found
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- polls relay discovery on a timer, focus and visibility change while no machine is found
   useEffect(() => {
     if (!shouldRefreshWhileEmpty) return;
     let timer: ReturnType<typeof setTimeout> | undefined;

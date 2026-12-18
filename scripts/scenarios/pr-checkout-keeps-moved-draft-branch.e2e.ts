@@ -3,7 +3,7 @@ import type { GitPreparePullRequestThreadResult } from "@n9tools/contracts";
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 declare global {
   interface Window {
@@ -17,9 +17,9 @@ declare global {
 test(
   "A pull request checkout cannot change the branch after the draft moves to another project",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const project = await t4.project("demo", {
-      "t4.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+  async ({ n9, app, browser, screen }) => {
+    const project = await n9.project("demo", {
+      "n9.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     await runPromise(
       run("git", ["remote", "add", "origin", "https://github.com/example/demo.git"], {
@@ -27,8 +27,8 @@ test(
       }),
     );
 
-    await t4.project("other-project", {
-      "t4.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+    await n9.project("other-project", {
+      "n9.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const worktree = `${project}-review`;
     await runPromise(
@@ -79,7 +79,7 @@ test(
       };
     }, prepared);
 
-    await t4.open("/new?pr=example/demo/42");
+    await n9.open("/new?pr=example/demo/42");
     await screen.getByRole("button", "Check out", { exact: true }).tap();
     const composer = screen.getByRole("textbox");
     const prompt = "Explain the pull request changes";

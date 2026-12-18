@@ -97,7 +97,7 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 5775,
       host: "127.0.0.1",
-      instanceKey: "/tmp/t4-agent-one",
+      instanceKey: "/tmp/n9-agent-one",
       environmentId: "environment-one",
       development: true,
     });
@@ -105,13 +105,13 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 5775,
       host: "127.0.0.1",
-      instanceKey: "/tmp/t4-agent-two",
+      instanceKey: "/tmp/n9-agent-two",
       environmentId: "environment-two",
       development: true,
     });
 
-    expect(first).toMatch(/^t4_session_5775_[a-f0-9]{12}$/);
-    expect(second).toMatch(/^t4_session_5775_[a-f0-9]{12}$/);
+    expect(first).toMatch(/^n9_session_5775_[a-f0-9]{12}$/);
+    expect(second).toMatch(/^n9_session_5775_[a-f0-9]{12}$/);
     expect(first).not.toBe(second);
   });
 
@@ -121,7 +121,7 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 3773,
       host: "192.168.1.50",
-      instanceKey: "/srv/t4-one",
+      instanceKey: "/srv/n9-one",
       environmentId: "environment-one",
       development: false,
     });
@@ -129,13 +129,13 @@ describe("session cookie isolation", () => {
       mode: "web",
       port: 5775,
       host: "192.168.1.50",
-      instanceKey: "/srv/t4-two",
+      instanceKey: "/srv/n9-two",
       environmentId: "environment-two",
       development: false,
     });
 
-    expect(first).toMatch(/^t4_session_[a-f0-9]{12}$/);
-    expect(second).toMatch(/^t4_session_[a-f0-9]{12}$/);
+    expect(first).toMatch(/^n9_session_[a-f0-9]{12}$/);
+    expect(second).toMatch(/^n9_session_[a-f0-9]{12}$/);
     expect(first).not.toBe(second);
   });
 });

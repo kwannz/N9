@@ -52,11 +52,11 @@ import {
   START_PICK_CHANNEL,
   THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
-const OVERLAY_ATTRIBUTE = "data-t4code-annotation-ui";
-const INPUT_LAYER_ATTRIBUTE = "data-t4code-annotation-input";
+const OVERLAY_ATTRIBUTE = "data-n9code-annotation-ui";
+const INPUT_LAYER_ATTRIBUTE = "data-n9code-annotation-input";
 const Z_INDEX_OVERLAY = 2147483646;
-const PRIMARY = "var(--t4-primary)";
-const PRIMARY_FILL = "color-mix(in srgb, var(--t4-primary) 10%, transparent)";
+const PRIMARY = "var(--n9-primary)";
+const PRIMARY_FILL = "color-mix(in srgb, var(--n9-primary) 10%, transparent)";
 const MAX_MARQUEE_ELEMENTS = 20;
 const ELEMENT_CONTEXT_TIMEOUT_MS = 5_000;
 const CONTENT_LAYER_Z_INDEX = 1;
@@ -177,22 +177,22 @@ const applyAnnotationTheme = (
   if (!theme) return;
   host.style.colorScheme = theme.colorScheme;
   const variables = {
-    "--t4-radius": theme.radius,
-    "--t4-background": theme.background,
-    "--t4-foreground": theme.foreground,
-    "--t4-popover": theme.popover,
-    "--t4-popover-foreground": theme.popoverForeground,
-    "--t4-primary": theme.primary,
-    "--t4-primary-foreground": theme.primaryForeground,
-    "--t4-muted": theme.muted,
-    "--t4-muted-foreground": theme.mutedForeground,
-    "--t4-accent": theme.accent,
-    "--t4-accent-foreground": theme.accentForeground,
-    "--t4-border": theme.border,
-    "--t4-input": theme.input,
-    "--t4-ring": theme.ring,
-    "--t4-font-sans": theme.fontSans,
-    "--t4-font-mono": theme.fontMono,
+    "--n9-radius": theme.radius,
+    "--n9-background": theme.background,
+    "--n9-foreground": theme.foreground,
+    "--n9-popover": theme.popover,
+    "--n9-popover-foreground": theme.popoverForeground,
+    "--n9-primary": theme.primary,
+    "--n9-primary-foreground": theme.primaryForeground,
+    "--n9-muted": theme.muted,
+    "--n9-muted-foreground": theme.mutedForeground,
+    "--n9-accent": theme.accent,
+    "--n9-accent-foreground": theme.accentForeground,
+    "--n9-border": theme.border,
+    "--n9-input": theme.input,
+    "--n9-ring": theme.ring,
+    "--n9-font-sans": theme.fontSans,
+    "--n9-font-mono": theme.fontMono,
   };
   for (const [name, value] of Object.entries(variables)) {
     host.style.setProperty(name, value);
@@ -603,7 +603,7 @@ function startAnnotation(
   root.style.cssText = "pointer-events:none";
   const cursorSheet = new CSSStyleSheet();
   cursorSheet.replaceSync(
-    `[${OVERLAY_ATTRIBUTE}]::backdrop { display:none !important; } html[data-t4code-annotation-tool] body, html[data-t4code-annotation-tool] body * { cursor: crosshair !important; } [${OVERLAY_ATTRIBUTE}], [${OVERLAY_ATTRIBUTE}] * { cursor: default !important; } [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-inner-spin-button, [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; }`,
+    `[${OVERLAY_ATTRIBUTE}]::backdrop { display:none !important; } html[data-n9code-annotation-tool] body, html[data-n9code-annotation-tool] body * { cursor: crosshair !important; } [${OVERLAY_ATTRIBUTE}], [${OVERLAY_ATTRIBUTE}] * { cursor: default !important; } [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-inner-spin-button, [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; }`,
   );
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, cursorSheet];
   shadowRoot.appendChild(root);
@@ -732,7 +732,7 @@ function startAnnotation(
   voiceRow.hidden = true;
   const voiceStatusText = document.createElement("span");
   voiceStatusText.className = "min-w-0 flex-1 truncate text-right text-sm";
-  voiceStatusText.style.color = "var(--t4-destructive)";
+  voiceStatusText.style.color = "var(--n9-destructive)";
   voiceStatusText.setAttribute("role", "status");
   const voiceCancel = createButton("", "Dismiss voice input error");
   voiceCancel.setAttribute("aria-label", "Dismiss voice input error");
@@ -907,7 +907,7 @@ function startAnnotation(
                       width: "8",
                       height: "8",
                       rx: "1.5",
-                      fill: "var(--t4-destructive)",
+                      fill: "var(--n9-destructive)",
                     },
                   ],
                 ],
@@ -1055,7 +1055,7 @@ function startAnnotation(
     }
     if (tool !== "select") clearHoverOutline();
     if (tool !== "marquee") marqueeBox.style.display = "none";
-    document.documentElement.setAttribute("data-t4code-annotation-tool", tool);
+    document.documentElement.setAttribute("data-n9code-annotation-tool", tool);
   };
 
   const longhandsOf = (property: string): string[] => {
@@ -1726,7 +1726,7 @@ function startAnnotation(
           regions.push(region);
           const regionBox = createBox(
             PRIMARY,
-            "color-mix(in srgb, var(--t4-primary) 6%, transparent)",
+            "color-mix(in srgb, var(--n9-primary) 6%, transparent)",
           );
           regionBox.setAttribute("data-region-id", region.id);
           positionBox(regionBox, rect);
@@ -1833,7 +1833,7 @@ function startAnnotation(
     ipcRenderer.off(CANCEL_PICK_CHANNEL, onCancel);
     ipcRenderer.off(ANNOTATION_CAPTURED_CHANNEL, onCaptured);
     ipcRenderer.off(ANNOTATION_VOICE_STATE_CHANNEL, onVoiceState);
-    document.documentElement.removeAttribute("data-t4code-annotation-tool");
+    document.documentElement.removeAttribute("data-n9code-annotation-tool");
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
       (sheet) => sheet !== cursorSheet,
     );

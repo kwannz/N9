@@ -44,7 +44,7 @@ let initialHistoryIndex = 0;
 let appModalEntryKeys: string[] = [];
 // Modal entries left as forward history when a modal closed on the document's first entry. Kept
 // in session storage because going Back past that entry and Forward again reloads the document.
-const DISMISSED_APP_MODAL_ENTRIES_KEY = "t4code:dismissed-app-modal-entries";
+const DISMISSED_APP_MODAL_ENTRIES_KEY = "n9code:dismissed-app-modal-entries";
 
 function readDismissedAppModalEntryKeys(): string[] {
   try {

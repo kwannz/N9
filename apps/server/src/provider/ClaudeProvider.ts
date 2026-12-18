@@ -694,7 +694,7 @@ const probeClaudeCapabilities = (
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       settingsFile = path.join(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-claude-probe-" }),
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-probe-" }),
         "settings.json",
       );
       yield* fileSystem.writeFileString(

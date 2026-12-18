@@ -1,6 +1,6 @@
 {
   "name": "@n9tools/web",
-  "version": "0.1.16",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -41,7 +41,7 @@
     "@noble/hashes": "catalog:",
     "@pierre/diffs": "catalog:",
     "@pierre/trees": "catalog:",
-    "@pierre/words": "file:deps/pierre-words-0.2.2-t4.4-7c04b7f1.tgz",
+    "@pierre/words": "file:deps/pierre-words-0.2.2-n9.4-7c04b7f1.tgz",
     "@tanstack/react-pacer": "^0.24.1",
     "@tanstack/react-router": "1.170.10",
     "@tiptap/core": "3.31.3",

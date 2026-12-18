@@ -108,10 +108,10 @@ function layerProviderHost(input: {
       compatibility: () => Effect.undefined,
       paths: {
         cwd: process.cwd(),
-        baseDir: "/t4",
-        stateDir: "/t4/userdata",
-        providerStatusCacheDir: "/t4/caches",
-        attachmentsDir: "/t4/userdata/attachments",
+        baseDir: "/n9",
+        stateDir: "/n9/userdata",
+        providerStatusCacheDir: "/n9/caches",
+        attachmentsDir: "/n9/userdata/attachments",
       },
       settings: input.settings ?? {
         get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
@@ -452,7 +452,7 @@ describe("makeManagedServerProvider", () => {
                 : count === 2
                   ? Effect.fail(
                       new ServerSettingsError({
-                        settingsPath: "/t4/userdata/settings.json",
+                        settingsPath: "/n9/userdata/settings.json",
                         operation: "read-file",
                       }),
                     )

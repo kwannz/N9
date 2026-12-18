@@ -10,7 +10,7 @@ import { Platform } from "nitro-ui-core";
 
 import { m as mNow } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { setComposerDraftText } from "../../state/composerDrafts.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -18,14 +18,14 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { copyText, showAlert } from "../../ui/uikit.ts";
 
-const CLI_COMMAND = "npx t4 triage";
+const CLI_COMMAND = "npx n9 triage";
 
 function nitroClientMetadata(): AuthClientPresentationMetadata {
-  const build = t4Platform().getAppBuild();
+  const build = n9Platform().getAppBuild();
   const osMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const deviceModel = build.deviceName.trim();
   return {
-    // oxlint-disable-next-line t4code/no-untranslated-copy -- product name
+    // oxlint-disable-next-line n9code/no-untranslated-copy -- product name
     label: "N9 Mobile",
     deviceType: "mobile",
     ...(Platform.OS === "ios"

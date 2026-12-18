@@ -109,8 +109,12 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverDisableAcpRegistryProvider]: "server",
   [WS_METHODS.serverLogoutAcpRegistry]: "server",
   [WS_METHODS.serverNoexpLogin]: "server",
+  [WS_METHODS.serverNoexpKeyLogin]: "server",
+  [WS_METHODS.serverNoexpSetCustomModels]: "server",
   [WS_METHODS.serverNoexpLogout]: "server",
   [WS_METHODS.serverNoexpStatus]: "server",
+  [WS_METHODS.serverGatewayDeviceStart]: "server",
+  [WS_METHODS.serverGatewayDevicePoll]: "server",
   [WS_METHODS.serverBerserkSendCode]: "server",
   [WS_METHODS.serverBerserkRegister]: "server",
   [WS_METHODS.serverBerserkLogin]: "server",
@@ -156,7 +160,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.dynamicWorkflowList]: "dynamicWorkflow",
   [WS_METHODS.dynamicWorkflowSavedList]: "dynamicWorkflow",
   [WS_METHODS.dynamicWorkflowSave]: "dynamicWorkflow",
-  [WS_METHODS.t4HarnessConformanceRun]: "t4Harness",
+  [WS_METHODS.n9HarnessConformanceRun]: "n9Harness",
   [WS_METHODS.providerDiscoverModels]: "provider",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
@@ -230,6 +234,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.roomsRemoveMember]: "rooms",
   [WS_METHODS.roomsPostMessage]: "rooms",
   [WS_METHODS.roomsStop]: "rooms",
+  [WS_METHODS.roomsUpdateMemberHeartbeat]: "rooms",
+  [WS_METHODS.roomsRunHeartbeatNow]: "rooms",
   [WS_METHODS.roomsArchive]: "rooms",
   [WS_METHODS.roomsUnarchive]: "rooms",
   [WS_METHODS.roomsDelete]: "rooms",
@@ -361,7 +367,7 @@ const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
 
 /** Add after RpcScopeAuthorization to wrap authorization and record rejected calls. */
 export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation>()(
-  "t4/server/RpcInstrumentation",
+  "n9/server/RpcInstrumentation",
 ) {}
 
 export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {

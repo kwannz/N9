@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ServerSelfUpdateError, type ManagedPolicyDocument } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
-import { T4_HOSTED_SERVICES_ENABLED, T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED, N9_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -51,7 +51,7 @@ const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Eff
         ).join("");
         return HttpClientResponse.fromWeb(
           request,
-          new Response(`${hex}  t4-1.1.0-linux-x64.tar.gz\n`),
+          new Response(`${hex}  n9-1.1.0-linux-x64.tar.gz\n`),
         );
       }
       if (beforeDownload) yield* beforeDownload;
@@ -65,7 +65,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-self-update-test-" });
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-self-update-test-" });
   const order: string[] = [];
   const urls: string[] = [];
   const preflightProtocols: Array<string | undefined> = [];
@@ -89,7 +89,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
           order.push("extract");
           const stagingDir = input.args[input.args.indexOf("-C") + 1];
           if (stagingDir === undefined) return yield* Effect.die("missing tar target");
-          yield* fs.writeFileString(path.join(stagingDir, "t4"), "#!/bin/sh\n").pipe(Effect.orDie);
+          yield* fs.writeFileString(path.join(stagingDir, "n9"), "#!/bin/sh\n").pipe(Effect.orDie);
           return {
             stdout: "",
             stderr: "",
@@ -277,7 +277,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
             updates: {
               mode: "auto",
               allowNightly: false,
-              feedUrl: "https://updates.example.com/t4code/",
+              feedUrl: "https://updates.example.com/n9code/",
             },
           },
         },
@@ -295,19 +295,19 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       // The release comes from the policy's mirror, not GitHub.
       expect(urls.length).toBeGreaterThan(0);
       for (const url of urls)
-        expect(url).toMatch(/^https:\/\/updates\.example\.com\/t4code\/v1\.[12]\.0\//);
+        expect(url).toMatch(/^https:\/\/updates\.example\.com\/n9code\/v1\.[12]\.0\//);
     }),
   );
 
   it.effect("enables updates from a trusted loopback feed while hosted services stay off", () =>
     Effect.gen(function* () {
       const { selfUpdate, order, urls } = yield* makeHarness({
-        env: { T4CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/t4" },
+        env: { N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/n9" },
       });
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
       expect(order).toEqual(["download", "extract", "preflight", "accept"]);
       expect(urls.length).toBeGreaterThan(0);
-      for (const url of urls) expect(url).toMatch(/^http:\/\/127\.0\.0\.1:4100\/t4\/v1\.1\.0\//);
+      for (const url of urls) expect(url).toMatch(/^http:\/\/127\.0\.0\.1:4100\/n9\/v1\.1\.0\//);
     }),
   );
 
@@ -315,7 +315,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     Effect.gen(function* () {
       const requested: string[] = [];
       const { selfUpdate, order } = yield* makeHarness({
-        env: { T4CODE_RELEASE_BASE_URL: "https://evil.example/t4" },
+        env: { N9CODE_RELEASE_BASE_URL: "https://evil.example/n9" },
         httpClient: HttpClient.make((request) => {
           requested.push(request.url);
           return Effect.die("untrusted feed must not be requested");
@@ -331,7 +331,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
   it.effect("fails closed when a feed response redirects to an untrusted origin", () =>
     Effect.gen(function* () {
       const { selfUpdate, order, baseDir } = yield* makeHarness({
-        env: { T4CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/t4" },
+        env: { N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/n9" },
         httpClient: HttpClient.make((request) => {
           const response = HttpClientResponse.fromWeb(
             request,
@@ -339,7 +339,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           );
           return Effect.succeed(
             Object.create(response, {
-              url: { value: "https://evil.example/t4/v1.1.0/SHA256SUMS" },
+              url: { value: "https://evil.example/n9/v1.1.0/SHA256SUMS" },
             }) as HttpClientResponse.HttpClientResponse,
           );
         }),
@@ -522,8 +522,8 @@ it.layer(NodeServices.layer)("server self update", (it) => {
 });
 
 it("keeps hosted services off while self-update unlocks only for trusted feed URLs", () => {
-  expect(T4_HOSTED_SERVICES_ENABLED).toBe(false);
-  expect(T4_SELF_UPDATE_ENABLED).toBe(true);
+  expect(N9_HOSTED_SERVICES_ENABLED).toBe(false);
+  expect(N9_SELF_UPDATE_ENABLED).toBe(true);
   expect(
     ServerSelfUpdate.resolveServerSelfUpdateCapability({
       desktopManaged: true,
@@ -534,14 +534,14 @@ it("keeps hosted services off while self-update unlocks only for trusted feed UR
     ServerSelfUpdate.resolveServerSelfUpdateCapability({
       desktopManaged: false,
       launcherManaged: true,
-      feedUrl: "http://127.0.0.1:4100/t4",
+      feedUrl: "http://127.0.0.1:4100/n9",
     }),
   ).toBe("boot-service");
   expect(
     ServerSelfUpdate.resolveServerSelfUpdateCapability({
       desktopManaged: false,
       launcherManaged: true,
-      feedUrl: "https://evil.example/t4",
+      feedUrl: "https://evil.example/n9",
     }),
   ).toBeNull();
 });
@@ -571,7 +571,7 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-prune-on-start-" });
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-prune-on-start-" });
     const realHome = path.join(tempDir, "home");
     const baseDir = input.symlinkedHome ? path.join(tempDir, "linked-home") : realHome;
     const versionsDir = path.join(baseDir, "runtime", "versions");
@@ -579,7 +579,7 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     for (const version of [staleVersion, packageJson.version]) {
       const directory = path.join(realHome, "runtime", "versions", version);
       yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(path.join(directory, "t4"), "");
+      yield* fs.writeFileString(path.join(directory, "n9"), "");
       const sentinel = path.join(directory, ".install-complete");
       yield* fs.writeFileString(sentinel, `${version}\n`);
       yield* fs.utimes(sentinel, 0, 0);
@@ -593,16 +593,16 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
         ? path.join(tempDir, "alias-home")
         : baseDir;
       if (input.servicePlistThroughLink) yield* fs.symlink(realHome, programHome);
-      const program = path.join(programHome, "runtime", "versions", input.servicePlistStarts, "t4");
+      const program = path.join(programHome, "runtime", "versions", input.servicePlistStarts, "n9");
       yield* fs.writeFileString(
-        path.join(agentsDir, "com.t4tools.t4code.service.plist"),
+        path.join(agentsDir, "com.n9tools.n9.service.plist"),
         `<plist><dict>\n<key>ProgramArguments</key>\n<array>\n<string>${program}</string>\n<string>__service-launcher</string>\n</array>\n</dict></plist>\n`,
       );
     }
     // Like `process.execPath`, the running runtime is reported by its real path.
     const executablePath =
       input.executable === "own runtime"
-        ? yield* fs.realPath(path.join(versionsDir, packageJson.version, "t4"))
+        ? yield* fs.realPath(path.join(versionsDir, packageJson.version, "n9"))
         : "/usr/local/bin/node";
     const removed = yield* ServerSelfUpdate.pruneRuntimesOnStart({
       baseDir,

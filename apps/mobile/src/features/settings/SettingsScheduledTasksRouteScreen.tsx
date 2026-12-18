@@ -71,6 +71,7 @@ import { buildModelOptions } from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { roomEnvironment } from "../rooms/roomAtoms";
 import { usePaginatedBranches } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -362,7 +363,7 @@ function WebhookFilterRows(props: {
             <FormField
               label={filter.op === "in" ? gt`Values, comma-separated` : gt`Value`}
               value={filter.value}
-              // oxlint-disable-next-line t4code/no-untranslated-copy -- webhook action values
+              // oxlint-disable-next-line n9code/no-untranslated-copy -- webhook action values
               placeholder={filter.op === "in" ? "opened, reopened" : "opened"}
               disabled={props.disabled}
               onChange={(value) => update(filter.id, { value })}
@@ -599,7 +600,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
     disabled: saving,
   });
   const discardDictation = voiceInput.discard;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the shared recorder must release this draft when its editor closes or changes environments
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- the shared recorder must release this draft when its editor closes or changes environments
   useEffect(() => discardDictation, [discardDictation]);
   const preventRemove = hasChanges || saving || voiceInput.isBusy;
   usePreventRemove(preventRemove, ({ data }) => {
@@ -711,6 +712,8 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
   );
 }
 
+const NO_ROOM = "none";
+
 function TaskForm({
   environmentId,
   environmentLabel,
@@ -772,6 +775,10 @@ function TaskForm({
     automaticBaseRefs.data === null &&
     automaticBaseRefs.error === null;
   const config = useEnvironmentServerConfig(environmentId);
+  const roomsQuery = useEnvironmentQuery(roomEnvironment.list({ environmentId, input: {} }));
+  const rooms = (roomsQuery.data?.rooms ?? []).filter(
+    (summary) => summary.room.archivedAt === null || summary.room.id === draft.roomId,
+  );
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
   // Bound runs use the thread's current model, so the locked row shows that one.
@@ -889,6 +896,11 @@ function TaskForm({
       threadId: draft.threadId,
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      ...(draft.roomId !== null
+        ? { roomId: draft.roomId }
+        : draft.task?.roomId !== undefined
+          ? { roomId: null }
+          : {}),
       workspaceStrategy:
         draft.workspace === "root"
           ? { type: "root" }
@@ -1033,7 +1045,53 @@ function TaskForm({
           />
         </SettingsSection>
 
-        {offersThreadModes || draft.threadMode !== "new_thread" ? (
+        {rooms.length > 0 || draft.roomId !== null ? (
+          <SettingsSection
+            title={gt`Room`}
+            footer={
+              draft.roomId === null
+                ? undefined
+                : gt`Each run posts the prompt into this room as you. A run is skipped while the room is stopped or archived.`
+            }
+          >
+            <SelectRow
+              label={gt`Posts to`}
+              value={
+                draft.roomId === null
+                  ? gt`No room`
+                  : (rooms.find((summary) => summary.room.id === draft.roomId)?.room.name ??
+                    gt`Room ${{ id: draft.roomId }}`)
+              }
+              actions={[
+                {
+                  id: NO_ROOM,
+                  title: gt`No room`,
+                  state: draft.roomId === null ? "on" : undefined,
+                },
+                ...rooms.map((summary) => ({
+                  id: summary.room.id,
+                  title: summary.room.name,
+                  state: draft.roomId === summary.room.id ? ("on" as const) : undefined,
+                })),
+              ]}
+              onSelect={(id) => {
+                const room = rooms.find((summary) => summary.room.id === id)?.room ?? null;
+                setDraft((current) =>
+                  room === null
+                    ? { ...current, roomId: null }
+                    : {
+                        ...unbindDraftFromThread(current),
+                        roomId: room.id,
+                        threadMode: "new_thread",
+                        projectId: room.projectId,
+                      },
+                );
+              }}
+            />
+          </SettingsSection>
+        ) : null}
+
+        {draft.roomId === null && (offersThreadModes || draft.threadMode !== "new_thread") ? (
           <SettingsSection
             title={gt`Destination`}
             footer={
@@ -1455,7 +1513,7 @@ function TaskForm({
               <FormField
                 label={gt`Gate script (optional)`}
                 value={draft.gateScript}
-                // oxlint-disable-next-line t4code/no-untranslated-copy -- example shell command
+                // oxlint-disable-next-line n9code/no-untranslated-copy -- example shell command
                 placeholder='test -n "$(git status --porcelain)"'
                 disabled={saving}
                 borderTop
@@ -1710,7 +1768,13 @@ function EnvironmentTasks({
                   {task.blockedByPolicy}
                 </Text>
               ) : null}
-              {task.lastRunError ? (
+              {task.lastRunError && task.lastRunStatus === "skipped" ? (
+                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                  <T>
+                    Last run skipped: <Var>{task.lastRunError}</Var>
+                  </T>
+                </Text>
+              ) : task.lastRunError ? (
                 <Text className="text-sm text-danger-foreground" numberOfLines={2}>
                   <T>
                     Last run failed: <Var>{task.lastRunError}</Var>

@@ -164,7 +164,7 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
     const lockPath = path.join(baseDir, "ssh-launch", ".launch.lock");
     const lockContents = `${process.pid}\n`;
     const takeLock = fs.writeFileString(lockPath, lockContents, { flag: "wx" }).pipe(
-      // oxlint-disable-next-line t4code/no-unbounded-retry -- lock wait while another launch holds the lock; the SSH_LAUNCH_LOCK_WAIT timeout where takeLock runs ends it
+      // oxlint-disable-next-line n9code/no-unbounded-retry -- lock wait while another launch holds the lock; the SSH_LAUNCH_LOCK_WAIT timeout where takeLock runs ends it
       Effect.retry(Schedule.spaced("250 millis")),
     );
     const releaseLock = fs.readFileString(lockPath).pipe(
@@ -225,7 +225,7 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
     onNone: () =>
       m(
         msg(
-          "Another N9 server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n9 update`. If the older launcher cannot update, run `n9 service uninstall` and optionally reinstall with `n9 service install` from a current CLI. Use `npx t4@latest` if `n9` is missing or outdated, and pass `--base-dir` with the service's N9 home to each command. Then reopen N9. You can also set a separate N9_HOME and pair with the running server.",
+          "Another N9 server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `n9 update`. If the older launcher cannot update, run `n9 service uninstall` and optionally reinstall with `n9 service install` from a current CLI. Use `npx n9@latest` if `n9` is missing or outdated, and pass `--base-dir` with the service's N9 home to each command. Then reopen N9. You can also set a separate N9_HOME and pair with the running server.",
         ),
       ),
     onSome: (owner) => {

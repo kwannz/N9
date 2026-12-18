@@ -321,9 +321,9 @@ describe("collectComposerInlineTokens", () => {
 
   it("leaves a context reference link alone", () => {
     expect(
-      collectComposerInlineTokens("see [checkout.png](t4-context://v1/image/ctx_abc) ok"),
+      collectComposerInlineTokens("see [checkout.png](n9-context://v1/image/ctx_abc) ok"),
     ).toEqual([]);
-    expect(collectComposerInlineTokens("see ![ctx_abc](t4-context://v1/image/ctx_abc) ok")).toEqual(
+    expect(collectComposerInlineTokens("see ![ctx_abc](n9-context://v1/image/ctx_abc) ok")).toEqual(
       [],
     );
   });

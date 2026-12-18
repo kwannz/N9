@@ -41,7 +41,7 @@ export class HostResources extends Context.Service<
     /** The latest pressure, sampling once when nobody listens. */
     readonly readPressure: Effect.Effect<HostPressure>;
   }
->()("t4/resourceTelemetry/HostResources") {}
+>()("n9/resourceTelemetry/HostResources") {}
 
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
 function parseCpuList(list: string): ReadonlySet<number> | null {
@@ -330,7 +330,7 @@ const MAX_IN_FLIGHT_OPTIONAL_PROBES = 1;
 export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
-  readonly isT4Storage: boolean;
+  readonly isN9Storage: boolean;
 }
 
 const LINUX_STORAGE_FS_TYPES = new Set([
@@ -411,12 +411,12 @@ const prefersMountCandidate = (
 
 /**
  * Local storage mounts from Linux `/proc/self/mountinfo`, deduplicated across bind mounts and
- * btrfs subvolumes. Matches `t4Dirs` before deduplicating so a bind mount such as
- * `~/.t4 -> /work/.t4` maps back to `/work`.
+ * btrfs subvolumes. Matches `n9Dirs` before deduplicating so a bind mount such as
+ * `~/.n9 -> /work/.n9` maps back to `/work`.
  */
 export function parseLinuxMounts(
   mountInfo: string,
-  t4Dirs: ReadonlyArray<string>,
+  n9Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
   interface RawLinuxMount {
     readonly mount: string;
@@ -454,14 +454,14 @@ export function parseLinuxMounts(
   }
   const visible = [...visibleByMount.values()];
 
-  const t4Keys = new Set<string>();
-  for (const dir of t4Dirs) {
+  const n9Keys = new Set<string>();
+  for (const dir of n9Dirs) {
     let deepest: RawLinuxMount | null = null;
     for (const entry of visible) {
       if (!posixPathContains(entry.mount, dir)) continue;
       if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
     }
-    if (deepest !== null) t4Keys.add(deepest.key);
+    if (deepest !== null) n9Keys.add(deepest.key);
   }
 
   const kept = new Map<string, RawLinuxMount>();
@@ -473,9 +473,9 @@ export function parseLinuxMounts(
     if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !isWslDrive) continue;
     if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
     if (entry.options.includes("ro") && entry.mount !== "/") continue;
-    const isT3 = t4Keys.has(entry.key);
+    const isN9 = n9Keys.has(entry.key);
     if (
-      !isT3 &&
+      !isN9 &&
       !posixPathContains("/run/media", entry.mount) &&
       LINUX_IGNORED_MOUNT_PREFIXES.some((prefix) => posixPathContains(prefix, entry.mount))
     ) {
@@ -489,7 +489,7 @@ export function parseLinuxMounts(
 
   return [...kept.values()].map((entry) => ({
     mount: entry.mount,
-    isT4Storage: t4Keys.has(entry.key),
+    isN9Storage: n9Keys.has(entry.key),
   }));
 }
 
@@ -507,7 +507,7 @@ const darwinMountDedupKey = (device: string, fsType: string) => {
  */
 export function parseDarwinMounts(
   output: string,
-  t4Dirs: ReadonlyArray<string>,
+  n9Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
   interface RawDarwinMount {
     readonly device: string;
@@ -535,14 +535,14 @@ export function parseDarwinMounts(
     });
   }
 
-  const t4Keys = new Set<string>();
-  for (const dir of t4Dirs) {
+  const n9Keys = new Set<string>();
+  for (const dir of n9Dirs) {
     let deepest: RawDarwinMount | null = null;
     for (const entry of parsed) {
       if (!posixPathContains(entry.mount, dir)) continue;
       if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
     }
-    if (deepest !== null) t4Keys.add(deepest.key);
+    if (deepest !== null) n9Keys.add(deepest.key);
   }
 
   const kept = new Map<string, RawDarwinMount>();
@@ -551,8 +551,8 @@ export function parseDarwinMounts(
     if (!entry.flags.has("local")) continue;
     if (entry.flags.has("nobrowse")) continue;
     if (entry.flags.has("read-only") && entry.mount !== "/") continue;
-    const isT3 = t4Keys.has(entry.key);
-    if (entry.mount !== "/" && !entry.mount.startsWith("/Volumes/") && !isT3) continue;
+    const isN9 = n9Keys.has(entry.key);
+    if (entry.mount !== "/" && !entry.mount.startsWith("/Volumes/") && !isN9) continue;
     const existing = kept.get(entry.key);
     if (
       existing === undefined ||
@@ -569,7 +569,7 @@ export function parseDarwinMounts(
     return {
       mount: entry.mount,
       ...(volumeName ? { label: volumeName } : {}),
-      isT4Storage: t4Keys.has(entry.key),
+      isN9Storage: n9Keys.has(entry.key),
     };
   });
 }
@@ -579,12 +579,12 @@ const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[
 /** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
 function parseWindowsDrives(
   output: string,
-  t4Dirs: ReadonlyArray<string>,
+  n9Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
-  const t4Letters = new Set<string>();
-  for (const dir of t4Dirs) {
+  const n9Letters = new Set<string>();
+  for (const dir of n9Dirs) {
     const letter = windowsDriveLetter(dir);
-    if (letter) t4Letters.add(letter);
+    if (letter) n9Letters.add(letter);
   }
   const kept = new Map<string, DiscoveredMount>();
   for (const rawLine of output.split(/\r?\n/)) {
@@ -598,7 +598,7 @@ function parseWindowsDrives(
     kept.set(letter, {
       mount: `${letter}:\\`,
       ...(rawLabel ? { label: rawLabel } : {}),
-      isT4Storage: t4Letters.has(letter),
+      isN9Storage: n9Letters.has(letter),
     });
   }
   return [...kept.values()];
@@ -778,12 +778,12 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
   };
 
-  const t4DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
+  const n9DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
 
   // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
   const diskSpace = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
-    const volumes = yield* Effect.forEach(t4DiskDirs, (dir) => readDiskSpace(dir), {
+    const volumes = yield* Effect.forEach(n9DiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     return pickWorstDiskSpace(previous, volumes);
@@ -791,7 +791,7 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const resolvedStorageDirs = new Map<string, string>();
 
-  // Resolve symlinked storage dirs (e.g. `~/.t4 -> /work/.t4`) once per discovery TTL before matching mounts.
+  // Resolve symlinked storage dirs (e.g. `~/.n9 -> /work/.n9`) once per discovery TTL before matching mounts.
   const resolveStorageDir = (directory: string) =>
     Effect.promise<string | null>(() => {
       if (
@@ -821,7 +821,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
 
   const discoverSubprocessMounts = Effect.fn("HostResources.discoverMounts")(function* () {
-    const resolvedDirs = yield* Effect.forEach(t4DiskDirs, resolveStorageDir, { concurrency: 1 });
+    const resolvedDirs = yield* Effect.forEach(n9DiskDirs, resolveStorageDir, { concurrency: 1 });
     if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/sbin/mount", [], { stdin: "ignore", stderr: "ignore" }))
@@ -870,7 +870,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const discoverMounts = Effect.gen(function* () {
     if (platform === "linux") {
       // Read Linux mountinfo fresh so unmounted drives disappear immediately instead of probing their parent.
-      const resolvedDirs = yield* Effect.forEach(t4DiskDirs, resolveStorageDir, { concurrency: 1 });
+      const resolvedDirs = yield* Effect.forEach(n9DiskDirs, resolveStorageDir, { concurrency: 1 });
       return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
     }
     // Await from a scope-owned fiber: the sample deadline would otherwise interrupt the lookup, so a
@@ -881,19 +881,19 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const sampleDisks = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
-    const primaryStats = yield* Effect.forEach(t4DiskDirs, (dir) => readDiskSpace(dir), {
+    const primaryStats = yield* Effect.forEach(n9DiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     const disk = pickWorstDiskSpace(previous, primaryStats);
-    const statsByPath = new Map(t4DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
+    const statsByPath = new Map(n9DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
     let mounts: ReadonlyArray<DiscoveredMount> = [];
-    // Reserve primary slots strictly for `t4DiskDirs`; run all optional discovery and mount probes
+    // Reserve primary slots strictly for `n9DiskDirs`; run all optional discovery and mount probes
     // (N9-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
       const discovered = yield* discoverMounts;
       mounts = [
-        ...discovered.filter((entry) => entry.isT4Storage),
-        ...discovered.filter((entry) => !entry.isT4Storage),
+        ...discovered.filter((entry) => entry.isN9Storage),
+        ...discovered.filter((entry) => !entry.isN9Storage),
       ].slice(0, MAX_REPORTED_DISKS);
       const optionalMounts = mounts
         .filter((entry) => !statsByPath.has(entry.mount))
@@ -920,12 +920,12 @@ const make = Effect.fn("makeHostResources")(function* () {
         ...(entry.label ? { label: entry.label } : {}),
         freeBytes: stats.free,
         totalBytes: stats.total,
-        ...(entry.isT4Storage ? { isT4Storage: true } : {}),
+        ...(entry.isN9Storage ? { isN9Storage: true } : {}),
       });
     }
     disks.sort((left, right) => {
-      const t4Delta = Number(right.isT4Storage === true) - Number(left.isT4Storage === true);
-      if (t4Delta !== 0) return t4Delta;
+      const n9Delta = Number(right.isN9Storage === true) - Number(left.isN9Storage === true);
+      if (n9Delta !== 0) return n9Delta;
       if (right.totalBytes !== left.totalBytes) return right.totalBytes - left.totalBytes;
       return left.mount.localeCompare(right.mount);
     });

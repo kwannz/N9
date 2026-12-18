@@ -284,7 +284,7 @@ export function useReviewDiffData(input: {
     () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files),
     [parsedDiff, selectedSection?.files],
   );
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed diff moves the lines they quote, so their chip, range and excerpt follow
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed diff moves the lines they quote, so their chip, range and excerpt follow
   useEffect(() => {
     if (!threadKey || !selectedSectionId || parsedDiff.kind !== "files") return;
     const moved = relocateDraftReviewComments(
@@ -324,7 +324,7 @@ export function useReviewDiffData(input: {
   });
   const pendingReviewCommentCount = inlineReviewComments.length;
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- records review perf marks and diagnostic logs once a parsed diff has committed
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- records review perf marks and diagnostic logs once a parsed diff has committed
   useEffect(() => {
     if (parsedDiff.kind !== "files") {
       return;

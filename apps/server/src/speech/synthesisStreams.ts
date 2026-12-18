@@ -101,7 +101,7 @@ export class SpeechSynthesisStreams extends Context.Service<
       levelsAfter?: number,
     ) => Effect.Effect<SpeechSynthesisTimings>;
   }
->()("t4/speech/synthesisStreams/SpeechSynthesisStreams") {}
+>()("n9/speech/synthesisStreams/SpeechSynthesisStreams") {}
 
 const make = Effect.gen(function* () {
   const cloud = yield* CloudSpeech.CloudSpeech;

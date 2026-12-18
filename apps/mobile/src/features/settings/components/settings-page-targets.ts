@@ -26,6 +26,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsClientStorage",
   "SettingsDiagnostics",
   "SettingsUsage",
+  "SettingsBerserkAccount",
 ] as const;
 
 export type SettingsPageTarget = (typeof SETTINGS_PAGE_TARGETS)[number];

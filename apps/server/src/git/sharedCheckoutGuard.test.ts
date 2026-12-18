@@ -281,7 +281,7 @@ describe("assertCheckoutIdle", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-shared-guard-test-",
+        prefix: "n9-shared-guard-test-",
       });
       const workspace = path.join(tempRoot, "workspace");
       const otherWorkspace = path.join(tempRoot, "other-workspace");
@@ -297,7 +297,7 @@ describe("assertCheckoutIdle", () => {
         yield* fileSystem.makeDirectory(dir, { recursive: true });
       }
       yield* fileSystem.writeFileString(
-        path.join(workspace, "t4.json"),
+        path.join(workspace, "n9.json"),
         JSON.stringify({ ignoreRepositories: ["ignored-repo"] }),
       );
 

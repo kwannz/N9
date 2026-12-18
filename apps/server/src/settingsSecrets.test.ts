@@ -22,7 +22,7 @@ import {
   withoutRedirectedSecrets,
 } from "./settingsSecrets.ts";
 
-const T4_DRIVER = ProviderDriverKind.make("t4");
+const N9_DRIVER = ProviderDriverKind.make("n9");
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
 
 const providerSecretReference = (reference: string) => ({
@@ -43,8 +43,8 @@ function settingsWithEnvironment(
 ): ServerSettings {
   return decodeSettings({
     providerInstances: {
-      "t4-probe": {
-        driver: "t4",
+      "n9-probe": {
+        driver: "n9",
         config: {
           enabled: true,
           binaryPath: "pi",
@@ -73,16 +73,16 @@ function settingsWithEnvironment(
 
 function environmentOf(settings: ServerSettings) {
   return (
-    settings.providerInstances["t4-probe" as keyof typeof settings.providerInstances]
+    settings.providerInstances["n9-probe" as keyof typeof settings.providerInstances]
       ?.environment ?? []
   );
 }
 
-function settingsWithT4(apiKey: string, baseUrl: string): ServerSettings {
+function settingsWithN9(apiKey: string, baseUrl: string): ServerSettings {
   return decodeSettings({
     providerInstances: {
-      "t4-probe": {
-        driver: "t4",
+      "n9-probe": {
+        driver: "n9",
         config: {
           enabled: true,
           binaryPath: "pi",
@@ -96,8 +96,8 @@ function settingsWithT4(apiKey: string, baseUrl: string): ServerSettings {
   });
 }
 
-function t4Config(settings: ServerSettings): Record<string, unknown> {
-  return settings.providerInstances["t4-probe" as keyof typeof settings.providerInstances]!
+function n9Config(settings: ServerSettings): Record<string, unknown> {
+  return settings.providerInstances["n9-probe" as keyof typeof settings.providerInstances]!
     .config as Record<string, unknown>;
 }
 
@@ -121,8 +121,8 @@ describe("N9 Harness secret registration", () => {
           );
           assert.equal(managed._tag, "Valid");
         }
-        assert.include(providerSecretFieldsForDriver(T4_DRIVER), "apiKey");
-        assert.deepEqual(providerSecretDestinationFor(T4_DRIVER), ["apiKey", "baseUrl"]);
+        assert.include(providerSecretFieldsForDriver(N9_DRIVER), "apiKey");
+        assert.deepEqual(providerSecretDestinationFor(N9_DRIVER), ["apiKey", "baseUrl"]);
       }),
   );
 
@@ -148,7 +148,7 @@ describe("N9 Harness secret registration", () => {
       ];
       for (let i = 0; i < 200; i += 1) {
         const key = pick(keys);
-        const settings = settingsWithT4(key, pick(bases));
+        const settings = settingsWithN9(key, pick(bases));
         // Prove the fixture would catch a leak: the stored settings do contain the key.
         assert.include(JSON.stringify(settings), key);
         const redacted = redactServerSettingsForClient(settings, {
@@ -182,10 +182,10 @@ describe("N9 Harness secret registration", () => {
         const nextUrl = sameOrigin
           ? `${savedUrl}${pick(equivalentSuffixes)}`
           : pick(origins.filter((url) => url !== savedUrl));
-        const current = settingsWithT4("saved-key-value", savedUrl);
-        const next = settingsWithT4("••••••", nextUrl);
+        const current = settingsWithN9("saved-key-value", savedUrl);
+        const next = settingsWithN9("••••••", nextUrl);
         const vetted = withoutRedirectedSecrets(current, next);
-        const config = t4Config(vetted);
+        const config = n9Config(vetted);
         if (sameOrigin) {
           assert.equal(config.apiKey, "••••••", `equivalent URL cleared the key: ${nextUrl}`);
         } else {
@@ -194,9 +194,9 @@ describe("N9 Harness secret registration", () => {
         }
       }
       // A newly typed key stays even when the address changed.
-      const current = settingsWithT4("saved-key-value", origins[0]!);
-      const next = settingsWithT4("newly-typed-key", origins[1]!);
-      assert.equal(t4Config(withoutRedirectedSecrets(current, next)).apiKey, "newly-typed-key");
+      const current = settingsWithN9("saved-key-value", origins[0]!);
+      const next = settingsWithN9("newly-typed-key", origins[1]!);
+      assert.equal(n9Config(withoutRedirectedSecrets(current, next)).apiKey, "newly-typed-key");
     }),
   );
 });

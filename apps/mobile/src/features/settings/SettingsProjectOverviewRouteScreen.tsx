@@ -331,7 +331,7 @@ function ProjectOverviewContent(props: {
           size={48}
         />
         <View className="min-w-0 flex-1">
-          <Text className="text-xl font-t4-semibold text-foreground" numberOfLines={2}>
+          <Text className="text-xl font-n9-semibold text-foreground" numberOfLines={2}>
             {displayName}
           </Text>
           <Text className="text-sm text-foreground-muted">
@@ -348,7 +348,7 @@ function ProjectOverviewContent(props: {
 
       <SettingsSection title={gt`Project`}>
         <View className="gap-3 p-4">
-          <Text className="text-sm font-t4-medium text-foreground-muted">
+          <Text className="text-sm font-n9-medium text-foreground-muted">
             <T>Name</T>
           </Text>
           <View className="flex-row items-center gap-3">
@@ -502,7 +502,7 @@ function RemoveCheckoutAction(props: {
       onPress={props.onPress}
       className="self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
     >
-      <Text className="font-t4-medium text-xs text-danger-foreground">
+      <Text className="font-n9-medium text-xs text-danger-foreground">
         <T>Remove checkout</T>
       </Text>
     </Pressable>

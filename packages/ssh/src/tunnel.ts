@@ -1,4 +1,4 @@
-// 职责：SSH 远程环境隧道与远端 t4 运行时分发，统一三架构归档校验与受信 Feed 下载。
+// 职责：SSH 远程环境隧道与远端 n9 运行时分发，统一三架构归档校验与受信 Feed 下载。
 // 边界：只处理 SSH/隧道与远端脚本生成；复用共享 cliRelease 校验，不访问托管服务。
 // 不变量：远端归档只来自受信 HTTPS Feed；下载必须校验 SHA256SUMS，三架构键与共享常量保持一致。
 import {
@@ -11,7 +11,11 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@n9tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@n9tools/shared/httpReadiness";
-import { DEFAULT_RELEASE_FEED_URL, resolveTrustedReleaseFeedUrl } from "@n9tools/shared/cliRelease";
+import {
+  DEFAULT_RELEASE_FEED_URL,
+  cliReleaseVersionBaseUrl,
+  resolveTrustedReleaseFeedUrl,
+} from "@n9tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@n9tools/shared/httpObservability";
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import * as NetService from "@n9tools/shared/Net";
@@ -113,7 +117,7 @@ const REMOTE_LAUNCH_TIMEOUT_MS =
   REMOTE_OWNER_WAIT_MS +
   REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 
-export interface RemoteT4RunnerOptions {
+export interface RemoteN9RunnerOptions {
   readonly nodeScriptPath?: string | null;
   readonly nodeEngineRange?: string | null;
   readonly archiveVersion?: string | null;
@@ -121,7 +125,7 @@ export interface RemoteT4RunnerOptions {
 }
 
 export interface SshEnvironmentManagerOptions {
-  readonly resolveCliRunner?: Effect.Effect<RemoteT4RunnerOptions>;
+  readonly resolveCliRunner?: Effect.Effect<RemoteN9RunnerOptions>;
   // Identifies this install to the remote across edits of a connection; null when unknown.
   readonly resolveLauncherId?: Effect.Effect<string | null>;
 }
@@ -157,11 +161,11 @@ type SshEnvironmentEffectError =
   | SshPasswordPromptError
   | NetService.NetError;
 
-function isNodeScriptRunner(runner: RemoteT4RunnerOptions | undefined): boolean {
+function isNodeScriptRunner(runner: RemoteN9RunnerOptions | undefined): boolean {
   return Boolean(runner?.nodeScriptPath?.trim());
 }
 
-function sshRunnerLogFields(runner: RemoteT4RunnerOptions | undefined) {
+function sshRunnerLogFields(runner: RemoteN9RunnerOptions | undefined) {
   if (runner?.nodeScriptPath?.trim()) {
     return { runner: "node-script", nodeScriptPath: runner.nodeScriptPath.trim() };
   }
@@ -397,12 +401,12 @@ const REMOTE_NODE_ENV_SCRIPT = `prepend_path_if_dir() {
 }
 
 remote_node_satisfies_engine() {
-  T4_NODE_ENGINE_RANGE=@@T4_NODE_ENGINE_RANGE@@
-  if [ -z "$T4_NODE_ENGINE_RANGE" ]; then
+  N9_NODE_ENGINE_RANGE=@@N9_NODE_ENGINE_RANGE@@
+  if [ -z "$N9_NODE_ENGINE_RANGE" ]; then
     return 0
   fi
-  node - "$T4_NODE_ENGINE_RANGE" <<'NODE'
-@@T4_NODE_ENGINE_CHECK_SCRIPT@@
+  node - "$N9_NODE_ENGINE_RANGE" <<'NODE'
+@@N9_NODE_ENGINE_CHECK_SCRIPT@@
 NODE
 }
 
@@ -469,9 +473,9 @@ ensure_remote_node_path() {
   fi
 
   if ! command -v node >/dev/null 2>&1 && [ -d "$NVM_DIR/versions/node" ]; then
-    for T4_NODE_BIN in "$NVM_DIR"/versions/node/*/bin; do
-      if [ -x "$T4_NODE_BIN/node" ]; then
-        PATH="$T4_NODE_BIN:$PATH"
+    for N9_NODE_BIN in "$NVM_DIR"/versions/node/*/bin; do
+      if [ -x "$N9_NODE_BIN/node" ]; then
+        PATH="$N9_NODE_BIN:$PATH"
         export PATH
       fi
     done
@@ -483,9 +487,9 @@ ensure_remote_node_path() {
 
 const REMOTE_RUNNER_SCRIPT = `#!/bin/sh
 set -eu
-@@T4_NODE_ENV_SCRIPT@@
-T4_NODE_SCRIPT_PATH=@@T4_NODE_SCRIPT_PATH@@
-if [ -n "$T4_NODE_SCRIPT_PATH" ]; then
+@@N9_NODE_ENV_SCRIPT@@
+N9_NODE_SCRIPT_PATH=@@N9_NODE_SCRIPT_PATH@@
+if [ -n "$N9_NODE_SCRIPT_PATH" ]; then
   # Dev mode: a source checkout on the remote. This is the only path that
   # needs Node, so Node discovery runs here and nowhere else.
   ensure_remote_node_path || true
@@ -493,148 +497,147 @@ if [ -n "$T4_NODE_SCRIPT_PATH" ]; then
     printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
     exit 1
   fi
-  exec node "$T4_NODE_SCRIPT_PATH" "$@"
+  exec node "$N9_NODE_SCRIPT_PATH" "$@"
 fi
-T4_ARCHIVE_VERSION=@@T4_ARCHIVE_VERSION@@
-if [ -z "$T4_ARCHIVE_VERSION" ]; then
+N9_ARCHIVE_VERSION=@@N9_ARCHIVE_VERSION@@
+if [ -z "$N9_ARCHIVE_VERSION" ]; then
   printf 'No N9 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
-T4_SYSTEM_EXECUTABLE="$(command -v t4 2>/dev/null || true)"
-# Hosts from before the N9 rename print \`t4 v<version>\`.
-if [ -n "$T4_SYSTEM_EXECUTABLE" ] && T4_SYSTEM_VERSION="$("$T4_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && { [ "$T4_SYSTEM_VERSION" = "n9 v$T4_ARCHIVE_VERSION" ] || [ "$T4_SYSTEM_VERSION" = "t4 v$T4_ARCHIVE_VERSION" ]; }; then
+N9_SYSTEM_EXECUTABLE="$(command -v n9 2>/dev/null || true)"
+if [ -n "$N9_SYSTEM_EXECUTABLE" ] && N9_SYSTEM_VERSION="$("$N9_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$N9_SYSTEM_VERSION" = "n9 v$N9_ARCHIVE_VERSION" ]; then
   # A matching host-provided runtime supports platforms such as musl Linux,
   # where the portable release archive cannot run.
-  exec "$T4_SYSTEM_EXECUTABLE" "$@"
+  exec "$N9_SYSTEM_EXECUTABLE" "$@"
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`n9 service install\` reuses it.
-T4_RELEASE_BASE_URL=@@T4_RELEASE_BASE_URL@@
-T4_RELEASE_BASE_URL_SHOWN=@@T4_RELEASE_BASE_URL_SHOWN@@
-T4_RUNTIME_DIR="$HOME/.t4/runtime/versions/$T4_ARCHIVE_VERSION"
+N9_RELEASE_DIR_URL=@@N9_RELEASE_DIR_URL@@
+N9_RELEASE_BASE_URL_SHOWN=@@N9_RELEASE_BASE_URL_SHOWN@@
+N9_RUNTIME_DIR="$HOME/.n9/runtime/versions/$N9_ARCHIVE_VERSION"
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) T4_EXE_NAME="t4.exe" ;;
-  *) T4_EXE_NAME="t4" ;;
+  MINGW*|MSYS*|CYGWIN*) N9_EXE_NAME="n9.exe" ;;
+  *) N9_EXE_NAME="n9" ;;
 esac
-t4_runtime_ready() {
-  [ -x "$T4_RUNTIME_DIR/$T4_EXE_NAME" ] && [ "$(cat "$T4_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T4_ARCHIVE_VERSION" ]
+n9_runtime_ready() {
+  [ -x "$N9_RUNTIME_DIR/$N9_EXE_NAME" ] && [ "$(cat "$N9_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$N9_ARCHIVE_VERSION" ]
 }
-if ! t4_runtime_ready; then
-  mkdir -p "$HOME/.t4/runtime/versions"
-  T4_LOCK="$HOME/.t4/runtime/versions/.$T4_ARCHIVE_VERSION.install.lock"
+if ! n9_runtime_ready; then
+  mkdir -p "$HOME/.n9/runtime/versions"
+  N9_LOCK="$HOME/.n9/runtime/versions/.$N9_ARCHIVE_VERSION.install.lock"
   # uutils mkdir can report success on EEXIST, so use shell noclobber.
   # An empty lock gets a short grace period for its owner to publish a PID.
-  T4_LOCK_WAITED=0
-  T4_LOCK_UNOWNED=0
-  while ! (set -C; printf '%s\\n' "$$" > "$T4_LOCK") 2>/dev/null; do
-    T4_LOCK_OWNER="$(cat "$T4_LOCK" 2>/dev/null || true)"
-    if [ -n "$T4_LOCK_OWNER" ]; then
-      T4_LOCK_UNOWNED=0
-      if ! kill -0 "$T4_LOCK_OWNER" 2>/dev/null; then
-        rm -rf "$T4_LOCK"
+  N9_LOCK_WAITED=0
+  N9_LOCK_UNOWNED=0
+  while ! (set -C; printf '%s\\n' "$$" > "$N9_LOCK") 2>/dev/null; do
+    N9_LOCK_OWNER="$(cat "$N9_LOCK" 2>/dev/null || true)"
+    if [ -n "$N9_LOCK_OWNER" ]; then
+      N9_LOCK_UNOWNED=0
+      if ! kill -0 "$N9_LOCK_OWNER" 2>/dev/null; then
+        rm -rf "$N9_LOCK"
         continue
       fi
     else
-      T4_LOCK_UNOWNED=$((T4_LOCK_UNOWNED + 1))
-      if [ "$T4_LOCK_UNOWNED" -ge 5 ]; then
-        rm -rf "$T4_LOCK"
+      N9_LOCK_UNOWNED=$((N9_LOCK_UNOWNED + 1))
+      if [ "$N9_LOCK_UNOWNED" -ge 5 ]; then
+        rm -rf "$N9_LOCK"
         continue
       fi
     fi
-    if [ "$T4_LOCK_WAITED" -ge @@T4_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then
-      printf 'Another N9 %s installation has held %s for too long.\\n' "$T4_ARCHIVE_VERSION" "$T4_LOCK" >&2
+    if [ "$N9_LOCK_WAITED" -ge @@N9_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then
+      printf 'Another N9 %s installation has held %s for too long.\\n' "$N9_ARCHIVE_VERSION" "$N9_LOCK" >&2
       exit 1
     fi
     sleep 1
-    T4_LOCK_WAITED=$((T4_LOCK_WAITED + 1))
+    N9_LOCK_WAITED=$((N9_LOCK_WAITED + 1))
   done
-  trap 'rm -rf "$T4_LOCK"' EXIT
+  trap 'rm -rf "$N9_LOCK"' EXIT
 fi
-if ! t4_runtime_ready; then
+if ! n9_runtime_ready; then
   # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
   case "$(uname -s)" in
     Darwin)
-      case "$(uname -m)" in arm64) T4_PLATFORM_KEY="darwin-arm64" ;; esac ;;
+      case "$(uname -m)" in arm64) N9_PLATFORM_KEY="darwin-arm64" ;; esac ;;
     Linux)
-      case "$(uname -m)" in x86_64|amd64) T4_PLATFORM_KEY="linux-x64" ;; esac ;;
+      case "$(uname -m)" in x86_64|amd64) N9_PLATFORM_KEY="linux-x64" ;; esac ;;
     MINGW*|MSYS*|CYGWIN*)
-      case "$(uname -m)" in x86_64|amd64) T4_PLATFORM_KEY="win32-x64" ;; esac ;;
+      case "$(uname -m)" in x86_64|amd64) N9_PLATFORM_KEY="win32-x64" ;; esac ;;
   esac
-  if [ -z "\${T4_PLATFORM_KEY:-}" ]; then
+  if [ -z "\${N9_PLATFORM_KEY:-}" ]; then
     printf 'Remote host %s has no N9 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1
   fi
-  if [ "$T4_PLATFORM_KEY" = "win32-x64" ]; then
-    T4_ARCHIVE="t4-$T4_ARCHIVE_VERSION-$T4_PLATFORM_KEY.zip"
-    T4_EXE_NAME="t4.exe"
+  if [ "$N9_PLATFORM_KEY" = "win32-x64" ]; then
+    N9_ARCHIVE="n9-$N9_ARCHIVE_VERSION-$N9_PLATFORM_KEY.zip"
+    N9_EXE_NAME="n9.exe"
   else
-    T4_ARCHIVE="t4-$T4_ARCHIVE_VERSION-$T4_PLATFORM_KEY.tar.gz"
-    T4_EXE_NAME="t4"
+    N9_ARCHIVE="n9-$N9_ARCHIVE_VERSION-$N9_PLATFORM_KEY.tar.gz"
+    N9_EXE_NAME="n9"
   fi
-  if [ "$T4_PLATFORM_KEY" != "win32-x64" ] && ! command -v tar >/dev/null 2>&1; then
-    printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T4_ARCHIVE" >&2
+  if [ "$N9_PLATFORM_KEY" != "win32-x64" ] && ! command -v tar >/dev/null 2>&1; then
+    printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$N9_ARCHIVE" >&2
     exit 1
   fi
-  T4_STAGING="$(mktemp -d "$HOME/.t4/runtime/versions/.staging-XXXXXX")"
-  trap 'rm -rf "$T4_STAGING" "$T4_LOCK"' EXIT
-  t4_fetch() {
+  N9_STAGING="$(mktemp -d "$HOME/.n9/runtime/versions/.staging-XXXXXX")"
+  trap 'rm -rf "$N9_STAGING" "$N9_LOCK"' EXIT
+  n9_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
-    else printf 'Remote host needs curl or wget to download %s.\\n' "$T4_ARCHIVE" >&2; exit 1
+    else printf 'Remote host needs curl or wget to download %s.\\n' "$N9_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download t4 %s from %s. If this host cannot reach it, install t4 %s on it with https://t4.codes/install.sh (T4CODE_VERSION=%s; T4CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T4_ARCHIVE_VERSION" "$T4_RELEASE_BASE_URL_SHOWN" "$T4_ARCHIVE_VERSION" "$T4_ARCHIVE_VERSION" >&2
+      printf 'Could not download n9 %s from %s. If this host cannot reach it, install n9 %s on it with https://n9.codes/install.sh (N9CODE_VERSION=%s; N9CODE_RELEASE_BASE_URL selects a mirror).\\n' "$N9_ARCHIVE_VERSION" "$N9_RELEASE_BASE_URL_SHOWN" "$N9_ARCHIVE_VERSION" "$N9_ARCHIVE_VERSION" >&2
       exit 1
     }
   }
-  t4_fetch "$T4_RELEASE_BASE_URL/v$T4_ARCHIVE_VERSION/SHA256SUMS" "$T4_STAGING/SHA256SUMS" @@T4_ARCHIVE_CHECKSUMS_SECONDS@@
-  t4_fetch "$T4_RELEASE_BASE_URL/v$T4_ARCHIVE_VERSION/$T4_ARCHIVE" "$T4_STAGING/$T4_ARCHIVE" @@T4_ARCHIVE_DOWNLOAD_SECONDS@@
-  T4_EXPECTED="$(grep " \\*\\{0,1\\}$T4_ARCHIVE$" "$T4_STAGING/SHA256SUMS" | cut -d' ' -f1)"
+  n9_fetch "$N9_RELEASE_DIR_URL/SHA256SUMS" "$N9_STAGING/SHA256SUMS" @@N9_ARCHIVE_CHECKSUMS_SECONDS@@
+  n9_fetch "$N9_RELEASE_DIR_URL/$N9_ARCHIVE" "$N9_STAGING/$N9_ARCHIVE" @@N9_ARCHIVE_DOWNLOAD_SECONDS@@
+  N9_EXPECTED="$(grep " \\*\\{0,1\\}$N9_ARCHIVE$" "$N9_STAGING/SHA256SUMS" | cut -d' ' -f1)"
   if command -v sha256sum >/dev/null 2>&1; then
-    T4_ACTUAL="$(sha256sum < "$T4_STAGING/$T4_ARCHIVE" | cut -d' ' -f1)"
+    N9_ACTUAL="$(sha256sum < "$N9_STAGING/$N9_ARCHIVE" | cut -d' ' -f1)"
   else
-    T4_ACTUAL="$(shasum -a 256 < "$T4_STAGING/$T4_ARCHIVE" | cut -d' ' -f1)"
+    N9_ACTUAL="$(shasum -a 256 < "$N9_STAGING/$N9_ARCHIVE" | cut -d' ' -f1)"
   fi
-  if [ -z "$T4_EXPECTED" ] || [ "$T4_ACTUAL" != "$T4_EXPECTED" ]; then
-    printf 'Checksum mismatch for %s.\\n' "$T4_ARCHIVE" >&2; exit 1
+  if [ -z "$N9_EXPECTED" ] || [ "$N9_ACTUAL" != "$N9_EXPECTED" ]; then
+    printf 'Checksum mismatch for %s.\\n' "$N9_ARCHIVE" >&2; exit 1
   fi
-  if [ "$T4_PLATFORM_KEY" = "win32-x64" ]; then
+  if [ "$N9_PLATFORM_KEY" = "win32-x64" ]; then
     if command -v unzip >/dev/null 2>&1; then
-      T4_UNZIP_DIR="$T4_STAGING/.unzip"
-      mkdir -p "$T4_UNZIP_DIR"
-      if ! T4_TAR_ERROR="$(unzip -q "$T4_STAGING/$T4_ARCHIVE" -d "$T4_UNZIP_DIR" 2>&1)"; then
-        printf '%s\\n' "$T4_TAR_ERROR" >&2; exit 1
+      N9_UNZIP_DIR="$N9_STAGING/.unzip"
+      mkdir -p "$N9_UNZIP_DIR"
+      if ! N9_TAR_ERROR="$(unzip -q "$N9_STAGING/$N9_ARCHIVE" -d "$N9_UNZIP_DIR" 2>&1)"; then
+        printf '%s\\n' "$N9_TAR_ERROR" >&2; exit 1
       fi
-      T4_UNZIP_ROOT="$T4_UNZIP_DIR/t4-$T4_ARCHIVE_VERSION-$T4_PLATFORM_KEY"
-      if [ -d "$T4_UNZIP_ROOT" ]; then
-        mv "$T4_UNZIP_ROOT"/* "$T4_STAGING"/ 2>/dev/null || true
+      N9_UNZIP_ROOT="$N9_UNZIP_DIR/n9-$N9_ARCHIVE_VERSION-$N9_PLATFORM_KEY"
+      if [ -d "$N9_UNZIP_ROOT" ]; then
+        mv "$N9_UNZIP_ROOT"/* "$N9_STAGING"/ 2>/dev/null || true
       else
-        mv "$T4_UNZIP_DIR"/* "$T4_STAGING"/ 2>/dev/null || true
+        mv "$N9_UNZIP_DIR"/* "$N9_STAGING"/ 2>/dev/null || true
       fi
-      rm -rf "$T4_UNZIP_DIR"
-    elif ! T4_TAR_ERROR="$(tar -xf "$T4_STAGING/$T4_ARCHIVE" -C "$T4_STAGING" --strip-components=1 2>&1)"; then
-      printf '%s\\n' "$T4_TAR_ERROR" >&2; exit 1
+      rm -rf "$N9_UNZIP_DIR"
+    elif ! N9_TAR_ERROR="$(tar -xf "$N9_STAGING/$N9_ARCHIVE" -C "$N9_STAGING" --strip-components=1 2>&1)"; then
+      printf '%s\\n' "$N9_TAR_ERROR" >&2; exit 1
     fi
-  elif ! T4_TAR_ERROR="$(tar -xzf "$T4_STAGING/$T4_ARCHIVE" -C "$T4_STAGING" --strip-components=1 2>&1)"; then
+  elif ! N9_TAR_ERROR="$(tar -xzf "$N9_STAGING/$N9_ARCHIVE" -C "$N9_STAGING" --strip-components=1 2>&1)"; then
     # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.
-    if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$T4_TAR_ERROR" >&2
-    else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$T4_ARCHIVE" >&2
+    if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$N9_TAR_ERROR" >&2
+    else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$N9_ARCHIVE" >&2
     fi
     exit 1
   fi
-  rm -f "$T4_STAGING/$T4_ARCHIVE" "$T4_STAGING/SHA256SUMS"
+  rm -f "$N9_STAGING/$N9_ARCHIVE" "$N9_STAGING/SHA256SUMS"
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
-  if ! "$T4_STAGING/$T4_EXE_NAME" --version >/dev/null 2>&1; then
-    printf 'The N9 %s executable does not run on this host.\\n' "$T4_ARCHIVE_VERSION" >&2; exit 1
+  if ! "$N9_STAGING/$N9_EXE_NAME" --version >/dev/null 2>&1; then
+    printf 'The N9 %s executable does not run on this host.\\n' "$N9_ARCHIVE_VERSION" >&2; exit 1
   fi
-  printf '%s\\n' "$T4_ARCHIVE_VERSION" > "$T4_STAGING/.install-complete"
-  rm -rf "$T4_RUNTIME_DIR"
-  mv "$T4_STAGING" "$T4_RUNTIME_DIR"
+  printf '%s\\n' "$N9_ARCHIVE_VERSION" > "$N9_STAGING/.install-complete"
+  rm -rf "$N9_RUNTIME_DIR"
+  mv "$N9_STAGING" "$N9_RUNTIME_DIR"
 fi
-if [ -n "\${T4_LOCK:-}" ]; then
-  rm -rf "$T4_LOCK"
+if [ -n "\${N9_LOCK:-}" ]; then
+  rm -rf "$N9_LOCK"
   trap - EXIT
 fi
-exec "$T4_RUNTIME_DIR/$T4_EXE_NAME" "$@"
+exec "$N9_RUNTIME_DIR/$N9_EXE_NAME" "$@"
 `;
 
 // kill -0 also passes for a zombie, a thread ID, and for root any account's process, so a PID
@@ -673,29 +676,29 @@ managed_server_running() {
   ! ps -ww -o args= -p "$$" >/dev/null 2>&1
 }`;
 
-// NFS-shared homes can link ~/.t4 to a directory that does not exist yet, and
+// NFS-shared homes can link ~/.n9 to a directory that does not exist yet, and
 // mkdir -p fails with EEXIST on a dangling symlink, so create its target first.
-const REMOTE_ENSURE_T4_HOME_SCRIPT = `if [ -L "$HOME/.t4" ] && [ ! -e "$HOME/.t4" ]; then
-  (cd "$HOME" && mkdir -p "$(readlink .t4)")
+const REMOTE_ENSURE_N9_HOME_SCRIPT = `if [ -L "$HOME/.n9" ] && [ ! -e "$HOME/.n9" ]; then
+  (cd "$HOME" && mkdir -p "$(readlink .n9)")
 fi`;
 
 // The desktop app on the host also takes .launch.lock while it takes the home back from a managed server (DesktopHomeOwner.ts).
 const REMOTE_LAUNCH_SCRIPT = `set -eu
-@@T4_NODE_ENV_SCRIPT@@
+@@N9_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
-STATE_DIR="$HOME/.t4/ssh-launch/$STATE_KEY"
-DEFAULT_SERVER_HOME="$HOME/.t4"
+STATE_DIR="$HOME/.n9/ssh-launch/$STATE_KEY"
+DEFAULT_SERVER_HOME="$HOME/.n9"
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
 PORT_FILE="$STATE_DIR/port"
 PID_FILE="$STATE_DIR/pid"
 MANAGED_FILE="$STATE_DIR/managed"
 LOG_FILE="$STATE_DIR/server.log"
-RUNNER_FILE="$STATE_DIR/run-t4.sh"
-RUNNER_NEXT="$STATE_DIR/run-t4.next.$$"
+RUNNER_FILE="$STATE_DIR/run-n9.sh"
+RUNNER_NEXT="$STATE_DIR/run-n9.next.$$"
 LAUNCH_LOCK="$DEFAULT_SERVER_HOME/ssh-launch/.launch.lock"
 LAUNCH_BREAK_LOCK="$LAUNCH_LOCK.break"
-@@T4_ENSURE_T4_HOME_SCRIPT@@
+@@N9_ENSURE_N9_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
 # The state directory and log are for their owner only. A umask set here would reach the server.
 chmod 700 "$STATE_DIR"
@@ -712,11 +715,11 @@ trap cleanup_launch EXIT
 # the lock is released.
 trap 'exit 1' HUP INT PIPE TERM
 cat >"$RUNNER_NEXT" <<'SH'
-@@T4_RUNNER_SCRIPT@@
+@@N9_RUNNER_SCRIPT@@
 SH
 chmod 700 "$RUNNER_NEXT"
-T4_ARCHIVE_MODE=@@T4_ARCHIVE_MODE@@
-if [ "$T4_ARCHIVE_MODE" = "1" ]; then
+N9_ARCHIVE_MODE=@@N9_ARCHIVE_MODE@@
+if [ "$N9_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
   # needs no Node at all. Resolving the runner once here also downloads the
   # archive before the port and readiness probes rely on it.
@@ -786,7 +789,7 @@ while ! claim_launch_lock "$LAUNCH_LOCK"; do
   else
     LAUNCH_BREAK_UNOWNED=0
   fi
-  if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ "$LAUNCH_LOCK_WAITED" -ge @@T4_LAUNCH_LOCK_WAIT_SECONDS@@ ]; then
+  if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ "$LAUNCH_LOCK_WAITED" -ge @@N9_LAUNCH_LOCK_WAIT_SECONDS@@ ]; then
     if [ "$LAUNCH_BREAK_ABANDONED" = "1" ] || [ -e "$LAUNCH_BREAK_LOCK" ]; then
       printf 'An N9 server launch stopped while recovering %s. If no launch is running, delete %s.\\n' "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK" >&2
     else
@@ -813,27 +816,27 @@ elif [ -n "$LAUNCHER_ID" ]; then
   printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
 fi
 pick_port() {
-  if [ "$T4_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@T4_DEFAULT_REMOTE_PORT@@" "@@T4_REMOTE_PORT_SCAN_WINDOW@@"
+  if [ "$N9_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@N9_DEFAULT_REMOTE_PORT@@" "@@N9_REMOTE_PORT_SCAN_WINDOW@@"
     return
   fi
-  node - "$PORT_FILE" "@@T4_DEFAULT_REMOTE_PORT@@" "@@T4_REMOTE_PORT_SCAN_WINDOW@@" <<'NODE'
-@@T4_PICK_PORT_SCRIPT@@
+  node - "$PORT_FILE" "@@N9_DEFAULT_REMOTE_PORT@@" "@@N9_REMOTE_PORT_SCAN_WINDOW@@" <<'NODE'
+@@N9_PICK_PORT_SCRIPT@@
 NODE
 }
 wait_ready() {
-  if [ "$T4_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@T4_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
+  if [ "$N9_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@N9_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
     return
   fi
-  node - "$REMOTE_PORT" "$1" "@@T4_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST" <<'NODE'
-@@T4_WAIT_READY_SCRIPT@@
+  node - "$REMOTE_PORT" "$1" "@@N9_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST" <<'NODE'
+@@N9_WAIT_READY_SCRIPT@@
 NODE
 }
 wait_for_pid_exit() {
   PID_TO_WAIT="$1"
   WAIT_COUNT=0
-  while kill -0 "$PID_TO_WAIT" 2>/dev/null && [ "$WAIT_COUNT" -lt @@T4_PID_EXIT_WAIT_TICKS@@ ]; do
+  while kill -0 "$PID_TO_WAIT" 2>/dev/null && [ "$WAIT_COUNT" -lt @@N9_PID_EXIT_WAIT_TICKS@@ ]; do
     WAIT_COUNT=$((WAIT_COUNT + 1))
     sleep 0.1
   done
@@ -848,17 +851,17 @@ server_running() {
 }
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
-  [ "$T4_ARCHIVE_MODE" = "1" ] &&
+  [ "$N9_ARCHIVE_MODE" = "1" ] &&
     "$RUNNER_FILE" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
 }
-@@T4_MANAGED_SERVER_RUNNING_SCRIPT@@
+@@N9_MANAGED_SERVER_RUNNING_SCRIPT@@
 # The server publishes its runtime record only after it answers, so one that
 # has published and now refuses every connection has closed its listener to
 # shut down; a starting server has not published yet. Exit 2 means refused.
 managed_server_stopping() {
   [ "$DEFAULT_RUNTIME_PID" = "$REMOTE_PID" ] || return 1
   READY_STATUS=0
-  wait_ready "@@T4_REUSE_READY_TIMEOUT_MS@@" || READY_STATUS=$?
+  wait_ready "@@N9_REUSE_READY_TIMEOUT_MS@@" || READY_STATUS=$?
   [ "$READY_STATUS" -eq 2 ]
 }
 # Both are SQLite locks the OS drops with their holder: a server holds
@@ -866,7 +869,7 @@ managed_server_stopping() {
 # before it starts a server, between two of them during its own update, until
 # it stops or idles behind another server.
 home_owned() {
-  if [ "$T4_ARCHIVE_MODE" = "1" ]; then
+  if [ "$N9_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
     return
   fi
@@ -895,7 +898,7 @@ process.exitCode =
 NODE
 }
 resolve_default_runtime_port() {
-  if [ "$T4_ARCHIVE_MODE" = "1" ]; then
+  if [ "$N9_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
     return
   fi
@@ -928,11 +931,11 @@ NODE
 }
 # This script ships with the SSH client; older clients do not honor this marker.
 update_remaining() {
-  if [ "$T4_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@T4_UPDATE_MARKER_FILE@@"
+  if [ "$N9_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@N9_UPDATE_MARKER_FILE@@"
     return
   fi
-  node - "$DEFAULT_SERVER_HOME/runtime/@@T4_UPDATE_MARKER_FILE@@" <<'NODE'
+  node - "$DEFAULT_SERVER_HOME/runtime/@@N9_UPDATE_MARKER_FILE@@" <<'NODE'
 const fs = require("node:fs");
 const path = process.argv[2];
 try {
@@ -940,7 +943,7 @@ try {
   const now = Date.now();
   if (Number.isFinite(startedAt) && Number.isFinite(expiresAt) &&
       startedAt <= now && expiresAt > now && expiresAt > startedAt) {
-    process.stdout.write(String(Math.min(expiresAt - now, @@T4_UPDATE_TTL_MS@@)));
+    process.stdout.write(String(Math.min(expiresAt - now, @@N9_UPDATE_TTL_MS@@)));
   }
 } catch {}
 NODE
@@ -980,7 +983,7 @@ if [ -n "$DEFAULT_REMOTE_PORT" ] && [ "$REMOTE_MANAGED" = "managed" ] && [ "$DEF
   return 0
 elif [ -n "$DEFAULT_REMOTE_PORT" ]; then
   REMOTE_PORT="$DEFAULT_REMOTE_PORT"
-  if wait_ready "@@T4_REUSE_READY_TIMEOUT_MS@@"; then
+  if wait_ready "@@N9_REUSE_READY_TIMEOUT_MS@@"; then
     ADOPTED_PID="$DEFAULT_RUNTIME_PID"
     if [ "$REMOTE_MANAGED" = "managed" ]; then
       if managed_server_running "$REMOTE_PID"; then
@@ -1028,7 +1031,7 @@ if adopt_default_server && [ -n "$ADOPTED_PID" ] && [ -n "$LAUNCHER_ID" ]; then
     printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
     FOREIGN_LAUNCHER=0
     RUNNER_CHANGED=1
-    if cmp -s "$RUNNER_FILE" "$SIBLING_DIR/run-t4.sh"; then
+    if cmp -s "$RUNNER_FILE" "$SIBLING_DIR/run-n9.sh"; then
       RUNNER_CHANGED=0
     fi
     break
@@ -1069,7 +1072,7 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
     REMOTE_PID=""
     REMOTE_PORT=""
     REMOTE_MANAGED=""
-  elif ! wait_ready "@@T4_READY_TIMEOUT_MS@@"; then
+  elif ! wait_ready "@@N9_READY_TIMEOUT_MS@@"; then
     printf 'Remote N9 server is still running but did not become ready. Retry the connection; the server was left running.\\n' >&2
     exit 1
   elif [ "$FOREIGN_LAUNCHER" -eq 1 ]; then
@@ -1089,7 +1092,7 @@ if [ -z "$REMOTE_PORT" ] && [ -z "$DEFAULT_RUNTIME_INFO" ]; then
     managed_server_running "$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)" || continue
     REMOTE_PORT="$(cat "$SIBLING_DIR/port" 2>/dev/null || true)"
     REMOTE_HOST="127.0.0.1"
-    if [ -n "$REMOTE_PORT" ] && wait_ready "@@T4_REUSE_READY_TIMEOUT_MS@@"; then
+    if [ -n "$REMOTE_PORT" ] && wait_ready "@@N9_REUSE_READY_TIMEOUT_MS@@"; then
       REMOTE_MANAGED="external"
       rm -f "$PID_FILE"
       printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
@@ -1104,11 +1107,11 @@ if [ -z "$REMOTE_PORT" ]; then
   # The sleep count bounds a host clock that stops advancing.
   UPDATE_WAITED=0
   UPDATE_SAW_MARKER=0
-  while [ "$UPDATE_WAITED" -le @@T4_UPDATE_TTL_SECONDS@@ ]; do
+  while [ "$UPDATE_WAITED" -le @@N9_UPDATE_TTL_SECONDS@@ ]; do
     UPDATE_REMAINING="$(update_remaining 2>/dev/null || true)"
     [ -n "$UPDATE_REMAINING" ] || break
     UPDATE_SAW_MARKER=1
-    [ "$UPDATE_WAITED" -lt @@T4_UPDATE_TTL_SECONDS@@ ] || break
+    [ "$UPDATE_WAITED" -lt @@N9_UPDATE_TTL_SECONDS@@ ] || break
     if adopt_default_server; then break; fi
     REMOTE_PID=""
     REMOTE_PORT=""
@@ -1130,13 +1133,13 @@ fi
 # held and start one only once it is free. The managed server an update just
 # stopped may still be exiting. The sleep count bounds a host clock that stops.
 OWNER_WAITED=0
-OWNER_DEADLINE=$(($(date +%s) + @@T4_READY_TIMEOUT_SECONDS@@))
+OWNER_DEADLINE=$(($(date +%s) + @@N9_READY_TIMEOUT_SECONDS@@))
 while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/dev/null || true)" && home_owned; do
   if adopt_default_server; then break; fi
   REMOTE_PID=""
   REMOTE_PORT=""
   REMOTE_MANAGED=""
-  if [ "$OWNER_WAITED" -ge @@T4_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then
+  if [ "$OWNER_WAITED" -ge @@N9_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then
     printf 'An N9 server or boot service holds %s but did not become ready, so no second server was started. Retry once it has started.\\n' "$DEFAULT_SERVER_HOME" >&2
     exit 1
   fi
@@ -1147,7 +1150,7 @@ if [ -z "$REMOTE_PORT" ]; then
   REMOTE_HOST="127.0.0.1"
   REMOTE_PORT="$(pick_port)" || true
   if [ -z "$REMOTE_PORT" ]; then
-    if [ "$T4_ARCHIVE_MODE" = "1" ]; then
+    if [ "$N9_ARCHIVE_MODE" = "1" ]; then
       printf 'Failed to find an available port on the remote host.\\n' >&2
     else
       printf 'Failed to find an available port on the remote host. Ensure node is available on PATH.\\n' >&2
@@ -1158,7 +1161,7 @@ if [ -z "$REMOTE_PORT" ]; then
   # earlier launch can still hold the old log open and keep writing to it.
   rm -f "$LOG_FILE"
   (umask 077 && : >"$LOG_FILE")
-  nohup env T4CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
+  nohup env N9CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
   REMOTE_PID="$!"
   printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
   printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
@@ -1169,7 +1172,7 @@ if [ -z "$REMOTE_PORT" ]; then
   else
     rm -f "$STATE_DIR/launcher"
   fi
-  if ! wait_ready "@@T4_READY_TIMEOUT_MS@@"; then
+  if ! wait_ready "@@N9_READY_TIMEOUT_MS@@"; then
     printf 'Remote N9 server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
     if [ -s "$LOG_FILE" ]; then
       tail -n 80 "$LOG_FILE" >&2 2>/dev/null || true
@@ -1183,7 +1186,7 @@ if [ -z "$REMOTE_PORT" ]; then
   fi
   # Keep the lock until another alias's launch can find this server, or it
   # would start a second one that loses the home's owner lock.
-  RECORD_DEADLINE=$(($(date +%s) + @@T4_RUNTIME_RECORD_WAIT_SECONDS@@))
+  RECORD_DEADLINE=$(($(date +%s) + @@N9_RUNTIME_RECORD_WAIT_SECONDS@@))
   while [ "$(date +%s)" -lt "$RECORD_DEADLINE" ]; do
     DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
     [ "\${DEFAULT_RUNTIME_INFO%% *}" = "$REMOTE_PID" ] && break
@@ -1212,13 +1215,13 @@ printf '{"remotePort":%s,%s"serverKind":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_F
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t4/ssh-launch/@@T4_STATE_KEY@@"
-DEFAULT_SERVER_HOME="$HOME/.t4"
-RUNNER_FILE="$STATE_DIR/run-t4.sh"
-@@T4_ENSURE_T4_HOME_SCRIPT@@
+STATE_DIR="$HOME/.n9/ssh-launch/@@N9_STATE_KEY@@"
+DEFAULT_SERVER_HOME="$HOME/.n9"
+RUNNER_FILE="$STATE_DIR/run-n9.sh"
+@@N9_ENSURE_N9_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
 cat >"$RUNNER_FILE" <<'SH'
-@@T4_RUNNER_SCRIPT@@
+@@N9_RUNNER_SCRIPT@@
 SH
 chmod 700 "$RUNNER_FILE"
 PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
@@ -1226,11 +1229,11 @@ PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t4/ssh-launch/@@T4_STATE_KEY@@"
+STATE_DIR="$HOME/.n9/ssh-launch/@@N9_STATE_KEY@@"
 PID_FILE="$STATE_DIR/pid"
 PORT_FILE="$STATE_DIR/port"
 MANAGED_FILE="$STATE_DIR/managed"
-LAUNCHER_ID="@@T4_LAUNCHER_ID@@"
+LAUNCHER_ID="@@N9_LAUNCHER_ID@@"
 RECORDED_LAUNCHER="$(cat "$STATE_DIR/launcher" 2>/dev/null || true)"
 # Another desktop with the same connection details launched this server.
 if [ -n "$LAUNCHER_ID" ] && [ -n "$RECORDED_LAUNCHER" ] && [ "$RECORDED_LAUNCHER" != "$LAUNCHER_ID" ]; then
@@ -1239,7 +1242,7 @@ if [ -n "$LAUNCHER_ID" ] && [ -n "$RECORDED_LAUNCHER" ] && [ "$RECORDED_LAUNCHER
 fi
 REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
 REMOTE_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-@@T4_MANAGED_SERVER_RUNNING_SCRIPT@@
+@@N9_MANAGED_SERVER_RUNNING_SCRIPT@@
 if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"; then
   kill "$REMOTE_PID" 2>/dev/null || true
   WAIT_COUNT=0
@@ -1258,7 +1261,7 @@ printf '{"stopped":true}\\n'
 `;
 
 const REMOTE_LOG_TAIL_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t4/ssh-launch/@@T4_STATE_KEY@@"
+STATE_DIR="$HOME/.n9/ssh-launch/@@N9_STATE_KEY@@"
 LOG_FILE="$STATE_DIR/server.log"
 if [ -f "$LOG_FILE" ]; then
   tail -n 80 "$LOG_FILE" 2>/dev/null || true
@@ -1298,7 +1301,7 @@ export class SshMissingRunnerError extends Schema.TaggedError<SshMissingRunnerEr
   }
 }
 
-export function buildRemoteT4RunnerScript(input?: RemoteT4RunnerOptions): string {
+export function buildRemoteN9RunnerScript(input?: RemoteN9RunnerOptions): string {
   const nodeScriptPath = input?.nodeScriptPath?.trim() || "";
   const archiveVersion = input?.archiveVersion?.trim() || "";
   if (nodeScriptPath === "" && archiveVersion === "") {
@@ -1318,58 +1321,60 @@ export function buildRemoteT4RunnerScript(input?: RemoteT4RunnerOptions): string
   }
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
-      T4_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
-      T4_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
-      T4_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
+      N9_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
+      N9_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
+      N9_RELEASE_DIR_URL: shellSingleQuote(
+        archiveVersion === "" ? "" : cliReleaseVersionBaseUrl(archiveVersion, releaseBaseUrl),
+      ),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
-      T4_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
-      T4_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
-      T4_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
-      T4_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
-      T4_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
+      N9_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
+      N9_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
+      N9_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
+      N9_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
+      N9_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     }),
   );
 }
 
-export function buildRemoteNodeEnvScript(input?: RemoteT4RunnerOptions): string {
+export function buildRemoteNodeEnvScript(input?: RemoteN9RunnerOptions): string {
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_NODE_ENV_SCRIPT, {
-      T4_NODE_ENGINE_RANGE: shellSingleQuote(input?.nodeEngineRange?.trim() || ""),
-      T4_NODE_ENGINE_CHECK_SCRIPT: stripTrailingNewlines(buildRemoteNodeEngineCheckScript()),
+      N9_NODE_ENGINE_RANGE: shellSingleQuote(input?.nodeEngineRange?.trim() || ""),
+      N9_NODE_ENGINE_CHECK_SCRIPT: stripTrailingNewlines(buildRemoteNodeEngineCheckScript()),
     }),
   );
 }
 
-export function buildRemoteLaunchScript(input?: RemoteT4RunnerOptions): string {
+export function buildRemoteLaunchScript(input?: RemoteN9RunnerOptions): string {
   return applyScriptPlaceholders(REMOTE_LAUNCH_SCRIPT, {
-    T4_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
-    T4_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
-    T4_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
-    T4_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
-    T4_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
-    T4_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT4RunnerScript(input)),
-    T4_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
-    T4_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
-    T4_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
-    T4_ENSURE_T4_HOME_SCRIPT: REMOTE_ENSURE_T4_HOME_SCRIPT,
-    T4_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
-    T4_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
-    T4_READY_TIMEOUT_MS: String(REMOTE_READY_TIMEOUT_MS),
-    T4_READY_TIMEOUT_SECONDS: String(REMOTE_READY_TIMEOUT_MS / 1000),
-    T4_REUSE_READY_TIMEOUT_MS: String(REMOTE_REUSE_READY_TIMEOUT_MS),
-    T4_READY_PROBE_TIMEOUT_MS: String(SSH_READY_PROBE_TIMEOUT_MS),
-    T4_PID_EXIT_WAIT_TICKS: String(REMOTE_PID_EXIT_WAIT_MS / 100),
-    T4_LAUNCH_LOCK_WAIT_SECONDS: String(REMOTE_LAUNCH_LOCK_WAIT_SECONDS),
-    T4_RUNTIME_RECORD_WAIT_SECONDS: String(REMOTE_RUNTIME_RECORD_WAIT_SECONDS),
+    N9_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+    N9_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
+    N9_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
+    N9_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
+    N9_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
+    N9_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteN9RunnerScript(input)),
+    N9_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
+    N9_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
+    N9_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+    N9_ENSURE_N9_HOME_SCRIPT: REMOTE_ENSURE_N9_HOME_SCRIPT,
+    N9_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
+    N9_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
+    N9_READY_TIMEOUT_MS: String(REMOTE_READY_TIMEOUT_MS),
+    N9_READY_TIMEOUT_SECONDS: String(REMOTE_READY_TIMEOUT_MS / 1000),
+    N9_REUSE_READY_TIMEOUT_MS: String(REMOTE_REUSE_READY_TIMEOUT_MS),
+    N9_READY_PROBE_TIMEOUT_MS: String(SSH_READY_PROBE_TIMEOUT_MS),
+    N9_PID_EXIT_WAIT_TICKS: String(REMOTE_PID_EXIT_WAIT_MS / 100),
+    N9_LAUNCH_LOCK_WAIT_SECONDS: String(REMOTE_LAUNCH_LOCK_WAIT_SECONDS),
+    N9_RUNTIME_RECORD_WAIT_SECONDS: String(REMOTE_RUNTIME_RECORD_WAIT_SECONDS),
   });
 }
 
-function buildRemotePairingScript(stateKey: string, input?: RemoteT4RunnerOptions): string {
+function buildRemotePairingScript(stateKey: string, input?: RemoteN9RunnerOptions): string {
   return applyScriptPlaceholders(REMOTE_PAIRING_SCRIPT, {
-    T4_STATE_KEY: stateKey,
-    T4_ENSURE_T4_HOME_SCRIPT: REMOTE_ENSURE_T4_HOME_SCRIPT,
-    T4_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT4RunnerScript(input)),
+    N9_STATE_KEY: stateKey,
+    N9_ENSURE_N9_HOME_SCRIPT: REMOTE_ENSURE_N9_HOME_SCRIPT,
+    N9_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteN9RunnerScript(input)),
   });
 }
 
@@ -1379,15 +1384,15 @@ const validLauncherId = (launcherId: string | null | undefined) =>
 
 function buildRemoteStopScript(stateKey: string, launcherId: string | null): string {
   return applyScriptPlaceholders(REMOTE_STOP_SCRIPT, {
-    T4_STATE_KEY: stateKey,
-    T4_LAUNCHER_ID: launcherId ?? "",
-    T4_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+    N9_STATE_KEY: stateKey,
+    N9_LAUNCHER_ID: launcherId ?? "",
+    N9_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
   });
 }
 
 function buildRemoteLogTailScript(stateKey: string): string {
   return applyScriptPlaceholders(REMOTE_LOG_TAIL_SCRIPT, {
-    T4_STATE_KEY: stateKey,
+    N9_STATE_KEY: stateKey,
   });
 }
 
@@ -1405,7 +1410,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
   function* (
     target: DesktopSshEnvironmentTarget,
     input?: SshAuth.SshAuthOptions,
-    runner?: RemoteT4RunnerOptions,
+    runner?: RemoteN9RunnerOptions,
     launcherId?: string | null,
   ): Effect.fn.Return<
     {
@@ -1473,7 +1478,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
 export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingToken")(function* (
   target: DesktopSshEnvironmentTarget,
   input?: SshAuth.SshAuthOptions,
-  runner?: RemoteT4RunnerOptions,
+  runner?: RemoteN9RunnerOptions,
 ): Effect.fn.Return<
   {
     readonly credential: string;
@@ -2173,7 +2178,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const createTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry.create")(function* (input: {
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
-    readonly runner?: RemoteT4RunnerOptions;
+    readonly runner?: RemoteN9RunnerOptions;
   }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2309,7 +2314,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const ensureTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry")(function* (
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
-    runner?: RemoteT4RunnerOptions,
+    runner?: RemoteN9RunnerOptions,
   ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const entry = tunnels.get(key) ?? null;
 

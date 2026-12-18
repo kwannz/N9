@@ -1,6 +1,7 @@
 // 职责：BerserkAPI 账号的线路契约：网关地址与自签 CA、注册（邮箱验证码）、登录（含两步验证）、退出与人民币余额状态。
 // 边界：只描述报文与纯常量；网关调用、Key 复用、CA 文件与实例写入都在服务端 berserk 模块完成。
 // 不变量：密码只以 Redacted 形态解码；任何结果里都不出现密码、JWT 或 API Key；金额单位恒为人民币元。
+// 实例前缀为 `berserkapi-`，与 Berserk 网关账号的 `berserk-*` 不相交，任一方退出不连带停用另一方。
 import * as Schema from "effect/Schema";
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
@@ -17,7 +18,7 @@ export const BERSERK_DEFAULT_GATEWAY_ORIGIN = "https://api.berserkapi.com";
 /** 余额低于该值（人民币元）时客户端提示充值；网关本身不提供阈值。 */
 export const BERSERK_LOW_BALANCE_CNY = 10;
 const BERSERK_TOP_UP_PATH = "/purchase";
-export const BERSERK_INSTANCE_ID_PREFIX = "berserk-";
+export const BERSERK_INSTANCE_ID_PREFIX = "berserkapi-";
 export const isBerserkInstanceId = (id: string): boolean =>
   id.startsWith(BERSERK_INSTANCE_ID_PREFIX);
 
@@ -42,7 +43,7 @@ export function normalizeBerserkGatewayOrigin(raw: string): string | undefined {
 
 /** N9 Harness 实例：登录时把网关写成它的 `<origin>/v1`，退出只停用不删除，所以它就是保存的网关。 */
 export const BERSERK_HARNESS_INSTANCE_ID = ProviderInstanceId.make(
-  `${BERSERK_INSTANCE_ID_PREFIX}t4`,
+  `${BERSERK_INSTANCE_ID_PREFIX}n9`,
 );
 
 /**

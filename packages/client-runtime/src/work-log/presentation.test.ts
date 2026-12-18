@@ -2,9 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@n9tools/contracts";
 import {
-  T4_MCP_TOOL_NAMES,
-  resolveT4McpToolDefinition,
-} from "@n9tools/shared/t4McpToolPresentation";
+  N9_MCP_TOOL_NAMES,
+  resolveN9McpToolDefinition,
+} from "@n9tools/shared/n9McpToolPresentation";
 import * as DateTime from "effect/DateTime";
 import { mFallback, type M } from "gt-i18n";
 
@@ -19,13 +19,13 @@ import {
   workEntriesViewedImages,
 } from "./presentation.js";
 
-import { t4ToolSentence } from "./t4ToolSentences.js";
+import { n9ToolSentence } from "./n9ToolSentences.js";
 
 it("resolves localized rows for every branded thread action", () => {
-  for (const tool of T4_MCP_TOOL_NAMES) {
-    const labels = resolveT4McpToolDefinition(tool)?.labels;
+  for (const tool of N9_MCP_TOOL_NAMES) {
+    const labels = resolveN9McpToolDefinition(tool)?.labels;
     if (labels?.some((label) => label.includes("N9 thread"))) {
-      expect(t4ToolSentence(labels), tool).toBeDefined();
+      expect(n9ToolSentence(labels), tool).toBeDefined();
     }
   }
 });
@@ -156,7 +156,7 @@ describe("resolveWorkEntryToolPresentation", () => {
       id: "clone",
       createdAt: "2026-09-19T00:00:00.000Z",
       tone: "tool",
-      label: "T4-code.t4_project_clone",
+      label: "N9-code.n9_project_clone",
       toolLifecycleStatus: "inProgress",
       itemType: "dynamic_tool",
       toolData: { output: { isError: true } },
@@ -167,13 +167,13 @@ describe("resolveWorkEntryToolPresentation", () => {
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(true);
     const childFailure = {
       ...entry,
-      label: "T4-code.task_status",
+      label: "N9-code.task_status",
       toolLifecycleStatus: "completed" as const,
       toolData: { output: { taskId: "child", status: "failed", summary: "command not found" } },
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
-  it.each(["mcp__t4-code__preview_click", "T4-code.preview_click"])(
+  it.each(["mcp__n9-code__preview_click", "N9-code.preview_click"])(
     "recognizes browser tool names across providers: %s",
     (label) => {
       expect(resolveWorkEntryToolPresentation({ label })).toEqual({

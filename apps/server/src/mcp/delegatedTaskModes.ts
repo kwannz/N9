@@ -129,7 +129,7 @@ export function refuseAgentModePick(input: {
 /**
  * Options that carry a person's standing consent. The workflow permission trusts the thread's
  * Ultracode selection, so an agent may repeat what the thread already holds but must never set a
- * new value through `t4_thread_configure`; only the composer (a person's client) may.
+ * new value through `n9_thread_configure`; only the composer (a person's client) may.
  */
 const HUMAN_CONSENT_OPTION_IDS: ReadonlySet<string> = new Set(["ultracode"]);
 

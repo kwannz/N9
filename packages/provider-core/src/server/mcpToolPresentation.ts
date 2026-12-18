@@ -1,5 +1,5 @@
 import type { ToolActivityIcon, ToolActivitySource } from "@n9tools/contracts";
-import { resolveT4McpToolDefinition } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolDefinition } from "@n9tools/shared/n9McpToolPresentation";
 
 export function normalizeMcpText(value: unknown, maxLength = 160): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -38,7 +38,7 @@ export function mcpToolPresentation(input: {
     typeof input.toolName === "string" ? /^mcp__(.+?)__(.+)$/i.exec(input.toolName) : null;
   const server = normalizeMcpText(input.serverName ?? qualified?.[1] ?? input.serverDisplayName);
   const tool = normalizeMcpText(qualified?.[2] ?? input.toolName);
-  if (server && tool && resolveT4McpToolDefinition(`${server}.${tool}`)) return {};
+  if (server && tool && resolveN9McpToolDefinition(`${server}.${tool}`)) return {};
   const title =
     normalizeMcpText(input.title) ??
     (server && tool ? normalizeMcpText(tool.replace(/[_-]+/gu, " ")) : undefined);

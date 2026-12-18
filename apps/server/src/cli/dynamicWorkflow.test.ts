@@ -1,4 +1,4 @@
-// 职责：`t4 dynamic-workflow` 审批摘要的纯输出：名称、阶段数、脚本副本与来源路径。
+// 职责：`n9 dynamic-workflow` 审批摘要的纯输出：名称、阶段数、脚本副本与来源路径。
 // 边界：只测 startResultLine；不连接服务器、不启动运行。
 // 不变量：有 approval.sourcePath 时一定出现 `source <path>`，没有时一定不出现。
 import { assert, it } from "@effect/vitest";

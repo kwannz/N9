@@ -50,7 +50,7 @@ const request = {
   modelSelection,
   runtimeMode: "full-access" as const,
   interactionMode: "default" as const,
-  linkOrigin: { sessionId: "session-laptop", label: "T4 · Laptop" },
+  linkOrigin: { sessionId: "session-laptop", label: "N9 · Laptop" },
   messages: history,
   continuationPrompt: "Carry on from where you stopped on the laptop.",
 };
@@ -134,7 +134,7 @@ it.effect("an import writes the conversation as imported history, once", () =>
       const foreign = yield* imports
         .importThread({
           ...request,
-          linkOrigin: { sessionId: "session-other", label: "T4 · Other" },
+          linkOrigin: { sessionId: "session-other", label: "N9 · Other" },
         })
         .pipe(Effect.flip);
       assert.equal(foreign._tag, "ThreadImportOtherLinkError");

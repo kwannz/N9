@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 
-const ROOMS_LABS_STORAGE_KEY = "t4code:rooms-labs-enabled";
+const ROOMS_LABS_STORAGE_KEY = "n9code:rooms-labs-enabled";
 
 /** Rooms ship on: the Labs switch is now an opt-out, and the stored value wins once set. */
 export function useRoomsLabsEnabled(): boolean {

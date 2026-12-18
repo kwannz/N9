@@ -32,12 +32,12 @@ export interface PreviewTunnelSweepAttributes {
 }
 
 export type PreviewTunnelSweep = Resource<
-  "T4CodeRelay.PreviewTunnelSweep",
+  "N9CodeRelay.PreviewTunnelSweep",
   PreviewTunnelSweepProps,
   PreviewTunnelSweepAttributes
 >;
 
-export const PreviewTunnelSweep = Resource<PreviewTunnelSweep>("T4CodeRelay.PreviewTunnelSweep");
+export const PreviewTunnelSweep = Resource<PreviewTunnelSweep>("N9CodeRelay.PreviewTunnelSweep");
 
 const API = "https://api.cloudflare.com/client/v4";
 const PAGE_SIZE = 100;

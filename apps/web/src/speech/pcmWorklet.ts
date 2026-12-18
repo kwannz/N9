@@ -74,4 +74,4 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("t4-pcm-capture", PcmCaptureProcessor);
+registerProcessor("n9-pcm-capture", PcmCaptureProcessor);

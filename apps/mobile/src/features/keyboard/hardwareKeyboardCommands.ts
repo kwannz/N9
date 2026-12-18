@@ -33,7 +33,7 @@ export function useHardwareKeyboardCommand(
   // A retained tab stays mounted while another is shown; the newest handler wins, so a hidden tab
   // must not register.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- registers the handler in the module-level hardware keyboard command registry
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- registers the handler in the module-level hardware keyboard command registry
   useEffect(() => {
     if (!tabActive) return;
     const commands = typeof command === "string" ? [command] : command;

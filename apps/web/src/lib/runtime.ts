@@ -25,7 +25,7 @@ const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(
 const layerRelayTracing = RelayTracing.layer(
   resolveRelayTracingConfig(),
   {
-    serviceName: "t4code-web",
+    serviceName: "n9code-web",
     serviceVersion: import.meta.env.APP_VERSION,
     runtime: "browser",
     serviceInstanceId: ClientTracer.serviceInstanceId,

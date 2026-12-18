@@ -1,5 +1,5 @@
 import type { TerminalGrid, TerminalOutputState } from "@n9tools/client-runtime/state/terminal";
-import { T4TerminalView } from "app-t4terminal";
+import { N9TerminalView } from "app-n9terminal";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -24,11 +24,11 @@ interface NativeProps extends SharedViewProps {
 
 declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
-    T4TerminalView: { view: T4TerminalView; props: NativeProps };
+    N9TerminalView: { view: N9TerminalView; props: NativeProps };
   }
 }
 
-const NativeTerminal = registerView("T4TerminalView", () => new T4TerminalView(), {
+const NativeTerminal = registerView("N9TerminalView", () => new N9TerminalView(), {
   ...viewPropsSetters,
   terminalKey: (view, value) => {
     view.terminalKey = value ?? "";
@@ -117,7 +117,7 @@ export function TerminalSurface(
     readonly accessory: ReadonlyArray<TerminalAccessoryItem>;
   },
 ) {
-  const [view, setView] = useState<T4TerminalView | null>(null);
+  const [view, setView] = useState<N9TerminalView | null>(null);
   const writer = useRef<ReturnType<typeof createTerminalOutputWriter> | null>(null);
   const events = useRef<TerminalEvents>(props);
   // Native events read the latest handlers.
@@ -125,7 +125,7 @@ export function TerminalSurface(
     events.current = props;
   });
   // Stable, so a re-render does not detach and re-attach the view's listeners.
-  const [attach] = useState(() => (native: T4TerminalView | null) => {
+  const [attach] = useState(() => (native: N9TerminalView | null) => {
     if (native === null) return;
     setView(native);
     native.setOnInput((data) => events.current.onInput(data));

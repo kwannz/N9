@@ -22,7 +22,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 
 type SignInMethod = "github" | "google" | "email" | "passkey";
 
-const SKIPPED_STORAGE_KEY = "t4code:desktop-welcome-sign-in-skipped:v1";
+const SKIPPED_STORAGE_KEY = "n9code:desktop-welcome-sign-in-skipped:v1";
 
 // A person who backs out is not shown an error.
 const CANCELLED_CODES = new Set([
@@ -175,7 +175,7 @@ function SignInPage({
     strategy: "oauth_github" | "oauth_google",
     isCurrent: () => boolean,
   ) => {
-    // oxlint-disable-next-line t4code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
+    // oxlint-disable-next-line n9code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
     const signIn = clerk.client?.signIn;
     // Without the desktop transport Clerk would send this window away; its modal handles that.
     if (!signIn || clerk.__internal_oauthTransport === null) {
@@ -221,7 +221,7 @@ function SignInPage({
   };
 
   const signInWithPasskey = async (isCurrent: () => boolean) => {
-    // oxlint-disable-next-line t4code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
+    // oxlint-disable-next-line n9code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
     const signIn = clerk.client?.signIn;
     if (!signIn) return;
     const result = await signIn.authenticateWithPasskey({ flow: "discoverable" });

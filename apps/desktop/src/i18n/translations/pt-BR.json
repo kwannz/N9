@@ -39,7 +39,7 @@
   "bc591349dc46f66c": "O N9 vai usar o backend do Windows nesta inicialização e tentar o WSL novamente na próxima vez que o app iniciar.",
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "cc9d37d7e6b321ea": "Usando o backend do Windows para que o N9 possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro WSL estiver corrigida.",
-  "22070d95c4c48a61": "Outro servidor do N9, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano antigo está configurado para ele. Pare esse servidor ou tente `n9 update`. Se o inicializador antigo não puder ser atualizado, execute `n9 service uninstall` e, se quiser, reinstale com `n9 service install` a partir de uma CLI atual. Use `npx t4@latest` se `n9` estiver ausente ou desatualizado, e passe `--base-dir` com a pasta do N9 do serviço em cada comando. Depois reabra o N9. Você também pode definir um N9_HOME separado e parear com o servidor em execução.",
+  "1fb8f2496c554c19": "Outro servidor do N9, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano antigo está configurado para ele. Pare esse servidor ou tente `n9 update`. Se o inicializador antigo não puder ser atualizado, execute `n9 service uninstall` e, se quiser, reinstale com `n9 service install` a partir de uma CLI atual. Use `npx n9@latest` se `n9` estiver ausente ou desatualizado, e passe `--base-dir` com a pasta do N9 do serviço em cada comando. Depois reabra o N9. Você também pode definir um N9_HOME separado e parear com o servidor em execução.",
   "9e2cae1cf0540360": [
     "O serviço em segundo plano do N9 está usando esta pasta do N9 (PID ",
     ["pid"],

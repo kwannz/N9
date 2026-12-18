@@ -247,7 +247,7 @@ const runSide = Effect.fn("prove.runSide")(function* (
       ["run", scenarioPath, "--target", target, "--output", path.relative(scripts, outDir)],
       {
         cwd: scripts,
-        env: { ...environment, T4_SCENARIO_APP_DIR: appDir, E2E_TELEMETRY_DISABLED: "1" },
+        env: { ...environment, N9_SCENARIO_APP_DIR: appDir, E2E_TELEMETRY_DISABLED: "1" },
         // The report says how the run went; e2e's exit code only repeats it.
         allowExit: [0, 1, 2, 3, 4],
         echo: true,
@@ -269,11 +269,11 @@ const runSide = Effect.fn("prove.runSide")(function* (
   return result;
 });
 
-/** The one target a scenario runs on: an iOS scenario imports `t4-mobile.ts`, a web one does not. */
+/** The one target a scenario runs on: an iOS scenario imports `n9-mobile.ts`, a web one does not. */
 const targetOf = Effect.fn("prove.targetOf")(function* (scenarioPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const source = yield* fs.readFileString(scenarioPath).pipe(Effect.orElseSucceed(() => ""));
-  return source.includes("t4-mobile") ? "ios" : "web";
+  return source.includes("n9-mobile") ? "ios" : "web";
 });
 
 /** Uploads the captures and maps each to its URL; a failed upload leaves the map empty. */
@@ -357,7 +357,7 @@ const command = Command.make(
     ),
     target: Flag.String("target").pipe(
       Flag.withDescription(
-        "Target to run on: web or ios. Default: ios when the scenario imports t4-mobile.ts, else web.",
+        "Target to run on: web or ios. Default: ios when the scenario imports n9-mobile.ts, else web.",
       ),
       Flag.optional,
     ),

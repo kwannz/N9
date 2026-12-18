@@ -2443,7 +2443,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const git = yield* GitVcsDriver.GitVcsDriver;
         const workspaceRoot = yield* fileSystem.realPath(
-          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-mcp-delegate-base-" }),
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-mcp-delegate-base-" }),
         );
         for (const args of [
           ["init", "-b", "main"],
@@ -2534,7 +2534,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeCrypto.layer,
             GitVcsDriver.layer.pipe(
               Layer.provideMerge(
-                ServerConfig.layerTest(process.cwd(), { prefix: "t4-mcp-delegate-base-" }),
+                ServerConfig.layerTest(process.cwd(), { prefix: "n9-mcp-delegate-base-" }),
               ),
               Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
             ),
@@ -3447,7 +3447,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       runCount: 0,
       webhook: {
         path: "/hooks/scheduled-task/secret",
-        url: "https://t4.example/hooks/secret",
+        url: "https://n9.example/hooks/secret",
         hasSecret: false,
       },
       ...overrides,
@@ -3580,7 +3580,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ),
           Effect.provide(service([hook], null, upserted)),
         );
-        assert.equal(created.webhookUrl, "https://t4.example/hooks/secret");
+        assert.equal(created.webhookUrl, "https://n9.example/hooks/secret");
         const converted = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
           Effect.flatMap((mcp) =>
             mcp.updateScheduledTask(supervisedClient, {
@@ -4168,7 +4168,7 @@ describe("OrchestratorMcpService provider resolution", () => {
   it.effect("a task may pick the agent's own mode only from a full-access parent", () =>
     Effect.gen(function* () {
       const agentId = ProviderInstanceId.make("acp-agent");
-      const mode = [{ id: "_t4/session-mode", value: "yolo" }] as const;
+      const mode = [{ id: "_n9/session-mode", value: "yolo" }] as const;
       const delegateFrom = (
         runtimeMode: "approval-required" | "full-access",
         held: ReadonlyArray<{ readonly id: string; readonly value: unknown }> | undefined,
@@ -4227,7 +4227,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   capabilities: {
                     optionDescriptors: [
                       {
-                        id: "_t4/session-mode",
+                        id: "_n9/session-mode",
                         label: "Mode",
                         type: "select",
                         role: "mode",
@@ -5338,7 +5338,7 @@ describe("OrchestratorMcpService thread stop", () => {
       queued: true,
       stop: { reason: "Make room", message: "Stopped by an agent: Make room" },
     },
-  ])("t4_thread_interrupt stop reports the run it interrupted on $name", ({ queued, stop }) =>
+  ])("n9_thread_interrupt stop reports the run it interrupted on $name", ({ queued, stop }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-stop");
       const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd));

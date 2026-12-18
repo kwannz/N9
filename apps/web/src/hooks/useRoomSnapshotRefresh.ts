@@ -19,7 +19,7 @@ export function useRoomSnapshotRefresh(input: {
   const enabled = input.enabled ?? true;
   const lastSignature = useRef<string | null>(null);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- refreshes the open room when the shell's room signature moves
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- refreshes the open room when the shell's room signature moves
   useEffect(() => {
     if (!enabled) return;
     // Mounting already starts its own read; refreshing on top would pay for the same answer twice.
@@ -32,7 +32,7 @@ export function useRoomSnapshotRefresh(input: {
     refresh();
   }, [enabled, input.signature]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- refreshes the open room when its window regains focus or becomes visible again
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- refreshes the open room when its window regains focus or becomes visible again
   useEffect(() => {
     if (!enabled) return;
     const onVisible = () => {

@@ -24,11 +24,11 @@ Rules for writing tests, and for asking for them in review.
   - Browser tests assert through `expect.element` or `vi.waitFor`, never `requestAnimationFrame` or `transitionend`.
   - `vi.mock` factories must not spread a real module that pulls in Shiki or the diff workers.
   - `it.skip` and friends need a tracking issue on the line above: `// quarantine: #1234 <why>`.
-  - Lint enforces this: `t4code/no-test-timeout-or-unreasoned-skip`, `t4code/no-frame-waits-in-browser-tests`, `t4code/no-wall-clock-in-tests`, `t4code/no-real-time-wait-in-tests`, `t4code/no-polling-loop-in-tests`.
+  - Lint enforces this: `n9code/no-test-timeout-or-unreasoned-skip`, `n9code/no-frame-waits-in-browser-tests`, `n9code/no-wall-clock-in-tests`, `n9code/no-real-time-wait-in-tests`, `n9code/no-polling-loop-in-tests`.
 
 ## Web browser tests
 
-- Web browser tests are `*.browser.test.tsx` or `*.browser.test.ts` and render with `await using screen = await render(...)` from `apps/web/test/render.tsx`. `t4code/require-disposable-render` errors on the old patterns.
+- Web browser tests are `*.browser.test.tsx` or `*.browser.test.ts` and render with `await using screen = await render(...)` from `apps/web/test/render.tsx`. `n9code/require-disposable-render` errors on the old patterns.
   - Acquire what the test drives after mounting (fake timers it advances, spies it sets up after mounting) after the render, so it disposes before the unmount. Anything the first render reads comes before it.
   - A helper that renders and then waits or clicks puts the screen in an `AsyncDisposableStack` and `move()`s it out only on success, so a failed wait still unmounts.
   - `rerender` needs a fresh element on every call.
@@ -47,18 +47,18 @@ Rules for writing tests, and for asking for them in review.
 
 ## Scenarios
 
-Scenarios are [e2e](https://e2e.com/docs) tests in [`scripts/scenarios`](../../scripts/scenarios) (`*.e2e.ts`) that drive the real app (server, HTTP/WS, web browser or pooled iOS simulator) using the free `Replay (dev)` agent. Use one as real-app proof for a user-reproducible bug fix:
+Scenarios are [e2e](https://e2e.com/docs) tests in [`scripts/scenarios`](../../scripts/scenarios) (`*.e2e.ts`) that drive the real app (server, HTTP/WS, web browser or pooled iOS simulator) without a paid model, so they cover app, server, and git behavior rather than agent turns. Use one as real-app proof for a user-reproducible bug fix:
 
 ```sh
 vp run scenarios                                                  # run all
 vp run scenarios:prove scripts/scenarios/<name>.e2e.ts --base main --upload-command "ghdrop upload"
 ```
 
-- One test per file (`WEB` from `./t4.ts` or `IOS` from `./t4-mobile.ts`). Seed projects and threads via `t4.project` / `t4.thread` before calling `t4.open(...)` so the app does not land on first-run setup.
+- One test per file (`WEB` from `./n9.ts` or `IOS` from `./n9-mobile.ts`). Seed projects and threads via `n9.project` / `n9.thread` before calling `n9.open(...)` so the app does not land on first-run setup.
 - Scenarios start in English, not the app's default Simplified Chinese; a scenario about another language picks it in Settings.
 - Scenarios start with Process mode off, so a typed message reaches the agent; a scenario about process routing turns it on.
-- In web scenarios, navigate directly with `t4.open(thread)` or `t4.open("/settings/...")` unless the scenario exercises sidebar navigation.
+- In web scenarios, navigate directly with `n9.open(thread)` or `n9.open("/settings/...")` unless the scenario exercises sidebar navigation.
 - Put `expect` assertions only on the behavior the bug breaks, and take `app.screenshot("label")` where the bug shows so `scenarios:prove` pairs base and head captures. Never call `agent.act` or `agent.assert` (no model is configured).
-- The app starts with a minimal env (`PATH`, `HOME`, temp dir); pass extra env vars via `T4_SCENARIO_INHERIT_ENV='VAR,PREFIX_*'`. Run one scenario run at a time per checkout.
+- The app starts with a minimal env (`PATH`, `HOME`, temp dir); pass extra env vars via `N9_SCENARIO_INHERIT_ENV='VAR,PREFIX_*'`. Run one scenario run at a time per checkout.
 - `scenarios:prove` exits `0` only when the test fails on base and passes on head (`1` = did not prove, `2` = app failed to start, `3` = scenario failed before its assertion). iOS scenarios lease a Simlock simulator and require `SIMLOCK_AGENT_DEVICE_URL` and `AGENT_DEVICE_DAEMON_AUTH_TOKEN`.
-- Scenarios cannot cover desktop shell/IPC, Android, provider-specific protocol behavior (replay speaks generic ACP), or timing/perf regressions.
+- Scenarios cannot cover desktop shell/IPC, Android, agent turns or provider protocol behavior, or timing/perf regressions.

@@ -259,7 +259,7 @@ function AgentActivity(
         ...modifiers,
       ]}
     >
-      <Image assetName="T4Mark" modifiers={[resizable()]} />
+      <Image assetName="N9Mark" modifiers={[resizable()]} />
     </HStack>
   );
 
@@ -375,12 +375,12 @@ function AgentActivity(
       >
         {attentionRow
           ? attentionRow.phase === "waiting_for_approval"
-            ? // oxlint-disable-next-line t4code/no-untranslated-copy -- fallback for a Live Activity without translated text
+            ? // oxlint-disable-next-line n9code/no-untranslated-copy -- fallback for a Live Activity without translated text
               (text?.approval ?? "Approval")
-            : // oxlint-disable-next-line t4code/no-untranslated-copy -- fallback for a Live Activity without translated text
+            : // oxlint-disable-next-line n9code/no-untranslated-copy -- fallback for a Live Activity without translated text
               (text?.input ?? "Input")
           : failedRow
-            ? // oxlint-disable-next-line t4code/no-untranslated-copy -- fallback for a Live Activity without translated text
+            ? // oxlint-disable-next-line n9code/no-untranslated-copy -- fallback for a Live Activity without translated text
               (text?.failed ?? "Failed")
             : activeLabel}
       </Text>

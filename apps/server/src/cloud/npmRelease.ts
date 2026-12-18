@@ -37,7 +37,7 @@ export class NpmRelease extends Context.Service<
       input: ServerNpmReleaseInput,
     ) => Effect.Effect<ServerNpmRelease | null, ServerNpmReleaseError>;
   }
->()("t4/cloud/npmRelease") {}
+>()("n9/cloud/npmRelease") {}
 
 export const make = Effect.fn("NpmRelease.make")(function* () {
   const http = yield* HttpClient.HttpClient;
@@ -118,7 +118,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     get: Effect.fn("NpmRelease.get")(function* (input) {
       const { spec } = yield* decodeInput(input).pipe(
         Effect.mapError(
-          // oxlint-disable-next-line t4code/require-error-cause -- RPC wire error with no cause field; the reason already names the invalid input
+          // oxlint-disable-next-line n9code/require-error-cause -- RPC wire error with no cause field; the reason already names the invalid input
           () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
         ),
       );

@@ -16,7 +16,7 @@ describe("resolveCloudPublicConfig", () => {
     };
     vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", "");
     vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "");
-    vi.stubEnv("VITE_T4CODE_RELAY_URL", "");
+    vi.stubEnv("VITE_N9CODE_RELAY_URL", "");
     vi.stubGlobal("window", { desktopBridge: { connectConfig } });
 
     expect(resolveCloudPublicConfig()).toMatchObject(connectConfig);
@@ -26,8 +26,8 @@ describe("resolveCloudPublicConfig", () => {
 describe("hasCloudPublicConfig", () => {
   it("stays false in a personal build even with a complete Connect deployment", () => {
     vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", `pk_live_${btoa("clerk.example.com$")}`);
-    vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "t4-relay");
-    vi.stubEnv("VITE_T4CODE_RELAY_URL", "https://relay.example.test");
+    vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "n9-relay");
+    vi.stubEnv("VITE_N9CODE_RELAY_URL", "https://relay.example.test");
     vi.stubGlobal("window", { location: new URL("https://example.com") });
 
     expect(hasCloudPublicConfig()).toBe(false);

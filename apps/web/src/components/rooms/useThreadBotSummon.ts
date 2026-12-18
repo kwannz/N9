@@ -5,7 +5,7 @@ import type { RoomBot, ScopedThreadRef } from "@n9tools/contracts";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { randomUUID } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { rememberPreferredRoom } from "../chat/threadT4BotsPanel.logic";
+import { rememberPreferredRoom } from "../chat/threadN9BotsPanel.logic";
 import { fetchBotList, fetchRoomList, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
@@ -50,7 +50,7 @@ export function useThreadBotSummon(
       // An interrupted send has no failure text; the caller keeps the draft without a notice.
       if (result._tag !== "Success") return roomCommandFailure(result) ?? "";
       rememberPreferredRoom(scopedThreadKey(threadRef), result.value.room.room.id);
-      useRightPanelStore.getState().open(threadRef, "t4-bots");
+      useRightPanelStore.getState().open(threadRef, "n9-bots");
       return null;
     },
   };

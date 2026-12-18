@@ -15,8 +15,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as NpmRelease from "./npmRelease.ts";
 
-const feedBaseUrl = "http://127.0.0.1:4100/t4";
-const policyFeedUrl = "https://updates.example.com/t4";
+const feedBaseUrl = "http://127.0.0.1:4100/n9";
+const policyFeedUrl = "https://updates.example.com/n9";
 
 const responseJson = (
   request: Parameters<typeof HttpClientResponse.fromWeb>[0],
@@ -44,7 +44,7 @@ const makeService = Effect.fnUntraced(
     const effect = NpmRelease.make().pipe(
       Effect.provideService(HttpClient.HttpClient, options.httpClient),
       Effect.provideService(HostProcess.Environment, {
-        T4CODE_RELEASE_BASE_URL: options.envFeedUrl ?? feedBaseUrl,
+        N9CODE_RELEASE_BASE_URL: options.envFeedUrl ?? feedBaseUrl,
       }),
     );
     if (options.policy === undefined) return yield* effect;
@@ -61,9 +61,9 @@ it.effect.each([
     expected: { version: "0.1.6", databaseMigration: 42 },
   },
   {
-    name: "legacy t4code.databaseMigration shape",
+    name: "legacy n9code.databaseMigration shape",
     spec: "0.1.6",
-    feed: { version: "0.1.6", t4code: { databaseMigration: 42 } },
+    feed: { version: "0.1.6", n9code: { databaseMigration: 42 } },
     expected: { version: "0.1.6", databaseMigration: 42 },
   },
   {
@@ -139,7 +139,7 @@ it.effect("prefers the managed policy mirror over an untrusted environment URL",
     };
     const service = yield* makeService({
       policy,
-      envFeedUrl: "https://evil.example/t4",
+      envFeedUrl: "https://evil.example/n9",
       httpClient: HttpClient.make((request) => {
         urls.push(request.url);
         return Effect.succeed(responseJson(request, { version: "0.9.0", databaseMigration: 140 }));
@@ -160,7 +160,7 @@ it.effect("fails closed on an invalid managed policy mirror before requesting an
       policy: {
         schemaVersion: 1,
         organization: "Example Corp",
-        limits: { updates: { mode: "auto", feedUrl: "http://evil.example/t4" } },
+        limits: { updates: { mode: "auto", feedUrl: "http://evil.example/n9" } },
       },
       envFeedUrl: feedBaseUrl,
       httpClient: HttpClient.make((request) => {
@@ -184,7 +184,7 @@ it.effect(
     Effect.gen(function* () {
       const requested: string[] = [];
       const untrusted = yield* makeService({
-        envFeedUrl: "https://evil.example/t4",
+        envFeedUrl: "https://evil.example/n9",
         httpClient: HttpClient.make((request) => {
           requested.push(request.url);
           return Effect.die("untrusted feed URL must not be requested");

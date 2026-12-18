@@ -6,7 +6,7 @@ for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", handleStdioError);
 }
 
-// Before anything reads the environment: N9_<X> wins over T4CODE_<X>, as in the server entry.
+// Before anything reads the environment: N9_<X> wins over N9CODE_<X>, as in the server entry.
 applyN9EnvAliases(process.env);
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
@@ -107,7 +107,6 @@ const layerDesktopEnvironment = Layer.unwrap(
     return DesktopEnvironment.layer({
       dirname: __dirname,
       homeDirectory: NodeOS.homedir(),
-      pathExists: NodeFS.existsSync,
       platform,
       processArch,
       ...metadata,

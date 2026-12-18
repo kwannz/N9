@@ -72,7 +72,7 @@ import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
-import { T4Wordmark } from "../T4Wordmark";
+import { N9Wordmark } from "../N9Wordmark";
 
 export type { HandoffTimelineRun } from "@n9tools/client-runtime/handoff";
 
@@ -166,7 +166,7 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<T4Wordmark className="size-4 text-icon-muted" aria-hidden />}
+        icon={<N9Wordmark className="size-4 text-icon-muted" aria-hidden />}
         label={
           item.title ? (
             <T>

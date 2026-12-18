@@ -128,9 +128,9 @@ describe("applyShellStreamEvent", () => {
 describe("reuseUnchangedThreadShells", () => {
   const link: ThreadPullRequestLink = {
     host: "github.com",
-    repository: "pingdotgg/t4code",
+    repository: "pingdotgg/n9code",
     number: 3,
-    url: "https://github.com/pingdotgg/t4code/pull/3",
+    url: "https://github.com/pingdotgg/n9code/pull/3",
     source: "agent",
     linkedAt: "2026-06-20T00:00:00.000Z",
     snapshot: null,
@@ -355,9 +355,9 @@ describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
   const decodeHttp = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
   const link: ThreadPullRequestLink = {
     host: "github.com",
-    repository: "pingdotgg/t4code",
+    repository: "pingdotgg/n9code",
     number: 99,
-    url: "https://github.com/pingdotgg/t4code/pull/99",
+    url: "https://github.com/pingdotgg/n9code/pull/99",
     source: "agent",
     linkedAt: "2026-06-20T00:00:00.000Z",
     snapshot: null,

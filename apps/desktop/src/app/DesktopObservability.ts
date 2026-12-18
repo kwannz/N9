@@ -9,7 +9,7 @@ import {
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as SharedObservability from "@n9tools/shared/observability";
 import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { releaseChannelOf, releaseResourceAttributes } from "@n9tools/shared/releaseResource";
 import {
   parsePersistedServerObservabilitySettings,
@@ -387,7 +387,7 @@ const readPersistedObservabilitySettings: Effect.Effect<
 const resolveOtlpEndpoints = Effect.gen(function* () {
   const otel = yield* OtelEnvironment.load;
   // Personal build: nothing is exported to an OTLP receiver, whatever env or settings say.
-  if (!T4_HOSTED_SERVICES_ENABLED || otel.disabled) {
+  if (!N9_HOSTED_SERVICES_ENABLED || otel.disabled) {
     return {
       traces: undefined,
       metrics: undefined,
@@ -655,12 +655,12 @@ const layerTelemetry = Layer.unwrap(
       ? environment.appVersion
       : desktopPackageJson.version;
     const resource = {
-      serviceName: "t4code-desktop",
+      serviceName: "n9code-desktop",
       serviceVersion,
       attributes: {
-        "service.namespace": "t4code",
+        "service.namespace": "n9code",
         "service.runtime": "desktop",
-        "t4code.desktop.mode": environment.isDevelopment ? "development" : "packaged",
+        "n9code.desktop.mode": environment.isDevelopment ? "development" : "packaged",
         "service.instance.id": processServiceInstanceId(endpoints.resourceAttributes),
         ...releaseResourceAttributes(
           environment.isDevelopment ? "dev" : releaseChannelOf(serviceVersion),

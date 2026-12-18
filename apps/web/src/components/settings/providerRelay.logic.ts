@@ -13,7 +13,7 @@ import {
 
 export type RelayStationProtocol = "openai-chat" | "openai-responses" | "anthropic";
 
-export type ThirdPartyRelayRuntime = "claudeAgent" | "t4";
+export type ThirdPartyRelayRuntime = "claudeAgent" | "n9";
 
 export const DEFAULT_THIRD_PARTY_RELAY_RUNTIME: ThirdPartyRelayRuntime = "claudeAgent";
 
@@ -24,7 +24,8 @@ export type RelayStationPresetId =
   | "openrouter"
   | "deepseek"
   | "siliconflow"
-  | "noexp";
+  | "noexp"
+  | "berserk";
 
 export interface RelayStationPreset {
   readonly id: RelayStationPresetId;
@@ -43,7 +44,7 @@ export interface RelayStationPreset {
   readonly claudeDefaultModels: ReadonlyArray<string>;
   readonly claudeEffortLevel: string | null;
   readonly claudeAutoCompactWindow: string | null;
-  readonly t4DefaultModels: ReadonlyArray<string>;
+  readonly n9DefaultModels: ReadonlyArray<string>;
   /** Codex 只走 Responses；只有确知提供 `/v1/responses` 的固定端点才填，其余为 null。 */
   readonly codexBaseUrl: string | null;
 }
@@ -55,6 +56,22 @@ const DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = 
 };
 
 export const RELAY_STATION_PRESETS = [
+  {
+    id: "berserk",
+    displayName: "Berserk",
+    protocol: "openai-responses",
+    baseUrlPlaceholder: "https://api.berserkapi.com:20898/v1",
+    defaultBaseUrl: "https://api.berserkapi.com:20898/v1",
+    binaryPath: "pi",
+    supportsClaudeCode: true,
+    claudeBaseUrl: "https://api.berserkapi.com:20898",
+    claudeBaseUrlPlaceholder: "https://api.berserkapi.com:20898",
+    claudeDefaultModels: [],
+    claudeEffortLevel: null,
+    claudeAutoCompactWindow: null,
+    n9DefaultModels: [],
+    codexBaseUrl: "https://api.berserkapi.com:20898/v1",
+  },
   {
     id: "deepseek",
     displayName: "DeepSeek",
@@ -68,7 +85,7 @@ export const RELAY_STATION_PRESETS = [
     claudeDefaultModels: ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
     claudeEffortLevel: DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL,
     claudeAutoCompactWindow: DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW,
-    t4DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
+    n9DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
     codexBaseUrl: null,
   },
   {
@@ -84,7 +101,7 @@ export const RELAY_STATION_PRESETS = [
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    t4DefaultModels: [],
+    n9DefaultModels: [],
     codexBaseUrl: "https://ai.noexp.net/v1",
   },
   {
@@ -100,7 +117,7 @@ export const RELAY_STATION_PRESETS = [
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    t4DefaultModels: [],
+    n9DefaultModels: [],
     codexBaseUrl: null,
   },
   {
@@ -116,7 +133,7 @@ export const RELAY_STATION_PRESETS = [
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    t4DefaultModels: [],
+    n9DefaultModels: [],
     codexBaseUrl: null,
   },
   {
@@ -132,7 +149,7 @@ export const RELAY_STATION_PRESETS = [
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    t4DefaultModels: [],
+    n9DefaultModels: [],
     codexBaseUrl: null,
   },
   {
@@ -148,7 +165,7 @@ export const RELAY_STATION_PRESETS = [
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    t4DefaultModels: [],
+    n9DefaultModels: [],
     codexBaseUrl: null,
   },
   {
@@ -164,7 +181,7 @@ export const RELAY_STATION_PRESETS = [
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    t4DefaultModels: [],
+    n9DefaultModels: [],
     codexBaseUrl: null,
   },
 ] as const satisfies ReadonlyArray<RelayStationPreset>;
@@ -200,7 +217,7 @@ export function relayPresetSelectedModels(
   preset: RelayStationPreset,
   runtime: ThirdPartyRelayRuntime,
 ): ReadonlyArray<string> {
-  return runtime === "claudeAgent" ? preset.claudeDefaultModels : preset.t4DefaultModels;
+  return runtime === "claudeAgent" ? preset.claudeDefaultModels : preset.n9DefaultModels;
 }
 
 export function relayPresetModelMetadata(
@@ -230,7 +247,7 @@ export const CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES = [
 
 const CLAUDE_AGENT_DRIVER: ProviderDriverKind = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER: ProviderDriverKind = ProviderDriverKind.make("codex");
-const T4_HARNESS_DRIVER: ProviderDriverKind = ProviderDriverKind.make("t4");
+const N9_HARNESS_DRIVER: ProviderDriverKind = ProviderDriverKind.make("n9");
 const CLAUDE_MANAGED_ENVIRONMENT_NAME_SET: ReadonlySet<string> = new Set(
   CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES,
 );
@@ -269,7 +286,7 @@ export function providerDriverDiscoveryProtocol(
 ): ProviderRelayDiscoveryProtocol | null {
   if (driverKind === CLAUDE_AGENT_DRIVER) return "anthropic";
   if (driverKind === CODEX_DRIVER) return "openai-responses";
-  if (driverKind === T4_HARNESS_DRIVER) {
+  if (driverKind === N9_HARNESS_DRIVER) {
     return rawProtocol === "anthropic" ||
       rawProtocol === "openai-responses" ||
       rawProtocol === "openai-chat"

@@ -46,7 +46,7 @@ import * as AcpRegistrySupport from "@n9tools/provider-acp-registry/server/AcpRe
 import * as AcpRegistryRuntimeCoordinator from "@n9tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import { ACP_SESSION_MODE_OPTION_ID } from "@n9tools/provider-acp/server/sessionConfig";
 import * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
-import { t4AcpPromptWithInstructions } from "@n9tools/provider-core/server/orchestrationInstructions";
+import { n9AcpPromptWithInstructions } from "@n9tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import {
@@ -213,7 +213,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-claude-lifecycle-" });
+  const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-lifecycle-" });
   const scriptPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
   );
@@ -695,7 +695,7 @@ describe("AcpRegistryAdapterV2", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const replayDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-acp-registry-stored-picks-",
+        prefix: "n9-acp-registry-stored-picks-",
       });
       const statusPath = path.join(replayDir, "status.json");
       const transcript = yield* decodeAcpReplayTranscript(
@@ -1414,7 +1414,7 @@ describe("AcpRegistryAdapterV2", () => {
                   spawn: {
                     command: process.execPath,
                     args: [mockAgentPath],
-                    env: { T4_ACP_SESSION_LIFECYCLE: "1", ...agentEnvironment },
+                    env: { N9_ACP_SESSION_LIFECYCLE: "1", ...agentEnvironment },
                   },
                 }),
             }),
@@ -1459,34 +1459,34 @@ describe("AcpRegistryAdapterV2", () => {
       const proxyHttp = (authorization: string) => [
         {
           type: "http",
-          name: "t4-code",
+          name: "n9-code",
           url: endpoint,
           headers: [
             { name: "Authorization", value: authorization },
-            { name: "t4-tool-exposure", value: "deferred-proxy" },
+            { name: "n9-tool-exposure", value: "deferred-proxy" },
           ],
         },
       ];
       const http = (authorization: string) => [
         {
           type: "http",
-          name: "t4-code",
+          name: "n9-code",
           url: endpoint,
           headers: [
             { name: "Authorization", value: authorization },
-            { name: "t4-tool-exposure", value: "deferred" },
+            { name: "n9-tool-exposure", value: "deferred" },
           ],
         },
       ];
       const stdio = (authorization: string) => [
         {
-          name: "t4-code",
+          name: "n9-code",
           command: selfInvocation.command,
           args: [...selfInvocationArgs(selfInvocation, ["acp-mcp-bridge"])],
           env: [
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-            { name: "T4_ACP_MCP_ENDPOINT", value: endpoint },
-            { name: "T4_ACP_MCP_AUTHORIZATION", value: authorization },
+            { name: "N9_ACP_MCP_ENDPOINT", value: endpoint },
+            { name: "N9_ACP_MCP_AUTHORIZATION", value: authorization },
           ],
         },
       ];
@@ -1495,20 +1495,20 @@ describe("AcpRegistryAdapterV2", () => {
           ...stdio(authorization)[0]!,
           env: [
             ...stdio(authorization)[0]!.env,
-            { name: "T4_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" },
+            { name: "N9_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" },
           ],
         },
       ];
 
       assert.deepEqual(
-        yield* sessionMcpServers({ agentId: "github-copilot-cli" }, { T4_ACP_MCP_HTTP: "1" }),
+        yield* sessionMcpServers({ agentId: "github-copilot-cli" }, { N9_ACP_MCP_HTTP: "1" }),
         { new: http("Bearer opened-token"), load: http("Bearer rotated-token") },
       );
-      const acp = [{ type: "acp", name: "t4-code", serverId: "t4-code" }];
+      const acp = [{ type: "acp", name: "n9-code", serverId: "n9-code" }];
       assert.deepEqual(
         yield* sessionMcpServers(
           { agentId: "github-copilot-cli" },
-          { T4_ACP_MCP_HTTP: "1", T4_ACP_MCP_ACP: "1" },
+          { N9_ACP_MCP_HTTP: "1", N9_ACP_MCP_ACP: "1" },
         ),
         { new: acp, load: acp },
       );
@@ -1516,7 +1516,7 @@ describe("AcpRegistryAdapterV2", () => {
         new: stdio("Bearer opened-token"),
         load: stdio("Bearer rotated-token"),
       });
-      assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { T4_ACP_MCP_HTTP: "1" }), {
+      assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { N9_ACP_MCP_HTTP: "1" }), {
         new: proxyStdio("Bearer opened-token"),
         load: proxyStdio("Bearer rotated-token"),
       });
@@ -1543,7 +1543,7 @@ describe("AcpRegistryAdapterV2", () => {
         commandArgs: ["acp"],
       };
       // Non-Claude ACP Registry agents defer optional tools via deferred-proxy.
-      assert.deepEqual(yield* sessionMcpServers(commandCode, { T4_ACP_MCP_HTTP: "1" }), {
+      assert.deepEqual(yield* sessionMcpServers(commandCode, { N9_ACP_MCP_HTTP: "1" }), {
         new: proxyHttp("Bearer opened-token"),
         load: proxyHttp("Bearer rotated-token"),
       });
@@ -1555,7 +1555,7 @@ describe("AcpRegistryAdapterV2", () => {
       assert.deepEqual(
         yield* sessionMcpServers(
           { source: "local", commandPath: "C:\\tools\\node.exe", commandArgs: ["agent.mjs"] },
-          { T4_ACP_MCP_HTTP: "1" },
+          { N9_ACP_MCP_HTTP: "1" },
         ),
         { new: proxyStdio("Bearer opened-token"), load: proxyStdio("Bearer rotated-token") },
       );
@@ -1609,7 +1609,7 @@ describe("AcpRegistryAdapterV2", () => {
                   spawn: {
                     command: process.execPath,
                     args: [mockAgentPath],
-                    env: { T4_ACP_SESSION_LIFECYCLE: "1" },
+                    env: { N9_ACP_SESSION_LIFECYCLE: "1" },
                   },
                 }),
             }),
@@ -1632,12 +1632,12 @@ describe("AcpRegistryAdapterV2", () => {
       );
       yield* withCapturedSpawns(runtime.ensureThread({ threadId, modelSelection, runtimePolicy }));
       const agentEnvironment = spawnEnvironments.find(
-        (environment) => environment?.T4_ACP_SESSION_LIFECYCLE === "1",
+        (environment) => environment?.N9_ACP_SESSION_LIFECYCLE === "1",
       );
       assert.isDefined(agentEnvironment, "the agent itself must have been spawned");
-      assert.equal(agentEnvironment?.T4CODE_THREAD_ID, "thread-acp-registry-thread-env");
-      assert.equal(agentEnvironment?.T4_ACP_MCP_ENDPOINT, endpoint);
-      assert.equal(agentEnvironment?.T4_ACP_MCP_AUTHORIZATION, "Bearer thread-env-token");
+      assert.equal(agentEnvironment?.N9CODE_THREAD_ID, "thread-acp-registry-thread-env");
+      assert.equal(agentEnvironment?.N9_ACP_MCP_ENDPOINT, endpoint);
+      assert.equal(agentEnvironment?.N9_ACP_MCP_AUTHORIZATION, "Bearer thread-env-token");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1654,11 +1654,11 @@ describe("AcpRegistryAdapterV2", () => {
             type: "text",
             text:
               ordinal === 1
-                ? t4AcpPromptWithInstructions({
+                ? n9AcpPromptWithInstructions({
                     prompt: "test prompt",
                     state: {
                       interactionMode: "default",
-                      hasT4Mcp: false,
+                      hasN9Mcp: false,
                       hasDeviceTools: false,
                       hasBrowserTools: false,
                     },
@@ -3088,7 +3088,7 @@ describe("AcpRegistryAdapterV2", () => {
               ...update("grandchild", {
                 sessionUpdate: "terminal_update",
                 terminalId: "nested-terminal",
-                command: "/usr/bin/node /srv/t4/bin.ts acp-mcp-call orchestrator_capabilities {}",
+                command: "/usr/bin/node /srv/n9/bin.ts acp-mcp-call orchestrator_capabilities {}",
               }),
               label: "nested-output",
             },
@@ -3277,7 +3277,7 @@ describe("AcpRegistryAdapterV2", () => {
               event.turnItem.nativeItemRef?.nativeId ===
                 "agent-1:session:grandchild:tool:terminal-tool" &&
               event.turnItem.threadId === row.subagent.childThreadId &&
-              event.turnItem.toolName === "t4-code.orchestrator_capabilities",
+              event.turnItem.toolName === "n9-code.orchestrator_capabilities",
           ),
           "embedded agent-terminal commands preserve nested MCP identity",
         );
@@ -3595,7 +3595,7 @@ describe("AcpRegistryAdapterV2", () => {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-copilot-lost-" });
+      const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-copilot-lost-" });
       const scriptPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
       );

@@ -61,7 +61,7 @@ describe("decodePreferences", () => {
       reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
-      threadListFilters: { environmentId: null, projectKey: "repo:github.com/t4/code" },
+      threadListFilters: { environmentId: null, projectKey: "repo:github.com/n9/code" },
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
         environmentId: null,
@@ -116,7 +116,7 @@ describe("decodePreferences", () => {
       },
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,
-      threadListCollapsedProjectFolders: ["repo:github.com/t4/code"],
+      threadListCollapsedProjectFolders: ["repo:github.com/n9/code"],
       threadListSnoozedShelfExpanded: true,
       threadListSettledShelfExpanded: false,
       connectOnboardingOptOutAccounts: ["user_1"],

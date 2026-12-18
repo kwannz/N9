@@ -49,7 +49,7 @@ export class McpToolExposure extends Context.Service<
       mode?: McpToolExposureMode,
     ) => boolean;
   }
->()("t4/mcp/McpToolExposure") {}
+>()("n9/mcp/McpToolExposure") {}
 
 const score = (
   tool: Pick<SearchableTool, "name" | "description">,

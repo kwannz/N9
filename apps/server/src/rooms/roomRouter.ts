@@ -3,6 +3,7 @@
 // 不变量：同一投递键至多入队/投递一次；每次人类发言后的 bot 移交数不超过上限；暂停或纪元过期后迟到事件不再触发。
 import type {
   BotId,
+  RoomDeliveryKind,
   MessageId,
   ProjectId,
   RoomHumanUtterance,
@@ -57,7 +58,8 @@ export type RoomRouteRefusal =
   | "unknown_target"
   | "same_member"
   | "duplicate"
-  | "member_missing";
+  | "member_missing"
+  | "busy";
 
 export interface RoomRouteResult {
   readonly state: RoomRouteState;
@@ -138,6 +140,8 @@ const stripFencedCodeBlocks = (text: string): string => {
 };
 
 const INLINE_CODE = /(`+)[^`\n]*?\1/gu;
+/** A Markdown quote repeats someone else's words, so its mentions wake nobody. */
+const BLOCKQUOTE_LINE = /^[ \t]{0,3}>.*$/gmu;
 const MENTION_PREFIX_BOUNDARY = /^[A-Za-z0-9._+-]$/u;
 
 export interface RoomMentions {
@@ -160,6 +164,7 @@ export function parseRoomMentions(
   const names = new Set<string>();
   let everyone = false;
   const searchable = stripFencedCodeBlocks(text.normalize("NFC"))
+    .replace(BLOCKQUOTE_LINE, " ")
     .replace(INLINE_CODE, " ")
     .normalize("NFC");
   for (const match of searchable.matchAll(MENTION)) {
@@ -209,6 +214,10 @@ export function resolveMemberByName(
   );
 }
 
+/** Only bot-to-bot traffic spends the per-utterance budget; human and server-authored kinds do not. */
+const countsAsHandoff = (kind: RoomDeliveryKind): boolean =>
+  kind === "ask" || kind === "tell" || kind === "answer";
+
 const boundedPush = <A>(items: ReadonlyArray<A>, item: A, limit: number): ReadonlyArray<A> =>
   [...items, item].slice(-limit);
 
@@ -254,6 +263,8 @@ export function applyBotDelivery(
     readonly projectId?: ProjectId | undefined;
     /** A bot handing work to itself in another folder; the caller decides when that is allowed. */
     readonly allowSelf?: boolean;
+    /** When an ask expires unanswered. */
+    readonly deadlineAt?: string | undefined;
   },
 ): RoomRouteResult {
   if (state.paused) return { state, refusal: "paused" };
@@ -321,6 +332,7 @@ export function applyBotDelivery(
             sourceMessageId: input.sourceMessageId,
             question: input.text,
             createdAt: input.createdAt,
+            ...(input.deadlineAt === undefined ? {} : { deadlineAt: input.deadlineAt }),
           },
           ROOM_UTTERANCE_HISTORY,
         )
@@ -383,6 +395,7 @@ export function applyAnswer(
     {
       ...state,
       openAsks: state.openAsks.filter((candidate) => candidate.askId !== input.askId),
+      pending: state.pending.filter((entry) => entry.sourceKey !== `nudge:${input.askId}`),
     },
     input.targetMemberId,
   );
@@ -579,7 +592,7 @@ export function nextPendingForMember(
       continue;
     }
     if ((state.watermarks[memberId] ?? 0) >= entry.sequence) continue;
-    if (entry.kind !== "human" && state.handoffCount >= state.handoffLimit) return null;
+    if (countsAsHandoff(entry.kind) && state.handoffCount >= state.handoffLimit) return null;
     return entry;
   }
   return null;
@@ -625,15 +638,19 @@ export function commitDelivery(state: RoomRouteState, entry: RoomPendingDelivery
       [entry.targetMemberId]: Math.max(state.watermarks[entry.targetMemberId] ?? 0, entry.sequence),
     },
     delivered: boundedPush(state.delivered, entry.deliveryId, ROOM_DELIVERY_HISTORY),
-    handoffCount: entry.kind === "human" ? state.handoffCount : state.handoffCount + 1,
+    handoffCount: countsAsHandoff(entry.kind) ? state.handoffCount + 1 : state.handoffCount,
   };
-  return entry.kind !== "human" && committed.handoffCount >= committed.handoffLimit
+  return countsAsHandoff(entry.kind) && committed.handoffCount >= committed.handoffLimit
     ? pauseAtHandoffLimit(committed)
     : committed;
 }
 
 /** A human clicks a proposal: it becomes an ordinary pending delivery for that member. */
-export function acceptProposal(state: RoomRouteState, deliveryId: MessageId): RoomRouteResult {
+export function acceptProposal(
+  state: RoomRouteState,
+  deliveryId: MessageId,
+  askDeadlineAt?: string,
+): RoomRouteResult {
   const entry = state.pending.find(
     (candidate) => candidate.deliveryId === deliveryId && candidate.status === "proposal",
   );
@@ -668,6 +685,7 @@ export function acceptProposal(state: RoomRouteState, deliveryId: MessageId): Ro
             sourceMessageId: entry.sourceMessageId,
             question: entry.text,
             createdAt: entry.createdAt,
+            ...(askDeadlineAt === undefined ? {} : { deadlineAt: askDeadlineAt }),
           },
           ROOM_UTTERANCE_HISTORY,
         )
@@ -708,6 +726,148 @@ export function acceptProposal(state: RoomRouteState, deliveryId: MessageId): Ro
       openAsks,
       openTells,
     },
+    refusal: null,
+  };
+}
+
+/**
+ * Wakes one bot for a heartbeat slot. A member with anything still queued is not stacked a second
+ * wake-up, and the slot key makes the same slot deliver at most once.
+ */
+export function applyHeartbeat(
+  state: RoomRouteState,
+  input: {
+    readonly memberId: RoomMemberId;
+    readonly slotKey: string;
+    readonly text: string;
+    readonly author: RoomMessageAuthor;
+    readonly createdAt: string;
+  },
+): RoomRouteResult {
+  if (state.paused) return { state, refusal: "paused" };
+  const sourceKey = `heartbeat:${input.slotKey}`;
+  const deliveryId = roomDeliveryId(state.roomId, sourceKey, input.memberId);
+  if (state.delivered.includes(deliveryId)) return { state, refusal: "duplicate" };
+  if (state.pending.some((entry) => entry.targetMemberId === input.memberId)) {
+    return { state, refusal: "busy" };
+  }
+  if (state.pending.length >= ROOM_PENDING_LIMIT) return { state, refusal: "limit" };
+  const entry: RoomPendingDelivery = {
+    deliveryId,
+    sequence: state.lastSequence + 1,
+    sourceKey,
+    sourceMessageId: deliveryId,
+    targetMemberId: input.memberId,
+    kind: "heartbeat",
+    text: input.text,
+    author: input.author,
+    runtimeModeCeiling: null,
+    status: "pending",
+    epoch: state.epoch,
+    createdAt: input.createdAt,
+  };
+  return {
+    state: { ...state, lastSequence: entry.sequence, pending: [...state.pending, entry] },
+    refusal: null,
+  };
+}
+
+/** Reminds an askee once about an ask it already received; a still-queued ask is not nudged. */
+export function applyAskNudge(
+  state: RoomRouteState,
+  input: {
+    readonly askId: string;
+    readonly author: RoomMessageAuthor;
+    readonly text: string;
+    readonly createdAt: string;
+  },
+): RoomRouteResult {
+  if (state.paused) return { state, refusal: "paused" };
+  const ask = state.openAsks.find((candidate) => candidate.askId === input.askId);
+  if (ask === undefined || ask.epoch !== state.epoch) return { state, refusal: "stale" };
+  if (ask.nudged === true) return { state, refusal: "duplicate" };
+  if (state.pending.some((entry) => entry.deliveryId === ask.askId)) {
+    return { state, refusal: "busy" };
+  }
+  if (state.pending.length >= ROOM_PENDING_LIMIT) return { state, refusal: "limit" };
+  const sourceKey = `nudge:${ask.askId}`;
+  const deliveryId = roomDeliveryId(state.roomId, sourceKey, ask.targetMemberId);
+  const entry: RoomPendingDelivery = {
+    deliveryId,
+    sequence: state.lastSequence + 1,
+    sourceKey,
+    sourceMessageId: deliveryId,
+    targetMemberId: ask.targetMemberId,
+    kind: "nudge",
+    text: input.text,
+    author: input.author,
+    senderMemberId: ask.askerMemberId,
+    // Server-authored text with no bot words in it, so no author authority applies (I7).
+    runtimeModeCeiling: null,
+    status: "pending",
+    epoch: state.epoch,
+    createdAt: input.createdAt,
+  };
+  return {
+    state: {
+      ...state,
+      lastSequence: entry.sequence,
+      pending: [...state.pending, entry],
+      openAsks: state.openAsks.map((candidate) =>
+        candidate.askId === ask.askId ? { ...candidate, nudged: true } : candidate,
+      ),
+    },
+    refusal: null,
+  };
+}
+
+/**
+ * Closes an unanswered ask: its queued copy and nudge are dropped and the asker, when still a
+ * member, is told the ask expired. A late answer then finds no open ask and is not routed.
+ */
+export function applyAskExpiry(
+  state: RoomRouteState,
+  input: {
+    readonly askId: string;
+    readonly askerPresent: boolean;
+    readonly author: RoomMessageAuthor;
+    readonly text: string;
+    readonly createdAt: string;
+  },
+): RoomRouteResult {
+  const ask = state.openAsks.find((candidate) => candidate.askId === input.askId);
+  if (ask === undefined) return { state, refusal: "stale" };
+  const closed: RoomRouteState = {
+    ...state,
+    openAsks: state.openAsks.filter((candidate) => candidate.askId !== ask.askId),
+    pending: state.pending.filter(
+      (entry) => entry.deliveryId !== ask.askId && entry.sourceKey !== `nudge:${ask.askId}`,
+    ),
+  };
+  if (state.paused) return { state: closed, refusal: "paused" };
+  if (ask.epoch !== state.epoch) return { state: closed, refusal: "stale" };
+  if (!input.askerPresent) return { state: closed, refusal: "member_missing" };
+  const sourceKey = `ask_expired:${ask.askId}`;
+  const deliveryId = roomDeliveryId(state.roomId, sourceKey, ask.askerMemberId);
+  if (state.delivered.includes(deliveryId)) return { state: closed, refusal: "duplicate" };
+  if (closed.pending.length >= ROOM_PENDING_LIMIT) return { state: closed, refusal: "limit" };
+  const entry: RoomPendingDelivery = {
+    deliveryId,
+    sequence: closed.lastSequence + 1,
+    sourceKey,
+    sourceMessageId: deliveryId,
+    targetMemberId: ask.askerMemberId,
+    kind: "ask_expired",
+    text: input.text,
+    author: input.author,
+    senderMemberId: ask.targetMemberId,
+    runtimeModeCeiling: null,
+    status: "pending",
+    epoch: closed.epoch,
+    createdAt: input.createdAt,
+  };
+  return {
+    state: { ...closed, lastSequence: entry.sequence, pending: [...closed.pending, entry] },
     refusal: null,
   };
 }

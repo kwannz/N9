@@ -187,11 +187,11 @@ function subscriptionUsageText(
     asOf: resolve(msg`As of ${{ time: "{time}" }}`),
     tapToConnect: resolve(msg`Tap to connect in ${{ app: "N9" }}`),
     providerAccessibility: resolve(
-      // oxlint-disable-next-line t4code/no-untranslated-copy -- placeholders the widget fills in
+      // oxlint-disable-next-line n9code/no-untranslated-copy -- placeholders the widget fills in
       msg`${{ provider: "{provider}" }}. ${{ detail: "{detail}" }}.`,
     ),
     windowAccessibility: resolve(
-      // oxlint-disable-next-line t4code/no-untranslated-copy -- placeholders the widget fills in
+      // oxlint-disable-next-line n9code/no-untranslated-copy -- placeholders the widget fills in
       msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ remaining: "{remaining}" }} percent remaining. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
     ),
     moreInApp: Object.fromEntries(

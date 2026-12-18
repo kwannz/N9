@@ -1,5 +1,5 @@
 import NitroUIRuntime
-import T4Platform
+import N9Platform
 import UIKit
 
 final class SceneDelegate: NitroUISceneDelegate {
@@ -15,15 +15,15 @@ final class SceneDelegate: NitroUISceneDelegate {
     window?.backgroundColor = background
     window?.rootViewController?.view.backgroundColor = background
     // A link or quick action that launched the app arrives here rather than in runtime callbacks.
-    for context in connectionOptions.urlContexts { T4AppEvents.shared.open(context.url) }
+    for context in connectionOptions.urlContexts { N9AppEvents.shared.open(context.url) }
     for activity in connectionOptions.userActivities { openUniversalLink(activity) }
     if let shortcutItem = connectionOptions.shortcutItem {
-      T4AppEvents.shared.openShortcut(shortcutItem)
+      N9AppEvents.shared.openShortcut(shortcutItem)
     }
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    for context in URLContexts { T4AppEvents.shared.open(context.url) }
+    for context in URLContexts { N9AppEvents.shared.open(context.url) }
   }
 
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
@@ -35,7 +35,7 @@ final class SceneDelegate: NitroUISceneDelegate {
     performActionFor shortcutItem: UIApplicationShortcutItem,
     completionHandler: @escaping (Bool) -> Void
   ) {
-    T4AppEvents.shared.openShortcut(shortcutItem)
+    N9AppEvents.shared.openShortcut(shortcutItem)
     completionHandler(true)
   }
 
@@ -43,6 +43,6 @@ final class SceneDelegate: NitroUISceneDelegate {
     guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
       let url = userActivity.webpageURL
     else { return }
-    T4AppEvents.shared.open(url)
+    N9AppEvents.shared.open(url)
   }
 }

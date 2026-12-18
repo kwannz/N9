@@ -128,7 +128,7 @@ async function uploadThroughTunnel(
       bytes: new Uint8Array(await new File(file.uri).arrayBuffer()),
     })),
   );
-  const { body, contentType } = multipartBody(parts, `t4-${uuidv4()}`);
+  const { body, contentType } = multipartBody(parts, `n9-${uuidv4()}`);
   return defaultE2eeRouter.tunnelFetch(url, {
     method: "POST",
     headers: { "Content-Type": contentType },
@@ -325,7 +325,7 @@ function PreviewStreamDocumentView({
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
-      `window.T4PreviewStream?.command(${JSON.stringify(input)}); true;`,
+      `window.N9PreviewStream?.command(${JSON.stringify(input)}); true;`,
     );
   // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
   // this view and nulls its WebView ref, so the text can never type into another tab.
@@ -345,7 +345,7 @@ function PreviewStreamDocumentView({
     if (!active.current || failed.current) return;
     failed.current = true;
     clearBootstrapTimer();
-    webView.current?.injectJavaScript("window.T4PreviewStream?.stop(); true;");
+    webView.current?.injectJavaScript("window.N9PreviewStream?.stop(); true;");
     onStreamingChange?.(false);
     setControl(null);
     setFileChooser(null);
@@ -362,7 +362,7 @@ function PreviewStreamDocumentView({
     onControl?.(null);
   });
   // The stream lives exactly as long as this view.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
   useLayoutEffect(() => {
     active.current = true;
     const view = webView.current;
@@ -371,7 +371,7 @@ function PreviewStreamDocumentView({
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
-      view?.injectJavaScript("window.T4PreviewStream?.stop(); true;");
+      view?.injectJavaScript("window.N9PreviewStream?.stop(); true;");
       streamEnded();
     };
   }, []);
@@ -387,7 +387,7 @@ function PreviewStreamDocumentView({
     command,
     paste,
     togglePictureInPicture: () =>
-      webView.current?.injectJavaScript("window.T4PreviewStream?.pictureInPicture(); true;"),
+      webView.current?.injectJavaScript("window.N9PreviewStream?.pictureInPicture(); true;"),
   }));
   const processTerminated = () => {
     if (!active.current || failed.current) return;
@@ -538,7 +538,7 @@ function PreviewStreamDocumentView({
             setSelectMenu((current) => (current?.id === selectMenu.id ? null : current))
           }
         >
-          {/* oxlint-disable-next-line t4code/require-registered-list-scroll -- Sheet content; the sheet keeps its own header handling. */}
+          {/* oxlint-disable-next-line n9code/require-registered-list-scroll -- Sheet content; the sheet keeps its own header handling. */}
           <LegendList
             data={selectMenu.options}
             // The page answers by option index.

@@ -23,16 +23,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
     ["stable", "1.2.3", 1],
     ["preview", "1.2.4-preview.20261019.50", 0],
   ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-install-index-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-install-index-"));
     const target = NodePath.join(root, "home/runtime/versions", version);
     const server = NodeHttp.createServer((request, response) => {
       if (failures-- > 0) return response.writeHead(504).end();
       const url = new URL(request.url ?? "/", "http://fixture");
       const body =
-        url.pathname === "/pingdotgg/t4code/releases/latest" &&
-        request.headers.accept === "application/json"
-          ? { tag_name: "v1.2.3" }
-          : url.pathname === "/repos/pingdotgg/t4code/releases"
+        url.pathname === "/kwannz/N9/releases/latest/download/latest-release.json"
+          ? { version: "1.2.3" }
+          : url.pathname === "/repos/kwannz/N9/releases"
             ? { "1": nightlies, "2": [{ tag_name: `v${version}` }, { tag_name: "v1.2.3" }] }[
                 url.searchParams.get("page") ?? ""
               ]
@@ -60,12 +59,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
           const child = NodeChildProcess.spawn("sh", [installer], {
             env: {
               ...process.env,
-              T4CODE_VERSION: "",
-              T4CODE_CHANNEL: channel,
-              T4CODE_HOME: NodePath.join(root, "home"),
-              T4CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-              // A wrong version must fail here instead of downloading a real release.
-              T4CODE_RELEASE_BASE_URL: origin,
+              N9CODE_VERSION: "",
+              N9CODE_CHANNEL: channel,
+              N9CODE_HOME: NodePath.join(root, "home"),
+              N9CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+              // The default GitHub feed, pointed at the fixture so a wrong version fails here.
+              N9CODE_RELEASE_BASE_URL: "",
+              N9_RELEASE_BASE_URL: "",
             },
             stdio: ["ignore", "pipe", "pipe"],
           });
@@ -86,7 +86,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
   });
 });
 
-/** Runs an installer for a version that is already unpacked, so only the t4 command step runs. */
+/** Runs an installer for a version that is already unpacked, so only the n9 command step runs. */
 async function installOver(input: {
   readonly script: "install.sh" | "install.ps1";
   readonly home: string;
@@ -107,11 +107,11 @@ async function installOver(input: {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     env: {
       ...process.env,
-      T4CODE_CHANNEL: "",
-      T4CODE_VERSION: "1.2.3",
-      T4CODE_HOME: input.home,
-      T4CODE_INSTALL_BIN_DIR: input.binDir,
-      T4CODE_RELEASE_BASE_URL: "http://127.0.0.1:9",
+      N9CODE_CHANNEL: "",
+      N9CODE_VERSION: "1.2.3",
+      N9CODE_HOME: input.home,
+      N9CODE_INSTALL_BIN_DIR: input.binDir,
+      N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:9",
       ...input.env,
     },
   });
@@ -120,27 +120,23 @@ async function installOver(input: {
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 command", () => {
   it("replaces only this home's own launchers and prints a PATH command", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-install-link-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-install-link-"));
     try {
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
-      const link = NodePath.join(binDir, "t4");
-      const n9 = NodePath.join(binDir, "n9");
+      const link = NodePath.join(binDir, "n9");
       await NodeFSP.mkdir(binDir, { recursive: true });
-      // Something that is not ours at both names stops the install; at one name it is left alone.
-      const both = async (write: (slot: string) => Promise<void>) => {
-        for (const slot of [link, n9]) {
-          await NodeFSP.rm(slot, { force: true });
-          await write(slot);
-        }
+      // Something that is not ours at `n9` stops the install.
+      const replace = async (write: (slot: string) => Promise<void>) => {
+        await NodeFSP.rm(link, { force: true });
+        await write(link);
       };
 
-      await both((slot) => NodeFSP.writeFile(slot, "#!/bin/sh\necho mine\n"));
+      await replace((slot) => NodeFSP.writeFile(slot, "#!/bin/sh\necho mine\n"));
       const foreign = await installOver({ script: "install.sh", home, binDir });
       expect(foreign.code).not.toBe(0);
-      expect(foreign.output).toContain(`another n9 and t4 are already at ${binDir}`);
+      expect(foreign.output).toContain(`another n9 is already at ${binDir}`);
       expect(await NodeFSP.readFile(link, "utf8")).toBe("#!/bin/sh\necho mine\n");
-      expect(await NodeFSP.readFile(n9, "utf8")).toBe("#!/bin/sh\necho mine\n");
       // Not even from inside the versions folder, where `.` would resolve into it.
       const fromVersions = await installOver({
         script: "install.sh",
@@ -153,14 +149,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
 
       // A link that only looks like it points into versions (join() would normalize the ..).
       await NodeFSP.mkdir(NodePath.join(home, "other"), { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(home, "other/t4"), "#!/bin/sh\n");
-      await both((slot) => NodeFSP.symlink(`${home}/runtime/versions/../../other/t4`, slot));
+      await NodeFSP.writeFile(NodePath.join(home, "other/n9"), "#!/bin/sh\n");
+      await replace((slot) => NodeFSP.symlink(`${home}/runtime/versions/../../other/n9`, slot));
       const climbing = await installOver({ script: "install.sh", home, binDir });
       expect(climbing.code).not.toBe(0);
-      expect(await NodeFSP.readlink(link)).toBe(`${home}/runtime/versions/../../other/t4`);
+      expect(await NodeFSP.readlink(link)).toBe(`${home}/runtime/versions/../../other/n9`);
 
-      // Only `<version>/t4` counts, not another program inside a version.
-      await both((slot) =>
+      // Only `<version>/n9` counts, not another program inside a version.
+      await replace((slot) =>
         NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/helper"), slot),
       );
       const sibling = await installOver({ script: "install.sh", home, binDir });
@@ -169,22 +165,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
         NodePath.join(home, "runtime/versions/1.0.0/helper"),
       );
 
-      // Another program's n9 stays; `t4` is the launcher then.
-      await NodeFSP.rm(link);
-      const theirN9 = await installOver({ script: "install.sh", home, binDir });
-      expect(theirN9.code, theirN9.output).toBe(0);
-      expect(await NodeFSP.readlink(n9)).toBe(NodePath.join(home, "runtime/versions/1.0.0/helper"));
-      expect(await NodeFSP.readFile(link, "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t4")),
+      // An older version's link, written through a symlinked N9 home, becomes a launcher script.
+      await replace((slot) =>
+        NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/n9"), slot),
       );
-      expect(theirN9.output).toContain("run t4");
-
-      // An upgrade from before the rename: an older version's `t4` link with an `n9` alias of it,
-      // written through a symlinked N9 home. `n9` becomes the launcher and `t4` links to it.
-      await NodeFSP.rm(link);
-      await NodeFSP.rm(n9);
-      await NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/t4"), link);
-      await NodeFSP.symlink("t4", n9);
       await NodeFSP.symlink(home, NodePath.join(root, "alias"));
       const upgrade = await installOver({
         script: "install.sh",
@@ -193,10 +177,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
         env: { HOME: root, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin" },
       });
       expect(upgrade.code, upgrade.output).toBe(0);
-      expect(await NodeFSP.readFile(n9, "utf8")).toBe(
-        launcherScript(NodePath.join(root, "alias/runtime/versions/1.2.3/t4")),
+      expect(await NodeFSP.readFile(link, "utf8")).toBe(
+        launcherScript(NodePath.join(root, "alias/runtime/versions/1.2.3/n9")),
       );
-      expect(await NodeFSP.readlink(link)).toBe("n9");
       expect(upgrade.output).toContain(
         `printf '\\n%s\\n' 'export PATH="$PATH:$HOME/bin"' >> ~/.zshrc`,
       );
@@ -236,23 +219,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
       expect(relative.output).toContain(`'export PATH="$PATH:$HOME/bin"'`);
 
       // A launcher script someone edited is theirs now.
-      const edited = `${launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t4"))}# mine\n`;
-      await both((slot) => NodeFSP.writeFile(slot, edited));
+      const edited = `${launcherScript(NodePath.join(home, "runtime/versions/1.2.3/n9"))}# mine\n`;
+      await replace((slot) => NodeFSP.writeFile(slot, edited));
       const overEdited = await installOver({ script: "install.sh", home, binDir });
       expect(overEdited.code).not.toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe(edited);
 
-      await both((slot) => NodeFSP.symlink(NodePath.join(home, "bin/t4"), slot));
+      await replace((slot) => NodeFSP.symlink(NodePath.join(home, "bin/n9"), slot));
       const overDesktop = await installOver({
         script: "install.sh",
         home: `${home}//`,
         binDir: `${binDir}/`,
       });
       expect(overDesktop.code, overDesktop.output).toBe(0);
-      expect(await NodeFSP.readFile(n9, "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t4")),
+      expect(await NodeFSP.readFile(link, "utf8")).toBe(
+        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/n9")),
       );
-      expect(await NodeFSP.readlink(link)).toBe("n9");
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
@@ -260,51 +242,44 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh n9 
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 n9 command", () => {
-  it("migrates t4.cmd to n9.cmd and replaces only its own shims, also in non-ASCII and bracketed paths", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-install-ps1-"));
+  it("replaces only its own n9.cmd, also in non-ASCII and bracketed paths", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-install-ps1-"));
     try {
       // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
-      const home = NodePath.join(root, "José", ".t4");
-      const binDir = NodePath.join(root, "bin[t4]");
-      const shim = NodePath.join(binDir, "t4.cmd");
-      const n9Shim = NodePath.join(binDir, "n9.cmd");
+      const home = NodePath.join(root, "José", ".n9");
+      const binDir = NodePath.join(root, "bin[n9]");
+      const shim = NodePath.join(binDir, "n9.cmd");
       await NodeFSP.mkdir(binDir, { recursive: true });
-      const writeBoth = async (contents: string) => {
-        await NodeFSP.writeFile(shim, contents, "utf8");
-        await NodeFSP.writeFile(n9Shim, contents, "utf8");
-      };
+      const writeShim = (contents: string) => NodeFSP.writeFile(shim, contents, "utf8");
 
-      const desktopShim = '@echo off\r\n"C:\\Program Files\\T4\\T4.exe" "x" %*\r\n';
-      await writeBoth(desktopShim);
+      const desktopShim = '@echo off\r\n"C:\\Program Files\\N9\\N9.exe" "x" %*\r\n';
+      await writeShim(desktopShim);
       const foreign = await installOver({ script: "install.ps1", home, binDir });
       expect(foreign.code).not.toBe(0);
-      expect(foreign.output).toContain("another n9.cmd and t4.cmd are already in");
+      expect(foreign.output).toContain("another n9.cmd is already in");
       expect(await NodeFSP.readFile(shim, "utf8")).toBe(desktopShim);
-      expect(await NodeFSP.readFile(n9Shim, "utf8")).toBe(desktopShim);
 
       // A hand-edited wrapper may set its own environment; replacing it would drop that.
-      const edited = `@echo off\r\nset "T4CODE_HOME=D:\\other"\r\n"${NodePath.join(home, "runtime", "versions", "1.0.0", "t4.exe")}" %*`;
-      await writeBoth(edited);
+      const edited = `@echo off\r\nset "N9CODE_HOME=D:\\other"\r\n"${NodePath.join(home, "runtime", "versions", "1.0.0", "n9.exe")}" %*`;
+      await writeShim(edited);
       const wrapper = await installOver({ script: "install.ps1", home, binDir });
       expect(wrapper.code).not.toBe(0);
       expect(await NodeFSP.readFile(shim, "utf8")).toBe(edited);
 
-      const climbing = `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\t4.exe" %*`;
-      await writeBoth(climbing);
+      const climbing = `@echo off\r\n"${NodePath.join(home, "runtime", "versions")}\\..\\other\\n9.exe" %*`;
+      await writeShim(climbing);
       const outside = await installOver({ script: "install.ps1", home, binDir });
       expect(outside.code).not.toBe(0);
       expect(await NodeFSP.readFile(shim, "utf8")).toBe(climbing);
 
-      // An install from before the rename: a real t4.cmd and an n9.cmd that calls it.
-      const older = NodePath.join(home, "runtime", "versions", "1.0.0", "t4.exe");
-      await NodeFSP.writeFile(shim, `@echo off\r\n"${older}" %*`, "utf8");
-      await NodeFSP.writeFile(n9Shim, '@echo off\r\n"%~dp0t4.cmd" %*', "utf8");
+      // An older version's shim is ours.
+      const older = NodePath.join(home, "runtime", "versions", "1.0.0", "n9.exe");
+      await writeShim(`@echo off\r\n"${older}" %*`);
       const upgrade = await installOver({ script: "install.ps1", home, binDir });
       expect(upgrade.code, upgrade.output).toBe(0);
-      expect(await NodeFSP.readFile(n9Shim, "utf8")).toContain(
-        NodePath.join(upgrade.target, "t4.exe"),
+      expect(await NodeFSP.readFile(shim, "utf8")).toContain(
+        NodePath.join(upgrade.target, "n9.exe"),
       );
-      expect(await NodeFSP.readFile(shim, "utf8")).toBe('@echo off\r\n"%~dp0n9.cmd" %*');
 
       const again = await installOver({ script: "install.ps1", home, binDir });
       expect(again.code, again.output).toBe(0);
@@ -365,10 +340,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
       );
       expect(availableTools.length).toBeGreaterThan(0);
       for (const checksumTool of availableTools) {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-install-checksum-"));
+        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-install-checksum-"));
         const home = NodePath.join(root, homeName);
         const version = "1.2.3";
-        const stem = `t4-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
+        const stem = `n9-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
         const archiveName = `${stem}.tar.gz`;
         const server = NodeHttp.createServer();
         try {
@@ -400,8 +375,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
           }
           await NodeFSP.mkdir(NodePath.join(root, stem));
           await NodeFSP.writeFile(
-            NodePath.join(root, stem, "t4"),
-            "#!/bin/sh\necho 't4 v1.2.3'\n",
+            NodePath.join(root, stem, "n9"),
+            "#!/bin/sh\necho 'n9 v1.2.3'\n",
             { mode: 0o755 },
           );
           const archivePath = NodePath.join(root, archiveName);
@@ -427,10 +402,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
                   env: {
                     ...process.env,
                     PATH: tools,
-                    T4CODE_VERSION: version,
-                    T4CODE_HOME: home,
-                    T4CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-                    T4CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
+                    N9CODE_VERSION: version,
+                    N9CODE_HOME: home,
+                    N9CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+                    N9CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
                   },
                   stdio: ["ignore", "pipe", "pipe"],
                 },
@@ -449,10 +424,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
               await NodeFSP.readFile(NodePath.join(versions, version, ".install-complete"), "utf8"),
             ).toBe("1.2.3\n");
             expect(
-              NodeChildProcess.execFileSync(NodePath.join(root, "bin/t4"), ["--version"], {
+              NodeChildProcess.execFileSync(NodePath.join(root, "bin/n9"), ["--version"], {
                 encoding: "utf8",
               }).trim(),
-            ).toBe("t4 v1.2.3");
+            ).toBe("n9 v1.2.3");
           } else {
             expect(code).not.toBe(0);
             expect(output).toContain("checksum mismatch");

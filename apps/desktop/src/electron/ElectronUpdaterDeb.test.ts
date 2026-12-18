@@ -23,7 +23,7 @@ const electronApp = vi.hoisted(() => {
     "electron",
   );
   const resourcesPath = NodeHoistedFS.mkdtempSync(
-    NodePath.join(NodeOs.tmpdir(), "t4-deb-resources-"),
+    NodePath.join(NodeOs.tmpdir(), "n9-deb-resources-"),
   );
   NodeHoistedFS.writeFileSync(NodePath.join(resourcesPath, "package-type"), "deb");
   Object.assign(process, { resourcesPath });
@@ -59,7 +59,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-deb-install-" });
+        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-deb-install-" });
         const bin = path.join(dir, "bin");
         const startedPath = path.join(dir, "started");
         const releasedPath = path.join(dir, "released");
@@ -85,7 +85,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         autoUpdater.logger = null;
         Object.assign(autoUpdater, {
           downloadedUpdateHelper: {
-            file: path.join(dir, "t4-code_1.0.1_amd64.deb"),
+            file: path.join(dir, "n9-code_1.0.1_amd64.deb"),
             downloadedFileInfo: { isAdminRightsRequired: false },
           },
         });
@@ -118,7 +118,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 
         assert.strictEqual(
           (yield* fileSystem.readFileString(installedPath)).trim(),
-          `-i ${path.join(dir, "t4-code_1.0.1_amd64.deb")}`,
+          `-i ${path.join(dir, "n9-code_1.0.1_amd64.deb")}`,
         );
         assert.strictEqual(electronApp.relaunches, 1);
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),

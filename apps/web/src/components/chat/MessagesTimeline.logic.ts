@@ -76,7 +76,7 @@ import {
 import type { ThreadRunSummary } from "@n9tools/client-runtime/state/shell";
 import type { ThreadHistoryGapSeam } from "@n9tools/client-runtime/state/threads";
 import type { ToolCallVisibility } from "@n9tools/contracts/settings";
-import { resolveT4McpToolDefinition } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolDefinition } from "@n9tools/shared/n9McpToolPresentation";
 import { compactDynamicToolOutput } from "@n9tools/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@n9tools/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@n9tools/shared/mcpApp";
@@ -1654,7 +1654,7 @@ function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
       item?.type !== "dynamic_tool" ||
       item.runId === null ||
       (item.status !== "running" && item.status !== "completed") ||
-      resolveT4McpToolDefinition(item.toolName)?.summaryAction !== "delegate"
+      resolveN9McpToolDefinition(item.toolName)?.summaryAction !== "delegate"
     )
       return true;
     const output = compactDynamicToolOutput(item.output);

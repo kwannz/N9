@@ -1,18 +1,18 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "A thread started with only a terminal excerpt gets a title in the app's language",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
-    await t4.open("/settings/general");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
+    await n9.open("/settings/general");
     await screen.getByLabel("Language", { exact: true }).tap();
     await screen.getByText("日本語", { exact: true }).tap();
     await screen.getByLabel("言語", { exact: true }).waitFor();
 
-    await t4.open();
+    await n9.open();
     const toggle = screen.getByRole("button", "ターミナルドロワーの切り替え");
     await toggle.tap();
     const input = browser.locator('[aria-label="ターミナルの入力"][data-workspace-focus-default]');

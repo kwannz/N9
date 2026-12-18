@@ -25,7 +25,7 @@ export class McpSignInNotices extends Context.Service<
       requested?: boolean,
     ) => Effect.Effect<void>;
   }
->()("t4/mcp/McpSignInNotices") {}
+>()("n9/mcp/McpSignInNotices") {}
 
 const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;

@@ -97,7 +97,7 @@ export function FirstRunGate({
   }));
   const { decision, stalled } = gateState;
   const settingsReadFailed = hydrationStatus === "failed" || hydrationStatus === "retrying";
-  // The server's sole cwd-bootstrap project/thread still counts as fresh so npx t4 users see onboarding.
+  // The server's sole cwd-bootstrap project/thread still counts as fresh so npx n9 users see onboarding.
   const serverCwd = serverConfig?.cwd ?? null;
   const primaryEnvironmentId = serverConfig?.environment.environmentId ?? null;
   const workspaceFresh =
@@ -141,7 +141,7 @@ export function FirstRunGate({
     if (transitioned !== gateState) setGateState(transitioned);
   }
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- persists onboarding completion to settings once the gate settles on skipping the wizard
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- persists onboarding completion to settings once the gate settles on skipping the wizard
   useEffect(() => {
     if (decision === "wizard" || !hydrated) return;
     if (persistCompletion && onboardingCompletedAt === null) {
@@ -149,7 +149,7 @@ export function FirstRunGate({
     }
   }, [decision, hydrated, onboardingCompletedAt, persistCompletion]);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- timer gives up on a pending first-run decision after the timeout
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- timer gives up on a pending first-run decision after the timeout
   useEffect(() => {
     if (!enabled || decision !== "pending" || !hydrated) return;
     const timer = window.setTimeout(
@@ -162,7 +162,7 @@ export function FirstRunGate({
   // Setup opens by itself only from the home route. A direct link, such as
   // Settings, opens as asked so setup can never lock a user out of the app.
   const wizardOwnsRoute = pathname === "/";
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- navigates from the home route to /welcome when the gate decides on the wizard
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- navigates from the home route to /welcome when the gate decides on the wizard
   useEffect(() => {
     if (decision === "wizard" && wizardOwnsRoute) {
       void navigate({ to: "/welcome", replace: true });

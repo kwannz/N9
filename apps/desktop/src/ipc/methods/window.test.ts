@@ -307,7 +307,7 @@ describe("installRelayTelemetryEnabled", () => {
     Effect.gen(function* () {
       const off = { beforeDiscovery: false, afterDiscovery: false };
       assert.deepEqual(yield* relayTelemetryEnabled({}), off);
-      assert.deepEqual(yield* relayTelemetryEnabled({ T4CODE_TELEMETRY_ENABLED: "true" }), off);
+      assert.deepEqual(yield* relayTelemetryEnabled({ N9CODE_TELEMETRY_ENABLED: "true" }), off);
       assert.deepEqual(
         yield* relayTelemetryEnabled(
           {},
@@ -472,7 +472,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-remote-editors-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-remote-editors-" });
       for (const app of ["Cursor", "Visual Studio Code", "WebStorm"]) {
         const executable = path.join(
           home,

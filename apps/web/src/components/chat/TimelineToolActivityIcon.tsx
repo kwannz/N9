@@ -3,7 +3,7 @@ import { type ToolActivityIcon } from "@n9tools/contracts";
 import { toolActivityFaviconUrl } from "@n9tools/shared/favicon";
 import { getProjectFaviconCacheKey } from "@n9tools/shared/projectFavicon";
 import { use, useState } from "react";
-import { T4Wordmark } from "../T4Wordmark";
+import { N9Wordmark } from "../N9Wordmark";
 import {
   BotIcon,
   BrainIcon,
@@ -51,7 +51,7 @@ export type WorkEntryIconName =
   | "square-pen"
   | "terminal"
   | "pull-request"
-  | "t4-code"
+  | "n9-code"
   | "wrench"
   | "x"
   | "zap";
@@ -245,8 +245,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <Code2Icon className={className} aria-hidden />;
     case "device":
       return <SmartphoneIcon className={className} aria-hidden />;
-    case "t4-code":
-      return <T4Wordmark className={className} aria-hidden />;
+    case "n9-code":
+      return <N9Wordmark className={className} aria-hidden />;
     case "check":
       return <CheckIcon className={className} aria-hidden />;
     case "list-todo":

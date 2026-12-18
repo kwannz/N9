@@ -1,5 +1,5 @@
 // 职责：把角色表/需求模型解析成分类端点，并提供 N9 Harness 与通用 Provider 两种分类适配器。
-// 边界：只复用既有角色表解析、provider-t4 端点客户端与调用方注入的文本生成，不新建模型客户端。
+// 边界：只复用既有角色表解析、provider-n9 端点客户端与调用方注入的文本生成，不新建模型客户端。
 // 不变量：模型必须落在启用实例里；解析不到就不路由；分类错误原样交给路由层回退。
 
 import {
@@ -8,13 +8,13 @@ import {
   providerInstanceConfigEnabledFlag,
   type ServerSettings,
 } from "@n9tools/contracts";
-import { requestT4HarnessModelText } from "@n9tools/provider-t4/server";
-import { T4_HARNESS_DRIVER_KIND } from "@n9tools/provider-t4/settings";
+import { requestN9HarnessModelText } from "@n9tools/provider-n9/server";
+import { N9_HARNESS_DRIVER_KIND } from "@n9tools/provider-n9/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 
-import { resolveT4HarnessProbeTarget } from "../../provider/t4HarnessConformance.ts";
+import { resolveN9HarnessProbeTarget } from "../../provider/n9HarnessConformance.ts";
 import { ROUTE_SYSTEM, ROUTE_SYSTEM_FORCED, classifierModel, routePrompt } from "./router.ts";
 import type { ProcessStartModelSelection } from "./startContext.ts";
 
@@ -92,7 +92,7 @@ export interface FallbackProcessClassifierInput {
  * 但同一模型出现在多台实例时仍用它熟悉的端点），其余按设置顺序。
  */
 export const classifierTargetFor = (
-  settings: Pick<ServerSettings, "t4HarnessEnabled" | "providerInstances">,
+  settings: Pick<ServerSettings, "n9HarnessEnabled" | "providerInstances">,
   model: string,
   preferredInstanceId?: ProviderInstanceId,
 ): ClassifierTarget | undefined => {
@@ -103,8 +103,8 @@ export const classifierTargetFor = (
       : instanceIds;
   for (const instanceId of ordered) {
     const instance = settings.providerInstances[instanceId as ProviderInstanceId];
-    if (instance?.driver !== T4_HARNESS_DRIVER_KIND) continue;
-    const resolved = resolveT4HarnessProbeTarget({
+    if (instance?.driver !== N9_HARNESS_DRIVER_KIND) continue;
+    const resolved = resolveN9HarnessProbeTarget({
       settings,
       instanceId: instanceId as ProviderInstanceId,
       model,
@@ -124,7 +124,7 @@ export const classifierTargetFor = (
  * `classify` 只发一次分类请求，重试由路由层决定。
  */
 export const makeProcessClassifier = (
-  settings: Pick<ServerSettings, "roleModels" | "t4HarnessEnabled" | "providerInstances">,
+  settings: Pick<ServerSettings, "roleModels" | "n9HarnessEnabled" | "providerInstances">,
   preferredInstanceId?: ProviderInstanceId,
   disallowDirect = false,
 ): ProcessClassifier | undefined => {
@@ -135,7 +135,7 @@ export const makeProcessClassifier = (
   return {
     model: configured,
     classify: (task, options) =>
-      requestT4HarnessModelText({
+      requestN9HarnessModelText({
         target: resolved.target,
         system: (options?.disallowDirect ?? disallowDirect) ? ROUTE_SYSTEM_FORCED : ROUTE_SYSTEM,
         prompt: routePrompt(task),

@@ -12,7 +12,7 @@ import { makeAsyncRotatingFileSink } from "./logging.ts";
 const tempDirectories: string[] = [];
 
 const makeTempDirectory = (): string => {
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4code-logging-"));
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9code-logging-"));
   tempDirectories.push(directory);
   return directory;
 };

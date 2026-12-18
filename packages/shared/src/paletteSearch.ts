@@ -313,8 +313,8 @@ function matchToken(
       field.wordStarts[index] ||
       (ownBoundary ??= !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!))
     ) {
-      // Whole when the match ends where a word ends: "t4c" is a prefix of
-      // "t4code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
+      // Whole when the match ends where a word ends: "n9c" is a prefix of
+      // "n9code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
       const whole =
         end >= field.text.length ||
         (!marksContinueWord(field.text, end) &&
@@ -343,7 +343,7 @@ function matchToken(
     if (joined) return joined;
   }
   if ((best !== null && best.score > MID_WORD) || !typos || token.length < 3) return best;
-  // Numbers skip typos to keep pull requests distinct. Words with digits ("t4code") do not.
+  // Numbers skip typos to keep pull requests distinct. Words with digits ("n9code") do not.
   if (LETTER.test(token)) {
     const next = (at: number) => (field.accented ? skipAccents(field.text, at + 1) : at + 1);
     for (let index = 0; index < field.text.length; index++) {
@@ -386,7 +386,7 @@ function matchToken(
 
 /**
  * Short words followed by a short prefix are noise inside a title ("inth" in "in thread").
- * Allow them at its start ("t4co"), before three letters ("gomod"), or a whole word ("vscode").
+ * Allow them at its start ("n9co"), before three letters ("gomod"), or a whole word ("vscode").
  */
 function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
   const prefixEnd = (at: number, end: number, text: string) => {
@@ -1543,16 +1543,16 @@ export interface SearchMatchHint {
   readonly ranges: ReadonlyArray<SearchRange>;
 }
 
-// Most threads' branches start with the app's own worktree prefix ("t4/", and
-// "t4code/" before it, "t4-<hex>" when a "t4" branch blocks nested refs), so
-// "t4 connect" would match nearly every thread.
-// Only before more text, so typing "t4/" does not empty the list for a keystroke.
+// Most threads' branches start with the app's own worktree prefix ("n9/", and
+// "n9code/" before it, "n9-<hex>" when a "n9" branch blocks nested refs), so
+// "n9 connect" would match nearly every thread.
+// Only before more text, so typing "n9/" does not empty the list for a keystroke.
 const WORKTREE_BRANCH_PREFIX_PATTERN = new RegExp(
-  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|t4code)/(?=\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,
+  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|n9code)/(?=\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,
 );
 
 // The flat prefix anywhere in a query, while its hex is still being typed, so
-// "t4-abcd" and "connect t4-abcd1234" still reach the stripped branch field.
+// "n9-abcd" and "connect n9-abcd1234" still reach the stripped branch field.
 const FLAT_BRANCH_QUERY_PREFIX_PATTERN = new RegExp(
   `(^| )${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{1,8}(?: |$))`,
   "g",

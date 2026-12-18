@@ -30,11 +30,11 @@ describe("Self invocation", () => {
     Effect.gen(function* () {
       // Node repeats the binary at argv[1] for a single-executable; it is not a script.
       const invocation = yield* resolveSelfInvocation().pipe(
-        Effect.provideService(HostProcess.ExecutablePath, "/packaged/t4"),
+        Effect.provideService(HostProcess.ExecutablePath, "/packaged/n9"),
         Effect.provideService(HostProcess.IsExecutable, true),
-        Effect.provideService(HostProcess.Arguments, ["/packaged/t4", "/packaged/t4", "serve"]),
+        Effect.provideService(HostProcess.Arguments, ["/packaged/n9", "/packaged/n9", "serve"]),
       );
-      expect(invocation).toEqual({ command: "/packaged/t4", entrypoint: undefined });
+      expect(invocation).toEqual({ command: "/packaged/n9", entrypoint: undefined });
       expect(selfInvocationArgs(invocation, ["acp-mcp-bridge"])).toEqual(["acp-mcp-bridge"]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -43,7 +43,7 @@ describe("Self invocation", () => {
 describe("Node runtime selection", () => {
   it.effect("keeps the current Node or Electron runtime without requiring Node on PATH", () =>
     Effect.gen(function* () {
-      for (const executable of ["/runtime/node", "/Applications/T4.app/Electron"]) {
+      for (const executable of ["/runtime/node", "/Applications/N9.app/Electron"]) {
         expect(
           yield* resolveNodeExecutable("Local device support", { PATH: "" }).pipe(
             Effect.provideService(HostProcess.ExecutablePath, executable),
@@ -63,7 +63,7 @@ describe("Node runtime selection", () => {
         }),
       ).toBe(process.execPath);
     }).pipe(
-      Effect.provideService(HostProcess.ExecutablePath, "/packaged/t4"),
+      Effect.provideService(HostProcess.ExecutablePath, "/packaged/n9"),
       Effect.provideService(HostProcess.IsExecutable, true),
       Effect.provide(NodeServices.layer),
     ),
@@ -80,7 +80,7 @@ describe("Node runtime selection", () => {
       expect(yield* resolveNodeExecutable("Local device support", { PATH: directory })).toBe(node);
     }).pipe(
       Effect.scoped,
-      Effect.provideService(HostProcess.ExecutablePath, "/packaged/t4"),
+      Effect.provideService(HostProcess.ExecutablePath, "/packaged/n9"),
       Effect.provideService(HostProcess.IsExecutable, true),
       Effect.provide(NodeServices.layer),
     ),

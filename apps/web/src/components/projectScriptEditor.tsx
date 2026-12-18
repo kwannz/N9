@@ -314,7 +314,7 @@ function ProjectScriptEditorForm({
   const pendingSubmissionRef = useRef<object | null>(null);
   // A save that settles after this form is replaced must not close or error
   // the request that replaced it.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- drops the pending save on unmount so a late result cannot close or fail the next request
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- drops the pending save on unmount so a late result cannot close or fail the next request
   useEffect(
     () => () => {
       pendingSubmissionRef.current = null;
@@ -547,7 +547,7 @@ function ProjectScriptEditorForm({
               <Textarea
                 id="script-command"
                 data-script-command-input
-                // oxlint-disable-next-line t4code/no-untranslated-copy -- example shell command
+                // oxlint-disable-next-line n9code/no-untranslated-copy -- example shell command
                 placeholder="bun test"
                 value={command}
                 onChange={(event) => setCommand(event.target.value)}

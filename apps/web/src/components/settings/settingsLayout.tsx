@@ -456,8 +456,8 @@ export function SettingsRow({
     ? { state: "mixed", summary: gt`Mixed across selected environments` }
     : source === "project"
       ? { state: "overridden", summary: gt`Overridden for this project` }
-      : source === "t4.json"
-        ? { state: "inherited", summary: gt`Inherited from the repository's t4.json` }
+      : source === "n9.json"
+        ? { state: "inherited", summary: gt`Inherited from the repository's n9.json` }
         : source === "environment" && scopedKeys.length > 0
           ? {
               state: "inherited",

@@ -78,33 +78,33 @@ const emptyBackendObservabilitySettings: BackendObservabilitySettings = {
 };
 
 const DESKTOP_BACKEND_ENV_NAMES = [
-  "T4CODE_PORT",
-  "T4CODE_MODE",
-  "T4CODE_NO_BROWSER",
-  "T4CODE_HOST",
-  "T4CODE_DESKTOP_WS_URL",
-  "T4CODE_DESKTOP_LAN_HOST",
-  "T4CODE_DESKTOP_HTTPS_ENDPOINTS",
-  "T4CODE_TAILSCALE_SERVE",
-  "T4CODE_TAILSCALE_SERVE_PORT",
+  "N9CODE_PORT",
+  "N9CODE_MODE",
+  "N9CODE_NO_BROWSER",
+  "N9CODE_HOST",
+  "N9CODE_DESKTOP_WS_URL",
+  "N9CODE_DESKTOP_LAN_HOST",
+  "N9CODE_DESKTOP_HTTPS_ENDPOINTS",
+  "N9CODE_TAILSCALE_SERVE",
+  "N9CODE_TAILSCALE_SERVE_PORT",
 ] as const;
 
 // Windows forwards these variables into WSL only through WSLENV.
 const WSL_FORWARDED_ENV_NAMES = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
-  "T4CODE_TELEMETRY_ENABLED",
+  "N9CODE_TELEMETRY_ENABLED",
   "DO_NOT_TRACK",
-  "T4CODE_FEATURE_FLAGS",
+  "N9CODE_FEATURE_FLAGS",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
-  "T4CODE_OTEL_SDK_DISABLED",
+  "N9CODE_OTEL_SDK_DISABLED",
   "OTEL_SDK_DISABLED",
-  "T4CODE_OTLP_HEADERS",
-  "T4CODE_OTLP_PROTOCOL",
+  "N9CODE_OTLP_HEADERS",
+  "N9CODE_OTLP_PROTOCOL",
   // Untranslated N9 URLs must override bootstrap endpoints inside WSL, as they do on Windows.
-  "T4CODE_OTLP_TRACES_URL",
-  "T4CODE_OTLP_METRICS_URL",
-  "T4CODE_OTLP_LOGS_URL",
+  "N9CODE_OTLP_TRACES_URL",
+  "N9CODE_OTLP_METRICS_URL",
+  "N9CODE_OTLP_LOGS_URL",
   "OTEL_EXPORTER_OTLP_ENDPOINT",
   "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
   "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
@@ -172,7 +172,7 @@ const logBackendObservabilitySettingsReadFailure = (
 };
 
 function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
-  return platform === "win32" ? "t4-resource-monitor.exe" : "t4-resource-monitor";
+  return platform === "win32" ? "n9-resource-monitor.exe" : "n9-resource-monitor";
 }
 
 const resolveResourceMonitorPath = Effect.fn(
@@ -253,7 +253,7 @@ interface SharedBootstrapInput {
 }
 
 // Matches the server's DESKTOP_HOST_SCOPE_ENV.
-const DESKTOP_HOST_SCOPE_ENV = "T4CODE_DESKTOP_HOST_SCOPE";
+const DESKTOP_HOST_SCOPE_ENV = "N9CODE_DESKTOP_HOST_SCOPE";
 const HOST_SCOPE_FILE_NAME = "desktop-host-scope";
 const HOST_SCOPE_PATTERN = /^[0-9a-f]{32}$/;
 
@@ -299,7 +299,7 @@ interface WslPreflightSuccess {
   readonly windowsEntryPath: string;
   readonly runtime: WslPreflightRuntime;
   readonly resolvedPath: string;
-  readonly t4Home: string | null;
+  readonly n9Home: string | null;
   readonly runtimeId?: string;
 }
 
@@ -429,13 +429,13 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
 
   if (input.runtimeArchive !== null) {
     // Staged runtimes bundle Node and node-pty; provider PATH discovery must not require them.
-    // Probe first: the runtime cache lives under the login shell's T4CODE_HOME.
+    // Probe first: the runtime cache lives under the login shell's N9CODE_HOME.
     const stagedProbe = yield* wslEnv.probeRuntime(runningDistro);
     if (stagedProbe.ok) {
       const runtime = yield* wslEnv.prepareRuntime(
         runningDistro,
         input.runtimeArchive,
-        stagedProbe.t4Home,
+        stagedProbe.n9Home,
       );
       if (runtime.ok) {
         yield* wslServerTree.cleanupLegacy;
@@ -443,9 +443,9 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
           _tag: "Ready",
           runningDistro,
           windowsEntryPath: environment.backendEntryPath,
-          runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/t4` },
+          runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/n9` },
           resolvedPath: stagedProbe.resolvedPath,
-          t4Home: stagedProbe.t4Home,
+          n9Home: stagedProbe.n9Home,
           runtimeId: input.runtimeArchive.runtimeId,
         } as const;
       }
@@ -492,7 +492,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
       linuxEntryPath: `${mounted.linuxAppRoot}/apps/server/dist/bin.mjs`,
     },
     resolvedPath: nodePtyResult.resolvedPath,
-    t4Home: nodePtyResult.t4Home,
+    n9Home: nodePtyResult.n9Home,
   } as const;
 });
 
@@ -545,7 +545,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       mode: "desktop" as const,
       noBrowser: true,
       port: backendExposure.port,
-      t4Home: environment.baseDir,
+      n9Home: environment.baseDir,
       host: backendExposure.bindHost,
       desktopBootstrapToken: input.bootstrapToken,
       desktopBootstrapSecret: input.bootstrapSecret,
@@ -578,8 +578,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       env: {
         ...backendChildEnvPatch(),
         ELECTRON_RUN_AS_NODE: "1",
-        T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
-        T4CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
+        N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+        N9CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,
@@ -624,7 +624,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     mode: "desktop" as const,
     noBrowser: true,
     port: input.port,
-    // Omit t4Home to keep the Linux backend from sharing the primary's Windows SQLite file.
+    // Omit n9Home to keep the Linux backend from sharing the primary's Windows SQLite file.
     host: wslBindHost,
     desktopBootstrapToken: input.bootstrapToken,
     desktopBootstrapSecret: input.bootstrapSecret,
@@ -695,12 +695,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     }
   }
 
-  const parentEnvWithoutT4Home: Record<string, string | undefined> = {};
+  const parentEnvWithoutN9Home: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (key === "T4CODE_HOME") continue;
-    parentEnvWithoutT4Home[key] = value;
+    if (key === "N9CODE_HOME") continue;
+    parentEnvWithoutN9Home[key] = value;
   }
-  const wslEnv = mergeWslEnv(parentEnvWithoutT4Home.WSLENV, forwardedEnvNames);
+  const wslEnv = mergeWslEnv(parentEnvWithoutN9Home.WSLENV, forwardedEnvNames);
 
   const baseConfig = {
     executablePath: "wsl.exe",
@@ -708,12 +708,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       preflight._tag === "Ready" ? preflight.windowsEntryPath : environment.backendEntryPath,
     cwd: environment.backendCwd,
     env: {
-      ...parentEnvWithoutT4Home,
+      ...parentEnvWithoutN9Home,
       ...backendChildEnvPatch(),
       ...forwardedEnv,
       ...(wslEnv !== undefined ? { WSLENV: wslEnv } : {}),
     },
-    // env already excludes T4CODE_HOME; merging the host env would restore it.
+    // env already excludes N9CODE_HOME; merging the host env would restore it.
     extendEnv: false,
     bootstrap,
     bootstrapDelivery: "stdin" as const,
@@ -768,7 +768,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--exec",
       "env",
       `PATH=${launchPath}`,
-      ...(preflight.t4Home === null ? [] : [`T4CODE_HOME=${preflight.t4Home}`]),
+      ...(preflight.n9Home === null ? [] : [`N9CODE_HOME=${preflight.n9Home}`]),
       ...command,
       "--bootstrap-fd",
       "0",
@@ -777,7 +777,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     preflightFailure: Option.none(),
     ...(preflight.runtimeId === undefined
       ? {}
-      : { wslRuntimeId: preflight.runtimeId, wslT4Home: preflight.t4Home }),
+      : { wslRuntimeId: preflight.runtimeId, wslN9Home: preflight.n9Home }),
   } satisfies DesktopBackendManager.DesktopBackendStartConfig;
 });
 

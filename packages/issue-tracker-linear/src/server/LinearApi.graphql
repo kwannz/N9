@@ -91,7 +91,7 @@ fragment LinearPageInfo on PageInfo {
   endCursor
 }
 
-query T4Viewer {
+query N9Viewer {
   viewer {
     ...LinearUser
   }
@@ -107,7 +107,7 @@ query T4Viewer {
   }
 }
 
-query T4Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: PaginationOrderBy!) {
+query N9Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: PaginationOrderBy!) {
   issues(first: $first, after: $after, filter: $filter, orderBy: $orderBy) {
     nodes {
       ...LinearIssue
@@ -118,7 +118,7 @@ query T4Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: Pa
   }
 }
 
-query T4Issue($id: String!, $comments: Int!) {
+query N9Issue($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinearIssue
     # Linear's cursor over an issue's labels repeats labels, so read them as one page.
@@ -189,7 +189,7 @@ query T4Issue($id: String!, $comments: Int!) {
   }
 }
 
-query T4Comments($id: String!, $first: Int!, $after: String) {
+query N9Comments($id: String!, $first: Int!, $after: String) {
   issue(id: $id) {
     comments(first: $first, after: $after, orderBy: createdAt) {
       nodes {
@@ -202,7 +202,7 @@ query T4Comments($id: String!, $first: Int!, $after: String) {
   }
 }
 
-query T4Team($key: String!) {
+query N9Team($key: String!) {
   teams(first: 1, filter: { key: { eq: $key } }) {
     nodes {
       id
@@ -255,7 +255,7 @@ query T4Team($key: String!) {
   }
 }
 
-mutation T4IssueCreate($input: IssueCreateInput!) {
+mutation N9IssueCreate($input: IssueCreateInput!) {
   issueCreate(input: $input) {
     success
     issue {
@@ -265,31 +265,31 @@ mutation T4IssueCreate($input: IssueCreateInput!) {
   }
 }
 
-mutation T4IssueUpdate($id: String!, $input: IssueUpdateInput!) {
+mutation N9IssueUpdate($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) {
     success
   }
 }
 
-mutation T4CommentCreate($input: CommentCreateInput!) {
+mutation N9CommentCreate($input: CommentCreateInput!) {
   commentCreate(input: $input) {
     success
   }
 }
 
-mutation T4ReactionCreate($input: ReactionCreateInput!) {
+mutation N9ReactionCreate($input: ReactionCreateInput!) {
   reactionCreate(input: $input) {
     success
   }
 }
 
-mutation T4ReactionDelete($id: String!) {
+mutation N9ReactionDelete($id: String!) {
   reactionDelete(id: $id) {
     success
   }
 }
 
-query T4IssueReactions($id: String!) {
+query N9IssueReactions($id: String!) {
   issue(id: $id) {
     reactions {
       ...LinearReaction
@@ -297,7 +297,7 @@ query T4IssueReactions($id: String!) {
   }
 }
 
-query T4CommentReactions($id: String!) {
+query N9CommentReactions($id: String!) {
   comment(id: $id) {
     issue {
       id

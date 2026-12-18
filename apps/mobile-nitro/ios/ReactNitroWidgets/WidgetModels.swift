@@ -32,7 +32,7 @@ enum WidgetAppGroup {
 
   static func readJSON<T: Decodable>(_ type: T.Type, forKind kind: String) -> T? {
     guard let defaults = UserDefaults(suiteName: suiteName),
-      let raw = defaults.string(forKey: "t4.widget.\(kind)"),
+      let raw = defaults.string(forKey: "n9.widget.\(kind)"),
       let data = raw.data(using: .utf8)
     else { return nil }
     return try? JSONDecoder().decode(type, from: data)
@@ -236,12 +236,12 @@ extension Color {
   }
 }
 
-struct T4MarkLogo: View {
+struct N9MarkLogo: View {
   let height: CGFloat
   let color: Color
 
   var body: some View {
-    Image("T4Mark")
+    Image("N9Mark")
       .renderingMode(.template)
       .resizable()
       .aspectRatio(contentMode: .fit)

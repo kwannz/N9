@@ -20,7 +20,7 @@ import {
   sanitizeSpecSlug,
 } from "./clarifySpec.ts";
 
-// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async property loop; the clarify state machine is pure injected effects.
+// oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async property loop; the clarify state machine is pure injected effects.
 const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 type ConfirmChoice = "approve" | "revise" | "cancel";

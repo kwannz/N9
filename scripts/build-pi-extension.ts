@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Standalone build script: Node APIs and console output keep it small.
 // 职责：把 packages/provider-pi/src/extension 的真实 TS 源码打包成 Pi 注入扩展单文件。
 // 边界：仅在构建/开发期运行；esbuild 是 scripts 包的开发依赖，产物不得含 N9 运行时导入。
-// 不变量：产物保留 `export default async function t4McpExtension`，且每个 import 语句独占一行并以分号结尾。
+// 不变量：产物保留 `export default async function n9McpExtension`，且每个 import 语句独占一行并以分号结尾。
 
 import { build, type Plugin } from "esbuild";
 import * as NodeFSP from "node:fs/promises";
@@ -10,18 +10,18 @@ import * as NodeURL from "node:url";
 
 const ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 const ENTRY = NodePath.join(ROOT, "packages/provider-pi/src/extension/index.ts");
-const OUTPUT = NodePath.join(ROOT, "packages/provider-pi/src/extension/piT4Extension.generated.ts");
+const OUTPUT = NodePath.join(ROOT, "packages/provider-pi/src/extension/piN9Extension.generated.ts");
 /** N9 Harness bindings injected after the base bridge, in load order. */
 export const HARNESS_ENTRIES: ReadonlyArray<readonly [name: string, entry: string]> = [
-  ["t4-harness-tool-contract.mjs", "packages/provider-t4/src/extension/toolContract.ts"],
-  ["t4-harness-compaction.mjs", "packages/provider-t4/src/extension/compaction.ts"],
-  ["t4-harness-context.mjs", "packages/provider-t4/src/extension/contextEntry.ts"],
-  ["t4-harness-permissions.mjs", "packages/provider-t4/src/extension/permissions.ts"],
-  ["t4-harness-todo.mjs", "packages/provider-t4/src/extension/todo.ts"],
+  ["n9-harness-tool-contract.mjs", "packages/provider-n9/src/extension/toolContract.ts"],
+  ["n9-harness-compaction.mjs", "packages/provider-n9/src/extension/compaction.ts"],
+  ["n9-harness-context.mjs", "packages/provider-n9/src/extension/contextEntry.ts"],
+  ["n9-harness-permissions.mjs", "packages/provider-n9/src/extension/permissions.ts"],
+  ["n9-harness-todo.mjs", "packages/provider-n9/src/extension/todo.ts"],
 ];
 const HARNESS_OUTPUT = NodePath.join(
   ROOT,
-  "packages/provider-t4/src/extension/harnessExtensions.generated.ts",
+  "packages/provider-n9/src/extension/harnessExtensions.generated.ts",
 );
 // Pi maps these from its own installation; everything else is inlined.
 const EXTERNAL = ["@earendil-works/pi-coding-agent", "typebox"];
@@ -30,8 +30,8 @@ const EXTERNAL = ["@earendil-works/pi-coding-agent", "typebox"];
 // pull the whole server graph into an extension that runs inside the user's Pi.
 const INLINE_CONSTANTS: Record<string, ReadonlyArray<string>> = {
   "@n9tools/provider-core/server/orchestrationInstructions": [
-    "T4_CODE_BROWSER_TOOL_INSTRUCTIONS",
-    "T4_CODE_ORCHESTRATION_INSTRUCTIONS",
+    "N9_CODE_BROWSER_TOOL_INSTRUCTIONS",
+    "N9_CODE_ORCHESTRATION_INSTRUCTIONS",
   ],
   "@n9tools/provider-core/server/runtimeInstructions": ["PULL_REQUEST_LINKING_INSTRUCTIONS"],
   "@n9tools/shared/composerInlineTokens": ["SKILL_TRAILING_PUNCTUATION"],
@@ -39,8 +39,8 @@ const INLINE_CONSTANTS: Record<string, ReadonlyArray<string>> = {
   // Permissions only needs the global names; importing the module normally drags the
   // provider-core, markdown and Effect graph into the harness extension.
   "@n9tools/provider-pi/extension/constants": [
-    "T4_PERMISSIONS_ACTIVE_GLOBAL",
-    "T4_PREPARED_COMPACTION_USED_GLOBAL",
+    "N9_PERMISSIONS_ACTIVE_GLOBAL",
+    "N9_PREPARED_COMPACTION_USED_GLOBAL",
   ],
 };
 
@@ -60,29 +60,29 @@ function serializeConstant(value: unknown): string {
   );
 }
 
-function inlineT4Constants(
+function inlineN9Constants(
   options: {
     /** Harness extensions intentionally bundle harness-core sources; only listed modules inline. */
-    readonly allowUnlistedT4Modules?: boolean;
+    readonly allowUnlistedN9Modules?: boolean;
   } = {},
 ): Plugin {
   return {
-    name: "t4-inline-constants",
+    name: "n9-inline-constants",
     setup(build) {
       build.onResolve({ filter: /^@n9tools\// }, async (args) => {
         // The nested resolve below re-enters this plugin; let the default resolver finish it.
-        if ((args.pluginData as { t4Resolve?: boolean } | undefined)?.t4Resolve === true) {
+        if ((args.pluginData as { n9Resolve?: boolean } | undefined)?.n9Resolve === true) {
           return undefined;
         }
         const names = INLINE_CONSTANTS[args.path];
         if (names === undefined) {
-          if (options.allowUnlistedT4Modules === true) return undefined;
+          if (options.allowUnlistedN9Modules === true) return undefined;
           throw new Error(`Pi extension cannot import N9 module '${args.path}'`);
         }
         const resolved = await build.resolve(args.path, {
           resolveDir: args.resolveDir,
           kind: args.kind,
-          pluginData: { t4Resolve: true },
+          pluginData: { n9Resolve: true },
         });
         if (resolved.errors.length > 0) {
           throw new Error(`Cannot resolve N9 module '${args.path}'`);
@@ -90,11 +90,11 @@ function inlineT4Constants(
         return {
           // Keep the virtual path stable so the committed bundle carries no machine paths.
           path: args.path,
-          namespace: "t4-inline",
+          namespace: "n9-inline",
           pluginData: { specifier: args.path, file: resolved.path },
         };
       });
-      build.onLoad({ filter: /.*/, namespace: "t4-inline" }, async (args) => {
+      build.onLoad({ filter: /.*/, namespace: "n9-inline" }, async (args) => {
         const { specifier, file } = args.pluginData as { specifier: string; file: string };
         const names = INLINE_CONSTANTS[specifier] ?? [];
         const module = (await import(NodeURL.pathToFileURL(file).href)) as Record<string, unknown>;
@@ -150,7 +150,7 @@ export async function bundlePiExtension(): Promise<string> {
     format: "esm",
     target: "node22",
     external: EXTERNAL,
-    plugins: [inlineT4Constants()],
+    plugins: [inlineN9Constants()],
     write: false,
     logLevel: "silent",
   });
@@ -160,7 +160,7 @@ export async function bundlePiExtension(): Promise<string> {
 }
 
 function generatedModule(bundle: string): string {
-  return `${GENERATED_HEADER}export const PI_T4_EXTENSION_BUNDLE = ${JSON.stringify(bundle)};\n`;
+  return `${GENERATED_HEADER}export const PI_N9_EXTENSION_BUNDLE = ${JSON.stringify(bundle)};\n`;
 }
 
 /** 与基础扩展相同的不变量：产物不得内联第三方包或残留 N9 导入。 */
@@ -189,7 +189,7 @@ export async function bundleHarnessExtension(entry: string): Promise<string> {
     target: "node22",
     external: EXTERNAL,
     // harness-core 源码本来就该随扩展分发；只有列出的常量模块被内联裁剪。
-    plugins: [inlineT4Constants({ allowUnlistedT4Modules: true })],
+    plugins: [inlineN9Constants({ allowUnlistedN9Modules: true })],
     write: false,
     logLevel: "silent",
   });

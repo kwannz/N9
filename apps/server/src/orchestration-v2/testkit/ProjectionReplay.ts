@@ -35,7 +35,7 @@ export class ProjectionReplay extends Context.Service<
     readonly verify: Effect.Effect<ProjectionReplayVerification, ProjectionReplayError>;
     readonly rebuild: Effect.Effect<ProjectionReplayVerification, ProjectionReplayError>;
   }
->()("t4/orchestration-v2/testkit/ProjectionReplay") {}
+>()("n9/orchestration-v2/testkit/ProjectionReplay") {}
 
 type ProjectionMetadataRow = {
   readonly schema_version: number;

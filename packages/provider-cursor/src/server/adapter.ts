@@ -63,7 +63,7 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t4OrchestrationPrompt } from "@n9tools/provider-core/server/orchestrationInstructions";
+import { n9OrchestrationPrompt } from "@n9tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
@@ -216,7 +216,7 @@ export function cursorRuntimeAgentPolicy(
   };
 }
 
-const T4_MCP_SERVER = "t4-code";
+const N9_MCP_SERVER = "n9-code";
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
@@ -243,7 +243,7 @@ export function cursorMcpServers(
             },
       ]),
     ),
-    [T4_MCP_SERVER]: {
+    [N9_MCP_SERVER]: {
       type: "http",
       url: session.endpoint,
       headers: {
@@ -388,11 +388,11 @@ class CursorModelUnavailableError extends Schema.TaggedError<CursorModelUnavaila
 }
 
 function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
-  const others = servers.filter((server) => server !== T4_MCP_SERVER);
+  const others = servers.filter((server) => server !== N9_MCP_SERVER);
   return [
-    ...(servers.includes(T4_MCP_SERVER)
+    ...(servers.includes(N9_MCP_SERVER)
       ? [
-          "Your Grok Build team's MCP policy blocks N9's MCP server, so Grok Build runs in this thread without N9 tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the t4-code server.",
+          "Your Grok Build team's MCP policy blocks N9's MCP server, so Grok Build runs in this thread without N9 tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the n9-code server.",
         ]
       : []),
     ...(others.length === 0
@@ -1051,7 +1051,7 @@ interface ActiveCursorTurn {
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  'To wait for a background shell you started (tests, a build), call `t4_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and N9 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
+  'To wait for a background shell you started (tests, a build), call `n9_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and N9 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
 
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 
@@ -2991,7 +2991,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
-          const newText = t4OrchestrationPrompt({
+          const newText = n9OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
               text: yield* resolveCursorSkillText(
                 rawText,
@@ -3001,7 +3001,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
-            hasT4Mcp: mcpServers !== undefined,
+            hasN9Mcp: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
             orchestrationDelivered: delivered.orchestration,
@@ -3133,7 +3133,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              const mcpServers = blocked.has(T4_MCP_SERVER)
+              const mcpServers = blocked.has(N9_MCP_SERVER)
                 ? undefined
                 : cursorMcpServers(mcpSession);
               const hasDeviceTools =

@@ -7,7 +7,11 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
 } from "@n9tools/contracts";
-import { DEFAULT_RELEASE_FEED_URL, desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
+import {
+  DEFAULT_RELEASE_FEED_URL,
+  desktopUpdateChannelOf,
+  releaseDownloadPageUrl,
+} from "@n9tools/shared/cliRelease";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -38,7 +42,7 @@ function releaseLinks(repository: string | undefined): {
   }
   return {
     history: DEFAULT_RELEASE_FEED_URL,
-    version: (version) => `${DEFAULT_RELEASE_FEED_URL}/v${encodeURIComponent(version)}/`,
+    version: (version) => releaseDownloadPageUrl(version),
   };
 }
 
@@ -49,7 +53,7 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
 
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
-  repository: string | undefined = import.meta.env.T4CODE_DESKTOP_UPDATE_REPOSITORY,
+  repository: string | undefined = import.meta.env.N9CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
@@ -57,7 +61,7 @@ export function getDesktopUpdateReleaseUrl(
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(
-  repository: string | undefined = import.meta.env.T4CODE_DESKTOP_UPDATE_REPOSITORY,
+  repository: string | undefined = import.meta.env.N9CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string {
   return releaseLinks(repository).history;
 }

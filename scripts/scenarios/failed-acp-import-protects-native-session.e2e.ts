@@ -5,8 +5,8 @@ import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 const SESSION_TITLE = "Native session to recover";
 const ACP = `
@@ -41,12 +41,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 test(
   "A failed history import protects the native session once its N9 thread exists",
   WEB,
-  async ({ t4, app, screen }) => {
+  async ({ n9, app, screen }) => {
     const instanceId = ProviderInstanceId.make("scenario-failed-import-agent");
-    const project = await t4.project("demo", { "session-agent.mjs": ACP });
+    const project = await n9.project("demo", { "session-agent.mjs": ACP });
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -67,7 +67,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t4.open(`/settings/providers?instanceId=${instanceId}`);
+    await n9.open(`/settings/providers?instanceId=${instanceId}`);
     await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
     await screen.getByText(SESSION_TITLE, { exact: true }).waitFor();
     const remove = screen.getByRole("button", "Delete", { exact: true });

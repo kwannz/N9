@@ -52,7 +52,7 @@ describe("Enriched link presentation", () => {
     expect(
       threadChipTargets(
         here,
-        "See [A](t4-thread://v1/thread_a), [A again](t4-thread://v1/thread_a), [B](t4-thread://v1/thread_b) and [D](t4-thread://v2/env-there/thread_d).",
+        "See [A](n9-thread://v1/thread_a), [A again](n9-thread://v1/thread_a), [B](n9-thread://v1/thread_b) and [D](n9-thread://v2/env-there/thread_d).",
         [
           {
             version: 1,
@@ -66,16 +66,16 @@ describe("Enriched link presentation", () => {
         ],
       ),
     ).toEqual([
-      { href: "t4-thread://v1/thread_a", environmentId: here, threadId: "thread_a", link: true },
-      { href: "t4-thread://v1/thread_b", environmentId: here, threadId: "thread_b", link: true },
+      { href: "n9-thread://v1/thread_a", environmentId: here, threadId: "thread_a", link: true },
+      { href: "n9-thread://v1/thread_b", environmentId: here, threadId: "thread_b", link: true },
       {
-        href: "t4-thread://v2/env-there/thread_d",
+        href: "n9-thread://v2/env-there/thread_d",
         environmentId: there,
         threadId: "thread_d",
         link: true,
       },
       {
-        href: "t4-context://v1/thread/thr1",
+        href: "n9-context://v1/thread/thr1",
         environmentId: there,
         threadId: "thread_c",
         link: false,

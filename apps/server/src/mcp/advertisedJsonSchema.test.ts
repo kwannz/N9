@@ -58,7 +58,7 @@ it("advertises only string enum values, which Gemini requires", () => {
       else collect(value);
     }
   };
-  collect(advertisedJsonSchema(ThemeToolkit.tools.t4_theme_set));
+  collect(advertisedJsonSchema(ThemeToolkit.tools.n9_theme_set));
 
   expect(enumValues.filter((value) => typeof value !== "string")).toEqual([]);
 });
@@ -95,8 +95,8 @@ it("advertises target.options and modelSelection.options as an object map, not a
   expect(delegate).not.toHaveProperty("anyOf");
 
   for (const tool of [
-    ProjectToolkit.tools.t4_thread_launch,
-    ThreadToolkit.tools.t4_thread_configure,
+    ProjectToolkit.tools.n9_thread_launch,
+    ThreadToolkit.tools.n9_thread_configure,
   ]) {
     const options = advertisedOptions(tool, ["modelSelection", "options"]);
     expect(options, tool.name).toMatchObject({ type: "object" });
@@ -107,10 +107,10 @@ it("advertises target.options and modelSelection.options as an object map, not a
 
 it("advertises instanceId as a required string wherever an agent picks a model", () => {
   for (const [tool, key] of [
-    [ProjectToolkit.tools.t4_thread_launch, "modelSelection"],
-    [ThreadToolkit.tools.t4_thread_configure, "modelSelection"],
-    [ProjectToolkit.tools.t4_project_create, "defaultModelSelection"],
-    [ProjectToolkit.tools.t4_project_update, "defaultModelSelection"],
+    [ProjectToolkit.tools.n9_thread_launch, "modelSelection"],
+    [ThreadToolkit.tools.n9_thread_configure, "modelSelection"],
+    [ProjectToolkit.tools.n9_project_create, "defaultModelSelection"],
+    [ProjectToolkit.tools.n9_project_update, "defaultModelSelection"],
   ] as const) {
     const selection = advertisedOptions(tool, [key]);
     expect(selection, tool.name).toMatchObject({
@@ -128,8 +128,8 @@ it("advertises instanceId as a required string wherever an agent picks a model",
   }
 });
 
-it("advertises null for t4_queue beforeRunId, which moves a queued message to the end", () => {
-  const schema = advertisedJsonSchema(ThreadToolkit.tools.t4_queue) as {
+it("advertises null for n9_queue beforeRunId, which moves a queued message to the end", () => {
+  const schema = advertisedJsonSchema(ThreadToolkit.tools.n9_queue) as {
     properties: Record<string, unknown>;
   };
   expect(schema.properties.beforeRunId).toEqual({
@@ -139,8 +139,8 @@ it("advertises null for t4_queue beforeRunId, which moves a queued message to th
 
 it("never exposes server-executed project scripts to an agent", () => {
   for (const tool of [
-    ProjectToolkit.tools.t4_project_create,
-    ProjectToolkit.tools.t4_project_update,
+    ProjectToolkit.tools.n9_project_create,
+    ProjectToolkit.tools.n9_project_update,
   ]) {
     const fields = tool.parametersSchema.fields as Record<string, unknown>;
     expect(fields, tool.name).not.toHaveProperty("scripts");

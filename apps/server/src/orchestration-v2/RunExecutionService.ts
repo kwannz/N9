@@ -742,7 +742,7 @@ export const NATIVE_APP_CONTEXT_DRIVERS: ReadonlySet<string> = new Set([
   "codex",
   "acp",
   "acpRegistry",
-  "t4",
+  "n9",
 ]);
 
 type AppContextCapabilitySource = {
@@ -971,7 +971,7 @@ export const runRootTurn = (input: {
 export class RunExecutionServiceV2 extends Context.Service<
   RunExecutionServiceV2,
   RunExecutionServiceV2Shape
->()("t4/orchestration-v2/RunExecutionService/RunExecutionServiceV2") {}
+>()("n9/orchestration-v2/RunExecutionService/RunExecutionServiceV2") {}
 
 export const layer: Layer.Layer<
   RunExecutionServiceV2,
@@ -2348,7 +2348,7 @@ export const layer: Layer.Layer<
                     cause: new ProviderAdapter.ProviderAdapterEventStreamError({
                       driver: input.providerThread.driver,
                       providerSessionId: input.providerSessionId,
-                      raisedByT3: true,
+                      raisedByN9: true,
                       cause: "Provider event stream ended without a root terminal.",
                     }),
                   });
@@ -2415,7 +2415,7 @@ export const layer: Layer.Layer<
                   const runtimeLost =
                     isRunExecutionIngestError(squashed) &&
                     isProviderEventStreamError(squashed.cause) &&
-                    squashed.cause.raisedByT3 !== true;
+                    squashed.cause.raisedByN9 !== true;
                   if (yield* Ref.get(rootRunFinalized)) {
                     if (runtimeLost) yield* endWorkLostAfterRootRun(completedAt);
                     return;
@@ -2542,7 +2542,7 @@ export const layer: Layer.Layer<
                         return yield* Effect.fail(writeCause);
                       }),
                     ),
-                    // oxlint-disable-next-line t4code/no-unbounded-retry -- a failed run must reach its terminal write; forked in the service scope, so only shutdown ends it
+                    // oxlint-disable-next-line n9code/no-unbounded-retry -- a failed run must reach its terminal write; forked in the service scope, so only shutdown ends it
                     Effect.retry({
                       schedule: Schedule.exponential("1 second").pipe(
                         Schedule.modifyDelay(({ duration }) =>

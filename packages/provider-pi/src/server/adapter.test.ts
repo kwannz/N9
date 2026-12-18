@@ -63,10 +63,10 @@ import {
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
-  PI_T4_COMPACTION_POINT_COMMAND,
-  PI_T4_COMPACTION_POINT_STATUS,
-  PI_T4_PREPARED_COMPACTION_COMMAND,
-  PI_T4_SERVICE_TIER_COMMAND,
+  PI_N9_COMPACTION_POINT_COMMAND,
+  PI_N9_COMPACTION_POINT_STATUS,
+  PI_N9_PREPARED_COMPACTION_COMMAND,
+  PI_N9_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
@@ -273,12 +273,12 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   let serviceTier: string | null = null;
   let promptDisposition = true;
   let currentModel = "default";
-  const serviceTierCommand = `/${PI_T4_SERVICE_TIER_COMMAND}`;
+  const serviceTierCommand = `/${PI_N9_SERVICE_TIER_COMMAND}`;
   const extensionCommand = (message: unknown) =>
     [
       serviceTierCommand,
-      `/${PI_T4_PREPARED_COMPACTION_COMMAND}`,
-      `/${PI_T4_COMPACTION_POINT_COMMAND}`,
+      `/${PI_N9_PREPARED_COMPACTION_COMMAND}`,
+      `/${PI_N9_COMPACTION_POINT_COMMAND}`,
     ].some((command) => String(message).startsWith(command));
 
   const emit = (record: PiRpcRecord, chunkBytes?: number) =>
@@ -1479,7 +1479,7 @@ describe("PiAdapterV2", () => {
         Effect.provideService(AgentScope, {
           ...AgentScope.defaultValue(),
           wrap: ({ command, args }) =>
-            Effect.succeed({ command, args, unit: "t4code-pi-test.scope" }),
+            Effect.succeed({ command, args, unit: "n9code-pi-test.scope" }),
           stop: (unit) =>
             Effect.sync(() => void stopped.push({ unit, processReleased })).pipe(
               Effect.andThen(Deferred.succeed(scopeStopped, undefined)),
@@ -1488,7 +1488,7 @@ describe("PiAdapterV2", () => {
         }),
       );
       assert.deepStrictEqual(stopped, [
-        { unit: "t4code-pi-test.scope", processReleased: exit === "session" },
+        { unit: "n9code-pi-test.scope", processReleased: exit === "session" },
       ]);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -1551,11 +1551,11 @@ describe("PiAdapterV2", () => {
       // A thread's long-lived process keeps Pi's startup model refresh unless the user opts out.
       assert.notInclude(spawn.args, "--offline");
       assert.isUndefined(spawn.env.PI_OFFLINE);
-      assert.isTrue(extensions.some((path) => path?.endsWith("pi-t4-mcp-extension.ts")));
-      assert.equal(spawn.env.T4_MCP_URL, "http://127.0.0.1:43123/mcp");
-      assert.equal(spawn.env.T4_MCP_BEARER_TOKEN, "secret-pi-token");
-      assert.equal(spawn.env.T4_PI_RUNTIME_MODE, "full-access");
-      assert.equal(spawn.env.T4CODE_THREAD_ID, THREAD_ID);
+      assert.isTrue(extensions.some((path) => path?.endsWith("pi-n9-mcp-extension.ts")));
+      assert.equal(spawn.env.N9_MCP_URL, "http://127.0.0.1:43123/mcp");
+      assert.equal(spawn.env.N9_MCP_BEARER_TOKEN, "secret-pi-token");
+      assert.equal(spawn.env.N9_PI_RUNTIME_MODE, "full-access");
+      assert.equal(spawn.env.N9CODE_THREAD_ID, THREAD_ID);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -1565,11 +1565,11 @@ describe("PiAdapterV2", () => {
       const adapter = yield* makePiAdapterV2({
         instanceId: PI_INSTANCE_ID,
         settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-        environment: { T4_BASE: "1" },
+        environment: { N9_BASE: "1" },
         injection: {
           mapSettings: (settings) => ({ ...settings, launchArgs: "--verbose" }),
           extensions: ["/tmp/harness/pi-harness-extension.ts"],
-          environment: { T4_FLAVOR: "1" },
+          environment: { N9_FLAVOR: "1" },
           agentDir: "/tmp/harness/agent",
           capabilities: { planning: { emitsPlanUpdated: true } },
         },
@@ -1590,11 +1590,11 @@ describe("PiAdapterV2", () => {
         arg === "--extension" ? [spawn.args[index + 1]] : [],
       );
       assert.equal(extensions.length, 2);
-      assert.isTrue(extensions.some((path) => path?.endsWith("pi-t4-mcp-extension.ts")));
+      assert.isTrue(extensions.some((path) => path?.endsWith("pi-n9-mcp-extension.ts")));
       assert.include(extensions, "/tmp/harness/pi-harness-extension.ts");
       assert.include(spawn.args, "--verbose");
-      assert.equal(spawn.env.T4_BASE, "1");
-      assert.equal(spawn.env.T4_FLAVOR, "1");
+      assert.equal(spawn.env.N9_BASE, "1");
+      assert.equal(spawn.env.N9_FLAVOR, "1");
       assert.equal(spawn.env.PI_CODING_AGENT_DIR, "/tmp/harness/agent");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
@@ -1602,7 +1602,7 @@ describe("PiAdapterV2", () => {
   it.effect("∀ injected driver kind: adapter, session, thread refs and events keep it", () =>
     Effect.gen(function* () {
       const kindArbitrary = fc
-        .oneof(fc.constant("pi"), fc.constant("t4"), fc.stringMatching(/^[a-z][a-z0-9-]{1,20}$/))
+        .oneof(fc.constant("pi"), fc.constant("n9"), fc.stringMatching(/^[a-z][a-z0-9-]{1,20}$/))
         .map((kind) => ProviderDriverKind.make(kind));
       const kinds = fc.sample(kindArbitrary, { numRuns: 8, seed: 0x1d7a_3b41 });
       for (const kind of kinds) {
@@ -2214,15 +2214,15 @@ describe("PiAdapterV2", () => {
         fake
           .allRequests()
           .flatMap((request) =>
-            String(request["message"]).startsWith(`/${PI_T4_SERVICE_TIER_COMMAND}`)
+            String(request["message"]).startsWith(`/${PI_N9_SERVICE_TIER_COMMAND}`)
               ? [request["message"]]
               : [],
           ),
         [
-          `/${PI_T4_SERVICE_TIER_COMMAND} priority`,
-          `/${PI_T4_SERVICE_TIER_COMMAND} priority`,
-          `/${PI_T4_SERVICE_TIER_COMMAND} ultrafast`,
-          `/${PI_T4_SERVICE_TIER_COMMAND}`,
+          `/${PI_N9_SERVICE_TIER_COMMAND} priority`,
+          `/${PI_N9_SERVICE_TIER_COMMAND} priority`,
+          `/${PI_N9_SERVICE_TIER_COMMAND} ultrafast`,
+          `/${PI_N9_SERVICE_TIER_COMMAND}`,
         ],
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
@@ -2975,11 +2975,11 @@ describe("PiAdapterV2", () => {
             expected: { content, structuredContent: structured },
           },
           {
-            toolName: "mcp__t4-code__preview_snapshot",
+            toolName: "mcp__n9-code__preview_snapshot",
             result: {
               content,
               structuredContent: scriptResult,
-              details: { server: "t4-code", tool: "preview_snapshot" },
+              details: { server: "n9-code", tool: "preview_snapshot" },
             },
             expected: { content, structuredContent: { threadId: "child-thread" } },
           },
@@ -2994,7 +2994,7 @@ describe("PiAdapterV2", () => {
             expected: { content, structuredContent: { content: ["domain content"], ready: true } },
           },
           {
-            toolName: "mcp__t4-code__preview_snapshot",
+            toolName: "mcp__n9-code__preview_snapshot",
             result: {
               content: [
                 { type: "text", text: "first" },
@@ -3006,7 +3006,7 @@ describe("PiAdapterV2", () => {
                   { type: "text", text: "second" },
                 ],
               },
-              details: { server: "t4-code", tool: "preview_snapshot" },
+              details: { server: "n9-code", tool: "preview_snapshot" },
             },
             expected: {
               content: [
@@ -3180,7 +3180,7 @@ describe("PiAdapterV2", () => {
           const bridge = yield* Effect.promise(() =>
             loadMcpBridge({ modern: true, result: { content, structuredContent: metadata } }),
           );
-          const tool = bridge.tools.find((tool) => tool.name === "mcp__t4-code__preview_snapshot")!;
+          const tool = bridge.tools.find((tool) => tool.name === "mcp__n9-code__preview_snapshot")!;
           const result = yield* Effect.promise(() => tool.execute("screenshot", {}));
           assert.deepEqual(result.structuredContent, { content, structuredContent: metadata });
           yield* fake.emit(
@@ -5666,10 +5666,10 @@ describe("PiAdapterV2", () => {
         const fake = yield* makeFakePiWithResponses((request, response) =>
           Effect.succeed(
             rejectHandOff &&
-              String(request["message"]).startsWith(`/${PI_T4_PREPARED_COMPACTION_COMMAND} `)
+              String(request["message"]).startsWith(`/${PI_N9_PREPARED_COMPACTION_COMMAND} `)
               ? { ...response, data: { disposition: "ignored" } }
               : // Reporting is best effort: a failure must not fail the turn.
-                request["message"] === `/${PI_T4_COMPACTION_POINT_COMMAND}`
+                request["message"] === `/${PI_N9_COMPACTION_POINT_COMMAND}`
                 ? { ...response, success: false, error: "busy" }
                 : response,
           ),
@@ -5750,7 +5750,7 @@ describe("PiAdapterV2", () => {
         const handed = fake
           .allRequests()
           .map((request) => String(request["message"]))
-          .filter((message) => message.startsWith(`/${PI_T4_PREPARED_COMPACTION_COMMAND}`));
+          .filter((message) => message.startsWith(`/${PI_N9_PREPARED_COMPACTION_COMMAND}`));
         assert.deepEqual(
           JSON.parse(Buffer.from(handed[0]!.split(" ")[1]!, "base64").toString("utf8")),
           {
@@ -5769,7 +5769,7 @@ describe("PiAdapterV2", () => {
         yield* runtime.discardPreparedCompaction!(prepared);
         assert.equal(
           fake.allRequests().at(-1)?.["message"],
-          `/${PI_T4_PREPARED_COMPACTION_COMMAND}`,
+          `/${PI_N9_PREPARED_COMPACTION_COMMAND}`,
         );
 
         // Pi's compaction point reaches the scheduler only, never stored usage.
@@ -5781,7 +5781,7 @@ describe("PiAdapterV2", () => {
           fake.emit({
             type: "extension_ui_request",
             method: "setStatus",
-            statusKey: PI_T4_COMPACTION_POINT_STATUS,
+            statusKey: PI_N9_COMPACTION_POINT_STATUS,
             statusText: JSON.stringify(point),
           });
         const reportUsage = (totalTokens: number) =>
@@ -5811,7 +5811,7 @@ describe("PiAdapterV2", () => {
         assert.isTrue(
           fake
             .allRequests()
-            .some((request) => request["message"] === `/${PI_T4_COMPACTION_POINT_COMMAND}`),
+            .some((request) => request["message"] === `/${PI_N9_COMPACTION_POINT_COMMAND}`),
         );
 
         // A model an extension registers: the copy runs without extensions, so it is tried once.
@@ -5854,7 +5854,7 @@ describe("PiAdapterV2", () => {
           fake
             .allRequests()
             .filter((request) =>
-              String(request["message"]).startsWith(`/${PI_T4_PREPARED_COMPACTION_COMMAND} `),
+              String(request["message"]).startsWith(`/${PI_N9_PREPARED_COMPACTION_COMMAND} `),
             ).length;
         const handedBefore = handOffs();
         fake.queueState({ sessionFile, model });
@@ -5878,7 +5878,7 @@ describe("PiAdapterV2", () => {
         }).pipe(Effect.flip);
         assert.equal(
           fake.allRequests().at(-1)?.["message"],
-          `/${PI_T4_PREPARED_COMPACTION_COMMAND}`,
+          `/${PI_N9_PREPARED_COMPACTION_COMMAND}`,
         );
 
         // Mid-compaction the summary may still be unread, so a clear waits for compaction_end,
@@ -5901,7 +5901,7 @@ describe("PiAdapterV2", () => {
         while (true) {
           const sent = yield* fake.takeRequest("prompt");
           if (
-            sent["message"] === `/${PI_T4_PREPARED_COMPACTION_COMMAND}` &&
+            sent["message"] === `/${PI_N9_PREPARED_COMPACTION_COMMAND}` &&
             fake.allRequests().indexOf(sent) >= sentBefore
           )
             break;
@@ -6631,7 +6631,7 @@ describe("PiAdapterV2", () => {
                 yield* fake.takeRequest("get_state");
               }
               yield* fake.emit({
-                type: "t4.settle_probe",
+                type: "n9.settle_probe",
                 providerTurnId,
                 settleProbeGeneration: 2,
                 data: { isStreaming: false, isCompacting: false, pendingMessageCount: 0 },

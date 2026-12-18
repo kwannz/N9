@@ -295,7 +295,7 @@ const stubRelayFetch = () => {
 const runBackgroundOperations = Effect.fn("TestRemoteRegistration.runBackgroundOperations")(
   function* () {
     let idlePasses = 0;
-    // oxlint-disable-next-line t4code/no-polling-loop-in-tests -- This harness drains mocked runtime jobs and their promise continuations, not external I/O or elapsed time.
+    // oxlint-disable-next-line n9code/no-polling-loop-in-tests -- This harness drains mocked runtime jobs and their promise continuations, not external I/O or elapsed time.
     for (;;) {
       yield* Effect.promise(() => Promise.resolve());
       const pending = backgroundRuntime.pending.shift();
@@ -751,7 +751,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         {
           environmentId: "env-1" as EnvironmentId,
           threadId: "thread-1" as ThreadId,
-          projectTitle: "t4code",
+          projectTitle: "n9code",
           threadTitle: "Fix the widget",
           modelTitle: "GPT-5.5",
           phase: "running",
@@ -778,9 +778,9 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           relayUrl: "https://relay.example.test",
           listEnvironments: unexpected,
           listDevices: unexpected,
-          getT4ChatLink: unexpected,
-          createT4ChatLinkRequest: unexpected,
-          unlinkT4Chat: unexpected,
+          getN9ChatLink: unexpected,
+          createN9ChatLinkRequest: unexpected,
+          unlinkN9Chat: unexpected,
           listHostRequests: unexpected,
           approveHostRequest: unexpected,
           rejectHostRequest: unexpected,

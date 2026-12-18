@@ -95,7 +95,7 @@ export function useSideChat(input: {
         commandId,
         sourceThreadId: threadRef.threadId,
         targetThreadId,
-        // oxlint-disable-next-line t4code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+        // oxlint-disable-next-line n9code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
         title: "Side chat",
       },
     });

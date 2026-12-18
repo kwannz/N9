@@ -26,16 +26,16 @@ function forward(position: ComposerPromptHistoryPosition | null, currentPrompt: 
 describe("recallableComposerPrompt", () => {
   it("removes canonical references without restoring dangling chips", () => {
     const sent =
-      "Look at [Terminal](t4-context://v1/terminal/term-1) please\n    indented  code\n![image](t4-context://v1/image/img-1)";
+      "Look at [Terminal](n9-context://v1/terminal/term-1) please\n    indented  code\n![image](n9-context://v1/image/img-1)";
     expect(recallableComposerPrompt(sent)).toBe("Look at please\n    indented  code");
-    expect(recallableComposerPrompt("![image](t4-context://v1/image/img-1)")).toBe("");
+    expect(recallableComposerPrompt("![image](n9-context://v1/image/img-1)")).toBe("");
   });
 
   it("keeps the first line's indentation", () => {
     const code = '    if ready:\n        print("go")';
     expect(recallableComposerPrompt(code)).toBe(code);
     expect(recallableComposerPrompt(`Ultrathink:\n${code}`)).toBe(code);
-    expect(recallableComposerPrompt(`![image](t4-context://v1/image/img-1)\n${code}`)).toBe(code);
+    expect(recallableComposerPrompt(`![image](n9-context://v1/image/img-1)\n${code}`)).toBe(code);
   });
 });
 

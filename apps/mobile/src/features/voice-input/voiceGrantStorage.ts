@@ -4,7 +4,7 @@ import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 
-const key = "t4code.voice.audio-grant.v1";
+const key = "n9code.voice.audio-grant.v1";
 const deviceOnly = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 // Both stores must name the same grant; clearing either one revokes it on the next launch.
 const markerFile = () => new File(Paths.document, "voice-audio-grant-id");

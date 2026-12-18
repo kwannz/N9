@@ -19,7 +19,7 @@ export function DelayedSurfaceSkeleton({
   const view = useOwnerWindow();
   const [visible, setVisible] = useState(false);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- starts the owner-window delay timer that reveals the skeleton after a slow suspension
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- starts the owner-window delay timer that reveals the skeleton after a slow suspension
   useEffect(() => {
     const timer = view.setTimeout(() => setVisible(true), delayMs);
     return () => view.clearTimeout(timer);

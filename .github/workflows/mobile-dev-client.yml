@@ -70,7 +70,7 @@ permissions:
 jobs:
   android:
     name: Android ${{ matrix.abi }}${{ matrix.app == 'nitro' && ' (Nitro)' || '' }}
-    if: github.repository == 'pingdotgg/t4code' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'android')
+    if: github.repository == 'pingdotgg/n9code' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'android')
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 45
     strategy:
@@ -90,9 +90,9 @@ jobs:
       APP: ${{ matrix.app }}
       EXPECTED_FINGERPRINT: ${{ inputs.fingerprint }}
       # A pull request checks that the build works: it builds even on a cache hit and shares nothing.
-      T4_NATIVE_CLIENT_CACHE: ${{ github.event_name == 'pull_request' && 'off' || '' }}
+      N9_NATIVE_CLIENT_CACHE: ${{ github.event_name == 'pull_request' && 'off' || '' }}
       # Gradle and Xcode output goes to the job log, not a file on the runner.
-      T4_NATIVE_CLIENT_VERBOSE: "1"
+      N9_NATIVE_CLIENT_VERBOSE: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -138,7 +138,7 @@ jobs:
 
       - name: Prepare build directories
         run: |
-          cache="$HOME/.cache/t4-android-dev-client"
+          cache="$HOME/.cache/n9-android-dev-client"
           {
             echo "GRADLE_USER_HOME=$cache/gradle"
             echo "CCACHE_DIR=$cache/ccache"
@@ -159,7 +159,7 @@ jobs:
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
           key: ${{ github.repository }}-android-dev-client-${{ matrix.app == 'nitro' && 'nitro-' || '' }}${{ matrix.abi }}
-          path: ~/.cache/t4-android-dev-client
+          path: ~/.cache/n9-android-dev-client
 
       - name: Configure Gradle and ccache
         run: |
@@ -178,15 +178,15 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@n9tools/${{ matrix.app == 'nitro' && 'mobile-nitro' || 'mobile' }}... --filter=@n9tools/scripts...
 
-      - name: Cache T4Markdown vendor
+      - name: Cache N9Markdown vendor
         if: matrix.app == 'nitro'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/mobile-nitro/Modules/T4Markdown/vendor
-          key: nitro-t4markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T4Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+          path: apps/mobile-nitro/Modules/N9Markdown/vendor
+          key: nitro-n9markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/N9Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
 
       - name: Setup Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
@@ -200,10 +200,10 @@ jobs:
         name: Log in to the native client cache
         if: github.event_name != 'pull_request'
         env:
-          WRITE_TOKEN: ${{ secrets.T4_NATIVE_CLIENT_WRITE_TOKEN }}
+          WRITE_TOKEN: ${{ secrets.N9_NATIVE_CLIENT_WRITE_TOKEN }}
         run: |
           if [ -z "$WRITE_TOKEN" ]; then
-            echo "::warning::T4_NATIVE_CLIENT_WRITE_TOKEN is not set; nothing can be shared, so nothing is built."
+            echo "::warning::N9_NATIVE_CLIENT_WRITE_TOKEN is not set; nothing can be shared, so nothing is built."
             exit 0
           fi
           node --input-type=module <<'NODE'
@@ -211,7 +211,7 @@ jobs:
           import { homedir } from "node:os";
           import { join } from "node:path";
           const { endpoint } = JSON.parse(readFileSync(".task-cache.json", "utf8"));
-          const directory = join(homedir(), ".config/t4-task-cache");
+          const directory = join(homedir(), ".config/n9-task-cache");
           mkdirSync(directory, { recursive: true, mode: 0o700 });
           writeFileSync(
             join(directory, "credentials.json"),
@@ -219,7 +219,7 @@ jobs:
             { mode: 0o600 },
           );
           NODE
-          echo "T4_NATIVE_CLIENT_SHARE=required" >> "$GITHUB_ENV"
+          echo "N9_NATIVE_CLIENT_SHARE=required" >> "$GITHUB_ENV"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Build and share
@@ -242,7 +242,7 @@ jobs:
 
   ios:
     name: iOS simulator${{ matrix.app == 'nitro' && ' (Nitro)' || '' }}
-    if: github.repository == 'pingdotgg/t4code' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'ios')
+    if: github.repository == 'pingdotgg/n9code' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'ios')
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 60
     strategy:
@@ -256,9 +256,9 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=8192
       EXPECTED_FINGERPRINT: ${{ inputs.fingerprint }}
       APP: ${{ matrix.app }}
-      T4_NATIVE_CLIENT_CACHE: ${{ github.event_name == 'pull_request' && 'off' || '' }}
+      N9_NATIVE_CLIENT_CACHE: ${{ github.event_name == 'pull_request' && 'off' || '' }}
       # Gradle and Xcode output goes to the job log, not a file on the runner.
-      T4_NATIVE_CLIENT_VERBOSE: "1"
+      N9_NATIVE_CLIENT_VERBOSE: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -317,25 +317,25 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T4_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.N9_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@n9tools/${{ matrix.app == 'nitro' && 'mobile-nitro' || 'mobile' }}... --filter=@n9tools/scripts...
 
-      - name: Cache T4Markdown vendor
+      - name: Cache N9Markdown vendor
         if: matrix.app == 'nitro'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/mobile-nitro/Modules/T4Markdown/vendor
-          key: nitro-t4markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T4Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+          path: apps/mobile-nitro/Modules/N9Markdown/vendor
+          key: nitro-n9markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/N9Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
 
       # Only this login can write to the cache; pull requests never get it.
       - id: login
         name: Log in to the native client cache
         if: github.event_name != 'pull_request'
         env:
-          WRITE_TOKEN: ${{ secrets.T4_NATIVE_CLIENT_WRITE_TOKEN }}
+          WRITE_TOKEN: ${{ secrets.N9_NATIVE_CLIENT_WRITE_TOKEN }}
         run: |
           if [ -z "$WRITE_TOKEN" ]; then
-            echo "::warning::T4_NATIVE_CLIENT_WRITE_TOKEN is not set; nothing can be shared, so nothing is built."
+            echo "::warning::N9_NATIVE_CLIENT_WRITE_TOKEN is not set; nothing can be shared, so nothing is built."
             exit 0
           fi
           node --input-type=module <<'NODE'
@@ -343,7 +343,7 @@ jobs:
           import { homedir } from "node:os";
           import { join } from "node:path";
           const { endpoint } = JSON.parse(readFileSync(".task-cache.json", "utf8"));
-          const directory = join(homedir(), ".config/t4-task-cache");
+          const directory = join(homedir(), ".config/n9-task-cache");
           mkdirSync(directory, { recursive: true, mode: 0o700 });
           writeFileSync(
             join(directory, "credentials.json"),
@@ -351,7 +351,7 @@ jobs:
             { mode: 0o600 },
           );
           NODE
-          echo "T4_NATIVE_CLIENT_SHARE=required" >> "$GITHUB_ENV"
+          echo "N9_NATIVE_CLIENT_SHARE=required" >> "$GITHUB_ENV"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Build and share

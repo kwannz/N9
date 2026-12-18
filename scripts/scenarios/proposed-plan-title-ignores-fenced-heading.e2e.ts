@@ -5,8 +5,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 const PLAN = "```md\n```\u00a0\n# Sample heading\n```\n\n# Release plan\n\nRun a smoke check.";
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
@@ -41,13 +41,13 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "A proposed plan title skips sample headings inside code fences",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const project = await t4.project("demo", { "plan-agent.mjs": ACP });
+  async ({ n9, app, browser, screen }) => {
+    const project = await n9.project("demo", { "plan-agent.mjs": ACP });
     const restoreSettings = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const settingsPath = path.join(T4_HOME, "userdata/settings.json");
+        const settingsPath = path.join(N9_HOME, "userdata/settings.json");
         const original = yield* fs.readFileString(settingsPath);
         const settings = yield* decodeSettings(original);
         const planAgent = {
@@ -75,7 +75,7 @@ test(
     try {
       await runPromise(
         Effect.gen(function* () {
-          const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+          const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
           yield* client.subscribeServerConfig({}).pipe(
             Stream.filter((event) =>
               (event.type === "snapshot"
@@ -89,7 +89,7 @@ test(
           );
         }).pipe(Effect.scoped),
       );
-      const { cli } = makeState(T4_HOME);
+      const { cli } = makeState(N9_HOME);
       const started = await runPromise(
         cli([
           "thread",
@@ -107,7 +107,7 @@ test(
         ]),
       );
       const { threadId } = JSON.parse(started.stdout) as { threadId: string };
-      await t4.open({ threadId });
+      await n9.open({ threadId });
       await screen.getByRole("button", "Plan actions").waitFor();
       await app.screenshot("proposed-plan-title");
       await expect(browser.locator("h3[data-thread-find-text]")).toHaveText("Release plan");

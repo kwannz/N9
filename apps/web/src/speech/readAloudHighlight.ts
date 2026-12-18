@@ -9,9 +9,9 @@ import {
 } from "@n9tools/shared/read-aloud";
 import { readAloudController } from "./readAloud";
 
-const BLOCK_HIGHLIGHT = "t4-read-aloud-block";
-const WORD_HIGHLIGHT = "t4-read-aloud-word";
-const HOVER_HIGHLIGHT = "t4-read-aloud-hover";
+const BLOCK_HIGHLIGHT = "n9-read-aloud-block";
+const WORD_HIGHLIGHT = "n9-read-aloud-word";
+const HOVER_HIGHLIGHT = "n9-read-aloud-hover";
 /** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
 const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
 /** Text a listener never hears: controls, icons, labels the UI adds, footnote links, and math markup. */

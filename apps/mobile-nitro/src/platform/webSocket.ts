@@ -1,4 +1,4 @@
-import { T4WebSocket } from "app-t4platform";
+import { N9WebSocket } from "app-n9platform";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { ORCHESTRATION_V2_WS_METHODS } from "@n9tools/contracts";
@@ -8,7 +8,7 @@ import { markStartupPhase, startupTraceIsActive } from "./startupTrace.ts";
 import { makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
 
 function openHeaderSocket(url: string, headers: Readonly<Record<string, string>>): NativeSocket {
-  const socket = new T4WebSocket(url, { ...headers });
+  const socket = new N9WebSocket(url, { ...headers });
   return {
     send: (data) => socket.send(data),
     close: () => socket.close(),

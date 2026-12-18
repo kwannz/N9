@@ -224,7 +224,7 @@ export class BerserkAccount extends Context.Service<
     /** 人民币余额、本月花费与 Key 状态；60s 内同一网关与 Key 复用上次结果。 */
     readonly status: Effect.Effect<BerserkStatusResult, ServerSettingsError>;
   }
->()("t4/berserk/BerserkAccount") {}
+>()("n9/berserk/BerserkAccount") {}
 
 /** 只给该网关的连接额外信任 `caPem`，系统根证书照常生效；同一证书复用一个连接池。 */
 const caAgents = new Map<string, Agent>();
@@ -430,7 +430,7 @@ export const make = Effect.fn("BerserkAccount.make")(function* (options: Berserk
       const current = (yield* settings.getSettings).providerInstances[instanceId];
       yield* settings.updateProviderInstance(
         { operation: "upsert", instanceId, instance: mergeBerserkInstance(current, instance) },
-        { t4HarnessEnabled: true },
+        { n9HarnessEnabled: true },
       );
     }
     yield* Ref.set(statusCache, undefined);

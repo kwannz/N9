@@ -18,7 +18,7 @@ export function usePasteToFocusComposer(
 ) {
   const pasteAsTextShortcutUntilRef = useRef(0);
   const view = useOwnerWindow();
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- attaches window keydown and paste capture listeners that route stray pastes into the composer
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- attaches window keydown and paste capture listeners that route stray pastes into the composer
   useEffect(() => {
     if (!activeThreadId) return;
     const keyHandler = (event: KeyboardEvent) => {

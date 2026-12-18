@@ -63,6 +63,9 @@ describe("fork migrations", () => {
         [10, "F010_RoomTimelineSourceMessageId"],
         [11, "F011_RoomFoldersAdminBots"],
         [12, "F012_RoomArchive"],
+        [13, "F013_ScheduledTaskRoomTarget"],
+        [14, "F014_RoomMemberHeartbeat"],
+        [15, "F015_RoomPosts"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -216,6 +219,9 @@ describe("fork migrations", () => {
         [10, "F010_RoomTimelineSourceMessageId"],
         [11, "F011_RoomFoldersAdminBots"],
         [12, "F012_RoomArchive"],
+        [13, "F013_ScheduledTaskRoomTarget"],
+        [14, "F014_RoomMemberHeartbeat"],
+        [15, "F015_RoomPosts"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -298,6 +304,9 @@ describe("fork migrations", () => {
         [10, "F010_RoomTimelineSourceMessageId"],
         [11, "F011_RoomFoldersAdminBots"],
         [12, "F012_RoomArchive"],
+        [13, "F013_ScheduledTaskRoomTarget"],
+        [14, "F014_RoomMemberHeartbeat"],
+        [15, "F015_RoomPosts"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -407,7 +416,7 @@ describe("fork migrations", () => {
           version: 1,
           records: [
             {
-              kind: "t4-room",
+              kind: "n9-room",
               payload: {
                 roomId: "room:1",
                 epoch: 0,
@@ -623,7 +632,7 @@ describe("fork migrations", () => {
                   version: 1,
                   records: [
                     {
-                      kind: "t4-room",
+                      kind: "n9-room",
                       payload: {
                         roomId: "room:1",
                         epoch: 0,
@@ -678,7 +687,7 @@ describe("fork migrations", () => {
           WHERE i.room_id = 'room:1'
             AND i.event_sequence <= ${sample.cursor}
             AND i.role <> 'assistant'
-            AND json_extract(record.value, '$.kind') = 't4-room'
+            AND json_extract(record.value, '$.kind') = 'n9-room'
             AND json_extract(record.value, '$.payload.sourceMessageId') IN ${sql.in(candidates)}
         `;
         const newRows = yield* sql<{ readonly source_message_id: string }>`

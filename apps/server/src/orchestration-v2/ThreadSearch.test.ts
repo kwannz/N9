@@ -524,7 +524,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             escaped,
             "heron-controls",
             "user",
-            String.raw`See \[kept](https://esc.dev/x), [v1\.2 \#3](https://release.dev/n) and [\[fix\](retention)](t4-thread://v1/t2)`,
+            String.raw`See \[kept](https://esc.dev/x), [v1\.2 \#3](https://release.dev/n) and [\[fix\](retention)](n9-thread://v1/t2)`,
           ),
           message(
             escaped,
@@ -602,7 +602,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       for (const hidden of [
         "src/pages",
         "src/routes",
-        "t4-thread",
+        "n9-thread",
         "release.dev",
         "badge-artwork",
         "docs.example",
@@ -787,10 +787,10 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
               {
                 tracker: IssueTrackerKind.make("github"),
                 host: "github.com",
-                scope: "pingdotgg/t4code",
+                scope: "pingdotgg/n9code",
                 key: "41",
                 projectId: project,
-                url: "https://github.com/pingdotgg/t4code/issues/41",
+                url: "https://github.com/pingdotgg/n9code/issues/41",
                 source: "manual",
                 linkedAt: DateTime.formatIso(old),
                 displayKey: "#41",
@@ -1139,7 +1139,7 @@ it.effect("searches on the reader worker while the writer is busy", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-thread-search-" });
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-thread-search-" });
     const layerFile = Layer.mergeAll(
       ThreadSearch.layer,
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),

@@ -18,7 +18,7 @@ import {
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@n9tools/shared/toolOutput";
-import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolId } from "@n9tools/shared/n9McpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@n9tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
@@ -28,7 +28,7 @@ export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,
 ) {
-  if (item?.type !== "dynamic_tool" || resolveT4McpToolId(item.toolName) !== "t4_thread_read") {
+  if (item?.type !== "dynamic_tool" || resolveN9McpToolId(item.toolName) !== "n9_thread_read") {
     return null;
   }
   const input = isRecord(item.input) ? item.input : undefined;

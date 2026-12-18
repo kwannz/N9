@@ -42,7 +42,7 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
-    name: "t4_submit_output",
+    name: "n9_submit_output",
     description: "Submit the required structured result for this turn.",
     input_schema: {
       type: "object",

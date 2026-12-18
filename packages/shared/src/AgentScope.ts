@@ -48,7 +48,7 @@ export interface AgentScopeShape {
 }
 
 export interface AgentControlGroups {
-  /** Relative to the cgroup root, such as `/user.slice/.../app-t4code-agents.slice`. */
+  /** Relative to the cgroup root, such as `/user.slice/.../app-n9code-agents.slice`. */
   readonly slice: string;
   readonly scopes: ReadonlyArray<{
     readonly path: string;
@@ -132,14 +132,14 @@ export function agentScopeCommand(input: {
 }): AgentScopeCommand {
   const { command, args, scope, shell = DEFAULT_SHELL } = input;
   if (scope === undefined) {
-    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t4-agent", command, ...args], shell };
+    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "n9-agent", command, ...args], shell };
   }
   return {
     command: shell,
     args: [
       "-c",
       SCOPED_LAUNCH_SCRIPT,
-      "t4-agent",
+      "n9-agent",
       scope.runtimeDir,
       scope.systemdRun,
       "--user",

@@ -1,5 +1,5 @@
 {
-  "uuid": "snap-shot@t4.codes",
+  "uuid": "snap-shot@n9.codes",
   "name": "N9 SnapShots",
   "description": "Allows N9 to capture the focused window, identify it for optional accessibility text, and animate it into N9. Disable this extension to revoke access.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],

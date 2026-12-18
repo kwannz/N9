@@ -1,13 +1,13 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "Browser's Search engine is read-only while a project is selected",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
-    await t4.open("/settings/browser");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
+    await n9.open("/settings/browser");
 
     await screen.getByRole("button", "Project scope: All projects").tap();
     await screen.getByRole("menuitemradio").filter({ hasText: "demo" }).tap();

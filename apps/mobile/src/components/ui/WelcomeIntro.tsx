@@ -25,7 +25,7 @@ import { useAppActive } from "../../lib/appState";
 function SkyTint({ fallback = false }: { fallback?: boolean }) {
   const [sky, setSky] = useState(() => brandSkyAt(new Date()));
   const active = useAppActive();
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Subscribe to the local clock only while the native app is active.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Subscribe to the local clock only while the native app is active.
   useEffect(() => {
     if (active) return watchBrandSky(setSky);
   }, [active]);
@@ -139,11 +139,11 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
     ),
     false,
   );
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Pause the native frame callback when the app leaves the foreground.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Pause the native frame callback when the app leaves the foreground.
   useEffect(() => {
     timeline.setActive(active && status === "ready");
   }, [timeline, active, status]);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Synchronize the native clock with image loading.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Synchronize the native clock with image loading.
   useEffect(() => {
     if (status === "fallback") {
       clock.set(duration);

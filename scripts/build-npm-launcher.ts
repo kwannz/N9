@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GitHub archives avoid npm scanning delays; output <output-dir>/t4/ and publishable t4.tgz.
+// GitHub archives avoid npm scanning delays; output <output-dir>/n9/ and publishable n9.tgz.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -16,7 +16,7 @@ import { fromJsonStringPretty } from "@n9tools/shared/schemaJson";
 
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
-export const NPM_LAUNCHER_PACKAGE_NAME = "t4";
+export const NPM_LAUNCHER_PACKAGE_NAME = "n9";
 
 const encodePackageJson = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 
@@ -29,17 +29,17 @@ export class NpmLauncherCommandFailedError extends Schema.TaggedError<NpmLaunche
   }
 }
 
-/** engines requires import.meta.dirname and fetch. `t4code` is read back by npmReleaseDatabaseMigration. */
+/** engines requires import.meta.dirname and fetch. `n9code` is read back by npmReleaseDatabaseMigration. */
 export function npmLauncherPackageManifest(version: string, databaseMigration: number) {
   return {
     name: NPM_LAUNCHER_PACKAGE_NAME,
     version,
     description:
       "N9 CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
-    bin: { n9: "./bin/t4.mjs", t4: "./bin/t4.mjs" },
+    bin: { n9: "./bin/n9.mjs" },
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },
-    t4code: { databaseMigration },
+    n9code: { databaseMigration },
   };
 }
 
@@ -80,8 +80,8 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
       npmLauncherPackageManifest(input.version, yield* latestServerMigrationId()),
     )}\n`,
   );
-  yield* fs.copyFile(path.join(sourceDir, "t4.mjs"), path.join(stageDir, "bin/t4.mjs"));
-  yield* fs.chmod(path.join(stageDir, "bin/t4.mjs"), 0o755);
+  yield* fs.copyFile(path.join(sourceDir, "n9.mjs"), path.join(stageDir, "bin/n9.mjs"));
+  yield* fs.chmod(path.join(stageDir, "bin/n9.mjs"), 0o755);
   yield* fs.copyFile(path.join(sourceDir, "bin.mjs"), path.join(stageDir, "dist/bin.mjs"));
   const readme = yield* path.fromFileUrl(new URL("../apps/server/README.md", import.meta.url));
   if (yield* fs.exists(readme)) {
@@ -118,7 +118,7 @@ const command = Command.make(
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("npm-packages")),
   },
   buildNpmLauncher,
-).pipe(Command.withDescription("Build the t4 npm launcher package."));
+).pipe(Command.withDescription("Build the n9 npm launcher package."));
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

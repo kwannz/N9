@@ -9,29 +9,29 @@ Scope: pair by link or sign in to N9 Connect; a cross-environment thread list; a
 markdown, collapsed work and a keyboard-following, growing composer with dictation and a model picker;
 send a message; pull requests and issues across environments, with merge, approve, state actions and
 comments; usage (cost, tokens and limits); agent notifications through N9 Connect; `n9nitro://` links
-(`n9nitro-dev://` for Debug; the old `t4nitro*` schemes still open) to the RN app's paths that have a screen here; and the RN app's Settings
+(`n9nitro-dev://` for Debug; the old `n9nitro*` schemes still open) to the RN app's paths that have a screen here; and the RN app's Settings
 list, minus pages that need native work (keyboard, language). Layout follows `apps/mobile`, and the
 colors come from its generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the
 cache directory, since the RN app keeps them outside client-runtime too.
 
 Native modules in `Modules/`:
 
-- `T4Platform`: random bytes, digests, P-256 DPoP keys, Keychain storage, cache files, and the app
-  delegate's opened URLs, APNs token and notification taps (`ios/T4AppEvents.swift`, held until
+- `N9Platform`: random bytes, digests, P-256 DPoP keys, Keychain storage, cache files, and the app
+  delegate's opened URLs, APNs token and notification taps (`ios/N9AppEvents.swift`, held until
   JavaScript listens so a cold-start link or tap still lands). The relay uses the bundle id this app
   registers as the APNs topic, so pushes need the Push Notifications capability on the
   `com.n9tools.nitrotrial` App IDs and a relay APNs key from the same team. Universal links are not
-  set up, since they need the `app.t4.codes` association file.
+  set up, since they need the `app.n9.codes` association file.
   `src/connection/cache.ts` keeps client-runtime's shell, thread and server-config records as files
   under `Library/Caches` (the RN app keeps them in SQLite), so a thread opened after a relaunch
   paints from its cached snapshot during the push. Android stubs the files as empty.
-- `T4Voice`: the composer's dictation, run by client-runtime's `VoiceInputController` like
+- `N9Voice`: the composer's dictation, run by client-runtime's `VoiceInputController` like
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
-  (iOS 26+), copied from `apps/mobile/modules/t4-voice-transcription`. There is no server
+  (iOS 26+), copied from `apps/mobile/modules/n9-voice-transcription`. There is no server
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
-- `T4Clerk`: clerk-ios 1.8.0, the version `@clerk/expo-native-components` pins, with its native
+- `N9Clerk`: clerk-ios 1.8.0, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
-- `T4UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
+- `N9UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
   registry) in a navigation controller page sheet with a native search field;
   the model picker reuses one such root. alpha.17's stack only pushes, so the routes `apps/mobile`
@@ -48,7 +48,7 @@ Native modules in `Modules/`:
   script on demand: `postToPage` delivers a JSON value as a `message` event, and only the top
   frame reaches the native bridge, so the MCP relay page (`features/thread/McpApp.tsx`) keeps
   `apps/mobile`'s sandboxed-iframe and secret-envelope model unchanged. Android is a stub.
-- `T4Markdown`: the renderer from the enriched-markdown fork that `apps/mobile` uses, as a Nitro
+- `N9Markdown`: the renderer from the enriched-markdown fork that `apps/mobile` uses, as a Nitro
   view. `scripts/vendor.sh` extracts the fork's iOS and C++ sources from
   `apps/mobile/deps/*.tgz` into the module's ignored `vendor/` (it is not a pnpm dependency
   because it peers on `react-native`), then fetches the pinned tree-sitter runtime and grammars
@@ -56,17 +56,17 @@ Native modules in `Modules/`:
   prepare`. `native/` replaces the Fabric component with a plain `UIView` and shims the few React
   Native helpers the renderer calls. Highlighting compiles the fork's default languages, the set
   `apps/mobile` uses. Math, video, block slots, menus and press events are off.
-- `T4ReviewDiff`: `apps/mobile`'s review diff surface (`modules/t4-review-diff/ios`), its
+- `N9ReviewDiff`: `apps/mobile`'s review diff surface (`modules/n9-review-diff/ios`), its
   drawing code copied unchanged behind a HybridView. It scrolls itself, so screens give it
   `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`, not a prop. The
   PR "Files changed" screens and a thread's Review screen use it with `apps/mobile`'s row building
   (`src/features/review`), and its visible-range highlighting (`useNativeReviewDiffHighlighting`),
   fed by `setOnVisibleRowRange`. Android is a stub.
-- `T4Highlights`: `apps/mobile`'s @pierre/highlights lexer as a C++ HybridObject. `lexer/` links
-  `apps/mobile/modules/t4-highlights`' C sources instead of copying them, and builds them with its
+- `N9Highlights`: `apps/mobile`'s @pierre/highlights lexer as a C++ HybridObject. `lexer/` links
+  `apps/mobile/modules/n9-highlights`' C sources instead of copying them, and builds them with its
   podspec's flags (`-O2` in every configuration, gnu99, the `WASM_RT_*` defines). iOS only; on
   Android code renders as plain text.
-- `T4Terminal`: `apps/mobile`'s libghostty-vt terminal (`modules/t4-terminal/ios` and `android`) as a HybridView.
+- `N9Terminal`: `apps/mobile`'s libghostty-vt terminal (`modules/n9-terminal/ios` and `android`) as a HybridView.
   `Vendor` links that module's `ghostty-vt.xcframework` as a SwiftPM binary target, and `core/`
   holds the view, ported off Expo, in its own target without C++ interop. The xcframework has no
   x86_64 simulator slice, so the project excludes that architecture for the simulator. Output goes
@@ -86,7 +86,7 @@ xcrun simctl launch <udid> com.n9tools.nitrotrial.dev -NitroUIDevServerURL http:
 ```
 
 It works like `apps/mobile`'s `mobile:install` (see that README for the cache, `--session`,
-`--prepare` and the `T4_NATIVE_CLIENT_*` switches), with this app's own fingerprint:
+`--prepare` and the `N9_NATIVE_CLIENT_*` switches), with this app's own fingerprint:
 `node scripts/native-fingerprint.ts <ios|android>` hashes `ios/` or `android/`, `Modules/` with the
 sources it links from `apps/mobile`, the SVGs under `src/` (a Debug app draws them from its own
 resources), `app.json`, the Nitro UI patches and the locked Nitro UI and Hermes versions. Any other
@@ -141,13 +141,13 @@ the only place JS errors show up, so it is the way to debug a device that does n
   reached or tapped. Use `src/ui/ScrollPage.tsx`, which stacks a page's blocks in a `List`, whose
   cells are measured unbounded. Short pages can keep `ScrollView`.
 - Native navigation options are only title and headerShown. `src/ui/NavigationBar.tsx`
-  (`T4UIKit`'s `NavigationBarItems`) configures the hosting screen's `navigationItem` like
+  (`N9UIKit`'s `NavigationBarItems`) configures the hosting screen's `navigationItem` like
   apps/mobile's headers: inline title, a native search field (iOS 26 integrated button) and a
   filter `UIMenu`. Tab roots sit in their own stacks so they have a navigation bar.
 - `ScrollView` children must be inside a `ScrollViewContent`. `UIScrollView` already insets its
   content for the safe area, so don't pad scroll content by `useSafeAreaInsets()` as well.
 - `List` has no inverted mode or scroll-to-end. The thread list flips the list and each cell with
   `scaleY: -1`. On iOS 26 the nav bar's scroll edge effect then blurs the whole list, so the screen
-  calls `T4UIKit.hideFlippedScrollEdgeEffects()` and draws its own gradient under the bar.
+  calls `N9UIKit.hideFlippedScrollEdgeEffects()` and draws its own gradient under the bar.
 - Pushing a screen inside a tab keeps the tab bar visible, and there is no option to hide it.
   Screens that cover the tab bar (Thread) live on the root stack above the tabs.

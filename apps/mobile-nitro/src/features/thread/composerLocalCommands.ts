@@ -31,7 +31,7 @@ import { msg } from "gt-i18n";
 
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { randomUUID, t4Platform } from "../../platform/native.ts";
+import { randomUUID, n9Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   environmentThreadDetails,
@@ -119,9 +119,9 @@ function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
 }
 
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
-  getItem: (key) => t4Platform().getSecureItem(key) ?? null,
-  setItem: (key, value) => t4Platform().setSecureItem(key, value),
-  removeItem: (key) => t4Platform().removeSecureItem(key),
+  getItem: (key) => n9Platform().getSecureItem(key) ?? null,
+  setItem: (key, value) => n9Platform().setSecureItem(key, value),
+  removeItem: (key) => n9Platform().removeSecureItem(key),
 }));
 
 /**

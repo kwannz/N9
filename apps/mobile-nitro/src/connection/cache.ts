@@ -16,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { t4Platform } from "../platform/native.ts";
+import { n9Platform } from "../platform/native.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
 import { createEnvironmentQueryStore } from "./queryCache.ts";
 
@@ -94,8 +94,8 @@ const paths = {
 };
 
 const sharedQueryStore = createEnvironmentQueryStore({
-  readFile: (path) => t4Platform().readCacheFile(path),
-  writeFile: (path, contents) => t4Platform().writeCacheFile(path, contents),
+  readFile: (path) => n9Platform().readCacheFile(path),
+  writeFile: (path, contents) => n9Platform().writeCacheFile(path, contents),
   waitUntilIdle: waitUntilScrollIdle,
 });
 
@@ -103,23 +103,23 @@ export const queryStoreLayer = Layer.succeed(EnvironmentQueryStore, sharedQueryS
 
 /** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */
 export const environmentCacheSize = (environmentId: EnvironmentId): Promise<number> =>
-  t4Platform()
+  n9Platform()
     .cacheFilesSize(paths.environment(environmentId))
     .catch(() => 0);
 
 const read = (path: string, operation: Operation) =>
   Effect.tryPromise({
-    try: () => t4Platform().readCacheFile(path),
+    try: () => n9Platform().readCacheFile(path),
     catch: persistenceError(operation),
   });
 const write = (path: string, contents: string, operation: Operation) =>
   Effect.tryPromise({
-    try: () => t4Platform().writeCacheFile(path, contents),
+    try: () => n9Platform().writeCacheFile(path, contents),
     catch: persistenceError(operation),
   });
 const remove = (path: string, operation: Operation) =>
   Effect.tryPromise({
-    try: () => t4Platform().removeCacheFiles(path),
+    try: () => n9Platform().removeCacheFiles(path),
     catch: persistenceError(operation),
   });
 

@@ -31,29 +31,29 @@ html[data-mobile-composer-route-transition="true"]::view-transition-new(root) {
   animation: none;
 }
 
-html[data-mobile-composer-route-transition="true"]::view-transition-group(t4-mobile-composer) {
+html[data-mobile-composer-route-transition="true"]::view-transition-group(n9-mobile-composer) {
   animation-duration: var(--mobile-composer-transition-duration);
   animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-html[data-mobile-composer-route-transition="true"]::view-transition-image-pair(t4-mobile-composer) {
+html[data-mobile-composer-route-transition="true"]::view-transition-image-pair(n9-mobile-composer) {
   isolation: isolate;
 }
 
-html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobile-composer) {
-  animation: t4-mobile-composer-old var(--mobile-composer-transition-duration) linear both;
+html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobile-composer) {
+  animation: n9-mobile-composer-old var(--mobile-composer-transition-duration) linear both;
   mix-blend-mode: normal;
 }
 
-html[data-mobile-composer-route-transition="true"]::view-transition-new(t4-mobile-composer) {
-  animation: t4-mobile-composer-new var(--mobile-composer-transition-duration) linear both;
+html[data-mobile-composer-route-transition="true"]::view-transition-new(n9-mobile-composer) {
+  animation: n9-mobile-composer-new var(--mobile-composer-transition-duration) linear both;
   mix-blend-mode: normal;
 }
 
 /* The expanded and compact composers have different internal layouts. Use a
    brief crossfade while their shared wrapper moves so the layout change does
    not read as a single-frame cut. */
-@keyframes t4-mobile-composer-old {
+@keyframes n9-mobile-composer-old {
   0%,
   35% {
     opacity: 1;
@@ -64,7 +64,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-new(t4-mobil
   }
 }
 
-@keyframes t4-mobile-composer-new {
+@keyframes n9-mobile-composer-new {
   0%,
   35% {
     opacity: 0;
@@ -75,17 +75,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-new(t4-mobil
   }
 }
 
-html[data-mobile-composer-route-transition="true"]::view-transition-group(t4-mobile-draft-headline) {
+html[data-mobile-composer-route-transition="true"]::view-transition-group(n9-mobile-draft-headline) {
   animation-duration: var(--mobile-composer-transition-duration);
 }
 
-html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobile-draft-headline) {
-  animation: t4-mobile-draft-headline-exit var(--mobile-composer-transition-duration)
+html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobile-draft-headline) {
+  animation: n9-mobile-draft-headline-exit var(--mobile-composer-transition-duration)
     cubic-bezier(0.4, 0, 1, 1) both;
   mix-blend-mode: normal;
 }
 
-@keyframes t4-mobile-draft-headline-exit {
+@keyframes n9-mobile-draft-headline-exit {
   from {
     opacity: 1;
     transform: translateY(0);
@@ -252,9 +252,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
   --animate-check-draw: check-draw 200ms ease-out;
   /* Committed actions land once: a 50ms hitstop and a 160ms impact ring, plus a one-shot
      countdown drain for a delayed-commit undo bar. None of them loop. */
-  --animate-impact-hitstop: t4-impact-hitstop 50ms ease-out 1;
-  --animate-impact-ring: t4-impact-ring 160ms ease-out 1;
-  --animate-coyote-drain: t4-coyote-drain 4000ms linear 1 forwards;
+  --animate-impact-hitstop: n9-impact-hitstop 50ms ease-out 1;
+  --animate-impact-ring: n9-impact-ring 160ms ease-out 1;
+  --animate-coyote-drain: n9-coyote-drain 4000ms linear 1 forwards;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -455,10 +455,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
 
 /* Paint find results without changing rendered markdown or copied text. File find has its own
    names and marker, so it and thread find can be open at the same time. */
-[data-thread-find-highlights]::highlight(t4-thread-find),
-[data-thread-find-highlights] ::highlight(t4-thread-find),
-[data-file-find-highlights]::highlight(t4-file-find),
-[data-file-find-highlights] ::highlight(t4-file-find) {
+[data-thread-find-highlights]::highlight(n9-thread-find),
+[data-thread-find-highlights] ::highlight(n9-thread-find),
+[data-file-find-highlights]::highlight(n9-file-find),
+[data-file-find-highlights] ::highlight(n9-file-find) {
   color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
 
@@ -468,10 +468,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
   }
 }
 
-[data-thread-find-highlights]::highlight(t4-thread-find-active),
-[data-thread-find-highlights] ::highlight(t4-thread-find-active),
-[data-file-find-highlights]::highlight(t4-file-find-active),
-[data-file-find-highlights] ::highlight(t4-file-find-active) {
+[data-thread-find-highlights]::highlight(n9-thread-find-active),
+[data-thread-find-highlights] ::highlight(n9-thread-find-active),
+[data-file-find-highlights]::highlight(n9-file-find-active),
+[data-file-find-highlights] ::highlight(n9-file-find-active) {
   color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(
     --app-theme-search-match-active-background,
@@ -481,11 +481,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
 
 /* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
    The tokens carry the theme because a highlight selector cannot take the dark variant. */
-:root[data-read-aloud-highlights] ::highlight(t4-read-aloud-block) {
+:root[data-read-aloud-highlights] ::highlight(n9-read-aloud-block) {
   background-color: var(--read-aloud-block);
 }
 
-:root[data-read-aloud-highlights] ::highlight(t4-read-aloud-word) {
+:root[data-read-aloud-highlights] ::highlight(n9-read-aloud-word) {
   background-color: var(--read-aloud-word);
 }
 
@@ -498,7 +498,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
 }
 
 /* The word a click reads from while a reply is read aloud. */
-:root[data-read-aloud-highlights] ::highlight(t4-read-aloud-hover) {
+:root[data-read-aloud-highlights] ::highlight(n9-read-aloud-hover) {
   text-decoration-line: underline;
   text-decoration-thickness: 2px;
   text-decoration-color: var(--read-aloud-word);
@@ -766,15 +766,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
 
 @layer base {
   /* The cited reply carries the marker and the animated opacity. */
-  [data-citation-highlighted]::highlight(t4-assistant-citation),
-  [data-citation-highlighted] ::highlight(t4-assistant-citation) {
+  [data-citation-highlighted]::highlight(n9-assistant-citation),
+  [data-citation-highlighted] ::highlight(n9-assistant-citation) {
     background-color: color-mix(
       in oklab,
       var(--primary) calc(var(--assistant-citation-highlight-opacity) * 100%),
       transparent
     );
   }
-  body[data-citation-comment-highlights] ::highlight(t4-assistant-citation-comment) {
+  body[data-citation-comment-highlights] ::highlight(n9-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
   :root {
@@ -859,7 +859,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
      vellum, forest drafting paper, marine cyanotype, copper, and violet ink.
      These colors stay deliberately deep at the top edge so the white stage
      wordmark and controls retain contrast in both appearance modes. */
-  html[data-theme-id="t4-chat"] {
+  html[data-theme-id="n9-chat"] {
     --stage-art-top: oklch(0.760675 0.141361 348.019);
     --stage-art-mid: oklch(0.588093 0.188832 353.138);
     --stage-art-bottom: oklch(0.383959 0.135096 348.656);
@@ -987,7 +987,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
     }
   }
 
-  :is(html[data-theme-id="t4-chat"], html[data-theme-id="ocean"], html[data-theme-id="iris"]) {
+  :is(html[data-theme-id="n9-chat"], html[data-theme-id="ocean"], html[data-theme-id="iris"]) {
     --stage-night-top: color-mix(in oklch, var(--stage-art-top) 38%, var(--stage-night-base-top));
     --stage-night-mid: color-mix(in oklch, var(--stage-art-mid) 38%, var(--stage-night-base-mid));
     --stage-night-bottom: color-mix(
@@ -1010,7 +1010,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t4-mobil
   }
 
   :is(
-    html[data-theme-id="t4-chat"],
+    html[data-theme-id="n9-chat"],
     html[data-theme-id="grove"],
     html[data-theme-id="ocean"],
     html[data-theme-id="ember"],
@@ -1655,10 +1655,10 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
   color: color-mix(in srgb, var(--code-foreground) 72%, transparent);
 }
 
-/* T4 Chat renders inline code with its translucent
+/* N9 Chat renders inline code with its translucent
    secondary surface flattened over the light chat canvas. The raw muted and
    secondary tokens are substantially darker than those visible pixels. */
-html[data-theme-id="t4-chat"] {
+html[data-theme-id="n9-chat"] {
   @variant light {
     & .chat-markdown :not(pre) > code {
       background-color: var(--message-surface);
@@ -1696,9 +1696,9 @@ html[data-theme-id] [data-app-sidebar] {
   }
 }
 
-/* T4 Chat's panel divider is deliberately pink, and its resize affordance
+/* N9 Chat's panel divider is deliberately pink, and its resize affordance
    keeps that color while hovered. Do not neutralize this branded edge. */
-html[data-theme-id="t4-chat"] [data-app-sidebar] {
+html[data-theme-id="n9-chat"] [data-app-sidebar] {
   @variant dark {
     border-color: var(--contrast-sidebar-border);
   }
@@ -1920,10 +1920,10 @@ body {
   --surface-grain-size: 256px 256px;
 }
 
-/* The live T4 Chat texture is a 128px grayscale tile with a constant 7/255
+/* The live N9 Chat texture is a 128px grayscale tile with a constant 7/255
    alpha. Keep our procedural texture cheap while matching that scale and
    strength for the branded preset. */
-html[data-theme-id="t4-chat"] {
+html[data-theme-id="n9-chat"] {
   --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 128 128' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.02745'/%3E%3C/svg%3E");
   --surface-grain-size: 128px 128px;
 }
@@ -2908,7 +2908,7 @@ code {
 /* Hitstop and impact frame: a committed action lands with one 50ms compression and one 160ms
    synthetic ring. Transform and opacity only, one iteration each, so a high-refresh display is
    never repainted by an idle animation. `motion-safe:` applies them; reduced motion sees nothing. */
-@keyframes t4-impact-hitstop {
+@keyframes n9-impact-hitstop {
   0% {
     opacity: 0;
     transform: scale(1);
@@ -2925,7 +2925,7 @@ code {
   }
 }
 
-@keyframes t4-impact-ring {
+@keyframes n9-impact-ring {
   0% {
     opacity: 0.85;
     transform: scale(0.94);
@@ -2942,7 +2942,7 @@ code {
 }
 
 /* A 3.5s undo window that drains once: the bar is the countdown, not a ticking repaint. */
-@keyframes t4-coyote-drain {
+@keyframes n9-coyote-drain {
   0% {
     transform: scaleX(1);
   }

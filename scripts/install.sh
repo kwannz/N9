@@ -1,57 +1,66 @@
 #!/bin/sh
-# Installs the N9 CLI from the trusted Generic HTTPS update feed. Needs only sh,
+# Installs the N9 CLI from N9's GitHub releases or a trusted HTTPS update feed. Needs only sh,
 # tar, sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
-#   curl -fsSL https://t4.codes/install.sh | sh
+#   curl -fsSL https://n9.codes/install.sh | sh
 #
-# Environment (each N9_ name also accepts its legacy T4CODE_ spelling):
+# Environment (each N9_ name also accepts its N9CODE_ spelling):
 #   N9_CHANNEL           release train to follow: stable, nightly, or preview
 #                        (default: stable; preview is a maintainers' test train)
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
-#   N9_HOME              N9 home directory (default: ~/.n9, or an existing pre-rename
-#                        ~/.t4, used in place while ~/.n9 is absent)
-#   N9_INSTALL_BIN_DIR   where the `n9` command and its legacy `t4` name go (default: ~/.local/bin)
-#   N9_RELEASE_BASE_URL  trusted Generic Feed base URL
-#                        (default: https://t4.codes/t4; loopback allowed for local tests)
+#   N9_HOME              N9 home directory (default: ~/.n9)
+#   N9_INSTALL_BIN_DIR   where the `n9` command goes (default: ~/.local/bin)
+#   N9_RELEASE_BASE_URL  trusted update feed: N9's GitHub releases, or a Generic Feed with
+#                        v<version>/ folders (default: https://github.com/kwannz/N9/releases;
+#                        loopback allowed for local tests)
 #
 # The archive is unpacked into $N9_HOME/runtime/versions/<version>, the
 # same layout `n9 service install` uses, so the service reuses this download
 # instead of fetching the release again.
 set -eu
 
-# N9_<X> wins over the legacy T4CODE_<X>; the rest of this script reads only the legacy names.
-for t4_suffix in CHANNEL VERSION HOME INSTALL_BIN_DIR RELEASE_BASE_URL; do
-  eval "if [ -n \"\${N9_${t4_suffix}+x}\" ]; then T4CODE_${t4_suffix}=\"\$N9_${t4_suffix}\"; fi"
+# N9_<X> wins over N9CODE_<X>; the rest of this script reads only the N9CODE_ names.
+for n9_suffix in CHANNEL VERSION HOME INSTALL_BIN_DIR RELEASE_BASE_URL; do
+  eval "if [ -n \"\${N9_${n9_suffix}+x}\" ]; then N9CODE_${n9_suffix}=\"\$N9_${n9_suffix}\"; fi"
 done
 
-repo="pingdotgg/t4code"
-base_url="${T4CODE_RELEASE_BASE_URL:-https://t4.codes/t4}"
+repo="kwannz/N9"
+github_feed="https://github.com/${repo}/releases"
+base_url="${N9CODE_RELEASE_BASE_URL:-$github_feed}"
 while [ "${base_url%/}" != "$base_url" ] && [ "$base_url" != / ]; do base_url="${base_url%/}"; done
+# A GitHub feed keeps each release's files on its tag; a Generic Feed has v<version>/ folders.
+if [ "$base_url" = "$github_feed" ]; then
+  latest_url="${base_url}/latest/download"
+  latest_release_url="${base_url}/latest"
+  api_url="https://api.github.com"
+  release_dir() { printf '%s/download/v%s' "$base_url" "$1"; }
+else
+  latest_url="$base_url"
+  latest_release_url="${base_url}/${repo}/releases/latest"
+  api_url="$base_url"
+  release_dir() { printf '%s/v%s' "$base_url" "$1"; }
+fi
 trusted_feed_url() {
+  [ "$1" = "$github_feed" ] && return 0
   case "$1" in
-    https://t4.codes|https://t4.codes/*|https://releases.t4.codes|https://releases.t4.codes/*) return 0 ;;
+    https://n9.codes|https://n9.codes/*|https://releases.n9.codes|https://releases.n9.codes/*) return 0 ;;
     http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*|http://\[::1\]|http://\[::1\]:*|http://\[::1\]/*) return 0 ;;
     https://127.0.0.1|https://127.0.0.1:*|https://127.0.0.1/*|https://localhost|https://localhost:*|https://localhost/*|https://\[::1\]|https://\[::1\]:*|https://\[::1\]/*) return 0 ;;
   esac
   return 1
 }
-# Never create ~/.n9 beside a pre-rename ~/.t4: N9 keeps using ~/.t4 in place while ~/.n9 is absent.
-if [ -z "${T4CODE_HOME:-}" ] && [ ! -e "$HOME/.n9" ] && [ -d "$HOME/.t4" ]; then
-  t4_home="$HOME/.t4"
-else
-  t4_home="${T4CODE_HOME:-$HOME/.n9}"
-fi
-case "$t4_home" in
+n9_home="${N9CODE_HOME:-$HOME/.n9}"
+case "$n9_home" in
   /*) ;;
   *)
     # Preserve cwd's trailing newlines; trim only pwd's newline and the sentinel.
-    t4_cwd="$(pwd -P && printf .)"
-    t4_home="${t4_cwd%??}/$t4_home"
+    n9_cwd="$(pwd -P && printf .)"
+    n9_home="${n9_cwd%??}/$n9_home"
     ;;
 esac
-bin_dir="${T4CODE_INSTALL_BIN_DIR:-$HOME/.local/bin}"
-# Trailing slashes would put `//` in the paths the t4 command guard compares.
-while [ "${t4_home%/}" != "$t4_home" ] && [ "$t4_home" != / ]; do t4_home="${t4_home%/}"; done
+bin_dir="${N9CODE_INSTALL_BIN_DIR:-$HOME/.local/bin}"
+# Trailing slashes would put `//` in the paths the n9 command guard compares.
+while [ "${n9_home%/}" != "$n9_home" ] && [ "$n9_home" != / ]; do n9_home="${n9_home%/}"; done
 while [ "${bin_dir%/}" != "$bin_dir" ] && [ "$bin_dir" != / ]; do bin_dir="${bin_dir%/}"; done
 # Absolute, so the PATH hint never adds a folder that changes with the working directory.
 case "$bin_dir" in /*) ;; *) bin_dir="$PWD/$bin_dir" ;; esac
@@ -60,7 +69,7 @@ fail() {
   printf '\nn9 install: %s\n' "$1" >&2
   exit 1
 }
-trusted_feed_url "$base_url" || fail "T4CODE_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
+trusted_feed_url "$base_url" || fail "N9CODE_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
 
 # ANSI stays on stderr, so `curl ... | sh` still gets progress.
 interactive=false
@@ -195,10 +204,10 @@ esac
 case "${platform}-${arch}" in
   darwin-arm64 | linux-x64) ;;
   darwin-x64)
-    fail "there is no t4 CLI for Intel Macs. Install the desktop app from https://t4.codes/download, or run a server from source docs."
+    fail "there is no n9 CLI for Intel Macs. Install the desktop app from https://n9.codes/download, or run a server from source docs."
     ;;
   *)
-    fail "unsupported architecture $(uname -m); t4 release archives support darwin-arm64, linux-x64, and win32-x64"
+    fail "unsupported architecture $(uname -m); n9 release archives support darwin-arm64, linux-x64, and win32-x64"
     ;;
 esac
 command -v tar >/dev/null 2>&1 || fail "tar is required"
@@ -210,39 +219,39 @@ else
   fail "sha256sum or shasum is required"
 fi
 
-channel="${T4CODE_CHANNEL:-stable}"
-version="${T4CODE_VERSION:-}"
+channel="${N9CODE_CHANNEL:-stable}"
+version="${N9CODE_VERSION:-}"
 if [ -z "$version" ]; then
   case "$channel" in
     stable) tag_pattern='v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)' ;;
     nightly | preview) tag_pattern="v\([0-9][^\"]*-${channel}\.[0-9]*\.[0-9]*\)" ;;
-    *) fail "T4CODE_CHANNEL must be stable, nightly, or preview" ;;
+    *) fail "N9CODE_CHANNEL must be stable, nightly, or preview" ;;
   esac
   tmp_index="$(mktemp)"
   if [ "$channel" = stable ]; then
     # Unified Generic Feed manifest is authoritative; legacy release metadata on
     # the same trusted origin remains only as a compatibility fallback.
-    if fetch "${base_url}/latest-release.json" "$tmp_index" application/json; then
+    if fetch "${latest_url}/latest-release.json" "$tmp_index" application/json; then
       version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp_index" | head -n 1)"
       case "$version" in
         ""|*[!0-9A-Za-z.+-]*) version="" ;;
       esac
     fi
     if [ -z "$version" ]; then
-      fetch "${base_url}/${repo}/releases/latest" "$tmp_index" application/json
+      fetch "$latest_release_url" "$tmp_index" application/json
       version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
     fi
   else
     page=1
     while [ -z "$version" ] && [ "$page" -le 10 ]; do
-      fetch "${base_url}/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
+      fetch "${api_url}/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
       version="$(sed -n "s/.*\"tag_name\": *\"${tag_pattern}\".*/\1/p" "$tmp_index" | head -n 1)"
       grep -q '"tag_name"' "$tmp_index" || break
       page=$((page + 1))
     done
   fi
   rm -f "$tmp_index"
-  [ -n "$version" ] || fail "could not find a ${channel} release; set T4CODE_VERSION"
+  [ -n "$version" ] || fail "could not find a ${channel} release; set N9CODE_VERSION"
 fi
 case "$version" in
   *-preview.*)
@@ -250,16 +259,16 @@ case "$version" in
       "N9 ${version} is a preview build." \
       "  Preview builds are cut by maintainers from unreleased branches to exercise the release" \
       "  pipeline. They can be broken, receive no fixes, and are never offered as updates." \
-      "  Set T4CODE_CHANNEL=stable (the default) for a supported build." >&2
-    if [ "$channel" != "preview" ] && [ -z "${T4CODE_VERSION:-}" ]; then
+      "  Set N9CODE_CHANNEL=stable (the default) for a supported build." >&2
+    if [ "$channel" != "preview" ] && [ -z "${N9CODE_VERSION:-}" ]; then
       fail "refusing a preview build that was not explicitly requested"
     fi
     ;;
 esac
 
-stem="t4-${version}-${platform}-${arch}"
+stem="n9-${version}-${platform}-${arch}"
 archive="${stem}.tar.gz"
-versions_dir="${t4_home}/runtime/versions"
+versions_dir="${n9_home}/runtime/versions"
 target_dir="${versions_dir}/${version}"
 
 if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
@@ -276,15 +285,16 @@ else
   printf '  %sInstalling%s N9 %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
   step "Downloading..."
   fetch_status=0
-  fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
+  version_url="$(release_dir "$version")"
+  fetch "${version_url}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
   if [ "$fetch_status" -eq 44 ]; then
-    fail "N9 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g t4@${version}\`"
+    fail "N9 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g n9@${version}\`"
   elif [ "$fetch_status" -ne 0 ]; then
     fail "could not download the release checksums"
   fi
   expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
   [ -n "$expected" ] || fail "N9 ${version} has no release archive for ${platform}-${arch}"
-  download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
+  download "${version_url}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
 
   step "Verifying the download..."
   actual="$(checksum "${staging}/${archive}")"
@@ -293,7 +303,7 @@ else
   step "Extracting N9..."
   tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
   rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
-  "${staging}/t4" --version >/dev/null || fail "the downloaded executable does not run"
+  "${staging}/n9" --version >/dev/null || fail "the downloaded executable does not run"
   printf '%s\n' "$version" > "${staging}/.install-complete"
 
   rm -rf "$target_dir"
@@ -317,7 +327,7 @@ launcher_script() {
   printf '%s%s%s' "$launcher_head" "${quoted%x}" "$launcher_tail"
 }
 # The executable an unedited launcher script at $1 runs; a user's own wrapper prints nothing.
-script_t4() {
+script_n9() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -le 4096 ] || return 0
   contents="$(cat "$1"; printf x)"
   contents="${contents%x}"
@@ -330,21 +340,20 @@ script_t4() {
 }
 # Replace only this home's own launchers: into its versions, or the desktop app's launcher.
 # Anything else (a user's script, a copied binary) belongs to someone else.
-# Exactly <versions>/<version>/t4 ($1 under $2), never another program inside a version.
-version_t4() {
+# Exactly <versions>/<version>/n9 ($1 under $2), never another program inside a version.
+version_n9() {
   case "$1" in "$2"/*) ;; *) return 1 ;; esac
-  case "${1#"$2"/}" in */*/*) return 1 ;; */t4) return 0 ;; *) return 1 ;; esac
+  case "${1#"$2"/}" in */*/*) return 1 ;; */n9) return 0 ;; *) return 1 ;; esac
 }
 real_versions_dir="$(CDPATH='' cd -P -- "$versions_dir" && pwd)"
-# What is at $1: empty, ours, forward (`n9` and `t4` linking to each other), or foreign.
+# What is at $1: empty, ours, or foreign.
 slot_kind() {
   if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo empty; return 0; fi
   if [ -L "$1" ]; then
     existing="$(readlink "$1" 2>/dev/null || true)"
-    case "$existing" in n9 | t4) echo forward; return 0 ;; esac
     case "$existing" in /*) ;; *) existing="${bin_dir}/${existing}" ;; esac
   else
-    existing="$(script_t4 "$1")"
+    existing="$(script_n9 "$1")"
   fi
   if [ -n "$existing" ]; then
     # Through a symlinked N9 home the path names the alias; resolve its folder to compare.
@@ -353,41 +362,32 @@ slot_kind() {
     case "$existing" in
       */./* | */../* | */. | */..) ;;
       *)
-        if version_t4 "$existing" "$versions_dir" || version_t4 "$existing" "$real_versions_dir" ||
-          [ "$existing" = "${t4_home}/bin/t4" ] || [ "$existing" = "${t4_home}/bin/n9" ]; then
+        if version_n9 "$existing" "$versions_dir" || version_n9 "$existing" "$real_versions_dir" ||
+          [ "$existing" = "${n9_home}/bin/n9" ]; then
           echo ours
           return 0
         fi
         ;;
     esac
-    if [ -n "$existing_dir" ] && version_t4 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then
+    if [ -n "$existing_dir" ] && version_n9 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then
       echo ours
       return 0
     fi
   fi
   echo foreign
 }
-# `n9` is the launcher; `t4` links to it, so scripts from before the rename keep working and an
-# older release that repoints `t4` rewrites `n9` through the link. Something else at `n9` keeps
-# `t4` as the launcher; something else at `t4` is left alone.
+# Something else at `n9` is left alone.
+command_name=n9
 n9_kind="$(slot_kind "${bin_dir}/n9")"
-t4_kind="$(slot_kind "${bin_dir}/t4")"
-if [ "$n9_kind" = foreign ]; then
-  [ "$t4_kind" != foreign ] ||
-    fail "another n9 and t4 are already at ${bin_dir}. Remove one and run this again, or run ${target_dir}/t4 directly."
-  command_name=t4
-  slot_empty=false
-  [ "$t4_kind" != empty ] || slot_empty=true
-else
-  command_name=n9
-  slot_empty=false
-  [ "$n9_kind" != empty ] || slot_empty=true
-fi
-launcher_tmp="$(mktemp "${bin_dir}/.t4.XXXXXX")"
+[ "$n9_kind" != foreign ] ||
+  fail "another n9 is already at ${bin_dir}. Remove it and run this again, or run ${target_dir}/n9 directly."
+slot_empty=false
+[ "$n9_kind" != empty ] || slot_empty=true
+launcher_tmp="$(mktemp "${bin_dir}/.n9.XXXXXX")"
 trap 'rm -f "$launcher_tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-launcher_script "${target_dir}/t4" > "$launcher_tmp"
+launcher_script "${target_dir}/n9" > "$launcher_tmp"
 chmod 755 "$launcher_tmp"
 # An empty spot is hard-linked without -f, so a file that appears after the check above is kept.
 if "$slot_empty"; then
@@ -399,14 +399,9 @@ else
 fi
 rm -f "$launcher_tmp"
 trap - EXIT
-if [ "$command_name" = n9 ] && [ "$t4_kind" != foreign ]; then
-  link_tmp="${bin_dir}/.t4-link.$$"
-  rm -f "$link_tmp"
-  ln -s n9 "$link_tmp" && mv -f "$link_tmp" "${bin_dir}/t4" || rm -f "$link_tmp"
-fi
 # Pruning keeps what this launcher points at; a background service cannot see bin_dir otherwise.
 launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/${command_name}"
-launchers="${t4_home}/runtime/launchers"
+launchers="${n9_home}/runtime/launchers"
 grep -qxF "$launcher" "$launchers" 2>/dev/null || printf '%s\n' "$launcher" >> "$launchers"
 if "$interactive"; then printf '\r\033[2K' >&2; fi
 printf '  %sInstalled N9 %s%s\n\n' "$green" "$version" "$reset" >&2

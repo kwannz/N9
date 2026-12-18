@@ -14,10 +14,10 @@ export const NativeScrollEdgeEffectsContext = createContext<ScrollEdgeEffects>(u
 function resolveScrollEdgeBleed() {
   try {
     const module = requireOptionalNativeModule<{
-      readonly ViewPrototypes?: { readonly T4NativeControls_ScrollEdgeBleed?: unknown };
-    }>("T4NativeControls");
-    if (!module?.ViewPrototypes?.T4NativeControls_ScrollEdgeBleed) return null;
-    return requireNativeView<ViewProps>("T4NativeControls", "ScrollEdgeBleed");
+      readonly ViewPrototypes?: { readonly N9NativeControls_ScrollEdgeBleed?: unknown };
+    }>("N9NativeControls");
+    if (!module?.ViewPrototypes?.N9NativeControls_ScrollEdgeBleed) return null;
+    return requireNativeView<ViewProps>("N9NativeControls", "ScrollEdgeBleed");
   } catch {
     return null;
   }

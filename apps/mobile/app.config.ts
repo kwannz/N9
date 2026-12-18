@@ -11,18 +11,18 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
-const isIosPersonalTeamBuild = repoEnv.T4CODE_IOS_PERSONAL_TEAM === "1";
+const isIosPersonalTeamBuild = repoEnv.N9CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
 
-const personalTeamBundleIdentifier = repoEnv.T4CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
+const personalTeamBundleIdentifier = repoEnv.N9CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
 // Compiled into the native project. Without a relay, Observe's native side could dispatch to
 // Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T4CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T4CODE_RELAY_URL.trim()).toString()
+const observeEndpointUrl = repoEnv.N9CODE_RELAY_URL?.trim()
+  ? new URL("/v1/mobile/observe", repoEnv.N9CODE_RELAY_URL.trim()).toString()
   : "https://observe.invalid";
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
@@ -34,7 +34,7 @@ if (
     !IOS_BUNDLE_IDENTIFIER_PATTERN.test(personalTeamBundleIdentifier))
 ) {
   throw new Error(
-    "T4CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.n9 when T4CODE_IOS_PERSONAL_TEAM=1.",
+    "N9CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.n9 when N9CODE_IOS_PERSONAL_TEAM=1.",
   );
 }
 
@@ -74,26 +74,26 @@ const RELEASE_ASSETS = {
 const VARIANT_CONFIG = {
   development: {
     appName: "N9 Dev",
-    scheme: ["n9-dev", "t4code-dev"],
+    scheme: ["n9-dev", "n9code-dev"],
     iosBundleIdentifier: "com.n9tools.n9.dev",
     androidPackage: "com.n9tools.n9.dev",
-    relyingParty: "clerk.t4.codes",
+    relyingParty: "clerk.n9.codes",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
     appName: "N9 Preview",
-    scheme: ["n9-preview", "t4code-preview"],
+    scheme: ["n9-preview", "n9code-preview"],
     iosBundleIdentifier: "com.n9tools.n9.preview",
     androidPackage: "com.n9tools.n9.preview",
-    relyingParty: "clerk.t4.codes",
+    relyingParty: "clerk.n9.codes",
     assets: PREVIEW_ASSETS,
   },
   production: {
     appName: "N9",
-    scheme: ["n9", "t4code"],
+    scheme: ["n9", "n9code"],
     iosBundleIdentifier: "com.n9tools.n9",
     androidPackage: "com.n9tools.n9",
-    relyingParty: "clerk.t4.codes",
+    relyingParty: "clerk.n9.codes",
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -112,8 +112,8 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
-// Copied thread links open the app. app.t4.codes/.well-known lists every variant's identifiers.
-const HOSTED_APP_HOST = "app.t4.codes";
+// Copied thread links open the app. app.n9.codes/.well-known lists every variant's identifiers.
+const HOSTED_APP_HOST = "app.n9.codes";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
@@ -235,11 +235,11 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 const config: ExpoConfig = {
   name: variant.appName,
-  slug: "t4-code",
+  slug: "n9-code",
   platforms: ["ios", "android"],
-  // The first scheme is primary; the legacy T4 scheme stays registered so older links still open.
+  // The first scheme is primary; `n9code*` is the scheme the shared link parsers read.
   scheme: [...variant.scheme],
-  version: repoEnv.T4CODE_MOBILE_VERSION ?? "2.5.0",
+  version: repoEnv.N9CODE_MOBILE_VERSION ?? "0.1.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
@@ -248,7 +248,7 @@ const config: ExpoConfig = {
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
-    enabled: repoEnv.T4CODE_MOBILE_UPDATES_ENABLED !== "0",
+    enabled: repoEnv.N9CODE_MOBILE_UPDATES_ENABLED !== "0",
     url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
@@ -256,7 +256,7 @@ const config: ExpoConfig = {
   ios: {
     icon: variant.assets.iosIcon,
     supportsTablet: true,
-    requireFullScreen: process.env.T4_SHOWCASE_CAPTURE_BUILD === "1",
+    requireFullScreen: process.env.N9_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
     // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
     appleTeamId: "ARK85ZXQ4Z",
@@ -287,7 +287,7 @@ const config: ExpoConfig = {
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
       // Capture builds disable multitasking because iPadOS otherwise ignores orientation requests.
-      ...(process.env.T4_SHOWCASE_CAPTURE_BUILD === "1"
+      ...(process.env.N9_SHOWCASE_CAPTURE_BUILD === "1"
         ? {
             "UISupportedInterfaceOrientations~ipad": [
               "UIInterfaceOrientationPortrait",
@@ -302,8 +302,8 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(repoEnv.T4CODE_ANDROID_GOOGLE_SERVICES_FILE
-      ? { googleServicesFile: repoEnv.T4CODE_ANDROID_GOOGLE_SERVICES_FILE }
+    ...(repoEnv.N9CODE_ANDROID_GOOGLE_SERVICES_FILE
+      ? { googleServicesFile: repoEnv.N9CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
@@ -482,7 +482,7 @@ const config: ExpoConfig = {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
     relay: {
-      url: repoEnv.T4CODE_RELAY_URL ?? null,
+      url: repoEnv.N9CODE_RELAY_URL ?? null,
     },
     clerk: {
       publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,

@@ -92,7 +92,7 @@ describe("AppleSpeech", () => {
       const speech = yield* AppleSpeech.AppleSpeech;
       assert.deepEqual(yield* speech.prepare("en-US"), expected);
       assert.deepEqual(commands, [
-        ["/app/Resources/apple-speech/t4-apple-speech", "prepare", "en-US"],
+        ["/app/Resources/apple-speech/n9-apple-speech", "prepare", "en-US"],
       ]);
     }).pipe(Effect.provide(layer));
   });
@@ -129,7 +129,7 @@ describe("AppleSpeech", () => {
       assert.deepEqual(result, { ok: true, value: "hello" });
       assert.deepEqual(commands, [
         [
-          "/app/Resources/apple-speech/t4-apple-speech",
+          "/app/Resources/apple-speech/n9-apple-speech",
           "transcribe",
           "en-US",
           "/tmp/recording.wav",

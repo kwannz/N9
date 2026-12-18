@@ -1,4 +1,4 @@
-/** Worktrees use isolated .t4 state; ambient T4CODE_HOME could otherwise select the live userdata database. */
+/** Worktrees use isolated .n9 state; ambient N9CODE_HOME could otherwise select the live userdata database. */
 
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -54,7 +54,7 @@ export const resolveGitWorktreePath = Effect.fn("devHome.resolveGitWorktreePath"
  * Deliberately does not require the directory to exist yet: falling back
  * because it is missing would send callers at the shared home.
  */
-export const resolveWorktreeT4Home = Effect.fn("devHome.resolveWorktreeT4Home")(function* (
+export const resolveWorktreeN9Home = Effect.fn("devHome.resolveWorktreeN9Home")(function* (
   cwd: string,
 ): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
   const worktreePath = yield* resolveGitWorktreePath(cwd);
@@ -62,5 +62,5 @@ export const resolveWorktreeT4Home = Effect.fn("devHome.resolveWorktreeT4Home")(
     return undefined;
   }
   const path = yield* Path.Path;
-  return path.join(worktreePath, ".t4");
+  return path.join(worktreePath, ".n9");
 });

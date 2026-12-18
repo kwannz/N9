@@ -32,11 +32,12 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { GatewayUserRow } from "./BerserkAccountScreen.tsx";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
-import { openAccount } from "./T4ConnectProfilePage.tsx";
+import { openAccount } from "./N9ConnectProfilePage.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -104,6 +105,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "voice";
     case "Providers":
       return "providers";
+    case "BerserkAccount":
+      return "berserk-account";
     case "GlobalInstructions":
       return "global-instructions";
     case "ServerSettings":
@@ -481,6 +484,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`restart`,
             msg({ context: "settings search keyword" })`manage environments`,
             msg({ context: "settings search keyword" })`keep awake`,
+            msg({ context: "settings search keyword" })`usage data`,
+            msg({ context: "settings search keyword" })`analytics`,
+            msg({ context: "settings search keyword" })`telemetry`,
           ],
           open: serverPage("maintenance"),
         },
@@ -598,6 +604,13 @@ export function SettingsScreen() {
         paddingBottom={Platform.OS === "android" ? insets.bottom + 96 : 24}
         background={inSidebar ? theme.drawer : theme.screen}
       >
+        {query.trim() === "" ? (
+          <GatewayUserRow
+            key="gateway-account"
+            selected={selectedRowId === "berserk-account"}
+            onPress={() => openPage("BerserkAccount")(navigation, splitRole)}
+          />
+        ) : null}
         {sections.length === 0 ? (
           <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>
             <Text

@@ -1,4 +1,4 @@
-// `t4_worktree_handoff` through its real access declaration, the real WorktreeMcpService and the
+// `n9_worktree_handoff` through its real access declaration, the real WorktreeMcpService and the
 // real TaskFolders over real Git; only the orchestrator, the project record and the setup-script
 // runner are stand-ins.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -99,7 +99,7 @@ const handoffFrom = <A, E>(
   const shell = () => ({ ...McpToolAccessTestkit.liveThreadShell(threadId, modes), projectId });
   const setupScriptRuns: Array<string> = [];
   const git = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-handoff-" })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-handoff-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const service = WorktreeMcpService.layer.pipe(
@@ -177,7 +177,7 @@ const handoffFrom = <A, E>(
     const path = yield* Path.Path;
     const driver = yield* GitVcsDriver.GitVcsDriver;
     const tmp = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-handoff-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-handoff-" }),
     );
     const run = (cwd: string, ...args: ReadonlyArray<string>) =>
       driver.execute({ operation: "handoff-test", cwd, args });
@@ -197,7 +197,7 @@ const handoffFrom = <A, E>(
     );
     return yield* test({
       handoff: toolkit
-        .handle("t4_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
+        .handle("n9_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
         .pipe(
           Stream.unwrap,
           Stream.runCollect,
@@ -209,10 +209,10 @@ const handoffFrom = <A, E>(
         ),
       writeLayout: fileSystem
         .writeFileString(
-          path.join(project, "t4.json"),
+          path.join(project, "n9.json"),
           JSON.stringify({
             worktreeLayout: {
-              create: `touch "${marker}" && git worktree add -q -b "$T4_WORKTREE_BRANCH" "$T4_WORKTREE_PROJECT_PATH"`,
+              create: `touch "${marker}" && git worktree add -q -b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH"`,
             },
           }),
         )
@@ -224,7 +224,7 @@ const handoffFrom = <A, E>(
 };
 
 it.live.each(belowFullAccess)(
-  "t4_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
+  "n9_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
   (modes) =>
     handoffFrom(modes, ({ handoff, writeLayout, layoutRan, setupScriptRuns }) =>
       Effect.gen(function* () {
@@ -242,7 +242,7 @@ it.live.each(belowFullAccess)(
 );
 
 it.live.each(belowFullAccess)(
-  "t4_worktree_handoff from a $runtimeMode/$interactionMode thread leaves the setup script unrun",
+  "n9_worktree_handoff from a $runtimeMode/$interactionMode thread leaves the setup script unrun",
   (modes) =>
     handoffFrom(modes, ({ handoff, setupScriptRuns }) =>
       Effect.gen(function* () {
@@ -256,7 +256,7 @@ it.live.each(belowFullAccess)(
     ),
 );
 
-it.live("t4_worktree_handoff from a Full access thread runs an approved layout command", () =>
+it.live("n9_worktree_handoff from a Full access thread runs an approved layout command", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, layoutRan, setupScriptRuns }) =>
@@ -280,7 +280,7 @@ const limitedToAuto: ManagedPolicySummary = {
 };
 
 it.live(
-  "t4_worktree_handoff from a Full access thread above the administrator's limit leaves an approved layout command unrun",
+  "n9_worktree_handoff from a Full access thread above the administrator's limit leaves an approved layout command unrun",
   () =>
     handoffFrom(
       fullAccess,
@@ -301,7 +301,7 @@ it.live(
     ),
 );
 
-it.live("t4_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
+it.live("n9_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, layoutRan }) =>

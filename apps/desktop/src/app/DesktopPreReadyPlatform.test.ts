@@ -35,7 +35,7 @@ vi.mock("electron", () => ({
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
     isPackaged: true,
-    getAppPath: () => "/tmp/.mount_T4/resources/app.asar",
+    getAppPath: () => "/tmp/.mount_N9/resources/app.asar",
     commandLine: {
       appendSwitch: appendSwitchMock,
       getSwitchValue: getSwitchValueMock,
@@ -84,11 +84,11 @@ describe("DesktopPreReadyPlatform", () => {
   ])("prepares a $label Linux desktop entry before startup yields", ({ previousEntry }) => {
     vi.stubEnv("VITE_DEV_SERVER_URL", "");
     getSwitchValueMock.mockReturnValue("");
-    let desktopName = "t4code.desktop";
+    let desktopName = "n9code.desktop";
     let desktopEntry = previousEntry;
     let iconInstalled = false;
     let handler: string | undefined;
-    const iconSource = "/tmp/.mount_T4/resources/app.asar/apps/desktop/prod-resources/icon.png";
+    const iconSource = "/tmp/.mount_N9/resources/app.asar/apps/desktop/prod-resources/icon.png";
     const iconPath = "/xdg/icons/com.n9tools.N9.desktop.png";
     const iconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
     readFileSyncMock.mockImplementation((path: string) => {
@@ -130,7 +130,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.include(identity.desktopEntry ?? "", "Name=N9 (Beta)");
         assert.include(
           identity.desktopEntry ?? "",
-          "MimeType=x-scheme-handler/n9;x-scheme-handler/t4code;",
+          "MimeType=x-scheme-handler/n9;x-scheme-handler/n9code;",
         );
         assert.include(identity.desktopEntry ?? "", "Icon=/xdg/icons/com.n9tools.N9.desktop.png");
         assert.equal(
@@ -149,7 +149,7 @@ describe("DesktopPreReadyPlatform", () => {
       vi.stubEnv("VITE_DEV_SERVER_URL", "");
       getSwitchValueMock.mockReturnValue("");
       const entryPath = "/xdg/applications/com.n9tools.N9.desktop";
-      const files = new Map([[entryPath, "Exec=/Applications/T4-Code-0.1.8-x86_64.AppImage %U\n"]]);
+      const files = new Map([[entryPath, "Exec=/Applications/N9-Code-0.1.8-x86_64.AppImage %U\n"]]);
       readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
       writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
         files.set(path, String(contents));
@@ -163,7 +163,7 @@ describe("DesktopPreReadyPlatform", () => {
               Layer.provide(
                 DesktopConfig.layerTest({
                   XDG_DATA_HOME: "/xdg",
-                  APPIMAGE: "/Applications/T4-Code-x86_64.AppImage",
+                  APPIMAGE: "/Applications/N9-Code-x86_64.AppImage",
                   APPIMAGE_SILENT_INSTALL: relaunchedByUpdater,
                 }),
               ),
@@ -172,12 +172,12 @@ describe("DesktopPreReadyPlatform", () => {
           assert.deepEqual(
             symlinkSyncMock.mock.calls,
             restored
-              ? [["T4-Code-x86_64.AppImage", "/Applications/T4-Code-0.1.8-x86_64.AppImage"]]
+              ? [["N9-Code-x86_64.AppImage", "/Applications/N9-Code-0.1.8-x86_64.AppImage"]]
               : [],
           );
           assert.include(
             files.get("/xdg/com.n9tools.N9/open-url"),
-            "app='/Applications/T4-Code-x86_64.AppImage'",
+            "app='/Applications/N9-Code-x86_64.AppImage'",
           );
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));

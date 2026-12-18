@@ -38,7 +38,7 @@ describe("extractPairingUrlFromQrPayload", () => {
   it("unwraps mobile deep links that carry an encoded pairing url", () => {
     expect(
       extractPairingUrlFromQrPayload(
-        "t4code://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token",
+        "n9code://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token",
       ),
     ).toBe("https://remote.example.com/pair#token=pairing-token");
   });
@@ -48,7 +48,7 @@ describe("parsePairingUrl", () => {
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(
-        "https://app.t4.codes/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%2F#token=pairing-token",
+        "https://app.n9.codes/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%2F#token=pairing-token",
       ),
     ).toEqual({
       host: "https://desktop.tailnet.ts.net",
@@ -68,7 +68,7 @@ describe("host E2EE key", () => {
     });
     expect(
       parsePairingUrl(
-        `https://app.t4.codes/pair?host=https%3A%2F%2Fdesktop.example.com%2F#token=abc&e2ee=${key}`,
+        `https://app.n9.codes/pair?host=https%3A%2F%2Fdesktop.example.com%2F#token=abc&e2ee=${key}`,
       ),
     ).toEqual({ host: "https://desktop.example.com", code: "abc", hostE2eeKey: key });
   });

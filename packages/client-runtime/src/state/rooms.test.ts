@@ -332,7 +332,7 @@ const proposalItem = (order: number, id: string): TransientItem =>
   }) as unknown as TransientItem;
 
 const identityOf = (item: RoomTimelineItem): string =>
-  item.type === "message"
+  item.type === "message" || item.type === "post"
     ? item.messageId
     : item.type === "proposal"
       ? item.delivery.deliveryId
@@ -623,6 +623,29 @@ describe("room timeline increment merge", () => {
     expect(tailOnly.map((item) => [identityOf(item), item.order])).toEqual([
       ["notice:stopped", 1],
       ["delivery-1", 2],
+    ]);
+  });
+
+  it("keeps every expired-ask notice as history across cursor pages", () => {
+    const expired = (order: number): RoomTimelineItem => ({
+      type: "notice",
+      order,
+      kind: "ask_expired",
+      handoffCount: 0,
+      text: "expired",
+    });
+    const window = mergeRoomTimelineIncrement(
+      [],
+      [messageItem(1, "message-1"), expired(2), messageItem(3, "message-3"), expired(4)],
+    );
+    // 下一页只带游标之后的新消息；早先的过期通知不在页里，也不能被当成瞬态丢掉。
+    const next = mergeRoomTimelineIncrement(window, [messageItem(5, "message-5")]);
+    expect(next.map((item) => [item.type, item.order])).toEqual([
+      ["message", 1],
+      ["notice", 2],
+      ["message", 3],
+      ["notice", 4],
+      ["message", 5],
     ]);
   });
 

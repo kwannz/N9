@@ -17,7 +17,7 @@ import { useRef } from "react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useRoomsLabsEnabled, useSetRoomsLabsEnabled } from "../rooms/roomLabs";
-import { useT4ConnectAuthPrompt } from "../clerk/useT4ConnectAuthPrompt";
+import { useN9ConnectAuthPrompt } from "../clerk/useN9ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -75,7 +75,7 @@ export function LabsSettingsPanel() {
         <RoomsRow />
         <BackgroundCompactionRow />
         <McpGatewayRow />
-        <T4HarnessRow />
+        <N9HarnessRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
       </SettingsSection>
@@ -130,7 +130,7 @@ function ThreadPopoutWindowsRow() {
 }
 
 /** Signed out of N9 Connect, the row offers to sign in instead of its switch. */
-function T4HarnessRow() {
+function N9HarnessRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -138,14 +138,14 @@ function T4HarnessRow() {
   return (
     <SettingsRow
       serverScoped
-      {...searchableSetting("t4-harness")}
-      settingKeys={["t4HarnessEnabled"]}
+      {...searchableSetting("n9-harness")}
+      settingKeys={["n9HarnessEnabled"]}
       description={gt`Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.`}
       control={
         <ScopedSwitch
-          settingKeys={["t4HarnessEnabled"]}
-          checked={settings.t4HarnessEnabled}
-          onCheckedChange={(checked) => updateSettings({ t4HarnessEnabled: Boolean(checked) })}
+          settingKeys={["n9HarnessEnabled"]}
+          checked={settings.n9HarnessEnabled}
+          onCheckedChange={(checked) => updateSettings({ n9HarnessEnabled: Boolean(checked) })}
           aria-label={gt`N9 Harness`}
         />
       }
@@ -157,7 +157,7 @@ function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const { isSignedIn } = useAuth();
-  const { openAuthPrompt } = useT4ConnectAuthPrompt();
+  const { openAuthPrompt } = useN9ConnectAuthPrompt();
   // `isSignedIn` is undefined until Clerk loads.
   if (isSignedIn !== false) return <GuestLinksRow />;
   return (

@@ -9,7 +9,7 @@ describe("native device stream document", () => {
     const configuration = JSON.stringify({ deviceId, ticket: "<ticket>" });
     const html = deviceStreamDocument(
       configuration,
-      "var T4DeviceStream={start(input){return input}};",
+      "var N9DeviceStream={start(input){return input}};",
     );
     const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1];
     expect(html.match(/<script>/g)).toHaveLength(1);

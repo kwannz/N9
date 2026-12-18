@@ -190,7 +190,7 @@ export const Organization = Schema.Struct({
 export interface Organization extends Schema.Struct.Type<typeof Organization.fields> {}
 
 /** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
-export const T4ViewerTeamsNodesTeam = Schema.Struct({
+export const N9ViewerTeamsNodesTeam = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
@@ -198,15 +198,15 @@ export const T4ViewerTeamsNodesTeam = Schema.Struct({
   /** The team's name. */
   name: Schema.String
 })
-export interface T4ViewerTeamsNodesTeam extends Schema.Struct.Type<typeof T4ViewerTeamsNodesTeam.fields> {}
+export interface N9ViewerTeamsNodesTeam extends Schema.Struct.Type<typeof N9ViewerTeamsNodesTeam.fields> {}
 
-export const T4ViewerTeamsTeamConnection = Schema.Struct({
-  nodes: Schema.Array(T4ViewerTeamsNodesTeam)
+export const N9ViewerTeamsTeamConnection = Schema.Struct({
+  nodes: Schema.Array(N9ViewerTeamsNodesTeam)
 })
-export interface T4ViewerTeamsTeamConnection extends Schema.Struct.Type<typeof T4ViewerTeamsTeamConnection.fields> {}
+export interface N9ViewerTeamsTeamConnection extends Schema.Struct.Type<typeof N9ViewerTeamsTeamConnection.fields> {}
 
-/** `query T4Viewer` */
-export const T4Viewer = GraphQL.query("T4Viewer", {
+/** `query N9Viewer` */
+export const N9Viewer = GraphQL.query("N9Viewer", {
   document: {
     variables: [],
     selections: [
@@ -224,12 +224,12 @@ export const T4Viewer = GraphQL.query("T4Viewer", {
     /** The authenticated user's workspace. */
     organization: Organization,
     /** All teams whose issues the user can access. This includes public teams and private teams the user is a member of. This may differ from `administrableTeams`, which returns teams whose settings the user can change but whose issues they don't necessarily have access to. */
-    teams: T4ViewerTeamsTeamConnection
+    teams: N9ViewerTeamsTeamConnection
   })
 })
-export declare namespace T4Viewer {
-  export type Variables = typeof T4Viewer.variables.Type
-  export type Result = typeof T4Viewer.result.Type
+export declare namespace N9Viewer {
+  export type Variables = typeof N9Viewer.variables.Type
+  export type Result = typeof N9Viewer.result.Type
 }
 
 export const IssueConnection = Schema.Struct({
@@ -238,8 +238,8 @@ export const IssueConnection = Schema.Struct({
 })
 export interface IssueConnection extends Schema.Struct.Type<typeof IssueConnection.fields> {}
 
-/** `query T4Issues` */
-export const T4Issues = GraphQL.query("T4Issues", {
+/** `query N9Issues` */
+export const N9Issues = GraphQL.query("N9Issues", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -270,9 +270,9 @@ export const T4Issues = GraphQL.query("T4Issues", {
     issues: IssueConnection
   })
 })
-export declare namespace T4Issues {
-  export type Variables = typeof T4Issues.variables.Type
-  export type Result = typeof T4Issues.result.Type
+export declare namespace N9Issues {
+  export type Variables = typeof N9Issues.variables.Type
+  export type Result = typeof N9Issues.result.Type
 }
 
 export const TeamStatesWorkflowStateConnection = Schema.Struct({
@@ -348,7 +348,7 @@ export const IssueHistoryConnection = Schema.Struct({
 export interface IssueHistoryConnection extends Schema.Struct.Type<typeof IssueHistoryConnection.fields> {}
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T4IssueIssueIssue = Schema.Struct({
+export const N9IssueIssueIssue = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** Issue's human readable identifier (e.g. ENG-123). */
@@ -395,10 +395,10 @@ export const T4IssueIssueIssue = Schema.Struct({
   /** History entries associated with the issue. */
   history: IssueHistoryConnection
 })
-export interface T4IssueIssueIssue extends Schema.Struct.Type<typeof T4IssueIssueIssue.fields> {}
+export interface N9IssueIssueIssue extends Schema.Struct.Type<typeof N9IssueIssueIssue.fields> {}
 
-/** `query T4Issue` */
-export const T4Issue = GraphQL.query("T4Issue", {
+/** `query N9Issue` */
+export const N9Issue = GraphQL.query("N9Issue", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -424,23 +424,23 @@ export const T4Issue = GraphQL.query("T4Issue", {
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T4IssueIssueIssue
+    issue: N9IssueIssueIssue
   })
 })
-export declare namespace T4Issue {
-  export type Variables = typeof T4Issue.variables.Type
-  export type Result = typeof T4Issue.result.Type
+export declare namespace N9Issue {
+  export type Variables = typeof N9Issue.variables.Type
+  export type Result = typeof N9Issue.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T4CommentsIssueIssue = Schema.Struct({
+export const N9CommentsIssueIssue = Schema.Struct({
   /** Comments associated with the issue, including inline comments on the issue's description. */
   comments: CommentConnection
 })
-export interface T4CommentsIssueIssue extends Schema.Struct.Type<typeof T4CommentsIssueIssue.fields> {}
+export interface N9CommentsIssueIssue extends Schema.Struct.Type<typeof N9CommentsIssueIssue.fields> {}
 
-/** `query T4Comments` */
-export const T4Comments = GraphQL.query("T4Comments", {
+/** `query N9Comments` */
+export const N9Comments = GraphQL.query("N9Comments", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -465,12 +465,12 @@ export const T4Comments = GraphQL.query("T4Comments", {
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T4CommentsIssueIssue
+    issue: N9CommentsIssueIssue
   })
 })
-export declare namespace T4Comments {
-  export type Variables = typeof T4Comments.variables.Type
-  export type Result = typeof T4Comments.result.Type
+export declare namespace N9Comments {
+  export type Variables = typeof N9Comments.variables.Type
+  export type Result = typeof N9Comments.result.Type
 }
 
 export const NodesStatesWorkflowStateConnection = Schema.Struct({
@@ -516,7 +516,7 @@ export const TemplateConnection = Schema.Struct({
 export interface TemplateConnection extends Schema.Struct.Type<typeof TemplateConnection.fields> {}
 
 /** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
-export const T4TeamTeamsNodesTeam = Schema.Struct({
+export const N9TeamTeamsNodesTeam = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
@@ -532,15 +532,15 @@ export const T4TeamTeamsNodesTeam = Schema.Struct({
   /** Templates associated with the team. */
   templates: TemplateConnection
 })
-export interface T4TeamTeamsNodesTeam extends Schema.Struct.Type<typeof T4TeamTeamsNodesTeam.fields> {}
+export interface N9TeamTeamsNodesTeam extends Schema.Struct.Type<typeof N9TeamTeamsNodesTeam.fields> {}
 
-export const T4TeamTeamsTeamConnection = Schema.Struct({
-  nodes: Schema.Array(T4TeamTeamsNodesTeam)
+export const N9TeamTeamsTeamConnection = Schema.Struct({
+  nodes: Schema.Array(N9TeamTeamsNodesTeam)
 })
-export interface T4TeamTeamsTeamConnection extends Schema.Struct.Type<typeof T4TeamTeamsTeamConnection.fields> {}
+export interface N9TeamTeamsTeamConnection extends Schema.Struct.Type<typeof N9TeamTeamsTeamConnection.fields> {}
 
-/** `query T4Team` */
-export const T4Team = GraphQL.query("T4Team", {
+/** `query N9Team` */
+export const N9Team = GraphQL.query("N9Team", {
   document: {
     variables: [
       { name: "key", body: "String!" }
@@ -562,14 +562,14 @@ export const T4Team = GraphQL.query("T4Team", {
   },
   result: Schema.Struct({
     /** All teams whose issues the user can access. This includes public teams and private teams the user is a member of. This may differ from `administrableTeams`, which returns teams whose settings the user can change but whose issues they don't necessarily have access to. */
-    teams: T4TeamTeamsTeamConnection,
+    teams: N9TeamTeamsTeamConnection,
     /** All issue labels. Returns a paginated list of labels visible to the authenticated user, including both workspace-level and team-scoped labels. */
     issueLabels: NodesLabelsIssueLabelConnection
   })
 })
-export declare namespace T4Team {
-  export type Variables = typeof T4Team.variables.Type
-  export type Result = typeof T4Team.result.Type
+export declare namespace N9Team {
+  export type Variables = typeof N9Team.variables.Type
+  export type Result = typeof N9Team.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
@@ -590,8 +590,8 @@ export const IssueCreateIssuePayload = Schema.Struct({
 })
 export interface IssueCreateIssuePayload extends Schema.Struct.Type<typeof IssueCreateIssuePayload.fields> {}
 
-/** `mutation T4IssueCreate` */
-export const T4IssueCreate = GraphQL.mutation("T4IssueCreate", {
+/** `mutation N9IssueCreate` */
+export const N9IssueCreate = GraphQL.mutation("N9IssueCreate", {
   document: {
     variables: [
       { name: "input", body: "IssueCreateInput!" }
@@ -609,9 +609,9 @@ export const T4IssueCreate = GraphQL.mutation("T4IssueCreate", {
     issueCreate: IssueCreateIssuePayload
   })
 })
-export declare namespace T4IssueCreate {
-  export type Variables = typeof T4IssueCreate.variables.Type
-  export type Result = typeof T4IssueCreate.result.Type
+export declare namespace N9IssueCreate {
+  export type Variables = typeof N9IssueCreate.variables.Type
+  export type Result = typeof N9IssueCreate.result.Type
 }
 
 /** The result of an issue mutation, containing the created or updated issue and a success indicator. */
@@ -621,8 +621,8 @@ export const IssueUpdateIssuePayload = Schema.Struct({
 })
 export interface IssueUpdateIssuePayload extends Schema.Struct.Type<typeof IssueUpdateIssuePayload.fields> {}
 
-/** `mutation T4IssueUpdate` */
-export const T4IssueUpdate = GraphQL.mutation("T4IssueUpdate", {
+/** `mutation N9IssueUpdate` */
+export const N9IssueUpdate = GraphQL.mutation("N9IssueUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -642,9 +642,9 @@ export const T4IssueUpdate = GraphQL.mutation("T4IssueUpdate", {
     issueUpdate: IssueUpdateIssuePayload
   })
 })
-export declare namespace T4IssueUpdate {
-  export type Variables = typeof T4IssueUpdate.variables.Type
-  export type Result = typeof T4IssueUpdate.result.Type
+export declare namespace N9IssueUpdate {
+  export type Variables = typeof N9IssueUpdate.variables.Type
+  export type Result = typeof N9IssueUpdate.result.Type
 }
 
 /** The result of a comment mutation. */
@@ -654,8 +654,8 @@ export const CommentPayload = Schema.Struct({
 })
 export interface CommentPayload extends Schema.Struct.Type<typeof CommentPayload.fields> {}
 
-/** `mutation T4CommentCreate` */
-export const T4CommentCreate = GraphQL.mutation("T4CommentCreate", {
+/** `mutation N9CommentCreate` */
+export const N9CommentCreate = GraphQL.mutation("N9CommentCreate", {
   document: {
     variables: [
       { name: "input", body: "CommentCreateInput!" }
@@ -673,9 +673,9 @@ export const T4CommentCreate = GraphQL.mutation("T4CommentCreate", {
     commentCreate: CommentPayload
   })
 })
-export declare namespace T4CommentCreate {
-  export type Variables = typeof T4CommentCreate.variables.Type
-  export type Result = typeof T4CommentCreate.result.Type
+export declare namespace N9CommentCreate {
+  export type Variables = typeof N9CommentCreate.variables.Type
+  export type Result = typeof N9CommentCreate.result.Type
 }
 
 /** The result of a reaction mutation. */
@@ -685,8 +685,8 @@ export const ReactionPayload = Schema.Struct({
 })
 export interface ReactionPayload extends Schema.Struct.Type<typeof ReactionPayload.fields> {}
 
-/** `mutation T4ReactionCreate` */
-export const T4ReactionCreate = GraphQL.mutation("T4ReactionCreate", {
+/** `mutation N9ReactionCreate` */
+export const N9ReactionCreate = GraphQL.mutation("N9ReactionCreate", {
   document: {
     variables: [
       { name: "input", body: "ReactionCreateInput!" }
@@ -704,9 +704,9 @@ export const T4ReactionCreate = GraphQL.mutation("T4ReactionCreate", {
     reactionCreate: ReactionPayload
   })
 })
-export declare namespace T4ReactionCreate {
-  export type Variables = typeof T4ReactionCreate.variables.Type
-  export type Result = typeof T4ReactionCreate.result.Type
+export declare namespace N9ReactionCreate {
+  export type Variables = typeof N9ReactionCreate.variables.Type
+  export type Result = typeof N9ReactionCreate.result.Type
 }
 
 /** A generic payload return from entity deletion mutations. */
@@ -716,8 +716,8 @@ export const DeletePayload = Schema.Struct({
 })
 export interface DeletePayload extends Schema.Struct.Type<typeof DeletePayload.fields> {}
 
-/** `mutation T4ReactionDelete` */
-export const T4ReactionDelete = GraphQL.mutation("T4ReactionDelete", {
+/** `mutation N9ReactionDelete` */
+export const N9ReactionDelete = GraphQL.mutation("N9ReactionDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -735,20 +735,20 @@ export const T4ReactionDelete = GraphQL.mutation("T4ReactionDelete", {
     reactionDelete: DeletePayload
   })
 })
-export declare namespace T4ReactionDelete {
-  export type Variables = typeof T4ReactionDelete.variables.Type
-  export type Result = typeof T4ReactionDelete.result.Type
+export declare namespace N9ReactionDelete {
+  export type Variables = typeof N9ReactionDelete.variables.Type
+  export type Result = typeof N9ReactionDelete.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T4IssueReactionsIssueIssue = Schema.Struct({
+export const N9IssueReactionsIssueIssue = Schema.Struct({
   /** Reactions associated with the issue. */
   reactions: Schema.Array(LinearReaction)
 })
-export interface T4IssueReactionsIssueIssue extends Schema.Struct.Type<typeof T4IssueReactionsIssueIssue.fields> {}
+export interface N9IssueReactionsIssueIssue extends Schema.Struct.Type<typeof N9IssueReactionsIssueIssue.fields> {}
 
-/** `query T4IssueReactions` */
-export const T4IssueReactions = GraphQL.query("T4IssueReactions", {
+/** `query N9IssueReactions` */
+export const N9IssueReactions = GraphQL.query("N9IssueReactions", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -766,12 +766,12 @@ export const T4IssueReactions = GraphQL.query("T4IssueReactions", {
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T4IssueReactionsIssueIssue
+    issue: N9IssueReactionsIssueIssue
   })
 })
-export declare namespace T4IssueReactions {
-  export type Variables = typeof T4IssueReactions.variables.Type
-  export type Result = typeof T4IssueReactions.result.Type
+export declare namespace N9IssueReactions {
+  export type Variables = typeof N9IssueReactions.variables.Type
+  export type Result = typeof N9IssueReactions.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
@@ -790,8 +790,8 @@ export const Comment = Schema.Struct({
 })
 export interface Comment extends Schema.Struct.Type<typeof Comment.fields> {}
 
-/** `query T4CommentReactions` */
-export const T4CommentReactions = GraphQL.query("T4CommentReactions", {
+/** `query N9CommentReactions` */
+export const N9CommentReactions = GraphQL.query("N9CommentReactions", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -812,10 +812,10 @@ export const T4CommentReactions = GraphQL.query("T4CommentReactions", {
     comment: Comment
   })
 })
-export declare namespace T4CommentReactions {
-  export type Variables = typeof T4CommentReactions.variables.Type
-  export type Result = typeof T4CommentReactions.result.Type
+export declare namespace N9CommentReactions {
+  export type Variables = typeof N9CommentReactions.variables.Type
+  export type Result = typeof N9CommentReactions.result.Type
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T4Viewer, T4Issues, T4Issue, T4Comments, T4Team, T4IssueCreate, T4IssueUpdate, T4CommentCreate, T4ReactionCreate, T4ReactionDelete, T4IssueReactions, T4CommentReactions)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(N9Viewer, N9Issues, N9Issue, N9Comments, N9Team, N9IssueCreate, N9IssueUpdate, N9CommentCreate, N9ReactionCreate, N9ReactionDelete, N9IssueReactions, N9CommentReactions)

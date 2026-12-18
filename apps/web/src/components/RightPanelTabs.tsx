@@ -7,7 +7,7 @@ import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
-  preloadThreadT4BotsPanel,
+  preloadThreadN9BotsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import { m, type MessageResolver } from "../i18n/messages";
 import { parseScopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
@@ -147,7 +147,7 @@ import {
   preferredRoomIdForThread,
   roomBotActivityStatus,
   summarizeRoomBotActivity,
-} from "./chat/threadT4BotsPanel.logic";
+} from "./chat/threadN9BotsPanel.logic";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -202,7 +202,7 @@ export interface RightPanelTabsProps {
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where N9 Bots are off or unavailable. */
-  onAddT4Bots?: (() => void) | undefined;
+  onAddN9Bots?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -214,7 +214,7 @@ export interface RightPanelTabsProps {
   deviceAvailable: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
-  t4BotsAvailable?: boolean;
+  n9BotsAvailable?: boolean;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -245,7 +245,7 @@ const SURFACE_DISABLED_REASONS = {
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
-  t4Bots: msg("N9 Bots are only available from a thread when enabled in Labs."),
+  n9Bots: msg("N9 Bots are only available from a thread when enabled in Labs."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
@@ -273,7 +273,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
-  t4Bots: msg("Available from a thread when N9 Bots are enabled in Labs."),
+  n9Bots: msg("Available from a thread when N9 Bots are enabled in Labs."),
   sideChat: msg("Available after the first message."),
 } as const;
 
@@ -401,7 +401,7 @@ function RightPanelEmptyState(props: {
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where N9 Bots are not offered. */
-  onAddT4Bots?: (() => void) | undefined;
+  onAddN9Bots?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -412,7 +412,7 @@ function RightPanelEmptyState(props: {
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
   subagentsAvailable: boolean;
-  t4BotsAvailable: boolean;
+  n9BotsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
 }) {
@@ -510,16 +510,16 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
-    ...(props.onAddT4Bots
+    ...(props.onAddN9Bots
       ? [
           {
             label: msg("N9 Bots"),
             description: msg("Chat with this thread's N9 Bots side by side."),
             icon: MessagesSquare,
-            available: props.t4BotsAvailable,
-            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.t4Bots),
-            onPreload: preloadThreadT4BotsPanel,
-            onClick: props.onAddT4Bots,
+            available: props.n9BotsAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.n9Bots),
+            onPreload: preloadThreadN9BotsPanel,
+            onClick: props.onAddN9Bots,
           },
         ]
       : []),
@@ -544,7 +544,7 @@ function RightPanelEmptyState(props: {
     event.stopPropagation();
     action.onClick();
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for surface shortcuts while the menu is mounted
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for surface shortcuts while the menu is mounted
   useEffect(() => {
     const handler = (event: KeyboardEvent) => handleShortcut(event);
     view.addEventListener("keydown", handler, true);
@@ -726,7 +726,7 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
-    case "t4-bots":
+    case "n9-bots":
       return resolve(msg("N9 Bots"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
@@ -845,7 +845,7 @@ function SurfaceIcon({
           ) : null}
         </>
       );
-    case "t4-bots":
+    case "n9-bots":
       return <MessagesSquare className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
@@ -1030,7 +1030,7 @@ function PullRequestSurfaceIcon({
   return <presentation.Icon className={cn("size-3 shrink-0", presentation.toneClassName)} />;
 }
 
-function T4BotsTabIcon(props: {
+function N9BotsTabIcon(props: {
   environmentId: EnvironmentId | null;
   selectionScope?: string | null | undefined;
 }) {
@@ -1116,7 +1116,7 @@ function SortableTabList(props: {
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const mounted = useRef(false);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
@@ -1214,7 +1214,7 @@ function RightPanelTab(
   const translation = CSS.Translate.toString(transform);
   const { tabListRef } = props;
   const groupTranslation = props.selected && isDragging ? translation : undefined;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- shares the applied drag transform with selected peers before paint, including during autoscroll
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- shares the applied drag transform with selected peers before paint, including during autoscroll
   useLayoutEffect(() => {
     if (groupTranslation === undefined) return;
     const strip = tabListRef.current;
@@ -1252,8 +1252,8 @@ function RightPanelTab(
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
-        {surface.kind === "t4-bots" ? (
-          <T4BotsTabIcon
+        {surface.kind === "n9-bots" ? (
+          <N9BotsTabIcon
             environmentId={props.environmentId}
             selectionScope={props.selectionScope}
           />
@@ -1565,15 +1565,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
-    ...(props.onAddT4Bots
+    ...(props.onAddN9Bots
       ? [
           {
             label: msg("N9 Bots"),
             icon: MessagesSquare,
-            available: props.t4BotsAvailable === true,
-            disabledReason: messages(SURFACE_DISABLED_REASONS.t4Bots),
-            onPreload: preloadThreadT4BotsPanel,
-            onClick: props.onAddT4Bots,
+            available: props.n9BotsAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.n9Bots),
+            onPreload: preloadThreadN9BotsPanel,
+            onClick: props.onAddN9Bots,
           },
         ]
       : []),
@@ -1613,7 +1613,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const onMenuAction = useEffectEvent((action: string) => {
     if (action === "rightPanel.new" && !addSurfaceMenuBlocked()) setAddSurfaceMenuOpen(true);
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
     if (props.open === false || !canAddSurface) return;
     view.document.addEventListener("keydown", onNewSurfaceKeyDown, true);
@@ -1791,7 +1791,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   });
 
   // A newly active tab, or tabs that start overflowing, can sit outside the scrolled strip.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- scrolls the active tab DOM node into view after it changes or the tab strip starts overflowing
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- scrolls the active tab DOM node into view after it changes or the tab strip starts overflowing
   useEffect(() => {
     if (!props.activeSurfaceId || !tabScrollState.hasOverflow) return;
     const activeTab = tabListRef.current?.querySelector<HTMLElement>("[data-active-tab='true']");
@@ -2120,7 +2120,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
-            onAddT4Bots={props.onAddT4Bots}
+            onAddN9Bots={props.onAddN9Bots}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
@@ -2130,7 +2130,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
             subagentsAvailable={props.subagentsAvailable === true}
-            t4BotsAvailable={props.t4BotsAvailable === true}
+            n9BotsAvailable={props.n9BotsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />

@@ -67,15 +67,15 @@ describe("load balancing shared project machines", () => {
   });
 });
 const repositoryIdentity = {
-  canonicalKey: "github.com/t4tools/t4code",
+  canonicalKey: "github.com/n9tools/n9code",
   locator: {
     source: "git-remote" as const,
     remoteName: "upstream",
-    remoteUrl: "https://github.com/t4tools/t4code.git",
+    remoteUrl: "https://github.com/n9tools/n9code.git",
   },
   provider: SourceControlProviderKind.make("github"),
-  owner: "t4tools",
-  name: "t4code",
+  owner: "n9tools",
+  name: "n9code",
   displayName: "N9",
 };
 
@@ -203,18 +203,18 @@ describe("buildProjectGroups", () => {
 
   it("preserves every physical clone as a selectable member in repository modes", () => {
     const projects = [
-      makeProject("t4code", "/work/t4code"),
-      makeProject("t4code-2", "/work/t4code-2"),
-      makeProject("t4code-3", "/work/t4code-3"),
+      makeProject("n9code", "/work/n9code"),
+      makeProject("n9code-2", "/work/n9code-2"),
+      makeProject("n9code-3", "/work/n9code-3"),
     ];
 
     for (const mode of ["repository", "repository_path"] as const) {
       const groups = buildProjectGroups({ projects, settings: settings(mode) });
       expect(groups).toHaveLength(1);
       expect(groups[0]?.members.map((member) => member.project.id)).toEqual([
-        "t4code",
-        "t4code-2",
-        "t4code-3",
+        "n9code",
+        "n9code-2",
+        "n9code-3",
       ]);
       expect(groups[0]?.memberProjectRefs).toHaveLength(3);
     }
@@ -279,33 +279,33 @@ describe("buildProjectGroups", () => {
   });
 
   it("keeps a fork apart from its upstream checkout and labels it by its own remote", () => {
-    const fork = makeProject("fork", "/work/t4code-fork", {
+    const fork = makeProject("fork", "/work/n9code-fork", {
       repositoryIdentity: {
         ...repositoryIdentity,
         origin: {
-          canonicalKey: "github.com/julius/t4code-fork",
-          displayName: "julius/t4code-fork",
+          canonicalKey: "github.com/julius/n9code-fork",
+          displayName: "julius/n9code-fork",
         },
       },
     });
-    const forkWorktree = makeProject("fork-2", "/work/t4code-fork-2", {
+    const forkWorktree = makeProject("fork-2", "/work/n9code-fork-2", {
       repositoryIdentity: fork.repositoryIdentity,
     });
-    const projects = [makeProject("t4code", "/work/t4code"), fork, forkWorktree];
+    const projects = [makeProject("n9code", "/work/n9code"), fork, forkWorktree];
 
     const groups = buildProjectGroups({ projects, settings: settings("repository") });
     expect(groups.map((group) => group.key)).toEqual([
-      "github.com/t4tools/t4code",
-      "github.com/julius/t4code-fork",
+      "github.com/n9tools/n9code",
+      "github.com/julius/n9code-fork",
     ]);
     expect(groups[1]?.members.map((member) => member.project.id)).toEqual(["fork", "fork-2"]);
-    expect(groups[1]?.label).toBe("julius/t4code-fork");
+    expect(groups[1]?.label).toBe("julius/n9code-fork");
   });
 
   it("applies a physical-project override without dropping its siblings", () => {
-    const first = makeProject("t4code", "/work/t4code");
-    const second = makeProject("t4code-2", "/work/t4code-2");
-    const third = makeProject("t4code-3", "/work/t4code-3");
+    const first = makeProject("n9code", "/work/n9code");
+    const second = makeProject("n9code-2", "/work/n9code-2");
+    const third = makeProject("n9code-3", "/work/n9code-3");
     const groups = buildProjectGroups({
       projects: [first, second, third],
       settings: settings("repository", {
@@ -315,18 +315,18 @@ describe("buildProjectGroups", () => {
 
     expect(groups).toHaveLength(2);
     expect(groups.flatMap((group) => group.members.map((member) => member.project.id))).toEqual([
-      "t4code",
-      "t4code-3",
-      "t4code-2",
+      "n9code",
+      "n9code-3",
+      "n9code-2",
     ]);
   });
 
   it("dedupes stale registrations at one physical path using the freshest project", () => {
-    const stale = makeProject("stale", "/work/t4code", {
+    const stale = makeProject("stale", "/work/n9code", {
       repositoryIdentity: null,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
-    const fresh = makeProject("fresh", "/work/t4code/", {
+    const fresh = makeProject("fresh", "/work/n9code/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
 
@@ -348,8 +348,8 @@ describe("project pins and archives", () => {
     buildProjectGroups({ projects, settings: settings("repository") })[0]!;
 
   it("keeps a project visible while its machines disagree", () => {
-    const local = makeProject("local", "/work/t4code");
-    const other = makeProject("remote", "/work/t4code", { environmentId: remote });
+    const local = makeProject("local", "/work/n9code");
+    const other = makeProject("remote", "/work/n9code", { environmentId: remote });
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);

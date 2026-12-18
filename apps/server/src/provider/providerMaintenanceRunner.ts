@@ -74,7 +74,7 @@ export interface ProviderMaintenanceRunnerShape {
 export class ProviderMaintenanceRunner extends Context.Service<
   ProviderMaintenanceRunner,
   ProviderMaintenanceRunnerShape
->()("t4/provider/providerMaintenanceRunner") {}
+>()("n9/provider/providerMaintenanceRunner") {}
 
 class ProviderMaintenanceCommandError extends Schema.TaggedError<ProviderMaintenanceCommandError>()(
   "ProviderMaintenanceCommandError",
@@ -126,7 +126,7 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
           // Let curl fail a stalled fetch while Homebrew still owns the install and its locks.
           environment.HOMEBREW_CURLRC = yield* Effect.gen(function* () {
             const path = yield* input.fileSystem.makeTempFileScoped({
-              prefix: "t4-homebrew-curl-",
+              prefix: "n9-homebrew-curl-",
             });
             yield* input.fileSystem.writeFileString(
               path,

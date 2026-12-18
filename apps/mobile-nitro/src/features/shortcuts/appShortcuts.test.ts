@@ -30,10 +30,10 @@ describe("appShortcuts", () => {
     let list: ReadonlyArray<RecentThreadShortcut> = [];
     list = withRecentThreadShortcut(list, thread("e1", "t1", "First"));
     list = withRecentThreadShortcut(list, thread("e1", "t2", "Second"));
-    list = withRecentThreadShortcut(list, thread("e1", "t4", "Third"));
-    list = withRecentThreadShortcut(list, thread("e1", "t4", "Fourth"));
+    list = withRecentThreadShortcut(list, thread("e1", "n9", "Third"));
+    list = withRecentThreadShortcut(list, thread("e1", "n9", "Fourth"));
     // Reopening a thread moves it to the front instead of adding a duplicate.
-    expect(list.map((t) => t.threadId)).toEqual(["t4", "t2", "t1"]);
+    expect(list.map((t) => t.threadId)).toEqual(["n9", "t2", "t1"]);
 
     list = withRecentThreadShortcut(list, thread("e1", "t2", ""));
     expect(list[0]).toEqual(thread("e1", "t2", "Second"));

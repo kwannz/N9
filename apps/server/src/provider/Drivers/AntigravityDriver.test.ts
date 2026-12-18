@@ -126,7 +126,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const nodePath = yield* HostProcess.ExecutablePath;
   const baseEnv = yield* HostProcess.Environment;
   const bundledCatalog = yield* ModelCatalog.ModelCatalog;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-antigravity-driver-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-antigravity-driver-" });
   const instanceId = ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
@@ -166,12 +166,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ...(options.newSessionErrorData === undefined
           ? []
           : [
-              `export T4_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
+              `export N9_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
             ]),
         ...(options.initialMode === undefined
           ? []
-          : [`export T4_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
-        `export T4_ACP_AGENT_VERSION=${shellQuote(options.agentVersion ?? "1.5.12")}`,
+          : [`export N9_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
+        `export N9_ACP_AGENT_VERSION=${shellQuote(options.agentVersion ?? "1.5.12")}`,
         `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
         "",
       ].join("\n"),
@@ -333,8 +333,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
-      { name: "T4_ACP_ANTIGRAVITY", value: "1" },
-      { name: "T4_ACP_REQUEST_LOG_PATH", value: requestLog },
+      { name: "N9_ACP_ANTIGRAVITY", value: "1" },
+      { name: "N9_ACP_REQUEST_LOG_PATH", value: requestLog },
       { name: "GEMINI_API_KEY", value: "must-not-be-used" },
       { name: "google_api_key", value: "must-not-be-used" },
       { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
@@ -400,7 +400,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 });
 
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t4-antigravity-driver-config-",
+  prefix: "n9-antigravity-driver-config-",
 }).pipe(
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
@@ -509,7 +509,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
           })
           .pipe(Effect.ignore);
-        const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t4-ag-chat-" });
+        const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "n9-ag-chat-" });
         const threadId = ThreadId.make("thread-antigravity-capabilities");
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "approval-required",
@@ -595,11 +595,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const h = yield* makeHarness({
           environment: [
-            { name: "T4CODE_THREAD_ID", value: "thread-antigravity-ambient" },
-            { name: "T4_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:9/ambient" },
-            { name: "T4_ACP_MCP_AUTHORIZATION", value: "Bearer ambient-token" },
-            { name: "T4_ACP_MCP_NODE", value: "/ambient/node" },
-            { name: "T4_ACP_MCP_ENTRYPOINT", value: "/ambient/entrypoint.mjs" },
+            { name: "N9CODE_THREAD_ID", value: "thread-antigravity-ambient" },
+            { name: "N9_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:9/ambient" },
+            { name: "N9_ACP_MCP_AUTHORIZATION", value: "Bearer ambient-token" },
+            { name: "N9_ACP_MCP_NODE", value: "/ambient/node" },
+            { name: "N9_ACP_MCP_ENTRYPOINT", value: "/ambient/entrypoint.mjs" },
           ],
         });
         yield* h.refresh();
@@ -618,7 +618,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const entrypoint = h.path.resolve(process.argv[1]!);
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t4-ag-environment-" });
+            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "n9-ag-environment-" });
             const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
@@ -644,19 +644,19 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect(agentLaunches).toHaveLength(2);
         expect(agentLaunches[1]?.environment).toMatchObject({
-          T4CODE_THREAD_ID: threadId,
-          T4_ACP_MCP_ENDPOINT: endpoint,
-          T4_ACP_MCP_AUTHORIZATION: "Bearer antigravity-thread-token",
-          T4_ACP_MCP_NODE: process.execPath,
-          T4_ACP_MCP_ENTRYPOINT: entrypoint,
+          N9CODE_THREAD_ID: threadId,
+          N9_ACP_MCP_ENDPOINT: endpoint,
+          N9_ACP_MCP_AUTHORIZATION: "Bearer antigravity-thread-token",
+          N9_ACP_MCP_NODE: process.execPath,
+          N9_ACP_MCP_ENTRYPOINT: entrypoint,
         });
         // Model refresh and sign-in launches are not part of a thread.
         expect(agentLaunches[0]?.environment).toMatchObject({
-          T4CODE_THREAD_ID: "thread-antigravity-ambient",
-          T4_ACP_MCP_ENDPOINT: "http://127.0.0.1:9/ambient",
-          T4_ACP_MCP_AUTHORIZATION: "Bearer ambient-token",
-          T4_ACP_MCP_NODE: "/ambient/node",
-          T4_ACP_MCP_ENTRYPOINT: "/ambient/entrypoint.mjs",
+          N9CODE_THREAD_ID: "thread-antigravity-ambient",
+          N9_ACP_MCP_ENDPOINT: "http://127.0.0.1:9/ambient",
+          N9_ACP_MCP_AUTHORIZATION: "Bearer ambient-token",
+          N9_ACP_MCP_NODE: "/ambient/node",
+          N9_ACP_MCP_ENTRYPOINT: "/ambient/entrypoint.mjs",
         });
         yield* h.assertClosed;
       }),
@@ -676,7 +676,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           const error = yield* Effect.scoped(
             Effect.gen(function* () {
               const workspace = yield* h.fs.makeTempDirectoryScoped({
-                prefix: "t4-ag-old-runtime-",
+                prefix: "n9-ag-old-runtime-",
               });
               const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
                 runtimeMode: "approval-required",
@@ -754,7 +754,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t4-agy-home-" });
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-home-" });
         const standalonePath = path.join(fakeHome, ".local", "bin", "agy");
         yield* fs.makeDirectory(path.dirname(standalonePath), { recursive: true });
         yield* fs.writeFileString(standalonePath, "\x7fELF-fake-agy", { mode: 0o755 });
@@ -829,7 +829,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t4-agy-manual-home-" });
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-manual-home-" });
         const localBin = path.join(fakeHome, ".local", "bin");
         yield* fs.makeDirectory(localBin, { recursive: true });
 
@@ -1002,7 +1002,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const h = yield* makeHarness({
           config: { authMethod: "gemini-api-key", apiKey: "test-key" },
-          environment: [{ name: "PATH", value: "/nonexistent-t4-node-free-bin" }],
+          environment: [{ name: "PATH", value: "/nonexistent-n9-node-free-bin" }],
         });
         yield* h.instance.snapshot.refresh;
         const error = yield* h
@@ -1103,8 +1103,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const h = yield* makeHarness({
           environment: [
-            { name: "T4_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
-            { name: "T4_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL", value: "1" },
+            { name: "N9_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
+            { name: "N9_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL", value: "1" },
           ],
         });
         yield* h.refresh();
@@ -1160,7 +1160,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
-          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t4-ag-default-" }),
+          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "n9-ag-default-" }),
         });
         const refreshRequestCount = (yield* h.readRequests).length;
         const session = yield* h.instance.orchestrationAdapter.openSession({
@@ -1195,8 +1195,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const h = yield* makeHarness({
           environment: [
-            { name: "T4_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
-            { name: "T4_ACP_RESUME_THOUGHT_LEVEL", value: "xhigh" },
+            { name: "N9_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
+            { name: "N9_ACP_RESUME_THOUGHT_LEVEL", value: "xhigh" },
           ],
         });
         yield* h.refresh();
@@ -1221,7 +1221,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         };
         const nativeSessionId = yield* Effect.scoped(
           Effect.gen(function* () {
-            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t4-ag-thought-" });
+            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "n9-ag-thought-" });
             const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
@@ -1318,7 +1318,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const workspace = yield* h.fs.makeTempDirectoryScoped({
-              prefix: "t4-ag-thought-resume-",
+              prefix: "n9-ag-thought-resume-",
             });
             const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
               runtimeMode: "approval-required",

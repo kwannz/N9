@@ -160,7 +160,7 @@ export class DatabaseMaintenance extends Context.Service<
       | LegacyDatabaseHasUnmigratedRecordsError
     >;
   }
->()("t4/persistence/DatabaseMaintenance") {}
+>()("n9/persistence/DatabaseMaintenance") {}
 
 const isDomainError = Schema.is(Schema.Union([DatabaseMissingError, DatabaseInUseError]));
 

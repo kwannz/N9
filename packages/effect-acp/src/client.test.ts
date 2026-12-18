@@ -1369,7 +1369,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         ),
         [
           notice,
-          { sessionUpdate: "_t4_unknown", originalSessionUpdate: "notice", raw: untitled },
+          { sessionUpdate: "_n9_unknown", originalSessionUpdate: "notice", raw: untitled },
           toolUpdate,
         ],
       );

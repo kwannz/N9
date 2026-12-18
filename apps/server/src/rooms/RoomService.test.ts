@@ -49,6 +49,7 @@ import {
 } from "./roomTimelineIndex.ts";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import F014RoomMemberHeartbeat from "../persistence/ForkMigrations/F014_RoomMemberHeartbeat.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -353,7 +354,7 @@ const withHarness = <A, E>(
   });
 
 const tempDatabase = () => {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-rooms-"));
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-rooms-"));
   return { dir, file: NodePath.join(dir, "statev2.sqlite") };
 };
 
@@ -1552,6 +1553,49 @@ describe("RoomService", () => {
           const room = yield* harness.rooms.getRoom(roomId);
           assert.lengthOf(room.state.pending, 0);
           assert.lengthOf(room.state.openAsks, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("posts a status that wakes nobody, also while stopped, and refuses the host", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { roomId } = yield* seed(harness.rooms, 10);
+          const before = yield* harness.rooms.getRoom(roomId);
+          const posted = yield* harness.rooms.post({
+            room: "daily",
+            text: "  halfway through the cache audit  ",
+            threadId: redThread,
+          });
+          yield* harness.rooms.stop(roomId);
+          yield* harness.rooms.post({ room: roomId, text: "still here", threadId: redThread });
+          const refused = yield* harness.rooms
+            .post({ room: "daily", text: "hi", threadId: hostThread })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(refused), "invalid_request");
+
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          const after = yield* harness.rooms.getRoom(roomId);
+          assert.strictEqual(after.state.handoffCount, before.state.handoffCount);
+          assert.lengthOf(after.state.pending, 0);
+          const timeline = yield* harness.rooms.timeline({ roomId });
+          const posts = timeline.items.flatMap((item) => (item.type === "post" ? [item] : []));
+          assert.deepStrictEqual(
+            posts.map((item) => [item.messageId === posted.messageId, item.author.name, item.text]),
+            [
+              [true, "red", "halfway through the cache audit"],
+              [false, "red", "still here"],
+            ],
+          );
+          const cursor = yield* harness.rooms.timeline({
+            roomId,
+            afterSequence: timeline.latestSequence ?? 0,
+          });
+          assert.isTrue(cursor.items.some((item) => item.type === "post"));
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -3251,7 +3295,7 @@ it.effect(
                         runtime_mode_limit, created_at, updated_at
                       ) VALUES (
                         ${botId}, ${botName}, ${botName.toLowerCase()}, 'persona',
-                        '{"instanceId":"t4","model":"deepseek-chat"}', 'full-access',
+                        '{"instanceId":"n9","model":"deepseek-chat"}', 'full-access',
                         ${createdAt}, ${createdAt}
                       )
                     `;
@@ -4226,6 +4270,107 @@ describe("rooms without a host thread first", () => {
           // The member threads survive as ordinary threads, so summoning builds a fresh room.
           const fresh = yield* harness.rooms.summon({ threadId: hostThread, text: "@red back" });
           assert.notStrictEqual(fresh.room.room.id, roomId);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("room heartbeats and ask deadlines", () => {
+  // 2026-12-14 is a Monday; slots follow the server's local clock.
+  const mondayAt = (hour: number, minute: number) =>
+    DateTime.toEpochMillis(
+      DateTime.makeZonedUnsafe(
+        { year: 2026, month: 12, day: 14, hour, minute },
+        { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+      ),
+    );
+  const sentContaining = (harness: Harness, text: string) =>
+    Ref.get(harness.dispatched).pipe(
+      Effect.map((sent) => sent.filter((message) => message.text.includes(text))),
+    );
+
+  it.effect("wakes a member once per slot while the room runs and never once it is stopped", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          // Idempotent; runMigrations applies it too once it is registered.
+          yield* F014RoomMemberHeartbeat;
+          const { roomId } = yield* seed(harness.rooms, 4);
+          const red = (yield* harness.rooms.getRoom(roomId)).members.find(
+            (member) => member.name === "red",
+          )!;
+          yield* harness.rooms.updateMemberHeartbeat({
+            roomId,
+            memberId: red.memberId,
+            heartbeat: {
+              enabled: true,
+              preset: "every-4h",
+              weekdaysOnly: true,
+              focus: "the parser",
+            },
+          });
+          yield* TestClock.setTime(mondayAt(8, 5));
+          yield* harness.rooms.runDueWork();
+          yield* TestClock.setTime(mondayAt(8, 6));
+          yield* harness.rooms.runDueWork();
+          const sent = yield* sentContaining(harness, "Heartbeat");
+          assert.deepStrictEqual(
+            sent.map((message) => message.threadId),
+            [redThread],
+          );
+          assert.include(sent[0]!.text, "Focus: the parser");
+
+          const timeline = yield* harness.rooms.timeline({ roomId });
+          const status = timeline.members.find((member) => member.memberId === red.memberId);
+          assert.strictEqual(status?.health, "idle");
+          assert.isDefined(status?.nextHeartbeatAt);
+
+          yield* harness.rooms.stop(roomId);
+          yield* TestClock.setTime(mondayAt(12, 1));
+          yield* harness.rooms.runDueWork();
+          assert.lengthOf(yield* sentContaining(harness, "Heartbeat"), 1);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("nudges an unanswered ask once, then tells the asker it expired", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* F014RoomMemberHeartbeat;
+          const { roomId } = yield* seed(harness.rooms, 8);
+          yield* TestClock.setTime(mondayAt(3, 0));
+          yield* harness.rooms.ask({
+            room: "daily",
+            target: "blue",
+            threadId: redThread,
+            question: "Is the parser done?",
+            deadlineMinutes: 10,
+          });
+          yield* TestClock.setTime(mondayAt(3, 5));
+          yield* harness.rooms.runDueWork();
+          yield* TestClock.setTime(mondayAt(3, 6));
+          yield* harness.rooms.runDueWork();
+          const nudges = yield* sentContaining(harness, "Reminder");
+          assert.deepStrictEqual(
+            nudges.map((message) => message.threadId),
+            [blueThread],
+          );
+
+          yield* TestClock.setTime(mondayAt(3, 10));
+          yield* harness.rooms.runDueWork();
+          const expired = yield* sentContaining(harness, "expired");
+          assert.deepStrictEqual(
+            expired.map((message) => message.threadId),
+            [redThread],
+          );
+          assert.lengthOf((yield* harness.rooms.getRoom(roomId)).state.openAsks, 0);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });

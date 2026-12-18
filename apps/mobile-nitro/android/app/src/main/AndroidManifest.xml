@@ -31,14 +31,14 @@
         <data android:scheme="n9nitro" />
         <data android:scheme="n9nitro-dev" />
         <!-- Pre-rename scheme, kept so links minted before N9 still open. -->
-        <data android:scheme="t4nitro" />
-        <data android:scheme="t4nitro-dev" />
+        <data android:scheme="n9nitro" />
+        <data android:scheme="n9nitro-dev" />
       </intent-filter>
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
-        <data android:scheme="https" android:host="app.t4.codes" />
+        <data android:scheme="https" android:host="app.n9.codes" />
       </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.SEND" />
@@ -63,7 +63,7 @@
     </provider>
 
     <service
-      android:name="com.margelo.nitro.app.t4platform.T4FirebaseMessagingService"
+      android:name="com.margelo.nitro.app.n9platform.N9FirebaseMessagingService"
       android:exported="false">
       <intent-filter>
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
@@ -95,7 +95,7 @@
     </receiver>
 
     <receiver
-      android:name=".T4WidgetExpiryReceiver"
+      android:name=".N9WidgetExpiryReceiver"
       android:exported="false">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -103,11 +103,11 @@
     </receiver>
 
     <receiver
-      android:name="com.margelo.nitro.app.t4platform.T4AgentActivityDismissReceiver"
+      android:name="com.margelo.nitro.app.n9platform.N9AgentActivityDismissReceiver"
       android:exported="false" />
 
     <receiver
-      android:name="com.margelo.nitro.app.t4platform.T4AgentActivityExpiryReceiver"
+      android:name="com.margelo.nitro.app.n9platform.N9AgentActivityExpiryReceiver"
       android:exported="false" />
   </application>
 </manifest>

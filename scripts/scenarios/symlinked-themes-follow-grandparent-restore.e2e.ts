@@ -2,16 +2,16 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 test(
   "Appearance follows edits after restoring a symlinked theme tree",
   WEB,
-  async ({ t4, app, screen }) => {
-    await t4.project("symlinked-theme-tree");
-    const fixture = `${T4_HOME}/symlinked-theme-tree`;
-    const themes = `${T4_HOME}/userdata/themes`;
+  async ({ n9, app, screen }) => {
+    await n9.project("symlinked-theme-tree");
+    const fixture = `${N9_HOME}/symlinked-theme-tree`;
+    const themes = `${N9_HOME}/userdata/themes`;
     const file = "restore-theme-tree.json";
     const active = `${fixture}/active`;
     const restored = `${fixture}/restored`;
@@ -41,7 +41,7 @@ test(
     );
 
     try {
-      await t4.open("/settings/appearance");
+      await n9.open("/settings/appearance");
       await theme("Original Tree Palette").waitFor();
       await runPromise(
         Effect.gen(function* () {

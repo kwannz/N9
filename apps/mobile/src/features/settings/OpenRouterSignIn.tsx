@@ -50,7 +50,7 @@ export function OpenRouterSignIn({
   };
 
   const waitingFor = phase.kind === "waiting" ? phase.state : null;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- OpenRouter finishes in the browser; returning to the app is when the sign-in may have finished.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- OpenRouter finishes in the browser; returning to the app is when the sign-in may have finished.
   useEffect(() => {
     if (waitingFor === null) return;
     // Asks about this sign-in, not whether a key exists, so replacing a saved key works too.

@@ -154,7 +154,7 @@ describe("searchSettings", () => {
       "review-guide-model",
       "review-guide-instructions",
       "source-control-writing-style",
-      "t4-connect",
+      "n9-connect",
       "hold-webhooks-while-offline",
       "tailscale-https",
       "wsl-backend",

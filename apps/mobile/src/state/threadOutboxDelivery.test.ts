@@ -230,7 +230,7 @@ describe("thread outbox attachment preparation", () => {
       const message = queuedMessage({
         messageId: "message-new-upload-revision",
         text: "upload this file",
-        fileUri: "file:///documents/t4-composer-attachments/new.pdf",
+        fileUri: "file:///documents/n9-composer-attachments/new.pdf",
       });
       const uploadedAttachments = message.attachments.map((attachment) =>
         attachment.type === "file"
@@ -324,7 +324,7 @@ describe("thread outbox drain delivery cleanup", () => {
         const message = queuedMessage({
           messageId: "message-edited",
           text: "original",
-          fileUri: "file:///documents/t4-composer-attachments/report.pdf",
+          fileUri: "file:///documents/n9-composer-attachments/report.pdf",
         });
         yield* Effect.promise(() => harness.manager.enqueue(message));
         const deliveryRevision = harness.manager.revisionOf(message.messageId);

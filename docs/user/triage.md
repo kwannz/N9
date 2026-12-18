@@ -11,10 +11,10 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Triage an issue**. A no-projec
 If the app won't start or in-app triage fails, run:
 
 ```sh
-npx t4 triage
+npx n9 triage
 # Or choose a specific CLI agent and model:
-npx t4 triage --agent codex --model <model-id>
-npx t4 triage --agent antigravity
+npx n9 triage --agent codex --model <model-id>
+npx n9 triage --agent antigravity
 ```
 
 Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; N9's managed ACP runtime does not include the standalone terminal CLI).

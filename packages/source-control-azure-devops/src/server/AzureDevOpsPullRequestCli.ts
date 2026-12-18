@@ -361,7 +361,7 @@ export const make = Effect.gen(function* () {
       filed.length === 0
         ? ""
         : yield* fileSystem
-            .makeTempDirectoryScoped({ prefix: "t4-azure-values-" })
+            .makeTempDirectoryScoped({ prefix: "n9-azure-values-" })
             .pipe(Effect.mapError(readFailure));
     const fileOf = (option: (typeof options)[number]) => {
       const index = filed.indexOf(option);
@@ -754,7 +754,7 @@ export const make = Effect.gen(function* () {
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const directory = yield* fileSystem
-            .makeTempDirectoryScoped({ prefix: "t4-azure-blobs-" })
+            .makeTempDirectoryScoped({ prefix: "n9-azure-blobs-" })
             .pipe(Effect.mapError(readFailure));
           const request = `${directory}/ids.json`;
           // invoke refuses to overwrite its output, so the archive gets a name nothing holds yet.

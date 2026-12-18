@@ -8,7 +8,7 @@ import { collectComposerContextReferences } from "@n9tools/shared/composerContex
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import { t4Platform } from "../platform/native.ts";
+import { n9Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /**
@@ -46,7 +46,7 @@ let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function load() {
-  loading ??= t4Platform()
+  loading ??= n9Platform()
     .readCacheFile(DRAFTS_FILE)
     .catch(() => undefined)
     .then((raw) => {
@@ -88,7 +88,7 @@ function scheduleSave() {
                 ],
           ),
         );
-        return t4Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
+        return n9Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
       })
       // A failed write leaves the draft in memory; the next edit writes again.
       .catch(() => undefined);

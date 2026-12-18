@@ -43,7 +43,7 @@ const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Servic
         port: TEST_SERVER_PORT,
       } satisfies ServerConfig.ServerConfig["Service"];
     }),
-  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-auth-server-test-" })));
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-auth-server-test-" })));
 
 const layerEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
   EnvironmentAuth.layer.pipe(
@@ -112,12 +112,12 @@ const requestMetadata = {
   ipAddress: "192.168.1.23",
 };
 
-// oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-captured auth service off the test layer.
+// oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-captured auth service off the test layer.
 const runEffect = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 const runEffectWithClock =
   (clock: Clock.Clock) =>
   <A, E>(effect: Effect.Effect<A, E>) =>
-    // oxlint-disable-next-line t4code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-captured auth service with the test clock.
+    // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each case runs the already-captured auth service with the test clock.
     Effect.runPromise(Effect.provideService(effect, Clock.Clock, clock));
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
@@ -188,7 +188,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const sessions = yield* SessionStore.SessionStore;
         const bearer = yield* serverAuth.issueSession();
         const verified = yield* serverAuth.authenticateHttpRequest({
-          cookies: { [sessions.legacyCookieName ?? "t4_session"]: "stale" },
+          cookies: { [sessions.legacyCookieName ?? "n9_session"]: "stale" },
           headers: { authorization: `Bearer ${bearer.token}` },
         } as never);
 
@@ -472,7 +472,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const day = 24 * 60 * 60 * 1000;
         const issue = (peerLink: boolean) =>
           serverAuth.issueMcpClientSession({
-            label: peerLink ? "T4 · A" : "ChatGPT",
+            label: peerLink ? "N9 · A" : "ChatGPT",
             access: "auto",
             peerLink,
             client: requestMetadata,
@@ -1111,7 +1111,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           origin: "https://box.tail1234.ts.net",
           "x-forwarded-host": "box.tail1234.ts.net",
         });
-        yield* upgrade({ origin: "t4code://app" });
+        yield* upgrade({ origin: "n9code://app" });
         yield* upgrade({ origin: "http://localhost:5733" });
         expect((yield* upgrade({})).sessionId).toBe(sessionId);
 
@@ -1443,7 +1443,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         })),
       fc
         .tuple(
-          fc.constantFrom("box.example.ts.net", "t3code.dev", "app.t4.codes", "203.0.113.7"),
+          fc.constantFrom("box.example.ts.net", "n9code.dev", "app.n9.codes", "203.0.113.7"),
           fc.integer({ min: 1, max: 65_535 }),
         )
         .map(([hostname, port]) => ({

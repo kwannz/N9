@@ -520,7 +520,7 @@ test("resolves wire and client wire artifacts without selecting unused server ba
       },
     },
     context: {
-      repo: { owner: "pingdotgg", repo: "t4code" },
+      repo: { owner: "pingdotgg", repo: "n9code" },
       payload: {
         workflow_run: {
           id: 2,
@@ -561,7 +561,7 @@ test("preserves a fuller same-SHA comment when a partial rerun produces fewer or
           {
             id: 9,
             user: { login: "github-actions[bot]" },
-            body: `<!-- t4-thread-transfer-report -->\n<!-- t4-thread-transfer-result-sha:${sha} -->\n<!-- t4-thread-transfer-coverage:${sha}:${existingBits} -->`,
+            body: `<!-- n9-thread-transfer-report -->\n<!-- n9-thread-transfer-result-sha:${sha} -->\n<!-- n9-thread-transfer-coverage:${sha}:${existingBits} -->`,
           },
         ],
         rest: {
@@ -579,7 +579,7 @@ test("preserves a fuller same-SHA comment when a partial rerun produces fewer or
           },
         },
       },
-      { repo: { owner: "pingdotgg", repo: "t4code" } },
+      { repo: { owner: "pingdotgg", repo: "n9code" } },
       { info: () => {} },
       5350,
       sha,

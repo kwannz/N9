@@ -37,7 +37,7 @@ const layerTest = () =>
   ServerSecretStore.layer.pipe(
     Layer.provide(
       ServerConfig.layerTest(process.cwd(), {
-        prefix: "t4-cloud-cli-state-test-",
+        prefix: "n9-cloud-cli-state-test-",
       }),
     ),
   );

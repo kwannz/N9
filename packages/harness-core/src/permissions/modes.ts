@@ -2,16 +2,16 @@
 // 边界：纯数据与纯函数，不读环境变量、不依赖 Pi 类型。
 // 不变量：auto 与未知值一律归为 approval-required（fail closed）；排序越靠后自主权越大。
 
-export type T4HarnessRuntimeMode = "approval-required" | "auto-accept-edits" | "full-access";
+export type N9HarnessRuntimeMode = "approval-required" | "auto-accept-edits" | "full-access";
 
 /** 对外提供的模式集合；刻意不含 auto（P23）。 */
-export const T4_HARNESS_RUNTIME_MODES: ReadonlyArray<T4HarnessRuntimeMode> = [
+export const N9_HARNESS_RUNTIME_MODES: ReadonlyArray<N9HarnessRuntimeMode> = [
   "approval-required",
   "auto-accept-edits",
   "full-access",
 ];
 
-const MODE_RANK: Record<T4HarnessRuntimeMode, number> = {
+const MODE_RANK: Record<N9HarnessRuntimeMode, number> = {
   "approval-required": 0,
   "auto-accept-edits": 1,
   "full-access": 2,
@@ -21,18 +21,18 @@ const MODE_RANK: Record<T4HarnessRuntimeMode, number> = {
  * 线程模式与托管上限都走这里。Pi 把 `auto` 当审批模式，但 N9 Harness 不提供 auto；
  * 未知值同样降为 approval-required，避免拼写错误变成放行。
  */
-export function normalizeT4HarnessRuntimeMode(
+export function normalizeN9HarnessRuntimeMode(
   value: string | null | undefined,
-): T4HarnessRuntimeMode {
+): N9HarnessRuntimeMode {
   return value === "auto-accept-edits" || value === "full-access" ? value : "approval-required";
 }
 
 /** 两个模式中更严格的一个；用于把托管上限压在线程模式之上。 */
-export function stricterT4HarnessRuntimeMode(
+export function stricterN9HarnessRuntimeMode(
   left: string | null | undefined,
   right: string | null | undefined,
-): T4HarnessRuntimeMode {
-  const a = normalizeT4HarnessRuntimeMode(left);
-  const b = right === undefined || right === null ? a : normalizeT4HarnessRuntimeMode(right);
+): N9HarnessRuntimeMode {
+  const a = normalizeN9HarnessRuntimeMode(left);
+  const b = right === undefined || right === null ? a : normalizeN9HarnessRuntimeMode(right);
   return MODE_RANK[a] <= MODE_RANK[b] ? a : b;
 }

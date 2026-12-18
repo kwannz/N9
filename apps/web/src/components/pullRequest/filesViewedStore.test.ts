@@ -16,7 +16,7 @@ import {
 
 const reference = (number: number): PullRequestRef => ({
   projectId: ProjectId.make("project"),
-  repository: "t4/code",
+  repository: "n9/code",
   number,
 });
 

@@ -3,10 +3,10 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type { AcpSessionModeState } from "./runtimeModel.ts";
 
-export const ACP_SESSION_MODE_OPTION_ID = "_t4/session-mode";
+export const ACP_SESSION_MODE_OPTION_ID = "_n9/session-mode";
 
 /** Encodes a valid empty ACP choice as a non-empty N9 ID; map back before applying. */
-export const ACP_EMPTY_OPTION_VALUE = "_t4/empty";
+export const ACP_EMPTY_OPTION_VALUE = "_n9/empty";
 
 const MAX_OPTION_DESCRIPTORS = 16;
 const MAX_OPTION_CHOICES = 64;

@@ -121,7 +121,7 @@ describe("linkCreatedPullRequest", () => {
         result: prResult({
           status: "created",
           number: 42,
-          url: "https://github.com/t4tools/t4code/pull/42",
+          url: "https://github.com/n9tools/n9code/pull/42",
         }),
         cwd: "/work/project",
         commandId,
@@ -136,16 +136,16 @@ describe("linkCreatedPullRequest", () => {
 
       expect(
         (yield* Ref.get(commands)).map((command) => "repository" in command && command.repository),
-      ).toEqual(["t4tools/t4code", "platform/tracked"]);
+      ).toEqual(["n9tools/n9code", "platform/tracked"]);
       expect((yield* Ref.get(commands)).slice(0, 1)).toEqual([
         {
           type: "thread.pull-request.link",
           commandId: "server:pr-created-link:test",
           threadId: THREAD_ID,
           host: "github.com",
-          repository: "t4tools/t4code",
+          repository: "n9tools/n9code",
           number: 42,
-          url: "https://github.com/t4tools/t4code/pull/42",
+          url: "https://github.com/n9tools/n9code/pull/42",
           source: "created",
         },
       ]);

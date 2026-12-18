@@ -217,9 +217,15 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const platform = yield* HostProcess.Platform;
   const scope = yield* Effect.scope;
 
+  const spawnFailed = (cause: unknown) =>
+    new PiRpcError({
+      operation: "spawn",
+      detail: `could not start \`${options.command}\`. Install Pi with \`npm install -g --ignore-scripts @earendil-works/pi-coding-agent\` and make sure it is on the server's PATH, or set the instance's binary path`,
+      cause,
+    });
   const spawnCommand = yield* resolveSpawnCommand(options.command, [...options.args], {
     env: options.env,
-  }).pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
+  }).pipe(Effect.mapError(spawnFailed));
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
@@ -232,7 +238,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         stdin: { stream: "pipe", endOnDone: false },
       }),
     )
-    .pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
+    .pipe(Effect.mapError(spawnFailed));
 
   let childExited = false;
   let diagnosingStdoutClose = false;
@@ -449,7 +455,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     record: PiRpcRecord,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
-    const id = `t4-${nextRequestId++}`;
+    const id = `n9-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
     pendingRequests.set(id, { deferred });
     yield* send({ ...record, id }).pipe(

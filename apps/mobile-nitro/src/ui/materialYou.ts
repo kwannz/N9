@@ -5,7 +5,7 @@ import {
 } from "@n9tools/shared/mobileTheme";
 import { Platform } from "nitro-ui-core";
 
-import { t4Platform } from "../platform/native.ts";
+import { n9Platform } from "../platform/native.ts";
 
 export interface MaterialYouPalette {
   readonly primary: string;
@@ -41,7 +41,7 @@ export interface MaterialYouPalettes {
 export function isSystemColorsAvailable(): boolean {
   if (Platform.OS !== "android") return false;
   try {
-    return t4Platform().isSystemColorsAvailable();
+    return n9Platform().isSystemColorsAvailable();
   } catch {
     return false;
   }
@@ -50,7 +50,7 @@ export function isSystemColorsAvailable(): boolean {
 export function readSystemColorPalettes(): MaterialYouPalettes | null {
   if (!isSystemColorsAvailable()) return null;
   try {
-    const raw = t4Platform().getSystemColorPalettesJson();
+    const raw = n9Platform().getSystemColorPalettesJson();
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<MaterialYouPalettes>;
     if (!parsed.light || !parsed.dark) return null;

@@ -20,7 +20,6 @@ interface EarlyDesktopSettingsInput {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly readFileString: (path: string) => string;
-  readonly pathExists?: (path: string) => boolean;
 }
 
 type EarlyLinuxElectronOptionsInput = EarlyDesktopSettingsInput;
@@ -52,18 +51,17 @@ const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
 function resolveEarlyDesktopSettingsPath(
   input: Omit<EarlyDesktopSettingsInput, "readFileString">,
 ): string {
-  const t4Home = Option.fromUndefinedOr(input.env.T4CODE_HOME);
+  const n9Home = Option.fromUndefinedOr(input.env.N9CODE_HOME);
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
-    t4Home,
-    ...(input.pathExists ? { pathExists: input.pathExists } : {}),
+    n9Home,
   });
   const stateDir = resolveDesktopStateDir({
     baseDir,
     isDevelopment: isDevelopmentEnvironment(input.env),
     joinPath: input.joinPath,
-    t4Home,
+    n9Home,
   });
   return input.joinPath(stateDir, "desktop-settings.json");
 }

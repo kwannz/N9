@@ -4,16 +4,16 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 
-import { t4Platform, toArrayBuffer } from "./native.ts";
+import { n9Platform, toArrayBuffer } from "./native.ts";
 
 const digest = (algorithm: Digest.Algorithm, data: Uint8Array) =>
-  Effect.sync(() => new Uint8Array(t4Platform().digest(algorithm.name, toArrayBuffer(data))));
+  Effect.sync(() => new Uint8Array(n9Platform().digest(algorithm.name, toArrayBuffer(data))));
 
 // Hermes has no WebCrypto here, so Effect's WebCrypto layers cannot back these services.
 export const layer = Layer.mergeAll(
   Layer.succeed(
     SecureRandom.SecureRandom,
-    SecureRandom.make((length) => new Uint8Array(t4Platform().randomBytes(length))),
+    SecureRandom.make((length) => new Uint8Array(n9Platform().randomBytes(length))),
   ),
   Layer.succeed(
     Digest.Digest,

@@ -92,7 +92,7 @@ export class Device {
 
   /** Leases a device for the pose; `open` waits in the pool's queue while every match is busy. */
   static async lease(pose: Pose, pool: Pool, runId: string): Promise<Device> {
-    const device = new Device(pose, `t4-e2e-${runId}-${pose.id}`, pool);
+    const device = new Device(pose, `n9-e2e-${runId}-${pose.id}`, pool);
     await device.agent(["connect", "proxy", "--daemon-base-url", pool.agentDeviceUrl]);
     await device.agent(
       [
@@ -181,7 +181,7 @@ export class Device {
       [
         "open",
         BUNDLE_ID,
-        `t4code-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
+        `n9code-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
         // A real keyboard, so the layout under it is what people see.
         ...(this.pose.platform === "android" ? ["--no-test-ime"] : []),
       ],

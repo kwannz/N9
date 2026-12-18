@@ -46,7 +46,7 @@ const thread = (
 it("reports custom models as custom:<driver> and never instance names", () => {
   expect(
     agentToolProperties({
-      tool: "t4_thread_send",
+      tool: "n9_thread_send",
       providers,
       caller: thread("claudeAgent", "my-private-finetune"),
       targets: [thread("opencode", "ollama/acme-internal"), thread("removed-instance", "gpt-5.5")],
@@ -101,8 +101,8 @@ it("reports only identifier-shaped failure codes and known delivery values", () 
     outcome: "error",
     errorCode: "exception",
   });
-  expect(handoffSettings("t4_thread_send", {}, { delivery: "queued" })).toEqual({
+  expect(handoffSettings("n9_thread_send", {}, { delivery: "queued" })).toEqual({
     delivery: "queued",
   });
-  expect(handoffSettings("t4_thread_send", {}, { delivery: "/Users/julius" })).toEqual({});
+  expect(handoffSettings("n9_thread_send", {}, { delivery: "/Users/julius" })).toEqual({});
 });

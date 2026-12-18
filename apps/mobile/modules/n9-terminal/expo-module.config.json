@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["N9TerminalModule"],
+    "podspecPath": "N9TerminalNative.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.n9terminal.N9TerminalModule"]
+  }
+}

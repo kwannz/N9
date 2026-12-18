@@ -21,7 +21,7 @@ const withHome = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-global-instructions-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-global-instructions-" });
     const service = yield* GlobalInstructions.make();
     return yield* body({ home, service }).pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),

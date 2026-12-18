@@ -192,7 +192,7 @@ import FilePreviewPanel from "./FilePreviewPanel";
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t4code.fileExplorerOpen", "t4code.renderMarkdown"];
+  const keys = ["n9code.fileExplorerOpen", "n9code.renderMarkdown"];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
@@ -538,7 +538,7 @@ describe("source file scroll", () => {
       expectedIncludedLine,
     }) => {
       using _settings = setup();
-      localStorage.setItem("t4code.renderMarkdown", "false");
+      localStorage.setItem("n9code.renderMarkdown", "false");
       const style = document.createElement("style");
       style.textContent = appCss;
       document.head.append(style);
@@ -733,7 +733,7 @@ describe("workspace document previews", () => {
 describe("workspace image previews", () => {
   it("keeps an unchanged image loaded across commands and reloads it on refresh", async () => {
     using _settings = setup();
-    localStorage.setItem("t4code.fileExplorerOpen", "true");
+    localStorage.setItem("n9code.fileExplorerOpen", "true");
     state.assetUrl = {
       _tag: "Success",
       url: "/favicon-16x16.png",
@@ -787,7 +787,7 @@ describe("workspace browser preview refresh", () => {
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
     using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
-    localStorage.setItem("t4code.fileExplorerOpen", "true");
+    localStorage.setItem("n9code.fileExplorerOpen", "true");
     const isPdf = relativePath.endsWith(".pdf");
     const mediaType = isPdf ? "application/pdf" : "text/html";
     const v1Url = `data:${mediaType},v1`;

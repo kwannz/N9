@@ -13,19 +13,19 @@ const kindOf = (url: string) => sourceControlClients.parseChangeRequestUrl(url)?
 
 describe("sourceControlClients.parseChangeRequestUrl", () => {
   it("reads a GitHub pull request, lower-casing the repository", () => {
-    expect(parse("https://github.com/T4Tools/T4Code/pull/123")).toEqual({
+    expect(parse("https://github.com/N9Tools/N9Code/pull/123")).toEqual({
       host: "github.com",
-      repository: "t4tools/t4code",
+      repository: "n9tools/n9code",
       number: 123,
     });
   });
 
   it("reads a GitCafe pull request at its canonical /pull/ path and the older /pulls/ path", () => {
     for (const path of ["pull", "pulls"]) {
-      const url = `https://git.cafe/PingDotGG/T4Code/${path}/23897`;
+      const url = `https://git.cafe/PingDotGG/N9Code/${path}/23897`;
       expect(parse(url), path).toEqual({
         host: "git.cafe",
-        repository: "pingdotgg/t4code",
+        repository: "pingdotgg/n9code",
         number: 23897,
       });
       expect(kindOf(url), path).toBe("gitcafe");
@@ -73,9 +73,9 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
   });
 
   it("reads a GitLab merge request on any host, nested groups and all", () => {
-    expect(parse("https://gitlab.com/t4tools/platform/t4code/-/merge_requests/42")).toEqual({
+    expect(parse("https://gitlab.com/n9tools/platform/n9code/-/merge_requests/42")).toEqual({
       host: "gitlab.com",
-      repository: "t4tools/platform/t4code",
+      repository: "n9tools/platform/n9code",
       number: 42,
     });
     expect(parse("https://code.acme.test/team/project/-/merge_requests/9")).toEqual({
@@ -103,41 +103,41 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
       repository: "workspace/repo",
       number: 5,
     });
-    expect(parse("https://dev.azure.com/acme/platform/_git/t4code/pullrequest/17")).toEqual({
+    expect(parse("https://dev.azure.com/acme/platform/_git/n9code/pullrequest/17")).toEqual({
       host: "dev.azure.com",
-      repository: "acme/platform/_git/t4code",
+      repository: "acme/platform/_git/n9code",
       number: 17,
     });
-    expect(parse("https://acme.visualstudio.com/platform/_git/t4code/pullrequest/17")).toEqual({
+    expect(parse("https://acme.visualstudio.com/platform/_git/n9code/pullrequest/17")).toEqual({
       host: "acme.visualstudio.com",
-      repository: "platform/_git/t4code",
+      repository: "platform/_git/n9code",
       number: 17,
     });
   });
 
   it("survives trailing segments, a trailing slash and a query string", () => {
-    expect(parse("https://github.com/t4tools/t4code/pull/123/files?w=1")).toEqual({
+    expect(parse("https://github.com/n9tools/n9code/pull/123/files?w=1")).toEqual({
       host: "github.com",
-      repository: "t4tools/t4code",
+      repository: "n9tools/n9code",
       number: 123,
     });
-    expect(parse("https://github.com/t4tools/t4code/pull/123/")).toEqual({
+    expect(parse("https://github.com/n9tools/n9code/pull/123/")).toEqual({
       host: "github.com",
-      repository: "t4tools/t4code",
+      repository: "n9tools/n9code",
       number: 123,
     });
   });
 
   it("claims nothing it cannot be sure of", () => {
     for (const link of [
-      "https://github.com/t4tools/t4code/issues/123",
-      "https://git.cafe/pingdotgg/t4code/issues/23897",
-      "https://git.cafe/pingdotgg/t4code/pull/abc",
-      "https://git.cafe/pingdotgg/t4code",
-      "https://github.com/t4tools/t4code/commit/0a1b2c3",
-      "https://github.com/t4tools/t4code",
-      "https://github.com/t4tools/t4code/pull/abc",
-      "https://gitlab.com/t4tools/t4code/-/issues/12",
+      "https://github.com/n9tools/n9code/issues/123",
+      "https://git.cafe/pingdotgg/n9code/issues/23897",
+      "https://git.cafe/pingdotgg/n9code/pull/abc",
+      "https://git.cafe/pingdotgg/n9code",
+      "https://github.com/n9tools/n9code/commit/0a1b2c3",
+      "https://github.com/n9tools/n9code",
+      "https://github.com/n9tools/n9code/pull/abc",
+      "https://gitlab.com/n9tools/n9code/-/issues/12",
       "https://blog.example.test/2026/updates/archive/pull/3",
       "https://scm.example.test/tfs/Collection/Project/_git/Repo",
       "https://scm.example.test/tfs/Collection/Project/pullrequest/123",
@@ -145,7 +145,7 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
       "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/0",
       "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/9007199254740992",
       "ftp://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/123",
-      "javascript:alert(1)//github.com/t4tools/t4code/pull/1",
+      "javascript:alert(1)//github.com/n9tools/n9code/pull/1",
       "not a url",
     ]) {
       expect(parse(link), link).toBeNull();
@@ -154,13 +154,13 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
 });
 
 describe("sourceControlClients.isSameChangeRequest", () => {
-  const linked = "https://github.com/pingdotgg/t4code/pull/42";
+  const linked = "https://github.com/pingdotgg/n9code/pull/42";
 
   it("matches the same pull request whatever its case or trailing path", () => {
     expect(
       sourceControlClients.isSameChangeRequest(
         linked,
-        "https://github.com/PingDotGG/T4Code/pull/42/files",
+        "https://github.com/PingDotGG/N9Code/pull/42/files",
       ),
     ).toBe(true);
   });
@@ -189,11 +189,11 @@ describe("sourceControlClients.recognizeRemote", () => {
 describe("sourceControlClients repository keys", () => {
   // Persisted as `repositoryIdentity.canonicalKey` and in thread pull request keys.
   it.each([
-    ["git@github.com:T4Tools/T4Code.git", "github.com/t4tools/t4code"],
+    ["git@github.com:N9Tools/N9Code.git", "github.com/n9tools/n9code"],
     ["ssh://git@gitlab.company.com:2222/team/project.git", "gitlab.company.com/team/project"],
     [
-      "git@ssh.dev.azure.com:v3/T4Tools/Platform/T4Code",
-      "dev.azure.com/t4tools/platform/_git/t4code",
+      "git@ssh.dev.azure.com:v3/N9Tools/Platform/N9Code",
+      "dev.azure.com/n9tools/platform/_git/n9code",
     ],
   ])("keys %s as %s", (remote, key) => {
     expect(sourceControlClients.repositoryKeyFromRemote(remote)).toBe(key);

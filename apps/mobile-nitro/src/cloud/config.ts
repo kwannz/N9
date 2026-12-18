@@ -2,5 +2,5 @@
 // URL so request interception can parse it, but `.invalid` never resolves (RFC 6761).
 export const CLOUD_ENABLED = false;
 export const CLERK_PUBLISHABLE_KEY = "";
-export const CLERK_RELAY_JWT_TEMPLATE = "t4-relay";
+export const CLERK_RELAY_JWT_TEMPLATE = "n9-relay";
 export const RELAY_URL = "https://relay.invalid";

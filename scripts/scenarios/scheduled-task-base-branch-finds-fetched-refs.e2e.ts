@@ -3,15 +3,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { rpcClient, runPromise, test, WEB } from "./n9.ts";
 
 test(
   "An open scheduled-task branch picker finds newly fetched refs",
   WEB,
-  async ({ t4, app, screen }) => {
-    const project = await t4.project("demo");
+  async ({ n9, app, screen }) => {
+    const project = await n9.project("demo");
     const upstream = `${project}-upstream.git`;
     const updater = `${project}-updater`;
     const git = (...args: string[]) => run("git", args, { cwd: project });
@@ -34,7 +34,7 @@ test(
       ),
     );
 
-    await t4.open("/settings/scheduled-tasks");
+    await n9.open("/settings/scheduled-tasks");
     await screen.getByRole("button", "New task").click();
     await screen.getByRole("combobox", "Base branch").tap();
     const search = screen.getByPlaceholder("Search refs...");
@@ -45,7 +45,7 @@ test(
     // A second client viewing this project owns the server's background fetch.
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T4_HOME, app.baseUrl);
+        const client = yield* rpcClient(N9_HOME, app.baseUrl);
         yield* client["server.reportClientActivity"]({
           clientId: "second-project-view",
           clientKind: "web",

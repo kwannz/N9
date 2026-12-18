@@ -57,7 +57,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
   const models = AsyncResult.getOrElse(modelsResult, () => null)?.models ?? [];
   const downloading = requested !== null || models.some(isDownloading);
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- polls the environment's download progress while one runs
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- polls the environment's download progress while one runs
   useEffect(() => {
     if (!downloading) return;
     const timer = setInterval(refreshModels, 1_000);
@@ -153,7 +153,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
             "score",
             <T key="score">
               <Var>{languageLabel(code, locale)}</Var>{" "}
-              <Text className="font-t4-medium text-foreground">
+              <Text className="font-n9-medium text-foreground">
                 <Var>{score.grade}</Var>
               </Text>{" "}
               (<Var>{decimal.format(score.errorPercent)}</Var>% error)
@@ -166,7 +166,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
           [
             "speed",
             <>
-              <Text className="font-t4-medium text-foreground">
+              <Text className="font-n9-medium text-foreground">
                 {decimal.format(data.secondsPer30s.accelerated)} s
               </Text>{" "}
               / 30 s

@@ -39,7 +39,7 @@ export const AGENT_ACTIVITY_PUBLISH_RATE_LIMIT = { limit: 120, periodSeconds: 60
 export class AgentActivityPublishRateLimiter extends Context.Service<
   AgentActivityPublishRateLimiter,
   { readonly allow: (environmentId: string) => Effect.Effect<boolean> }
->()("t4code-relay/agentActivity/AgentActivityPublisher/AgentActivityPublishRateLimiter") {}
+>()("n9code-relay/agentActivity/AgentActivityPublisher/AgentActivityPublishRateLimiter") {}
 
 export class AgentActivityPublishRateLimited extends Schema.TaggedError<AgentActivityPublishRateLimited>()(
   "AgentActivityPublishRateLimited",
@@ -68,7 +68,7 @@ export class AgentActivityPublisher extends Context.Service<
       LiveActivities.LiveActivityIdleTargetListPersistenceError
     >;
   }
->()("t4code-relay/agentActivity/AgentActivityPublisher") {}
+>()("n9code-relay/agentActivity/AgentActivityPublisher") {}
 
 const make = Effect.gen(function* () {
   const rows = yield* AgentActivityRows.AgentActivityRows;

@@ -33,7 +33,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
-import * as T4ProjectFileLoader from "../project/T4ProjectFileLoader.ts";
+import * as N9ProjectFileLoader from "../project/N9ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
@@ -62,7 +62,7 @@ const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
 
 const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
-  prefix: "t4-asset-access-test-",
+  prefix: "n9-asset-access-test-",
 });
 const screenshotPng = new Uint8Array(24);
 screenshotPng.set([
@@ -83,7 +83,7 @@ const screenshotItem = {
   ordinal: 1,
   status: "completed" as const,
   title: null,
-  toolName: "mcp__t4-code__device_screenshot",
+  toolName: "mcp__n9-code__device_screenshot",
   input: { deviceId: "phone" },
   output: {
     content: [
@@ -158,7 +158,7 @@ const layerTest = Layer.mergeAll(
   WorkspacePaths.layer,
   ProjectFaviconResolver.layer.pipe(
     Layer.provide(WorkspacePaths.layer),
-    Layer.provide(T4ProjectFileLoader.layer),
+    Layer.provide(N9ProjectFileLoader.layer),
   ),
   NativeAppIconResolver.layer.pipe(Layer.provide(layerConfig)),
   AssetSigner.layer.pipe(
@@ -173,7 +173,7 @@ describe("AssetAccess", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-mcp-html-" });
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-mcp-html-" });
         const file = path.join(directory, "app.html");
         const limit = MCP_APP_MAX_HTML_BYTES + 128 * 1024;
         for (const size of [limit + 1, limit * 2]) {
@@ -240,8 +240,8 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-root-" });
-      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-outside-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-root-" });
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-outside-" });
       for (const [name, mimeType] of [
         ["screenshot.png", "image/png"],
         ["recording.mp4", "video/mp4"],
@@ -292,8 +292,8 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-download-root-" });
-      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t4-download-outside-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-download-root-" });
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "n9-download-outside-" });
       for (const name of [
         "data.csv",
         "report.docx",
@@ -364,7 +364,7 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-relative-" });
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-relative-" });
       const root = path.join(directory, "workspace");
       yield* fs.makeDirectory(root);
       for (const relativePath of ["screenshot.png", "../recording.mp4"]) {
@@ -390,7 +390,7 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-draft-media-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-draft-media-" });
       for (const [name, mimeType] of [
         ["video.mp4", "video/mp4"],
         ["audio.wav", "audio/wav"],
@@ -438,7 +438,7 @@ describe("AssetAccess", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-draft-boundary-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "n9-draft-boundary-" });
         const root = path.join(directory, "workspace");
         yield* fs.makeDirectory(root);
         for (const name of ["video.mp4", "audio.wav", "secret.txt"]) {
@@ -472,7 +472,7 @@ describe("AssetAccess", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-linked-folder-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "n9-linked-folder-" });
         const root = path.join(directory, "workspace");
         const outside = path.join(directory, "files");
         yield* fs.makeDirectory(root);
@@ -516,7 +516,7 @@ describe("AssetAccess", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-home-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-home-" });
         const home = path.join(directory, "var", "home", "alice");
         const filePath = path.join(home, "Downloads", "repro.mp4");
         yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
@@ -606,7 +606,7 @@ describe("AssetAccess", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-validation-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-validation-" });
         for (const name of ["report.md", "secret.txt", "secret.%70ng", "secret.png#private.txt"]) {
           const filePath = path.join(root, name);
           yield* fs.writeFileString(filePath, "not media");
@@ -644,7 +644,7 @@ describe("AssetAccess", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t4-link-" }));
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "n9-link-" }));
         yield* fs.writeFileString(path.join(root, "page.xhtml"), "<html/>");
         yield* fs.writeFileString(path.join(root, "real.pdf"), "%PDF-1.4");
         const link = path.join(root, "report.pdf");
@@ -687,7 +687,7 @@ describe("AssetAccess", () => {
       yield* fs.makeDirectory(config.secretsDir, { recursive: true });
       yield* fs.writeFile(stateFile, new Uint8Array(32).fill(7));
       yield* fs.writeFileString(config.dbPath, "SQLite format 3");
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-state-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-state-" });
       const alias = path.join(root, "alias");
       yield* fs.symlink(stateFile, alias);
       const threadId = ThreadId.make("thread-1");
@@ -735,7 +735,7 @@ describe("AssetAccess", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-symlink-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-symlink-" });
         const filePath = path.join(root, "actual.svg");
         const aliasPath = path.join(root, "alias.png");
         const replacementPath = path.join(root, "other.svg");
@@ -767,7 +767,7 @@ describe("AssetAccess", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-open-file-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-open-file-" });
         const filePath = path.join(root, "recording.mp4");
         const savedPath = path.join(root, "saved.mp4");
         const secretPath = path.join(root, "secret.txt");
@@ -804,7 +804,7 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-revision-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-revision-" });
       const filePath = path.join(root, "recording.mp4");
       yield* fs.writeFileString(filePath, "original");
       yield* Effect.promise(() => NodeFSP.utimes(filePath, 1_000, 1_000));
@@ -841,7 +841,7 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t4-media-replacement-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-media-replacement-" });
       const filePath = path.join(root, "recording.mp4");
       yield* fs.writeFileString(filePath, "original");
       const input = {
@@ -950,7 +950,7 @@ describe("AssetAccess", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-asset-workspace-",
+        prefix: "n9-asset-workspace-",
       });
       const htmlPath = path.join(root, "report.html");
       const cssPath = path.join(root, "report.css");
@@ -1085,7 +1085,7 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-asset-revision-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-asset-revision-" });
       const pages = path.join(root, "pages");
       yield* fileSystem.makeDirectory(pages);
       // Coarse kernel clocks can stamp two quick same-size writes alike, so each edit gets its own mtime.
@@ -1182,10 +1182,10 @@ describe("AssetAccess", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-asset-root-",
+        prefix: "n9-asset-root-",
       });
       const outside = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-asset-outside-",
+        prefix: "n9-asset-outside-",
       });
       const htmlPath = path.join(outside, "report.html");
       yield* fileSystem.writeFileString(htmlPath, "<p>outside</p>");
@@ -1215,7 +1215,7 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-asset-deep-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-asset-deep-" });
       const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
       yield* fileSystem.makeDirectory(directory, { recursive: true });
       const filePath = path.join(directory, "diagram.png");
@@ -1233,7 +1233,7 @@ describe("AssetAccess", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-asset-image-workspace-",
+        prefix: "n9-asset-image-workspace-",
       });
       const assetsDirectory = path.join(root, "assets");
       yield* fileSystem.makeDirectory(assetsDirectory, { recursive: true });
@@ -1465,7 +1465,7 @@ describe("AssetAccess", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4-asset-favicon-",
+        prefix: "n9-asset-favicon-",
       });
       const faviconPath = path.join(root, "favicon.svg");
       const initialFavicon = "<svg>a</svg>";
@@ -1978,7 +1978,7 @@ describe("AssetAccess", () => {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const workspaceRoot = yield* fs.makeTempDirectoryScoped({
-            prefix: "t4-asset-preview-dep-",
+            prefix: "n9-asset-preview-dep-",
           });
           const htmlPath = path.join(workspaceRoot, "report.html");
           const cssPath = path.join(workspaceRoot, "report.css");

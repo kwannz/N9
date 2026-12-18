@@ -8,6 +8,7 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  GATEWAY_ACCOUNT_IDS,
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
   type ProviderAuthResponse,
@@ -47,7 +48,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { LocalAgentsDetected, ProviderInstanceSwitches } from "./LocalAgentsDetected";
 import { BerserkAccountSection } from "./BerserkAccountSection";
-import { NoexpAccountSection } from "./NoexpAccountSection";
+import { GatewayAccountSection } from "./NoexpAccountSection";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
@@ -140,7 +141,9 @@ function EnvironmentProviders({
         />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
-      <NoexpAccountSection environment={environment} />
+      {GATEWAY_ACCOUNT_IDS.map((gateway) => (
+        <GatewayAccountSection key={gateway} environment={environment} gateway={gateway} />
+      ))}
       <BerserkAccountSection environment={environment} />
     </>
   );

@@ -43,7 +43,7 @@ export function ChatGptUsageSummary({
           className="min-h-11 justify-center"
           onPress={() => void tryOpenExternalUrl(usage.url)}
         >
-          <Text className="text-sm font-t4-medium text-primary">
+          <Text className="text-sm font-n9-medium text-primary">
             <T>Manage usage</T>
           </Text>
         </Pressable>

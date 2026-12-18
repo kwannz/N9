@@ -55,22 +55,22 @@ function runRelay() {
     frameLoaded: () => listeners.get("frame:load")!({}),
     // The native view posts host messages to the page as events from the page itself.
     toApp: (message: unknown) =>
-      listeners.get("message")!({ source: page, data: { t4Host: message }, ports: [] }),
+      listeners.get("message")!({ source: page, data: { n9Host: message }, ports: [] }),
   };
 }
 
 it("relays nothing for a frame whose document did not hand over a port", () => {
   const relay = runRelay();
   relay.fromFrame(REQUEST);
-  expect(relay.relayed).toEqual([{ t4: "unlinked" }]);
+  expect(relay.relayed).toEqual([{ n9: "unlinked" }]);
 
   // The frame's next page gets the same window, and nothing more.
   relay.frameLoaded();
   relay.fromFrame({ ...REQUEST, id: 2 });
-  relay.fromFrame({ t4: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [makePort()]);
+  relay.fromFrame({ n9: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [makePort()]);
   relay.fromFrame({ ...REQUEST, id: 3 });
   relay.toApp({ jsonrpc: "2.0", id: 1, result: {} });
-  expect(relay.relayed).toEqual([{ t4: "unlinked" }]);
+  expect(relay.relayed).toEqual([{ n9: "unlinked" }]);
   expect(relay.toFrameWindow).toEqual([]);
 });
 
@@ -87,9 +87,9 @@ function makePort(toPort: Array<unknown> = []) {
 it("closes an unverified port and does not establish a bridge", () => {
   const relay = runRelay();
   const port = makePort();
-  relay.fromFrame({ t4: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" }, [port]);
+  relay.fromFrame({ n9: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" }, [port]);
   expect(port.close).toHaveBeenCalledOnce();
-  expect(relay.relayed).toEqual([{ t4: "unlinked" }]);
+  expect(relay.relayed).toEqual([{ n9: "unlinked" }]);
 });
 
 it("reports a loaded document that sends no bootstrap", () => {
@@ -98,7 +98,7 @@ it("reports a loaded document that sends no bootstrap", () => {
     const relay = runRelay();
     relay.frameLoaded();
     vi.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);
-    expect(relay.relayed).toEqual([{ t4: "unlinked" }]);
+    expect(relay.relayed).toEqual([{ n9: "unlinked" }]);
   } finally {
     vi.useRealTimers();
   }
@@ -108,7 +108,7 @@ it("relays confirmed messages only while the document is live", () => {
   const relay = runRelay();
   const toPort: Array<unknown> = [];
   const port = makePort(toPort);
-  relay.fromFrame({ t4: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [port]);
+  relay.fromFrame({ n9: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [port]);
   relay.fromFrame(REQUEST);
   expect(relay.relayed).toEqual([]);
   expect(toPort).toEqual([{ alive: 0 }]);
@@ -119,8 +119,8 @@ it("relays confirmed messages only while the document is live", () => {
   relay.toApp({ jsonrpc: "2.0", id: 1, result: {} });
   expect(toPort[1]).toEqual({ message: { jsonrpc: "2.0", id: 1, result: {} }, origin: "null" });
 
-  // A frame cannot pose as the host: its `t4Host` is an app message awaiting confirmation.
-  relay.fromFrame({ t4Host: { jsonrpc: "2.0", id: 2, result: {} } });
+  // A frame cannot pose as the host: its `n9Host` is an app message awaiting confirmation.
+  relay.fromFrame({ n9Host: { jsonrpc: "2.0", id: 2, result: {} } });
   expect(toPort[2]).toEqual({ alive: 1 });
 
   const fromPort = port.onmessage!;
@@ -129,7 +129,7 @@ it("relays confirmed messages only while the document is live", () => {
   fromPort({ data: { alive: 2 } });
   relay.toApp({ jsonrpc: "2.0", id: 1, result: {} });
   expect(port.close).toHaveBeenCalledOnce();
-  expect(relay.relayed).toEqual([REQUEST, { t4: "navigated" }]);
+  expect(relay.relayed).toEqual([REQUEST, { n9: "navigated" }]);
   expect(toPort).toHaveLength(4);
   expect(relay.toFrameWindow).toEqual([]);
 });

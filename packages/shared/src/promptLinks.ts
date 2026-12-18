@@ -232,7 +232,7 @@ export function buildNewThreadLink(input: {
 
 /**
  * A link anyone can open to `webPath` on `origin` (the hosted app by default). Desktop serves its
- * page from `t4code://app`, which no recipient can open, so a non-web origin gets the `n9://` app
+ * page from `n9code://app`, which no recipient can open, so a non-web origin gets the `n9://` app
  * link to `appPath` instead: the app's in-app path, which differs from the web path for threads.
  */
 export function shareableAppLink(
@@ -244,11 +244,11 @@ export function shareableAppLink(
   if (base?.protocol === "https:" || base?.protocol === "http:") {
     return new URL(webPath, base).toString();
   }
-  // A dev desktop build (`t4code-dev://app`) registers `n9-dev`; its links must reopen the dev app.
-  return promptLinkDeepLink(appPath, base?.protocol === "t4code-dev:" ? "n9-dev" : "n9");
+  // A dev desktop build (`n9code-dev://app`) registers `n9-dev`; its links must reopen the dev app.
+  return promptLinkDeepLink(appPath, base?.protocol === "n9code-dev:" ? "n9-dev" : "n9");
 }
 
-const APP_SCHEME = /^(?:n9|t4code)(?:-[a-z]+)?:$/;
+const APP_SCHEME = /^(?:n9|n9code)(?:-[a-z]+)?:$/;
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
 
 export function promptLinkAppPath(
@@ -275,7 +275,7 @@ export function promptLinkAppPath(
   return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
 }
 
-export function promptLinkDeepLink(appPath: string, scheme = "t4code"): string {
+export function promptLinkDeepLink(appPath: string, scheme = "n9code"): string {
   const url = new URL(appPath, "https://app.invalid");
   const host = url.pathname === "/new" ? "new" : `threads${url.pathname}`;
   return `${scheme}://${host}${url.search}`;

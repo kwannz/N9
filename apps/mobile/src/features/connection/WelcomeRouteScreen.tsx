@@ -26,7 +26,7 @@ export function WelcomeRouteScreen() {
     (catalog) => catalog.entries.size > 0,
   );
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- Clerk and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- Clerk and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.
   useEffect(() => {
     if (focused) {
       if (isSignedIn || paired) navigation.goBack();
@@ -66,7 +66,7 @@ export function WelcomeRouteScreen() {
         <WelcomeIntro>
           <Text
             accessibilityRole="header"
-            className="text-center font-t4-bold text-white"
+            className="text-center font-n9-bold text-white"
             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25 }}
           >
             {gt`Welcome to ${{ product: "N9" }}`}
@@ -83,7 +83,7 @@ export function WelcomeRouteScreen() {
             onPress={() => navigation.navigate("SettingsAuth")}
             className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] bg-white px-4 py-3 active:opacity-75"
           >
-            <Text className="shrink text-center font-t4-bold text-black" style={{ fontSize: 17 }}>
+            <Text className="shrink text-center font-n9-bold text-black" style={{ fontSize: 17 }}>
               {signIn}
             </Text>
             <SymbolView name="arrow.right" size={17} weight="semibold" tintColor="#000000" />

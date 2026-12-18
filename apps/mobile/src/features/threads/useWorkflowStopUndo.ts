@@ -54,7 +54,7 @@ export function useWorkflowStopUndo(props: {
     subagentId: props.subagentId,
     stop: stopRun,
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 卸载清理要停的是最新一次的环境/线程/子代理
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 卸载清理要停的是最新一次的环境/线程/子代理
   useEffect(() => {
     stopInput.current = {
       environmentId: props.environmentId,
@@ -69,7 +69,7 @@ export function useWorkflowStopUndo(props: {
     clearTimeout(timer.current);
     timer.current = null;
   };
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 3.5s 宽限期计时器是外部资源，卸载时必须撤掉
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 3.5s 宽限期计时器是外部资源，卸载时必须撤掉
   useEffect(
     () => () => {
       if (timer.current !== null) {

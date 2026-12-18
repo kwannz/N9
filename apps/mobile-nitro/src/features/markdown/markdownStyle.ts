@@ -25,7 +25,7 @@ const TRANSPARENT = "#00000000";
 const HAIRLINE = 1 / 3;
 // apps/mobile's "mention" chip accent, the color file links take.
 const FILE_LINK_ACCENT = "#0096af";
-// Bundled with the T4Markdown module (scripts/vendor.sh copies apps/mobile's link icons).
+// Bundled with the N9Markdown module (scripts/vendor.sh copies apps/mobile's link icons).
 const LINK_ICON_KINDS = new Set([
   "azure-devops",
   "bitbucket",

@@ -88,7 +88,7 @@ describe("mergeProviderInstanceEnvironment", () => {
       }),
   );
 
-  const appDir = "/tmp/.mount_T4-CodXXXX";
+  const appDir = "/tmp/.mount_N9-CodXXXX";
   const systemLibraryPath = "/home/ada/lib:/home/ada/.local/lib";
   it.effect.each([
     {
@@ -108,9 +108,9 @@ describe("mergeProviderInstanceEnvironment", () => {
     ({ environment, libraryPath, keptLibraryPath }) =>
       Effect.gen(function* () {
         const merged = yield* mergeProviderInstanceEnvironment(environment, {
-          APPIMAGE: "/home/ada/T4-Code.AppImage",
+          APPIMAGE: "/home/ada/N9-Code.AppImage",
           APPDIR: appDir,
-          ARGV0: "/home/ada/T4-Code.AppImage",
+          ARGV0: "/home/ada/N9-Code.AppImage",
           OWD: "/home/ada",
           PATH: `${appDir}:${appDir}/usr/sbin::/usr/bin`,
           LD_LIBRARY_PATH: libraryPath,
@@ -130,9 +130,9 @@ describe("mergeProviderInstanceEnvironment", () => {
   it.live("keeps the AppImage runtime out of a spawn that extends the server's environment", () =>
     Effect.gen(function* () {
       const runtime = {
-        APPIMAGE: "/home/ada/T4-Code.AppImage",
+        APPIMAGE: "/home/ada/N9-Code.AppImage",
         APPDIR: appDir,
-        ARGV0: "/home/ada/T4-Code.AppImage",
+        ARGV0: "/home/ada/N9-Code.AppImage",
         OWD: "/home/ada",
         LD_LIBRARY_PATH: `${appDir}/usr/lib`,
       };

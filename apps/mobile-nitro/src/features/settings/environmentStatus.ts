@@ -13,7 +13,7 @@ import type { SupervisorConnectionState } from "@n9tools/client-runtime/connecti
 import { AsyncResult } from "effect/reactivity";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 
 import type { Theme } from "../../ui/theme.ts";
 
@@ -69,7 +69,7 @@ export function connectionDiagnosis(
       hostLabel: presentation.entry.target.label,
       state,
       via: relayOnly ? "relay" : "direct",
-      clientVersion: t4Platform().appVersion(),
+      clientVersion: n9Platform().appVersion(),
       serverVersion: presentation.serverConfig?.environment.serverVersion,
     },
     resolve,

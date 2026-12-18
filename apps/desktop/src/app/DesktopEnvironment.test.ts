@@ -16,9 +16,9 @@ const defaultInput = {
   platform: "darwin",
   processArch: "arm64",
   appVersion: "0.0.22",
-  appPath: "/Applications/T4.app/Contents/Resources/app.asar",
+  appPath: "/Applications/N9.app/Contents/Resources/app.asar",
   isPackaged: false,
-  resourcesPath: "/Applications/T4.app/Contents/Resources",
+  resourcesPath: "/Applications/N9.app/Contents/Resources",
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
@@ -76,42 +76,21 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
-  it.effect("keeps a pre-rename ~/.t4 home until ~/.n9 exists", () =>
-    Effect.gen(function* () {
-      const legacy = yield* makeEnvironment({
-        pathExists: (path) => path === "/Users/alice/.t4",
-      });
-      assert.equal(legacy.baseDir, "/Users/alice/.t4");
-    }),
-  );
-
-  it("resolves the base dir from T4CODE_HOME, then ~/.n9, then a legacy-only ~/.t4", () => {
+  it("resolves the base dir from N9CODE_HOME, then ~/.n9", () => {
     const segment = fc.stringMatching(/^[A-Za-z0-9._-]{1,12}$/u);
     fc.assert(
       fc.property(
         fc.array(segment, { minLength: 1, maxLength: 3 }),
         fc.option(fc.string(), { nil: undefined }),
-        fc.boolean(),
-        fc.boolean(),
-        (homeSegments, configured, hasHome, hasLegacy) => {
+        (homeSegments, configured) => {
           const homeDirectory = `/${homeSegments.join("/")}`;
-          const existing = new Set([
-            ...(hasHome ? [`${homeDirectory}/.n9`] : []),
-            ...(hasLegacy ? [`${homeDirectory}/.t4`] : []),
-          ]);
           const baseDir = resolveDesktopBaseDir({
             homeDirectory,
             joinPath: (first, ...rest) => [first, ...rest].join("/"),
-            t4Home: Option.fromUndefinedOr(configured),
-            pathExists: (path) => existing.has(path),
+            n9Home: Option.fromUndefinedOr(configured),
           });
           const trimmed = configured?.trim() ?? "";
-          const expected =
-            trimmed.length > 0
-              ? trimmed
-              : !hasHome && hasLegacy
-                ? `${homeDirectory}/.t4`
-                : `${homeDirectory}/.n9`;
+          const expected = trimmed.length > 0 ? trimmed : `${homeDirectory}/.n9`;
           assert.equal(baseDir, expected);
         },
       ),

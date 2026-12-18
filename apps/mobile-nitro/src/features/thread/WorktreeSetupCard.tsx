@@ -12,7 +12,7 @@ import {
   type WorktreeSetupStage,
 } from "@n9tools/contracts";
 import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
-import { T4UIKit } from "app-t4uikit";
+import { N9UIKit } from "app-n9uikit";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
@@ -131,9 +131,9 @@ const detailsAtom = Atom.make<(WorktreeSetupCardProps & { readonly session: numb
   null,
 ).pipe(Atom.keepAlive);
 let detailsSheet: ViewController | undefined;
-let detailsNative: T4UIKit | undefined;
+let detailsNative: N9UIKit | undefined;
 let detailsSessions = 0;
-const uikit = () => (detailsNative ??= new T4UIKit());
+const uikit = () => (detailsNative ??= new N9UIKit());
 
 export function syncWorktreeSetupDetails(props: WorktreeSetupCardProps | null) {
   const current = appAtomRegistry.get(detailsAtom);

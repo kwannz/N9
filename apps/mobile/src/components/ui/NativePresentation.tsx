@@ -8,7 +8,7 @@ export interface PresentationSourceProps extends ViewProps {
 }
 
 const NativeSource: ComponentType<PresentationSourceProps> = requireNativeView(
-  "T4NativeControls",
+  "N9NativeControls",
   "PresentationSource",
 );
 

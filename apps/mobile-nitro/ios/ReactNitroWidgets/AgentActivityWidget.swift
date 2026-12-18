@@ -149,7 +149,7 @@ private struct AgentActivityWidgetView: View {
     VStack(alignment: .leading, spacing: accessory ? 2 : 8) {
       HStack(spacing: 6) {
         if !accessory {
-          T4MarkLogo(height: 13, color: .primary)
+          N9MarkLogo(height: 13, color: .primary)
         }
         Text(summary.isEmpty && accessory ? "N9" : summary)
           .font(.system(size: 12, weight: .semibold))

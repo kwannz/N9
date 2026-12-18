@@ -1,0 +1,4 @@
+interface:
+  display_name: "N9 App Testing"
+  short_description: "Test web and desktop in N9's Browser panel"
+  default_prompt: "Use $test-n9-app to verify the affected web or desktop flow through N9's Browser panel."

@@ -2,7 +2,7 @@ import type { DesktopBridge } from "@n9tools/contracts";
 
 import { focusedThreadPopout } from "../threadPopoutStore";
 
-export const DESKTOP_PASTE_AS_TEXT_EVENT = "t4:paste-as-text";
+export const DESKTOP_PASTE_AS_TEXT_EVENT = "n9:paste-as-text";
 
 /**
  * Arm composer paste handling before Electron delivers the native clipboard event. The event

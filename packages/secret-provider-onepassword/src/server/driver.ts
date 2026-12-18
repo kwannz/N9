@@ -51,8 +51,8 @@ const readTogether = Effect.fn("OnePasswordDriver.readTogether")(function* (
   references: ReadonlyArray<string>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const separator = `__t4-secret-${yield* (yield* SecureRandom.SecureRandom).uuidV4()}__`;
-  const templatePath = yield* fileSystem.makeTempFileScoped({ prefix: "t4code-op-inject-" });
+  const separator = `__n9-secret-${yield* (yield* SecureRandom.SecureRandom).uuidV4()}__`;
+  const templatePath = yield* fileSystem.makeTempFileScoped({ prefix: "n9code-op-inject-" });
   yield* fileSystem.writeFileString(
     templatePath,
     references.map((reference) => `{{ ${reference} }}${separator}`).join(""),

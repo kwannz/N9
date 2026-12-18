@@ -1,6 +1,6 @@
 import { cutLineNoteStart } from "@n9tools/shared/diffCutLines";
 
-const HIGHLIGHT_NAME = "t4-cut-line-note";
+const HIGHLIGHT_NAME = "n9-cut-line-note";
 
 /**
  * Goes in the diff's shadow root, where the highlighted text lives. A file with cut lines cannot

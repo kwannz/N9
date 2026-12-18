@@ -25,7 +25,7 @@ export const ja: Messages = {
     description: "N9。オープンソースのコーディングエージェント制御プレーン。",
     heroTitle: ["オープンソースの", "コーディングエージェント", "制御プレーン。"],
     heroSub:
-      "Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をひとつの画面からオーケストレーション。手持ちのサブスクリプションでも、NOEXP へのサインインでも。まるごとフォークも自由です。",
+      "Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をひとつの画面からオーケストレーション。手持ちのサブスクリプションでも、Berserk へのサインインでも。まるごとフォークも自由です。",
     downloadForMac: "macOS 版をダウンロード",
     downloadForWindows: "Windows 版をダウンロード",
     downloadForLinux: "Linux 版をダウンロード",
@@ -38,13 +38,13 @@ export const ja: Messages = {
     endorsementsSub: "温かいツイートまでいただいています。",
     endorsementsLabel: "開発者の声",
     readPost: "X で {handle} の投稿を読む",
-    harnessTitle: "サブスクの持ち込み、または NOEXP",
+    harnessTitle: "サブスクの持ち込み、または Berserk",
     harnessBody:
-      "すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。サブスクがない場合は、N9 の中で NOEXP にサインインすれば Claude Code、Codex、N9 Harness を自動で設定します。",
+      "すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。サブスクがない場合は、N9 の中で Berserk にサインインすれば Claude Code、Codex、N9 Harness を自動で設定します。",
     noexpCta: "ai.noexp.net で NOEXP にチャージ",
     googleSignIn: "Google でサインイン",
     harnessPoints: [
-      "手持ちのプランでも、プリペイドの NOEXP でも。",
+      "手持ちのプランでも、プリペイドの Berserk や NOEXP でも。",
       "スレッドの途中でモデルを切り替え。",
       "対応エージェントは毎週追加。",
     ],
@@ -90,7 +90,7 @@ export const ja: Messages = {
       },
       {
         title: "エージェントにサインイン",
-        body: "N9 はマシンにすでにあるエージェントを動かします。どれかひとつに一度サインインするか、Settings → Providers で NOEXP にサインインしてください。",
+        body: "N9 はマシンにすでにあるエージェントを動かします。どれかひとつに一度サインインするか、Settings → Providers で Berserk にサインインしてください。",
         code: "claude auth login",
       },
       {
@@ -144,7 +144,7 @@ export const ja: Messages = {
           },
           {
             q: "N9 の料金は？",
-            a: "N9 自体は無料です。料金はこれまでどおりエージェントやモデルのプロバイダに支払うか、ai.noexp.net でプリペイドの NOEXP アカウントにチャージします。",
+            a: "N9 自体は無料です。料金はこれまでどおりエージェントやモデルのプロバイダに支払うか、api.berserkapi.com:20898 でプリペイドの Berserk アカウントにチャージします（ai.noexp.net の NOEXP も使えます）。",
           },
           {
             q: "エージェント純正のアプリではなく N9 を使う理由は？",
@@ -156,8 +156,12 @@ export const ja: Messages = {
         title: "エージェントとアカウント",
         items: [
           {
+            q: "Berserk とは？",
+            a: "N9 でモデルを使うためのおすすめの方法で、api.berserkapi.com:20898 のプリペイド型モデルゲートウェイです。Settings → Providers でサインインすると、アカウントのグループごとに Claude Code、Codex、N9 Harness を N9 が設定し、新しいスレッドでは Berserk を使います。チャージと請求は Berserk が扱います。",
+          },
+          {
             q: "NOEXP とは？",
-            a: "N9 でモデルを使うためのおすすめの方法で、ai.noexp.net のプリペイド型モデルゲートウェイです。Settings → Providers でサインインすると、アカウントのグループごとに Claude Code、Codex、N9 Harness を N9 が設定します。チャージ、返金、プライバシーは ai.noexp.net/legal にある NOEXP の規約に従います。",
+            a: "ai.noexp.net にある別のプリペイド型モデルゲートウェイで、Berserk と同じように使えます。Settings → Providers でサインインすると、グループごとに Claude Code、Codex、N9 Harness を N9 が設定します。チャージ、返金、プライバシーは ai.noexp.net/legal にある NOEXP の規約に従います。",
           },
           {
             q: "Claude Code や Codex のサブスクリプションを使えますか？",

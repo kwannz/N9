@@ -103,7 +103,7 @@ export function GuideTour({
     event.preventDefault();
     step(key === "j" ? 1 : -1);
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- document keydown listener for j/k tour stepping while the guide is active
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- document keydown listener for j/k tour stepping while the guide is active
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => stepFromKey(event);

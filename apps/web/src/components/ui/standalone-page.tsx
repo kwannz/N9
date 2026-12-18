@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { T4Wordmark } from "../T4Wordmark";
+import { N9Wordmark } from "../N9Wordmark";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
   return (
@@ -24,7 +24,7 @@ export function StandalonePageHeader({
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
         <span className="n9-brand flex items-center gap-1.5" role="img" aria-label="N9">
-          <T4Wordmark className="size-7 shrink-0 text-primary" aria-hidden />
+          <N9Wordmark className="size-7 shrink-0 text-primary" aria-hidden />
           <span className="text-lg font-semibold tracking-tight text-foreground">N9</span>
         </span>
         {context ? <span className="text-sm">{context}</span> : null}

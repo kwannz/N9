@@ -11,7 +11,7 @@ const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
 describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
   it("keeps current, previous, active and incomplete installs, pruning unused completed versions", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-tool-cleanup-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-tool-cleanup-"));
     const name = "expo-device-hub";
     const directory = (version: string) =>
       flat ? NodePath.join(root, `${name}@${version}`) : NodePath.join(root, name, version);

@@ -28,7 +28,7 @@ interface NativeSecretInputProps extends ViewProps {
   readonly onSubmit: (event: NativeSyntheticEvent<{ readonly value: string }>) => void;
 }
 
-const NativeSecretInput = requireNativeView<NativeSecretInputProps>("T4SecretInput");
+const NativeSecretInput = requireNativeView<NativeSecretInputProps>("N9SecretInput");
 
 const FONT_SIZE = 16;
 const LINE_HEIGHT = 24;

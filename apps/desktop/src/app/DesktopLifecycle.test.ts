@@ -263,17 +263,17 @@ describe("DesktopLifecycle", () => {
         return yield* Deferred.await(relaunched);
       }).pipe(
         Effect.provide(layer),
-        Effect.provideService(HostProcess.ExecutablePath, "/opt/T4/t4code"),
+        Effect.provideService(HostProcess.ExecutablePath, "/opt/N9/n9code"),
         Effect.provideService(HostProcess.Arguments, [
-          "/opt/T4/t4code",
+          "/opt/N9/n9code",
           "--no-sandbox",
-          "T4CODE://pair?token=spent",
-          "t4code://new?prompt=hello",
+          "N9CODE://pair?token=spent",
+          "n9code://new?prompt=hello",
           "N9://threads/env-1/thread-1",
         ]),
       );
 
-      assert.deepEqual(options, { execPath: "/opt/T4/t4code", args: ["--no-sandbox"] });
+      assert.deepEqual(options, { execPath: "/opt/N9/n9code", args: ["--no-sandbox"] });
     }),
   );
 

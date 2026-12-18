@@ -25,7 +25,7 @@ describe("startOpenCodeServerProcess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-opencode-password-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-opencode-password-" });
       const binaryPath = path.join(tempDir, "opencode");
       const receivedPath = path.join(tempDir, "received");
       yield* fs.writeFileString(

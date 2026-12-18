@@ -50,7 +50,7 @@ export function ComposerContextAttachment(props: {
   const [previewOpen, setPreviewOpen] = useState(false);
   const sheetOpen = use(SheetOpenContext);
   const shareRequest = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- aborts the in-flight share once its sheet starts closing or unmounts
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- aborts the in-flight share once its sheet starts closing or unmounts
   useEffect(() => {
     if (!sheetOpen) shareRequest.current?.abort();
     return () => shareRequest.current?.abort();

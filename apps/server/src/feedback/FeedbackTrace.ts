@@ -1,7 +1,7 @@
 import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { FEEDBACK_TRACE_TURNS, type FeedbackTrace, resolveT4ToolName } from "./FeedbackReport.ts";
+import { FEEDBACK_TRACE_TURNS, type FeedbackTrace, resolveN9ToolName } from "./FeedbackReport.ts";
 import { scrubFeedbackText } from "./scrubFeedback.ts";
 
 const MAX_ENTRIES = 80;
@@ -31,14 +31,14 @@ type Entry = FeedbackTrace["entries"][number];
 
 const toolName = (
   item: OrchestrationV2TurnItem,
-  t4Tools: ReadonlyArray<string>,
+  n9Tools: ReadonlyArray<string>,
   namesBuiltIns: boolean,
 ): string => {
   if (item.type === "command_execution") return "shell";
   if (item.type !== "dynamic_tool") return item.type;
   const name = item.toolName ?? "";
-  const t4 = resolveT4ToolName(name, t4Tools);
-  if (t4 !== undefined) return t4;
+  const n9 = resolveN9ToolName(name, n9Tools);
+  if (n9 !== undefined) return n9;
   return namesBuiltIns &&
     item.toolSource?.kind !== "integration" &&
     !/^mcp/iu.test(name) &&
@@ -72,7 +72,7 @@ export const buildFeedbackTrace = (input: {
   readonly turns: number;
   readonly withText: boolean;
   readonly sensitive: ReadonlyArray<string>;
-  readonly t4Tools: ReadonlyArray<string>;
+  readonly n9Tools: ReadonlyArray<string>;
   readonly driverOf: (run: OrchestrationV2Run) => string | undefined;
   readonly submittingRunId: OrchestrationV2Run["id"];
 }): FeedbackTrace => {
@@ -83,12 +83,12 @@ export const buildFeedbackTrace = (input: {
   const runs = started.slice(-window);
   const firstTextTurn = input.withText ? runs.length - input.turns + 1 : Infinity;
   const turnOf = new Map(runs.map((run, index) => [run.id, { turn: index + 1, run }] as const));
-  // The `t4_feedback` call making this report is still running; listed, it reads as a hung call.
+  // The `n9_feedback` call making this report is still running; listed, it reads as a hung call.
   const submitting = (item: OrchestrationV2TurnItem) =>
     item.runId === input.submittingRunId &&
     item.type === "dynamic_tool" &&
     outcome(item) === "unfinished" &&
-    resolveT4ToolName(item.toolName ?? "", input.t4Tools) === "t4_feedback";
+    resolveN9ToolName(item.toolName ?? "", input.n9Tools) === "n9_feedback";
   // Asked for more turns than the window holds, in a thread long enough to have them.
   let truncated = input.turns > window && started.length >= window;
   const entries = input.items
@@ -119,7 +119,7 @@ export const buildFeedbackTrace = (input: {
       return {
         turn,
         type: "tool",
-        tool: toolName(item, input.t4Tools, NAMES_BUILT_IN_TOOLS.has(input.driverOf(run) ?? "")),
+        tool: toolName(item, input.n9Tools, NAMES_BUILT_IN_TOOLS.has(input.driverOf(run) ?? "")),
         outcome: outcome(item),
         ...(started !== null && completed !== null
           ? {

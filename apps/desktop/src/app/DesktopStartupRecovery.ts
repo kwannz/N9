@@ -2,7 +2,7 @@
 // 边界：只读 DesktopUpdates 状态、写恢复记录并打开受信下载地址；不直接发起更新下载。
 // 不变量：恢复窗口动作仅限白名单；受信 Feed 地址集中来自共享常量，不回退到未校验域名。
 import type { DesktopUpdateState } from "@n9tools/contracts";
-import { DEFAULT_RELEASE_FEED_URL } from "@n9tools/shared/cliRelease";
+import { DEFAULT_RELEASE_FEED_URL, releaseDownloadPageUrl } from "@n9tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -245,7 +245,7 @@ export const listen: Effect.Effect<
       }
       case "reinstall":
         if (current._tag === "Reinstall") {
-          yield* electronShell.openExternal(`${RELEASES_URL}/v${current.version}/`);
+          yield* electronShell.openExternal(releaseDownloadPageUrl(current.version));
         }
         return;
       case "releases":

@@ -29,7 +29,7 @@ import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 /**
  * `n9 connect --for`: the CLI files a request and exits. The background server polls it with
  * proofs signed by the environment key and, once a signed-in device approves, links through the
- * normal link flow exactly once. See docs/internals/06_t4-connect.md.
+ * normal link flow exactly once. See docs/internals/06_n9-connect.md.
  */
 
 const RETRY_HINT = "Run `n9 connect --for <email>` to ask again.";
@@ -213,7 +213,7 @@ const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
     .sign({
       typ: RELAY_HOST_REQUEST_TYP,
       payload: {
-        iss: `t4-env:${environmentId}`,
+        iss: `n9-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayUrl),
         sub: environmentId,
         jti: yield* random.uuidV4(),

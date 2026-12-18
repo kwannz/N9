@@ -112,7 +112,7 @@ export interface ContextHandoffServiceV2Shape {
 export class ContextHandoffServiceV2 extends Context.Service<
   ContextHandoffServiceV2,
   ContextHandoffServiceV2Shape
->()("t4/orchestration-v2/ContextHandoffService/ContextHandoffServiceV2") {}
+>()("n9/orchestration-v2/ContextHandoffService/ContextHandoffServiceV2") {}
 
 const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -393,7 +393,7 @@ export function makeSideChatContext(input: {
     "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
-  const footer = `Use t4_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
+  const footer = `Use n9_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
   const kept: Array<string> = [];
   let omitted = false;
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.

@@ -85,7 +85,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       slotHitstop.noteSlotChange(performance.now());
     }
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval slot and guards the next row briefly
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval slot and guards the next row briefly
   useEffect(() => () => noteRowCollapsed(), []);
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   const collapsible = isLongCommandApproval(approval);

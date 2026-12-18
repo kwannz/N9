@@ -60,13 +60,13 @@ export function RoomContextReadOnly(props: {
 
   return (
     <View className="gap-2 rounded-2xl border border-border-subtle bg-subtle/40 p-3">
-      <Text className="font-t4-medium text-sm text-foreground">{m(msg("Room context"))}</Text>
+      <Text className="font-n9-medium text-sm text-foreground">{m(msg("Room context"))}</Text>
       {props.overview === null ? (
         <Text className="text-xs text-foreground-muted">{m(msg("Loading context…"))}</Text>
       ) : (
         <>
           <View className="gap-1">
-            <Text className="font-t4-medium text-xs text-foreground">
+            <Text className="font-n9-medium text-xs text-foreground">
               {m(msg("Rolling summary"))}
             </Text>
             {visible.covered === null ? (
@@ -110,7 +110,7 @@ export function RoomContextReadOnly(props: {
             )}
           </View>
           <View className="gap-1">
-            <Text className="font-t4-medium text-xs text-foreground">{m(msg("Pinned notes"))}</Text>
+            <Text className="font-n9-medium text-xs text-foreground">{m(msg("Pinned notes"))}</Text>
             {pins.length === 0 ? (
               <Text className="text-xs text-foreground-muted">
                 {m(msg("No pinned notes yet."))}
@@ -130,7 +130,7 @@ export function RoomContextReadOnly(props: {
                         onPress={() => props.onRemovePin?.(pin.pinId)}
                         className="active:opacity-60"
                       >
-                        <Text className="font-t4-medium text-xs text-danger-foreground">
+                        <Text className="font-n9-medium text-xs text-danger-foreground">
                           {m(msg("Remove"))}
                         </Text>
                       </Pressable>
@@ -141,7 +141,7 @@ export function RoomContextReadOnly(props: {
             )}
           </View>
           <View className="gap-1">
-            <Text className="font-t4-medium text-xs text-foreground">
+            <Text className="font-n9-medium text-xs text-foreground">
               {m(msg("Unfinished work"))}
             </Text>
             {groups.length === 0 ? (

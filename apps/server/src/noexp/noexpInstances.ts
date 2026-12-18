@@ -1,11 +1,12 @@
 // 职责：把 NOEXP 网关的「分组 + API 密钥 + 模型」纯映射成提供方实例配置，并给出合并与停用规则。
 // 边界：纯函数，不触网络与设置存储；NoexpAccount 负责取数与落盘。
-// 不变量：实例 id 只由平台对应驱动与分组 id 决定（`noexp-*`，与用户自建 id 不相交）；
+// 不变量：实例 id 只由网关、平台对应驱动与分组 id 决定（`noexp-*`/`berserk-*`，与用户自建 id 不相交）；
 // 重复合并幂等；配置里唯一的密钥是该分组的 API 密钥。
 import {
   type CustomModelSetting,
-  isNoexpInstanceId,
-  NOEXP_INSTANCE_ID_PREFIX,
+  GATEWAY_ACCOUNTS,
+  type GatewayAccountId,
+  gatewayInstancePrefix,
   type DiscoveredRelayModel,
   type NoexpConfiguredGroup,
   ProviderDriverKind,
@@ -15,11 +16,9 @@ import {
   type ProviderRelayDiscoveryProtocol,
 } from "@n9tools/contracts";
 
-export const NOEXP_GATEWAY_ORIGIN = "https://ai.noexp.net";
-
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const CODEX = ProviderDriverKind.make("codex");
-const T4 = ProviderDriverKind.make("t4");
+const N9 = ProviderDriverKind.make("n9");
 
 /** 网关经 OpenAI 网关按 Chat Completions 转发的平台。 */
 const OPENAI_CHAT_PLATFORMS: ReadonlySet<string> = new Set([
@@ -32,6 +31,8 @@ const OPENAI_CHAT_PLATFORMS: ReadonlySet<string> = new Set([
   "command_code",
   "cline",
   "ollama_cloud",
+  /** 粘贴的密钥列出的不是 Claude 也不是 GPT 模型时用它。 */
+  "openai_compatible",
 ]);
 
 export interface NoexpPlatformPlan {
@@ -59,9 +60,13 @@ export interface NoexpGroupAccess {
   readonly models: ReadonlyArray<DiscoveredRelayModel>;
 }
 
-const instanceId = (driver: ProviderDriverKind, groupId: number): ProviderInstanceId =>
+const instanceId = (
+  gateway: GatewayAccountId,
+  driver: ProviderDriverKind,
+  groupId: number,
+): ProviderInstanceId =>
   ProviderInstanceId.make(
-    `${NOEXP_INSTANCE_ID_PREFIX}${driver === CLAUDE ? "claude" : driver === CODEX ? "codex" : "t4"}-${groupId}`,
+    `${gatewayInstancePrefix(gateway)}${driver === CLAUDE ? "claude" : driver === CODEX ? "codex" : "n9"}-${groupId}`,
   );
 
 const customModels = (models: ReadonlyArray<DiscoveredRelayModel>): CustomModelSetting[] =>
@@ -112,6 +117,7 @@ export interface NoexpInstancePlan {
 }
 
 export function buildNoexpInstances(
+  gateway: GatewayAccountId,
   origin: string,
   groups: ReadonlyArray<NoexpGroupAccess>,
 ): NoexpInstancePlan {
@@ -122,11 +128,11 @@ export function buildNoexpInstances(
     const plan = noexpPlatformPlan(group.platform);
     if (plan === undefined || seen.has(group.groupId)) continue;
     seen.add(group.groupId);
-    const displayName = `NOEXP · ${group.groupName}`;
+    const displayName = `${GATEWAY_ACCOUNTS[gateway].label} · ${group.groupName}`;
     const models = customModels(group.models);
     const created: Array<{ instanceId: ProviderInstanceId; driver: ProviderDriverKind }> = [];
     if (plan.cliDriver !== undefined) {
-      const id = instanceId(plan.cliDriver, group.groupId);
+      const id = instanceId(gateway, plan.cliDriver, group.groupId);
       instances.push([
         id,
         {
@@ -142,11 +148,11 @@ export function buildNoexpInstances(
       ]);
       created.push({ instanceId: id, driver: plan.cliDriver });
     }
-    const t4Id = instanceId(T4, group.groupId);
+    const n9Id = instanceId(gateway, N9, group.groupId);
     instances.push([
-      t4Id,
+      n9Id,
       {
-        driver: T4,
+        driver: N9,
         displayName,
         enabled: true,
         config: {
@@ -158,7 +164,7 @@ export function buildNoexpInstances(
         },
       },
     ]);
-    created.push({ instanceId: t4Id, driver: T4 });
+    created.push({ instanceId: n9Id, driver: N9 });
     configured.push({
       groupId: group.groupId,
       groupName: group.groupName,
@@ -194,24 +200,55 @@ export function mergeGatewayInstance(
     (variable) => !managed.has(variable.name),
   );
   const environment = [...keptEnvironment, ...(next.environment ?? [])];
+  const config = { ...existingConfig, ...(isRecord(next.config) ? next.config : {}) };
+  const custom = gatewayCustomModelsOf(existing.config);
   return {
     ...existingRest,
     displayName: existing.displayName ?? next.displayName,
     enabled: true,
     ...(environment.length === 0 ? {} : { environment }),
-    config: { ...existingConfig, ...(isRecord(next.config) ? next.config : {}) },
+    config:
+      custom.length === 0 || !Array.isArray(config.customModels)
+        ? config
+        : { ...config, customModels: withCustomModels(config.customModels, custom) },
   };
 }
 
-/** 只停用不删除，用户的逐实例开关与名称都保留。 */
+/** Instance config key holding the model ids the user added to a gateway group. */
+export const GATEWAY_CUSTOM_MODELS_KEY = "gatewayCustomModels";
+
+export function gatewayCustomModelsOf(config: unknown): string[] {
+  const value = isRecord(config) ? config[GATEWAY_CUSTOM_MODELS_KEY] : undefined;
+  return Array.isArray(value)
+    ? value.filter((slug): slug is string => typeof slug === "string" && slug.trim() !== "")
+    : [];
+}
+
+/** Appends the user's model ids the list does not already hold. */
+export function withCustomModels(
+  models: ReadonlyArray<CustomModelSetting>,
+  custom: ReadonlyArray<string>,
+): CustomModelSetting[] {
+  const present = new Set(models.map(slugOf));
+  return [...models, ...custom.filter((slug) => !present.has(slug))];
+}
+
+/** 只停用不删除，用户的逐实例开关与名称都保留；`groupIds` 限定只看这些分组。 */
 export function noexpInstancesToDisable(
+  gateway: GatewayAccountId,
   current: Readonly<Record<string, ProviderInstanceConfig>>,
   keep: ReadonlySet<string> = new Set(),
+  groupIds?: (groupId: number) => boolean,
 ): ProviderInstanceId[] {
+  const pattern = gatewayInstancePattern(gateway);
   return Object.entries(current)
-    .filter(
-      ([id, instance]) => isNoexpInstanceId(id) && !keep.has(id) && instance.enabled !== false,
-    )
+    .filter(([id, instance]) => {
+      if (!id.startsWith(gatewayInstancePrefix(gateway))) return false;
+      if (keep.has(id) || instance.enabled === false) return false;
+      if (groupIds === undefined) return true;
+      const match = pattern.exec(id);
+      return match !== null && groupIds(Number(match[2]));
+    })
     .map(([id]) => ProviderInstanceId.make(id));
 }
 
@@ -220,14 +257,15 @@ const slugOf = (model: CustomModelSetting): string =>
 
 /**
  * 把网关最新的 `/models` 并入实例已存的 customModels：网关还列的条目原样保留（含用户改过的
- * 名称/能力/上下文），新模型按网关顺序追加，网关不再列的丢弃。用户的隐藏与排序偏好按 slug
+ * 名称/能力/上下文），新模型按网关顺序追加，网关不再列的丢弃，用户自加的模型 `custom` 始终保留。用户的隐藏与排序偏好按 slug
  * 存在客户端设置里，slug 不变就不受影响。
  */
 export function mergeNoexpCustomModels(
   current: ReadonlyArray<CustomModelSetting>,
   discovered: ReadonlyArray<DiscoveredRelayModel>,
+  custom: ReadonlyArray<string> = [],
 ): CustomModelSetting[] {
-  const listed = new Set(discovered.map((model) => model.id));
+  const listed = new Set([...discovered.map((model) => model.id), ...custom]);
   const kept = new Set<string>();
   const merged: CustomModelSetting[] = [];
   for (const model of current) {
@@ -242,7 +280,7 @@ export function mergeNoexpCustomModels(
     kept.add(slug);
     merged.push(model);
   }
-  return merged;
+  return withCustomModels(merged, custom);
 }
 
 export const sameCustomModels = (
@@ -252,22 +290,25 @@ export const sameCustomModels = (
   left.length === right.length &&
   left.every((model, index) => JSON.stringify(model) === JSON.stringify(right[index]));
 
-const NOEXP_INSTANCE_ID = /^noexp-(claude|codex|t4)-(\d+)$/u;
+const gatewayInstancePattern = (gateway: GatewayAccountId): RegExp =>
+  new RegExp(`^${gatewayInstancePrefix(gateway)}(claude|codex|n9)-(\\d+)$`, "u");
 
 export interface NoexpGroupInstances {
   readonly groupId: number;
   readonly label: string;
-  /** 分组下所有 `noexp-*` 实例，含已停用的。 */
+  /** 分组下该网关的所有实例，含已停用的。 */
   readonly instances: ReadonlyArray<readonly [ProviderInstanceId, ProviderInstanceConfig]>;
   /** 存协议与 Base URL 的 N9 Harness 实例，模型探测用它。 */
   readonly harnessId: ProviderInstanceId | undefined;
   readonly enabled: boolean;
 }
 
-/** 按分组 id 归拢 `noexp-*` 实例；用户自建实例与名字不合规的 id 不参与。 */
+/** 按分组 id 归拢该网关的实例；用户自建实例与名字不合规的 id 不参与。 */
 export function noexpGroupsOf(
+  gateway: GatewayAccountId,
   current: Readonly<Record<string, ProviderInstanceConfig>>,
 ): NoexpGroupInstances[] {
+  const pattern = gatewayInstancePattern(gateway);
   const groups = new Map<
     number,
     {
@@ -276,14 +317,14 @@ export function noexpGroupsOf(
     }
   >();
   for (const [id, instance] of Object.entries(current)) {
-    const match = NOEXP_INSTANCE_ID.exec(id);
+    const match = pattern.exec(id);
     if (match === null) continue;
     const groupId = Number(match[2]);
     if (!Number.isSafeInteger(groupId)) continue;
     const group = groups.get(groupId) ?? { instances: [], harnessId: undefined };
     const instanceId = ProviderInstanceId.make(id);
     group.instances.push([instanceId, instance]);
-    if (match[1] === "t4" && instance.driver === T4) group.harnessId = instanceId;
+    if (match[1] === "n9" && instance.driver === N9) group.harnessId = instanceId;
     groups.set(groupId, group);
   }
   return [...groups.entries()]
@@ -295,12 +336,48 @@ export function noexpGroupsOf(
         label:
           harness?.displayName ??
           group.instances.find(([, instance]) => instance.displayName)?.[1].displayName ??
-          `NOEXP · ${groupId}`,
+          `${GATEWAY_ACCOUNTS[gateway].label} · ${groupId}`,
         instances: group.instances,
         harnessId: group.harnessId,
         enabled: group.instances.some(([, instance]) => instance.enabled !== false),
       };
     });
+}
+
+/**
+ * 粘贴的密钥没有分组信息，只能看它列出的模型：全是 Claude 走 Anthropic，见到 GPT/o 系列走
+ * OpenAI（Codex），其余按 OpenAI 兼容的 Chat Completions。
+ */
+export function keyPlatformOf(models: ReadonlyArray<DiscoveredRelayModel>): string {
+  const ids = models.map((model) => model.id.toLowerCase());
+  if (ids.length > 0 && ids.every((id) => id.startsWith("claude"))) return "anthropic";
+  if (ids.some((id) => /^(gpt|o\d|codex)/u.test(id))) return "openai";
+  return "openai_compatible";
+}
+
+/** 分组 Harness 实例存的 Base URL 所属的网关地址；登录时改过地址也能读回。 */
+export function gatewayOriginOf(baseUrl: string | undefined): string | undefined {
+  if (baseUrl === undefined) return undefined;
+  try {
+    return new URL(baseUrl).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Instance config key holding the masked email of the account that signed the group in. */
+export const GATEWAY_ACCOUNT_EMAIL_KEY = "gatewayAccountEmail";
+
+export function gatewayAccountEmailOf(config: unknown): string | undefined {
+  const value = isRecord(config) ? config[GATEWAY_ACCOUNT_EMAIL_KEY] : undefined;
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** Keeps the first two characters of the local part, so a shared screen does not show the address. */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf("@");
+  if (at <= 0) return `${email.slice(0, 2)}***`;
+  return `${email.slice(0, Math.min(2, at))}***${email.slice(at)}`;
 }
 
 /** 网关 `daily_usage` 中 `month`（`YYYY-MM`）的实际扣费合计；没有逐日数据时为 null。 */

@@ -76,7 +76,7 @@ const auth = {
   policy: "loopback-browser",
   bootstrapMethods: ["one-time-token"],
   sessionMethods: ["browser-session-cookie"],
-  sessionCookieName: "t4_session",
+  sessionCookieName: "n9_session",
 };
 
 const readyProvider = (
@@ -120,13 +120,13 @@ const makeServerConfig = (
     auth,
     cwd: "/workspace/render",
     ...(scratchWorkspaceRoot !== undefined ? { scratchWorkspaceRoot } : {}),
-    keybindingsConfigPath: "/workspace/.t4/keybindings.json",
+    keybindingsConfigPath: "/workspace/.n9/keybindings.json",
     keybindings: [],
     issues: [],
     providers,
     availableEditors: [],
     observability: {
-      logsDirectoryPath: "/workspace/.t4/logs",
+      logsDirectoryPath: "/workspace/.n9/logs",
       localTracingEnabled: false,
       otlpTracesEnabled: false,
       otlpMetricsEnabled: false,
@@ -592,7 +592,7 @@ let releaseFirstDiscovery = () => {};
 const firstInstall = new Promise<void>((resolve) => (releaseFirstDiscovery = resolve));
 globalThis.fetch = (input, init) =>
   new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname ===
-  "/.well-known/t4/environment"
+  "/.well-known/n9/environment"
     ? firstInstall.then(() => globalThis.fetch(input, init))
     : realFetch(input, init);
 const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
@@ -638,7 +638,7 @@ export function installFakeEnvironment(
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
-    if (url.pathname === "/.well-known/t4/environment") return json(encodedDescriptor);
+    if (url.pathname === "/.well-known/n9/environment") return json(encodedDescriptor);
     if (url.pathname === "/api/auth/session") {
       return json({
         authenticated: true,

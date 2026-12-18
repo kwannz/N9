@@ -277,7 +277,7 @@ const ids = Layer.mock(IdAllocator.IdAllocatorV2)({
 const shared = McpGateway.layer.pipe(
   Layer.provideMerge(McpClientOAuth.layer),
   Layer.provide(ServerSecretStore.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-mcp-gateway-test-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-mcp-gateway-test-" })),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
@@ -374,7 +374,7 @@ const call = (
 ) =>
   Effect.promise(() =>
     handler(
-      new Request(`http://t4.local${path}`, {
+      new Request(`http://n9.local${path}`, {
         method: "POST",
         body: init.body ?? rpc("initialize"),
         // A streamed body has no Content-Length, which is what the size cap must not rely on.
@@ -491,7 +491,7 @@ it.live("relays a routed session to its upstream with N9's token added only ther
 
     const initialized = yield* call(handler, "/mcp/up/logs", {
       bearer: "session-a",
-      headers: { cookie: "t4=session", "mcp-protocol-version": "2025-06-18" },
+      headers: { cookie: "n9=session", "mcp-protocol-version": "2025-06-18" },
     });
     assert.strictEqual(initialized.status, 200);
     assert.strictEqual(initialized.headers.get("mcp-session-id"), "upstream-session");

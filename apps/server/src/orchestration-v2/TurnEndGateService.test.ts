@@ -10,12 +10,12 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-  T4ProjectFileScript,
+  N9ProjectFileScript,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type ServerSettings,
-  type T4ProjectFile,
+  type N9ProjectFile,
 } from "@n9tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -60,10 +60,10 @@ const SCRIPT: ProjectScript = {
   runOnWorktreeCreate: false,
 };
 
-const projectFile = (command = SCRIPT.command, name = SCRIPT.name): T4ProjectFile =>
+const projectFile = (command = SCRIPT.command, name = SCRIPT.name): N9ProjectFile =>
   ({
     scripts: [{ name, command, runOnTurnEnd: true }],
-  }) as T4ProjectFile;
+  }) as N9ProjectFile;
 
 const settings = {
   defaultProjectScripts: [],
@@ -92,7 +92,7 @@ interface HarnessOverrides {
   readonly interactionMode?: OrchestrationV2AppThread["interactionMode"];
   readonly linkOrigin?: OrchestrationV2AppThread["linkOrigin"];
   readonly project?: GateProject;
-  readonly file?: T4ProjectFile | null;
+  readonly file?: N9ProjectFile | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   /** Exact output lines the fake script prints, replacing the generated `line N` lines. */
   readonly output?: ReadonlyArray<string>;
@@ -116,7 +116,7 @@ function harness(overrides: HarnessOverrides = {}): Harness {
     ({
       id: THREAD_ID,
       projectId: PROJECT_ID,
-      providerInstanceId: "devReplay",
+      providerInstanceId: "acpAgent",
       runtimeMode: overrides.runtimeMode ?? "full-access",
       interactionMode: overrides.interactionMode ?? "default",
       ...(overrides.linkOrigin === undefined ? {} : { linkOrigin: overrides.linkOrigin }),
@@ -202,9 +202,9 @@ describe("turn-end gate output", () => {
 
 describe("turn-end gate trigger surface", () => {
   it("is absent from the MCP-writable project script schema", () => {
-    // `t4_project_update` decodes ProjectScript entries, so this field's absence is I10's guard.
+    // `n9_project_update` decodes ProjectScript entries, so this field's absence is I10's guard.
     expect("runOnTurnEnd" in ProjectScript.fields).toBe(false);
-    expect("runOnTurnEnd" in T4ProjectFileScript.fields).toBe(true);
+    expect("runOnTurnEnd" in N9ProjectFileScript.fields).toBe(true);
   });
 });
 
@@ -486,9 +486,9 @@ const seedGateThread = Effect.gen(function* () {
           id: threadId,
           projectId,
           title: "Turn-end gate",
-          providerInstanceId: ProviderInstanceId.make("devReplay"),
+          providerInstanceId: ProviderInstanceId.make("acpAgent"),
           modelSelection: {
-            instanceId: ProviderInstanceId.make("devReplay"),
+            instanceId: ProviderInstanceId.make("acpAgent"),
             model: "replay-model",
           },
           runtimeMode: "full-access",

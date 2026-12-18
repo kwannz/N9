@@ -39,7 +39,7 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
         mixedContentMode="never"
         textZoom={100}
         injectedJavaScript={
-          'window.ReactNativeWebView.postMessage(document.getElementById("t4-epub-preview") ? "ready" : "unavailable"); true;'
+          'window.ReactNativeWebView.postMessage(document.getElementById("n9-epub-preview") ? "ready" : "unavailable"); true;'
         }
         onMessage={(event) => {
           if (event.nativeEvent.data === "unavailable") setFailed(true);

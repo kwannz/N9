@@ -226,7 +226,7 @@ jobs:
           echo "version=${base_version}-pr.${PR_NUMBER}.${BUILD_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
           head_file .env.example > "$RUNNER_TEMP/head.env.example"
-          for key in clerk_publishable_key:T4CODE_CLERK_PUBLISHABLE_KEY clerk_jwt_template:T4CODE_CLERK_JWT_TEMPLATE clerk_cli_oauth_client_id:T4CODE_CLERK_CLI_OAUTH_CLIENT_ID relay_url:T4CODE_RELAY_URL; do
+          for key in clerk_publishable_key:N9CODE_CLERK_PUBLISHABLE_KEY clerk_jwt_template:N9CODE_CLERK_JWT_TEMPLATE clerk_cli_oauth_client_id:N9CODE_CLERK_CLI_OAUTH_CLIENT_ID relay_url:N9CODE_RELAY_URL; do
             output="${key%%:*}"
             name="${key##*:}"
             value="$(sed -n "s/^${name}=//p" "$RUNNER_TEMP/head.env.example" | head -n 1)"

@@ -3,7 +3,7 @@ packages:
   - apps/mobile-nitro/Modules/*
   - evals
   - infra/*
-  - oxlint-plugin-t4code
+  - oxlint-plugin-n9code
   - packages/*
   - scripts
 
@@ -28,7 +28,7 @@ allowBuilds:
   onnxruntime-node: false
   # Its postinstall only prints a banner.
   react-native-pdf-jsi: false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t4.21-cc403e25.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-n9.21-cc403e25.tgz": true
   sharp: true
   utf-8-validate: false
   workerd: false
@@ -212,7 +212,7 @@ overrides:
   # stays pinned on its own.
   "@opencode/protocol>effect": "catalog:"
   "@opencode/schema>effect": "catalog:"
-  node-abi: 4.33.0
+  node-abi: 4.43.0
   # react-native-worklets peers on any version, so a fresh resolve takes the newest
   # one; React Native's CLI plugin wants exactly its own. Move with react-native.
   "@react-native/metro-config": 0.88.2

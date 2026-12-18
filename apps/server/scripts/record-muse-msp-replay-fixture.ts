@@ -61,8 +61,8 @@ if (fixture === undefined || variant === undefined) {
   throw new Error(`Pass --scenario with a fixture that registers Muse: ${names.join(", ")}`);
 }
 
-const museBinary = process.env.T4_MUSE_BIN ?? "muse";
-// Match N9's launch so Windows needs no T4_MUSE_BIN for `muse.cmd`.
+const museBinary = process.env.N9_MUSE_BIN ?? "muse";
+// Match N9's launch so Windows needs no N9_MUSE_BIN for `muse.cmd`.
 const museStart = Effect.runSync(museLaunch(museBinary));
 const home = process.env.HOME ?? "";
 

@@ -21,9 +21,9 @@ const defaultEnvironmentInput = {
   platform: "darwin",
   processArch: "arm64",
   appVersion: "1.2.3",
-  appPath: "/Applications/T4.app/Contents/Resources/app.asar",
+  appPath: "/Applications/N9.app/Contents/Resources/app.asar",
   isPackaged: true,
-  resourcesPath: "/Applications/T4.app/Contents/Resources",
+  resourcesPath: "/Applications/N9.app/Contents/Resources",
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
@@ -133,10 +133,10 @@ const withIdentity = <A, E, R>(
               input.legacyPathProbeError
                 ? Effect.fail(input.legacyPathProbeError)
                 : Effect.succeed(
-                    input.legacyPathExists === true && /T4 \((Alpha|Dev)\)/.test(path),
+                    input.legacyPathExists === true && /N9 \((Alpha|Dev)\)/.test(path),
                   ),
             readFileString: () =>
-              Effect.succeed(input.packageJson ?? '{"t4codeCommitHash":"abcdef1234567890"}'),
+              Effect.succeed(input.packageJson ?? '{"n9codeCommitHash":"abcdef1234567890"}'),
           }),
         ),
         Layer.provideMerge(layerAssets(input.pngIconPath ?? Option.none())),
@@ -154,7 +154,7 @@ describe("DesktopAppIdentity", () => {
         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
         const userDataPath = yield* identity.resolveUserDataPath;
 
-        assert.equal(userDataPath, "/Users/alice/Library/Application Support/t4code-v2");
+        assert.equal(userDataPath, "/Users/alice/Library/Application Support/n9code-v2");
       }),
       { legacyPathExists: true },
     ),

@@ -19,7 +19,7 @@ describe("upgradeLegacyContextMessage", () => {
     ].join("\n");
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
-      "Look at [Terminal 1 lines 509-510](t4-context://v1/terminal/legacy_terminal_1) and [Build line 7](t4-context://v1/terminal/legacy_terminal_2) please",
+      "Look at [Terminal 1 lines 509-510](n9-context://v1/terminal/legacy_terminal_1) and [Build line 7](n9-context://v1/terminal/legacy_terminal_2) please",
     );
     expect(upgraded.records).toEqual([
       {
@@ -50,11 +50,11 @@ describe("upgradeLegacyContextMessage", () => {
   it("appends references for terminal entries without placeholders and drops extra placeholders", () => {
     const text = "￼ and ￼\n\n<terminal_context>\n- T line 1:\n  1 | x\n</terminal_context>";
     expect(upgradeLegacyContextMessage(text).text).toBe(
-      "[T line 1](t4-context://v1/terminal/legacy_terminal_1) and",
+      "[T line 1](n9-context://v1/terminal/legacy_terminal_1) and",
     );
     const noPlaceholder = "hi\n\n<terminal_context>\n- T line 1:\n  1 | x\n</terminal_context>";
     expect(upgradeLegacyContextMessage(noPlaceholder).text).toBe(
-      "hi\n\n[T line 1](t4-context://v1/terminal/legacy_terminal_1)",
+      "hi\n\n[T line 1](n9-context://v1/terminal/legacy_terminal_1)",
     );
   });
 
@@ -74,7 +74,7 @@ describe("upgradeLegacyContextMessage", () => {
       "</element_context>",
     ].join("\n");
     const upgraded = upgradeLegacyContextMessage(text);
-    expect(upgraded.text).toBe("fix this\n\n[<Button>](t4-context://v1/element/legacy_element_1)");
+    expect(upgraded.text).toBe("fix this\n\n[<Button>](n9-context://v1/element/legacy_element_1)");
     expect(upgraded.records).toEqual([
       {
         version: 1,
@@ -118,7 +118,7 @@ describe("upgradeLegacyContextMessage", () => {
     ].join("\n");
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
-      "bigger\n\n[Checkout](t4-context://v1/preview-annotation/legacy_preview-annotation_1)",
+      "bigger\n\n[Checkout](n9-context://v1/preview-annotation/legacy_preview-annotation_1)",
     );
     expect(upgraded.records).toEqual([
       {
@@ -170,7 +170,7 @@ describe("upgradeLegacyContextMessage", () => {
       ].join("\n"),
     );
     expect(upgraded.text).toBe(
-      "Compare\n\n[First](t4-context://v1/preview-annotation/legacy_preview-annotation_1) [Second](t4-context://v1/preview-annotation/legacy_preview-annotation_2)",
+      "Compare\n\n[First](n9-context://v1/preview-annotation/legacy_preview-annotation_1) [Second](n9-context://v1/preview-annotation/legacy_preview-annotation_2)",
     );
     expect(upgraded.records).toMatchObject([
       { annotationId: "annotation-1", comment: "First comment" },
@@ -191,7 +191,7 @@ describe("upgradeLegacyContextMessage", () => {
     ].join("\n");
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
-      "Before\n[b.ts L4-L6](t4-context://v1/review-comment/legacy_review-comment_1)\nAfter",
+      "Before\n[b.ts L4-L6](n9-context://v1/review-comment/legacy_review-comment_1)\nAfter",
     );
     expect(upgraded.records).toEqual([
       {
@@ -241,10 +241,10 @@ describe("upgradeLegacyContextMessage", () => {
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
       [
-        "See [T line 1](t4-context://v1/terminal/legacy_terminal_1)",
-        "[f.ts line](t4-context://v1/review-comment/legacy_review-comment_1)",
+        "See [T line 1](n9-context://v1/terminal/legacy_terminal_1)",
+        "[f.ts line](n9-context://v1/review-comment/legacy_review-comment_1)",
         "",
-        "[<div>](t4-context://v1/element/legacy_element_1) [P](t4-context://v1/preview-annotation/legacy_preview-annotation_1)",
+        "[<div>](n9-context://v1/element/legacy_element_1) [P](n9-context://v1/preview-annotation/legacy_preview-annotation_1)",
       ].join("\n"),
     );
     expect(upgraded.records.map((record) => record.contextId)).toEqual([

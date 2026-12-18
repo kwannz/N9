@@ -28,7 +28,7 @@ describe("agentActivityWidget", () => {
           {
             environmentId: EnvironmentId.make("env-1"),
             threadId: ThreadId.make("thread-1"),
-            projectTitle: "t4code",
+            projectTitle: "n9code",
             threadTitle: "Build widgets",
             modelTitle: "Claude",
             phase: "running",
@@ -55,7 +55,7 @@ describe("agentActivityWidget", () => {
           {
             environmentId: EnvironmentId.make("env-1"),
             threadId: ThreadId.make("thread-1"),
-            projectTitle: "t4code",
+            projectTitle: "n9code",
             threadTitle: "Shipped",
             modelTitle: "Claude",
             phase: "completed",

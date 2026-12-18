@@ -21,7 +21,7 @@ const layerKeybindings = () => {
     Layer.provideMerge(
       Layer.fresh(
         ServerConfig.layerTest(process.cwd(), {
-          prefix: "t4code-keybindings-test-",
+          prefix: "n9code-keybindings-test-",
         }),
       ),
     ),

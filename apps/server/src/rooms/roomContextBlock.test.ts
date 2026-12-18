@@ -196,7 +196,7 @@ describe("room context block", () => {
       assert.strictEqual(roomContextChannel("claudeAgent"), "appContext");
       assert.strictEqual(roomContextChannel("codex"), "appContext");
       assert.strictEqual(roomContextChannel("acpRegistry"), "appContext");
-      assert.strictEqual(roomContextChannel("t4"), "appContext");
+      assert.strictEqual(roomContextChannel("n9"), "appContext");
       assert.strictEqual(roomContextChannel("pi"), "inline");
       assert.strictEqual(roomContextChannel("opencode"), "inline");
       const appContext = roomContextDelivery("appContext", { ...block, roomId: "room:daily" });
@@ -311,7 +311,7 @@ describe("room context block", () => {
 
   it.effect("redacts request_secret file paths from every envelope", () =>
     Effect.sync(() => {
-      const secretPath = "~/.t4/userdata/secrets/files/0123456789abcdef0123456789abcdef";
+      const secretPath = "~/.n9/userdata/secrets/files/0123456789abcdef0123456789abcdef";
       const rendered = renderRoomContextBlock(
         input({
           ledger: {

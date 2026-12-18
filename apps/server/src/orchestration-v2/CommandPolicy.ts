@@ -289,7 +289,7 @@ export interface CommandPolicyV2Shape {
 }
 
 export class CommandPolicyV2 extends Context.Service<CommandPolicyV2, CommandPolicyV2Shape>()(
-  "t4/orchestration-v2/CommandPolicy/CommandPolicyV2",
+  "n9/orchestration-v2/CommandPolicy/CommandPolicyV2",
 ) {}
 
 function unsupported(

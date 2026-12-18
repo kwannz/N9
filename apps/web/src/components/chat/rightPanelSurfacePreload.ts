@@ -16,9 +16,9 @@ export const loadThreadPullRequestsPanel = () =>
     default: module.ThreadPullRequestsPanel,
   }));
 
-export const loadThreadT4BotsPanel = () =>
-  import("./ThreadT4BotsPanel").then((module) => ({
-    default: module.ThreadT4BotsPanel,
+export const loadThreadN9BotsPanel = () =>
+  import("./ThreadN9BotsPanel").then((module) => ({
+    default: module.ThreadN9BotsPanel,
   }));
 
 export const loadDiffPanel = () => import("../DiffPanel");
@@ -45,8 +45,8 @@ export function preloadThreadPullRequestsPanel(): void {
   preloadChunk(loadThreadPullRequestsPanel);
 }
 
-export function preloadThreadT4BotsPanel(): void {
-  preloadChunk(loadThreadT4BotsPanel);
+export function preloadThreadN9BotsPanel(): void {
+  preloadChunk(loadThreadN9BotsPanel);
 }
 
 export function preloadDiffPanel(): void {
@@ -72,8 +72,8 @@ export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void 
     case "pull-requests":
       preloadThreadPullRequestsPanel();
       return;
-    case "t4-bots":
-      preloadThreadT4BotsPanel();
+    case "n9-bots":
+      preloadThreadN9BotsPanel();
       return;
     case "diff":
       preloadDiffPanel();

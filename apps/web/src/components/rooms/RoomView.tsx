@@ -20,6 +20,7 @@ import {
   mergeRoomTimelineIncrement,
   roomMemberThreadState,
   roomTimelineAfterSequence,
+  roomTimelineItemIdentity,
   roomTimelineSignature,
   type RoomMemberThreadState,
 } from "@n9tools/client-runtime/state/rooms";
@@ -32,6 +33,7 @@ import {
   ArrowUpRightIcon,
   BotIcon,
   FolderIcon,
+  HeartPulseIcon,
   PanelRightIcon,
   PlayIcon,
   PlusIcon,
@@ -44,13 +46,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { CoyoteUndoBanner } from "../CoyoteUndoBanner";
 import { ImpactFrame } from "../ImpactFrame";
 import { RelativeTime } from "../RelativeTime";
@@ -98,7 +105,22 @@ const timelineRowKey = (item: RoomTimelineItem, highlight: { messageId: string; 
     ? `message:${item.messageId}:${item.messageId === highlight.messageId ? highlight.nonce : 0}`
     : item.type === "proposal"
       ? `proposal:${item.delivery.deliveryId}`
-      : `notice:${item.kind}`;
+      : roomTimelineItemIdentity(item);
+
+type MemberStatus = "attention" | "working" | "idle" | "stalled" | "crashed";
+
+/** The server's health wins when it reports trouble; otherwise the live thread state is fresher. */
+function memberStatus(
+  member: RoomMember,
+  threadState: RoomMemberThreadState | null,
+): MemberStatus | null {
+  if (member.health === "stalled" || member.health === "crashed") return member.health;
+  if (member.health === "waiting") return "attention";
+  if (threadState !== null) {
+    return threadState.needsAttention ? "attention" : threadState.active ? "working" : "idle";
+  }
+  return member.health === undefined ? null : member.health;
+}
 
 export function RoomView(props: {
   readonly environmentId: EnvironmentId;
@@ -176,7 +198,7 @@ export function RoomView(props: {
     timelineUpdatedAt: timelineQuery.dataUpdatedAt,
   });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the next cursor page merges into the newest window, not the one this render captured
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- the next cursor page merges into the newest window, not the one this render captured
   useEffect(() => {
     latestItemsRef.current = {
       roomId: props.roomId,
@@ -273,7 +295,7 @@ export function RoomView(props: {
     enabled: members.length > 0 && !deleted,
   });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- clears the jump highlight after its one-shot impact
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears the jump highlight after its one-shot impact
   useEffect(
     () => () => {
       if (highlightTimer.current !== null) view.clearTimeout(highlightTimer.current);
@@ -331,7 +353,7 @@ export function RoomView(props: {
   const tailKey = roomTimelineTailKey(visibleItems);
   // P62-L03: follow the tail's identity and order, not the item count, and only while the reader
   // is already at the bottom.
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- keeps the scroll container pinned to the newest room message
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- keeps the scroll container pinned to the newest room message
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (element === null || !pinnedToBottom.current) return;
@@ -821,6 +843,27 @@ function MemberChip(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const lastActivity = useRelativeTimeState(props.member.lastActivityAt ?? null);
+  const status = memberStatus(props.member, props.threadState);
+  const statusLabel =
+    status === "attention"
+      ? gt`Needs attention`
+      : status === "working"
+        ? gt`Working now`
+        : status === "stalled"
+          ? gt`Stalled`
+          : status === "crashed"
+            ? gt`Crashed`
+            : gt`Idle`;
+  const statusDescription =
+    lastActivity.status === "relative"
+      ? m(msg`${{ status: statusLabel }} · last activity ${{ time: lastActivity.label }}`)
+      : statusLabel;
+  const nextHeartbeat =
+    props.member.heartbeat?.enabled === true && props.member.nextHeartbeatAt !== undefined
+      ? formatUpcomingTimestamp(props.member.nextHeartbeatAt, timestampFormat)
+      : null;
   const label = (
     <>
       {props.member.kind === "bot" ? (
@@ -839,25 +882,42 @@ function MemberChip(props: {
           <span className="sr-only">{m(msg`Works in ${{ folder: props.currentFolder }}`)}</span>
         </span>
       )}
-      {props.threadState === null ? null : (
-        <span
-          role="img"
-          className={[
-            "size-1.5 shrink-0 rounded-full",
-            props.threadState.needsAttention
-              ? "bg-warning"
-              : props.threadState.active
-                ? "bg-info"
-                : "bg-muted-foreground/40",
-          ].join(" ")}
-          aria-label={
-            props.threadState.needsAttention
-              ? gt`Needs attention`
-              : props.threadState.active
-                ? gt`Working now`
-                : gt`Idle`
+      {status === null ? null : (
+        <SharedTooltipTrigger
+          label={statusDescription}
+          render={
+            <span
+              role="img"
+              className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                (status === "attention" || status === "stalled") && "bg-warning",
+                status === "working" && "bg-info",
+                status === "idle" && "bg-muted-foreground/40",
+                status === "crashed" && "bg-destructive",
+              )}
+              aria-label={statusDescription}
+            />
           }
         />
+      )}
+      {status === "stalled" || status === "crashed" ? (
+        <span className={status === "crashed" ? "shrink-0 text-destructive" : "shrink-0"}>
+          {statusLabel}
+        </span>
+      ) : null}
+      {nextHeartbeat === null ? null : (
+        <SharedTooltipTrigger
+          label={m(msg`Next heartbeat ${{ time: nextHeartbeat }}`)}
+          render={
+            <span
+              role="img"
+              className="inline-flex shrink-0 items-center text-muted-foreground"
+              aria-label={m(msg`Next heartbeat ${{ time: nextHeartbeat }}`)}
+            />
+          }
+        >
+          <HeartPulseIcon className="size-3 shrink-0" aria-hidden />
+        </SharedTooltipTrigger>
       )}
       {props.threadTitle === null ? null : (
         <span className="max-w-40 truncate text-muted-foreground">{props.threadTitle}</span>
@@ -951,8 +1011,26 @@ function TimelineRow(props: {
       <p className="self-center rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
         {item.kind === "handoff_limit"
           ? m(msg`Handed off ${{ count: item.handoffCount }} times. Reply to continue.`)
-          : m(msg("The room is stopped. Reply to continue."))}
+          : item.kind === "ask_expired"
+            ? m(msg("A question expired without an answer."))
+            : m(msg("The room is stopped. Reply to continue."))}
       </p>
+    );
+  }
+  if (item.type === "post") {
+    // A status post is information only: quieter than a message, with nothing to answer.
+    return (
+      <div className="flex flex-col gap-0.5 [content-visibility:auto]">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <BotIcon className="size-3.5" aria-hidden />
+          <span className="font-medium text-foreground">{item.author.name}</span>
+          <span>{gt`posted a status`}</span>
+          <RelativeTime timestamp={item.createdAt} />
+        </div>
+        <p className="max-w-prose whitespace-pre-wrap break-words text-xs text-muted-foreground">
+          {item.text}
+        </p>
+      </div>
     );
   }
   if (item.type === "proposal") {

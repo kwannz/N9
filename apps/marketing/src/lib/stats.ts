@@ -6,9 +6,9 @@ import { SITE } from "./site";
 const formatStars = (stars: number) =>
   stars < 1000 ? String(stars) : `${Math.floor(stars / 1000)}k+`;
 
-// Release builds may pass T4CODE_GITHUB_STARS because Vercel's shared IPs get rate limited.
+// Release builds may pass N9CODE_GITHUB_STARS because Vercel's shared IPs get rate limited.
 async function fetchGithubStars(): Promise<string | undefined> {
-  const releaseStars = Number(process.env.T4CODE_GITHUB_STARS);
+  const releaseStars = Number(process.env.N9CODE_GITHUB_STARS);
   if (Number.isInteger(releaseStars) && releaseStars > 0) return formatStars(releaseStars);
   const token = process.env.GITHUB_TOKEN;
   try {

@@ -31,9 +31,9 @@ const decodePrivateJwk = Schema.decodeUnknownEffect(DpopPrivateJwkJson);
 const encodePrivateJwk = Schema.encodeEffect(DpopPrivateJwkJson);
 
 /** Same key as the React Native app, so the format stays interchangeable. */
-export const DPOP_PROOF_KEY_STORAGE_KEY = "t4code.cloud.dpop-proof-key";
+export const DPOP_PROOF_KEY_STORAGE_KEY = "n9code.cloud.dpop-proof-key";
 
-/** The native surface this port needs; `T4Platform` implements it with CryptoKit / java.security. */
+/** The native surface this port needs; `N9Platform` implements it with CryptoKit / java.security. */
 export interface DpopNative {
   getSecureItem(key: string): string | undefined;
   setSecureItem(key: string, value: string): void;

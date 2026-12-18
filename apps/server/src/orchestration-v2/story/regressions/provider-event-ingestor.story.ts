@@ -107,7 +107,7 @@ describe("Regressions: Provider Event Ingestion", () => {
             id: "screenshot",
             type: "dynamic_tool",
             status: "completed",
-            toolName: "mcp__t4-code__device_screenshot",
+            toolName: "mcp__n9-code__device_screenshot",
             input: {},
             output: {
               content: [
@@ -308,7 +308,7 @@ describe("Regressions: Provider Event Ingestion", () => {
     Effect.gen(function* () {
       const parent = Thread.ref(`worktree-parent-${renamed ? "renamed" : "kept"}`);
       const child = Thread.ref(`worktree-child-${renamed ? "renamed" : "kept"}`);
-      const branch = renamed ? "t4/abcd1234" : "child-feature";
+      const branch = renamed ? "n9/abcd1234" : "child-feature";
       const worktree = yield* makeWorktree(branch);
       // N9 renamed the temporary branch before this child's creation committed.
       if (renamed) yield* worktree.renameBranch("generated-branch");

@@ -1,6 +1,6 @@
 // 职责：为 room_timeline_messages 增补 source_message_id 列与覆盖索引，并重建同步写入该列的触发器。
 // 边界：只改分支索引表 room_timeline_messages 与 F008 触发器，不改上游投影表；由 ForkMigrations 按 F010 执行。
-// 不变量：列存在检查幂等；历史行按 t4-room 标记回填；触发器与应用层直写产生相同的 source_message_id；索引覆盖 priorSources 谓词。
+// 不变量：列存在检查幂等；历史行按 n9-room 标记回填；触发器与应用层直写产生相同的 source_message_id；索引覆盖 priorSources 谓词。
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -28,7 +28,7 @@ export default Effect.gen(function* () {
            ) AS record
       WHERE m.message_id = room_timeline_messages.message_id
         AND json_valid(m.payload_json)
-        AND json_extract(record.value, '$.kind') = 't4-room'
+        AND json_extract(record.value, '$.kind') = 'n9-room'
         AND json_extract(record.value, '$.payload.sourceMessageId') IS NOT NULL
       LIMIT 1
     )
@@ -57,7 +57,7 @@ export default Effect.gen(function* () {
       FROM (
         SELECT json_extract(record.value, '$.payload.roomId') AS room_id
         FROM json_each(NEW.payload_json, '$.context.records') AS record
-        WHERE json_extract(record.value, '$.kind') = 't4-room'
+        WHERE json_extract(record.value, '$.kind') = 'n9-room'
         LIMIT 1
       ) AS marker
       WHERE marker.room_id IS NOT NULL
@@ -89,7 +89,7 @@ export default Effect.gen(function* () {
           json_extract(record.value, '$.payload.roomId') AS room_id,
           json_extract(record.value, '$.payload.sourceMessageId') AS source_message_id
         FROM json_each(NEW.payload_json, '$.context.records') AS record
-        WHERE json_extract(record.value, '$.kind') = 't4-room'
+        WHERE json_extract(record.value, '$.kind') = 'n9-room'
         LIMIT 1
       ) AS marker ON 1 = 1
       LEFT JOIN room_timeline_run_owners owner

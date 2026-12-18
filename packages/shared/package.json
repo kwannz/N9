@@ -245,9 +245,9 @@
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"
     },
-    "./t4ProjectFile": {
-      "types": "./src/t4ProjectFile.ts",
-      "import": "./src/t4ProjectFile.ts"
+    "./n9ProjectFile": {
+      "types": "./src/n9ProjectFile.ts",
+      "import": "./src/n9ProjectFile.ts"
     },
     "./orchestrationTiming": {
       "types": "./src/orchestrationTiming.ts",
@@ -545,13 +545,13 @@
       "types": "./src/orchestrationV2Timeline.ts",
       "import": "./src/orchestrationV2Timeline.ts"
     },
-    "./t4McpToolPresentation": {
-      "types": "./src/t4McpToolPresentation.ts",
-      "import": "./src/t4McpToolPresentation.ts"
+    "./n9McpToolPresentation": {
+      "types": "./src/n9McpToolPresentation.ts",
+      "import": "./src/n9McpToolPresentation.ts"
     },
-    "./t4McpToolPresentationCopy": {
-      "types": "./src/t4McpToolPresentationCopy.ts",
-      "import": "./src/t4McpToolPresentationCopy.ts"
+    "./n9McpToolPresentationCopy": {
+      "types": "./src/n9McpToolPresentationCopy.ts",
+      "import": "./src/n9McpToolPresentationCopy.ts"
     },
     "./Array": {
       "types": "./src/Array.ts",

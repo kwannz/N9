@@ -6,7 +6,7 @@ import { Platform } from "nitro-ui-core";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "../../state/preferences.ts";
@@ -25,20 +25,20 @@ import {
   requestNotificationPermission,
 } from "../notifications/pushRegistration.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { openAccount } from "./T4ConnectProfilePage.tsx";
+import { openAccount } from "./N9ConnectProfilePage.tsx";
 
 async function alertOpenSettings(title: string, message: string): Promise<void> {
   const buttons = [
     { title: mNow(msg("Cancel")), style: "cancel" as const },
     { title: mNow(msg("Open Settings")) },
   ];
-  if ((await showAlert(title, message, buttons)) === 1) t4Platform().openAppSettings();
+  if ((await showAlert(title, message, buttons)) === 1) n9Platform().openAppSettings();
 }
 
 function isAndroidLiveUpdateSettingsSupported(): boolean {
   if (Platform.OS !== "android") return false;
   try {
-    const version = t4Platform().getAppBuild().systemVersion;
+    const version = n9Platform().getAppBuild().systemVersion;
     const major = Number.parseInt(version.split(".")[0] ?? "", 10);
     return Number.isFinite(major) && major >= 36;
   } catch {
@@ -301,7 +301,7 @@ export function NotificationsScreen() {
             icon="bolt.circle"
             title={m(msg("Live Update Settings"))}
             onPress={() => {
-              if (!t4Platform().openAndroidLiveUpdateSettings()) {
+              if (!n9Platform().openAndroidLiveUpdateSettings()) {
                 void showAlert(
                   mNow(msg("Couldn't open Settings")),
                   mNow(

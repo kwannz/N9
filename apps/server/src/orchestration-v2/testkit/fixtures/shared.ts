@@ -365,9 +365,9 @@ export const PI_MODEL_SELECTION = {
 } satisfies ModelSelection;
 
 /** The N9 Harness instance as its driver advertises it: every model carries the harness prefix. */
-export const T4_HARNESS_MODEL_SELECTION = {
-  instanceId: ProviderInstanceId.make("t4"),
-  model: "t4-harness/deepseek-v4-flash",
+export const N9_HARNESS_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("n9"),
+  model: "n9-harness/deepseek-v4-flash",
 } satisfies ModelSelection;
 
 export const ACP_REGISTRY_MODEL_SELECTION = {

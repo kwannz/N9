@@ -5,7 +5,7 @@ import {
   processServiceInstanceId,
 } from "@n9tools/shared/observability";
 import { isRelayTracingEnabled } from "@n9tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import * as RelayTracing from "@n9tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,9 +23,9 @@ export const allowedFor = (
   env: Readonly<Record<string, string | undefined>>,
   policy: ManagedPolicySummary | undefined,
 ) =>
-  T4_HOSTED_SERVICES_ENABLED &&
+  N9_HOSTED_SERVICES_ENABLED &&
   policy?.limits?.telemetry !== false &&
-  env.T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
+  env.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
   isRelayTracingEnabled(env);
 
 /** Relay traces leave the machine for N9 Connect, so a policy with `telemetry: false` stops them. */
@@ -40,7 +40,7 @@ export const relayLayer = (
       const environment = yield* HostProcess.Environment;
       // Personal build: relay traces are never exported, whatever policy or environment says.
       const config =
-        T4_HOSTED_SERVICES_ENABLED && ManagedPolicy.deniedBy(policy, "telemetry") === undefined
+        N9_HOSTED_SERVICES_ENABLED && ManagedPolicy.deniedBy(policy, "telemetry") === undefined
           ? tracingConfig
           : null;
       return RelayTracing.layer(
@@ -53,14 +53,14 @@ export const relayLayer = (
   );
 
 export const layerHeadlessRelayClient = relayLayer({
-  serviceName: "t4code-server",
+  serviceName: "n9code-server",
   runtime: "node",
   attributes: nodeProcessRuntimeAttributes(),
   client: "headless-cli",
 });
 
 export const layerServerRelayBroker = relayLayer({
-  serviceName: "t4code-server",
+  serviceName: "n9code-server",
   runtime: "node",
   attributes: nodeProcessRuntimeAttributes(),
   client: "environment-server",

@@ -1286,14 +1286,14 @@ describe("extractMcpToolCallIdentity", () => {
       sessionUpdate: "tool_call",
       toolCallId: "exec-f4591587-0754-4bb4-990b-f2767894ba93",
       kind: "execute",
-      title: "mcp.t4-code.orchestrator_capabilities",
+      title: "mcp.n9-code.orchestrator_capabilities",
       status: "in_progress",
-      rawInput: { server: "t4-code", tool: "orchestrator_capabilities", arguments: {} },
+      rawInput: { server: "n9-code", tool: "orchestrator_capabilities", arguments: {} },
       _meta: { is_mcp_tool_call: true },
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t4-code",
+      server: "n9-code",
       tool: "orchestrator_capabilities",
     });
   });
@@ -1302,19 +1302,19 @@ describe("extractMcpToolCallIdentity", () => {
     // fx 0.0.20 names the call in `name` and `_meta.fx.toolCall.mcp`; `title` is for display.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
-      toolCallId: "mcp_t4-code_html_render-1796988930686612895-11",
-      name: "mcp_t4-code_html_render",
+      toolCallId: "mcp_n9-code_html_render-1796988930686612895-11",
+      name: "mcp_n9-code_html_render",
       kind: "other",
       title: "Render HTML",
       status: "pending",
       rawInput: { path: "/tmp/demo.html", height: 720, title: "Demo" },
       _meta: {
-        fx: { toolCall: { internal: false, mcp: { server: "t4-code", tool: "html_render" } } },
+        fx: { toolCall: { internal: false, mcp: { server: "n9-code", tool: "html_render" } } },
       },
     } as EffectAcpSchema.SessionNotification["update"]);
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t4-code",
+      server: "n9-code",
       tool: "html_render",
     });
   });
@@ -1323,8 +1323,8 @@ describe("extractMcpToolCallIdentity", () => {
     // Captured from fx 0.0.20 when it loads N9's tools lazily through tool_search.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
-      toolCallId: "mcp_t4-code_tool_call-1796988930686612895-11",
-      name: "mcp_t4-code_tool_call",
+      toolCallId: "mcp_n9-code_tool_call-1796988930686612895-11",
+      name: "mcp_n9-code_tool_call",
       kind: "other",
       title: "tool_call",
       status: "pending",
@@ -1333,12 +1333,12 @@ describe("extractMcpToolCallIdentity", () => {
         name: "html_render",
       },
       _meta: {
-        fx: { toolCall: { internal: false, mcp: { server: "t4-code", tool: "tool_call" } } },
+        fx: { toolCall: { internal: false, mcp: { server: "n9-code", tool: "tool_call" } } },
       },
     } as EffectAcpSchema.SessionNotification["update"]);
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t4-code",
+      server: "n9-code",
       tool: "html_render",
       input: { height: 109, title: "Counter Demo 2", path: "/tmp/demo2.html" },
     });
@@ -1378,10 +1378,10 @@ describe("extractMcpToolCallIdentity", () => {
     expect(
       extractMcpToolCallIdentity(toolCall, {
         embeddedTerminalCommands: [
-          '/usr/bin/node /srv/t4/bin.ts acp-mcp-call delegate_task {"task":"x"}',
+          '/usr/bin/node /srv/n9/bin.ts acp-mcp-call delegate_task {"task":"x"}',
         ],
       }),
-    ).toEqual({ server: "t4-code", tool: "delegate_task", input: { task: "x" } });
+    ).toEqual({ server: "n9-code", tool: "delegate_task", input: { task: "x" } });
   });
 
   it("recovers N9 identity from pi-acp title-only fallback execs", () => {
@@ -1390,7 +1390,7 @@ describe("extractMcpToolCallIdentity", () => {
       toolCallId: "call_JdxnvzjHHrbvyASTLVekLYWV|fc_08f5a805a7159aa6016a7ec4afad548191",
       kind: "execute",
       title:
-        '"$T4_ACP_MCP_NODE" "$T4_ACP_MCP_ENTRYPOINT" acp-mcp-call orchestrator_capabilities \'{}\'',
+        '"$N9_ACP_MCP_NODE" "$N9_ACP_MCP_ENTRYPOINT" acp-mcp-call orchestrator_capabilities \'{}\'',
       status: "in_progress",
       rawInput: null,
       content: [
@@ -1403,7 +1403,7 @@ describe("extractMcpToolCallIdentity", () => {
 
     expect(toolCall.title).toBe("Ran command");
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t4-code",
+      server: "n9-code",
       tool: "orchestrator_capabilities",
       input: {},
     });
@@ -1411,12 +1411,12 @@ describe("extractMcpToolCallIdentity", () => {
 
   it("recovers N9 identity across the registry agents' naming conventions", () => {
     for (const title of [
-      "t4-code___delegate_task",
-      "t4-code-delegate_task",
-      'mcp__t4_code__delegate_task: {"mode":"async"}',
-      't4-code__delegate_task: {"mode":"async"}',
-      "delegate_task_t4-code",
-      "t4-code/delegate_task",
+      "n9-code___delegate_task",
+      "n9-code-delegate_task",
+      'mcp__n9_code__delegate_task: {"mode":"async"}',
+      'n9-code__delegate_task: {"mode":"async"}',
+      "delegate_task_n9-code",
+      "n9-code/delegate_task",
       "delegate_task",
       'delegate_task: {"mode":"async"}',
       // Kimi retitles with partial JSON and middle-truncates args over 50 characters.
@@ -1424,8 +1424,8 @@ describe("extractMcpToolCallIdentity", () => {
       'delegate_task: {"mode":"async","task":"Ru...cho child-result-42\'"}',
       // Antigravity: "Running <tool>" before agy 1.5.8, "Run mcp_<server>_<tool>" since, "?" on prompts.
       "Running delegate_task",
-      "Run mcp_t4-code_delegate_task",
-      "Run mcp_t4-code_delegate_task?",
+      "Run mcp_n9-code_delegate_task",
+      "Run mcp_n9-code_delegate_task?",
     ]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
@@ -1435,7 +1435,7 @@ describe("extractMcpToolCallIdentity", () => {
         status: "pending",
       });
       expect(extractMcpToolCallIdentity(toolCall), title).toEqual({
-        server: "t4-code",
+        server: "n9-code",
         tool: "delegate_task",
       });
     }
@@ -1449,13 +1449,13 @@ describe("extractMcpToolCallIdentity", () => {
           sessionUpdate: "tool_call",
           toolCallId: "proxy-1",
           kind: "other",
-          title: "Run mcp_t4-code_tool_call",
+          title: "Run mcp_n9-code_tool_call",
           status: "pending",
           rawInput: { name: "html_render", arguments: htmlArgs },
         }),
       ),
     ).toEqual({
-      server: "t4-code",
+      server: "n9-code",
       tool: "html_render",
       input: htmlArgs,
     });
@@ -1469,16 +1469,16 @@ describe("extractMcpToolCallIdentity", () => {
           title: "Running tool_call",
           status: "pending",
           rawInput: {
-            server: "t4-code",
+            server: "n9-code",
             tool: "tool_call",
-            arguments: { name: "t4_thread_read", arguments: { threadId: "thread-1" } },
+            arguments: { name: "n9_thread_read", arguments: { threadId: "thread-1" } },
           },
           _meta: { is_mcp_tool_call: true },
         }),
       ),
     ).toEqual({
-      server: "t4-code",
-      tool: "t4_thread_read",
+      server: "n9-code",
+      tool: "n9_thread_read",
       input: { threadId: "thread-1" },
     });
 
@@ -1498,16 +1498,16 @@ describe("extractMcpToolCallIdentity", () => {
   });
 
   it("recovers N9 identity from Kiro's @-scoped titles", () => {
-    for (const tool of ["html_render", "t4_thread_read", "delegate_task"]) {
+    for (const tool of ["html_render", "n9_thread_read", "delegate_task"]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
         toolCallId: "kiro-1",
         kind: "other",
-        title: `@t4-code/${tool}`,
+        title: `@n9-code/${tool}`,
         status: "pending",
-        rawInput: { tool_id: `t4-code::${tool}`, arguments: { threadId: "thread-1" } },
+        rawInput: { tool_id: `n9-code::${tool}`, arguments: { threadId: "thread-1" } },
       });
-      expect(extractMcpToolCallIdentity(toolCall), tool).toEqual({ server: "t4-code", tool });
+      expect(extractMcpToolCallIdentity(toolCall), tool).toEqual({ server: "n9-code", tool });
     }
   });
 
@@ -1552,7 +1552,7 @@ describe("extractMcpToolCallIdentity", () => {
       title: "MCP Tool tool_call",
       status: "completed",
       rawInput: {
-        ServerName: "t4-code",
+        ServerName: "n9-code",
         ToolName: "tool_call",
         Arguments: {
           name: "html_render",
@@ -1562,7 +1562,7 @@ describe("extractMcpToolCallIdentity", () => {
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t4-code",
+      server: "n9-code",
       tool: "html_render",
       input: { title: "Chart", html: "<p>hi</p>", height: 240 },
     });

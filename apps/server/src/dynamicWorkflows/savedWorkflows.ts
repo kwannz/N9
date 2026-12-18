@@ -4,7 +4,7 @@
  * 不变量：名称不含分隔符或 `..`；项目级拒绝写穿符号链接；加载路径不越出所在目录与 containRoot；
  *           同名命令不被静默覆盖；坏文件不进列表，按名加载时跳过它继续找下一个位置。
  */
-// oxlint-disable t4code/no-global-process-runtime -- 跨平台大小写折叠按宿主平台决定
+// oxlint-disable n9code/no-global-process-runtime -- 跨平台大小写折叠按宿主平台决定
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 临时文件名需要唯一随机串
 import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- 保存位置判定需要 realpath/lstat 与路径操作

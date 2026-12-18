@@ -15,7 +15,7 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
-  it("treats every N9 and legacy T4 scheme alike", () => {
+  it("treats every app scheme alike", () => {
     fc.assert(
       fc.property(
         fc.constantFrom(...APP_LINK_SCHEMES),
@@ -31,25 +31,25 @@ describe("shouldHandleAppLink", () => {
     );
   });
 
-  it.each(["t4code://"])("ignores scheme-only URL %s", (url) => {
+  it.each(["n9code://"])("ignores scheme-only URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
   });
 
-  it.each(["t4code://threads/env-1/thread-1", "t4code://pair?pairingUrl=x"])(
+  it.each(["n9code://threads/env-1/thread-1", "n9code://pair?pairingUrl=x"])(
     "handles path-bearing URL %s",
     (url) => {
       expect(shouldHandleAppLink(url, true)).toBe(true);
     },
   );
 
-  it.each(["t4code://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
+  it.each(["n9code://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
   });
 });
 
 describe("consumeInitialAppURL", () => {
   it("clears a handled Android launch URL once consumed so a later reload does not reopen it", async () => {
-    let activityUrl: string | null = "t4code://threads/env-1/settled-thread";
+    let activityUrl: string | null = "n9code://threads/env-1/settled-thread";
     const clearInitialURL = vi.fn();
     const consumeNativeLaunchIntent = vi.fn(async () => {
       if (activityUrl === null) return false;
@@ -65,7 +65,7 @@ describe("consumeInitialAppURL", () => {
         isAndroid: true,
       });
 
-    await expect(read()).resolves.toBe("t4code://threads/env-1/settled-thread");
+    await expect(read()).resolves.toBe("n9code://threads/env-1/settled-thread");
     expect(clearInitialURL).toHaveBeenCalledTimes(1);
     expect(consumeNativeLaunchIntent).toHaveBeenCalledTimes(1);
 
@@ -81,33 +81,33 @@ describe("consumeInitialAppURL", () => {
     await expect(
       consumeInitialAppURL({
         getInitialURL: async () =>
-          "t4code-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1",
+          "n9code-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1",
         clearInitialURL,
         consumeNativeLaunchIntent,
         cloudConfigured: true,
         isAndroid: true,
       }),
-    ).resolves.toBe("t4code-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1");
+    ).resolves.toBe("n9code-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1");
 
     await expect(
       consumeInitialAppURL({
-        getInitialURL: async () => "t4code://expo-sharing/anything",
+        getInitialURL: async () => "n9code://expo-sharing/anything",
         clearInitialURL,
         consumeNativeLaunchIntent,
         cloudConfigured: true,
         isAndroid: true,
       }),
-    ).resolves.toBe("t4code://expo-sharing/anything");
+    ).resolves.toBe("n9code://expo-sharing/anything");
 
     await expect(
       consumeInitialAppURL({
-        getInitialURL: async () => "t4code://threads/env-1/thread-1",
+        getInitialURL: async () => "n9code://threads/env-1/thread-1",
         clearInitialURL,
         consumeNativeLaunchIntent,
         cloudConfigured: true,
         isAndroid: false,
       }),
-    ).resolves.toBe("t4code://threads/env-1/thread-1");
+    ).resolves.toBe("n9code://threads/env-1/thread-1");
 
     expect(clearInitialURL).not.toHaveBeenCalled();
     expect(consumeNativeLaunchIntent).not.toHaveBeenCalled();
@@ -125,13 +125,13 @@ describe("consumeInitialAppURL", () => {
     try {
       await expect(
         consumeInitialAppURL({
-          getInitialURL: async () => "t4code://threads/env-1/thread-1",
+          getInitialURL: async () => "n9code://threads/env-1/thread-1",
           clearInitialURL,
           consumeNativeLaunchIntent,
           cloudConfigured: true,
           isAndroid: true,
         }),
-      ).resolves.toBe("t4code://threads/env-1/thread-1");
+      ).resolves.toBe("n9code://threads/env-1/thread-1");
 
       expect(clearInitialURL).toHaveBeenCalledTimes(1);
       expect(consumeNativeLaunchIntent).toHaveBeenCalledTimes(1);
@@ -169,12 +169,12 @@ describe("file deep links", () => {
 });
 
 describe("cloud-only deep links", () => {
-  it.each(["t4code://connect-onboarding"])("ignores %s without cloud config", (url) => {
+  it.each(["n9code://connect-onboarding"])("ignores %s without cloud config", (url) => {
     expect(shouldHandleAppLink(url, false)).toBe(false);
     expect(shouldHandleAppLink(url, true)).toBe(true);
   });
 
-  it.each(["t4code://settings"])("still handles %s without cloud config", (url) => {
+  it.each(["n9code://settings"])("still handles %s without cloud config", (url) => {
     expect(shouldHandleAppLink(url, false)).toBe(true);
   });
 });

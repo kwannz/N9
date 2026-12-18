@@ -22,7 +22,7 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 
 /**
  * Opens a folder on this computer as a project in this computer's environment: an
- * existing project opens (and unarchives), a new one is added. Used by `t4 <dir>`
+ * existing project opens (and unarchives), a new one is added. Used by `n9 <dir>`
  * activations and folders dropped on the sidebar. `ready` is false until that
  * environment's projects have loaded, so a known folder is not added twice.
  */

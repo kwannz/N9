@@ -19,7 +19,7 @@ const MAX_PENDING = 512;
 const BATCH_SIZE = 64;
 const RECOVERY_GRACE_MS = 750;
 const MAX_STORED_UPLOADS = 16;
-const UNSENT_KEY = "t4code:browser-traces:unsent";
+const UNSENT_KEY = "n9code:browser-traces:unsent";
 const decodeUnsent = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 type UploadPolicy = NonNullable<ServerObservability["browserTraceUpload"]>;

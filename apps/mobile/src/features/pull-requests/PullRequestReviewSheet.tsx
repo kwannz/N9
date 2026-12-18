@@ -223,7 +223,7 @@ export function PullRequestReviewSheet({
       />
       {reviewing && store.draft.comments.length ? (
         <View className="gap-2">
-          <Text className="text-sm font-t4-medium">
+          <Text className="text-sm font-n9-medium">
             {gt`${plural(
               { count: store.draft.comments.length },
               {

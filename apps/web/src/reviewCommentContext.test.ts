@@ -356,7 +356,7 @@ describe("review comment context parsing", () => {
     const prMetadata = {
       number: 42,
       title: "Fix $x^2$ parsing",
-      url: "https://github.com/pingdotgg/t4code/pull/42",
+      url: "https://github.com/pingdotgg/n9code/pull/42",
       headBranch: "fix/math",
       baseBranch: "main",
       state: "open" as const,
@@ -374,7 +374,7 @@ describe("review comment context parsing", () => {
           author: { login: "reviewer", name: null, avatarUrl: null },
           body: "Formula $x^2$ should render.",
           createdAt: "2026-12-06T00:00:00.000Z",
-          url: "https://github.com/pingdotgg/t4code/pull/42#issuecomment-1",
+          url: "https://github.com/pingdotgg/n9code/pull/42#issuecomment-1",
           path: null,
           reviewState: null,
         },

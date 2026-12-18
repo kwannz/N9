@@ -60,7 +60,7 @@ describe("bootstrap", () => {
 
   it("shows the boot error when the main chunk fails again after the reload", async () => {
     const { reload, showBootError } = await bootWithFailingMainChunk(
-      createStorageStub({ "t4code:chunk-load-reloaded": import.meta.env.APP_VERSION }),
+      createStorageStub({ "n9code:chunk-load-reloaded": import.meta.env.APP_VERSION }),
     );
 
     expect(reload).not.toHaveBeenCalled();

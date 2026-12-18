@@ -16,8 +16,8 @@ import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = "t4code";
-const DESKTOP_DEVELOPMENT_SCHEME = "t4code-dev";
+const DESKTOP_PRODUCTION_SCHEME = "n9code";
+const DESKTOP_DEVELOPMENT_SCHEME = "n9code-dev";
 
 // The renderer origin keeps the legacy scheme: renaming it would orphan the origin's storage and
 // the auth return URLs and link parsers in @n9tools/shared that validate it.

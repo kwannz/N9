@@ -48,7 +48,7 @@ export function LocalEnvironmentList({
           <T>No environments connected yet.</T>
           {"\n"}
           <T>
-            Tap <Text className="font-t4-bold text-foreground">+</Text> to add one.
+            Tap <Text className="font-n9-bold text-foreground">+</Text> to add one.
           </T>
         </Text>
       </View>

@@ -30,11 +30,11 @@ describe("judgeToolCalls", () => {
     expect(judgeToolCalls("C1", [{ name: "read_file", input: {} }]).pass).toBe(false);
   });
 
-  it("C2 wants a valid t4_submit_output", () => {
-    expect(judgeToolCalls("C2", [{ name: "t4_submit_output", input: { value: "ok" } }]).pass).toBe(
+  it("C2 wants a valid n9_submit_output", () => {
+    expect(judgeToolCalls("C2", [{ name: "n9_submit_output", input: { value: "ok" } }]).pass).toBe(
       true,
     );
-    expect(judgeToolCalls("C2", [{ name: "t4_submit_output", input: {} }]).pass).toBe(false);
+    expect(judgeToolCalls("C2", [{ name: "n9_submit_output", input: {} }]).pass).toBe(false);
   });
 
   it("C5 wants at least two reads in one message", () => {

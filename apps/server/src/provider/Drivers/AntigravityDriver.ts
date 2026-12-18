@@ -67,7 +67,7 @@ import {
 } from "../antigravityAuthSupport.ts";
 import {
   antigravityModelOptions,
-  antigravityServesT4Code,
+  antigravityServesN9Code,
   antigravitySessionMode,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
@@ -447,7 +447,7 @@ export const AntigravityDriver: ProviderDriver<
     );
     const profileDirectory = directories.profile;
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
-    const runtimeModesPath = path.join(profileDirectory, "t4-runtime-modes.json");
+    const runtimeModesPath = path.join(profileDirectory, "n9-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
       Effect.map((contents) =>
         decodeRememberedRuntimeModes(contents).pipe(
@@ -702,7 +702,7 @@ export const AntigravityDriver: ProviderDriver<
         action,
       });
       if (refused) return refused;
-      if (!antigravityServesT4Code(version)) {
+      if (!antigravityServesN9Code(version)) {
         return new ProviderSetupError({
           instanceId,
           operation: "runtime",
@@ -802,7 +802,7 @@ export const AntigravityDriver: ProviderDriver<
       input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl">,
     ) {
       const cwd = yield* fileSystem
-        .makeTempDirectoryScoped({ prefix: "t4-antigravity-setup-" })
+        .makeTempDirectoryScoped({ prefix: "n9-antigravity-setup-" })
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -850,7 +850,7 @@ export const AntigravityDriver: ProviderDriver<
     }) {
       if (auth.authMethod !== "oauth-personal") return undefined;
       const cwd = yield* fileSystem
-        .makeTempDirectoryScoped({ prefix: "t4-antigravity-login-" })
+        .makeTempDirectoryScoped({ prefix: "n9-antigravity-login-" })
         .pipe(
           Effect.mapError(
             (cause) =>

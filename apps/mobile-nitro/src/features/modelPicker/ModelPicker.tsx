@@ -20,7 +20,7 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@n9tools/shared/serverSettings";
-import { T4UIKit } from "app-t4uikit";
+import { N9UIKit } from "app-n9uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
@@ -1180,8 +1180,8 @@ function ModelPickerContent() {
   );
 }
 
-let native: T4UIKit | undefined;
-const uikit = () => (native ??= new T4UIKit());
+let native: N9UIKit | undefined;
+const uikit = () => (native ??= new N9UIKit());
 let sheet: ViewController | undefined;
 
 const confirmModelSheet = () => sheetActions?.current.confirm();

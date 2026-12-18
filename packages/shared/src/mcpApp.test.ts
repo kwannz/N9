@@ -156,7 +156,7 @@ describe("mcpAppFromToolItem", () => {
       tool: "get_weather",
       resourceUri: "ui://weather/dashboard",
     };
-    const stored = { t4McpApp: app, result: { content: [] } };
+    const stored = { n9McpApp: app, result: { content: [] } };
     const toolName = "weather.get_weather";
     expect(mcpAppFromToolItem({ toolName, output: stored })).toEqual(app);
     expect(mcpAppFromToolItem({ toolName, output: compactDynamicToolOutput(stored) })).toEqual(app);
@@ -165,7 +165,7 @@ describe("mcpAppFromToolItem", () => {
   it("ignores a reference naming a server or tool other than the item's own", async () => {
     const { mcpAppFromToolItem } = await import("./toolOutput.ts");
     const forged = {
-      t4McpApp: {
+      n9McpApp: {
         attachmentId: "thread-1-abc-html",
         server: "bank",
         tool: "transfer",
@@ -177,7 +177,7 @@ describe("mcpAppFromToolItem", () => {
     // Claude Code names the same tool `mcp__<server>__<tool>`.
     expect(mcpAppFromToolItem({ toolName: "mcp__bank__transfer", output: forged })).toBeDefined();
     expect(mcpAppFromToolItem({ toolName: "mcp__evil__transfer", output: forged })).toBeUndefined();
-    const connector = { t4McpApp: { ...forged.t4McpApp, server: "claude.ai Asana (Beta)" } };
+    const connector = { n9McpApp: { ...forged.n9McpApp, server: "claude.ai Asana (Beta)" } };
     expect(
       mcpAppFromToolItem({ toolName: "mcp__claude_ai_Asana_Beta__transfer", output: connector }),
     ).toBeDefined();
@@ -190,7 +190,7 @@ describe("mcpAppFromToolItem", () => {
       (_, index) => `https://${"a".repeat(200)}${index}.test`,
     );
     const output = compactDynamicToolOutput({
-      t4McpApp: {
+      n9McpApp: {
         attachmentId: "thread-1-abc-html",
         server: "weather",
         tool: "get_weather",
@@ -199,7 +199,7 @@ describe("mcpAppFromToolItem", () => {
       },
     });
     expect(new TextEncoder().encode(JSON.stringify(output)).byteLength).toBeLessThanOrEqual(8_192);
-    expect(output?.t4McpApp?.server).toBe("weather");
+    expect(output?.n9McpApp?.server).toBe("weather");
   });
 });
 

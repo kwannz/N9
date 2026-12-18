@@ -41,7 +41,7 @@ const withDatabase = <A, E>(
 };
 
 const tempFile = () => {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t4-room-pins-"));
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-room-pins-"));
   return { dir, file: NodePath.join(dir, "statev2.sqlite") };
 };
 

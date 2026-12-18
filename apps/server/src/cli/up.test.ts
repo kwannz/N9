@@ -62,8 +62,8 @@ const SERVICE = {
   supported: true,
   installed: true,
   current: true,
-  unitPath: "/home/me/.config/systemd/user/t4code.service",
-  logPath: "/home/me/.t4/userdata/logs/boot-service.log",
+  unitPath: "/home/me/.config/systemd/user/n9.service",
+  logPath: "/home/me/.n9/userdata/logs/boot-service.log",
 } as const;
 
 it.each([
@@ -166,21 +166,21 @@ it.layer(
     {
       label: "nothing changed",
       installed: true,
-      env: "T4CODE_LAN=false\n",
+      env: "N9CODE_LAN=false\n",
       args: ["--no-lan"],
       installs: 0,
       restarts: 0,
-      envAfter: "T4CODE_LAN=false\n",
+      envAfter: "N9CODE_LAN=false\n",
     },
     {
       label: "the local network opens",
       prints: ["Run `n9 pair --base-dir <baseDir>`."],
       installed: true,
-      env: "T4CODE_LAN=false\n",
+      env: "N9CODE_LAN=false\n",
       args: ["--lan"],
       installs: 0,
       restarts: 1,
-      envAfter: "T4CODE_LAN=true\n",
+      envAfter: "N9CODE_LAN=true\n",
     },
     {
       label: "a new service starts with its settings",
@@ -189,7 +189,7 @@ it.layer(
       args: ["--lan"],
       installs: 1,
       restarts: 0,
-      envAfter: "T4CODE_LAN=true\n",
+      envAfter: "N9CODE_LAN=true\n",
     },
     {
       label: "a failed update keeps service.env matching the old service",
@@ -208,22 +208,22 @@ it.layer(
       label: "a failed restart puts service.env back and restarts on it",
       installed: true,
       restartFails: true,
-      env: "T4CODE_LAN=false\n",
+      env: "N9CODE_LAN=false\n",
       args: ["--lan"],
       installs: 0,
       restarts: 2,
-      envAfter: "T4CODE_LAN=false\n",
+      envAfter: "N9CODE_LAN=false\n",
     },
     {
       label: "declining an update changes nothing",
       installed: true,
       status: { current: false },
       answer: "n",
-      env: "T4CODE_LAN=false\n",
+      env: "N9CODE_LAN=false\n",
       args: ["--lan"],
       installs: 0,
       restarts: 0,
-      envAfter: "T4CODE_LAN=false\n",
+      envAfter: "N9CODE_LAN=false\n",
     },
     {
       label: "no service manager still records the choice",
@@ -233,7 +233,7 @@ it.layer(
       args: ["--lan"],
       installs: 0,
       restarts: 0,
-      envAfter: "T4CODE_LAN=true\n",
+      envAfter: "N9CODE_LAN=true\n",
     },
     {
       label: "the old default is kept",
@@ -242,12 +242,12 @@ it.layer(
       args: ["--yes"],
       installs: 0,
       restarts: 0,
-      envAfter: "T4CODE_LAN=true\n",
+      envAfter: "N9CODE_LAN=true\n",
     },
   ])("keeps service changes and access settings consistent: $label", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-up-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
       let installs = 0;
       let restarts = 0;
@@ -285,7 +285,7 @@ it.layer(
                   : Effect.sync(() => {
                       installs++;
                       return {
-                        program: ["t4"],
+                        program: ["n9"],
                         baseDir,
                         unitPath: status.unitPath,
                         logPath: status.logPath,
@@ -339,23 +339,23 @@ it.layer(
 });
 
 it("rewrites only the named service.env keys and keeps the user's lines", () => {
-  const before = ["# my settings", "T4CODE_PORT=4000", "export T4CODE_LAN=0", "T4CODE_LAN=1", ""];
-  expect(upsertServiceEnv(before.join("\n"), { T4CODE_LAN: "true", T4CODE_HOST: undefined })).toBe(
-    ["# my settings", "T4CODE_PORT=4000", "T4CODE_LAN=true", ""].join("\n"),
+  const before = ["# my settings", "N9CODE_PORT=4000", "export N9CODE_LAN=0", "N9CODE_LAN=1", ""];
+  expect(upsertServiceEnv(before.join("\n"), { N9CODE_LAN: "true", N9CODE_HOST: undefined })).toBe(
+    ["# my settings", "N9CODE_PORT=4000", "N9CODE_LAN=true", ""].join("\n"),
   );
-  expect(upsertServiceEnv("", { T4CODE_LAN: "false" })).toBe("T4CODE_LAN=false\n");
+  expect(upsertServiceEnv("", { N9CODE_LAN: "false" })).toBe("N9CODE_LAN=false\n");
   expect(
-    upsertServiceEnv('T4CODE_LAN="a\nb"\nCUSTOM="x\nT4CODE_LAN=y"\nT4CODE_LAN=true\n', {
-      T4CODE_LAN: "false",
+    upsertServiceEnv('N9CODE_LAN="a\nb"\nCUSTOM="x\nN9CODE_LAN=y"\nN9CODE_LAN=true\n', {
+      N9CODE_LAN: "false",
     }),
-  ).toBe('T4CODE_LAN=false\nCUSTOM="x\nT4CODE_LAN=y"\n');
+  ).toBe('N9CODE_LAN=false\nCUSTOM="x\nN9CODE_LAN=y"\n');
   expect(
-    upsertServiceEnv('T4CODE_LAN=\u00a0"unused\nCUSTOM=keep\nEND="\nT4CODE_LAN=true\n', {
-      T4CODE_LAN: "false",
+    upsertServiceEnv('N9CODE_LAN=\u00a0"unused\nCUSTOM=keep\nEND="\nN9CODE_LAN=true\n', {
+      N9CODE_LAN: "false",
     }),
-  ).toBe('T4CODE_LAN=false\nCUSTOM=keep\nEND="\n');
+  ).toBe('N9CODE_LAN=false\nCUSTOM=keep\nEND="\n');
   const long = `CUSTOM="${"\n".repeat(130_000)}"\n`;
-  expect(upsertServiceEnv(`${long}T4CODE_LAN=true\n`, { T4CODE_LAN: "false" })).toBe(
-    `${long}T4CODE_LAN=false\n`,
+  expect(upsertServiceEnv(`${long}N9CODE_LAN=true\n`, { N9CODE_LAN: "false" })).toBe(
+    `${long}N9CODE_LAN=false\n`,
   );
 });

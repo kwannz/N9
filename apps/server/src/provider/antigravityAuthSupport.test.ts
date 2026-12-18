@@ -38,9 +38,9 @@ const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown
 describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
     platform: "linux",
-    geminiHome: "/t4/userdata/providers/antigravity/profile",
-    acpDirectory: "/t4/userdata/providers/antigravity/profile/antigravity-acp",
-    tokenPath: "/t4/userdata/providers/antigravity/profile/antigravity-acp/acp_token.json",
+    geminiHome: "/n9/userdata/providers/antigravity/profile",
+    acpDirectory: "/n9/userdata/providers/antigravity/profile/antigravity-acp",
+    tokenPath: "/n9/userdata/providers/antigravity/profile/antigravity-acp/acp_token.json",
     browserCommand: "managed-browser-helper",
   };
 
@@ -378,11 +378,11 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         profileDirectory: path.join(directory, "profile"),
         baseEnv: { PATH: path.dirname(process.execPath) },
       });
-      expect(profile.browserCommand).not.toContain("/packaged/t4");
+      expect(profile.browserCommand).not.toContain("/packaged/n9");
       expect(yield* fs.exists(profile.acpDirectory)).toBe(true);
     }).pipe(
       Effect.provideService(HostProcess.IsExecutable, true),
-      Effect.provideService(HostProcess.ExecutablePath, "/packaged/t4"),
+      Effect.provideService(HostProcess.ExecutablePath, "/packaged/n9"),
     ),
   );
 

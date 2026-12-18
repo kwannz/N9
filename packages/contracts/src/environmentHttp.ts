@@ -544,23 +544,23 @@ export function formatConnectReachable(
   ].join(" · ");
 }
 
-/** Sections of docs/user/t4-connect-troubleshooting.md (GitHub heading anchors). */
-const T4_CONNECT_TROUBLESHOOTING_SECTIONS = [
+/** Sections of docs/user/n9-connect-troubleshooting.md (GitHub heading anchors). */
+const N9_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-hosts-tunnel-is-offline",
   "port-7844-is-blocked-on-the-host",
-  "the-tunnel-works-but-t4-code-does-not-answer",
-  "the-t4-connect-address-does-not-resolve-or-answer",
-  "this-device-cant-reach-t4-connect",
+  "the-tunnel-works-but-n9-code-does-not-answer",
+  "the-n9-connect-address-does-not-resolve-or-answer",
+  "this-device-cant-reach-n9-connect",
   "sign-in-account-or-link-problems",
   "the-clock-is-off",
-  "the-host-runs-an-older-t4-code",
-  "t4-connect-returned-an-error",
+  "the-host-runs-an-older-n9-code",
+  "n9-connect-returned-an-error",
 ] as const;
-export type T4ConnectTroubleshootingSection = (typeof T4_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
+export type N9ConnectTroubleshootingSection = (typeof N9_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
 
 /** Clients, the CLI, and server logs link here as "More info". */
-export function t4ConnectTroubleshootingUrl(section: T4ConnectTroubleshootingSection): string {
-  return `https://github.com/pingdotgg/t4code/blob/main/docs/user/t4-connect-troubleshooting.md#${section}`;
+export function n9ConnectTroubleshootingUrl(section: N9ConnectTroubleshootingSection): string {
+  return `https://github.com/pingdotgg/n9code/blob/main/docs/user/n9-connect-troubleshooting.md#${section}`;
 }
 
 const REACHABILITY_SECTION = {
@@ -569,14 +569,14 @@ const REACHABILITY_SECTION = {
   connector_not_ready: "the-hosts-tunnel-is-offline",
   no_connector: "the-hosts-tunnel-is-offline",
   edge_unreachable: "port-7844-is-blocked-on-the-host",
-  origin_unreachable: "the-tunnel-works-but-t4-code-does-not-answer",
-  unexpected_response: "the-tunnel-works-but-t4-code-does-not-answer",
-  dns_failed: "the-t4-connect-address-does-not-resolve-or-answer",
-  timeout: "the-t4-connect-address-does-not-resolve-or-answer",
-} satisfies Record<EnvironmentConnectReachabilityCause, T4ConnectTroubleshootingSection>;
+  origin_unreachable: "the-tunnel-works-but-n9-code-does-not-answer",
+  unexpected_response: "the-tunnel-works-but-n9-code-does-not-answer",
+  dns_failed: "the-n9-connect-address-does-not-resolve-or-answer",
+  timeout: "the-n9-connect-address-does-not-resolve-or-answer",
+} satisfies Record<EnvironmentConnectReachabilityCause, N9ConnectTroubleshootingSection>;
 
 export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachabilityCause): string {
-  return t4ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
+  return n9ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
 }
 
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
@@ -619,7 +619,7 @@ export const AuthOtherClientSessionsRevokeResult = Schema.Struct({
 export type AuthOtherClientSessionsRevokeResult = typeof AuthOtherClientSessionsRevokeResult.Type;
 
 class EnvironmentMetadataHttpApi extends HttpApiGroup.make("metadata").add(
-  HttpApiEndpoint.get("descriptor", "/.well-known/t4/environment", {
+  HttpApiEndpoint.get("descriptor", "/.well-known/n9/environment", {
     success: ExecutionEnvironmentDescriptor,
   }),
 ) {}
@@ -1209,14 +1209,14 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
-    HttpApiEndpoint.post("health", "/api/t4-connect/health", {
+    HttpApiEndpoint.post("health", "/api/n9-connect/health", {
       payload: RelayCloudEnvironmentHealthRequest,
       success: RelayEnvironmentHealthResponse,
       error: EnvironmentHttpCloudErrors,
     }),
   )
   .add(
-    HttpApiEndpoint.post("t4MintCredential", "/api/t4-connect/mint-credential", {
+    HttpApiEndpoint.post("n9MintCredential", "/api/n9-connect/mint-credential", {
       payload: RelayCloudMintCredentialRequest,
       success: RelayEnvironmentMintResponse,
       error: EnvironmentHttpCloudErrors,

@@ -227,7 +227,7 @@ index c226d16..95238d6 100644
 +    syncDuoSplitBehavior()
 +    syncInspectorWidth()
 +    NotificationCenter.default.post(
-+      name: Notification.Name("T3SplitDisplayModeChanged"), object: splitController)
++      name: Notification.Name("N9SplitDisplayModeChanged"), object: splitController)
      let currentListeners = Array(collapsedListeners.values)
      for listener in currentListeners {
        do {
@@ -586,7 +586,7 @@ index c226d16..95238d6 100644
 +    if width.isFinite, abs(width - lastReportedPrimaryWidth) >= 0.5 {
 +      lastReportedPrimaryWidth = width
 +      NotificationCenter.default.post(
-+        name: Notification.Name("T3SplitDisplayModeChanged"), object: splitController)
++        name: Notification.Name("N9SplitDisplayModeChanged"), object: splitController)
 +    }
      reportDisplayModeSoon()
    }
@@ -656,7 +656,7 @@ index c226d16..95238d6 100644
      guard !isCollapsed, let mode = SplitDisplayMode(splitController.displayMode), mode != displayMode else { return }
      displayMode = mode
 +    NotificationCenter.default.post(
-+      name: Notification.Name("T3SplitDisplayModeChanged"), object: splitController)
++      name: Notification.Name("N9SplitDisplayModeChanged"), object: splitController)
      let currentListeners = Array(displayModeListeners.values)
      for listener in currentListeners {
        do {
@@ -732,7 +732,7 @@ index 261bc62..45b05c3 100644
  
    func attachTo(parent: any HybridViewControllerSpec) throws {
      let parentController = parent.viewController
-+    // T3 Code draws its own tab bar on iPad (T3UIKit's ComposeTab) and hides this one, but only
++    // N9 draws its own tab bar on iPad (N9UIKit's ComposeTab) and hides this one, but only
 +    // once it finds the controller. A split view that appears under the bar first keeps the bar's
 +    // height in its columns' safe area, and tabs remounted on screen appear before that.
 +    if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad {
@@ -769,7 +769,7 @@ index 0000000..5834de5
 +}
 +
 +/**
-+ * Shared Android chrome state bridging T3UIKit theme/navigation preferences and nitro-ui-navigation
++ * Shared Android chrome state bridging N9UIKit theme/navigation preferences and nitro-ui-navigation
 + * native containers (tabs, floating One UI pill, Material rail, split columns, and screen cards).
 + */
 +object AndroidNavigationChrome {
@@ -1776,7 +1776,7 @@ index 800bdfa..beaf25d 100644
 +      composeFab.alpha = if (AndroidNavigationChrome.hasConnections) 1f else 0.4f
 +      composeFab.isEnabled = AndroidNavigationChrome.hasConnections
 +      composeFab.contentDescription = AndroidNavigationChrome.composeTitle
-+      val resId = context.resources.getIdentifier("ic_t3_compose", "drawable", context.packageName)
++      val resId = context.resources.getIdentifier("ic_n9_compose", "drawable", context.packageName)
 +      if (resId != 0) {
 +        composeFabIcon.setImageResource(resId)
 +        composeFabIcon.setColorFilter(palette.actionFg)
@@ -1942,7 +1942,7 @@ index 800bdfa..beaf25d 100644
 +      setOnClickListener { setRailExpanded(!railExpanded) }
 +    }
 +    val menuIcon = ImageView(context).apply {
-+      val resId = context.resources.getIdentifier("ic_t3_menu", "drawable", context.packageName)
++      val resId = context.resources.getIdentifier("ic_n9_menu", "drawable", context.packageName)
 +      if (resId != 0) setImageResource(resId)
 +      setColorFilter(palette.railUnselected)
 +    }
@@ -1976,7 +1976,7 @@ index 800bdfa..beaf25d 100644
 +        }
 +      }
 +      val icon = ImageView(context).apply {
-+        val resId = context.resources.getIdentifier("ic_t3_compose", "drawable", context.packageName)
++        val resId = context.resources.getIdentifier("ic_n9_compose", "drawable", context.packageName)
 +        if (resId != 0) setImageResource(resId)
 +        setColorFilter(palette.actionFg)
 +      }
@@ -2366,7 +2366,7 @@ index effd689..1429f07 100644
 +    backListener = onBack
 +
 +    hasCustomToolbarTitle = (0 until toolbar.childCount).any { idx ->
-+      toolbar.getChildAt(idx).tag == "t3_custom_title"
++      toolbar.getChildAt(idx).tag == "n9_custom_title"
 +    }
 +    if (!hasCustomToolbarTitle) {
 +      toolbar.title = headerTitle(title.orEmpty(), tint)
@@ -2403,7 +2403,7 @@ index effd689..1429f07 100644
 +      }
 +      showToggle -> {
 +        val sidebarVisible = sidebarToggleState == true
-+        val iconName = if (sidebarVisible) "ic_t3_expand" else "ic_t3_sidebar_left"
++        val iconName = if (sidebarVisible) "ic_n9_expand" else "ic_n9_sidebar_left"
 +        val resId = context.resources.getIdentifier(iconName, "drawable", context.packageName)
 +        if (resId != 0) {
 +          toolbar.setNavigationIcon(resId)
@@ -2442,7 +2442,7 @@ index effd689..1429f07 100644
 +    val hasSubtitle = !currentSubtitle.isNullOrEmpty()
 +    for (i in 0 until toolbar.childCount) {
 +      val child = toolbar.getChildAt(i)
-+      if (child is TextView && child.tag != "t3_custom_title") {
++      if (child is TextView && child.tag != "n9_custom_title") {
 +        if (hasSubtitle && child.text == currentSubtitle) {
 +          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
 +          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -2650,7 +2650,7 @@ index 7172c64..63ed835 100644
  export type { TabBarIcon, TabBarSymbol, TabNavigationOptions } from './TabNavigationOptions'
  export type { TabNavigationProp } from './TabNavigationProp'
  export { useSplitView, type SplitView } from './useSplitView'
-+// T3 Code: the stack and split parts, for apps/mobile-nitro's navigators that present routes as sheets.
++// N9: the stack and split parts, for apps/mobile-nitro's navigators that present routes as sheets.
 +export { createNavigatorFactory, NavigationProvider, useNavigationBuilder, type DefaultNavigatorOptions, type ParamListBase, type TypedNavigator } from '@react-navigation/core'
 +export { StackActions, StackRouter, type StackActionHelpers, type StackNavigationState, type StackRouterOptions } from '@react-navigation/routers'
 +export { NativeStackHost } from './NativeStackHost'

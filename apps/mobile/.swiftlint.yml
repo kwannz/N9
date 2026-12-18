@@ -1,15 +1,15 @@
 included:
-  - ios/T4Code
-  - modules/t4-composer-editor/ios
-  - modules/t4-native-controls/ios
-  - modules/t4-terminal/ios
-  - modules/t4-review-diff/ios
-  - modules/t4-voice-transcription/ios
+  - ios/N9Code
+  - modules/n9-composer-editor/ios
+  - modules/n9-native-controls/ios
+  - modules/n9-terminal/ios
+  - modules/n9-review-diff/ios
+  - modules/n9-voice-transcription/ios
 
 excluded:
   - ios/Pods
   - ios/build
-  - modules/t4-terminal/Vendor
+  - modules/n9-terminal/Vendor
 
 reporter: xcode
 

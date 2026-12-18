@@ -6,8 +6,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
@@ -30,7 +30,7 @@ declare global {
 
 const settingsFile = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const settingsPath = (yield* Path.Path).join(T4_HOME, "userdata/settings.json");
+  const settingsPath = (yield* Path.Path).join(N9_HOME, "userdata/settings.json");
   const original = yield* fs.readFileString(settingsPath);
   const settings = yield* decodeSettings(original);
   const instances = settings.providerInstances as Record<string, CodexInstance>;
@@ -65,7 +65,7 @@ const settingsFile = Effect.gen(function* () {
 test(
   "Two custom model edits saved before the first one's settings echo both persist",
   WEB,
-  async ({ t4, app, browser, screen }) => {
+  async ({ n9, app, browser, screen }) => {
     // Holds the server config stream while active, so a save's reply arrives before its settings
     // echo, and records settings save replies by request id.
     await browser.addInitScript(() => {
@@ -138,7 +138,7 @@ test(
     const settings = await runPromise(settingsFile);
     try {
       await runPromise(settings.seed);
-      await t4.open("/settings/providers?instanceId=codex");
+      await n9.open("/settings/providers?instanceId=codex");
       await screen.getByRole("button", "Models", { exact: true }).tap();
       await expect(screen.getByRole("button", "Edit model-a", { exact: true })).toBeVisible();
 

@@ -1019,7 +1019,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
-    readonly hasT4Mcp?: boolean;
+    readonly hasN9Mcp?: boolean;
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
@@ -1056,8 +1056,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         { kind: "untrusted" as const, value: entry.text },
       ]),
     );
-    const t4Context =
-      input.hasT4Mcp === true
+    const n9Context =
+      input.hasN9Mcp === true
         ? buildCodexAdditionalContext(
             {
               model: input.modelSelection.model,
@@ -1076,13 +1076,13 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     const workspaceContext =
       workspaceInstructions === ""
         ? undefined
-        : { t4_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+        : { n9_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
     const additionalContext =
-      t4Context === undefined &&
+      n9Context === undefined &&
       workspaceContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t4Context, ...workspaceContext, ...appContext };
+        : { ...n9Context, ...workspaceContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -1820,7 +1820,7 @@ export interface CodexAppServerClientFactoryShape {
 export class CodexAppServerClientFactory extends Context.Service<
   CodexAppServerClientFactory,
   CodexAppServerClientFactoryShape
->()("t4/orchestration-v2/Adapters/CodexAdapterV2/CodexAppServerClientFactory") {}
+>()("n9/orchestration-v2/Adapters/CodexAdapterV2/CodexAppServerClientFactory") {}
 
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {
@@ -1840,17 +1840,17 @@ const CODEX_BACKGROUND_COMPACTION_CONFIG = {
 } as const;
 
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
-const CODEX_T4_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
-const CODEX_T4_MCP_SERVER = "t4-code";
+const CODEX_N9_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
+const CODEX_N9_MCP_SERVER = "n9-code";
 // Holds N9 tools Codex must call directly, never from Code Mode. Calls arrive as
-// `t4-code-direct.<tool>`; t4McpToolPresentation.ts must keep resolving that form.
-const CODEX_T4_DIRECT_MCP_SERVER = "t4-code-direct";
+// `n9-code-direct.<tool>`; n9McpToolPresentation.ts must keep resolving that form.
+const CODEX_N9_DIRECT_MCP_SERVER = "n9-code-direct";
 // The names this adapter registers N9's MCP server under, and so the ones Codex gives for it.
-const CODEX_T4_MCP_SERVERS: ReadonlySet<string> = new Set([
-  CODEX_T4_MCP_SERVER,
-  CODEX_T4_DIRECT_MCP_SERVER,
+const CODEX_N9_MCP_SERVERS: ReadonlySet<string> = new Set([
+  CODEX_N9_MCP_SERVER,
+  CODEX_N9_DIRECT_MCP_SERVER,
 ]);
-const CODEX_DIRECT_ONLY_T4_TOOLS = [...McpProviderSession.CODEX_DIRECT_ONLY_T4_TOOLS];
+const CODEX_DIRECT_ONLY_N9_TOOLS = [...McpProviderSession.CODEX_DIRECT_ONLY_N9_TOOLS];
 
 interface CodexMcpServerNames {
   /** The stdio servers, the ones Codex starts per thread. */
@@ -1890,35 +1890,35 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
-  const t4Server =
+  const n9Server =
     mcpSession === undefined
       ? undefined
       : {
           url: mcpSession.endpoint,
-          tool_timeout_sec: CODEX_T4_MCP_TOOL_TIMEOUT_SEC,
+          tool_timeout_sec: CODEX_N9_MCP_TOOL_TIMEOUT_SEC,
           http_headers: { Authorization: mcpSession.authorizationHeader },
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpServerConfig: Record<string, Schema.Json> =
-    t4Server === undefined
+    n9Server === undefined
       ? {}
       : {
           // Override only N9's servers so launch-argument MCP servers survive;
           // the user's servers go in the same way, one key each.
           ...codexUserMcpServers(tools.servers, input.threadId),
-          [`mcp_servers.${CODEX_T4_MCP_SERVER}`]: {
-            ...t4Server,
-            disabled_tools: CODEX_DIRECT_ONLY_T4_TOOLS,
+          [`mcp_servers.${CODEX_N9_MCP_SERVER}`]: {
+            ...n9Server,
+            disabled_tools: CODEX_DIRECT_ONLY_N9_TOOLS,
           },
           // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
           // keeps polling it. A second, direct-only registration makes it a plain tool call.
-          [`mcp_servers.${CODEX_T4_DIRECT_MCP_SERVER}`]: {
-            ...t4Server,
+          [`mcp_servers.${CODEX_N9_DIRECT_MCP_SERVER}`]: {
+            ...n9Server,
             http_headers: {
-              ...t4Server.http_headers,
+              ...n9Server.http_headers,
               [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1",
             },
-            enabled_tools: CODEX_DIRECT_ONLY_T4_TOOLS,
+            enabled_tools: CODEX_DIRECT_ONLY_N9_TOOLS,
             omit_tools_from: ["code_mode", "deferred"],
           },
         };
@@ -2273,7 +2273,7 @@ export const layerAppServerClientFactory: Layer.Layer<
           ),
         );
         if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
-        // Its shells carry each thread's T4CODE_THREAD_ID, so port discovery reads listeners' threads.
+        // Its shells carry each thread's N9CODE_THREAD_ID, so port discovery reads listeners' threads.
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
           Effect.sync(release),
         );
@@ -7203,7 +7203,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
             // N9's own tools leave what they ask with the thread's MCP session while they wait.
             // A request is N9's when it is one of those, whatever a server calls itself.
-            const ownRequest = CODEX_T4_MCP_SERVERS.has(payload.serverName)
+            const ownRequest = CODEX_N9_MCP_SERVERS.has(payload.serverName)
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
               : undefined;
             // N9 asks only when a person has to answer, so its own request is never
@@ -8868,7 +8868,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
-              hasT4Mcp: mcpSession !== undefined,
+              hasN9Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
@@ -10475,7 +10475,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.andThen(client.request("config/mcpServer/reload", undefined)),
                 Effect.mapError(
                   () =>
-                    // oxlint-disable-next-line t4code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+                    // oxlint-disable-next-line n9code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
                     new ProviderMcpSignInError({
                       server,
                       detail: `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,

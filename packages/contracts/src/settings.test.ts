@@ -61,7 +61,7 @@ describe("dynamic workflow permission settings", () => {
 
 describe("harness switch defaults", () => {
   const switches = [
-    "t4HarnessEnabled",
+    "n9HarnessEnabled",
     "workflowsEnabled",
     "dynamicWorkflowKeywordEnabled",
   ] as const;

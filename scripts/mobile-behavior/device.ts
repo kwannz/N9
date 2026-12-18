@@ -31,7 +31,7 @@ export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError"
 }) {}
 
 export const APP_ID = "com.n9tools.n9.dev";
-export const SCHEME = "t4code-dev";
+export const SCHEME = "n9code-dev";
 
 export interface ProbeState {
   readonly route: {
@@ -197,7 +197,7 @@ export function makeDevice(options: DeviceOptions) {
     ),
   );
 
-  const state = evaluate("__t4Behavior.state()").pipe(
+  const state = evaluate("__n9Behavior.state()").pipe(
     Effect.flatMap((value) =>
       Effect.try({
         try: () => JSON.parse(String(value)) as ProbeState,
@@ -236,7 +236,7 @@ export function makeDevice(options: DeviceOptions) {
 
   const screenSize = run([
     "screenshot",
-    NodePath.join(NodeOS.tmpdir(), "t4-mobile-behavior-screen.png"),
+    NodePath.join(NodeOS.tmpdir(), "n9-mobile-behavior-screen.png"),
     "--json",
   ]).pipe(
     Effect.map((out) => {
@@ -254,7 +254,7 @@ export function makeDevice(options: DeviceOptions) {
     nodes,
     center,
     open: (path: string) =>
-      evaluate(`__t4Behavior.open(${JSON.stringify(`${SCHEME}://${path.replace(/^\//, "")}`)})`),
+      evaluate(`__n9Behavior.open(${JSON.stringify(`${SCHEME}://${path.replace(/^\//, "")}`)})`),
     openUrl: (url: string) =>
       run(["open", APP_ID, url]).pipe(
         Effect.mapError(
@@ -264,7 +264,7 @@ export function makeDevice(options: DeviceOptions) {
       ),
     /** Reloads JS, then opens Home; the app restores the last thread, and split layouts keep one open. */
     reload: Effect.fn("device.reload")(function* (ready: (state: ProbeState) => boolean) {
-      yield* evaluate("__t4Behavior.reload()").pipe(Effect.ignore);
+      yield* evaluate("__n9Behavior.reload()").pipe(Effect.ignore);
       yield* Effect.sleep("2 seconds");
       yield* waitFor("the thread list after reload", ready, 60_000);
       yield* run(["open", APP_ID, `${SCHEME}://`]);
@@ -277,8 +277,8 @@ export function makeDevice(options: DeviceOptions) {
         (value) => ready(value) && value.route?.columns === true,
       );
     }),
-    recordStart: (withFeed: boolean) => evaluate(`__t4Behavior.recordStart(${withFeed})`),
-    recordStop: evaluate("__t4Behavior.recordStop()").pipe(
+    recordStart: (withFeed: boolean) => evaluate(`__n9Behavior.recordStart(${withFeed})`),
+    recordStop: evaluate("__n9Behavior.recordStop()").pipe(
       Effect.map((value) => JSON.parse(String(value)) as Recording),
     ),
     press: (selector: string) => run(["press", selector]),

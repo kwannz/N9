@@ -5,7 +5,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   PortSchema,
 } from "@n9tools/contracts";
-import { resolveWorktreeT4Home } from "@n9tools/shared/devHome";
+import { resolveWorktreeN9Home } from "@n9tools/shared/devHome";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@n9tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@n9tools/shared/observability";
@@ -52,7 +52,7 @@ import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
 
-const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t4/environment";
+const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/n9/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
 // Tailscale's first HTTPS request may take seconds to provision a certificate.
 const TAILSCALE_PROBE_ATTEMPTS = 5;
@@ -237,7 +237,7 @@ const formatPairOutput = (input: {
 type EnvironmentProbeResult =
   | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
   | { readonly _tag: "unreachable" }
-  | { readonly _tag: "not-a-t4-server" };
+  | { readonly _tag: "not-a-n9-server" };
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
@@ -257,7 +257,7 @@ const probeEnvironmentDescriptor: (
     }
     const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
-      Effect.mapError(() => ({ _tag: "not-a-t4-server" }) as const),
+      Effect.mapError(() => ({ _tag: "not-a-n9-server" }) as const),
     );
     return { _tag: "descriptor", descriptor } as const;
   },
@@ -281,15 +281,15 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
     bases.push(yield* resolveBaseDir(explicitBaseDir));
   } else {
     // Same precedence as dev-runner: inside a linked worktree only its own
-    // `.t4` counts. Minting opens the target database with this checkout's
+    // `.n9` counts. Minting opens the target database with this checkout's
     // migrations, so falling back to the shared home could migrate the live
     // install with unreleased schema.
-    const worktreeHome = yield* resolveWorktreeT4Home(yield* HostProcess.WorkingDirectory);
+    const worktreeHome = yield* resolveWorktreeN9Home(yield* HostProcess.WorkingDirectory);
     if (worktreeHome !== undefined) {
       bases.push(worktreeHome);
       inLinkedWorktree = true;
     } else {
-      const envHome = yield* Config.String("T4CODE_HOME").pipe(Config.option);
+      const envHome = yield* Config.String("N9CODE_HOME").pipe(Config.option);
       bases.push(yield* resolveBaseDir(Option.getOrUndefined(envHome)));
     }
   }
@@ -426,7 +426,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         return { baseUrl, notes };
       }
     }
-    if (existing._tag === "not-a-t4-server") {
+    if (existing._tag === "not-a-n9-server") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
 
@@ -561,7 +561,7 @@ export const pairCommand = Command.make("pair", {
         return yield* new IncompatibleServerProtocolError({
           serverVersion: target.descriptor.serverVersion,
           serverProtocolVersion,
-          pairCommand: `npx t4@${target.descriptor.serverVersion} pair${baseDirArgs}`,
+          pairCommand: `npx n9@${target.descriptor.serverVersion} pair${baseDirArgs}`,
         });
       }
 

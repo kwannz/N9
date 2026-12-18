@@ -96,7 +96,7 @@ interface LocalBlockerRow {
 }
 
 function localIssueUrl(projectId: string, number: number): string {
-  return `t4://local/${encodeURIComponent(projectId)}/${number}`;
+  return `n9://local/${encodeURIComponent(projectId)}/${number}`;
 }
 
 /** Reads back a local issue URL, so an agent may link one by the URL `create` returned. */
@@ -106,7 +106,7 @@ export function parseLocalIssueUrl(value: string): {
 } | null {
   try {
     const url = new URL(value);
-    if (url.protocol !== "t4:" || url.hostname !== "local") return null;
+    if (url.protocol !== "n9:" || url.hostname !== "local") return null;
     const [projectId, key] = url.pathname.split("/").filter(Boolean);
     if (projectId === undefined || key === undefined || !/^[1-9]\d*$/.test(key)) return null;
     return { projectId: decodeURIComponent(projectId), key };

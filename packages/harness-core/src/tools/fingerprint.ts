@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- harness-core tools run inside the Pi process, where Effect is not available.
 // 职责：工具契约的文件指纹：内容哈希、真实路径归一与会话级快照表。
-// 边界：只依赖注入的文件系统适配器；不认识 Pi 事件，绑定层在 provider-t4 里。
+// 边界：只依赖注入的文件系统适配器；不认识 Pi 事件，绑定层在 provider-n9 里。
 // 不变量：内容哈希是唯一判据（不看 mtime、大小或 inode）；软链接与大小写/Unicode 变体得到同一键。
 
 import * as NodeCrypto from "node:crypto";

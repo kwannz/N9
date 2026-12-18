@@ -77,7 +77,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       size={Platform.OS === "ios" ? "compact" : "default"}
     />
   ) : null;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- announces the toast message to VoiceOver through AccessibilityInfo
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- announces the toast message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
   }, [props.message]);
@@ -129,7 +129,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           <View className="min-w-0 flex-1" accessibilityLiveRegion="polite">
             <AppText
               textRole="footnote"
-              className="font-t4-semibold"
+              className="font-n9-semibold"
               numberOfLines={props.singleLine ? 1 : undefined}
               accessibilityLabel={props.singleLine ? message : undefined}
             >
@@ -280,7 +280,7 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   const { onDismiss } = props;
   const translation = useSharedValue(0);
   const width = useSharedValue(0);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation on unmount
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation on unmount
   useLayoutEffect(
     () => () => {
       cancelAnimation(translation);

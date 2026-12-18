@@ -1,3 +1,4 @@
+import { managedTelemetryDenial } from "@n9tools/client-runtime/contract-labels";
 import { supportsSharedSettingsSync } from "@n9tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
@@ -88,7 +89,7 @@ const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
   {
     value: null,
     title: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t4.json, or the current checkout."),
+    description: msg("Use the repository's n9.json, or the current checkout."),
   },
   {
     value: "local",
@@ -142,7 +143,7 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
   {
     value: null,
     title: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t4.json, or initialize recursively."),
+    description: msg("Use the repository's n9.json, or initialize recursively."),
   },
   {
     value: "recursive",
@@ -635,7 +636,7 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
+  const toggle = (key: BooleanSettingKey, title: string, description: string, denial?: string) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
@@ -645,9 +646,9 @@ export function ServerSettingsScreen() {
     return (
       <ToggleRow
         title={title}
-        description={lockedReason ?? envOnlyNote}
-        value={uniform(key)}
-        disabled={disabledFor(key)}
+        description={denial ?? lockedReason ?? envOnlyNote}
+        value={denial === undefined ? uniform(key) : false}
+        disabled={disabledFor(key) || denial !== undefined}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
     );
@@ -873,6 +874,11 @@ export function ServerSettingsScreen() {
           <MaintenanceSections
             projectSelected={projectSelected}
             toggle={toggle}
+            telemetryDenial={displayTargets
+              .map((target) =>
+                managedTelemetryDenial(target.environment.serverConfig.managedPolicy, m),
+              )
+              .find((reason) => reason !== undefined)}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}
           />
@@ -893,10 +899,13 @@ function MaintenanceSections(props: {
     key:
       | "enableProviderUpdateChecks"
       | "continueThreadsAfterServerUpdate"
-      | "keepAwakeWhileAgentsWork",
+      | "keepAwakeWhileAgentsWork"
+      | "productAnalyticsEnabled",
     title: string,
     description: string,
+    denial?: string,
   ) => ReactNode;
+  readonly telemetryDenial: string | undefined;
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
@@ -939,6 +948,18 @@ function MaintenanceSections(props: {
               "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
             ),
           ),
+        )}
+      </GroupedSection>
+      <GroupedSection title={m(msg("Privacy"))}>
+        {props.toggle(
+          "productAnalyticsEnabled",
+          m(msg("Share usage data")),
+          m(
+            msg(
+              "Help improve N9 by sending anonymous usage events: which features and providers you use, app version and OS. Never includes prompts, code, file paths or repository names.",
+            ),
+          ),
+          props.telemetryDenial,
         )}
       </GroupedSection>
     </>

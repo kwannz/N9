@@ -39,7 +39,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
 
 const layerTest = AssetSigner.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-attachment-upload-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-attachment-upload-" })),
   Layer.provideMerge(
     DocumentText.layer.pipe(
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

@@ -1,4 +1,4 @@
-query T4ExpoViewer {
+query N9ExpoViewer {
   meActor {
     __typename
     ... on UserActor {
@@ -21,7 +21,7 @@ query T4ExpoViewer {
   }
 }
 
-mutation T4CreateEasSimulatorSession($input: CreateDeviceRunSessionInput!) {
+mutation N9CreateEasSimulatorSession($input: CreateDeviceRunSessionInput!) {
   deviceRunSession {
     createDeviceRunSession(deviceRunSessionInput: $input) {
       id
@@ -29,7 +29,7 @@ mutation T4CreateEasSimulatorSession($input: CreateDeviceRunSessionInput!) {
   }
 }
 
-query T4EasSimulatorSession($id: ID!) {
+query N9EasSimulatorSession($id: ID!) {
   deviceRunSessions {
     byId(deviceRunSessionId: $id) {
       id
@@ -46,7 +46,7 @@ query T4EasSimulatorSession($id: ID!) {
   }
 }
 
-query T4ActiveEasSimulatorSessions($appId: String!, $filter: DeviceRunSessionFilterInput) {
+query N9ActiveEasSimulatorSessions($appId: String!, $filter: DeviceRunSessionFilterInput) {
   app {
     byId(appId: $appId) {
       deviceRunSessionsPaginated(first: 50, filter: $filter) {
@@ -62,7 +62,7 @@ query T4ActiveEasSimulatorSessions($appId: String!, $filter: DeviceRunSessionFil
   }
 }
 
-mutation T4StopEasSimulatorSession($id: ID!) {
+mutation N9StopEasSimulatorSession($id: ID!) {
   deviceRunSession {
     ensureDeviceRunSessionStopped(deviceRunSessionId: $id) {
       id

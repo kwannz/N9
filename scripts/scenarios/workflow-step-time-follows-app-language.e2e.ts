@@ -3,25 +3,25 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T4_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t4.ts";
+import { N9_HOME } from "../e2e.config.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./n9.ts";
 
-const DEFINITION = `export default T4.workflow("slow-step", { version: 1, payload: Schema.Struct({}) },
+const DEFINITION = `export default N9.workflow("slow-step", { version: 1, payload: Schema.Struct({}) },
   Effect.fn(function* () {
-    yield* T4.step("Wait a bit", { returns: Schema.Void }, Effect.sleep("1500 millis"));
+    yield* N9.step("Wait a bit", { returns: Schema.Void }, Effect.sleep("1500 millis"));
   }));
 `;
 
-test("A workflow step time uses the German decimal separator", WEB, async ({ t4, app, screen }) => {
+test("A workflow step time uses the German decimal separator", WEB, async ({ n9, app, screen }) => {
   const definition = await runPromise(
     Effect.gen(function* () {
-      return (yield* Path.Path).join(T4_HOME, "workflows", "slow-step.ts");
+      return (yield* Path.Path).join(N9_HOME, "workflows", "slow-step.ts");
     }),
   );
   const workflowsOn = (on: boolean) =>
     runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T4_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(N9_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: on } });
       }).pipe(Effect.scoped),
     );
@@ -35,18 +35,18 @@ test("A workflow step time uses the German decimal separator", WEB, async ({ t4,
         yield* fs.writeFileString(definition, DEFINITION);
       }),
     );
-    await t4.project("demo");
+    await n9.project("demo");
     await workflowsOn(true);
-    await t4.open("/settings/general");
+    await n9.open("/settings/general");
     await screen.getByLabel("Language", { exact: true }).tap();
     await screen.getByText("Deutsch", { exact: true }).tap();
     await screen.getByLabel("Sprache", { exact: true }).waitFor();
 
     const started = await runPromise(
-      makeState(T4_HOME).cli(["workflow", "start", "slow-step", "--key", "one", "--json"]),
+      makeState(N9_HOME).cli(["workflow", "start", "slow-step", "--key", "one", "--json"]),
     );
     const { run } = JSON.parse(started.stdout);
-    await t4.open(`/workflows?run=${run.runId}`);
+    await n9.open(`/workflows?run=${run.runId}`);
 
     const step = screen.getByRole("button", /^Wait a bit/);
     await expect(step).toHaveText(/\d\D\d\s?s$/, { timeout: 30_000 });

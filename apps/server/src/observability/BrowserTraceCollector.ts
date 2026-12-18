@@ -12,7 +12,7 @@ export class BrowserTraceCollector extends Context.Service<
   {
     readonly record: (records: ReadonlyArray<TraceRecord>) => Effect.Effect<void>;
   }
->()("t4/observability/BrowserTraceCollector") {}
+>()("n9/observability/BrowserTraceCollector") {}
 
 /** @public */
 export const make = (

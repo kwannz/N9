@@ -53,7 +53,7 @@ it.effect.each([
     const manager = yield* Preview.make.pipe(
       Effect.provide(
         Layer.merge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t4-preview-controls-" }).pipe(
+          ServerConfig.layerTest(process.cwd(), { prefix: "n9-preview-controls-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),
           NodeCrypto.layer,
@@ -80,10 +80,10 @@ it.effect.each([
       ),
     );
     const listed = yield* toolkit
-      .handle("t4_preview_list", {})
+      .handle("n9_preview_list", {})
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
     const closed = yield* toolkit
-      .handle("t4_preview_close", { tabId: tab.tabId })
+      .handle("n9_preview_close", { tabId: tab.tabId })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
     if (projectAccess) {
       expect(listed.at(-1)?.result).toMatchObject({ sessions: [tab], nextCursor: null });

@@ -4,7 +4,10 @@
 import {
   AgentToolsListError,
   GitCommandError,
+  GATEWAY_SIGN_IN_REQUIRED,
+  hasGatewayAccount,
   OrchestrationDispatchCommandError,
+  REQUIRED_GATEWAY_ACCOUNT,
 } from "@n9tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -45,17 +48,17 @@ import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import * as DynamicWorkflowAdmission from "./mcp/toolkits/dynamicWorkflow/admission.ts";
 import {
-  resolveT4HarnessProbeTarget,
-  runT4HarnessInstanceConformance,
-} from "./provider/t4HarnessConformance.ts";
-import { productionT4HarnessProbeRunner } from "./provider/t4HarnessConformanceProbes.ts";
-import { requestT4HarnessModelText } from "@n9tools/provider-t4/server";
+  resolveN9HarnessProbeTarget,
+  runN9HarnessInstanceConformance,
+} from "./provider/n9HarnessConformance.ts";
+import { productionN9HarnessProbeRunner } from "./provider/n9HarnessConformanceProbes.ts";
+import { requestN9HarnessModelText } from "@n9tools/provider-n9/server";
 import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
 import { discoverProviderModels } from "./provider/relayModelDiscovery.ts";
 import {
   AcpRegistryOperationError,
   CommandId,
-  T4HarnessConformanceError,
+  N9HarnessConformanceError,
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
@@ -1512,7 +1515,8 @@ const WORKSPACE_PROJECT_MANIFESTS: ReadonlyArray<string> = [
   "Cargo.toml",
   "pyproject.toml",
   "go.mod",
-  "t4.json",
+  "n9.json",
+  "n9.json",
 ];
 
 const modelSupportsTextGeneration = (
@@ -2442,8 +2446,8 @@ export const layerWsRpc = (
           const settings = resolveProjectSettings(rawSettings, projectId ?? null).settings;
           const preferred = shell?.modelSelection?.instanceId as ProviderInstanceId | undefined;
           const target = resolveProcessClassifierTarget(settings, shell?.modelSelection);
-          const t4Classifier = makeProcessClassifier(settings, preferred, true);
-          if (target?.source !== "requirements" && t4Classifier !== undefined) return t4Classifier;
+          const n9Classifier = makeProcessClassifier(settings, preferred, true);
+          if (target?.source !== "requirements" && n9Classifier !== undefined) return n9Classifier;
           const classifyText = <A, E>(
             effect: Effect.Effect<A, E>,
             extract: (value: A) => string,
@@ -2585,10 +2589,10 @@ export const layerWsRpc = (
             const fallbackHarness = makeProcessClassifier(settings, undefined, true);
             if (fallbackHarness !== undefined) return fallbackHarness;
             const other = yield* fallbackClassifier();
-            return other ?? t4Classifier ?? null;
+            return other ?? n9Classifier ?? null;
           }
           const targetInstanceId = ProviderInstanceId.make(target.instanceId);
-          const resolvedHarness = resolveT4HarnessProbeTarget({
+          const resolvedHarness = resolveN9HarnessProbeTarget({
             settings,
             instanceId: targetInstanceId,
             model: target.model,
@@ -2600,7 +2604,7 @@ export const layerWsRpc = (
               invokeText: (args) =>
                 classifyText(
                   Effect.suspend(() =>
-                    requestT4HarnessModelText({
+                    requestN9HarnessModelText({
                       target: resolvedHarness.target,
                       system: args.system,
                       prompt: args.prompt,
@@ -2617,7 +2621,7 @@ export const layerWsRpc = (
           if (fallbackHarness !== undefined) return fallbackHarness;
           const other = yield* fallbackClassifier(targetInstanceId);
           if (other !== null) return other;
-          return t4Classifier ?? null;
+          return n9Classifier ?? null;
         }),
         thread: Effect.fn("ws.autoRoute.thread")(function* (threadId) {
           const shell = yield* processStartLookup.threadShell(threadId).pipe(
@@ -3306,6 +3310,8 @@ export const layerWsRpc = (
           rooms.addBotNote({ botId: input.botId, text: input.text, source: "person" }),
         [WS_METHODS.roomsUpdateBotNote]: (input) => rooms.updateBotNote(input),
         [WS_METHODS.roomsRemoveBotNote]: (input) => rooms.removeBotNote(input),
+        [WS_METHODS.roomsUpdateMemberHeartbeat]: (input) => rooms.updateMemberHeartbeat(input),
+        [WS_METHODS.roomsRunHeartbeatNow]: (input) => rooms.runHeartbeatNow(input),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
@@ -4221,8 +4227,12 @@ export const layerWsRpc = (
             "project.id": input.projectId,
           }).pipe(Effect.andThen(disableAcpRegistryProvider(input))),
         [WS_METHODS.serverNoexpLogin]: (input) => noexpAccount.login(input),
-        [WS_METHODS.serverNoexpLogout]: (_input) => noexpAccount.logout,
-        [WS_METHODS.serverNoexpStatus]: (_input) => noexpAccount.status,
+        [WS_METHODS.serverNoexpKeyLogin]: (input) => noexpAccount.keyLogin(input),
+        [WS_METHODS.serverNoexpSetCustomModels]: (input) => noexpAccount.setCustomModels(input),
+        [WS_METHODS.serverNoexpLogout]: (input) => noexpAccount.logout(input.gateway),
+        [WS_METHODS.serverNoexpStatus]: (input) => noexpAccount.status(input.gateway),
+        [WS_METHODS.serverGatewayDeviceStart]: (input) => noexpAccount.deviceStart(input),
+        [WS_METHODS.serverGatewayDevicePoll]: (input) => noexpAccount.devicePoll(input),
         [WS_METHODS.serverBerserkSendCode]: (input) => berserkAccount.sendCode(input),
         [WS_METHODS.serverBerserkRegister]: (input) => berserkAccount.register(input),
         [WS_METHODS.serverBerserkLogin]: (input) => berserkAccount.login(input),
@@ -4393,23 +4403,23 @@ export const layerWsRpc = (
             }),
           };
         }),
-        [WS_METHODS.t4HarnessConformanceRun]: Effect.fnUntraced(function* (input) {
+        [WS_METHODS.n9HarnessConformanceRun]: Effect.fnUntraced(function* (input) {
           const settings = yield* serverSettings.getSettings.pipe(
             Effect.mapError(
               (error) =>
-                new T4HarnessConformanceError({
+                new N9HarnessConformanceError({
                   reason: "probe_failed",
                   message: error instanceof Error ? error.message : String(error),
                 }),
             ),
           );
-          return yield* runT4HarnessInstanceConformance({
+          return yield* runN9HarnessInstanceConformance({
             settings,
             instanceId: input.instanceId,
             model: input.model,
             ...(input.probes === undefined ? {} : { probes: input.probes }),
             providerStatusCacheDir: config.providerStatusCacheDir,
-            runner: productionT4HarnessProbeRunner,
+            runner: productionN9HarnessProbeRunner,
             // 落盘后立刻重读：准入修订号让工具可见性失效，实例快照让前端的 Ultracode 开关跟上。
             // 两者都必须 await；RPC 作用域一关闭就会中断 fork，客户端拿到的仍是旧开关。
             onCachesWritten: Effect.all(
@@ -5744,6 +5754,15 @@ export const layer = Layer.unwrap(
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
+        const gatewaySettings = yield* ServerSettings.ServerSettingsService;
+        const gatewayAccountSignedIn = GATEWAY_SIGN_IN_REQUIRED
+          ? gatewaySettings.getSettings.pipe(
+              Effect.map((current) =>
+                hasGatewayAccount(REQUIRED_GATEWAY_ACCOUNT, current.providerInstances),
+              ),
+              Effect.orElseSucceed(() => false),
+            )
+          : Effect.succeed(true);
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
         );
@@ -5753,21 +5772,25 @@ export const layer = Layer.unwrap(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
             Effect.provide(
               Layer.merge(
-                RpcAuthorization.layer(session.scopes, (method, payload) => {
-                  // Anonymous product signal: the feature and its enum variant,
-                  // credited to the connecting client's surface only.
-                  const usage = featureUsage(method, payload);
-                  return usage === undefined
-                    ? Effect.void
-                    : analytics
-                        .record("feature.used", {
-                          ...usage,
-                          ...(clientAnalyticsProps.surface === undefined
-                            ? {}
-                            : { surface: clientAnalyticsProps.surface }),
-                        })
-                        .pipe(Effect.ignore);
-                }),
+                RpcAuthorization.layer(
+                  session.scopes,
+                  (method, payload) => {
+                    // Anonymous product signal: the feature and its enum variant,
+                    // credited to the connecting client's surface only.
+                    const usage = featureUsage(method, payload);
+                    return usage === undefined
+                      ? Effect.void
+                      : analytics
+                          .record("feature.used", {
+                            ...usage,
+                            ...(clientAnalyticsProps.surface === undefined
+                              ? {}
+                              : { surface: clientAnalyticsProps.surface }),
+                          })
+                          .pipe(Effect.ignore);
+                  },
+                  gatewayAccountSignedIn,
+                ),
                 rpcInstrumentationLayer,
               ),
             ),

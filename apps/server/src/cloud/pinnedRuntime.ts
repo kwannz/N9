@@ -1,4 +1,4 @@
-// 职责：从受信 Generic HTTPS 静态更新源下载、校验并原子安装锁定版本的 t4 运行时。
+// 职责：从受信 Generic HTTPS 静态更新源下载、校验并原子安装锁定版本的 n9 运行时。
 // 边界：只依赖受信 Feed、SHA256SUMS 与本地文件系统；不访问 GitHub API，不使用 PAT。
 // 不变量：Feed URL 必须通过集中信任校验；响应重定向不得跨出受信 origin；校验失败绝不发布运行时。
 import * as Cause from "effect/Cause";
@@ -50,7 +50,7 @@ const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
 const PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS = Duration.toMillis(Duration.seconds(60));
 const PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW = 3 * 1024 * 1024;
 const TRICKLE_DESCRIPTION = "download stayed below the minimum throughput";
-const PINNED_RUNTIME_ARCHIVE_FILE = "t4-runtime-archive";
+const PINNED_RUNTIME_ARCHIVE_FILE = "n9-runtime-archive";
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
 
@@ -80,7 +80,7 @@ export function pinnedRuntimePaths(
   const versionDir = path.join(pinnedRuntimeVersionsDir(path, baseDir), version);
   return {
     versionDir,
-    entryPath: path.join(versionDir, platform === "win32" ? "t4.exe" : "t4"),
+    entryPath: path.join(versionDir, platform === "win32" ? "n9.exe" : "n9"),
     sentinelPath: path.join(versionDir, ".install-complete"),
   };
 }
@@ -417,7 +417,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
     );
   input.onProgress?.({ stage: "extract" });
   const extractStep = "extracting the N9 release archive";
-  // Strip the archive's stem directory so the executable lands at <versionDir>/t4.
+  // Strip the archive's stem directory so the executable lands at <versionDir>/n9.
   yield* input.runner
     .run({
       command: cliArchiveTarCommand(input.platform, process.env),
@@ -621,8 +621,8 @@ const PINNED_RUNTIME_PRUNED_PREFIX = ".pruned-";
  */
 const PINNED_RUNTIME_PRUNE_GRACE = Duration.hours(1);
 /**
- * One `t4` launcher path per line, appended by the install scripts and by any prune that finds a
- * launcher on PATH. A service does not see the installer's `T4CODE_INSTALL_BIN_DIR` or the
+ * One `n9` launcher path per line, appended by the install scripts and by any prune that finds a
+ * launcher on PATH. A service does not see the installer's `N9CODE_INSTALL_BIN_DIR` or the
  * interactive PATH, so this is how it finds a custom one, including installs that predate the file.
  */
 const PINNED_RUNTIME_LAUNCHERS_FILE = "launchers";
@@ -645,7 +645,7 @@ export function launcherOwnsVersionsDir(
 
 /**
  * A launch agent's PATH names the runtime it was installed with, and a launcher started before an
- * update keeps passing that on. Point it at this runtime so agent shells run this `t4`.
+ * update keeps passing that on. Point it at this runtime so agent shells run this `n9`.
  */
 export const pointServicePathAtRuntime = Effect.fn("pinnedRuntime.pointServicePathAtRuntime")(
   function* (baseDir: string, version: string) {
@@ -720,18 +720,18 @@ export const recordPinnedRuntimeLauncher = Effect.fn("cloud.pinned_runtime.recor
   },
 );
 
-/** Whether `candidate` is a version's own executable, `<versionsDir>/<version>/t4[.exe]`. */
+/** Whether `candidate` is a version's own executable, `<versionsDir>/<version>/n9[.exe]`. */
 export function isVersionExecutable(
   path: Path.Path,
   versionsDir: string,
   candidate: string,
 ): boolean {
   const relative = path.relative(versionsDir, path.resolve(candidate));
-  // On another Windows drive, relative() returns the absolute path, like `D:\t4.exe`.
-  return !path.isAbsolute(relative) && /^(?!\.\.)[^\\/]+[\\/]t4(?:\.exe)?$/i.test(relative);
+  // On another Windows drive, relative() returns the absolute path, like `D:\n9.exe`.
+  return !path.isAbsolute(relative) && /^(?!\.\.)[^\\/]+[\\/]n9(?:\.exe)?$/i.test(relative);
 }
 
-/** The executable a `t4.cmd` shim written by the install script or `n9 update` runs. */
+/** The executable a `n9.cmd` shim written by the install script or `n9 update` runs. */
 export const windowsShimTarget = (contents: string) => /^"([^"]+)"/m.exec(contents)?.[1];
 
 /** Like {@link windowsShimTarget}, but only for a shim exactly as written; never a user's wrapper. */
@@ -739,7 +739,7 @@ export const generatedWindowsShimTarget = (contents: string) =>
   /^@echo off\r?\n"([^"]+)" %\*\s*$/.exec(contents)?.[1];
 
 /**
- * The `t4` script the install scripts and `n9 update` write on macOS and Linux. Exec by absolute
+ * The `n9` script the install scripts and `n9 update` write on macOS and Linux. Exec by absolute
  * path: through a symlink, argv0 is the link, and the Cursor SDK looks for its helpers beside it.
  */
 export const posixLauncherScript = (executable: string) =>
@@ -762,7 +762,7 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
 );
 
 /**
- * The `t4` launchers that may have started this executable on macOS or Linux: the legacy symlink
+ * The `n9` launchers that may have started this executable on macOS or Linux: the legacy symlink
  * into this home's runtime/versions it was run through, if any, then, since a script execs the
  * executable and argv0 names it, every unedited {@link posixLauncherScript} that runs it, PATH first.
  */
@@ -803,13 +803,14 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
     const home = yield* HostProcess.HomeDirectory;
     const searchPath = environment["PATH"] ?? "";
     const candidates = [
-      // PATH first, resolved like the shell does: it decides which t4 the user runs. An empty
+      // PATH first, resolved like the shell does: it decides which n9 the user runs. An empty
       // entry of a nonempty PATH is the working directory; an empty PATH searches nothing.
-      ...(searchPath.length === 0 ? [] : searchPath.split(":")).flatMap((directory) =>
-        CLI_LAUNCHER_NAMES.posix.map((name) => path.resolve(cwd, directory || ".", name)),
+      ...(searchPath.length === 0 ? [] : searchPath.split(":")).map((directory) =>
+        path.resolve(cwd, directory || ".", CLI_LAUNCHER_NAME.posix),
       ),
-      ...CLI_LAUNCHER_NAMES.posix.map((name) =>
-        path.join(environment["T4CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"), name),
+      path.join(
+        environment["N9CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"),
+        CLI_LAUNCHER_NAME.posix,
       ),
       ...recorded.split(/\r?\n/),
     ].filter((candidate) => path.isAbsolute(candidate));
@@ -845,7 +846,7 @@ export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_la
     const path = yield* Path.Path;
     const staging = yield* fs.makeTempFileScoped({
       directory: path.dirname(input.launcher),
-      prefix: ".t4-",
+      prefix: ".n9-",
     });
     yield* fs.writeFileString(staging, posixLauncherScript(input.executable));
     yield* fs.chmod(staging, 0o755);
@@ -854,52 +855,13 @@ export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_la
   Effect.scoped,
 );
 
-/**
- * The launcher users run is `n9`; `t4` beside it forwards to it, so scripts from before the rename
- * keep working. Released runtimes only know `t4`: through the `t4` link they rewrite the `n9`
- * script itself (they follow links to the real script), and on Windows they never recognize the
- * forwarding `t4.cmd`, so an old runtime cannot leave `n9` pointing at a version it pruned.
- */
-export const CLI_LAUNCHER_NAMES = { posix: ["n9", "t4"], win32: ["n9.cmd", "t4.cmd"] } as const;
+/** The launcher the install scripts, `n9 install` and `n9 update` write in a bin directory. */
+export const CLI_LAUNCHER_NAME = { posix: "n9", win32: "n9.cmd" } as const;
 
-/** The `t4.cmd` written beside `n9.cmd`. */
-export const WINDOWS_FORWARDING_SHIM = '@echo off\r\n"%~dp0n9.cmd" %*';
-/** The `n9.cmd` alias releases from before the migration wrote beside a real `t4.cmd`. */
-const WINDOWS_LEGACY_ALIAS_SHIM = '@echo off\r\n"%~dp0t4.cmd" %*';
+/** What occupies a launcher slot: nothing, a launcher of this home (`ours`), or someone else's. */
+export type CliLauncherSlot = "empty" | "ours" | "foreign";
 
-/**
- * The launcher a forwarding slot runs: `n9` for a `t4` that links or calls it (and `t4` for the
- * `n9.cmd` alias older releases wrote), else the slot itself. Lookups that find only the
- * forwarding name, such as a recorded `t4`, follow it to the file that names a version.
- */
-export const forwardedCliLauncher = Effect.fn("cloud.pinned_runtime.forwarded_launcher")(function* (
-  slot: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  if (platform === "win32") {
-    const contents = yield* fs.readFileString(slot).pipe(Effect.option);
-    if (Option.isNone(contents)) return slot;
-    if (contents.value === WINDOWS_FORWARDING_SHIM) return path.join(path.dirname(slot), "n9.cmd");
-    if (contents.value === WINDOWS_LEGACY_ALIAS_SHIM) {
-      return path.join(path.dirname(slot), "t4.cmd");
-    }
-    return slot;
-  }
-  const link = yield* fs.readLink(slot).pipe(Effect.option);
-  return Option.isSome(link) && (link.value === "n9" || link.value === "t4")
-    ? path.join(path.dirname(slot), link.value)
-    : slot;
-});
-
-/**
- * What occupies a launcher slot: nothing, a launcher of this home (`ours`), one of the two names
- * forwarding to the other (`forward`), or something that belongs to someone else.
- */
-export type CliLauncherSlot = "empty" | "ours" | "forward" | "foreign";
-
-export const classifyCliLauncherSlot = Effect.fn("cloud.pinned_runtime.classify_launcher_slot")(
+const classifyCliLauncherSlot = Effect.fn("cloud.pinned_runtime.classify_launcher_slot")(
   function* (input: {
     readonly slot: string;
     readonly versionsDir: string;
@@ -930,19 +892,12 @@ export const classifyCliLauncherSlot = Effect.fn("cloud.pinned_runtime.classify_
     if (platform === "win32") {
       const contents = yield* fs.readFileString(input.slot).pipe(Effect.option);
       if (Option.isNone(contents)) return "foreign" as CliLauncherSlot;
-      if (
-        contents.value === WINDOWS_FORWARDING_SHIM ||
-        contents.value === WINDOWS_LEGACY_ALIAS_SHIM
-      ) {
-        return "forward" as CliLauncherSlot;
-      }
       const target = generatedWindowsShimTarget(contents.value);
       return (
         target !== undefined && (yield* owned(target)) ? "ours" : "foreign"
       ) as CliLauncherSlot;
     }
     if (Option.isSome(link)) {
-      if (link.value === "n9" || link.value === "t4") return "forward" as CliLauncherSlot;
       return (
         (yield* owned(path.resolve(path.dirname(input.slot), link.value))) ? "ours" : "foreign"
       ) as CliLauncherSlot;
@@ -953,9 +908,8 @@ export const classifyCliLauncherSlot = Effect.fn("cloud.pinned_runtime.classify_
 );
 
 /**
- * Points the launchers in `directory` at `executable`: `n9` as the real launcher and `t4`
- * forwarding to it. Something else at `n9` is left alone and `t4` stays the real launcher then;
- * something else at `t4` is left alone too. Undefined when both names belong to someone else.
+ * Points the `n9` launcher in `directory` at `executable`. Something else at `n9` is left
+ * alone, and the result is undefined then.
  */
 export const syncCliLaunchers = Effect.fn("cloud.pinned_runtime.sync_launchers")(function* (input: {
   readonly directory: string;
@@ -967,47 +921,33 @@ export const syncCliLaunchers = Effect.fn("cloud.pinned_runtime.sync_launchers")
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const windows = platform === "win32";
-  const [primaryName, legacyName] = windows ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix;
-  const primary = path.join(input.directory, primaryName);
-  const legacy = path.join(input.directory, legacyName);
-  const classify = (slot: string) =>
-    classifyCliLauncherSlot({
-      slot,
-      versionsDir: input.versionsDir,
-      ...(input.alsoOwned === undefined ? {} : { alsoOwned: input.alsoOwned }),
+  const launcher = path.join(
+    input.directory,
+    windows ? CLI_LAUNCHER_NAME.win32 : CLI_LAUNCHER_NAME.posix,
+  );
+  const slot = yield* classifyCliLauncherSlot({
+    slot: launcher,
+    versionsDir: input.versionsDir,
+    ...(input.alsoOwned === undefined ? {} : { alsoOwned: input.alsoOwned }),
+  });
+  if (slot === "foreign") return undefined;
+  if (windows) {
+    yield* fs.writeFileString(
+      launcher,
+      `@echo off\r\n"${input.executable}" %*`,
+      slot === "empty" ? { flag: "wx" } : {},
+    );
+  } else {
+    yield* writePosixLauncher({
+      launcher,
+      executable: input.executable,
+      exclusive: slot === "empty",
     });
-  const primarySlot = yield* classify(primary);
-  const legacySlot = yield* classify(legacy);
-  const write = (launcher: string, slot: CliLauncherSlot) =>
-    windows
-      ? fs.writeFileString(
-          launcher,
-          `@echo off\r\n"${input.executable}" %*`,
-          slot === "empty" ? { flag: "wx" } : {},
-        )
-      : writePosixLauncher({ launcher, executable: input.executable, exclusive: slot === "empty" });
-  if (primarySlot === "foreign") {
-    if (legacySlot === "foreign") return undefined;
-    yield* write(legacy, legacySlot);
-    return { launcher: legacy, command: "t4" } as const;
   }
-  yield* write(primary, primarySlot);
-  if (legacySlot !== "foreign") {
-    // Replaced in one rename, so `t4` always runs something while it moves.
-    if (windows) {
-      yield* fs.writeFileString(legacy, WINDOWS_FORWARDING_SHIM);
-    } else {
-      const staging = `${legacy}.${process.pid}.${yield* Clock.currentTimeMillis}.tmp`;
-      yield* fs.symlink(primaryName, staging);
-      yield* fs
-        .rename(staging, legacy)
-        .pipe(Effect.tapError(() => fs.remove(staging).pipe(Effect.ignore)));
-    }
-  }
-  return { launcher: primary, command: "n9" } as const;
+  return { launcher, command: "n9" } as const;
 });
 
-/** Where the `t4` launchers written by the install scripts and `n9 update` point. */
+/** Where the `n9` launchers written by the install scripts and `n9 update` point. */
 const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targets")(function* (
   baseDir: string,
 ) {
@@ -1016,17 +956,17 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
   const home = yield* HostProcess.HomeDirectory;
-  const launcherNames = platform === "win32" ? CLI_LAUNCHER_NAMES.win32 : CLI_LAUNCHER_NAMES.posix;
+  const launcherName = platform === "win32" ? CLI_LAUNCHER_NAME.win32 : CLI_LAUNCHER_NAME.posix;
   const launchersFile = path.join(baseDir, PINNED_RUNTIME_DIR, PINNED_RUNTIME_LAUNCHERS_FILE);
   const recorded = (yield* fs.readFileString(launchersFile).pipe(Effect.orElseSucceed(() => "")))
     .split(/\r?\n/)
     .filter((launcher) => launcher.trim().length > 0);
   const found = [
-    environment["T4CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"),
+    environment["N9CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(platform === "win32" ? ";" : ":"),
   ]
     .filter((directory) => path.isAbsolute(directory))
-    .flatMap((directory) => launcherNames.map((name) => path.join(directory, name)));
+    .map((directory) => path.join(directory, launcherName));
   const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
@@ -1039,7 +979,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
   for (const launcher of [...recorded, ...found]) {
     const resolved =
       platform === "win32"
-        ? yield* fs.readFileString(yield* forwardedCliLauncher(launcher)).pipe(
+        ? yield* fs.readFileString(launcher).pipe(
             Effect.map(windowsShimTarget),
             // The shim may name the N9 home through a junction; process lists name the real path.
             Effect.flatMap((shimTarget) =>
@@ -1059,7 +999,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
         ? resolved
         : yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => scriptTarget));
     // A runtime's own entry, on the macOS service PATH or recorded by an earlier prune, is no launcher.
-    // It is named as `versions/<version>/t4`, and neither it nor its directory is a link.
+    // It is named as `versions/<version>/n9`, and neither it nor its directory is a link.
     const entryDir = path.dirname(path.resolve(launcher));
     const parent = path.dirname(entryDir);
     if (
@@ -1084,9 +1024,9 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
 });
 
 /**
- * Resolved executables rather than command lines: a server started through the `t4` symlink
+ * Resolved executables rather than command lines: a server started through the `n9` symlink
  * shows up as `n9 serve`, possibly from another N9 home that runs this home's runtimes. Windows
- * has no symlink launcher, and its `t4.cmd` shim runs the absolute path, so command lines do there.
+ * has no symlink launcher, and its `n9.cmd` shim runs the absolute path, so command lines do there.
  */
 const runningExecutables = Effect.fn("cloud.pinned_runtime.running_executables")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -1099,7 +1039,7 @@ const runningExecutables = Effect.fn("cloud.pinned_runtime.running_executables")
     for (const pid of pids.value) {
       if (!/^\d+$/.test(pid)) continue;
       // Unreadable ones belong to other users or are this user's non-dumpable daemons (systemd
-      // --user, ssh-agent). Neither runs a t4 runtime, and bailing on them would never prune.
+      // --user, ssh-agent). Neither runs a n9 runtime, and bailing on them would never prune.
       const executable = yield* fs.readLink(`/proc/${pid}/exe`).pipe(Effect.option);
       if (Option.isSome(executable)) executables.push(executable.value);
     }

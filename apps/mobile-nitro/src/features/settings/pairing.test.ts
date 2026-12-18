@@ -1,6 +1,6 @@
-// 职责：配对链接与 QR 深链解析的属性测试——E2EE 主机密钥往返，N9 与改名前的 T4 scheme 都要解出 pairingUrl。
+// 职责：配对链接与 QR 深链解析的属性测试——E2EE 主机密钥往返，N9 与改名前的 N9 scheme 都要解出 pairingUrl。
 // 边界：只测 pairing.ts 的纯函数，不触达网络或原生层。
-// 不变量：主机密钥经解析与重建不丢失；非 n9/t4code scheme 的载荷原样返回。
+// 不变量：主机密钥经解析与重建不丢失；非 n9/n9code scheme 的载荷原样返回。
 import { ConnectionOnboarding } from "@n9tools/client-runtime/connection";
 import { encodeHostKeyParam } from "@n9tools/shared/remoteE2ee/tunnel";
 import * as fc from "fast-check";
@@ -38,7 +38,7 @@ describe("pairing links", () => {
       e2ee: key,
     });
     expect(
-      parsePairingUrl(`https://app.t4.codes/pair?host=https%3A%2F%2Fbox.test#token=abc&e2ee=${key}`)
+      parsePairingUrl(`https://app.n9.codes/pair?host=https%3A%2F%2Fbox.test#token=abc&e2ee=${key}`)
         .e2ee,
     ).toBe(key);
     expect(buildPairingUrl("box.test", "abc")).toBe("https://box.test/#token=abc");
@@ -55,10 +55,10 @@ describe("pairingOrigin", () => {
   });
 });
 
-const PAIRING_SCHEMES = ["n9", "t4code"] as const;
+const PAIRING_SCHEMES = ["n9", "n9code"] as const;
 
 describe("extractPairingUrlFromQrPayload", () => {
-  it("unwraps the pairing url from N9 and legacy T4 deep links", () => {
+  it("unwraps the pairing url from n9 and n9code deep links", () => {
     fc.assert(
       fc.property(fc.constantFrom(...PAIRING_SCHEMES), fc.webUrl(), (scheme, pairingUrl) => {
         const payload = `${scheme}://pair?${new URLSearchParams({ pairingUrl })}`;

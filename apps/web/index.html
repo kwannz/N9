@@ -14,11 +14,11 @@
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
-        const CUSTOM_THEMES_STORAGE_KEY = "t4code:themes:v1";
-        const ENVIRONMENT_THEMES_STORAGE_KEY = "t4code:environment-themes:v1";
-        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t4code:theme-follow-system";
-        const THEME_APPEARANCE_MODE_STORAGE_KEY = "t4code:theme-appearance-mode";
-        const THEME_HALVES_STORAGE_KEY = "t4code:theme-halves:v1";
+        const CUSTOM_THEMES_STORAGE_KEY = "n9code:themes:v1";
+        const ENVIRONMENT_THEMES_STORAGE_KEY = "n9code:environment-themes:v1";
+        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "n9code:theme-follow-system";
+        const THEME_APPEARANCE_MODE_STORAGE_KEY = "n9code:theme-appearance-mode";
+        const THEME_HALVES_STORAGE_KEY = "n9code:theme-halves:v1";
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
@@ -52,7 +52,7 @@
         // Keep this small boot-time copy in sync with the built-in palettes so
         // the selected theme is visible before the app has mounted.
         const BUILT_IN_THEME_PALETTES = {
-          "t4-chat": {
+          "n9-chat": {
             light: {
               background: "oklch(0.982446 0.010114 325.653)",
               foreground: "oklch(0.325698 0.116116 325.037)",
@@ -133,16 +133,16 @@
           "system",
           "light",
           "dark",
-          "t4-chat",
+          "n9-chat",
           "grove",
           "ocean",
           "ember",
           "iris",
-          "t4-chat-dark",
-          "t4-grove",
-          "t4-ocean",
-          "t4-ember",
-          "t4-iris",
+          "n9-chat-dark",
+          "n9-grove",
+          "n9-ocean",
+          "n9-ember",
+          "n9-iris",
         ];
         const setThemeColor = (color) => {
           for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
@@ -219,19 +219,19 @@
         };
 
         try {
-          const storedTheme = window.localStorage.getItem("t4code:theme");
+          const storedTheme = window.localStorage.getItem("n9code:theme");
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           const LEGACY_THEME_IDS = {
-            "t4-chat-dark": "t4-chat",
-            "t4-grove": "grove",
-            "t4-ocean": "ocean",
-            "t4-ember": "ember",
-            "t4-iris": "iris",
+            "n9-chat-dark": "n9-chat",
+            "n9-grove": "grove",
+            "n9-ocean": "ocean",
+            "n9-ember": "ember",
+            "n9-iris": "iris",
           };
-          const isLegacyT4ChatDark = storedTheme === "t4-chat-dark";
+          const isLegacyN9ChatDark = storedTheme === "n9-chat-dark";
           const themeId =
             storedTheme === null ? "" : (LEGACY_THEME_IDS[storedTheme] ?? storedTheme);
-          const legacyMode = isLegacyT4ChatDark ? "dark" : null;
+          const legacyMode = isLegacyN9ChatDark ? "dark" : null;
           const builtInModes = BUILT_IN_THEME_MODES[themeId] ?? null;
           const customTheme = builtInModes ? null : findCustomTheme(themeId);
           const themeModes =

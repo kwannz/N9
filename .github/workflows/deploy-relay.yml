@@ -25,7 +25,7 @@ jobs:
   deploy_relay:
     name: Deploy production relay
     # A manual run from another branch would deploy that branch to production.
-    if: github.repository == 'pingdotgg/t4code' && github.ref == 'refs/heads/main'
+    if: github.repository == 'pingdotgg/n9code' && github.ref == 'refs/heads/main'
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 15
     permissions:
@@ -67,14 +67,14 @@ jobs:
           cache: true
           run-install: |
             args:
-              - --filter=t4code-relay...
+              - --filter=n9code-relay...
 
       - name: Deploy production relay stage
-        run: vp run --filter t4code-relay deploy --stage prod --yes --no-input ${{ inputs.force && '--force' || '' }}
+        run: vp run --filter n9code-relay deploy --stage prod --yes --no-input ${{ inputs.force && '--force' || '' }}
         env:
           # The PublishClientConfig action writes the client env here instead
           # of the repo-root .env; nothing on the runner reads it.
-          T4CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
+          N9CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PLANETSCALE_API_TOKEN_ID: ${{ secrets.PLANETSCALE_API_TOKEN_ID }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
@@ -84,7 +84,7 @@ jobs:
           CLERK_WEBHOOK_SIGNING_SECRET: ${{ secrets.CLERK_WEBHOOK_SIGNING_SECRET }}
           APNS_PRIVATE_KEY: ${{ secrets.APNS_PRIVATE_KEY }}
           FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
-          T4CHAT_LINK_SECRET: ${{ secrets.T4CHAT_LINK_SECRET }}
+          N9CHAT_LINK_SECRET: ${{ secrets.N9CHAT_LINK_SECRET }}
           # Read-only PlanetScale token (read_metrics_endpoints) for the primary CPU alert. Expires every 90 days.
           PLANETSCALE_METRICS_TOKEN_ID: ${{ secrets.PLANETSCALE_METRICS_TOKEN_ID }}
           PLANETSCALE_METRICS_TOKEN: ${{ secrets.PLANETSCALE_METRICS_TOKEN }}

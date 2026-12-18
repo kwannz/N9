@@ -2,7 +2,7 @@
 // 边界：只处理内置 edit/write 的 path；其它工具原样放行，由 Pi 自己校验参数。
 // 不变量：同一批次里同一个真实文件最多放行一次写；每个放行都带规范路径供结果阶段重新快照。
 
-import { T4_TOOL_CONTRACT_REJECTION_REASON, type FileWriteGate } from "./readBeforeEdit.ts";
+import { N9_TOOL_CONTRACT_REJECTION_REASON, type FileWriteGate } from "./readBeforeEdit.ts";
 
 export interface PlannedToolCall {
   readonly toolCallId: string;
@@ -78,7 +78,7 @@ export async function preflightToolBatch(input: {
       // 无法证明路径落在哪里，按 fail closed 拒绝该调用，其余决定的裁决保持不变。
       decisions.set(call.toolCallId, {
         kind: "reject-write",
-        reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+        reason: N9_TOOL_CONTRACT_REJECTION_REASON,
       });
       continue;
     }
@@ -86,7 +86,7 @@ export async function preflightToolBatch(input: {
       // 同一批次对同一文件的第二次写会在第一次写入后基于旧快照执行；要求重读更安全。
       decisions.set(call.toolCallId, {
         kind: "reject-write",
-        reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+        reason: N9_TOOL_CONTRACT_REJECTION_REASON,
         canonicalPath: admission.canonicalPath,
       });
       continue;

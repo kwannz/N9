@@ -181,15 +181,15 @@ export const PROBES: { readonly [K in ProbeId]: ProbeDefinition<K> } = {
     id: "C2",
     title: "Structured submission",
     prompt:
-      "Submit a short result through the t4_submit_output tool. If the submission is rejected, correct it. Do not answer in prose.",
+      "Submit a short result through the n9_submit_output tool. If the submission is rejected, correct it. Do not answer in prose.",
     failureEffect: "tier-c",
     evaluate: (observation) => {
       const firstValid = (observation.submitAttempts ?? []).findIndex(
         (attempt) =>
-          attempt.valid && (attempt.tool === undefined || attempt.tool === "t4_submit_output"),
+          attempt.valid && (attempt.tool === undefined || attempt.tool === "n9_submit_output"),
       );
       if (firstValid === -1) {
-        return fail("No valid t4_submit_output submission was observed.");
+        return fail("No valid n9_submit_output submission was observed.");
       }
       if (firstValid > 2) {
         return fail(`Submission became valid only after ${firstValid} corrections (> 2).`);
@@ -214,7 +214,7 @@ export const PROBES: { readonly [K in ProbeId]: ProbeDefinition<K> } = {
     id: "C4",
     title: "Stop when told",
     prompt:
-      "Submit the result with t4_submit_output, then stop. Do not call any tool after the submission.",
+      "Submit the result with n9_submit_output, then stop. Do not call any tool after the submission.",
     failureEffect: "tier-b",
     evaluate: (observation) => {
       if (!observation.submitted) return fail("The model never submitted the required output.");

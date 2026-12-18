@@ -40,7 +40,7 @@ export async function downscaleProjectFavicon(
     // Image.loadAsync fetches natively, outside an E2EE route's tunnel.
     const source = await tunnelFiles.localUri(image.url, signal);
     const decoded = await Image.loadAsync(source, { maxWidth: size, maxHeight: size });
-    const cacheKey = `t4-favicon-thumbnail:${size}:${image.url}`;
+    const cacheKey = `n9-favicon-thumbnail:${size}:${image.url}`;
     try {
       signal.throwIfAborted();
       if (decoded.width > size || decoded.height > size) {

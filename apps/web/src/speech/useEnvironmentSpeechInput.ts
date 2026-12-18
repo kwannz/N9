@@ -251,13 +251,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   };
   const latestSetupRef = useRef(setup);
   const latestRef = useRef({ input, clientSettings, cleanupPrepared, projectWords, session });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
     latestRef.current = { input, clientSettings, cleanupPrepared, projectWords, session };
     latestSetupRef.current = setup;
   });
   const mountedRef = useRef(false);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- abandons this editor's pending work, and a recording that cannot outlive it, on unmount or a destination change
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- abandons this editor's pending work, and a recording that cannot outlive it, on unmount or a destination change
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -266,13 +266,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       session?.ownerChanged(latestRef.current.input.ownerKey);
     };
   }, [session]);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- tells the global indicator this draft is on screen
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tells the global indicator this draft is on screen
   useEffect(
     () => (input.presented === false ? undefined : presentVoiceOwner(input.ownerKey)),
     [input.ownerKey, input.presented],
   );
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
   useEffect(() => {
     if (!prepared || cloudProvider) return;
     let disposed = false;
@@ -290,7 +290,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
   const setupModelId = setup.model?.id;
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- polls download progress while setup owns an active model download
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- polls download progress while setup owns an active model download
   useEffect(() => {
     if (!(setup.open || setup.inline) || !setup.downloading || !prepared || !setupModelId) return;
     let disposed = false;
@@ -320,7 +320,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }, [prepared, setup.downloading, setup.inline, setup.open, setupModelId]);
 
   const previousOwnerRef = useRef(input.ownerKey);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
   useEffect(() => {
     const previous = previousOwnerRef.current;
     if (previous === input.ownerKey && !input.disabled) return;
@@ -380,7 +380,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     };
   });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a remounted editor takes over its draft's running recording so a queued Send still sees the transcript
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a remounted editor takes over its draft's running recording so a queued Send still sees the transcript
   useEffect(() => {
     if (session?.ownerKey === input.ownerKey && voiceInputBlocksSubmission(session.state))
       session.adopt(createTarget());
@@ -595,7 +595,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     await session.start(createTarget(), (latestStatus) => void handleStatus(latestStatus));
   });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- continues the mic press that granted this machine as the destination once that grant's session and connection exist
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- continues the mic press that granted this machine as the destination once that grant's session and connection exist
   useEffect(() => {
     const press = grantedPressRef.current;
     // The status probe decides between recording and the model download, so the press waits for it.

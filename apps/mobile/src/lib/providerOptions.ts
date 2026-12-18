@@ -32,11 +32,11 @@ export function resolveProviderOptionDescriptors(input: {
 export function isProviderOffered(input: {
   readonly driver: string;
   readonly instanceId: string;
-  readonly t4HarnessEnabled: boolean;
+  readonly n9HarnessEnabled: boolean;
   readonly currentInstanceId?: string | undefined;
   readonly fallbackInstanceId?: string | undefined;
 }): boolean {
-  if (input.driver !== "t4" || input.t4HarnessEnabled) return true;
+  if (input.driver !== "n9" || input.n9HarnessEnabled) return true;
   return (
     input.instanceId === input.currentInstanceId || input.instanceId === input.fallbackInstanceId
   );

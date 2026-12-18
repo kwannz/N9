@@ -9,7 +9,7 @@ import { WriteBatchScheduler } from "./execution.ts";
 import { preflightToolBatch } from "./preflight.ts";
 import {
   FileWriteGate,
-  T4_TOOL_CONTRACT_REJECTION_REASON,
+  N9_TOOL_CONTRACT_REJECTION_REASON,
   admitFileWrite,
   type RejectionCause,
 } from "./readBeforeEdit.ts";
@@ -117,7 +117,7 @@ describe("admitFileWrite", () => {
     expect(decision).toEqual({
       admission: "reject",
       cause: "unread",
-      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+      reason: N9_TOOL_CONTRACT_REJECTION_REASON,
     });
   });
 
@@ -231,7 +231,7 @@ describe("preflightToolBatch", () => {
     expect(decisions.get("linked")).toMatchObject({
       kind: "reject-write",
       canonicalPath: CANONICAL,
-      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+      reason: N9_TOOL_CONTRACT_REJECTION_REASON,
     });
   });
 
@@ -267,12 +267,12 @@ describe("preflightToolBatch", () => {
     // 无法规范化路径的调用 fail closed；同批第二次写仍要看到 first 已占用该文件。
     expect(decisions.get("secret")).toEqual({
       kind: "reject-write",
-      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+      reason: N9_TOOL_CONTRACT_REJECTION_REASON,
     });
     expect(decisions.get("second")).toMatchObject({
       kind: "reject-write",
       canonicalPath: CANONICAL,
-      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+      reason: N9_TOOL_CONTRACT_REJECTION_REASON,
     });
   });
 
@@ -291,7 +291,7 @@ describe("preflightToolBatch", () => {
     });
     expect(decisions.get("existing")).toMatchObject({
       kind: "reject-write",
-      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+      reason: N9_TOOL_CONTRACT_REJECTION_REASON,
     });
     expect(decisions.get("new")).toMatchObject({ kind: "allow-write" });
     expect(decisions.get("bad")).toEqual({ kind: "pass" });
@@ -388,7 +388,7 @@ describe("I16 property", () => {
               continue;
             }
             // 拦截分支：必须给出契约文案与真实原因，且磁盘一个字节都不许变。
-            expect(result.reason).toBe(T4_TOOL_CONTRACT_REJECTION_REASON);
+            expect(result.reason).toBe(N9_TOOL_CONTRACT_REJECTION_REASON);
             expect(result.cause).toBe(rejectionCause(prior));
             expect(io.files.has(canonical)).toBe(exists);
             expect(await gate.diskHash(op.path, "/ws")).toBe(diskHash);
@@ -410,7 +410,7 @@ describe("I16 property", () => {
           expect(blocked).toMatchObject({
             accepted: false,
             cause: "changed",
-            reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+            reason: N9_TOOL_CONTRACT_REJECTION_REASON,
           });
           expect(io.files.get(CANONICAL)).toBe(`external ${external}\n`);
 
@@ -541,7 +541,7 @@ describe("I16 property", () => {
     });
     expect(rejected).toMatchObject({
       accepted: false,
-      reason: T4_TOOL_CONTRACT_REJECTION_REASON,
+      reason: N9_TOOL_CONTRACT_REJECTION_REASON,
     });
     await gate.recordRead({ sessionId: "a", path: CANONICAL, cwd: "/ws" });
     const accepted = await attemptWrite({

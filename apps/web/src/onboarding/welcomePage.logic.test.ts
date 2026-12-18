@@ -1,6 +1,6 @@
 import {
   isBerserkInstanceId,
-  isNoexpInstanceId,
+  isGatewayInstanceId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -42,8 +42,6 @@ describe("groupWelcomeAgents", () => {
         provider("Grok", { installed: false, status: "error", auth: { status: "unknown" } }),
         provider("Claude"),
         provider("Cursor", { installed: false, status: "warning", auth: { status: "unknown" } }),
-        // Dev servers always have this one ready; it must not count as a set-up agent.
-        { ...provider("Replay"), instanceId: ProviderInstanceId.make("devReplay") },
       ],
       undefined,
       nameOf,
@@ -52,7 +50,7 @@ describe("groupWelcomeAgents", () => {
 
     expect(names(groups.found)).toEqual(["Claude", "Kiro", "Zeta"]);
     // Cursor is still being checked; it stays listed instead of disappearing.
-    expect(names(groups.available)).toEqual(["Cursor", "Grok", "Pi", "Replay"]);
+    expect(names(groups.available)).toEqual(["Cursor", "Grok", "Pi"]);
     expect(groups.checking).toBe(true);
     expect(groups.readyCount).toBe(2);
   });
@@ -84,7 +82,7 @@ describe("groupWelcomeAgents", () => {
     expect(groups.readyCount).toBe(3);
   });
 
-  it("lists NOEXP instances in their own group, never as first-class or local agents", () => {
+  it("lists gateway account instances in their own group, never as first-class or local agents", () => {
     const named = (id: string, driver: string, overrides: Partial<ServerProvider> = {}) =>
       provider(id, {
         instanceId: ProviderInstanceId.make(id),
@@ -97,33 +95,36 @@ describe("groupWelcomeAgents", () => {
         named("noexp-claude-7", "claudeAgent"),
         named("codex", "codex"),
         named("noexp-codex-7", "codex", { enabled: false, status: "disabled" }),
+        named("berserk-codex-0", "codex"),
       ],
       undefined,
       nameOf,
       allowAll,
     );
 
-    expect(groups.noexp.map((entry) => entry.instanceId)).toEqual(["noexp-claude-7"]);
+    expect(groups.gateway.map((entry) => entry.instanceId)).toEqual([
+      "noexp-claude-7",
+      "berserk-codex-0",
+    ]);
     expect(groups.firstClass.map((entry) => entry.instanceId)).toEqual(["codex"]);
     expect([...groups.found, ...groups.available]).toEqual([]);
-    expect(groups.readyCount).toBe(2);
+    expect(groups.readyCount).toBe(3);
   });
 
-  it("∀ provider lists: NOEXP and BerserkAPI instances leave every other group exactly as without them", () => {
+  it("∀ provider lists: gateway and BerserkAPI instances leave every other group exactly as without them", () => {
     const entry = fc
       .record({
-        gateway: fc.constantFrom("local", "noexp", "berserk"),
-        driver: fc.constantFrom("claudeAgent", "codex", "antigravity", "t4Harness", "pi"),
+        gateway: fc.constantFrom(null, "noexp", "berserk", "berserkapi"),
+        driver: fc.constantFrom("claudeAgent", "codex", "antigravity", "n9Harness", "pi"),
         suffix: fc.nat({ max: 5 }),
         state: fc.constantFrom("ready", "disabled", "signIn", "install", "checking"),
       })
       .map(({ gateway, driver, suffix, state }) => {
-        const id =
-          gateway !== "local"
-            ? `${gateway}-${driver}-${suffix}`
-            : suffix === 0
-              ? driver
-              : `${driver}-${suffix}`;
+        const id = gateway
+          ? `${gateway}-${driver}-${suffix}`
+          : suffix === 0
+            ? driver
+            : `${driver}-${suffix}`;
         const overrides: Partial<ServerProvider> =
           state === "disabled"
             ? { enabled: false, status: "disabled" }
@@ -145,21 +146,22 @@ describe("groupWelcomeAgents", () => {
         fc.uniqueArray(entry, { selector: (item) => item.instanceId, maxLength: 12 }),
         (providers) => {
           const local = providers.filter(
-            (item) => !isNoexpInstanceId(item.instanceId) && !isBerserkInstanceId(item.instanceId),
+            (item) =>
+              !isGatewayInstanceId(item.instanceId) && !isBerserkInstanceId(item.instanceId),
           );
-          const noexpInput = providers.filter((item) => isNoexpInstanceId(item.instanceId));
-          const berserkInput = providers.filter((item) => isBerserkInstanceId(item.instanceId));
+          const gatewayInput = providers.filter((item) => isGatewayInstanceId(item.instanceId));
+          const berserkApiInput = providers.filter((item) => isBerserkInstanceId(item.instanceId));
           const all = groupWelcomeAgents(providers, undefined, nameOf, allowAll);
           const base = groupWelcomeAgents(local, undefined, nameOf, allowAll);
 
           expect(all.firstClass).toEqual(base.firstClass);
           expect(all.found).toEqual(base.found);
           expect(all.available).toEqual(base.available);
-          expect(all.noexp).toEqual(noexpInput.filter((item) => item.enabled));
-          expect(all.berserk).toEqual(berserkInput.filter((item) => item.enabled));
+          expect(all.gateway).toEqual(gatewayInput.filter((item) => item.enabled));
+          expect(all.berserkApi).toEqual(berserkApiInput.filter((item) => item.enabled));
           expect(all.readyCount).toBe(
             base.readyCount +
-              [...noexpInput, ...berserkInput].filter(
+              [...gatewayInput, ...berserkApiInput].filter(
                 (item) => item.enabled && item.status === "ready",
               ).length,
           );

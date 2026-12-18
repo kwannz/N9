@@ -56,10 +56,10 @@ export class ResourceMonitorBinary extends Context.Service<
   {
     readonly resolve: Effect.Effect<string, ResourceMonitorBinaryError>;
   }
->()("t4/resourceTelemetry/ResourceMonitorBinary") {}
+>()("n9/resourceTelemetry/ResourceMonitorBinary") {}
 
 function binaryName(platform: NodeJS.Platform): string {
-  return platform === "win32" ? "t4-resource-monitor.exe" : "t4-resource-monitor";
+  return platform === "win32" ? "n9-resource-monitor.exe" : "n9-resource-monitor";
 }
 
 function resourceMonitorPlatformKey(
@@ -119,7 +119,7 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
   const platformKey = resourceMonitorPlatformKey(platform, architecture);
   const rustTarget = resourceMonitorRustTarget(platform, architecture, linuxLibc);
   const overrideCandidates = [
-    environment.T4CODE_RESOURCE_MONITOR_PATH,
+    environment.N9CODE_RESOURCE_MONITOR_PATH,
     config.resourceMonitorPath,
   ].filter((candidate): candidate is string => Boolean(candidate));
   const cargoOutputDirectories =

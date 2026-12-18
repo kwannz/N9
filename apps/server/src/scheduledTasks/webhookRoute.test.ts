@@ -59,7 +59,7 @@ const relayProof = Effect.fn("relayProof")(function* (claims: {
     typ: RELAY_HOOK_DELIVERY_TYP,
     payload: {
       iss: relayIssuer,
-      aud: `t4-env:${environmentId}`,
+      aud: `n9-env:${environmentId}`,
       sub: environmentId,
       jti: `proof:${claims.deliveryId}`,
       iat: now,
@@ -173,8 +173,8 @@ describe("webhook route", () => {
         Effect.promise(() => handler(post(path, "{}", headers)));
       const receivedAt = "2026-10-04T10:00:00.000Z";
       const relayHeaders = {
-        "x-t4-relay-delivery-id": "relay-1",
-        "x-t4-relay-received-at": receivedAt,
+        "x-n9-relay-delivery-id": "relay-1",
+        "x-n9-relay-received-at": receivedAt,
       };
       const forged = NodeCrypto.generateKeyPairSync("ed25519", {
         privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -187,15 +187,15 @@ describe("webhook route", () => {
         hookId: "id",
         privateKey: forged.privateKey,
       });
-      yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-t4-relay-delivery": proof });
+      yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-n9-relay-delivery": proof });
       yield* send("/api/hooks/id/tok", relayHeaders);
-      yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-t4-relay-delivery": forgedProof });
+      yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-n9-relay-delivery": forgedProof });
       yield* send("/api/hooks/id/tok", {
         ...relayHeaders,
-        "x-t4-relay-delivery-id": "relay-2",
-        "x-t4-relay-delivery": proof,
+        "x-n9-relay-delivery-id": "relay-2",
+        "x-n9-relay-delivery": proof,
       });
-      yield* send("/api/hooks/other/tok", { ...relayHeaders, "x-t4-relay-delivery": proof });
+      yield* send("/api/hooks/other/tok", { ...relayHeaders, "x-n9-relay-delivery": proof });
       yield* Effect.promise(() => dispose());
       expect(received.map((request) => request.relayDeliveryId)).toEqual([
         "relay-1",
@@ -222,7 +222,7 @@ describe("webhook route", () => {
     try {
       const response = await handler(
         new Request("http://env.local/api/hooks/id/tok", {
-          headers: { Cookie: "t4_session=session-secret", "x-github-event": "push" },
+          headers: { Cookie: "n9_session=session-secret", "x-github-event": "push" },
         }),
       );
       expect(response.status).toBe(202);

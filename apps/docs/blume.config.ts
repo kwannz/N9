@@ -32,40 +32,40 @@ function sidebarFromReadme() {
 export default defineConfig({
   title: "N9 Docs",
   description: "How to install, use, and run N9, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "N9", href: "https://t4.codes" },
-  github: { owner: "pingdotgg", repo: "t4code", dir: "apps/docs" },
+  logo: { image: "/logo.svg", text: "N9", href: "https://n9.codes" },
+  github: { owner: "pingdotgg", repo: "n9code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: {
     sidebar: sidebarFromReadme(),
-    actions: [{ href: "https://t4.codes/download", label: "Download" }],
-    // The footer lists GitHub as a text link, like t4.codes.
+    actions: [{ href: "https://n9.codes/download", label: "Download" }],
+    // The footer lists GitHub as a text link, like n9.codes.
     repo: false,
   },
-  // Mirrors the t4.codes footer in apps/marketing/src/layouts/Layout.astro.
+  // Mirrors the n9.codes footer in apps/marketing/src/layouts/Layout.astro.
   footer: {
     copyright: `© ${new Date().getFullYear()} N9 Inc · MIT licensed`,
     links: [
-      { label: "GitHub", href: "https://github.com/pingdotgg/t4code" },
+      { label: "GitHub", href: "https://github.com/pingdotgg/n9code" },
       { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
-      { label: "Download", href: "https://t4.codes/download" },
+      { label: "Download", href: "https://n9.codes/download" },
       {
         label: "iOS app",
-        href: "https://apps.apple.com/us/app/t4-code-remote-claude-more/id6787819824",
+        href: "https://apps.apple.com/us/app/n9-code-remote-claude-more/id6787819824",
       },
       {
         label: "Android app",
-        href: "https://play.google.com/store/apps/details?id=com.t4tools.t4code",
+        href: "https://play.google.com/store/apps/details?id=com.n9tools.n9code",
       },
-      { label: "Terms", href: "https://t4.codes/terms-of-service" },
-      { label: "Privacy", href: "https://t4.codes/privacy-policy" },
-      { label: "Security", href: "https://t4.codes/security-policy" },
+      { label: "Terms", href: "https://n9.codes/terms-of-service" },
+      { label: "Privacy", href: "https://n9.codes/privacy-policy" },
+      { label: "Security", href: "https://n9.codes/security-policy" },
     ],
   },
   ai: { openInChat: false },
   feedback: false,
   // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },
-  // Served from apps/marketing's output at t4.codes/docs.
-  deployment: { site: "https://t4.codes", base: "/docs" },
+  // Served from apps/marketing's output at n9.codes/docs.
+  deployment: { site: "https://n9.codes", base: "/docs" },
 });

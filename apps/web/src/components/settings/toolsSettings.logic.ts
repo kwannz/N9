@@ -198,7 +198,7 @@ function sameVariables(found: McpServerTransport, saved: McpServerTransport): bo
  * `-<n>` name an import picks when that one is taken; a different server sharing the name is still
  * offered.
  */
-export function isAgentMcpServerInT3(
+export function isAgentMcpServerInN9(
   server: AgentMcpServer,
   configs: Readonly<Record<string, McpServerConfig>>,
 ): boolean {
@@ -218,7 +218,7 @@ export function sortAgentMcpServers(
 ): ReadonlyArray<AgentMcpServer> {
   const rank = (server: AgentMcpServer) => {
     if (server.transport === undefined) return 2;
-    return isAgentMcpServerInT3(server, configs) ? 1 : 0;
+    return isAgentMcpServerInN9(server, configs) ? 1 : 0;
   };
   return servers.toSorted(
     (left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name),

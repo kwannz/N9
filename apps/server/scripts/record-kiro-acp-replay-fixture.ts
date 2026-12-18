@@ -1,7 +1,7 @@
 /**
  * Records a Kiro ACP replay transcript through the real orchestrator and
  * KiroAdapterV2, teeing only the protocol logger. Run from apps/server, signed in
- * with `kiro-cli login`, with `kiro-cli` on PATH (or T4_KIRO_BIN):
+ * with `kiro-cli login`, with `kiro-cli` on PATH (or N9_KIRO_BIN):
  *   node scripts/record-kiro-acp-replay-fixture.ts --scenario simple
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -154,13 +154,13 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
   readonly droppedFrames: number;
 } {
   const entries: Array<ProviderReplayEntry> = [];
-  const t4Requests = new Map<string, string>();
+  const n9Requests = new Map<string, string>();
   const agentRequests = new Map<string, string>();
   let droppedFrames = 0;
   for (const wireMessage of wire) {
     if (wireMessage.direction === "respawn") {
       // JSON-RPC ids restart with the process.
-      t4Requests.clear();
+      n9Requests.clear();
       agentRequests.clear();
       entries.push({ type: "runtime_exit", status: "success" });
       continue;
@@ -174,7 +174,7 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
       }
       const isRequest = message.id !== undefined && message.id !== null;
       if (isRequest) {
-        (direction === "outgoing" ? t4Requests : agentRequests).set(
+        (direction === "outgoing" ? n9Requests : agentRequests).set(
           String(message.id),
           message.method,
         );
@@ -191,7 +191,7 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
       });
       continue;
     }
-    const pending = direction === "outgoing" ? agentRequests : t4Requests;
+    const pending = direction === "outgoing" ? agentRequests : n9Requests;
     const method = pending.get(String(message.id));
     if (method === undefined) {
       // A response to a request N9 never saw; N9's protocol drops it, so replay
@@ -214,7 +214,7 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
   return { entries, droppedFrames };
 }
 
-const T4_INSTRUCTIONS_BODY = /<t4_code_instructions>\n[\s\S]*?\n<\/t4_code_instructions>/u;
+const N9_INSTRUCTIONS_BODY = /<n9_code_instructions>\n[\s\S]*?\n<\/n9_code_instructions>/u;
 // A turn on another model sends its own runtime info, which the filter below
 // keeps; its model stays pinned and the linking guidance does not.
 const PULL_REQUEST_LINKING_BODY = /<pull_request_linking>\n[\s\S]*?\n<\/pull_request_linking>/u;
@@ -257,8 +257,8 @@ function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructi
                   ...part,
                   text: part.text
                     .replace(
-                      T4_INSTRUCTIONS_BODY,
-                      "<t4_code_instructions>\n<any>\n</t4_code_instructions>",
+                      N9_INSTRUCTIONS_BODY,
+                      "<n9_code_instructions>\n<any>\n</n9_code_instructions>",
                     )
                     .replace(
                       PULL_REQUEST_LINKING_BODY,
@@ -406,11 +406,11 @@ function normalizeEntries(input: {
 
 const KIRO_RECORDING_SETTINGS = Schema.decodeSync(KiroSettings)({
   enabled: true,
-  binaryPath: process.env.T4_KIRO_BIN ?? "kiro-cli",
+  binaryPath: process.env.N9_KIRO_BIN ?? "kiro-cli",
 });
 
 const RecorderEnv = Config.all({
-  T4_KIRO_VERSION: Config.String("T4_KIRO_VERSION").pipe(
+  N9_KIRO_VERSION: Config.String("N9_KIRO_VERSION").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
@@ -549,7 +549,7 @@ const recordScenario = Effect.fn("recordKiroScenario")(function* (fixtureName: s
     scenario: fixtureName,
     metadata: {
       generatedBy: "live-kiro-recorder",
-      kiroVersion: recorderEnv.T4_KIRO_VERSION ?? "unknown",
+      kiroVersion: recorderEnv.N9_KIRO_VERSION ?? "unknown",
       normalization:
         "Session ids are fixed sess_ UUIDs and other UUIDs (message and request ids) are numbered in first-seen order, the workspace is <workspace>, HOME is /home/kiro-replay and the recording user is kiro-replay. N9-owned prompt text, MCP servers and initialize params other than clientCapabilities and _meta are <any>. Kiro's log directory, user-scoped commands and agents, and the _kiro/* broadcasts N9 ignores (governance, steering documents, powers, tools, hooks, MCP status, session roster, memory sync) are removed. Timestamps are kept as recorded.",
       droppedFrames,

@@ -31,7 +31,7 @@ const input = { threadId, providerThreadId, server: McpServerName.make("logs") }
 const harness = (options: {
   readonly enabled: boolean;
   /** N9's discovery finds no OAuth sign-in for the server. */
-  readonly t4CantSignIn?: boolean;
+  readonly n9CantSignIn?: boolean;
   /** N9 refused where the server sends its sign-in. */
   readonly untrusted?: boolean;
   /** Settings no longer have the server the route was recorded for. */
@@ -47,7 +47,7 @@ const harness = (options: {
   readonly othersWorking?: boolean;
 }) => {
   const calls = {
-    t4Completed: [] as Array<string>,
+    n9Completed: [] as Array<string>,
     native: [] as Array<string>,
     released: 0,
     reconnected: [] as Array<string>,
@@ -71,7 +71,7 @@ const harness = (options: {
     Layer.provide(
       Layer.mock(McpClientOAuth.McpClientOAuth)({
         start: (server) =>
-          options.t4CantSignIn || options.untrusted
+          options.n9CantSignIn || options.untrusted
             ? Effect.fail(
                 new McpClientOAuth.McpClientOAuthError({
                   server: server.name,
@@ -83,7 +83,7 @@ const harness = (options: {
               )
             : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
         complete: (_server, callbackUrl) =>
-          Effect.sync(() => void calls.t4Completed.push(callbackUrl)),
+          Effect.sync(() => void calls.n9Completed.push(callbackUrl)),
       }),
     ),
     Layer.provide(
@@ -164,7 +164,7 @@ it.effect("signs a gateway server in through N9, then reopens the idle agent thr
       const started = yield* service.start(input);
       assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
       yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.t4Completed, [callbackUrl]);
+      assert.deepStrictEqual(calls.n9Completed, [callbackUrl]);
       assert.deepStrictEqual(calls.native, []);
       assert.strictEqual(calls.released, 1);
     }
@@ -173,14 +173,14 @@ it.effect("signs a gateway server in through N9, then reopens the idle agent thr
 
 it.effect("keeps the agent's own sign-in when Labs is off or N9 can't sign the server in", () =>
   Effect.gen(function* () {
-    for (const options of [{ enabled: false }, { enabled: true, t4CantSignIn: true }]) {
+    for (const options of [{ enabled: false }, { enabled: true, n9CantSignIn: true }]) {
       const { calls, signIn } = harness(options);
       const service = yield* signIn;
       const started = yield* service.start(input);
       assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
       yield* service.complete({ ...input, callbackUrl });
       assert.deepStrictEqual(calls.native, ["start", "complete"]);
-      assert.deepStrictEqual(calls.t4Completed, []);
+      assert.deepStrictEqual(calls.n9Completed, []);
       assert.strictEqual(calls.released, 0);
     }
   }),
@@ -191,7 +191,7 @@ it.effect("finishes a sign-in only with the owner that started it", () =>
     // Without an N9 start, a pasted address goes to the agent, never to N9's OAuth.
     const unstarted = harness({ enabled: true });
     yield* (yield* unstarted.signIn).complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(unstarted.calls.t4Completed, []);
+    assert.deepStrictEqual(unstarted.calls.n9Completed, []);
     assert.deepStrictEqual(unstarted.calls.native, ["complete"]);
   }),
 );
@@ -217,7 +217,7 @@ it.effect("checks the server against current settings, and spares a session alre
     const service = yield* routed.signIn;
     yield* service.start(input);
     yield* service.complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(routed.calls.t4Completed, [callbackUrl]);
+    assert.deepStrictEqual(routed.calls.n9Completed, [callbackUrl]);
     assert.deepStrictEqual(routed.calls.reconnected, ["logs"]);
     assert.strictEqual(routed.calls.released, 0);
 
@@ -236,7 +236,7 @@ it.effect("keeps a provider session another thread still works on", () =>
     const service = yield* signIn;
     yield* service.start(input);
     yield* service.complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(calls.t4Completed, [callbackUrl]);
+    assert.deepStrictEqual(calls.n9Completed, [callbackUrl]);
     assert.strictEqual(calls.released, 0);
   }),
 );
@@ -482,17 +482,17 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
           enabled: true,
           transport: {
             type: "http",
-            url: "https://keyed.example/mcp?key=${T4_TEST_MCP_KEY}",
+            url: "https://keyed.example/mcp?key=${N9_TEST_MCP_KEY}",
             headers: [],
           },
         },
       },
     }).signIn;
     const listed = yield* service.gatewayServers.pipe(
-      Effect.provideService(HostProcess.Environment, { T4_TEST_MCP_KEY: "key-secret" }),
+      Effect.provideService(HostProcess.Environment, { N9_TEST_MCP_KEY: "key-secret" }),
     );
     const keyed = listed.servers.find((server) => server.name === "keyed");
-    assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${T4_TEST_MCP_KEY}");
+    assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${N9_TEST_MCP_KEY}");
     assert.notInclude(JSON.stringify(listed), "key-secret");
   }),
 );
@@ -531,7 +531,7 @@ it.effect(
             mcpServers: {
               shared: {
                 enabled: true,
-                transport: { type: "http", url: "${T4_TEST_SHARED_URL}", headers: [] },
+                transport: { type: "http", url: "${N9_TEST_SHARED_URL}", headers: [] },
               },
             },
           },
@@ -545,7 +545,7 @@ it.effect(
         yield* service.saveServer({ threadId: undefined, name, config: shared });
         const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
         assert.strictEqual(listed?.signIn, "signed-in");
-      }).pipe(Effect.provideService(HostProcess.Environment, { T4_TEST_SHARED_URL: url }));
+      }).pipe(Effect.provideService(HostProcess.Environment, { N9_TEST_SHARED_URL: url }));
     }),
 );
 
@@ -563,12 +563,12 @@ it.effect("keeps the sign-in when a server's address is saved as the variable na
         name,
         config: {
           enabled: true,
-          transport: { type: "http", url: "${T4_TEST_NAMED_URL}", headers: [] },
+          transport: { type: "http", url: "${N9_TEST_NAMED_URL}", headers: [] },
         },
       });
       const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "named");
       assert.strictEqual(listed?.signIn, "signed-in");
-    }).pipe(Effect.provideService(HostProcess.Environment, { T4_TEST_NAMED_URL: url }));
+    }).pipe(Effect.provideService(HostProcess.Environment, { N9_TEST_NAMED_URL: url }));
   }),
 );
 

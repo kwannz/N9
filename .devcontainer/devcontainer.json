@@ -21,32 +21,32 @@
     "storage": "32gb"
   },
   "containerEnv": {
-    // Keep all runtime state inside the (gitignored) workspace .t4, matching
+    // Keep all runtime state inside the (gitignored) workspace .n9, matching
     // the worktree default. An explicit --home-dir still wins.
-    "T4CODE_HOME": "${containerWorkspaceFolder}/.t4"
+    "N9CODE_HOME": "${containerWorkspaceFolder}/.n9"
   },
   "mounts": [
     // vp keeps the pnpm content-addressable store and metadata cache under
     // ~/.cache/pnpm (verified: the v11 store dir lives there); mounting a
     // volume there lets installs survive container rebuilds.
-    "source=t4code-pnpm-store,target=/home/vscode/.cache/pnpm,type=volume",
+    "source=n9code-pnpm-store,target=/home/vscode/.cache/pnpm,type=volume",
     // Root node_modules holds the whole pnpm virtual store (.pnpm), so one
     // volume keeps the heavy tree off the slow macOS/Windows bind mount.
     // Scoped by devcontainerId so parallel checkouts do not share it.
     // Codespaces note: prebuild snapshots exclude volumes; drop these mounts
     // if prebuilt codespaces become the primary workflow.
-    "source=t4code-node-modules-${devcontainerId},target=${containerWorkspaceFolder}/node_modules,type=volume"
+    "source=n9code-node-modules-${devcontainerId},target=${containerWorkspaceFolder}/node_modules,type=volume"
   ],
   "onCreateCommand": "bash .devcontainer/on-create.sh",
   "updateContentCommand": "bash .devcontainer/update-content.sh",
   "forwardPorts": [5733, 13773],
   "portsAttributes": {
     "5733": {
-      "label": "t4 web (open via the pairing URL, not the bare origin)",
+      "label": "n9 web (open via the pairing URL, not the bare origin)",
       "onAutoForward": "notify"
     },
     "13773": {
-      "label": "t4 server",
+      "label": "n9 server",
       "onAutoForward": "silent"
     }
   },
@@ -61,7 +61,7 @@
         // burns CPU and file handles.
         "files.watcherExclude": {
           "**/.repos/**": true,
-          "**/.t4/**": true
+          "**/.n9/**": true
         },
         "search.exclude": {
           "**/.repos": true

@@ -17,7 +17,7 @@ const APP_DISPLAY_NAME = isDevelopment ? "N9 (Dev)" : "N9 (Beta)";
 const APP_BUNDLE_ID = isDevelopment
   ? `com.n9tools.n9.dev.${devBundleIdSuffix || "local"}`
   : "com.n9tools.n9";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["n9-dev", "t4code-dev"] : ["n9", "t4code"];
+const APP_PROTOCOL_SCHEMES = isDevelopment ? ["n9-dev", "n9code-dev"] : ["n9", "n9code"];
 const LAUNCHER_VERSION = 21;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
@@ -26,7 +26,7 @@ const developmentMacIconPngPath = NodePath.join(
   "blueprint-macos-1024.png",
 );
 const productionMacIconPngPath = NodePath.join(repoRoot, "assets", "prod", "black-macos-1024.png");
-// oxlint-disable-next-line t4code/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
+// oxlint-disable-next-line n9code/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 
 function setPlistString(plistPath, key, value) {
@@ -109,14 +109,14 @@ function shellSingleQuote(value) {
 function makeDevelopmentEnvironmentScript(environment) {
   const envEntries = [
     ["VITE_DEV_SERVER_URL", environment.VITE_DEV_SERVER_URL],
-    ["T4CODE_PORT", environment.T4CODE_PORT],
-    ["T4CODE_HOME", environment.T4CODE_HOME],
-    ["T4CODE_COMMIT_HASH", environment.T4CODE_COMMIT_HASH],
-    ["T4CODE_OTLP_TRACES_URL", environment.T4CODE_OTLP_TRACES_URL],
-    ["T4CODE_OTLP_EXPORT_INTERVAL_MS", environment.T4CODE_OTLP_EXPORT_INTERVAL_MS],
-    ["T4CODE_OTLP_HEADERS", environment.T4CODE_OTLP_HEADERS],
-    ["T4CODE_OTLP_PROTOCOL", environment.T4CODE_OTLP_PROTOCOL],
-    ["T4CODE_DESKTOP_APP_USER_MODEL_ID", APP_BUNDLE_ID],
+    ["N9CODE_PORT", environment.N9CODE_PORT],
+    ["N9CODE_HOME", environment.N9CODE_HOME],
+    ["N9CODE_COMMIT_HASH", environment.N9CODE_COMMIT_HASH],
+    ["N9CODE_OTLP_TRACES_URL", environment.N9CODE_OTLP_TRACES_URL],
+    ["N9CODE_OTLP_EXPORT_INTERVAL_MS", environment.N9CODE_OTLP_EXPORT_INTERVAL_MS],
+    ["N9CODE_OTLP_HEADERS", environment.N9CODE_OTLP_HEADERS],
+    ["N9CODE_OTLP_PROTOCOL", environment.N9CODE_OTLP_PROTOCOL],
+    ["N9CODE_DESKTOP_APP_USER_MODEL_ID", APP_BUNDLE_ID],
   ].filter((entry) => typeof entry[1] === "string" && entry[1].trim().length > 0);
   return [
     ...envEntries.map(
@@ -136,7 +136,7 @@ function makeDevelopmentLauncherScript({
   return [
     "#!/bin/sh",
     `if [ -f ${shellSingleQuote(environmentFilePath)} ]; then . ${shellSingleQuote(environmentFilePath)}; fi`,
-    `exec ${shellSingleQuote(electronBinaryPath)} --t4code-dev-root=${shellSingleQuote(desktopRoot)} ${shellSingleQuote(mainEntryPath)} "$@"`,
+    `exec ${shellSingleQuote(electronBinaryPath)} --n9code-dev-root=${shellSingleQuote(desktopRoot)} ${shellSingleQuote(mainEntryPath)} "$@"`,
     "",
   ].join("\n");
 }

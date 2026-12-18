@@ -38,8 +38,8 @@ import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
 
-const PREFERENCES_KEY = "t4code.preferences";
-const PREFERENCES_FALLBACK_KEY = "t4code.preferences.fallback";
+const PREFERENCES_KEY = "n9code.preferences";
+const PREFERENCES_FALLBACK_KEY = "n9code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export { PullRequestListControls, PullRequestSavedView };

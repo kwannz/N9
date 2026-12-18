@@ -23,13 +23,17 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   // Running admission probes spends the instance's endpoint key on the owner's wallet.
-  [WS_METHODS.t4HarnessConformanceRun]: AuthOrchestrationOperateScope,
+  [WS_METHODS.n9HarnessConformanceRun]: AuthOrchestrationOperateScope,
   // Discovery sends the instance's stored key to the endpoint it is saved for.
   [WS_METHODS.providerDiscoverModels]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // Signing in to NOEXP writes provider instances holding the account's gateway keys.
   [WS_METHODS.serverNoexpLogin]: AuthProvidersManageScope,
+  [WS_METHODS.serverNoexpKeyLogin]: AuthProvidersManageScope,
+  [WS_METHODS.serverNoexpSetCustomModels]: AuthProvidersManageScope,
   [WS_METHODS.serverNoexpLogout]: AuthProvidersManageScope,
+  [WS_METHODS.serverGatewayDeviceStart]: AuthProvidersManageScope,
+  [WS_METHODS.serverGatewayDevicePoll]: AuthProvidersManageScope,
   // BerserkAPI sign-in and sign-up write gateway keys into provider instances, as NOEXP does.
   [WS_METHODS.serverBerserkSendCode]: AuthProvidersManageScope,
   [WS_METHODS.serverBerserkRegister]: AuthProvidersManageScope,
@@ -84,6 +88,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roomsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsAcceptPending]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsUpdateMemberHeartbeat]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsRunHeartbeatNow]: AuthOrchestrationOperateScope,
   // Pins and notes shape what every bot member reads next; reading them is not guarded here.
   [WS_METHODS.roomsAddPin]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsRemovePin]: AuthOrchestrationOperateScope,

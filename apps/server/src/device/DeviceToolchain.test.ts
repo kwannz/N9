@@ -17,7 +17,7 @@ it.effect("failed installation cleans staging and exposes only a safe failure me
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-device-install-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-device-install-" });
     const result = {
       code: ChildProcessSpawner.ExitCode(1),
       stdout: "",

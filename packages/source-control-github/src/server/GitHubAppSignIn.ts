@@ -162,7 +162,7 @@ export const make = Effect.gen(function* () {
     httpClient
       .execute(
         HttpClientRequest.post(`https://${host}${path}`).pipe(
-          HttpClientRequest.setHeaders({ accept: "application/json", "user-agent": "t4code" }),
+          HttpClientRequest.setHeaders({ accept: "application/json", "user-agent": "n9code" }),
           HttpClientRequest.bodyUrlParams(body),
         ),
       )

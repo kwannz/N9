@@ -652,7 +652,7 @@ function codexDirective(node: Element, walk: Walk, inLink: boolean): ElementCont
   };
 }
 
-const INLINE_PREFIX = "t4-markdown-inline-prefix ";
+const INLINE_PREFIX = "n9-markdown-inline-prefix ";
 
 function stripPositions(node: ElementContent) {
   delete node.position;
@@ -1470,7 +1470,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     options,
     mathEnabled,
     math: new Map(),
-    mathKey: `t4-math-${Math.random().toString(36).slice(2)}`,
+    mathKey: `n9-math-${Math.random().toString(36).slice(2)}`,
     insightMarker: insights?.marker ?? null,
     breakHeadings: options.breaks && !hasRawHeading(source, renderOptions),
   };

@@ -376,7 +376,7 @@ describe("local issue URL parsing", () => {
   it("∀ project and number: the URL a created issue returns parses back to its key", () => {
     fc.assert(
       fc.property(projectId, issueNumber, (project, number) => {
-        const url = `t4://local/${encodeURIComponent(project)}/${number}`;
+        const url = `n9://local/${encodeURIComponent(project)}/${number}`;
         expect(parseLocalIssueUrl(url)).toEqual({ projectId: project, key: String(number) });
       }),
       { numRuns: 200 },
@@ -389,18 +389,18 @@ describe("local issue URL parsing", () => {
         const parsed = parseLocalIssueUrl(text);
         if (parsed === null) return;
         expect(parsed.key).toMatch(/^[1-9]\d*$/u);
-        expect(text.toLowerCase().startsWith("t4://local/")).toBe(true);
+        expect(text.toLowerCase().startsWith("n9://local/")).toBe(true);
       }),
       { numRuns: 300 },
     );
     for (const invalid of [
       "",
-      "t4://local/project",
-      "t4://local/project/0",
-      "t4://local/project/01",
-      "t4://local/project/-1",
+      "n9://local/project",
+      "n9://local/project/0",
+      "n9://local/project/01",
+      "n9://local/project/-1",
       "https://local/project/1",
-      "t4://elsewhere/project/1",
+      "n9://elsewhere/project/1",
     ]) {
       expect(parseLocalIssueUrl(invalid)).toBeNull();
     }

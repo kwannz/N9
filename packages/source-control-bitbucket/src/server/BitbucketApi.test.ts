@@ -27,32 +27,32 @@ const bitbucketPullRequest = {
   updated_on: "2026-01-02T00:00:00.000Z",
   links: {
     html: {
-      href: "https://bitbucket.org/pingdotgg/t4code/pull-requests/42",
+      href: "https://bitbucket.org/pingdotgg/n9code/pull-requests/42",
     },
   },
   source: {
     branch: { name: "feature/source-control" },
     repository: {
-      full_name: "octocat/t4code",
+      full_name: "octocat/n9code",
       workspace: { slug: "octocat" },
     },
   },
   destination: {
     branch: { name: "main" },
     repository: {
-      full_name: "pingdotgg/t4code",
+      full_name: "pingdotgg/n9code",
       workspace: { slug: "pingdotgg" },
     },
   },
 };
 
 const repositoryJson = {
-  full_name: "pingdotgg/t4code",
+  full_name: "pingdotgg/n9code",
   links: {
-    html: { href: "https://bitbucket.org/pingdotgg/t4code" },
+    html: { href: "https://bitbucket.org/pingdotgg/n9code" },
     clone: [
-      { name: "https", href: "https://bitbucket.org/pingdotgg/t4code.git" },
-      { name: "ssh", href: "git@bitbucket.org:pingdotgg/t4code.git" },
+      { name: "https", href: "https://bitbucket.org/pingdotgg/n9code.git" },
+      { name: "ssh", href: "git@bitbucket.org:pingdotgg/n9code.git" },
     ],
   },
   mainbranch: { name: "main" },
@@ -89,10 +89,10 @@ function makeLayer(input: {
   );
   const gitMock = {
     execute: vi.fn<HostGit["execute"]>(() =>
-      Effect.succeed(gitOutput("git@bitbucket.org:pingdotgg/t4code.git\n")),
+      Effect.succeed(gitOutput("git@bitbucket.org:pingdotgg/n9code.git\n")),
     ),
     readConfigValue: vi.fn<HostGit["readConfigValue"]>(() =>
-      Effect.succeed<string | null>("git@bitbucket.org:pingdotgg/t4code.git"),
+      Effect.succeed<string | null>("git@bitbucket.org:pingdotgg/n9code.git"),
     ),
     resolvePrimaryRemoteName: vi.fn<HostGit["resolvePrimaryRemoteName"]>(() =>
       Effect.succeed("origin"),
@@ -116,7 +116,7 @@ function makeLayer(input: {
       remotes: [
         {
           name: "origin",
-          url: input.remoteUrl ?? "git@bitbucket.org:pingdotgg/t4code.git",
+          url: input.remoteUrl ?? "git@bitbucket.org:pingdotgg/n9code.git",
           pushUrl: Option.none(),
           isPrimary: true,
         },
@@ -143,9 +143,9 @@ function makeLayer(input: {
       ConfigProvider.layer(
         ConfigProvider.fromEnv({
           env: input.env ?? {
-            T4CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0",
-            T4CODE_BITBUCKET_EMAIL: "user@example.com",
-            T4CODE_BITBUCKET_API_TOKEN: "token",
+            N9CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0",
+            N9CODE_BITBUCKET_EMAIL: "user@example.com",
+            N9CODE_BITBUCKET_API_TOKEN: "token",
           },
         }),
       ),
@@ -176,18 +176,18 @@ it.effect("parses pull request responses from the Bitbucket REST API", () => {
     assert.deepStrictEqual(result, {
       number: 42,
       title: "Add Bitbucket provider",
-      url: "https://bitbucket.org/pingdotgg/t4code/pull-requests/42",
+      url: "https://bitbucket.org/pingdotgg/n9code/pull-requests/42",
       baseRefName: "main\u00a0",
       headRefName: "feature/source-control",
       state: "open",
       updatedAt: Option.some(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z")),
       isCrossRepository: true,
-      headRepositoryNameWithOwner: "octocat/t4code",
+      headRepositoryNameWithOwner: "octocat/n9code",
       headRepositoryOwnerLogin: "octocat",
     });
     assert.strictEqual(
       execute.mock.calls[0]?.[0].url,
-      "https://api.test.local/2.0/repositories/pingdotgg/t4code/pullrequests/42",
+      "https://api.test.local/2.0/repositories/pingdotgg/n9code/pullrequests/42",
     );
   }).pipe(Effect.provide(layer));
 });
@@ -226,7 +226,7 @@ it.effect.each([false, true])("honors PR URL repositories, context=%s", (withCon
                 baseUrl: "https://bitbucket.org",
               },
               remoteName: "origin",
-              remoteUrl: "git@bitbucket.org:pingdotgg/t4code.git",
+              remoteUrl: "git@bitbucket.org:pingdotgg/n9code.git",
             },
           }
         : {}),
@@ -267,7 +267,7 @@ it.effect("adds a fork remote with the protocol of the URL origin fetches from",
       execute: () =>
         Effect.succeed(
           gitOutput(
-            "https://bitbucket.org/pingdotgg/t4code.git\ngit@bitbucket.org:pingdotgg/t4code.git\n",
+            "https://bitbucket.org/pingdotgg/n9code.git\ngit@bitbucket.org:pingdotgg/n9code.git\n",
           ),
         ),
     },
@@ -277,11 +277,11 @@ it.effect("adds a fork remote with the protocol of the URL origin fetches from",
           ? bitbucketPullRequest
           : {
               ...repositoryJson,
-              full_name: "octocat/t4code",
+              full_name: "octocat/n9code",
               links: {
                 clone: [
-                  { name: "https", href: "https://bitbucket.org/octocat/t4code.git" },
-                  { name: "ssh", href: "git@bitbucket.org:octocat/t4code.git" },
+                  { name: "https", href: "https://bitbucket.org/octocat/n9code.git" },
+                  { name: "ssh", href: "git@bitbucket.org:octocat/n9code.git" },
                 ],
               },
             },
@@ -293,7 +293,7 @@ it.effect("adds a fork remote with the protocol of the URL origin fetches from",
     assert.deepStrictEqual(git.ensureRemote.mock.calls[0]?.[0], {
       cwd: "/repo",
       preferredName: "octocat",
-      url: "https://bitbucket.org/octocat/t4code.git",
+      url: "https://bitbucket.org/octocat/n9code.git",
     });
   }).pipe(Effect.provide(layer));
 });
@@ -305,7 +305,7 @@ it.effect.each([false, true])(
       response: () =>
         Response.json({
           ...bitbucketPullRequest,
-          source: { ...bitbucketPullRequest.source, repository: { full_name: "pingdotgg/t4code" } },
+          source: { ...bitbucketPullRequest.source, repository: { full_name: "pingdotgg/n9code" } },
         }),
     });
     return Effect.gen(function* () {
@@ -322,7 +322,7 @@ it.effect.each([false, true])(
                   baseUrl: "https://bitbucket.org",
                 },
                 remoteName: "upstream",
-                remoteUrl: "git@bitbucket.org:PingDotGG/T4Code.git",
+                remoteUrl: "git@bitbucket.org:PingDotGG/N9Code.git",
               },
             }
           : {}),
@@ -349,7 +349,7 @@ it.effect("lists pull requests with Bitbucket state and source branch query para
             state: "MERGED",
             source: {
               branch: { name: "feature/merged" },
-              repository: { full_name: "pingdotgg/t4code" },
+              repository: { full_name: "pingdotgg/n9code" },
             },
           },
         ],
@@ -369,7 +369,7 @@ it.effect("lists pull requests with Bitbucket state and source branch query para
     const request = execute.mock.calls[0]?.[0];
     assert.strictEqual(
       request?.url,
-      "https://api.test.local/2.0/repositories/pingdotgg/t4code/pullrequests",
+      "https://api.test.local/2.0/repositories/pingdotgg/n9code/pullrequests",
     );
     assert.deepStrictEqual(request?.urlParams.params, [
       ["pagelen", "10"],
@@ -400,14 +400,14 @@ it.effect("reads repository clone URLs and default branch", () => {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
     const cloneUrls = yield* bitbucket.getRepositoryCloneUrls({
       cwd: "/repo",
-      repository: "pingdotgg/t4code",
+      repository: "pingdotgg/n9code",
     });
     const defaultBranch = yield* bitbucket.getDefaultBranch({ cwd: "/repo" });
 
     assert.deepStrictEqual(cloneUrls, {
-      nameWithOwner: "pingdotgg/t4code",
-      url: "https://bitbucket.org/pingdotgg/t4code.git",
-      sshUrl: "git@bitbucket.org:pingdotgg/t4code.git",
+      nameWithOwner: "pingdotgg/n9code",
+      url: "https://bitbucket.org/pingdotgg/n9code.git",
+      sshUrl: "git@bitbucket.org:pingdotgg/n9code.git",
     });
     assert.strictEqual(defaultBranch, "main");
   }).pipe(Effect.provide(layer));
@@ -430,7 +430,7 @@ it.effect("prefers an explicit repository and uses context when the repository i
       remoteName: "origin",
       remoteUrl: "alice+ci@bitbucket.org:another/context.git",
     };
-    for (const repository of ["pingdotgg/t4code", "https://bitbucket.org/pingdotgg/t4code.git"]) {
+    for (const repository of ["pingdotgg/n9code", "https://bitbucket.org/pingdotgg/n9code.git"]) {
       yield* bitbucket.getRepositoryCloneUrls({ cwd: "/repo", context, repository });
     }
     yield* bitbucket.getDefaultBranch({ cwd: "/repo", context });
@@ -438,8 +438,8 @@ it.effect("prefers an explicit repository and uses context when the repository i
     assert.deepStrictEqual(
       execute.mock.calls.map(([request]) => request.url).toSorted(),
       [
-        "https://api.test.local/2.0/repositories/pingdotgg/t4code",
-        "https://api.test.local/2.0/repositories/pingdotgg/t4code",
+        "https://api.test.local/2.0/repositories/pingdotgg/n9code",
+        "https://api.test.local/2.0/repositories/pingdotgg/n9code",
         "https://api.test.local/2.0/repositories/another/context",
         "https://api.test.local/2.0/repositories/another/context/branching-model",
       ].toSorted(),
@@ -462,8 +462,8 @@ it.effect("sends a self-hosted Bitbucket remote nowhere unless an API base url i
       remoteUrl,
     };
     const cloudEnv = {
-      T4CODE_BITBUCKET_EMAIL: "user@example.com",
-      T4CODE_BITBUCKET_API_TOKEN: "t",
+      N9CODE_BITBUCKET_EMAIL: "user@example.com",
+      N9CODE_BITBUCKET_API_TOKEN: "t",
     };
     const response = (request: HttpClientRequest.HttpClientRequest) =>
       Response.json(request.url.endsWith("/branching-model") ? {} : repositoryJson);
@@ -508,8 +508,8 @@ it.effect("sends a self-hosted Bitbucket remote nowhere unless an API base url i
     const cloud = makeLayer({ response, env: cloudEnv });
     yield* defaultBranch(cloud, false);
     assert.deepStrictEqual(requestedUrls(cloud), [
-      "https://api.bitbucket.org/2.0/repositories/pingdotgg/t4code",
-      "https://api.bitbucket.org/2.0/repositories/pingdotgg/t4code/branching-model",
+      "https://api.bitbucket.org/2.0/repositories/pingdotgg/n9code",
+      "https://api.bitbucket.org/2.0/repositories/pingdotgg/n9code/branching-model",
     ]);
 
     const configured = makeLayer({ response, remoteUrl });
@@ -547,8 +547,8 @@ it.effect(
       assert.deepStrictEqual(
         execute.mock.calls.map((call) => call[0].url).toSorted(),
         [
-          "https://api.test.local/2.0/repositories/pingdotgg/t4code",
-          "https://api.test.local/2.0/repositories/pingdotgg/t4code/branching-model",
+          "https://api.test.local/2.0/repositories/pingdotgg/n9code",
+          "https://api.test.local/2.0/repositories/pingdotgg/n9code/branching-model",
         ].toSorted(),
       );
     }).pipe(Effect.provide(layer));
@@ -577,7 +577,7 @@ it.effect("creates pull requests using the official REST payload shape", () => {
     const request = execute.mock.calls[0]?.[0];
     assert.strictEqual(
       request?.url,
-      "https://api.test.local/2.0/repositories/pingdotgg/t4code/pullrequests",
+      "https://api.test.local/2.0/repositories/pingdotgg/n9code/pullrequests",
     );
     assert.strictEqual(request?.method, "POST");
     assert.ok(request);
@@ -588,7 +588,7 @@ it.effect("creates pull requests using the official REST payload shape", () => {
       description: "PR body",
       source: {
         branch: { name: "feature/provider" },
-        repository: { full_name: "owner/t4code" },
+        repository: { full_name: "owner/n9code" },
       },
       destination: {
         branch: { name: "main" },
@@ -715,15 +715,15 @@ it.effect("keeps Bitbucket response bodies out of checkout diagnostics", () => {
 it.effect("checks out fork pull requests through an ensured fork remote", () => {
   const { git, layer } = makeLayer({
     response: (request) => {
-      if (request.url.endsWith("/repositories/octocat/t4code")) {
+      if (request.url.endsWith("/repositories/octocat/n9code")) {
         return Response.json({
           ...repositoryJson,
-          full_name: "octocat/t4code",
+          full_name: "octocat/n9code",
           links: {
-            html: { href: "https://bitbucket.org/octocat/t4code" },
+            html: { href: "https://bitbucket.org/octocat/n9code" },
             clone: [
-              { name: "https", href: "https://bitbucket.org/octocat/t4code.git" },
-              { name: "ssh", href: "git@bitbucket.org:octocat/t4code.git" },
+              { name: "https", href: "https://bitbucket.org/octocat/n9code.git" },
+              { name: "ssh", href: "git@bitbucket.org:octocat/n9code.git" },
             ],
           },
         });
@@ -733,7 +733,7 @@ it.effect("checks out fork pull requests through an ensured fork remote", () => 
         source: {
           branch: { name: "main" },
           repository: {
-            full_name: "octocat/t4code",
+            full_name: "octocat/n9code",
             workspace: { slug: "octocat" },
           },
         },
@@ -752,23 +752,23 @@ it.effect("checks out fork pull requests through an ensured fork remote", () => 
     assert.deepStrictEqual(git.ensureRemote.mock.calls[0]?.[0], {
       cwd: "/repo",
       preferredName: "octocat",
-      url: "git@bitbucket.org:octocat/t4code.git",
+      url: "git@bitbucket.org:octocat/n9code.git",
     });
     assert.deepStrictEqual(git.fetchRemoteBranch.mock.calls[0]?.[0], {
       cwd: "/repo",
       remoteName: "octocat",
       remoteBranch: "main",
-      localBranch: "t4code/pr-42/main",
+      localBranch: "n9code/pr-42/main",
     });
     assert.deepStrictEqual(git.setBranchUpstream.mock.calls[0]?.[0], {
       cwd: "/repo",
-      branch: "t4code/pr-42/main",
+      branch: "n9code/pr-42/main",
       remoteName: "octocat",
       remoteBranch: "main",
     });
     assert.deepStrictEqual(git.switchRef.mock.calls[0]?.[0], {
       cwd: "/repo",
-      refName: "t4code/pr-42/main",
+      refName: "n9code/pr-42/main",
     });
   }).pipe(Effect.provide(layer));
 });

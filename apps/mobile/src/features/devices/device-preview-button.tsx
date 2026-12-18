@@ -36,7 +36,7 @@ export function DevicePreviewButton(props: {
         type="monochrome"
       />
       {!compact ? (
-        <AppText className="font-t4-medium text-xs text-foreground">
+        <AppText className="font-n9-medium text-xs text-foreground">
           <T>
             <Select value={props.count === 1 ? "singular" : "other"} singular="One device open">
               <Var>{props.count}</Var> devices open
@@ -45,7 +45,7 @@ export function DevicePreviewButton(props: {
         </AppText>
       ) : props.count > 1 ? (
         <View className="absolute right-1.5 top-1.5 min-w-4 items-center rounded-full bg-primary px-1">
-          <AppText className="text-2xs font-t4-bold text-primary-foreground">{props.count}</AppText>
+          <AppText className="text-2xs font-n9-bold text-primary-foreground">{props.count}</AppText>
         </View>
       ) : null}
     </Pressable>

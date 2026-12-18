@@ -38,7 +38,7 @@ export interface AcpRequestContext {
 }
 
 export function acpRequestIdentity(requestId: AcpError.AcpRequestId): string {
-  const prefix = "$t4:jsonrpc:";
+  const prefix = "$n9:jsonrpc:";
   if (typeof requestId === "number") return `${prefix}number:${requestId}`;
   return requestId.startsWith(prefix) ? `${prefix}string:${requestId}` : requestId;
 }

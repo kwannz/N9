@@ -297,7 +297,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         parentCheckpointId: null,
         ordinalWithinScope: 1,
         appRunOrdinal: null,
-        ref: CheckpointRef.make("refs/t4/baseline"),
+        ref: CheckpointRef.make("refs/n9/baseline"),
         status: "ready" as const,
         files: [],
         capturedAt,
@@ -389,13 +389,13 @@ describe("MessagesTimeline work rows", () => {
       });
       const projectedItem = v2Item("dynamic_tool", {
         runId: null,
-        toolName: "mcp__t4-code__t4_thread_read",
+        toolName: "mcp__n9-code__n9_thread_read",
         input: { threadId: "older-thread" },
         output: {
           thread: {
             threadId: "older-thread",
             title: "Recorded title",
-            link: `[Recorded title](t4-thread://v2/${targetEnvironment}/older-thread)`,
+            link: `[Recorded title](n9-thread://v2/${targetEnvironment}/older-thread)`,
           },
         },
         outputOmitted: true,
@@ -935,22 +935,22 @@ describe("MessagesTimeline messages", () => {
 
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
-      '<script>globalThis.__t4Xss = 1</script><img src="x" onerror="globalThis.__t4Xss = 2">';
+      '<script>globalThis.__n9Xss = 1</script><img src="x" onerror="globalThis.__n9Xss = 2">';
     await using screen = await renderTimeline([message(source)]);
     expect(screen.text()).toContain(source);
     expect(screen.container.querySelector("script, img")).toBeNull();
-    expect((globalThis as { __t4Xss?: number }).__t4Xss).toBeUndefined();
+    expect((globalThis as { __n9Xss?: number }).__n9Xss).toBeUndefined();
   });
 
   it("renders sanitized raw HTML in assistant messages", async () => {
     await using screen = await renderTimeline([
       message(
         [
-          '<details onclick="globalThis.__t4Xss = 1">',
+          '<details onclick="globalThis.__n9Xss = 1">',
           "<summary>Safe details</summary>",
-          "<script>globalThis.__t4Xss = 2</script>",
-          '<img src="x" onerror="globalThis.__t4Xss = 3">',
-          '<a href="javascript:globalThis.__t4Xss = 4">Unsafe link</a>',
+          "<script>globalThis.__n9Xss = 2</script>",
+          '<img src="x" onerror="globalThis.__n9Xss = 3">',
+          '<a href="javascript:globalThis.__n9Xss = 4">Unsafe link</a>',
           "</details>",
         ].join(""),
         { role: "assistant" },
@@ -963,7 +963,7 @@ describe("MessagesTimeline messages", () => {
     expect(screen.container.querySelector("script, [onclick], [onerror]")).toBeNull();
     expect(screen.container.innerHTML).not.toContain("javascript:");
     await click(screen.button("Safe details"));
-    expect((globalThis as { __t4Xss?: number }).__t4Xss).toBeUndefined();
+    expect((globalThis as { __n9Xss?: number }).__n9Xss).toBeUndefined();
   });
 
   const disclosureModes = ["inline", "delayed"];
@@ -2146,7 +2146,7 @@ it("shows N9's push hooks approval as its own question and another server's as b
       requestKind: "mcp-elicitation",
       createdAt: fixture.time(6),
       detail: "Deploy web to production?",
-      appName: "t4-code",
+      appName: "n9-code",
       options,
       responseCapability: "live",
     },
@@ -2168,7 +2168,7 @@ it("shows N9's push hooks approval as its own question and another server's as b
     .element(own.getByText("Run this repository's push hooks?", { exact: true }))
     .toBeVisible();
   // The sentence another client would show, the digest and a server name are not on the card.
-  expect(own.element().textContent).not.toMatch(/contents|7b6cd23a|t4-code|Push feature/);
+  expect(own.element().textContent).not.toMatch(/contents|7b6cd23a|n9-code|Push feature/);
   const details = own.element().querySelector('[data-approval-detail="push-hooks"]')!;
   expect(
     [...details.querySelectorAll("dt")].map((term, index) => [
@@ -2193,7 +2193,7 @@ it("shows N9's push hooks approval as its own question and another server's as b
   await expect
     .element(other.getByLabelText("App access request", { exact: true }))
     .toHaveTextContent("Deploy web to production?");
-  await expect.element(other.getByText("t4-code", { exact: true })).toBeVisible();
+  await expect.element(other.getByText("n9-code", { exact: true })).toBeVisible();
   expect(other.element().querySelector('[data-approval-detail="push-hooks"]')).toBeNull();
   await other.getByRole("button", { name: "Decline", exact: true }).click();
   expect(onRespondToApproval).toHaveBeenLastCalledWith(otherRequest, "decline");

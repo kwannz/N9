@@ -1,6 +1,6 @@
 // 职责：解析桌面更新策略与受信 Feed 配置，独立于宿主托管服务开关决定是否启用更新。
 // 边界：只读管理员策略文件与共享 URL 校验；不发起网络请求，不写入磁盘。
-// 不变量：T4_SELF_UPDATE_ENABLED 关闭或策略 Feed 非法时 fail-closed 禁用更新，绝不接受明文/非受信 URL。
+// 不变量：N9_SELF_UPDATE_ENABLED 关闭或策略 Feed 非法时 fail-closed 禁用更新，绝不接受明文/非受信 URL。
 /**
  * DesktopUpdatePolicy - what the administrator's managed policy allows the desktop updater to do.
  * The desktop reads the policy file itself, before any backend runs, and fails closed: a policy it
@@ -19,7 +19,7 @@ import * as Layer from "effect/Layer";
 
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
-import { T4_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
 import { resolveConfiguredReleaseFeedUrl } from "@n9tools/shared/cliRelease";
 
 export interface UpdatePolicy {
@@ -65,7 +65,7 @@ export function resolveUpdatePolicy(document: ManagedPolicyDocument | undefined)
 const { logInfo, logError } = DesktopObservability.makeComponentLogger("desktop-update-policy");
 
 const make = Effect.gen(function* () {
-  if (!T4_SELF_UPDATE_ENABLED) {
+  if (!N9_SELF_UPDATE_ENABLED) {
     return {
       mode: "off",
       feedUrl: undefined,

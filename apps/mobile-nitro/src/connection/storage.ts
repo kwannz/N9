@@ -30,10 +30,10 @@ import * as Semaphore from "effect/Semaphore";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
-import { t4Platform } from "../platform/native.ts";
+import { n9Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
 
-const CONNECTION_CATALOG_KEY = "t4code.connection-catalog.v1";
+const CONNECTION_CATALOG_KEY = "n9code.connection-catalog.v1";
 
 const CatalogJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeCatalog = Schema.decodeEffect(CatalogJson);
@@ -63,7 +63,7 @@ const makeCatalog = Effect.gen(function* () {
     const raw = yield* Effect.try({
       try: () => {
         markStartupPhase("Connection catalog read started");
-        const item = t4Platform().getSecureItem(CONNECTION_CATALOG_KEY);
+        const item = n9Platform().getSecureItem(CONNECTION_CATALOG_KEY);
         markStartupPhase("Connection catalog read finished");
         return item;
       },
@@ -85,7 +85,7 @@ const makeCatalog = Effect.gen(function* () {
         const next = transform(yield* load);
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(catalogError("encode")));
         yield* Effect.try({
-          try: () => t4Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
+          try: () => n9Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
           catch: catalogError("save"),
         });
         yield* Ref.set(cached, Option.some(next));

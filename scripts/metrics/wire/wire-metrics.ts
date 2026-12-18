@@ -116,7 +116,7 @@ const runCommand = Command.make(
         const runServer = input.only === "all" || input.only === "server";
         const runClient = input.only === "all" || input.only === "client";
 
-        const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4code-wire-metrics-" });
+        const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9code-wire-metrics-" });
         const serverJsonPath = path.join(workDir, "wire-transfer-benchmark.json");
         const serverMdPath = path.join(workDir, "wire-transfer-benchmark.md");
         const clientJsonPath = path.join(workDir, "client-wire-benchmark.json");
@@ -131,8 +131,8 @@ const runCommand = Command.make(
             label: "server wire benchmark",
             testFile: SERVER_BENCHMARK_TEST,
             extraEnv: {
-              T4CODE_WIRE_BENCHMARK_RESULT_PATH: serverJsonPath,
-              T4CODE_WIRE_BENCHMARK_REPORT_PATH: serverMdPath,
+              N9CODE_WIRE_BENCHMARK_RESULT_PATH: serverJsonPath,
+              N9CODE_WIRE_BENCHMARK_REPORT_PATH: serverMdPath,
             },
           });
           if (code !== 0) failed = true;
@@ -155,8 +155,8 @@ const runCommand = Command.make(
             label: "client wire efficiency benchmark",
             testFile: CLIENT_BENCHMARK_TEST,
             extraEnv: {
-              T4CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: clientJsonPath,
-              T4CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: clientMdPath,
+              N9CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: clientJsonPath,
+              N9CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: clientMdPath,
             },
           });
           if (code !== 0) failed = true;

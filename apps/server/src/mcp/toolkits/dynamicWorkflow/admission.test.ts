@@ -13,7 +13,7 @@ import {
   evaluateC11,
   type C11Observation,
 } from "@n9tools/harness-core/conformance/dynamicWorkflow";
-import { t4HarnessEndpointIdentity } from "@n9tools/provider-t4/server";
+import { n9HarnessEndpointIdentity } from "@n9tools/provider-n9/server";
 import type { AgentPort } from "@n9tools/dynamic-workflow/hooks";
 import { runWorkflow } from "@n9tools/dynamic-workflow/runtime";
 import { preflight } from "@n9tools/dynamic-workflow/preflight";
@@ -37,14 +37,14 @@ import {
 
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const CODEX = ProviderDriverKind.make("codex");
-const T4_HARNESS = ProviderDriverKind.make("t4");
+const N9_HARNESS = ProviderDriverKind.make("n9");
 const ACP = ProviderDriverKind.make("acpRegistry");
 
 const VERDICTS = ["pass", "fail", undefined] as const;
 const DRIVERS = [
   ["claudeAgent", CLAUDE],
   ["codex", CODEX],
-  ["t4", T4_HARNESS],
+  ["n9", N9_HARNESS],
   ["acpRegistry", ACP],
   ["unknown", undefined],
 ] as const;
@@ -55,7 +55,7 @@ const expectedAdmission = (
   driver: ProviderDriverKind | undefined,
   verdict: (typeof VERDICTS)[number],
 ): boolean =>
-  workflowsEnabled && driver !== undefined && (driver !== T4_HARNESS || verdict === "pass");
+  workflowsEnabled && driver !== undefined && (driver !== N9_HARNESS || verdict === "pass");
 
 describe("dynamic workflow gate", () => {
   it("is closed while Labs is off, whatever the driver", () => {
@@ -87,7 +87,7 @@ describe("dynamic workflow gate", () => {
   });
 
   it("requires an explicit C11 pass from N9 Harness models", () => {
-    const base = { workflowsEnabled: true, driver: T4_HARNESS } as const;
+    const base = { workflowsEnabled: true, driver: N9_HARNESS } as const;
     expect(dynamicWorkflowGate({ ...base, verdict: "pass" }).admitted).toBe(true);
     expect(dynamicWorkflowGate({ ...base, verdict: "fail" }).admitted).toBe(false);
     expect(dynamicWorkflowGate({ ...base, verdict: undefined }).admitted).toBe(false);
@@ -121,7 +121,7 @@ describe("dynamic workflow gate", () => {
 
 /**
  * 内置默认实例（Claude/Codex/Pi…）通常不写进 settings.providerInstances；准入必须按默认实例
- * 规则把它们补出来，同时不能凭空造出没有默认实例的驱动（t4、acpRegistry）或未知实例。
+ * 规则把它们补出来，同时不能凭空造出没有默认实例的驱动（n9、acpRegistry）或未知实例。
  */
 describe("dynamic workflow provider instance resolution", () => {
   const settings = { ...DEFAULT_SERVER_SETTINGS, providerInstances: {} };
@@ -254,13 +254,13 @@ describe("dynamic workflow instance config digest", () => {
 
 /** 共用准入 Effect：/mcp 的可见性与每轮许可提醒必须拿到同一个结论。 */
 describe("dynamicWorkflowThreadAdmission", () => {
-  const instanceId = ProviderInstanceId.make("t4-instance");
+  const instanceId = ProviderInstanceId.make("n9-instance");
 
   effectIt.effect("reads the cached C11 verdict and follows the gate for every driver", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const cacheDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "c11-thread-" });
-      const scratchInstanceId = ProviderInstanceId.make("t4-instance");
+      const scratchInstanceId = ProviderInstanceId.make("n9-instance");
       const config = { baseUrl: "https://api.deepseek.com/v1", customModels: ["deepseek-flash"] };
       const endpoint = dynamicWorkflowEndpointIdentityFromConfig({
         config,
@@ -302,7 +302,7 @@ describe("dynamicWorkflowThreadAdmission", () => {
           workflowsEnabled,
           driver: driver[1],
           config,
-          model: "t4-harness/deepseek-flash",
+          model: "n9-harness/deepseek-flash",
           instanceId: scratchInstanceId,
           providerStatusCacheDir: cacheDirectory,
         });
@@ -315,9 +315,9 @@ describe("dynamicWorkflowThreadAdmission", () => {
     Effect.gen(function* () {
       const gate = yield* dynamicWorkflowThreadAdmission({
         workflowsEnabled: true,
-        driver: T4_HARNESS,
+        driver: N9_HARNESS,
         config: { baseUrl: "https://api.deepseek.com/v1" },
-        model: "t4-harness/deepseek-flash",
+        model: "n9-harness/deepseek-flash",
         instanceId,
         providerStatusCacheDir: undefined,
       });
@@ -340,14 +340,14 @@ describe("N9 Harness endpoint identity", () => {
     for (const [host, segments, suffix] of cases) {
       const path = segments.map((segment) => `/${segment}`).join("");
       const bare = `https://${host}.example.com${path}`;
-      const identity = t4HarnessEndpointIdentity({
+      const identity = n9HarnessEndpointIdentity({
         baseUrl: `${bare}${suffix}`,
         protocol: "anthropic",
         model: "deepseek-flash",
       });
       // 同一端点的多种写法共用一个缓存键。
       expect(identity).toBe(
-        t4HarnessEndpointIdentity({
+        n9HarnessEndpointIdentity({
           baseUrl: bare,
           protocol: "anthropic",
           model: "deepseek-flash",
@@ -359,12 +359,12 @@ describe("N9 Harness endpoint identity", () => {
   });
 
   it("keeps /v1 for non-Anthropic protocols but still drops trailing slashes", () => {
-    const withV1 = t4HarnessEndpointIdentity({
+    const withV1 = n9HarnessEndpointIdentity({
       baseUrl: "https://api.deepseek.com/v1",
       protocol: "openai-chat",
       model: "deepseek-flash",
     });
-    const without = t4HarnessEndpointIdentity({
+    const without = n9HarnessEndpointIdentity({
       baseUrl: "https://api.deepseek.com",
       protocol: "openai-chat",
       model: "deepseek-flash",
@@ -373,14 +373,14 @@ describe("N9 Harness endpoint identity", () => {
     expect(withV1).not.toBe(without);
     // 非 Anthropic 协议不剥 /v1，但尾部 `/` 不影响缓存键。
     expect(
-      t4HarnessEndpointIdentity({
+      n9HarnessEndpointIdentity({
         baseUrl: "https://api.deepseek.com/v1/",
         protocol: "openai-chat",
         model: "deepseek-flash",
       }),
     ).toBe(withV1);
     expect(
-      t4HarnessEndpointIdentity({
+      n9HarnessEndpointIdentity({
         baseUrl: "https://api.deepseek.com/v1///",
         protocol: "openai-chat",
         model: "deepseek-flash",
@@ -389,8 +389,8 @@ describe("N9 Harness endpoint identity", () => {
   });
 });
 
-const instanceId = ProviderInstanceId.make("t4-instance");
-const endpoint = t4HarnessEndpointIdentity({
+const instanceId = ProviderInstanceId.make("n9-instance");
+const endpoint = n9HarnessEndpointIdentity({
   baseUrl: "https://api.deepseek.com/v1?key=secret#fragment",
   protocol: "openai-chat",
   model: "deepseek-flash",
@@ -550,7 +550,7 @@ describe("C11 fake model", () => {
     expect(check.verdict).toBe("fail");
     expect(admitDynamicWorkflow("fail").admitted).toBe(false);
     expect(
-      dynamicWorkflowGate({ workflowsEnabled: true, driver: T4_HARNESS, verdict: "fail" }).admitted,
+      dynamicWorkflowGate({ workflowsEnabled: true, driver: N9_HARNESS, verdict: "fail" }).admitted,
     ).toBe(false);
   });
 
@@ -564,7 +564,7 @@ describe("C11 fake model", () => {
     expect(observation.agentCallCount).toBeGreaterThan(0);
     expect(evaluateC11(observation).verdict).toBe("pass");
     expect(
-      dynamicWorkflowGate({ workflowsEnabled: true, driver: T4_HARNESS, verdict: "pass" }).admitted,
+      dynamicWorkflowGate({ workflowsEnabled: true, driver: N9_HARNESS, verdict: "pass" }).admitted,
     ).toBe(true);
   });
 });

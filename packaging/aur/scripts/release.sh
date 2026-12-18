@@ -2,16 +2,16 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-repo='pingdotgg/t4code'
+repo='pingdotgg/n9code'
 tag="${RELEASE_TAG:?RELEASE_TAG is required}"
 pkgrel="${PKGREL:-1}"
 
 if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  pkgname='t4code-bin'
-  asset_prefix='T4-Code'
+  pkgname='n9code-bin'
+  asset_prefix='N9-Code'
 elif [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]]; then
-  pkgname='t4code-nightly-bin'
-  asset_prefix='T4-Code-Nightly'
+  pkgname='n9code-nightly-bin'
+  asset_prefix='N9-Code-Nightly'
 else
   echo "Release $tag does not publish an AUR package."
   exit 0
@@ -23,7 +23,7 @@ release_json="$(gh api "repos/$repo/releases/tags/$tag")"
 declare -A appimage_names appimage_checksums
 for architecture in x86_64 aarch64; do
   upstream_arch="${architecture/aarch64/arm64}"
-  versioned_name="T4-Code-${version}-${upstream_arch}.AppImage"
+  versioned_name="N9-Code-${version}-${upstream_arch}.AppImage"
   versionless_name="${asset_prefix}-${upstream_arch}.AppImage"
   if ! asset="$(jq -er --arg versioned "$versioned_name" \
     --arg versionless "$versionless_name" '
@@ -98,9 +98,9 @@ export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o UserKnownHosts
 git clone "ssh://aur@aur.archlinux.org/$pkgname.git" "$aur_dir"
 cp PKGBUILD .SRCINFO "$aur_dir/"
 cd "$aur_dir"
-git rm --ignore-unmatch LICENSE .upstream-commit t4code-icon.png
-git config user.name 't4code-ci'
-git config user.email 't4code-ci@users.noreply.github.com'
+git rm --ignore-unmatch LICENSE .upstream-commit n9code-icon.png
+git config user.name 'n9code-ci'
+git config user.email 'n9code-ci@users.noreply.github.com'
 git add -A
 
 if git diff --cached --quiet; then

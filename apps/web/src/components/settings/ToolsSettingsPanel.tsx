@@ -53,7 +53,7 @@ import {
   formatAgentSourcesDetail,
   gatewayOffImpact,
   groupMcpServers,
-  isAgentMcpServerInT3,
+  isAgentMcpServerInN9,
   mcpServerNote,
   sortAgentMcpServers,
   type McpServerGroup,
@@ -469,7 +469,7 @@ function McpGatewayServerRow({
 
   const group = classifyMcpServerGroup(server);
   const offersSignIn = server.signIn === "signed-out" && server.unavailable === undefined;
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
   useEffect(() => {
     if (!signInNext) return;
     onSignInNextHandled();
@@ -965,7 +965,7 @@ function AgentMcpServerRows({
           <span />
         </div>
         {servers.map((server, index) => {
-          const added = isAgentMcpServerInT3(server, configs);
+          const added = isAgentMcpServerInN9(server, configs);
           const unsupported = server.transport === undefined;
           const off = isOff(server.name);
           const quiet = added || unsupported || off;

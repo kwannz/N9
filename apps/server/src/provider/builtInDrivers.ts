@@ -10,7 +10,7 @@ import { FxDriver, type FxDriverEnv } from "@n9tools/provider-fx/server";
 import { OpenCodeDriver, type OpenCodeDriverEnv } from "@n9tools/provider-opencode/server";
 import { MuseDriver, type MuseDriverEnv } from "@n9tools/provider-muse/server";
 import { PiDriver, type PiDriverEnv } from "@n9tools/provider-pi/server";
-import { T4HarnessDriver, type T4HarnessDriverEnv } from "@n9tools/provider-t4/server";
+import { N9HarnessDriver, type N9HarnessDriverEnv } from "@n9tools/provider-n9/server";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,
@@ -27,7 +27,7 @@ export type BuiltInDriversEnv =
   | KiroDriverEnv
   | OpenCodeDriverEnv
   | PiDriverEnv
-  | T4HarnessDriverEnv
+  | N9HarnessDriverEnv
   | MuseDriverEnv;
 
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
@@ -39,7 +39,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   AntigravityDriver,
   KiroDriver,
   PiDriver,
-  T4HarnessDriver,
+  N9HarnessDriver,
   MuseDriver,
   AcpRegistryDriver,
 ];

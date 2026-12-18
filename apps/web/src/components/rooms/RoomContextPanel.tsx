@@ -1,5 +1,5 @@
-// 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、bot 记事编辑器、上下文块统计与会话轮换/摘要重建操作。
-// 边界：只读 rooms.context / rooms.botNotes 两个读模型与置顶、记事、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
+// 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、投向本房间的定时任务、bot 心跳与记事编辑器、上下文块统计与会话轮换/摘要重建操作。
+// 边界：只读 rooms.context / rooms.botNotes / 定时任务订阅三个读模型与置顶、记事、心跳、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
 // 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作必须经 canEdit 门控。
 import type {
   EnvironmentId,
@@ -35,7 +35,9 @@ import {
 import { roomContextEnvironment } from "./roomContextAtoms";
 import { RoomHandoffSummaryCapsule } from "./RoomHandoffCapsule";
 import { RoomFoldersSection } from "./RoomFoldersSection";
+import { RoomHeartbeatEditor } from "./RoomHeartbeatEditor";
 import { RoomPinsEditor } from "./RoomPinsEditor";
+import { RoomScheduledTasksSection } from "./RoomScheduledTasksSection";
 import { RoomWorkLedgerSection } from "./RoomWorkLedgerSection";
 import { roomTimelineTailKey } from "./roomTimeline.logic";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
@@ -82,7 +84,7 @@ export function RoomContextPanel(props: {
   const titleId = useId();
   const panelRef = useRef<HTMLElement | null>(null);
   const closePanel = useStableCallback(props.onClose);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- focuses the compact drawer on open, closes it on Escape, and restores focus to its trigger
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the compact drawer on open, closes it on Escape, and restores focus to its trigger
   useEffect(() => {
     if (!props.compact) return;
     const panel = panelRef.current;
@@ -255,6 +257,7 @@ export function RoomContextPanel(props: {
         members={props.members}
         status={status}
       />
+      <RoomScheduledTasksSection environmentId={props.environmentId} roomId={props.roomId} />
       <section className="flex flex-col gap-3 px-4 py-3">
         <h3 className="font-medium text-sm">
           <T>Bot notes</T>
@@ -276,6 +279,12 @@ export function RoomContextPanel(props: {
                 bot={member.botId === null ? null : (botById.get(member.botId) ?? null)}
                 loaded={botsQuery.data !== null}
                 loadError={botsQuery.error}
+                canEdit={props.canEdit}
+              />
+              <RoomHeartbeatEditor
+                environmentId={props.environmentId}
+                roomId={props.roomId}
+                member={member}
                 canEdit={props.canEdit}
               />
               <div className="flex flex-col gap-1">

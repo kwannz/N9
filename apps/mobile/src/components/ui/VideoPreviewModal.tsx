@@ -35,7 +35,7 @@ const NativeControls = requireNativeModule<{
     event: "videoPlaybackChange",
     listener: (event: { identifier: string; isPlaying: boolean }) => void,
   ): { remove(): void };
-}>("T4NativeControls");
+}>("N9NativeControls");
 
 function NativeVideoPreview(props: {
   readonly source: VideoPreviewSource;
@@ -69,7 +69,7 @@ function NativeVideoPreview(props: {
     }
   });
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- presents the native fullscreen video and owns its audio session and file lease until cleanup
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- presents the native fullscreen video and owns its audio session and file lease until cleanup
   useEffect(() => {
     const controller = new AbortController();
     let token: ReturnType<typeof acquireAudioSession> | null = null;

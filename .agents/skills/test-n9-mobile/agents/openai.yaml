@@ -1,0 +1,4 @@
+interface:
+  display_name: "Test N9 Mobile"
+  short_description: "Test iOS and Android in N9's Device panel"
+  default_prompt: "Use $test-n9-mobile to verify the affected native mobile flow through N9's Device panel and AgentDevice."

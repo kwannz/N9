@@ -66,7 +66,7 @@ describe("rightPanelStore", () => {
     const store = useRightPanelStore.getState();
     const pr = pullRequestSurface({
       projectId: "project-a",
-      repository: "pingdotgg/t4code",
+      repository: "pingdotgg/n9code",
       number: 42,
     });
     store.openFile(refA, "src/app.ts");
@@ -151,7 +151,7 @@ describe("rightPanelStore", () => {
   const completedDiff = { kind: "diff", turnId: RunId.make("turn-1") } as const;
   const linkedPullRequest = pullRequestSurface({
     projectId: "project-a",
-    repository: "pingdotgg/t4code",
+    repository: "pingdotgg/n9code",
     number: 42,
   });
 
@@ -423,9 +423,9 @@ describe("rightPanelStore", () => {
   it("takes a host-less pull request's host from its URL", () => {
     const sourcePullRequest = {
       projectId: "project-a",
-      repository: "pingdotgg/t4code",
+      repository: "pingdotgg/n9code",
       number: 49038,
-      url: "https://source.tanstack.com/@pingdotgg/t4code/pull/49038",
+      url: "https://source.tanstack.com/@pingdotgg/n9code/pull/49038",
     };
     const hosted = pullRequestSurface({ ...sourcePullRequest, host: "source.tanstack.com" });
     expect(withPullRequestUrlHost(sourcePullRequest)).toEqual({
@@ -758,11 +758,11 @@ describe("rightPanelStore", () => {
   });
 
   it("tracks one surface per pull request", () => {
-    const first = { projectId: "project-a", repository: "pingdotgg/t4code", number: 4909 };
-    const second = { projectId: "project-a", repository: "pingdotgg/t4code", number: 4910 };
+    const first = { projectId: "project-a", repository: "pingdotgg/n9code", number: 4909 };
+    const second = { projectId: "project-a", repository: "pingdotgg/n9code", number: 4910 };
     useRightPanelStore.getState().openPullRequest(refA, first);
     useRightPanelStore.getState().openPullRequest(refA, second);
-    const url = "https://gitlab.example.com/pingdotgg/t4code/-/merge_requests/4909";
+    const url = "https://gitlab.example.com/pingdotgg/n9code/-/merge_requests/4909";
     useRightPanelStore.getState().openPullRequest(refA, { ...first, url });
     useRightPanelStore.getState().openPullRequest(refA, first);
 
@@ -999,44 +999,44 @@ describe("rightPanelStore", () => {
   it("opens, activates, closes and restores the singleton N9 Bots surface", async () => {
     const store = useRightPanelStore.getState();
     store.open(refA, "files");
-    store.open(refA, "t4-bots");
+    store.open(refA, "n9-bots");
     let state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(state.isOpen).toBe(true);
-    expect(state.activeSurfaceId).toBe("t4-bots");
+    expect(state.activeSurfaceId).toBe("n9-bots");
     expect(state.surfaces).toEqual([
       { id: "files", kind: "files" },
-      { id: "t4-bots", kind: "t4-bots" },
+      { id: "n9-bots", kind: "n9-bots" },
     ]);
 
     store.activateSurface(refA, "files");
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("files");
-    store.activateSurface(refA, "t4-bots");
-    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("t4-bots");
-    store.open(refA, "t4-bots");
+    store.activateSurface(refA, "n9-bots");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("n9-bots");
+    store.open(refA, "n9-bots");
     state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.surfaces.filter((surface) => surface.id === "t4-bots")).toHaveLength(1);
+    expect(state.surfaces.filter((surface) => surface.id === "n9-bots")).toHaveLength(1);
 
     await reloadRightPanelStore();
     state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.surfaces).toContainEqual({ id: "t4-bots", kind: "t4-bots" });
-    expect(state.activeSurfaceId).toBe("t4-bots");
+    expect(state.surfaces).toContainEqual({ id: "n9-bots", kind: "n9-bots" });
+    expect(state.activeSurfaceId).toBe("n9-bots");
 
-    store.closeSurface(refA, "t4-bots");
+    store.closeSurface(refA, "n9-bots");
     state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(state.surfaces.map((surface) => surface.id)).toEqual(["files"]);
     expect(
       useClosedViewStore
         .getState()
-        .entries.some((entry) => entry.kind === "panel-tab" && entry.surface.kind === "t4-bots"),
+        .entries.some((entry) => entry.kind === "panel-tab" && entry.surface.kind === "n9-bots"),
     ).toBe(true);
   });
 
-  it("∀ 弹出的面板：过滤 thread、linked-thread 与 t4-bots，并保持激活项有效", () => {
+  it("∀ 弹出的面板：过滤 thread、linked-thread 与 n9-bots，并保持激活项有效", () => {
     const surfaceArb = fc.constantFrom<RightPanelSurface>(
       { id: "diff", kind: "diff" },
       { id: "files", kind: "files" },
       { id: "subagents", kind: "subagents" },
-      { id: "t4-bots", kind: "t4-bots" },
+      { id: "n9-bots", kind: "n9-bots" },
       { id: "thread:t1", kind: "thread", threadId: ThreadId.make("t1") },
     );
     fc.assert(
@@ -1053,7 +1053,7 @@ describe("rightPanelStore", () => {
             (surface) =>
               surface.kind === "thread" ||
               surface.kind === "linked-thread" ||
-              surface.kind === "t4-bots",
+              surface.kind === "n9-bots",
           ),
         ).toBe(false);
         expect(projected.surfaces.length).toBeLessThanOrEqual(state.surfaces.length);

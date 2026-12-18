@@ -5,7 +5,7 @@ import {
 } from "@n9tools/shared/connectAuth";
 import { clerkFrontendApiUrlFromPublishableKey } from "@n9tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@n9tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { normalizeSecureRelayUrl } from "@n9tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -13,13 +13,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
-declare const __T4CODE_BUILD_RELAY_URL__: string | undefined;
-declare const __T4CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
-declare const __T4CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
-declare const __T4CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
-declare const __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
-declare const __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
-declare const __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefined;
+declare const __N9CODE_BUILD_RELAY_URL__: string | undefined;
+declare const __N9CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
+declare const __N9CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
+declare const __N9CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
+declare const __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
+declare const __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
+declare const __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefined;
 
 const CLOUD_CLI_OAUTH_LOOPBACK_PORT = 34338;
 const CLOUD_CLI_OAUTH_SCOPES = CONNECT_OAUTH_SCOPES;
@@ -53,34 +53,34 @@ function normalizeSecureUrl(value: string): string | null {
 }
 
 const buildTimeRelayUrl =
-  typeof __T4CODE_BUILD_RELAY_URL__ === "undefined"
+  typeof __N9CODE_BUILD_RELAY_URL__ === "undefined"
     ? ""
-    : (normalizeSecureRelayUrl(__T4CODE_BUILD_RELAY_URL__) ?? "");
+    : (normalizeSecureRelayUrl(__N9CODE_BUILD_RELAY_URL__) ?? "");
 const buildTimeClerkPublishableKey = readBuildTimeValue(
-  typeof __T4CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
+  typeof __N9CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
     ? undefined
-    : __T4CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
+    : __N9CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
 const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
-  typeof __T4CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__ === "undefined"
+  typeof __N9CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__ === "undefined"
     ? undefined
-    : __T4CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
+    : __N9CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
 );
 const buildTimeRelayClientTracing = {
   tracesUrl: readBuildTimeValue(
-    typeof __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
+    typeof __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
       ? undefined
-      : __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__,
+      : __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__,
   ),
   tracesDataset: readBuildTimeValue(
-    typeof __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__ === "undefined"
+    typeof __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__ === "undefined"
       ? undefined
-      : __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__,
+      : __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__,
   ),
   tracesToken: readBuildTimeValue(
-    typeof __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__ === "undefined"
+    typeof __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__ === "undefined"
       ? undefined
-      : __T4CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__,
+      : __N9CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__,
   ),
 } as const;
 
@@ -89,14 +89,14 @@ export function resolveRelayClientTracingConfig(
   fallback = buildTimeRelayClientTracing,
 ) {
   // Personal build: relay traces are never exported.
-  if (!T4_HOSTED_SERVICES_ENABLED || !isRelayTracingEnabled(env)) {
+  if (!N9_HOSTED_SERVICES_ENABLED || !isRelayTracingEnabled(env)) {
     return null;
   }
 
-  const tracesUrl = env.T4CODE_RELAY_CLIENT_OTLP_TRACES_URL?.trim() || fallback.tracesUrl;
+  const tracesUrl = env.N9CODE_RELAY_CLIENT_OTLP_TRACES_URL?.trim() || fallback.tracesUrl;
   const tracesDataset =
-    env.T4CODE_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim() || fallback.tracesDataset;
-  const tracesToken = env.T4CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() || fallback.tracesToken;
+    env.N9CODE_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim() || fallback.tracesDataset;
+  const tracesToken = env.N9CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() || fallback.tracesToken;
   const normalizedTracesUrl = normalizeSecureUrl(tracesUrl);
   return normalizedTracesUrl && tracesDataset && tracesToken
     ? { tracesUrl: normalizedTracesUrl, tracesDataset, tracesToken }
@@ -104,7 +104,7 @@ export function resolveRelayClientTracingConfig(
 }
 
 function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
-  const runtimeConfig = Config.NonEmptyString("T4CODE_RELAY_URL");
+  const runtimeConfig = Config.NonEmptyString("N9CODE_RELAY_URL");
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
     Config.mapEffect(validateRelayUrl),
   );
@@ -113,19 +113,19 @@ function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
 export const relayUrlConfig = makeRelayUrlConfig();
 
 export const hostedAppUrlConfig = makePublicValueConfig(
-  "T4CODE_HOSTED_APP_URL",
+  "N9CODE_HOSTED_APP_URL",
   DEFAULT_HOSTED_APP_URL,
 ).pipe(Config.mapEffect(validateHostedAppUrl));
 
-const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t4.codes";
+const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.n9.codes";
 
 /**
  * Where agent sign-ins on the N9 Connect address are approved. A nightly build defaults to the
- * nightly hosted app, which ships the same approval page; app.t4.codes serves stable.
+ * nightly hosted app, which ships the same approval page; app.n9.codes serves stable.
  */
 export const agentApprovalAppUrlConfig = makePublicValueConfig(
-  "T4CODE_HOSTED_APP_URL",
-  typeof __T4CODE_BUILD_CHANNEL__ !== "undefined" && __T4CODE_BUILD_CHANNEL__ === "nightly"
+  "N9CODE_HOSTED_APP_URL",
+  typeof __N9CODE_BUILD_CHANNEL__ !== "undefined" && __N9CODE_BUILD_CHANNEL__ === "nightly"
     ? NIGHTLY_HOSTED_APP_URL
     : DEFAULT_HOSTED_APP_URL,
 ).pipe(Config.mapEffect(validateHostedAppUrl));
@@ -183,11 +183,11 @@ export function makeCloudCliOAuthConfig({
 } = {}) {
   return Config.all({
     clerkPublishableKey: makePublicValueConfig(
-      "T4CODE_CLERK_PUBLISHABLE_KEY",
+      "N9CODE_CLERK_PUBLISHABLE_KEY",
       clerkPublishableKeyFallback,
     ),
     clientId: makePublicValueConfig(
-      "T4CODE_CLERK_CLI_OAUTH_CLIENT_ID",
+      "N9CODE_CLERK_CLI_OAUTH_CLIENT_ID",
       clerkCliOAuthClientIdFallback,
     ),
   }).pipe(
@@ -221,4 +221,4 @@ export function makeCloudCliOAuthConfig({
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
 // Personal build: N9 Connect needs N9-hosted relay and identity, which this build never uses.
-export const hasCloudPublicConfig = T4_HOSTED_SERVICES_ENABLED;
+export const hasCloudPublicConfig = N9_HOSTED_SERVICES_ENABLED;

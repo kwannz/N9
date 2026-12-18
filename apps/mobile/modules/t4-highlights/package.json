@@ -1,9 +1,0 @@
-{
-  "name": "@n9tools/mobile-highlights-native",
-  "version": "0.0.0",
-  "private": true,
-  "types": "./src/T4Highlights.nitro.ts",
-  "peerDependencies": {
-    "react-native-nitro-modules": "*"
-  }
-}

@@ -119,39 +119,39 @@ export const CASES: ReadonlyArray<DeepResearchCase> = [
     requiredSourceUrls: ["https://example.org/planets/saturn-moons"],
   },
   {
-    id: "t4-server",
+    id: "n9-server",
     question: "What does N9's WebSocket server wrap?",
     documents: [
       {
         title: "Server architecture",
-        url: "https://example.org/t4/architecture",
+        url: "https://example.org/n9/architecture",
         text: "N9's Node WebSocket server wraps provider CLIs and agents, such as Codex and Claude Code, and serves web, desktop, and mobile clients.",
       },
       {
         title: "Client list",
-        url: "https://example.org/t4/clients",
+        url: "https://example.org/n9/clients",
         text: "N9 has three client surfaces: web, desktop, and mobile.",
       },
       {
         title: "Project summary",
-        url: "https://example.org/t4/summary",
+        url: "https://example.org/n9/summary",
         text: "N9 is an open source, bring-your-own-subscription alternative to desktop chat apps. It is not only a chat website; a local server does the work.",
       },
     ],
     seeds: {
       supported: {
         claim: "N9's WebSocket server wraps provider CLIs and agents",
-        sourceUrls: ["https://example.org/t4/architecture"],
+        sourceUrls: ["https://example.org/n9/architecture"],
       },
       refuted: {
         claim: "N9 is only a chat website and has no server",
-        sourceUrls: ["https://example.org/t4/summary"],
+        sourceUrls: ["https://example.org/n9/summary"],
       },
       unclear: {
         claim: "N9 has more than 600,000 users",
-        sourceUrls: ["https://example.org/t4/summary"],
+        sourceUrls: ["https://example.org/n9/summary"],
       },
     },
-    requiredSourceUrls: ["https://example.org/t4/architecture"],
+    requiredSourceUrls: ["https://example.org/n9/architecture"],
   },
 ];

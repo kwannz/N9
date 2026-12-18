@@ -22,10 +22,10 @@ import { type ReleaseChannel, releaseResourceAttributes } from "@n9tools/shared/
 import packageJson from "../package.json" with { type: "json" };
 
 // Official release workflows set this telemetry channel; other builds report dev.
-// Unlike __T4CODE_BUILD_CHANNEL__, this is not the sign-in page's latest/nightly channel.
-declare const __T4CODE_TELEMETRY_CHANNEL__: ReleaseChannel | undefined;
+// Unlike __N9CODE_BUILD_CHANNEL__, this is not the sign-in page's latest/nightly channel.
+declare const __N9CODE_TELEMETRY_CHANNEL__: ReleaseChannel | undefined;
 export const telemetryChannel: ReleaseChannel =
-  typeof __T4CODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __T4CODE_TELEMETRY_CHANNEL__;
+  typeof __N9CODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __N9CODE_TELEMETRY_CHANNEL__;
 
 export const DEFAULT_PORT = 3773;
 
@@ -115,7 +115,7 @@ export class ServerConfig extends Context.Service<
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
   }
->()("t4/config/ServerConfig") {
+>()("n9/config/ServerConfig") {
   static readonly layerTest = (
     cwd: string,
     baseDirOrPrefix: string | { readonly prefix: string },
@@ -131,12 +131,12 @@ export const otlpResource = (
   config: Pick<ServerConfig["Service"], "mode" | "otelEnvironment">,
   hostName: string,
 ) => ({
-  serviceName: "t4code-server",
+  serviceName: "n9code-server",
   serviceVersion: packageJson.version,
   attributes: {
-    "service.namespace": "t4code",
-    "service.runtime": "t4-server",
-    "t4code.server.managed_by": config.mode === "desktop" ? "desktop" : "standalone",
+    "service.namespace": "n9code",
+    "service.runtime": "n9-server",
+    "n9code.server.managed_by": config.mode === "desktop" ? "desktop" : "standalone",
     "service.instance.id": processServiceInstanceId(config.otelEnvironment.resourceAttributes),
     ...releaseResourceAttributes(telemetryChannel, config.otelEnvironment.resourceAttributes),
     "host.name": config.otelEnvironment.resourceAttributes["host.name"] || hostName,

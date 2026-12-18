@@ -16,19 +16,19 @@ describe("userMessageMarkdown", () => {
   });
 
   it("shows a context reference as its label, not as markdown", () => {
-    const source = "look at [a_b*.ts](t4-context://v1/mention/ctx1) and https://example.com";
+    const source = "look at [a_b*.ts](n9-context://v1/mention/ctx1) and https://example.com";
     expect(userMessageMarkdown(source, "look at a_b*.ts and https://example.com")).toBe(
       "look at a\\_b\\*.ts and https://example.com",
     );
     // Alone on its line, a label of dashes would be a divider and one of `=` a heading underline.
-    expect(userMessageMarkdown("[---](t4-context://v1/mention/ctx2)", "---")).toBe("\\---");
+    expect(userMessageMarkdown("[---](n9-context://v1/mention/ctx2)", "---")).toBe("\\---");
     expect(
       userMessageMarkdown(
-        "[-config.ts](t4-context://v1/mention/ctx4) https://example.com",
+        "[-config.ts](n9-context://v1/mention/ctx4) https://example.com",
         "-config.ts https://example.com",
       ),
     ).toBe("-config.ts https://example.com");
-    expect(userMessageMarkdown("title\n[===](t4-context://v1/mention/ctx3)", "title\n===")).toBe(
+    expect(userMessageMarkdown("title\n[===](n9-context://v1/mention/ctx3)", "title\n===")).toBe(
       "title\n\\===",
     );
   });

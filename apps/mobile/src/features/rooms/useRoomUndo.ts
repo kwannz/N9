@@ -57,7 +57,7 @@ export function useRoomUndo(props: {
         : removePin({ environmentId, input: { roomId, pinId: action.id } });
   // 卸载收口要按最新一次的环境/房间提交，且弹不了 alert。
   const commitRef = useRef({ environmentId: props.environmentId, roomId: props.roomId, send });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 卸载清理提交的是最新一次的环境/房间
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 卸载清理提交的是最新一次的环境/房间
   useEffect(() => {
     commitRef.current = { environmentId: props.environmentId, roomId: props.roomId, send };
   });
@@ -67,7 +67,7 @@ export function useRoomUndo(props: {
     clearTimeout(timer.current);
     timer.current = null;
   };
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- 4s 宽限期计时器是外部资源，卸载时必须撤掉
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- 4s 宽限期计时器是外部资源，卸载时必须撤掉
   useEffect(
     () => () => {
       if (timer.current !== null) {

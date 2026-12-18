@@ -3,7 +3,7 @@ import { AppState, Platform } from "react-native";
 
 const NativeControls = requireOptionalNativeModule<{
   readonly isProtectedDataAvailable?: () => Promise<boolean>;
-}>("T4NativeControls");
+}>("N9NativeControls");
 
 let protectedDataAvailable: Promise<void> | undefined;
 

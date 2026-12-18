@@ -212,10 +212,10 @@ it("leaves a name to the proxy when the request goes through one", async () => {
   });
   try {
     const response = await peers.fetch(
-      "http://peer.tailnet.example:3773/.well-known/t4/environment",
+      "http://peer.tailnet.example:3773/.well-known/n9/environment",
     );
     expect(await response.text()).toBe(
-      "proxied http://peer.tailnet.example:3773/.well-known/t4/environment",
+      "proxied http://peer.tailnet.example:3773/.well-known/n9/environment",
     );
     expect(lookedUp).toEqual([]);
     // A name the proxy settings exclude is still looked up here, through the gate.

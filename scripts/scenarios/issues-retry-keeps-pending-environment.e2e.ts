@@ -3,13 +3,13 @@ import type { IssueListResult } from "@n9tools/contracts";
 import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { makeState, test, WEB } from "./t4.ts";
+import { makeState, test, WEB } from "./n9.ts";
 
 test(
   "Retrying a failed environment keeps the Issues refresh already in progress",
   WEB,
-  async ({ t4, app, screen, browser }) => {
-    await t4.project("demo");
+  async ({ n9, app, screen, browser }) => {
+    await n9.project("demo");
     const server = startSecondServer(app.baseUrl ?? "");
     try {
       const { host, token } = await server.ready;
@@ -114,7 +114,7 @@ test(
         };
       }, new URL(host).host);
 
-      await t4.open("/settings/connections");
+      await n9.open("/settings/connections");
       await screen.getByRole("button", "List", { exact: true }).tap();
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog");

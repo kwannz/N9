@@ -47,7 +47,7 @@ function makeProject(
 
 function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScope {
   return {
-    key: "github.com/t4tools/t4code",
+    key: "github.com/n9tools/n9code",
     title: "N9",
     representative: projects[0]!,
     projects,
@@ -62,8 +62,8 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
 
 describe("getProjectScopeSelectionTarget", () => {
   it("prefers a connected copy of a project that spans environments", () => {
-    const mac = makeProject("t4code", "mac");
-    const server = makeProject("t4code", "server");
+    const mac = makeProject("n9code", "mac");
+    const server = makeProject("n9code", "server");
     const target = (connected: ReadonlyArray<string>, preferred: string | null = null) =>
       getProjectScopeSelectionTarget(
         makeScope([mac, server]),
@@ -108,10 +108,10 @@ describe("newTaskListEnvironmentId", () => {
 
 describe("resolveEnvironmentProjectMatch", () => {
   it("follows the same repository onto the target machine", () => {
-    const selected = makeProject("t4code", "mac", { repositoryKey: "github.com/t4tools/t4code" });
+    const selected = makeProject("n9code", "mac", { repositoryKey: "github.com/n9tools/n9code" });
     const target = [
-      makeProject("other", "server", { repositoryKey: "github.com/t4tools/other" }),
-      makeProject("t4code-clone", "server", { repositoryKey: "github.com/t4tools/t4code" }),
+      makeProject("other", "server", { repositoryKey: "github.com/n9tools/other" }),
+      makeProject("n9code-clone", "server", { repositoryKey: "github.com/n9tools/n9code" }),
     ];
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
@@ -119,7 +119,7 @@ describe("resolveEnvironmentProjectMatch", () => {
 });
 
 describe("resolveDraftProjectSelection", () => {
-  const projects = [makeProject("t4code"), makeProject("t4code-2")];
+  const projects = [makeProject("n9code"), makeProject("n9code-2")];
   const draft = { incomingShareId: undefined, pickerClosed: false };
 
   it("selects the only logical project for shared content", () => {
@@ -142,7 +142,7 @@ describe("resolveDraftProjectSelection", () => {
 
   it("keeps the draft when the picker closes after a choice", () => {
     expect(
-      resolveDraftProjectSelection("environment:t4code-2", projects, [makeScope(projects)], {
+      resolveDraftProjectSelection("environment:n9code-2", projects, [makeScope(projects)], {
         ...draft,
         pickerClosed: true,
       }),

@@ -26,7 +26,7 @@ import { kiroClient } from "@n9tools/provider-kiro/client";
 import { museClient } from "@n9tools/provider-muse/client";
 import { openCodeClient } from "@n9tools/provider-opencode/client";
 import { piClient } from "@n9tools/provider-pi/client";
-import { t4HarnessClient } from "@n9tools/provider-t4/client";
+import { n9HarnessClient } from "@n9tools/provider-n9/client";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -46,7 +46,7 @@ const providerSecretFields = new Map([
     museClient,
     openCodeClient,
     piClient,
-    t4HarnessClient,
+    n9HarnessClient,
     acpRegistryClient,
   ].map(
     (definition) =>
@@ -364,7 +364,7 @@ const hasSavedEnvironmentSecret = (saved: ProviderEnvironmentVariable | undefine
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
-  [t4HarnessClient.driverKind, ["apiKey", "baseUrl"]],
+  [n9HarnessClient.driverKind, ["apiKey", "baseUrl"]],
 ]);
 
 /** The secret field bound to an address field for one driver, for the completeness test. */

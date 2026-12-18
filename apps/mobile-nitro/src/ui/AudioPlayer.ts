@@ -1,4 +1,4 @@
-import { AudioPlayer, type AudioPlayerStatus } from "app-t4uikit";
+import { AudioPlayer, type AudioPlayerStatus } from "app-n9uikit";
 
 export type { AudioPlayerStatus };
 

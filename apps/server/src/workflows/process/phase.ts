@@ -182,7 +182,7 @@ export const measurementGap = (baseline: unknown, remeasure: unknown): string | 
   return checked.kind === "gap" ? checked.reason : noiseFloorGap(checked.comparison);
 };
 
-/** 一个阶段定义。returns 是交给 t4_submit_output 校验的 schema。 */
+/** 一个阶段定义。returns 是交给 n9_submit_output 校验的 schema。 */
 export interface PhaseDefinition {
   readonly id: string;
   /** 已渲染的阶段指令，内联了本阶段用到的原则原文。 */

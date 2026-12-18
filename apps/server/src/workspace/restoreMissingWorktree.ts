@@ -55,7 +55,7 @@ const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
 
 // A stopped turn can interrupt recovery after `git worktree add` and before the submodules are in.
 // Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree.
-const PENDING_SUBMODULES_MARK = "t4-submodules-pending";
+const PENDING_SUBMODULES_MARK = "n9-submodules-pending";
 
 export interface RecreatedWorktree {
   readonly project: Project;
@@ -408,7 +408,7 @@ export class ThreadWorktreeRestore extends Context.Service<
       options: { readonly recreated: boolean },
     ) => Effect.Effect<A | undefined, E, R>;
   }
->()("t4/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
+>()("n9/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
 // Turn start restores under the same lease, so concurrent restores see each other's worktree.
 export const layerThreadWorktreeRestore = Layer.effect(

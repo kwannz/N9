@@ -9,18 +9,18 @@ import * as HostProcess from "@n9tools/shared/HostProcess";
 import { resolveCommandPath } from "@n9tools/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { CLI_NAME, LEGACY_CLI_NAME } from "../cliName.ts";
+import { CLI_NAME } from "../cliName.ts";
 import {
   findPosixLauncher,
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
 
-const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/t4$/;
+const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/n9$/;
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
-/** Detection is best-effort; callers must fail closed to a plain `t4` command. */
+/** Detection is best-effort; callers must fail closed to a plain `n9` command. */
 export function detectCliRunner(entryPath: string): CliRunner | null {
   const path = entryPath.replaceAll("\\", "/");
   if (path.includes("/_npx/")) {
@@ -42,16 +42,16 @@ export function detectCliRunner(entryPath: string): CliRunner | null {
 const InstallManifest = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
-  bin: Schema.optionalKey(Schema.Struct({ t4: Schema.String })),
+  bin: Schema.optionalKey(Schema.Struct({ n9: Schema.String })),
 });
 const decodeInstallManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(InstallManifest));
 
 /**
- * `T4CODE_NPM_LAUNCHER_PATH` is inherited by child shells, so accept it only for this package
- * version to avoid claiming another `t4` invocation is the npm install.
+ * `N9CODE_NPM_LAUNCHER_PATH` is inherited by child shells, so accept it only for this package
+ * version to avoid claiming another `n9` invocation is the npm install.
  */
 export const resolveEntryPath = Effect.gen(function* () {
-  const npmLauncher = (yield* HostProcess.Environment).T4CODE_NPM_LAUNCHER_PATH?.trim();
+  const npmLauncher = (yield* HostProcess.Environment).N9CODE_NPM_LAUNCHER_PATH?.trim();
   if (npmLauncher) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -60,7 +60,7 @@ export const resolveEntryPath = Effect.gen(function* () {
       .pipe(Effect.flatMap(decodeInstallManifest), Effect.option);
     if (
       Option.isSome(manifest) &&
-      manifest.value.name === "t4" &&
+      manifest.value.name === "n9" &&
       manifest.value.version === packageJson.version
     ) {
       return npmLauncher;
@@ -79,18 +79,12 @@ export const resolveServerInstallation = Effect.gen(function* () {
   if (runtime) {
     const invoked = yield* resolveLauncherPath;
     if (invoked === undefined) return null;
-    // `t4` beside `n9` only links to it; the `n9` script is the launcher.
-    const sibling = yield* fs.readLink(invoked).pipe(Effect.option);
-    const launchedAs =
-      Option.isSome(sibling) && (sibling.value === "n9" || sibling.value === "t4")
-        ? path.join(path.dirname(invoked), sibling.value)
-        : invoked;
-    const link = yield* fs.readLink(launchedAs).pipe(Effect.option);
+    const link = yield* fs.readLink(invoked).pipe(Effect.option);
     // A launcher script execs the runtime itself, so look for the script that runs it.
     const launcher = Option.isSome(link)
-      ? launchedAs
+      ? invoked
       : yield* findPosixLauncher({
-          launchedAs,
+          launchedAs: invoked,
           versionsDir: path.join(runtime[1] || "/", "runtime/versions"),
         });
     // None for a runtime started directly, as SSH launches do, or through a copy.
@@ -102,12 +96,12 @@ export const resolveServerInstallation = Effect.gen(function* () {
     const linked = target === undefined ? null : PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;
     return {
-      kind: "t4-launcher",
+      kind: "n9-launcher",
       launcher,
       baseDir: linked[1] || "/",
     } satisfies ServerInstallation;
   }
-  const match = /^(.*)\/lib\/node_modules\/t4\/(?:dist\/bin\.mjs|bin\/t4\.mjs)$/.exec(entry);
+  const match = /^(.*)\/lib\/node_modules\/n9\/(?:dist\/bin\.mjs|bin\/n9\.mjs)$/.exec(entry);
   if (!match) {
     const runner = detectCliRunner(entry);
     return runner === null
@@ -123,13 +117,13 @@ export const resolveServerInstallation = Effect.gen(function* () {
   )
     return null;
 
-  const packageRoot = path.join(prefix, "lib/node_modules/t4");
+  const packageRoot = path.join(prefix, "lib/node_modules/n9");
   const manifest = yield* fs
     .readFileString(path.join(packageRoot, "package.json"))
     .pipe(Effect.flatMap(decodeInstallManifest));
-  if (manifest.name !== "t4" || !manifest.bin) return null;
-  const bin = yield* fs.realPath(path.join(packageRoot, manifest.bin.t4));
-  const globalBin = yield* fs.realPath(path.join(prefix, "bin/t4"));
+  if (manifest.name !== "n9" || !manifest.bin) return null;
+  const bin = yield* fs.realPath(path.join(packageRoot, manifest.bin.n9));
+  const globalBin = yield* fs.realPath(path.join(prefix, "bin/n9"));
   if (globalBin !== bin || bin !== entry) return null;
   return { kind: "npm-global", prefix } satisfies ServerInstallation;
 }).pipe(Effect.orElseSucceed(() => null));
@@ -137,7 +131,7 @@ export const resolveServerInstallation = Effect.gen(function* () {
 /** The original package spec is unavailable at startup; infer its channel from the version. */
 function suggestedPackageSpec(version: string): string {
   const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
-  return channel === undefined ? "t4" : `t4@${channel}`;
+  return channel === undefined ? "n9" : `n9@${channel}`;
 }
 
 function formatCliCommand(input: {
@@ -173,7 +167,7 @@ export const hostShellWord = (platform: NodeJS.Platform, value: string) =>
 /** Script installs have no single launcher; desktop shims and standalone binaries do. */
 const resolveInstallLauncher = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const shim = (yield* HostProcess.Environment).T4CODE_CLI_PATH?.trim();
+  const shim = (yield* HostProcess.Environment).N9CODE_CLI_PATH?.trim();
   if (shim && (yield* fs.exists(shim).pipe(Effect.orElseSucceed(() => false)))) {
     return Option.some(shim);
   }
@@ -183,7 +177,7 @@ const resolveInstallLauncher = Effect.gen(function* () {
 });
 
 /**
- * Uses this install's `t4` on PATH, the originating runner, or its absolute launcher path.
+ * Uses this install's `n9` on PATH, the originating runner, or its absolute launcher path.
  * Arguments are quoted for POSIX shells or PowerShell on Windows.
  */
 export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand")(function* (
@@ -193,19 +187,17 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
 ) {
   const platform = yield* HostProcess.Platform;
   const withArgs = (prefix: string) =>
-    // An empty subcommand names the root `t4` command.
+    // An empty subcommand names the root `n9` command.
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
   if (command !== `${CLI_NAME} ${subcommand}`)
     return { command: withArgs(command), launcher: false };
-  // Installs from before the rename have only `t4` on PATH.
-  const name = (yield* resolveCommandPath(CLI_NAME)) !== null ? CLI_NAME : LEGACY_CLI_NAME;
-  const onPath = yield* resolveCommandPath(name);
+  const onPath = yield* resolveCommandPath(CLI_NAME);
   if (onPath !== null) {
-    const shim = (yield* HostProcess.Environment).T4CODE_CLI_PATH?.trim();
+    const shim = (yield* HostProcess.Environment).N9CODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
-    // Windows `t4.cmd` shims are text files that never realpath to the executable they run.
+    // Windows `n9.cmd` shims are text files that never realpath to the executable they run.
     const own = shim
       ? yield* real(shim)
       : platform !== "win32" && (yield* HostProcess.IsExecutable)
@@ -218,7 +210,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     if (own === null || own === (yield* real(onPath))) {
       const path = yield* Path.Path;
       const searchPath = (yield* HostProcess.Environment).PATH ?? "";
-      // With an empty or relative PATH entry, plain `t4` depends on the directory it runs from.
+      // With an empty or relative PATH entry, plain `n9` depends on the directory it runs from.
       const cwdDependent =
         platform !== "win32" &&
         searchPath.length > 0 &&
@@ -226,7 +218,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
       const outsideSystemPath =
         systemPathOnly && !ROOT_PATH_DIRECTORIES.includes(path.dirname(onPath));
       if (!cwdDependent && !outsideSystemPath)
-        return { command: withArgs(`${name} ${subcommand}`), launcher: false };
+        return { command: withArgs(`${CLI_NAME} ${subcommand}`), launcher: false };
       const quoted = hostShellWord(platform, path.resolve(onPath));
       return { command: withArgs(`${quoted} ${subcommand}`), launcher: false };
     }
@@ -252,7 +244,7 @@ export const resolveHostCliHint = (
 
 /**
  * `sudo` resets PATH on most distributions, which drops a user-installed Node
- * (nvm, fnm, a tarball) and with it `npx` or a global `t4`, so the command
+ * (nvm, fnm, a tarball) and with it `npx` or a global `n9`, so the command
  * carries PATH through unless Node is on root's PATH too. An absolute launcher
  * needs neither.
  */

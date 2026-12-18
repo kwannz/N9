@@ -11,7 +11,7 @@ const STARTUP_LAZY_ENTRIES = [
   "src/lib/lucideIconByName.ts",
 ];
 
-const WARMUP_CLIENT_ID = "t4code-startup-warmup";
+const WARMUP_CLIENT_ID = "n9code-startup-warmup";
 
 // Bundled dev keeps these private and untyped. A Vite upgrade that moves them
 // skips the warmup or logs a warning, never breaks dev; bundledDev.test.ts
@@ -95,7 +95,7 @@ async function warmLazyEntries(
 // Warm them on listening to avoid serial compilation before first paint.
 export function warmBundledDevPlugin(): Plugin {
   return {
-    name: "t4code:warm-bundled-dev",
+    name: "n9code:warm-bundled-dev",
     apply: "serve",
     configureServer(server) {
       if (!server.config.experimental.bundledDev) return;
@@ -106,12 +106,12 @@ export function warmBundledDevPlugin(): Plugin {
             if (warmed.length === 0) return;
             const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
             server.config.logger.info(
-              `[t4code] pre-bundled ${String(warmed.length)} startup chunks in ${seconds}s`,
+              `[n9code] pre-bundled ${String(warmed.length)} startup chunks in ${seconds}s`,
               { timestamp: true },
             );
           },
           (error: unknown) => {
-            server.config.logger.warn(`[t4code] startup chunk warmup failed: ${String(error)}`, {
+            server.config.logger.warn(`[n9code] startup chunk warmup failed: ${String(error)}`, {
               timestamp: true,
             });
           },

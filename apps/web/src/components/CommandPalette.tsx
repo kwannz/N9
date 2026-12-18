@@ -1073,7 +1073,7 @@ function OpenCommandPaletteDialog(props: {
     });
   };
 
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- invalidates the browse navigation coordinator and in-flight clone lookups when the palette session unmounts
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- invalidates the browse navigation coordinator and in-flight clone lookups when the palette session unmounts
   useEffect(
     () => () => {
       browseNavigation.invalidate();
@@ -1966,12 +1966,12 @@ function OpenCommandPaletteDialog(props: {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",
-      value: "action:open-t4-bots-side-chat",
+      value: "action:open-n9-bots-side-chat",
       searchTerms: ["n9 bots", "bots", "side chat", "sidechat", "room", "rooms", "group chat"],
       title: gt`Open N9 Bots side chat`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        useRightPanelStore.getState().open(threadRef, "t4-bots");
+        useRightPanelStore.getState().open(threadRef, "n9-bots");
       },
     });
   }
@@ -2366,7 +2366,8 @@ function OpenCommandPaletteDialog(props: {
         "grouping",
         "checkout",
         "remove",
-        "t4.json",
+        "n9.json",
+        "n9.json",
       ],
       title: gt`Project settings`,
       description: contextualProjectGroup.displayName,

@@ -258,7 +258,7 @@ describe("orchestrator MCP toolkit", () => {
           Layer.provide(
             ThreadManagementService.layer.pipe(
               Layer.provide(layerOrchestrator),
-              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(ServerSettings.layerTest(ProviderReplayHarness.replayRecordedSettings)),
               Layer.provide(
                 CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
               ),
@@ -282,7 +282,7 @@ describe("orchestrator MCP toolkit", () => {
           ),
         ),
         Layer.provide(layerProviderRegistry),
-        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(ServerSettings.layerTest(ProviderReplayHarness.replayRecordedSettings)),
         Layer.provide(layerUnusedScheduledTaskStub),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
@@ -436,7 +436,7 @@ describe("orchestrator MCP toolkit", () => {
         const followupStartSequence = yield* orchestrator.getThreadEventSequence(
           localChild(delegated.childThreadId),
         );
-        const runningFollowupCall = yield* invoke("t4_thread_send", {
+        const runningFollowupCall = yield* invoke("n9_thread_send", {
           threadId: localChild(delegated.childThreadId),
           message: cancellationPrompt,
           clientRequestId: "delegated-child-replay-running-1",
@@ -464,7 +464,7 @@ describe("orchestrator MCP toolkit", () => {
             ),
           );
 
-        const queuedFollowupCall = yield* invoke("t4_thread_send", {
+        const queuedFollowupCall = yield* invoke("n9_thread_send", {
           threadId: localChild(delegated.childThreadId),
           message: queuedFollowupPrompt,
           mode: "queue",
@@ -534,7 +534,7 @@ describe("orchestrator MCP toolkit", () => {
         const finalSequence = yield* orchestrator.getThreadEventSequence(
           localChild(delegated.childThreadId),
         );
-        const interruptCall = yield* invoke("t4_thread_interrupt", {
+        const interruptCall = yield* invoke("n9_thread_interrupt", {
           threadId: localChild(delegated.childThreadId),
           runId: runningFollowup.runId,
           reason: "Allow the queued replay follow-up to run.",
@@ -693,7 +693,7 @@ describe("orchestrator MCP toolkit", () => {
           },
         });
         const wait = yield* invoke(
-          "t4_thread_wait",
+          "n9_thread_wait",
           { threadId: delegated.childThreadId, runId: queuedFollowup.runId },
           { ...invocation, thread: undefined },
         ).pipe(Effect.withTracer(tracer));
@@ -708,7 +708,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(messageReads).toEqual([]);
         expect(transferReads).toHaveLength(0);
         const settledWait = yield* invoke(
-          "t4_thread_wait",
+          "n9_thread_wait",
           {
             threadId: delegated.childThreadId,
             runId: queuedFollowup.runId,
@@ -730,7 +730,7 @@ describe("orchestrator MCP toolkit", () => {
           messageReads.filter((query) => !query.includes("$.notification.source.kind")),
         ).toHaveLength(0);
         const parentlessRead = yield* invoke(
-          "t4_thread_read",
+          "n9_thread_read",
           {
             threadId: delegated.childThreadId,
             limit: 100,
@@ -746,7 +746,7 @@ describe("orchestrator MCP toolkit", () => {
             ?.completionDelivery?.state,
         ).toBe("claimed");
 
-        const read = yield* invoke("t4_thread_read", {
+        const read = yield* invoke("n9_thread_read", {
           threadId: delegated.childThreadId,
           limit: 100,
           ...(result === "😀" ? { maxCharsPerItem: 1 } : {}),
@@ -757,7 +757,7 @@ describe("orchestrator MCP toolkit", () => {
         const finalItem = firstPage.items.find((item) => item.text === result.slice(0, 500));
         expect(finalItem).toBeDefined();
         if (result.length > 500) {
-          yield* invoke("t4_thread_read", {
+          yield* invoke("n9_thread_read", {
             threadId: delegated.childThreadId,
             itemId: finalItem!.itemId,
             textOffset: result.length,
@@ -773,7 +773,7 @@ describe("orchestrator MCP toolkit", () => {
             beforeContinuation.subagents.find((task) => task.id === queuedFollowup.taskId)
               ?.completionDelivery?.state,
           ).toBe("claimed");
-          const continuation = yield* invoke("t4_thread_read", {
+          const continuation = yield* invoke("n9_thread_read", {
             threadId: delegated.childThreadId,
             itemId: finalItem!.itemId,
             textOffset: nextTextOffset,

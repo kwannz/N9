@@ -19,7 +19,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { botModelChoices, selectPreferredBotModel } from "../chat/threadT4BotsPanel.logic";
+import { botModelChoices, selectPreferredBotModel } from "../chat/threadN9BotsPanel.logic";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -105,11 +105,11 @@ export function AddMemberDialog(props: {
   const resetForm = () => setStoredForm({ scope: scopeKey, form: EMPTY_FORM });
   const activeScopeRef = useRef(scopeKey);
   const mountedRef = useRef(true);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- guards late create/add callbacks after the dialog closes or switches environment
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- guards late create/add callbacks after the dialog closes or switches environment
   useEffect(() => {
     activeScopeRef.current = scopeKey;
   }, [scopeKey]);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- ignores async command results after unmount
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores async command results after unmount
   useEffect(() => {
     mountedRef.current = true;
     return () => {

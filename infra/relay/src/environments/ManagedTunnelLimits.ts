@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
-import { DEFAULT_MANAGED_TUNNEL_LIMIT, T4CHAT_PLAN_TUNNEL_LIMITS } from "@n9tools/contracts/relay";
+import { DEFAULT_MANAGED_TUNNEL_LIMIT, N9CHAT_PLAN_TUNNEL_LIMITS } from "@n9tools/contracts/relay";
 
 import * as RelayDb from "../db.ts";
 import {
@@ -14,7 +14,7 @@ import {
   relayManagedEndpointAllocations,
   relayManagedTunnelLimits,
 } from "../persistence/schema.ts";
-import * as T4ChatAccounts from "../t4chat/T4ChatAccounts.ts";
+import * as N9ChatAccounts from "../n9chat/N9ChatAccounts.ts";
 
 // Reserve-to-tunnel takes two Cloudflare calls capped at 8 seconds each; a reservation older than this was abandoned.
 const MANAGED_TUNNEL_PENDING_WINDOW_MINUTES = 15;
@@ -106,25 +106,25 @@ export class ManagedTunnelLimits extends Context.Service<
       input: { readonly userId: string; readonly environmentId: string },
       reserve: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ManagedTunnelLimitExceeded | ManagedTunnelLimitPersistenceError, R>;
-    /** The user's manual cap, which replaces the default and any T4 Chat plan cap. */
+    /** The user's manual cap, which replaces the default and any N9 Chat plan cap. */
     readonly getOverride: (input: {
       readonly userId: string;
     }) => Effect.Effect<number | null, ManagedTunnelLimitPersistenceError>;
   }
->()("t4code-relay/environments/ManagedTunnelLimits") {}
+>()("n9code-relay/environments/ManagedTunnelLimits") {}
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
-  const t4Chat = yield* T4ChatAccounts.T4ChatAccounts;
+  const n9Chat = yield* N9ChatAccounts.N9ChatAccounts;
 
-  // Asked only at the cap, so most links never call T4 Chat. Any failure keeps the lower cap.
-  const t4ChatTunnelLimit = (userId: string) =>
-    t4Chat.getLink({ userId }).pipe(
+  // Asked only at the cap, so most links never call N9 Chat. Any failure keeps the lower cap.
+  const n9ChatTunnelLimit = (userId: string) =>
+    n9Chat.getLink({ userId }).pipe(
       Effect.map((link) =>
-        link && link.plan !== "free" ? T4CHAT_PLAN_TUNNEL_LIMITS[link.plan] : 0,
+        link && link.plan !== "free" ? N9CHAT_PLAN_TUNNEL_LIMITS[link.plan] : 0,
       ),
       Effect.catch((error) =>
-        Effect.logWarning("T4 Chat plan check failed", { userId, error: error.message }).pipe(
+        Effect.logWarning("N9 Chat plan check failed", { userId, error: error.message }).pipe(
           Effect.as(0),
         ),
       ),
@@ -196,15 +196,15 @@ const make = Effect.gen(function* () {
         const activeTunnels = yield* countSlots(ne);
         if (activeTunnels < baseMaxTunnels) return yield* reserve;
 
-        // An environment that already holds a counted slot relinks without asking T4 Chat,
-        // so a downgrade or a T4 Chat outage only blocks new environments.
+        // An environment that already holds a counted slot relinks without asking N9 Chat,
+        // so a downgrade or an N9 Chat outage only blocks new environments.
         if ((yield* countSlots(eq)) > 0) return yield* reserve;
 
-        // A manual override is the exact cap; a T4 Chat plan raises only the default.
-        // Runs under the user lock, bounded by the T4 Chat request timeout.
+        // A manual override is the exact cap; an N9 Chat plan raises only the default.
+        // Runs under the user lock, bounded by the N9 Chat request timeout.
         const maxTunnels =
-          t4Chat.available && override === null
-            ? Math.max(baseMaxTunnels, yield* t4ChatTunnelLimit(input.userId))
+          n9Chat.available && override === null
+            ? Math.max(baseMaxTunnels, yield* n9ChatTunnelLimit(input.userId))
             : baseMaxTunnels;
         if (activeTunnels >= maxTunnels) {
           return yield* new ManagedTunnelLimitExceeded({

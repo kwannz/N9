@@ -71,7 +71,7 @@ const onChange = (path: string, event: NodeFS.WatchEventType) => {
   debounce ??= setTimeout(flush, 200);
 };
 
-// oxlint-disable-next-line t4code/no-global-process-runtime -- The standalone launcher has no Effect runtime.
+// oxlint-disable-next-line n9code/no-global-process-runtime -- The standalone launcher has no Effect runtime.
 const linux = NodeOS.platform() === "linux";
 // Linux recursive watches stay on a replaced directory's old inode, so watch each directory
 // itself and reattach a child whenever its name is renamed.
@@ -101,9 +101,11 @@ const watchSrc = (src: string, nested = false): { close(): void } | undefined =>
   }
 };
 
+// Unattended test lanes set N9_DEV_NO_RELOAD=1 so an unrelated edit cannot restart their server mid-run.
+const noReload = process.env["N9_DEV_NO_RELOAD"] === "1";
 // Watch only each workspace package's src and package.json, never its node_modules.
 // A renamed src root keeps its watch on the old tree: reattach, or wait for the next rename if gone.
-const watchers = packageDirs.flatMap((dir) => {
+const watchers = (noReload ? [] : packageDirs).flatMap((dir) => {
   const src = NodePath.join(dir, "src");
   let srcWatcher = watchSrc(src);
   return [

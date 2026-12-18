@@ -1,7 +1,7 @@
 // N9 ingest retains events and deduplicates retries by UUID.
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { isCiEnvironment, isDoNotTrackSet } from "@n9tools/shared/otelEnvironment";
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_PRODUCT_ANALYTICS_ENABLED } from "@n9tools/shared/personalBuild";
 import type { ClientOs } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -17,6 +17,7 @@ import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -24,6 +25,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
 
 interface BufferedAnalyticsEvent {
@@ -68,13 +70,20 @@ function retryDelayMs(failures: number, random: number): number {
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
+// The build owner's ingest target; a build without one sends nothing.
+declare const __N9CODE_BUILD_TELEMETRY_HOST__: string | undefined;
+declare const __N9CODE_BUILD_TELEMETRY_KEY__: string | undefined;
+const BUILD_TELEMETRY_HOST =
+  typeof __N9CODE_BUILD_TELEMETRY_HOST__ === "undefined" ? "" : __N9CODE_BUILD_TELEMETRY_HOST__;
+const BUILD_TELEMETRY_KEY =
+  typeof __N9CODE_BUILD_TELEMETRY_KEY__ === "undefined" ? "" : __N9CODE_BUILD_TELEMETRY_KEY__;
+
 const TelemetryEnvConfig = Config.all({
-  // No N9 ingest target is baked into this build; there is nothing to send to by default.
-  ingestKey: Config.String("T4CODE_TELEMETRY_KEY").pipe(Config.withDefault("")),
-  ingestHost: Config.String("T4CODE_TELEMETRY_HOST").pipe(Config.withDefault("")),
-  enabled: Config.Boolean("T4CODE_TELEMETRY_ENABLED").pipe(Config.option),
-  flushBatchSize: Config.Number("T4CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
-  maxBufferedEvents: Config.Number("T4CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
+  ingestKey: Config.String("N9CODE_TELEMETRY_KEY").pipe(Config.withDefault(BUILD_TELEMETRY_KEY)),
+  ingestHost: Config.String("N9CODE_TELEMETRY_HOST").pipe(Config.withDefault(BUILD_TELEMETRY_HOST)),
+  enabled: Config.Boolean("N9CODE_TELEMETRY_ENABLED").pipe(Config.option),
+  flushBatchSize: Config.Number("N9CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
+  maxBufferedEvents: Config.Number("N9CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
     Config.withDefault(1_000),
   ),
   wslDistroName: Config.String("WSL_DISTRO_NAME").pipe(Config.option),
@@ -127,7 +136,7 @@ export class AnalyticsService extends Context.Service<
       observedBy: "server" | "client",
     ) => Effect.Effect<void>;
   }
->()("t4/telemetry/AnalyticsService") {}
+>()("n9/telemetry/AnalyticsService") {}
 
 function serverOsFromNodePlatform(platform: string): ClientOs {
   switch (platform) {
@@ -144,7 +153,7 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
   }
 }
 
-// Personal builds buffer nothing, send nothing, and start no flush fiber.
+// Builds without analytics or an ingest target buffer nothing, send nothing, and start no flush fiber.
 const disabledService = AnalyticsService.of({
   record: Effect.fn("AnalyticsService.record")(() => Effect.succeed(false)),
   flush: Effect.void,
@@ -153,34 +162,43 @@ const disabledService = AnalyticsService.of({
 
 /** @public */
 export const make = Effect.gen(function* () {
-  if (!T4_HOSTED_SERVICES_ENABLED) return disabledService;
+  if (!N9_PRODUCT_ANALYTICS_ENABLED) return disabledService;
   const telemetryConfig = yield* TelemetryEnvConfig;
+  if (telemetryConfig.ingestHost === "" || telemetryConfig.ingestKey === "") return disabledService;
   const hostEnvironment = yield* HostProcess.Environment;
-  const awaitingShellConsent = hostEnvironment.T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
+  const awaitingShellConsent = hostEnvironment.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
   const enabledByDefault = !isCiEnvironment(hostEnvironment);
   const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const optedIn = settings.getSettings.pipe(
+    Effect.map((current) => current.productAnalyticsEnabled),
+    Effect.orElseSucceed(() => false),
+  );
   // A cached PATH does not establish consent from the current login shell.
-  const telemetryEnabled = Effect.suspend(() => {
+  const environmentAllows = Effect.suspend(() => {
     if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
       return Effect.succeed(false);
     if (!awaitingShellConsent) return Effect.succeed(true);
-    if (hostEnvironment.T4CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
+    if (hostEnvironment.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
       return Effect.succeed(false);
-    const preference = hostEnvironment.T4CODE_TELEMETRY_ENABLED;
-    return Config.Boolean("T4CODE_TELEMETRY_ENABLED").pipe(
+    const preference = hostEnvironment.N9CODE_TELEMETRY_ENABLED;
+    return Config.Boolean("N9CODE_TELEMETRY_ENABLED").pipe(
       Config.withDefault(enabledByDefault),
       Effect.provideService(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromEnv({
-          env: preference === undefined ? {} : { T4CODE_TELEMETRY_ENABLED: preference },
+          env: preference === undefined ? {} : { N9CODE_TELEMETRY_ENABLED: preference },
         }),
       ),
       Effect.orElseSucceed(() => false),
     );
   });
+  const telemetryEnabled = Effect.flatMap(environmentAllows, (allowed) =>
+    allowed ? optedIn : Effect.succeed(false),
+  );
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const { distinctId, installId } = yield* getTelemetryIdentity;
@@ -243,8 +261,6 @@ export const make = Effect.gen(function* () {
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
     if (!(yield* telemetryEnabled) || !distinctId) return;
-    // Without a configured ingest target there is nowhere to send this batch.
-    if (telemetryConfig.ingestHost === "" || telemetryConfig.ingestKey === "") return;
 
     const payload = {
       api_key: telemetryConfig.ingestKey,
@@ -256,7 +272,7 @@ export const make = Effect.gen(function* () {
           ? {
               ...event.properties,
               $process_person_profile: false,
-              t4CodeVersion: packageJson.version,
+              n9CodeVersion: packageJson.version,
               telemetryChannel: ServerConfig.telemetryChannel,
             }
           : {
@@ -266,7 +282,7 @@ export const make = Effect.gen(function* () {
               platform: hostPlatform,
               wsl: wslDistro,
               arch: hostArchitecture,
-              t4CodeVersion: packageJson.version,
+              n9CodeVersion: packageJson.version,
               telemetryChannel: ServerConfig.telemetryChannel,
               clientType,
               serverOs: serverOsFromNodePlatform(hostPlatform),
@@ -411,6 +427,27 @@ export const make = Effect.gen(function* () {
       { discard: true },
     ),
   );
+
+  const dropQueued = Effect.all([
+    Ref.set(bufferRef, []),
+    Ref.update(deliveryRef, (delivery) => ({ ...delivery, failedBatch: [], batchAttempts: 0 })),
+  ]);
+
+  const onOptInChanged = Effect.fn("AnalyticsService.onOptInChanged")(function* (enabled: boolean) {
+    if (!enabled) return yield* dropQueued;
+    yield* record("settings.analytics_changed", { enabled });
+  });
+
+  // Subscribe before reading so a change made while the snapshot loads is not missed.
+  const optInChanges = yield* settings.subscribeChanges;
+  yield* Effect.gen(function* () {
+    yield* settings.ready;
+    const initial = yield* optedIn;
+    yield* Stream.concat(
+      Stream.succeed(initial),
+      Stream.map(optInChanges, (current) => current.productAnalyticsEnabled),
+    ).pipe(Stream.changes, Stream.drop(1), Stream.runForEach(onOptInChanged));
+  }).pipe(Effect.ignoreCause({ log: true }), Effect.forkScoped);
 
   yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
     disableYield: true,

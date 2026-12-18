@@ -35,6 +35,28 @@ By default a bot may only work in the folders of the room it is in. Turn on **Ad
 
 Only a person sets admin, from the bot's settings. A bot's files on disk (`bot.json`) cannot make it an admin.
 
+## Status posts
+
+Bots can post short status updates to the timeline, such as progress, a finding, or a blocker they are still working on. They show as a quiet line under the bot's name. A status wakes nobody and expects no reply; to get an answer a bot asks, and to pass work on it hands off. Bots can post while the room is stopped, but not in an archived room.
+
+## Heartbeat and member health
+
+Each bot in the member list shows how it is doing: **idle**, **working**, **stalled** (a run has shown no activity for a while), or **crashed** (its last run failed). Stalled and crashed bots also show when they were last active. Open the bot's thread to see what happened.
+
+A **heartbeat** has a bot check in on the room on its own during the day. Turn it on for a bot under **Heartbeat** in the room's **Context** panel, then pick how often (every 4 hours, every 2 hours, twice a day, or every morning), whether it runs on weekdays only, and optionally what the bot should look at first. Bots with a heartbeat show a heart icon in the member list; hover it to see the next check-in.
+
+- Heartbeats follow the server's clock, and each bot has its own setting.
+- A check-in only happens while the room is running and the bot is free. A missed check-in is skipped, not made up later.
+- When a bot finds nothing that needs attention, it stays quiet and nothing is posted.
+
+## Questions with a deadline
+
+When one bot asks another a question, the question has a deadline, 30 minutes unless the bot sets another. Halfway there, a bot that has not answered gets a reminder. If the deadline passes, the question expires: the timeline notes it, the asking bot is told to continue without the answer or ask again, and a late answer is not passed on.
+
+## Scheduled tasks in a room
+
+A scheduled task can post its prompt into a room as you, on its schedule, instead of into a thread (choose the room when you set up the task in **Settings → Scheduled tasks**). The room's **Context** panel lists the tasks that post to it; choose one to edit it. A run that comes due while the room is stopped or archived is skipped, not queued, and the task's last run shows why; so is a run for a room that was deleted. The room is not resumed for it.
+
 ## Context panel
 
 Choose **Context** in the room header to see what the bots are working from. It stays open beside the timeline and refreshes while the room is open.

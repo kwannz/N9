@@ -15,7 +15,7 @@ import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundA
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -110,7 +110,7 @@ function setState(next: PushRegistrationState): void {
 function readPushToken(): Promise<string | null> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(lastPushToken), PUSH_TOKEN_WAIT_MS);
-    t4Platform()
+    n9Platform()
       .registerForPushNotifications()
       .then(
         (token) => {
@@ -137,13 +137,13 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
   const expected = generation;
   if (current === null) return;
   const liveActivitiesEnabled = overrideLiveActivities ?? isLiveActivitiesEnabled();
-  const build = t4Platform().getAppBuild();
+  const build = n9Platform().getAppBuild();
   const isAndroid = build.apsEnvironment === "";
   const deviceId = loadOrCreateDeviceId();
 
   if (isAndroid) {
     try {
-      t4Platform().configureAndroidAgentNotifications(
+      n9Platform().configureAndroidAgentNotifications(
         deviceId,
         current.accountId,
         appUrlScheme(build.bundleId),
@@ -154,14 +154,14 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
     }
   }
 
-  const permission = await t4Platform().getNotificationPermission();
+  const permission = await n9Platform().getNotificationPermission();
   // Android FCM data delivery is independent of notification permission; iOS requires permission.
   const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
   const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const payload: RelayDeviceRegistrationRequest = isAndroid
     ? {
         deviceId,
-        // oxlint-disable-next-line t4code/no-untranslated-copy -- stored by the relay as the device's name
+        // oxlint-disable-next-line n9code/no-untranslated-copy -- stored by the relay as the device's name
         label: build.deviceName.trim() || "Android device",
         platform: "android",
         androidApiLevel: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 24) : 26,
@@ -179,7 +179,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
       }
     : {
         deviceId,
-        // oxlint-disable-next-line t4code/no-untranslated-copy -- stored by the relay as the device's name
+        // oxlint-disable-next-line n9code/no-untranslated-copy -- stored by the relay as the device's name
         label: build.deviceName.trim() || "iOS device",
         platform: "ios",
         iosMajorVersion: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 18) : 18,
@@ -260,7 +260,7 @@ function ensureLiveActivityTokenListener(): void {
   if (liveActivityTokenListenerInstalled || Platform.OS !== "ios") return;
   liveActivityTokenListenerInstalled = true;
   try {
-    t4Platform().setLiveActivityPushTokenListener((_activityId, pushToken) => {
+    n9Platform().setLiveActivityPushTokenListener((_activityId, pushToken) => {
       if (pushToken) void registerLiveActivityTokenWithRelay(pushToken).catch(() => undefined);
     });
   } catch {
@@ -315,7 +315,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
     return;
   }
 
-  const platform = t4Platform();
+  const platform = n9Platform();
   try {
     platform.dismissEndedAgentLiveActivities();
   } catch {}
@@ -391,7 +391,7 @@ export function armLiveActivityForLocalWork(input: {
 
   void (async () => {
     try {
-      const platform = t4Platform();
+      const platform = n9Platform();
       if (platform.getActiveAgentLiveActivityIds().length > 0) return;
       const nowIso = new Date().toISOString();
       const props = {
@@ -460,7 +460,7 @@ export async function updateLiveActivityRegistrationPreference(enabled: boolean)
   acceptedSignature = null;
   if (!enabled && Platform.OS === "ios") {
     try {
-      await t4Platform().endAllAgentLiveActivities();
+      await n9Platform().endAllAgentLiveActivities();
     } catch {}
   }
   if (session === null) return;
@@ -502,10 +502,10 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     stopForegroundListener = null;
     if (Platform.OS === "android") {
       try {
-        t4Platform().clearAndroidAgentNotifications();
+        n9Platform().clearAndroidAgentNotifications();
       } catch {}
     } else if (Platform.OS === "ios") {
-      void t4Platform()
+      void n9Platform()
         .endAllAgentLiveActivities()
         .catch(() => undefined);
     }
@@ -545,12 +545,12 @@ function toPermission(value: string): NotificationPermission {
 }
 
 export async function readNotificationPermission(): Promise<NotificationPermission> {
-  return toPermission(await t4Platform().getNotificationPermission());
+  return toPermission(await n9Platform().getNotificationPermission());
 }
 
 /** Asks for notification access when undetermined, and registers the token once granted. */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
-  const permission = toPermission(await t4Platform().requestNotificationPermission());
+  const permission = toPermission(await n9Platform().requestNotificationPermission());
   if (permission === "granted") await refreshPushRegistration();
   return permission;
 }

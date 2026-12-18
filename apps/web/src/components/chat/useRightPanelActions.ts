@@ -195,22 +195,22 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "subagents");
   };
   const addSubagentsSurfaceStable = useStableCallback(addSubagentsSurface);
-  const addT4BotsSurface = () => {
+  const addN9BotsSurface = () => {
     if (!activeThreadRef) return;
-    useRightPanelStore.getState().open(activeThreadRef, "t4-bots");
+    useRightPanelStore.getState().open(activeThreadRef, "n9-bots");
   };
-  const addT4BotsSurfaceStable = useStableCallback(addT4BotsSurface);
-  const toggleT4BotsSideChat = () => {
+  const addN9BotsSurfaceStable = useStableCallback(addN9BotsSurface);
+  const toggleN9BotsSideChat = () => {
     if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
-    if (rightPanelOpen && activeRightPanelSurface?.kind === "t4-bots") {
+    if (rightPanelOpen && activeRightPanelSurface?.kind === "n9-bots") {
       store.setMaximized(activeThreadRef, false);
       store.close(activeThreadRef);
       return;
     }
-    store.open(activeThreadRef, "t4-bots");
+    store.open(activeThreadRef, "n9-bots");
   };
-  const toggleT4BotsSideChatStable = useStableCallback(toggleT4BotsSideChat);
+  const toggleN9BotsSideChatStable = useStableCallback(toggleN9BotsSideChat);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
@@ -374,7 +374,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
     () =>
       embedded
@@ -403,7 +403,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
-    addT4BotsSurfaceStable,
+    addN9BotsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -417,7 +417,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
-    toggleT4BotsSideChatStable,
+    toggleN9BotsSideChatStable,
     toggleThreadPanelStable,
   };
 }

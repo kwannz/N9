@@ -1,6 +1,6 @@
 # Remote access
 
-Drive N9 from your phone, browser (`app.t4.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+Drive N9 from your phone, browser (`app.n9.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
 ## N9 Connect (recommended)
 
@@ -30,15 +30,15 @@ Environments use their machine's name. To rename one on every device, choose **R
 
 By default, any device signed into your N9 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `n9 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `n9 auth connect-device revoke <code>`.
 
-### More machines with T4 Chat
+### More machines with N9 Chat
 
-Free N9 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T4 Chat account from your account menu → **T4 Chat → Link T4 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+Free N9 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid N9 Chat account from your account menu → **N9 Chat → Link N9 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
 
 ## Pair over a LAN or private network
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
-- **CLI host**: Run `n9 up --lan` (background service) or `n9 serve --lan` (foreground), then run `n9 pair` to generate a QR code / pairing URL (`t4code://pair` opens directly in the desktop app).
-- **Hosted web app (`app.t4.codes`)**: Requires an HTTPS endpoint (N9 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **CLI host**: Run `n9 up --lan` (background service) or `n9 serve --lan` (foreground), then run `n9 pair` to generate a QR code / pairing URL (`n9code://pair` opens directly in the desktop app).
+- **Hosted web app (`app.n9.codes`)**: Requires an HTTPS endpoint (N9 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways
@@ -124,7 +124,7 @@ Git LFS files arrive as pointers. To download their contents, the other machine 
 
 Let subagents finish or stop them before moving. Their threads stay on the original machine. The conversation brings their tasks and last reports, with shorter summaries for older tasks when space is limited.
 
-If a subagent’s separate checkout has only pushed commits that the thread’s branch lacks, the report gives the remote commit. Unpushed work travels as a branch named `t4code/moved/…`. Its last commit includes any uncommitted changes. If the staged version differed, the preceding commit preserves it. These branches travel with the thread on later moves. The report lists work left behind, for example when a checkout contains unpushed LFS files or the bundle would exceed 50 MB.
+If a subagent’s separate checkout has only pushed commits that the thread’s branch lacks, the report gives the remote commit. Unpushed work travels as a branch named `n9code/moved/…`. Its last commit includes any uncommitted changes. If the staged version differed, the preceding commit preserves it. These branches travel with the thread on later moves. The report lists work left behind, for example when a checkout contains unpushed LFS files or the bundle would exceed 50 MB.
 
 If the other machine has one of these subagent branches checked out at a different commit, the move is refused. Switch that worktree to another branch before you try again.
 
@@ -144,4 +144,4 @@ Switch off **Settings → Environments → Local environment** in the desktop ap
 
 ## Troubleshooting
 
-See [N9 Connect troubleshooting](./t4-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+See [N9 Connect troubleshooting](./n9-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.

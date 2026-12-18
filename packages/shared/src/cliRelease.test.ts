@@ -13,7 +13,13 @@ import {
   isLoopbackFeedHostname,
   isSameReleaseFeedOrigin,
   isTrustedReleaseFeedUrl,
+  cliReleaseAssetUrl,
+  cliReleaseIndexPageUrl,
+  cliReleaseVersionBaseUrl,
+  CLI_RELEASES_PAGE_URL,
+  latestReleaseFileUrl,
   latestReleaseManifestUrl,
+  releaseDownloadPageUrl,
   newestCliReleaseVersion,
   parseChecksums,
   parseLatestReleaseMetadata,
@@ -21,20 +27,20 @@ import {
   resolveServerReleaseFeed,
   resolveTrustedReleaseFeedUrl,
 } from "./cliRelease.ts";
-import { T4_HOSTED_SERVICES_ENABLED, T4_SELF_UPDATE_ENABLED } from "./personalBuild.ts";
+import { N9_HOSTED_SERVICES_ENABLED, N9_SELF_UPDATE_ENABLED } from "./personalBuild.ts";
 import { compareSemverVersions } from "./semver.ts";
 
 describe("cliRelease", () => {
   it("keeps hosted services off while enabling independent trusted-feed self updates", () => {
-    expect(T4_HOSTED_SERVICES_ENABLED).toBe(false);
-    expect(T4_SELF_UPDATE_ENABLED).toBe(true);
+    expect(N9_HOSTED_SERVICES_ENABLED).toBe(false);
+    expect(N9_SELF_UPDATE_ENABLED).toBe(true);
     expect(resolveServerReleaseFeed({ envFeedUrl: DEFAULT_RELEASE_FEED_URL })).toEqual({
       ok: true,
       url: DEFAULT_RELEASE_FEED_URL,
-      origin: "https://t4.codes",
+      origin: "https://github.com",
       configuredByPolicy: false,
     });
-    expect(resolveServerReleaseFeed({ envFeedUrl: "https://evil.example/t4" })).toEqual({
+    expect(resolveServerReleaseFeed({ envFeedUrl: "https://evil.example/n9" })).toEqual({
       ok: false,
       reason: "The configured update feed URL is not a trusted HTTPS source.",
     });
@@ -48,33 +54,33 @@ describe("cliRelease", () => {
     expect(cliArchivePlatformKey("darwin", "x64")).toBeUndefined();
     expect(cliArchivePlatformKey("linux", "arm64")).toBeUndefined();
     expect(cliArchivePlatformKey("win32", "arm64")).toBeUndefined();
-    expect(cliArchiveFileName("1.2.3", "darwin-arm64")).toBe("t4-1.2.3-darwin-arm64.tar.gz");
-    expect(cliArchiveFileName("1.2.3", "linux-x64")).toBe("t4-1.2.3-linux-x64.tar.gz");
-    expect(cliArchiveFileName("1.2.3", "win32-x64")).toBe("t4-1.2.3-win32-x64.zip");
+    expect(cliArchiveFileName("1.2.3", "darwin-arm64")).toBe("n9-1.2.3-darwin-arm64.tar.gz");
+    expect(cliArchiveFileName("1.2.3", "linux-x64")).toBe("n9-1.2.3-linux-x64.tar.gz");
+    expect(cliArchiveFileName("1.2.3", "win32-x64")).toBe("n9-1.2.3-win32-x64.zip");
   });
 
   it("validates trusted HTTPS feeds and only permits explicit loopback test hosts", () => {
-    expect(isTrustedReleaseFeedUrl("https://t4.codes/t4")).toBe(true);
-    expect(isTrustedReleaseFeedUrl("https://releases.t4.codes/t4/")).toBe(true);
-    expect(isTrustedReleaseFeedUrl("https://t4.codes.evil.example/t4")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("https://t4.codes@evil.example/t4")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("http://t4.codes/t4")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("https://evil.example/t4")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("file:///var/t4")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("http://127.0.0.1:4311/t4")).toBe(true);
-    expect(isTrustedReleaseFeedUrl("http://localhost:4311/t4")).toBe(true);
-    expect(isTrustedReleaseFeedUrl("http://[::1]:4311/t4")).toBe(true);
-    expect(isTrustedReleaseFeedUrl("http://127.0.0.2:4311/t4")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("https://user:pass@t4.codes/t4")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("https://t4.codes/t4#frag")).toBe(false);
-    expect(resolveTrustedReleaseFeedUrl("https://t4.codes/t4/")).toBe("https://t4.codes/t4");
-    expect(latestReleaseManifestUrl("https://t4.codes/t4")).toBe(
-      "https://t4.codes/t4/latest-release.json",
+    expect(isTrustedReleaseFeedUrl("https://n9.codes/n9")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("https://releases.n9.codes/n9/")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("https://n9.codes.evil.example/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://n9.codes@evil.example/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("http://n9.codes/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://evil.example/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("file:///var/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("http://127.0.0.1:4311/n9")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("http://localhost:4311/n9")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("http://[::1]:4311/n9")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("http://127.0.0.2:4311/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://user:pass@n9.codes/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://n9.codes/n9#frag")).toBe(false);
+    expect(resolveTrustedReleaseFeedUrl("https://n9.codes/n9/")).toBe("https://n9.codes/n9");
+    expect(latestReleaseManifestUrl("https://n9.codes/n9")).toBe(
+      "https://n9.codes/n9/latest-release.json",
     );
-    expect(isSameReleaseFeedOrigin("https://t4.codes/t4/v1/file", "https://t4.codes/t4")).toBe(
+    expect(isSameReleaseFeedOrigin("https://n9.codes/n9/v1/file", "https://n9.codes/n9")).toBe(
       true,
     );
-    expect(isSameReleaseFeedOrigin("https://evil.example/t4/v1/file", "https://t4.codes/t4")).toBe(
+    expect(isSameReleaseFeedOrigin("https://evil.example/n9/v1/file", "https://n9.codes/n9")).toBe(
       false,
     );
     expect(isSameReleaseFeedOrigin("http://127.0.0.1:4311/v1/file", "http://127.0.0.1:4312")).toBe(
@@ -84,25 +90,84 @@ describe("cliRelease", () => {
     expect(isLoopbackFeedHostname("127.0.0.2")).toBe(false);
   });
 
-  it("allows configured build/admin HTTPS mirrors but rejects untrusted env injection", () => {
-    expect(resolveConfiguredReleaseFeedUrl("https://updates.example.com/t4/")).toBe(
-      "https://updates.example.com/t4",
+  it("reads the fork's GitHub Releases as a flat feed and follows only GitHub asset redirects", () => {
+    const feed = "https://github.com/kwannz/N9/releases";
+    expect(DEFAULT_RELEASE_FEED_URL).toBe(feed);
+    expect(resolveTrustedReleaseFeedUrl(`${feed}/`)).toBe(feed);
+    expect(resolveTrustedReleaseFeedUrl(`${feed}/latest/download`)).toBe(feed);
+    expect(isTrustedReleaseFeedUrl("https://github.com/evil/N9/releases")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://github.com/kwannz/N9/issues")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("http://github.com/kwannz/N9/releases")).toBe(false);
+    expect(resolveConfiguredReleaseFeedUrl("https://github.com/other/fork/releases/")).toBe(
+      "https://github.com/other/fork/releases",
     );
-    expect(resolveConfiguredReleaseFeedUrl("http://updates.example.com/t4")).toBeUndefined();
+
+    expect(latestReleaseManifestUrl(feed)).toBe(`${feed}/latest/download/latest-release.json`);
+    expect(latestReleaseFileUrl(feed, "latest.yml")).toBe(`${feed}/latest/download/latest.yml`);
+    expect(cliReleaseAssetUrl("0.3.0", "SHA256SUMS", feed)).toBe(
+      `${feed}/download/v0.3.0/SHA256SUMS`,
+    );
+    expect(cliReleaseAssetUrl("0.3.0", "n9-0.3.0-linux-x64.tar.gz")).toBe(
+      `${feed}/download/v0.3.0/n9-0.3.0-linux-x64.tar.gz`,
+    );
+    expect(releaseDownloadPageUrl("0.3.0")).toBe(`${feed}/tag/v0.3.0`);
+    expect(releaseDownloadPageUrl("1.2.3", "https://n9.codes/n9")).toBe(
+      "https://n9.codes/n9/v1.2.3/",
+    );
+    expect(cliReleaseAssetUrl("1.2.3", "SHA256SUMS", "https://n9.codes/n9")).toBe(
+      "https://n9.codes/n9/v1.2.3/SHA256SUMS",
+    );
+    expect(cliReleaseVersionBaseUrl("0.3.0")).toBe(`${feed}/download/v0.3.0`);
+    expect(cliReleaseVersionBaseUrl("1.2.3", "https://n9.codes/n9/")).toBe(
+      "https://n9.codes/n9/v1.2.3",
+    );
+    expect(CLI_RELEASES_PAGE_URL).toBe(feed);
+    expect(cliReleaseIndexPageUrl(2)).toBe(
+      "https://api.github.com/repos/kwannz/N9/releases?per_page=100&page=2",
+    );
+
+    for (const redirect of [
+      "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sig=x",
+      "https://objects.githubusercontent.com/github-production-release-asset-2e65be/1/2",
+      `${feed}/download/v0.3.0/SHA256SUMS`,
+    ]) {
+      expect(isSameReleaseFeedOrigin(redirect, feed)).toBe(true);
+    }
+    for (const redirect of [
+      "http://release-assets.githubusercontent.com/a",
+      "https://evil.githubusercontent.com/a",
+      "https://github.com/evil/N9/releases/download/v0.3.0/SHA256SUMS",
+      "https://github.com/kwannz/N9/archive/v0.3.0.zip",
+    ]) {
+      expect(isSameReleaseFeedOrigin(redirect, feed)).toBe(false);
+    }
+    expect(
+      isSameReleaseFeedOrigin(
+        "https://release-assets.githubusercontent.com/a",
+        "https://n9.codes/n9",
+      ),
+    ).toBe(false);
+  });
+
+  it("allows configured build/admin HTTPS mirrors but rejects untrusted env injection", () => {
+    expect(resolveConfiguredReleaseFeedUrl("https://updates.example.com/n9/")).toBe(
+      "https://updates.example.com/n9",
+    );
+    expect(resolveConfiguredReleaseFeedUrl("http://updates.example.com/n9")).toBeUndefined();
     expect(
       resolveServerReleaseFeed({
-        policyFeedUrl: "https://updates.example.com/t4",
-        envFeedUrl: "https://evil.example/t4",
+        policyFeedUrl: "https://updates.example.com/n9",
+        envFeedUrl: "https://evil.example/n9",
       }),
-    ).toMatchObject({ ok: true, url: "https://updates.example.com/t4", configuredByPolicy: true });
+    ).toMatchObject({ ok: true, url: "https://updates.example.com/n9", configuredByPolicy: true });
     expect(
       resolveServerReleaseFeed({
-        envFeedUrl: "http://127.0.0.1:4311/t4",
+        envFeedUrl: "http://127.0.0.1:4311/n9",
       }),
-    ).toMatchObject({ ok: true, url: "http://127.0.0.1:4311/t4" });
+    ).toMatchObject({ ok: true, url: "http://127.0.0.1:4311/n9" });
     expect(
       resolveServerReleaseFeed({
-        envFeedUrl: "https://updates.example.com/t4",
+        envFeedUrl: "https://updates.example.com/n9",
       }),
     ).toEqual({
       ok: false,
@@ -110,7 +175,7 @@ describe("cliRelease", () => {
     });
   });
 
-  it("parses latest-release.json in flat and legacy t4code.databaseMigration shapes", () => {
+  it("parses latest-release.json in flat and legacy n9code.databaseMigration shapes", () => {
     expect(
       parseLatestReleaseMetadata({
         version: "1.2.3",
@@ -121,7 +186,7 @@ describe("cliRelease", () => {
     expect(
       parseLatestReleaseMetadata({
         version: "1.2.3",
-        t4code: { databaseMigration: 143 },
+        n9code: { databaseMigration: 143 },
       }),
     ).toEqual({ version: "1.2.3", databaseMigration: 143 });
     expect(parseLatestReleaseMetadata('{"version":"1.2.3"}')).toEqual({ version: "1.2.3" });
@@ -132,7 +197,7 @@ describe("cliRelease", () => {
       databaseMigration: 7,
     });
     expect(
-      parseLatestReleaseMetadata({ version: "1.2.3", t4code: { databaseMigration: 8 } }),
+      parseLatestReleaseMetadata({ version: "1.2.3", n9code: { databaseMigration: 8 } }),
     ).toEqual({
       version: "1.2.3",
       databaseMigration: 8,
@@ -142,14 +207,14 @@ describe("cliRelease", () => {
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [
-        `${"a".repeat(64)}  t4-1.2.3-linux-x64.tar.gz`,
-        `${"B".repeat(64)} *t4-1.2.3-win32-x64.zip`,
+        `${"a".repeat(64)}  n9-1.2.3-linux-x64.tar.gz`,
+        `${"B".repeat(64)} *n9-1.2.3-win32-x64.zip`,
         "not a checksum line",
         "",
       ].join("\n"),
     );
-    expect(checksums.get("t4-1.2.3-linux-x64.tar.gz")).toBe("a".repeat(64));
-    expect(checksums.get("t4-1.2.3-win32-x64.zip")).toBe("b".repeat(64));
+    expect(checksums.get("n9-1.2.3-linux-x64.tar.gz")).toBe("a".repeat(64));
+    expect(checksums.get("n9-1.2.3-win32-x64.zip")).toBe("b".repeat(64));
     expect(checksums.size).toBe(2);
   });
 
@@ -184,7 +249,7 @@ describe("cliRelease properties", () => {
   const hexDigest = fc.stringMatching(/^[0-9a-f]{64}$/);
   const safeArchive = fc
     .stringMatching(/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/)
-    .map((name) => `t4-${name}`);
+    .map((name) => `n9-${name}`);
 
   it("round-trips SHA256SUMS entries regardless of binary markers, casing, or CRLF", () => {
     fc.assert(
@@ -257,10 +322,10 @@ describe("cliRelease properties", () => {
     fc.assert(
       fc.property(path, (suffix) => {
         const expectedPath = suffix.replace(/\/+$/u, "");
-        expect(resolveTrustedReleaseFeedUrl(`https://t4.codes/${suffix}`)).toBe(
-          expectedPath === "" ? "https://t4.codes" : `https://t4.codes/${expectedPath}`,
+        expect(resolveTrustedReleaseFeedUrl(`https://n9.codes/${suffix}`)).toBe(
+          expectedPath === "" ? "https://n9.codes" : `https://n9.codes/${expectedPath}`,
         );
-        expect(resolveTrustedReleaseFeedUrl(`http://t4.codes/${suffix}`)).toBeUndefined();
+        expect(resolveTrustedReleaseFeedUrl(`http://n9.codes/${suffix}`)).toBeUndefined();
         expect(resolveTrustedReleaseFeedUrl(`https://evil.example/${suffix}`)).toBeUndefined();
       }),
       { numRuns: 100 },

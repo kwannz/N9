@@ -1,6 +1,6 @@
 import * as NodeURL from "node:url";
 import { toolOutputImages } from "@n9tools/shared/toolOutput";
-import { T4_MCP_TOOL_NAMES } from "@n9tools/shared/t4McpToolPresentation";
+import { N9_MCP_TOOL_NAMES } from "@n9tools/shared/n9McpToolPresentation";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -50,7 +50,7 @@ import * as ProviderContinuationRequests from "@n9tools/provider-core/server/Pro
 import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
-  t4McpServerName,
+  n9McpServerName,
 } from "@n9tools/provider-opencode/testing";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { openCode2ReplayRuntime } from "./OpenCode2AdapterV2.testkit.ts";
@@ -96,16 +96,16 @@ const event = (
 const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 
 const mcpRules = [
-  { action: "t4-code-*", resource: "*", effect: "deny" },
-  { action: "t4-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
-  { action: "t4u-*", resource: "*", effect: "deny" },
+  { action: "n9-code-*", resource: "*", effect: "deny" },
+  { action: "n9-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
+  { action: "n9u-*", resource: "*", effect: "deny" },
 ];
-const t4Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
+const n9Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
 const TITLE = "Prime check";
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
   id: SESSION,
   title: TITLE,
-  permissions: t4Rules,
+  permissions: n9Rules,
   projectID: "global",
   model: { id: "big-pickle", providerID: "opencode", variant: "default" },
   cost: 0,
@@ -221,7 +221,7 @@ const withInstructions = (
         ...entries.slice(0, at),
         out("session.instructions.entry.put", {
           sessionID: SESSION,
-          key: "t4-code",
+          key: "n9-code",
           value: "<any>",
         }),
         reply("session.instructions.entry.put", null),
@@ -2361,7 +2361,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     "reconciles a %s steer after reconnect without losing its execution",
     (delivery) =>
       Effect.gen(function* () {
-        const steerId = `msg_t4_steer_${SESSION}:message:opencode2-adapter:steer`;
+        const steerId = `msg_n9_steer_${SESSION}:message:opencode2-adapter:steer`;
         const reconnect = reconnected(
           {},
           "succeeded",
@@ -3023,7 +3023,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     (toolName) =>
       Effect.gen(function* () {
         const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-wait" };
-        const name = toolName.startsWith("mcp__") ? toolName : `t4-code-web_${toolName}`;
+        const name = toolName.startsWith("mcp__") ? toolName : `n9-code-web_${toolName}`;
         const input =
           toolName !== "delegate_task"
             ? { html: "<p>Preview</p>" }
@@ -3319,7 +3319,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-      const server = "t4-code-c26f2f1fb6fbbcc2";
+      const server = "n9-code-c26f2f1fb6fbbcc2";
       const pages = [
         { html: "<p>orbits</p>", title: "Orbits", height: 480 },
         { html: "<p>scale</p>", title: "Scale", height: 1490 },
@@ -3353,7 +3353,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
                   input: { html: pages[0]!.html, width: 728 },
                 },
                 { tool: `${server}.html_render`, status: "completed", input: pages[0] },
-                { tool: "t4-code-thread_other.html_render", status: "completed", input: pages[1] },
+                { tool: "n9-code-thread_other.html_render", status: "completed", input: pages[1] },
                 { tool: `${server}.html_render`, status: "completed", input: pages[1] },
               ],
               truncated: false,
@@ -3384,7 +3384,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-      const server = "t4-code-c26f2f1fb6fbbcc2";
+      const server = "n9-code-c26f2f1fb6fbbcc2";
       const messages = ["First mid-turn note", "Second mid-turn note"];
       yield* Effect.forEach(messages, (message) =>
         mcpSessions.recordToolResult(
@@ -3599,7 +3599,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         browserToolsAvailable: false,
       });
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-      const server = "t4-code-c26f2f1fb6fbbcc2";
+      const server = "n9-code-c26f2f1fb6fbbcc2";
       const add = out("mcp.add", {
         server,
         "location[directory]": WORK,
@@ -3626,7 +3626,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
           out("session.instructions.entry.put", {
             sessionID: SESSION,
-            key: "t4-code",
+            key: "n9-code",
             value: buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
           }),
           reply("session.instructions.entry.put", null),
@@ -3651,7 +3651,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
-  const userMcpName = (server: string) => `t4u-c26f2f1f-${server}`;
+  const userMcpName = (server: string) => `n9u-c26f2f1f-${server}`;
   const setUserTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -3681,7 +3681,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     out("session.update", {
       sessionID: SESSION,
       permissions: [
-        ...t4Rules,
+        ...n9Rules,
         ...[
           ...servers.map((name) => ({
             action: `${userMcpName(name)}_*`,
@@ -3730,7 +3730,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           ...addUserMcp("docs_wiki"),
           out("session.instructions.entry.put", {
             sessionID: SESSION,
-            key: "t4-code",
+            key: "n9-code",
             value: "<any>",
           }),
           reply("session.instructions.entry.put", null),
@@ -3790,15 +3790,15 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         // A plain UUID thread ID: its unhashed server name leaves no room for a long tool name.
         "d4ecfe87-382d-47a5-80cc-e86859fc985e",
       ];
-      const names = yield* Effect.forEach(ids, t4McpServerName);
+      const names = yield* Effect.forEach(ids, n9McpServerName);
       for (const name of names) {
-        assert.match(name, /^t4-code-[0-9a-f]{16}$/);
-        for (const tool of T4_MCP_TOOL_NAMES) assert.isAtMost(`${name}_${tool}`.length, 64);
+        assert.match(name, /^n9-code-[0-9a-f]{16}$/);
+        for (const tool of N9_MCP_TOOL_NAMES) assert.isAtMost(`${name}_${tool}`.length, 64);
       }
       assert.equal(new Set(names).size, ids.length);
-      assert.deepEqual(yield* Effect.forEach(ids, t4McpServerName), names);
-      assert.equal(names[0], "t4-code-63abb5df2b188bdd");
-      assert.equal(yield* t4McpServerName(threadId), "t4-code-c26f2f1fb6fbbcc2");
+      assert.deepEqual(yield* Effect.forEach(ids, n9McpServerName), names);
+      assert.equal(names[0], "n9-code-63abb5df2b188bdd");
+      assert.equal(yield* n9McpServerName(threadId), "n9-code-c26f2f1fb6fbbcc2");
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
@@ -3815,7 +3815,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t4 oc2 #images-",
+        prefix: "n9 oc2 #images-",
       });
       const image = (id: string, name: string, mimeType = "image/png") =>
         ChatImageAttachment.make({
@@ -3931,7 +3931,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t4-oc2-stopped-image-",
+          prefix: "n9-oc2-stopped-image-",
         });
         const image = ChatImageAttachment.make({
           type: "image",
@@ -4587,7 +4587,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
 
   it.effect("clears a staged revert whose commit failed, before the next prompt too", () =>
     Effect.gen(function* () {
-      const dropped = "msg_t4_turn_run-attempt:dropped:1";
+      const dropped = "msg_n9_turn_run-attempt:dropped:1";
       const { runtime, thread } = yield* resumed([
         ...messageGet(dropped),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
@@ -4619,7 +4619,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         runAttemptId: RunAttemptId.make(`run-attempt:${attempt}:1`),
         nativeTurnRef: {
           driver: OPENCODE_PROVIDER,
-          nativeId: `msg_t4_turn_run-attempt:${attempt}:1`,
+          nativeId: `msg_n9_turn_run-attempt:${attempt}:1`,
           strength: "weak" as const,
         },
         ordinal,
@@ -4671,7 +4671,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         out("session.form.list", { sessionID: OTHER }),
         replyData("session.form.list", []),
         ...promptInto(SESSION, "msg_recorded_turn_a"),
-        out("session.instructions.entry.put", { sessionID: OTHER, key: "t4-code", value: "<any>" }),
+        out("session.instructions.entry.put", { sessionID: OTHER, key: "n9-code", value: "<any>" }),
         reply("session.instructions.entry.put", null),
         ...promptInto(OTHER, "msg_recorded_turn_b"),
         event("session.execution.succeeded", { sessionID: SESSION }),
@@ -4711,8 +4711,8 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
 
   it.effect("reverts OpenCode at the prompt of the first turn a rollback cuts", () =>
     Effect.gen(function* () {
-      const kept = `msg_t4_turn_${SESSION}:attempt:opencode2-adapter`;
-      const dropped = `msg_t4_turn_${SESSION}:attempt:opencode2-adapter:2`;
+      const kept = `msg_n9_turn_${SESSION}:attempt:opencode2-adapter`;
+      const dropped = `msg_n9_turn_${SESSION}:attempt:opencode2-adapter:2`;
       const { runtime, thread } = yield* resumed([
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
@@ -4765,7 +4765,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
 
   it.effect("starts a turn sent during a rollback only once the cut is made", () =>
     Effect.gen(function* () {
-      const prompted = `msg_t4_turn_${SESSION}:attempt:earlier`;
+      const prompted = `msg_n9_turn_${SESSION}:attempt:earlier`;
       const { runtime, thread } = yield* resumed([
         ...messageGet(prompted),
         out("session.revert.stage", { sessionID: SESSION, messageID: prompted, files: false }),
@@ -4813,8 +4813,8 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     ["reverts a session not loaded yet at the first recorded turn after the target", false],
   ] as const)("%s", ([, running]) =>
     Effect.gen(function* () {
-      const first = `msg_t4_turn_${SESSION}:attempt:first`;
-      const second = `msg_t4_turn_${SESSION}:attempt:second`;
+      const first = `msg_n9_turn_${SESSION}:attempt:first`;
+      const second = `msg_n9_turn_${SESSION}:attempt:second`;
       const runtime = yield* openCode2ReplayRuntime([
         ...opening,
         out("session.active"),
@@ -4932,9 +4932,9 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           sessionID: FORK,
           permissions: [
             { action: "*", resource: "*", effect: "allow" },
-            { action: "t4-code-*", resource: "*", effect: "deny" },
-            { action: "t4-code-7c81f4ba96860743_*", resource: "*", effect: "allow" },
-            { action: "t4u-*", resource: "*", effect: "deny" },
+            { action: "n9-code-*", resource: "*", effect: "deny" },
+            { action: "n9-code-7c81f4ba96860743_*", resource: "*", effect: "allow" },
+            { action: "n9u-*", resource: "*", effect: "deny" },
           ],
         }),
         reply("session.update", null),
@@ -5062,7 +5062,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           item: { type: "user", payload: { text, files: [] }, delivery: "steer" },
         });
       // N9's own prompt can be admitted after a failed submit ended its turn.
-      const late = `msg_t4_turn_${SESSION}:attempt:late`;
+      const late = `msg_n9_turn_${SESSION}:attempt:late`;
       const { runtime, thread } = yield* resumed([
         prompt(late, "mine"),
         prompt("msg_external_a", "first?"),
@@ -5246,7 +5246,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
   it.effect("ends a follow-up turn a steer joined exactly once", () =>
     Effect.gen(function* () {
       const reportText = `<subagent sessionID="${CHILD}" state="completed" description="Sleep">\nCHILD_OK\n</subagent>`;
-      const steerId = `msg_t4_steer_${SESSION}:message:opencode2-adapter:steer`;
+      const steerId = `msg_n9_steer_${SESSION}:message:opencode2-adapter:steer`;
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
       const offered = yield* Deferred.make<void>();
       const { runtime, thread } = yield* resumed([

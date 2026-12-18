@@ -2132,9 +2132,9 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.providerInstallRemove,
     }),
     // Admission probes for one N9 Harness model; two clicks on the same selection share a run.
-    runT4HarnessConformance: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:provider:t4-harness-conformance",
-      tag: WS_METHODS.t4HarnessConformanceRun,
+    runN9HarnessConformance: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:n9-harness-conformance",
+      tag: WS_METHODS.n9HarnessConformanceRun,
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
@@ -2595,6 +2595,26 @@ export function createServerEnvironmentAtoms<R, E>(
     noexpLogin: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:noexp-login",
       tag: WS_METHODS.serverNoexpLogin,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    noexpKeyLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:noexp-key-login",
+      tag: WS_METHODS.serverNoexpKeyLogin,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    noexpSetCustomModels: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:noexp-set-custom-models",
+      tag: WS_METHODS.serverNoexpSetCustomModels,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    gatewayDeviceStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-device-start",
+      tag: WS_METHODS.serverGatewayDeviceStart,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    gatewayDevicePoll: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-device-poll",
+      tag: WS_METHODS.serverGatewayDevicePoll,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     noexpLogout: createEnvironmentRpcCommand(runtime, {

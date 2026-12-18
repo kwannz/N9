@@ -101,8 +101,8 @@ const CLIENT_WIRE_CEILINGS = {
   "pr-unrelated-refresh-refetches": 0,
 } as const;
 
-const CLIENT_WIRE_REPORT_PATH_ENV = "T4CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
-const CLIENT_WIRE_RESULT_PATH_ENV = "T4CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH";
+const CLIENT_WIRE_REPORT_PATH_ENV = "N9CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
+const CLIENT_WIRE_RESULT_PATH_ENV = "N9CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH";
 
 const ENV_ID = EnvironmentId.make("environment-wire-efficiency");
 const PROJECT_ID = ProjectId.make("project-wire-efficiency");
@@ -146,7 +146,7 @@ const BASE_SERVER_CONFIG: ServerConfigType = {
     policy: "loopback-browser",
     bootstrapMethods: ["one-time-token"],
     sessionMethods: ["browser-session-cookie", "bearer-access-token"],
-    sessionCookieName: "t4_session",
+    sessionCookieName: "n9_session",
   },
   cwd: "/workspace/wire-efficiency",
   keybindingsConfigPath: "/workspace/wire-efficiency/keybindings.json",
@@ -621,7 +621,7 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
     parentCheckpointId: null,
     ordinalWithinScope: 1,
     appRunOrdinal: 1,
-    ref: CheckpointRef.make("refs/t4/checkpoints/cp-1"),
+    ref: CheckpointRef.make("refs/n9/checkpoints/cp-1"),
     status: "ready",
     files: Array.from({ length: 12 }, (_, index) => ({
       path: `src/changed-${index}.ts`,
@@ -1047,10 +1047,10 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
     projectId: PROJECT_ID,
-    repository: "t4tools/t4code",
+    repository: "n9tools/n9code",
     number,
     title: `PR #${number}`,
-    url: `https://github.com/t4tools/t4code/pull/${number}`,
+    url: `https://github.com/n9tools/n9code/pull/${number}`,
     state: "open",
     headBranch: `feat/pr-${number}`,
     baseBranch: "main",
@@ -1078,7 +1078,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const linkedSummaries = createLinkedPullRequestSummaryAtomFamily(runtime);
   const refs = prNumbers.map((number): PullRequestRef => ({
     projectId: PROJECT_ID,
-    repository: "t4tools/t4code",
+    repository: "n9tools/n9code",
     number,
   }));
   const atoms = refs.map((input) => linkedSummaries({ environmentId: ENV_ID, input }));
@@ -1100,7 +1100,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
           scope: {
             projectId: PROJECT_ID,
             projectIds: [PROJECT_ID],
-            repositories: [{ host: "github.com", repository: "t4tools/t4code" }],
+            repositories: [{ host: "github.com", repository: "n9tools/n9code" }],
             reference: refs[0],
           },
           reason: "mutation",

@@ -1,13 +1,13 @@
 import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@n9tools/contracts";
 import { expect } from "e2e";
 
-import { test, WEB } from "./t4.ts";
+import { test, WEB } from "./n9.ts";
 
 test(
   "Voice settings keeps progress below 100 percent while the final write is pending",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    await t4.project("demo");
+  async ({ n9, app, browser, screen }) => {
+    await n9.project("demo");
     // The download stream reports received bytes before the file sink finishes writing them.
     const model = {
       id: "scenario-speech",
@@ -43,7 +43,7 @@ test(
       route.fulfill({ json: { models: [model] } }),
     );
 
-    await t4.open("/settings/voice");
+    await n9.open("/settings/voice");
     await screen.getByRole("combobox", "Transcribe with").tap();
     await screen.getByRole("option").nth(1).tap();
     const progress = screen.getByText(/^\d+% downloaded$/);

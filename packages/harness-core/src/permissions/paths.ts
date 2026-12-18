@@ -10,7 +10,7 @@ const PROTECTED_PATH_SEGMENTS: ReadonlyArray<string> = [
   ".git",
   ".claude",
   ".pi",
-  ".t4",
+  ".n9",
   ".agents",
   ".codex",
   ".gemini",
@@ -29,7 +29,7 @@ const PROTECTED_FILE_NAMES: ReadonlyArray<string> = [
 export interface ProtectedPathInput {
   readonly workspaceRoot: string;
   readonly targetRealPath: string;
-  readonly t4HomeDir: string;
+  readonly n9HomeDir: string;
   /** macOS 与 Windows 的默认文件系统不区分大小写。 */
   readonly caseInsensitive?: boolean | undefined;
 }
@@ -64,10 +64,10 @@ export function protectedPathReason(input: ProtectedPathInput): string | undefin
   const caseInsensitive = input.caseInsensitive === true;
   const target = NodePath.normalize(input.targetRealPath);
   const root = NodePath.normalize(input.workspaceRoot);
-  const t4Home = NodePath.normalize(input.t4HomeDir);
+  const n9Home = NodePath.normalize(input.n9HomeDir);
   if (
-    isSamePath(target, t4Home, caseInsensitive) ||
-    isPathInside(t4Home, target, caseInsensitive)
+    isSamePath(target, n9Home, caseInsensitive) ||
+    isPathInside(n9Home, target, caseInsensitive)
   ) {
     return "the N9 home directory";
   }

@@ -161,9 +161,9 @@ const templatesCommand = Command.make("templates", {
       }
       const outputDir = yield* expandHomePath(directory);
       const files = [
-        [path.join(outputDir, "windows", "t4code.admx"), windowsAdmx()],
-        [path.join(outputDir, "windows", "en-US", "t4code.adml"), windowsAdml()],
-        [path.join(outputDir, "macos", "t4code.mobileconfig"), profile.profile],
+        [path.join(outputDir, "windows", "n9code.admx"), windowsAdmx()],
+        [path.join(outputDir, "windows", "en-US", "n9code.adml"), windowsAdml()],
+        [path.join(outputDir, "macos", "n9code.mobileconfig"), profile.profile],
       ] as const;
       for (const [file, contents] of files) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });

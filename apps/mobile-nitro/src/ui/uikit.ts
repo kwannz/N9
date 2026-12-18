@@ -1,4 +1,4 @@
-import { type ImageViewerItem, T4UIKit } from "app-t4uikit";
+import { type ImageViewerItem, N9UIKit } from "app-n9uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -7,23 +7,23 @@ import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText } from "../platform/native.ts";
 import { isPinnedUrl } from "../platform/nativeUrls.ts";
 
-let native: T4UIKit | undefined;
+let native: N9UIKit | undefined;
 
 const pinnedLinkMessage = () =>
   m(msg("This file is on an encrypted connection, so its link cannot leave the app."));
 
 export function dismissKeyboard(): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.dismiss();
 }
 
 export function isListScrolling(): boolean {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.isListScrolling();
 }
 
 export function waitForScrollIdle(): Promise<void> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.waitForScrollIdle();
 }
 
@@ -32,30 +32,30 @@ export function chooseOption(
   title: string,
   options: ReadonlyArray<{ readonly title: string; readonly selected: boolean }>,
 ): Promise<number> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.chooseOption(title, [...options]);
 }
 
-/** See T4UIKit.setAlertButtonTitles. */
+/** See N9UIKit.setAlertButtonTitles. */
 export function setAlertButtonTitles(cancel: string, ok: string): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.setAlertButtonTitles(cancel, ok);
 }
 
-/** See T4UIKit.installComposeTab: the compose button that floats beside the tab bar. */
+/** See N9UIKit.installComposeTab: the compose button that floats beside the tab bar. */
 export function installComposeTab(
   title: string,
   systemImage: string,
   selectedSystemImages: ReadonlyArray<string>,
   onPress: () => void,
 ): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.installComposeTab(title, systemImage, [...selectedSystemImages], onPress);
 }
 
-/** See T4UIKit.rasterizeSvg: PNG bytes for SVG source, which Nitro's Image cannot decode. */
+/** See N9UIKit.rasterizeSvg: PNG bytes for SVG source, which Nitro's Image cannot decode. */
 export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.rasterizeSvg(svg, pixelSize);
 }
 
@@ -65,7 +65,7 @@ export function presentImageViewer(
   selectedIndex: number,
   onDismiss: () => void,
 ): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   const position = "{position}";
   const total = "{total}";
   native.presentImageViewer(
@@ -88,14 +88,14 @@ export function presentImageViewer(
 
 /** Delivers the open gallery a URL that was still resolving; an empty one marks the page failed. */
 export function updateImageViewer(index: number, url: string): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.updateImageViewer(index, url);
 }
 
 /** A video's first frame as JPEG bytes, for an inline player's poster. */
 export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
   if (isPinnedUrl(url)) return Promise.reject(new Error(pinnedLinkMessage()));
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.videoPoster(url, maxEdge);
 }
 
@@ -110,7 +110,7 @@ export function showAlert(
   message: string,
   actions: ReadonlyArray<AlertAction> = [],
 ): Promise<number> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.alert(
     title,
     message,
@@ -144,7 +144,7 @@ export function confirm(input: {
   readonly confirmText: string;
   readonly destructive?: boolean;
 }): Promise<boolean> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.confirm(input.title, input.message, input.confirmText, input.destructive ?? false);
 }
 
@@ -154,12 +154,12 @@ export function prompt(input: {
   readonly initialValue: string;
   readonly confirmText: string;
 }): Promise<string | undefined> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.prompt(input.title, input.initialValue, input.confirmText);
 }
 
 /**
- * See T4UIKit.promptSecrets: masked fields kept out of autofill and password saving. Resolves the
+ * See N9UIKit.promptSecrets: masked fields kept out of autofill and password saving. Resolves the
  * values in field order, or undefined when cancelled. Send them on and drop them; never store them.
  */
 export async function promptSecrets(input: {
@@ -172,7 +172,7 @@ export async function promptSecrets(input: {
   }>;
   readonly confirmText: string;
 }): Promise<ReadonlyArray<string> | undefined> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText);
 }
 
@@ -202,7 +202,7 @@ export function pickDate(input: {
   readonly initial: Date;
   readonly minimum: Date;
 }): Promise<string | undefined> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.pickDate(
     input.title,
     input.confirmText,
@@ -213,7 +213,7 @@ export function pickDate(input: {
 
 let toastToken = 0;
 
-/** See T4UIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
+/** See N9UIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
@@ -221,7 +221,7 @@ export function showToast(input: {
   readonly onAction: () => void;
   readonly onDismiss: () => void;
 }): () => void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   const token = ++toastToken;
   native.showToast(
     input.message,
@@ -243,58 +243,58 @@ export function showToast(input: {
 
 export function hideToast(): void {
   toastToken += 1;
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.hideToast();
 }
 
-/** See T4UIKit.preloadSymbols. */
+/** See N9UIKit.preloadSymbols. */
 export function preloadSymbols(
   symbols: ReadonlyArray<{ readonly name: string; readonly size: number; readonly color: string }>,
 ): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.preloadSymbols([...symbols]);
 }
 
-/** See T4UIKit's frame hitch recording: dropped frames and the list binds inside them. */
+/** See N9UIKit's frame hitch recording: dropped frames and the list binds inside them. */
 export const hitchRecorder = {
-  isOn: (): boolean => (native ??= new T4UIKit()).isHitchRecording(),
-  set: (enabled: boolean): void => (native ??= new T4UIKit()).setHitchRecording(enabled),
-  report: (): string => (native ??= new T4UIKit()).hitchReport(),
-  clear: (): void => (native ??= new T4UIKit()).clearHitches(),
+  isOn: (): boolean => (native ??= new N9UIKit()).isHitchRecording(),
+  set: (enabled: boolean): void => (native ??= new N9UIKit()).setHitchRecording(enabled),
+  report: (): string => (native ??= new N9UIKit()).hitchReport(),
+  clear: (): void => (native ??= new N9UIKit()).clearHitches(),
 };
 
 export function impactHaptic(): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.impactHaptic();
 }
 
-/** See T4UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
+/** See N9UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
 export function setFocusedTextSelection(start: number, end: number = start): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.setFocusedTextSelection(start, end);
 }
 
-/** See T4UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
+/** See N9UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
 export function setComposeTabHidden(hidden: boolean): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.setComposeTabHidden(hidden);
 }
 
-/** See T4UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
+/** See N9UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
 export function setAndroidNavigationStyle(style: string): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.setAndroidNavigationStyle(style);
 }
 
-/** See T4UIKit.chromePosture. */
+/** See N9UIKit.chromePosture. */
 export function getChromePosture(): string {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.chromePosture();
 }
 
-/** See T4UIKit.setOnChromePostureChanged. */
+/** See N9UIKit.setOnChromePostureChanged. */
 export function setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.setOnChromePostureChanged(listener);
 }
 
@@ -305,7 +305,7 @@ export function confirmAction(input: {
   readonly actionTitle: string;
   readonly destructive?: boolean;
 }): Promise<boolean> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.confirm(
     input.title,
     input.message ?? "",
@@ -325,13 +325,13 @@ export function shareUrl(url: string): void {
     void showAlert(m(msg("Could not share link")), pinnedLinkMessage());
     return;
   }
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.shareURL(url);
 }
 
 /** The system share sheet for bytes as a file; resolves whether the user shared or saved it. */
 export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.shareFile(Base64.encode(bytes), fileName);
 }
 
@@ -354,7 +354,7 @@ export function mediaLibraryKind(mimeType: string): "image" | "video" | null {
   return null;
 }
 
-/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/T4 on Android. */
+/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/N9 on Android. */
 export function saveToMediaLibrary(
   url: string,
   mimeType: string,
@@ -362,20 +362,20 @@ export function saveToMediaLibrary(
   toastMessage = "",
 ): Promise<void> {
   if (isPinnedUrl(url)) return Promise.reject(new Error(pinnedLinkMessage()));
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   return native.saveToMediaLibrary(url, baseMimeType(mimeType), name, toastMessage);
 }
 
-/** See T4UIKit.setHardwareKeyboardCommands. */
+/** See N9UIKit.setHardwareKeyboardCommands. */
 export function setHardwareKeyboardCommands(
   enabledCommands: ReadonlyArray<string>,
   onCommand: ((command: string) => void) | undefined,
 ): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.setHardwareKeyboardCommands([...enabledCommands], onCommand);
 }
 
-/** See T4UIKit.showVoicePill. */
+/** See N9UIKit.showVoicePill. */
 export function showVoicePill(input: {
   readonly phase: string;
   readonly label: string;
@@ -386,7 +386,7 @@ export function showVoicePill(input: {
   readonly onStop: () => void;
   readonly onRetry: () => void;
 }): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.showVoicePill(
     input.phase,
     input.label,
@@ -399,8 +399,8 @@ export function showVoicePill(input: {
   );
 }
 
-/** See T4UIKit.hideVoicePill. */
+/** See N9UIKit.hideVoicePill. */
 export function hideVoicePill(): void {
-  native ??= new T4UIKit();
+  native ??= new N9UIKit();
   native.hideVoicePill();
 }

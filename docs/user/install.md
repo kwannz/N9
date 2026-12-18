@@ -11,19 +11,19 @@ You need at least one installed, authenticated coding agent (provider) before st
 
 ## Command line
 
-Install the `n9` command to `~/.local/bin` (the older `t4` name keeps working):
+Install the `n9` command to `~/.local/bin`:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://t4.codes/install.sh | sh
+curl -fsSL https://n9.codes/install.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://t4.codes/install.ps1 | iex
+irm https://n9.codes/install.ps1 | iex
 ```
 
-Set `N9_CHANNEL=nightly` for nightly builds or `N9_VERSION=<ver>` to pin a version. To try once without installing, run `npx t4@latest` (requires Node.js; always runs the latest stable release).
+Set `N9_CHANNEL=nightly` for nightly builds or `N9_VERSION=<ver>` to pin a version. To try once without installing, run `npx n9@latest` (requires Node.js; always runs the latest stable release).
 
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |
@@ -39,30 +39,30 @@ If `n9` reports a server is already running, connect with `n9 pair` or pass a se
 
 ### Intel Macs
 
-There is no standalone `n9` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/pingdotgg/t4code/blob/main/docs/operations/00_development.md#first-checkout)):
+There is no standalone `n9` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/pingdotgg/n9code/blob/main/docs/operations/00_development.md#first-checkout)):
 
 ```bash
-git clone https://github.com/pingdotgg/t4code
-cd t4code && vp i && vp run build:desktop
+git clone https://github.com/pingdotgg/n9code
+cd n9code && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
 ## Desktop app
 
-Download from [GitHub Releases](https://github.com/pingdotgg/t4code/releases) or install via a package manager:
+Download from [GitHub Releases](https://github.com/pingdotgg/n9code/releases) or install via a package manager:
 
 | Platform                | Command                                                          |
 | ----------------------- | ---------------------------------------------------------------- |
-| macOS                   | `brew install --cask t4-code`                                    |
-| Windows                 | `winget install T4Tools.T4Code` or `scoop install extras/t4code` |
-| Debian / Ubuntu         | `sudo apt install ./T4-Code-*.deb`                               |
-| Arch Linux              | `yay -S t4code-bin` (or `yay -S t4code-nightly-bin`)             |
-| Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t4code`     |
+| macOS                   | `brew install --cask n9-code`                                    |
+| Windows                 | `winget install N9Tools.N9Code` or `scoop install extras/n9code` |
+| Debian / Ubuntu         | `sudo apt install ./N9-Code-*.deb`                               |
+| Arch Linux              | `yay -S n9code-bin` (or `yay -S n9code-nightly-bin`)             |
+| Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#n9code`     |
 
 If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
 
-- **Linux AppImage**: `chmod +x ./T4-Code-*.AppImage && ./T4-Code-*.AppImage` (x86_64 and ARM64). `.deb` self-updates with a password prompt; update AUR packages via your AUR helper (`yay -Syu`).
-- **NixOS / Home Manager**: Add `pkgs.t4code` to `environment.systemPackages` or `home.packages` (`t4code-desktop` launches the app; `t4` is included). Update via Nix rather than the in-app updater.
+- **Linux AppImage**: `chmod +x ./N9-Code-*.AppImage && ./N9-Code-*.AppImage` (x86_64 and ARM64). `.deb` self-updates with a password prompt; update AUR packages via your AUR helper (`yay -Syu`).
+- **NixOS / Home Manager**: Add `pkgs.n9code` to `environment.systemPackages` or `home.packages` (`n9code-desktop` launches the app; `n9` is included). Update via Nix rather than the in-app updater.
 
 ### The `n9` command
 
@@ -76,9 +76,9 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/t4-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t4tools.t4code) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
+Install from the [App Store](https://apps.apple.com/us/app/n9-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.n9tools.n9code) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
 
-- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/pingdotgg/t4code/releases?q=android-beta-).
+- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/pingdotgg/n9code/releases?q=android-beta-).
 - If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
 
 ## Providers

@@ -50,7 +50,7 @@ function AdoptMovedThread(props: {
   };
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
-      <Text className="text-sm font-t4-bold text-foreground">
+      <Text className="text-sm font-n9-bold text-foreground">
         {gt`This thread was moved here over a limited link`}
       </Text>
       <Text className="text-sm text-foreground-secondary">
@@ -117,7 +117,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     followTried.add(moved.environmentId);
     void connection.connect();
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
   useEffect(() => {
     if (movedId !== undefined) follow(connectedThere, screenFocused);
   }, [movedId, connectedThere, screenFocused]);
@@ -181,7 +181,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
       <Text
         className={cn(
-          "text-sm font-t4-bold",
+          "text-sm font-n9-bold",
           handoff.state === "failed" ? "text-danger-foreground" : "text-foreground",
         )}
       >

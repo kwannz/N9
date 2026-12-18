@@ -2,16 +2,16 @@
 import { writeFakeCli } from "@n9tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 
-import { T4_HOME } from "../e2e.config.ts";
+import { N9_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t4.ts";
+import { runPromise, test, WEB } from "./n9.ts";
 
 test(
   "A merged request recognizes a local branch already at its recorded head",
   WEB,
-  async ({ t4, app, browser, screen }) => {
-    const project = await t4.project("demo", {
-      "t4.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+  async ({ n9, app, browser, screen }) => {
+    const project = await n9.project("demo", {
+      "n9.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const upstream = `${project}-upstream.git`;
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
@@ -58,7 +58,7 @@ test(
       target_branch: "main",
     };
     writeFakeCli({
-      directory: `${T4_HOME}/bin`,
+      directory: `${N9_HOME}/bin`,
       name: "glab",
       source: `
         const [command, subcommand] = process.argv.slice(2);
@@ -66,7 +66,7 @@ test(
           ? JSON.stringify(${JSON.stringify(mergeRequest)}) : "[]");
       `,
     });
-    await t4.open("/");
+    await n9.open("/");
     await browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first()

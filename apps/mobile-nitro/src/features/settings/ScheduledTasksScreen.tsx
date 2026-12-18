@@ -232,11 +232,15 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                 {task.blockedByPolicy}
               </Text>
             ) : null}
-            {task.lastRunError ? (
+            {!task.lastRunError ? null : task.lastRunStatus === "skipped" ? (
+              <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+                {m(msg`Last run skipped: ${{ error: task.lastRunError }}`)}
+              </Text>
+            ) : (
               <Text fontSize={14} color={theme.danger} numberOfLines={2}>
                 {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
               </Text>
-            ) : null}
+            )}
           </Pressable>
           <EllipsisMenu
             accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
@@ -1224,7 +1228,7 @@ function ScheduledTaskEditor(props: {
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
-              // oxlint-disable-next-line t4code/no-untranslated-copy -- example shell command
+              // oxlint-disable-next-line n9code/no-untranslated-copy -- example shell command
               placeholder='test -n "$(git status --porcelain)"'
               defaultValue={draft.gateScript}
               disabled={disabled}
@@ -1437,7 +1441,7 @@ function WebhookFilterRows(props: {
           {filter.op === "exists" ? null : (
             <FormField
               label={filter.op === "in" ? m(msg("Values, comma-separated")) : m(msg("Value"))}
-              // oxlint-disable-next-line t4code/no-untranslated-copy -- webhook action values
+              // oxlint-disable-next-line n9code/no-untranslated-copy -- webhook action values
               placeholder={filter.op === "in" ? "opened, reopened" : "opened"}
               defaultValue={filter.value}
               disabled={props.disabled}

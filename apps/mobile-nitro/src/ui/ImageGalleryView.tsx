@@ -1,4 +1,4 @@
-import { ImageGalleryView as NativeImageGalleryView } from "app-t4uikit";
+import { ImageGalleryView as NativeImageGalleryView } from "app-n9uikit";
 import { useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 

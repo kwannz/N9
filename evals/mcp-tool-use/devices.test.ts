@@ -14,8 +14,8 @@ import {
   buildMessages,
   makeSample,
   McpToolUseCase,
-  t4SubagentContext,
-  t4SystemAppend,
+  n9SubagentContext,
+  n9SystemAppend,
 } from "./run.ts";
 
 const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -73,7 +73,7 @@ it.effect("answers device calls with N9's handlers over the case's world", () =>
     );
     const opened = json((yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE })).text);
     const { command } = opened.agentDevice;
-    assert.match(command, /^\/home\/user\/\.t4\/userdata\/device\/.+\/agent-device$/);
+    assert.match(command, /^\/home\/user\/\.n9\/userdata\/device\/.+\/agent-device$/);
     assert.include(opened.quickStart, command);
     assert.deepEqual(tools.launchers, [command]);
     // The image never reaches the model; N9's text result has the rest.
@@ -93,15 +93,15 @@ it.effect("answers device calls with N9's handlers over the case's world", () =>
 
 it.effect("gives a native subagent N9's SubagentStart context instead of N9's append", () =>
   Effect.gen(function* () {
-    const subagentContext = yield* Effect.promise(() => t4SubagentContext(model));
+    const subagentContext = yield* Effect.promise(() => n9SubagentContext(model));
     const native = {
       ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
       subagentContext,
     };
     const system = (blocks: typeof base.system) =>
       blocks.map((block) => String(block.text)).join("");
-    assert.include(system(base.system), t4SystemAppend(model));
-    assert.notInclude(system(native.system), t4SystemAppend(model));
+    assert.include(system(base.system), n9SystemAppend(model));
+    assert.notInclude(system(native.system), n9SystemAppend(model));
     const testCase = deviceCase({ role: "native-subagent" });
     const shown = (sample: typeof native) =>
       buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));

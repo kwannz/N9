@@ -117,8 +117,8 @@ const discovered = (
     environmentId: EnvironmentId.make(id),
     label,
     endpoint: {
-      httpBaseUrl: `https://${id}.t4.example`,
-      wsBaseUrl: `wss://${id}.t4.example`,
+      httpBaseUrl: `https://${id}.n9.example`,
+      wsBaseUrl: `wss://${id}.n9.example`,
       providerKind: "cloudflare_tunnel",
     },
     linkedAt: "2026-10-01T00:00:00.000Z",
@@ -130,8 +130,8 @@ const discovered = (
       : Option.some({
           environmentId: EnvironmentId.make(id),
           endpoint: {
-            httpBaseUrl: `https://${id}.t4.example`,
-            wsBaseUrl: `wss://${id}.t4.example`,
+            httpBaseUrl: `https://${id}.n9.example`,
+            wsBaseUrl: `wss://${id}.n9.example`,
             providerKind: "cloudflare_tunnel",
           },
           status: "online",
@@ -196,7 +196,7 @@ describe("linkableMachines", () => {
       links: [],
       connect: new Map([[box.environmentId, discovered(box.environmentId, "Box")]]),
     });
-    expect(listed?.urls).toEqual(["https://environment-box.t4.example"]);
+    expect(listed?.urls).toEqual(["https://environment-box.n9.example"]);
     // Until discovery has found it, there is no address to offer.
     expect(
       linkableMachines({
@@ -236,7 +236,7 @@ describe("linkableMachines", () => {
       connectOnly: true,
       linked: false,
       saved: null,
-      urls: ["https://environment-mini.t4.example"],
+      urls: ["https://environment-mini.n9.example"],
     });
     expect(listed[2]).toMatchObject({ machine: "server", linked: true });
 
@@ -350,7 +350,7 @@ describe("linkRequestTarget", () => {
     connectOnly: false,
     linked: false,
     saved: null,
-    urls: ["http://10.0.0.2:3773", "https://box.t4connect.example/"],
+    urls: ["http://10.0.0.2:3773", "https://box.n9connect.example/"],
   } as const;
 
   it("takes a machine from an address the agent gave only where this app already reaches it", () => {
@@ -364,12 +364,12 @@ describe("linkRequestTarget", () => {
     expect(linkRequestTarget(unfamiliar, [box], box.environmentId)).toEqual({ kind: "address" });
     expect(linkRequestTargetName(unfamiliar)).toBe("https://other.example");
     // A username in the address must not pass for the host the code goes to.
-    expect(linkRequestTargetName({ url: "https://box.t4connect.example@other.example/x" })).toBe(
+    expect(linkRequestTargetName({ url: "https://box.n9connect.example@other.example/x" })).toBe(
       "https://other.example",
     );
     // A known address in another spelling is the box, linked at its own addresses only.
     expect(
-      linkRequestTarget({ url: "https://BOX.t4connect.example:443/mcp" }, [box], null),
+      linkRequestTarget({ url: "https://BOX.n9connect.example:443/mcp" }, [box], null),
     ).toEqual({
       kind: "machine",
       environmentId: box.environmentId,
@@ -377,11 +377,11 @@ describe("linkRequestTarget", () => {
       urls: box.urls,
       linked: false,
     });
-    expect(linkRequestTarget({ url: "http://box.t4connect.example" }, [box], null)).toEqual({
+    expect(linkRequestTarget({ url: "http://box.n9connect.example" }, [box], null)).toEqual({
       kind: "address",
     });
     expect(linkRequestTarget({ url: "not a url" }, [box], null)).toEqual({ kind: "address" });
-    expect(linkRequestTarget({ url: "blob:https://box.t4connect.example/1" }, [box], null)).toEqual(
+    expect(linkRequestTarget({ url: "blob:https://box.n9connect.example/1" }, [box], null)).toEqual(
       { kind: "address" },
     );
     // A private address two machines share names neither.

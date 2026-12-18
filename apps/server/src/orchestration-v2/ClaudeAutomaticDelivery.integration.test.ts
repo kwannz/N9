@@ -70,7 +70,7 @@ const batch = frame({
       ...statusIds.map((id) => ({
         type: "tool_use",
         id,
-        name: "mcp__t4-code__task_status",
+        name: "mcp__n9-code__task_status",
         input: { taskId: id },
       })),
     ],

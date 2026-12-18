@@ -252,9 +252,9 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@n9tools/provider-core/server/snapshot";
 import {
-  T4_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  T4_CODE_ORCHESTRATION_INSTRUCTIONS,
+  N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  N9_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@n9tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import {
@@ -443,7 +443,7 @@ const CLAUDE_STDERR_DRAIN_TIMEOUT = Duration.seconds(1);
 // How often a working CLI's process tree is recorded when no agent scope will stop what it leaves.
 const CLAUDE_DESCENDANT_POLL = "1 second";
 // Names one CLI in the environment of every process it starts, so a detached job is found by it.
-const CLAUDE_CLI_MARKER_ENV = "T4CODE_CLAUDE_CLI";
+const CLAUDE_CLI_MARKER_ENV = "N9CODE_CLAUDE_CLI";
 const CLAUDE_FORKED_SKILL_TRANSCRIPT_POLL = "1 second";
 // Claude Code's refusal of bypassPermissions as root, which it explains only on stderr.
 const CLAUDE_ROOT_REFUSAL =
@@ -483,7 +483,7 @@ export function spawnClaudeProcessGroup(
     [
       "-c",
       CLAUDE_GROUP_WATCH_SCRIPT,
-      "t4-claude",
+      "n9-claude",
       cwd.startsWith("/") ? cwd : `./${cwd}`,
       options.command,
       ...options.args,
@@ -1138,7 +1138,7 @@ export interface ClaudeAgentSdkQueryRunnerShape {
 export class ClaudeAgentSdkQueryRunner extends Context.Service<
   ClaudeAgentSdkQueryRunner,
   ClaudeAgentSdkQueryRunnerShape
->()("t4/orchestration-v2/Adapters/ClaudeAdapterV2/ClaudeAgentSdkQueryRunner") {}
+>()("n9/orchestration-v2/Adapters/ClaudeAdapterV2/ClaudeAgentSdkQueryRunner") {}
 
 export interface ClaudeAgentSdkSessionForkInput {
   readonly sessionId: string;
@@ -2783,12 +2783,12 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
 const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
 
 // Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
-// to reach for t4_background_wait.
+// to reach for n9_background_wait.
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 
 ### Background work you wait on
 
-To wait for a background command or Monitor, call \`t4_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
+To wait for a background command or Monitor, call \`n9_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
 `;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
@@ -2800,7 +2800,7 @@ Text you write before a tool call may reach the user only as a one-line summary.
 `;
 
 // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
-const CLAUDE_BROWSER_INSTRUCTIONS = `${T4_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
+const CLAUDE_BROWSER_INSTRUCTIONS = `${N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
 
 // Native subagents start from their task, not this session's system prompt.
 const subagentInstructions =
@@ -3162,14 +3162,14 @@ export function makeClaudeQueryOptions(input: {
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
-          (input.mcpServers?.[CLAUDE_T4_MCP_SERVER] === undefined
+          (input.mcpServers?.[CLAUDE_N9_MCP_SERVER] === undefined
             ? ""
-            : T4_CODE_ORCHESTRATION_INSTRUCTIONS +
+            : N9_CODE_ORCHESTRATION_INSTRUCTIONS +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
-                ? `\n${T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
+                ? `\n${N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
@@ -3186,7 +3186,7 @@ export function makeClaudeQueryOptions(input: {
                           [
                             ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
                             ...(deviceInstructions
-                              ? [T4_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
+                              ? [N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
                               : []),
                           ].join("\n\n"),
                         ),
@@ -3296,36 +3296,36 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
   },
 );
 
-export const CLAUDE_T4_MCP_TOOL_WILDCARD = "mcp__t4-code__*";
+export const CLAUDE_N9_MCP_TOOL_WILDCARD = "mcp__n9-code__*";
 
 // Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
-export const CLAUDE_READ_ONLY_T4_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
-  "mcp__t4-code__orchestrator_capabilities",
-  "mcp__t4-code__list_scheduled_tasks",
-  "mcp__t4-code__t4_background_wait",
-  "mcp__t4-code__t4_thread_list",
-  "mcp__t4-code__t4_thread_wait",
-  "mcp__t4-code__t4_worktree_status",
-  "mcp__t4-code__t4_worktree_list",
-  "mcp__t4-code__t4_project_list",
-  "mcp__t4-code__t4_project_read",
-  "mcp__t4-code__t4_thread_search",
-  "mcp__t4-code__t4_preview_list",
-  "mcp__t4-code__t4_environment_read",
-  "mcp__t4-code__t4_environment_links",
-  "mcp__t4-code__t4_mcp_servers_read",
-  "mcp__t4-code__t4_theme_read",
-  "mcp__t4-code__html_preview",
-  "mcp__t4-code__html_render",
-  "mcp__t4-code__send_to_user",
-  "mcp__t4-code__t4_submit_output",
+export const CLAUDE_READ_ONLY_N9_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
+  "mcp__n9-code__orchestrator_capabilities",
+  "mcp__n9-code__list_scheduled_tasks",
+  "mcp__n9-code__n9_background_wait",
+  "mcp__n9-code__n9_thread_list",
+  "mcp__n9-code__n9_thread_wait",
+  "mcp__n9-code__n9_worktree_status",
+  "mcp__n9-code__n9_worktree_list",
+  "mcp__n9-code__n9_project_list",
+  "mcp__n9-code__n9_project_read",
+  "mcp__n9-code__n9_thread_search",
+  "mcp__n9-code__n9_preview_list",
+  "mcp__n9-code__n9_environment_read",
+  "mcp__n9-code__n9_environment_links",
+  "mcp__n9-code__n9_mcp_servers_read",
+  "mcp__n9-code__n9_theme_read",
+  "mcp__n9-code__html_preview",
+  "mcp__n9-code__html_render",
+  "mcp__n9-code__send_to_user",
+  "mcp__n9-code__n9_submit_output",
 ];
 
 // The name this adapter registers N9's MCP server under, and so the one Claude gives for it.
-const CLAUDE_T4_MCP_SERVER = "t4-code";
+const CLAUDE_N9_MCP_SERVER = "n9-code";
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
-export const CLAUDE_T4_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
+export const CLAUDE_N9_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
 // allowedTools pre-approves calls; tools controls availability. Pre-approve N9 tools for headless modes,
 // limited to annotated read-only tools in read-only sandboxes.
@@ -3345,21 +3345,21 @@ export function claudeMcpQueryOverrides(input: {
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpAllowedTools = input.readOnlySandbox
-    ? CLAUDE_READ_ONLY_T4_MCP_ALLOWED_TOOLS
-    : [CLAUDE_T4_MCP_TOOL_WILDCARD];
+    ? CLAUDE_READ_ONLY_N9_MCP_ALLOWED_TOOLS
+    : [CLAUDE_N9_MCP_TOOL_WILDCARD];
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
   return {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
       ...claudeUserMcpServers(tools.servers),
-      [CLAUDE_T4_MCP_SERVER]: {
+      [CLAUDE_N9_MCP_SERVER]: {
         type: "http",
         url: session.endpoint,
         headers: {
           Authorization: session.authorizationHeader,
         },
-        timeout: CLAUDE_T4_MCP_TOOL_TIMEOUT_MS,
+        timeout: CLAUDE_N9_MCP_TOOL_TIMEOUT_MS,
       },
     },
     ...claudeToolSwitchSettings(tools),
@@ -10589,7 +10589,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const { liveQuery, toolCall } = input;
             if (
               !toolCall.toolName.startsWith("mcp__") ||
-              toolCall.toolName.startsWith("mcp__t4-code__") ||
+              toolCall.toolName.startsWith("mcp__n9-code__") ||
               !claudeSupportsMcpApps(liveQuery.capabilities)
             ) {
               return undefined;
@@ -14850,7 +14850,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // N9's own tools leave what they ask with the thread's MCP session while they wait.
           // A request is N9's when it is one of those, whatever a server calls itself.
           const ownRequest =
-            request.serverName === CLAUDE_T4_MCP_SERVER
+            request.serverName === CLAUDE_N9_MCP_SERVER
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
@@ -17544,7 +17544,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
                 Effect.mapError(
                   () =>
-                    // oxlint-disable-next-line t4code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+                    // oxlint-disable-next-line n9code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
                     new ProviderMcpSignInError({
                       server,
                       detail: `Claude couldn't start the sign-in to ${server}.`,
@@ -17561,7 +17561,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               yield* liveQuery.query.reconnectMcpServer(server).pipe(
                 Effect.mapError(
                   () =>
-                    // oxlint-disable-next-line t4code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+                    // oxlint-disable-next-line n9code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
                     new ProviderMcpSignInError({
                       server,
                       detail: `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,

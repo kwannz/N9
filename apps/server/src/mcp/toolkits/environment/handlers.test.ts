@@ -104,14 +104,14 @@ const layerEnvironment = (overrides: {
     }),
   );
 
-it.effect("t4_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
+it.effect("n9_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
   const clientRef = SecretRef.make("secret-ref:linear-client");
   let saved: ServerSettingsPatch | undefined;
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
-      .handle("t4_mcp_server_update", {
+      .handle("n9_mcp_server_update", {
         name: "linear",
         server: {
           url: "https://mcp.linear.app/mcp",
@@ -170,11 +170,11 @@ it.effect("t4_mcp_server_update saves a secretRef as a secret and never shows it
   );
 });
 
-it.effect("t4_mcp_server_update refuses to keep a secret across a change of transport", () =>
+it.effect("n9_mcp_server_update refuses to keep a secret across a change of transport", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
-      .handle("t4_mcp_server_update", {
+      .handle("n9_mcp_server_update", {
         name: "linear",
         server: { command: "linear-mcp", env: { Authorization: { stored: true } } },
       })
@@ -209,7 +209,7 @@ it.effect("t4_mcp_server_update refuses to keep a secret across a change of tran
   ),
 );
 
-it.effect("t4_mcp_server_update with projectId switches the environment's server there", () => {
+it.effect("n9_mcp_server_update with projectId switches the environment's server there", () => {
   const linear = {
     enabled: true,
     transport: {
@@ -222,7 +222,7 @@ it.effect("t4_mcp_server_update with projectId switches the environment's server
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
-      .handle("t4_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
+      .handle("n9_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
       .pipe(Stream.unwrap, Stream.runCollect);
 
     expect(saved).toEqual([projectId, "docs", { enabled: false }]);

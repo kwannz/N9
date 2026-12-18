@@ -12,7 +12,7 @@ import { Text, View } from "nitro-ui-renderer";
 import type { SettingsRoutes } from "../../routes.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { clearEnvironmentCaches } from "../../state/clientCache.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
@@ -49,18 +49,18 @@ export function AboutScreen() {
         <GroupedRow
           icon="info.circle"
           title={m(msg("Version"))}
-          detail={t4Platform().appVersion()}
+          detail={n9Platform().appVersion()}
         />
         <GroupedRow
           icon="atom"
           title={m(msg("Renderer"))}
-          // oxlint-disable-next-line t4code/no-untranslated-copy -- framework name and version
+          // oxlint-disable-next-line n9code/no-untranslated-copy -- framework name and version
           detail="Nitro UI 0.4.0"
         />
         <GroupedRow
           icon="cpu"
           title={m(msg("JavaScript engine"))}
-          // oxlint-disable-next-line t4code/no-untranslated-copy -- engine name
+          // oxlint-disable-next-line n9code/no-untranslated-copy -- engine name
           detail="Hermes"
         />
         <GroupedRow
@@ -159,7 +159,7 @@ export function ClientStorageScreen() {
               ),
             )
           : m(
-              msg`This device caches each environment's thread list, opened threads and server config under ${{ path: "Library/Caches/t4code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
+              msg`This device caches each environment's thread list, opened threads and server config under ${{ path: "Library/Caches/n9code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
             )}
       </Note>
       <GroupedSection title={m(msg("Cached environments"))}>
@@ -199,7 +199,7 @@ export function ClientStorageScreen() {
 }
 
 function appIdentity() {
-  const version = t4Platform().appVersion();
+  const version = n9Platform().appVersion();
   const match = version.match(/^([^(]+?)(?:\s*\(([^)]+)\))?$/);
   return {
     version: match?.[1]?.trim() || version || "0.0.0",
@@ -349,7 +349,7 @@ export function DiagnosticsScreen() {
           onPress={() => {
             setSharingCrash(true);
             const bytes = new TextEncoder().encode(crashReportText());
-            void shareFile(bytes, "t4code-crash-report.txt").finally(() => setSharingCrash(false));
+            void shareFile(bytes, "n9code-crash-report.txt").finally(() => setSharingCrash(false));
           }}
         />
         {records.length > 0 ? (

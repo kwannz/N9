@@ -46,10 +46,10 @@ function worktreeKey(root: string, directory: string) {
 }
 
 export function desktopFrontendPlugin(
-  keyDirectory = NodePath.join(NodeOS.homedir(), ".t4", "frontend-keys"),
+  keyDirectory = NodePath.join(NodeOS.homedir(), ".n9", "frontend-keys"),
 ): Plugin {
   return {
-    name: "t4code:desktop-frontend",
+    name: "n9code:desktop-frontend",
     apply: "serve",
     configureServer(server) {
       let identity: ReturnType<typeof worktreeKey> | undefined;

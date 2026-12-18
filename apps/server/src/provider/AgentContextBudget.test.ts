@@ -13,7 +13,7 @@ import {
 
 // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
 it.effect(
-  "only t4_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
+  "only n9_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
   () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
@@ -21,7 +21,7 @@ it.effect(
         .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
         .map(({ tool }) => [tool.name, tool._meta]);
       expect(alwaysLoad).toEqual([
-        ["t4_background_wait", { "anthropic/alwaysLoad": true }],
+        ["n9_background_wait", { "anthropic/alwaysLoad": true }],
         ["request_secret", { "anthropic/alwaysLoad": true }],
         ["send_to_user", { "anthropic/alwaysLoad": true }],
       ]);
@@ -36,7 +36,7 @@ it.effect("agent context matches the committed budget", () =>
     const measured = measureBudgetFromTexts(texts);
 
     // P76-2: `mcpToolListWithDynamicWorkflowJsonBytes` is a deliberately raised, separate ceiling.
-    // It covers the thread that can see t4_dynamic_workflow (Labs on, non-Claude driver, C11 pass);
+    // It covers the thread that can see n9_dynamic_workflow (Labs on, non-Claude driver, C11 pass);
     // threads that cannot see it keep the frozen mcpToolListJsonBytes unchanged.
     expect(
       measured,
@@ -53,7 +53,7 @@ it.effect("agent context matches the committed budget", () =>
 // The N9 Harness static prefix is measured by harness-core/src/context/staticPrefix.test.ts.
 // This frozen value keeps the key from growing without routing the prefix through the MCP surface.
 it("keeps the N9 Harness static prefix from growing", () => {
-  expect(budget.t4HarnessStaticPrefixBytes).toBe(180);
+  expect(budget.n9HarnessStaticPrefixBytes).toBe(180);
 });
 
 it.effect("exports every registered model-visible source deterministically", () =>
@@ -86,19 +86,19 @@ it.effect("exports every registered model-visible source deterministically", () 
       "mcp-tool-list-deferred-proxy-json",
       "mcp-tool-list-json",
       "mcp-tool-list-with-dynamic-workflow-json",
+      "n9-harness-denied-by-policy",
+      "n9-harness-identity-prefix",
+      "n9-harness-reminder-and-instruction-envelopes",
+      "n9-harness-role-model-declarations",
+      "n9-harness-tool-contract",
+      "n9-harness-worker-contract",
       "orchestration-instructions",
       "pi-injected-extension-instructions",
       "process-routing-prompt",
       "process-verifier-brief",
       "provider-background-wait-instructions",
       "room-context-block",
-      "skill-t4-workflows",
-      "t4-harness-denied-by-policy",
-      "t4-harness-identity-prefix",
-      "t4-harness-reminder-and-instruction-envelopes",
-      "t4-harness-role-model-declarations",
-      "t4-harness-tool-contract",
-      "t4-harness-worker-contract",
+      "skill-n9-workflows",
       "text-generation-prompts",
       "turn-end-gate-continuation",
       "turn-end-gate-exhausted-notice",
@@ -181,7 +181,7 @@ it.effect("registers the Claude system append a browser- and device-capable thre
     expect(withTools).toContain(
       "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.",
     );
-    expect(withTools).toContain("`t4_background_wait`");
+    expect(withTools).toContain("`n9_background_wait`");
     expect(withTools.length).toBeGreaterThan(baseline.length);
   }).pipe(Effect.provide(layerModelVisibleSurface)),
 );
@@ -251,13 +251,13 @@ it.effect("registers the Cursor and OpenCode orchestration prompt wrappers", () 
     const texts = yield* collectModelVisibleTexts;
     const orchestrations = registeredText(texts, "orchestration-instructions");
 
-    expect(orchestrations).toContain("<t4_code_orchestration_instructions>");
-    expect(orchestrations).toContain("</t4_code_orchestration_instructions>");
+    expect(orchestrations).toContain("<n9_code_orchestration_instructions>");
+    expect(orchestrations).toContain("</n9_code_orchestration_instructions>");
     expect(orchestrations).toContain("<user_request>");
     expect(orchestrations).toContain("Provider-specific guidance.");
 
     const backgroundWait = registeredText(texts, "provider-background-wait-instructions");
-    expect(backgroundWait).toContain("t4_background_wait");
+    expect(backgroundWait).toContain("n9_background_wait");
     expect(backgroundWait).toContain("needsUserAction: true");
   }).pipe(Effect.provide(layerModelVisibleSurface)),
 );
@@ -265,7 +265,7 @@ it.effect("registers the Cursor and OpenCode orchestration prompt wrappers", () 
 it.effect("registers the system-reminder and instruction envelopes P21 renders", () =>
   Effect.gen(function* () {
     const texts = yield* collectModelVisibleTexts;
-    const envelopes = registeredText(texts, "t4-harness-reminder-and-instruction-envelopes");
+    const envelopes = registeredText(texts, "n9-harness-reminder-and-instruction-envelopes");
 
     expect(envelopes).toContain("<system-reminder>");
     expect(envelopes).toContain("</system-reminder>");
@@ -278,7 +278,7 @@ it.effect("registers the system-reminder and instruction envelopes P21 renders",
 it.effect("registers the role fallback declarations delegate_task returns", () =>
   Effect.gen(function* () {
     const texts = yield* collectModelVisibleTexts;
-    const declarations = registeredText(texts, "t4-harness-role-model-declarations");
+    const declarations = registeredText(texts, "n9-harness-role-model-declarations");
 
     expect(declarations).toContain(
       'Role "${role}" used fallback role "${usedRole}"; this task runs on ${target}.',

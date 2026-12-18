@@ -9,13 +9,13 @@ import {
   type WorkspaceListFoldersResult,
   type WorkspaceScanFoldersInput,
   type WorkspaceScanFoldersResult,
+  PROJECT_FILE_NAME,
 } from "@n9tools/contracts";
 import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import { splitsSurrogatePair } from "@n9tools/shared/assistantCitations";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { fromLenientJson } from "@n9tools/shared/schemaJson";
-import { T4_PROJECT_FILE_NAME } from "@n9tools/contracts";
-import { parseT4ProjectFile } from "@n9tools/shared/t4ProjectFile";
+import { parseN9ProjectFile } from "@n9tools/shared/n9ProjectFile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -76,7 +76,7 @@ export class WorkspaceFolders extends Context.Service<
       input: WorkspaceScanFoldersInput,
     ) => Effect.Effect<WorkspaceScanFoldersResult, WorkspaceFoldersError>;
   }
->()("t4/workspace/WorkspaceFolders") {}
+>()("n9/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
 const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -262,7 +262,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   );
   const names = (yield* fileSystem.readDirectory(root).pipe(
     Effect.mapError(
-      // oxlint-disable-next-line t4code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+      // oxlint-disable-next-line n9code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
       () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
     ),
   )).toSorted();
@@ -348,7 +348,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
 
 /**
  * The repositories inside a project folder, read from disk: the ones a scan finds there, less
- * those the project's `t4.json` leaves out. A folder outside it is never found this way, since
+ * those the project's `n9.json` leaves out. A folder outside it is never found this way, since
  * tracking one grants agents a place they could not reach before.
  */
 export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
@@ -358,10 +358,10 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   const { realPath, ownsHistory } = yield* folderProbes;
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
   const ignored = (
-    parseT4ProjectFile(
-      yield* readRegularFile(path.join(root, T4_PROJECT_FILE_NAME)).pipe(
-        Effect.orElseSucceed(() => ""),
-      ),
+    parseN9ProjectFile(
+      (yield* readRegularFile(path.join(root, PROJECT_FILE_NAME)).pipe(
+        Effect.orElseSucceed(() => null),
+      )) ?? "",
     )?.ignoreRepositories ?? []
   ).map((entry) => path.resolve(root, entry));
   // Everything the scan could find would be dropped, so skip the walk.
@@ -446,7 +446,7 @@ const make = Effect.gen(function* () {
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
     const row = yield* projects.get(projectId).pipe(
       Effect.mapError(
-        // oxlint-disable-next-line t4code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+        // oxlint-disable-next-line n9code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
         () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
       ),
     );

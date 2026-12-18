@@ -1,8 +1,9 @@
 name: Release fork update feed
 
 # 职责：仅由 vX.Y.Z 稳定 tag 触发的极简三架构单轨发版（macOS arm64 / Linux x64 / Windows x64）。
-# 边界：只用标准 GitHub-hosted runner，产出 Generic HTTPS 静态 Feed 目录（latest-release.json + latest*.yml + 三端产物 + v<ver>/SHA256SUMS），不做任何托管服务发布。
-# 不变量：零 PAT；Linux Desktop 仅 AppImage；macOS Desktop 无 CSC_LINK 时仅 ad-hoc 签名（Squirrel.Mac 自动替换需 Apple Developer ID 与公证，否则提示手动下载 DMG）。
+# 边界：只用标准 GitHub-hosted runner，产出 Generic HTTPS 静态 Feed 目录（latest-release.json + latest*.yml + 三端产物 + v<ver>/SHA256SUMS），并发布为本仓库的 GitHub Release。
+# 桌面端默认从 https://github.com/<repo>/releases/latest/download 读取 latest*.yml 自动更新（electron-updater 跟随下载重定向）。
+# 不变量：零 PAT（仅用 GITHUB_TOKEN）；Linux Desktop 仅 AppImage；macOS Desktop 无 CSC_LINK 时仅 ad-hoc 签名（Squirrel.Mac 自动替换需 Apple Developer ID 与公证，否则提示手动下载 DMG）。
 on:
   push:
     tags:
@@ -48,7 +49,7 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            runner: macos-15
+            runner: macos-26
             platform: mac
             target: dmg
             arch: arm64
@@ -86,7 +87,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@n9tools/desktop... --filter=t4... --filter=@n9tools/scripts...
+          install-args: --filter=@n9tools/desktop... --filter=n9... --filter=@n9tools/scripts...
 
       - name: Align package versions
         shell: bash
@@ -113,7 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
-          binary="t4-resource-monitor"
+          binary="n9-resource-monitor"
           if [[ "${{ matrix.platform }}" == "win" ]]; then binary="${binary}.exe"; fi
           mkdir -p "release-resource-monitor/${{ matrix.resource_key }}"
           cp "native/resource-monitor/target/${{ matrix.rust_target }}/release/${binary}" "release-resource-monitor/${{ matrix.resource_key }}/${binary}"
@@ -121,8 +122,11 @@ jobs:
       - name: Build desktop artifact
         shell: bash
         env:
-          T4CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.T4CODE_DESKTOP_UPDATE_FEED_URL || 'https://t4.codes/t4' }}
-          T4CODE_DESKTOP_UNTRUSTED_BUNDLE: "false"
+          N9CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || format('https://github.com/{0}/releases/latest/download', github.repository) }}
+          N9CODE_DESKTOP_UNTRUSTED_BUNDLE: "false"
+          N9CODE_TELEMETRY_HOST: ${{ vars.N9CODE_TELEMETRY_HOST }}
+          N9CODE_TELEMETRY_KEY: ${{ vars.N9CODE_TELEMETRY_KEY }}
+          N9CODE_TELEMETRY_CHANNEL: stable
           # Without CSC_LINK / notarization secrets macOS Desktop is ad-hoc signed only; Squirrel.Mac
           # refuses automatic replacement, so macOS Desktop users reinstall from the new DMG manually.
           # Server boot-service and Linux AppImage update automatically without a commercial certificate.
@@ -152,8 +156,19 @@ jobs:
 
       - name: Build CLI archive
         shell: bash
+        env:
+          N9CODE_TELEMETRY_HOST: ${{ vars.N9CODE_TELEMETRY_HOST }}
+          N9CODE_TELEMETRY_KEY: ${{ vars.N9CODE_TELEMETRY_KEY }}
+          N9CODE_TELEMETRY_CHANNEL: stable
         run: |
           set -euo pipefail
+          if [[ "${{ matrix.platform }}" == "win" ]]; then
+            # build-exe unpacks Node.js with `tar`; Git's GNU tar reads "C:" as a remote host, Windows' bsdtar does not.
+            bsdtar_dir="$(cygpath -u "$RUNNER_TEMP")/bsdtar"
+            mkdir -p "$bsdtar_dir"
+            cp /c/Windows/System32/tar.exe "$bsdtar_dir/tar.exe"
+            export PATH="$bsdtar_dir:$PATH"
+          fi
           node apps/server/scripts/cli.ts build-exe --verbose ${{ matrix.cli_target_args }}
           node scripts/build-cli-archive.ts \
             --platform "${{ matrix.platform }}" \
@@ -188,7 +203,9 @@ jobs:
     name: Assemble Generic HTTPS feed
     needs: [validate, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -223,12 +240,12 @@ jobs:
           for archive in feed-cli/*/*.tar.gz feed-cli/*/*.zip; do
             cp "$archive" "$version_dir/"
           done
-          archives=( "$version_dir"/t4-*.tar.gz "$version_dir"/t4-*.zip )
+          archives=( "$version_dir"/n9-*.tar.gz "$version_dir"/n9-*.zip )
           if [[ ${#archives[@]} -ne 3 ]]; then
             echo "::error::expected 3 CLI archives (darwin-arm64/linux-x64/win32-x64), got ${#archives[@]}" >&2
             exit 1
           fi
-          (cd "$version_dir" && sha256sum t4-*.tar.gz t4-*.zip > SHA256SUMS && cat SHA256SUMS)
+          (cd "$version_dir" && sha256sum n9-*.tar.gz n9-*.zip > SHA256SUMS && cat SHA256SUMS)
           migration="$(node --input-type=module -e '
             import fs from "node:fs";
             const dir = "apps/server/src/persistence/Migrations";
@@ -259,3 +276,27 @@ jobs:
           path: release-feed
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(
+            release-feed/*.exe release-feed/*.dmg release-feed/*.zip release-feed/*.AppImage
+            release-feed/*.blockmap release-feed/latest*.yml release-feed/latest-release.json
+            "release-feed/v${VERSION}"/*
+          )
+          notes="Windows 10/11 x64: N9-${VERSION}-x64.exe
+          macOS (Apple silicon): N9-${VERSION}-arm64.dmg
+          Linux x64: N9-x86_64.AppImage"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --latest --title "N9 ${VERSION}" --notes "$notes"
+          fi

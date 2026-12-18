@@ -1,11 +1,11 @@
 // 职责：P77 发起许可、续跑链与 P76 C11 准入、P53 Ultracode 降级提示的服务级测试。
 // 边界：真实调用 ProviderTurnStartServiceV2.start，只把周边服务换成内存替身，不改被测逻辑。
-// 核心不变量：只有人亲手输入的消息能置位许可；准入未通过的 t4 线程拿不到许可提醒；
+// 核心不变量：只有人亲手输入的消息能置位许可；准入未通过的 n9 线程拿不到许可提醒；
 //             降级提示只出现在人发起的 Ultracode 回合。
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-// oxlint-disable t4code/no-mock-soup-in-tests -- start 需要一整份播种的投影与事件写入；逐服务替身是唯一能直接断言传给 startRootRun 的 workflowAppContext 的零网络方式。
+// oxlint-disable n9code/no-mock-soup-in-tests -- start 需要一整份播种的投影与事件写入；逐服务替身是唯一能直接断言传给 startRootRun 的 workflowAppContext 的零网络方式。
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -87,14 +87,14 @@ const providerSessionId = ProviderSessionId.make("provider-session:turn-start");
 const projectId = ProjectId.make("project:turn-start");
 const scopeId = CheckpointScopeId.make("checkpoint-scope:turn-start");
 const codexInstanceId = ProviderInstanceId.make("codex");
-const t4InstanceId = ProviderInstanceId.make("t4-instance");
+const n9InstanceId = ProviderInstanceId.make("n9-instance");
 const opencodeInstanceId = ProviderInstanceId.make("opencode");
 
 type OptionSelections = NonNullable<ModelSelection["options"]>;
 
 const driverFor = (instanceId: ProviderInstanceId): ProviderDriverKind =>
-  instanceId === t4InstanceId
-    ? ProviderDriverKind.make("t4")
+  instanceId === n9InstanceId
+    ? ProviderDriverKind.make("n9")
     : instanceId === opencodeInstanceId
       ? ProviderDriverKind.make("opencode")
       : ProviderDriverKind.make("codex");
@@ -105,7 +105,7 @@ const modelSelection = (
 ): ModelSelection => ({
   instanceId,
   model:
-    instanceId === t4InstanceId
+    instanceId === n9InstanceId
       ? "deepseek-flash"
       : instanceId === opencodeInstanceId
         ? "default"
@@ -319,7 +319,7 @@ interface StartFixture {
   readonly ultracode?: boolean | undefined;
   /** 旧式线程只持有 `effort: "ultracode"`；显式 `ultracode` 选项优先（P74-L02）。 */
   readonly options?: OptionSelections | undefined;
-  readonly driver?: "codex" | "t4" | "opencode" | undefined;
+  readonly driver?: "codex" | "n9" | "opencode" | undefined;
   /** 当前 run 的触发消息；宿主手动重试时它可能没有人工身份或正文。 */
   readonly trigger: {
     readonly text: string;
@@ -448,8 +448,8 @@ const makeProjection = (
   readonly chainTurnItems: ReadonlyArray<OrchestrationV2TurnItem>;
 } => {
   const instanceId =
-    fixture.driver === "t4"
-      ? t4InstanceId
+    fixture.driver === "n9"
+      ? n9InstanceId
       : fixture.driver === "opencode"
         ? opencodeInstanceId
         : codexInstanceId;
@@ -639,10 +639,10 @@ interface HarnessControl {
 const testLayer = (control: HarnessControl) => {
   const { projection, chainTurnItems } = makeProjection(control.fixture);
   const providerInstances =
-    control.fixture.driver === "t4"
+    control.fixture.driver === "n9"
       ? {
-          [t4InstanceId]: {
-            driver: ProviderDriverKind.make("t4"),
+          [n9InstanceId]: {
+            driver: ProviderDriverKind.make("n9"),
             enabled: true,
             config: {
               baseUrl: "https://api.deepseek.com/v1",
@@ -652,7 +652,7 @@ const testLayer = (control: HarnessControl) => {
         }
       : {};
   return ProviderTurnStartService.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-turn-start-" })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-turn-start-" })),
     Layer.provide(
       Layer.mergeAll(
         ServerSettings.layerTest({
@@ -764,8 +764,8 @@ const layerSecureRandom = Layer.succeed(
 
 const fakeSession = (fixture: StartFixture): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
   const instanceId =
-    fixture.driver === "t4"
-      ? t4InstanceId
+    fixture.driver === "n9"
+      ? n9InstanceId
       : fixture.driver === "opencode"
         ? opencodeInstanceId
         : codexInstanceId;
@@ -1088,7 +1088,7 @@ describe("provider turn start workflow context", () => {
                   version: 1,
                   contextId: "room-context-block",
                   label: "room",
-                  kind: "t4-room-context",
+                  kind: "n9-room-context",
                   payload: {
                     roomId: "room:resume",
                     text: "resume room context body",
@@ -1111,7 +1111,7 @@ describe("provider turn start workflow context", () => {
                 version: 1,
                 contextId: "room-context-block",
                 label: "room",
-                kind: "t4-room-context",
+                kind: "n9-room-context",
                 payload: {
                   roomId: "room:resume",
                   text: "trigger room context must not win",
@@ -1321,7 +1321,7 @@ describe("provider turn start workflow context", () => {
       }),
   );
 
-  it.effect("keeps the permission reminder behind the t4 C11 admission", () =>
+  it.effect("keeps the permission reminder behind the n9 C11 admission", () =>
     Effect.gen(function* () {
       const captured = yield* Ref.make<
         ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
@@ -1340,7 +1340,7 @@ describe("provider turn start workflow context", () => {
         });
         const filePath = yield* dynamicWorkflowAdmissionCachePath({
           providerStatusCacheDir: config.providerStatusCacheDir,
-          instanceId: t4InstanceId,
+          instanceId: n9InstanceId,
         });
         // 缓存缺失：没有结论，不许注入许可提醒。
         yield* resetCaptured(captured);
@@ -1349,7 +1349,7 @@ describe("provider turn start workflow context", () => {
         // C11 结论为 fail：仍然没有。
         yield* writeDynamicWorkflowAdmission({
           filePath,
-          instanceId: t4InstanceId,
+          instanceId: n9InstanceId,
           model: "deepseek-flash",
           entry: {
             endpoint: endpoint ?? "",
@@ -1365,7 +1365,7 @@ describe("provider turn start workflow context", () => {
         // 显式 pass：准入通过，许可提醒才出现。
         yield* writeDynamicWorkflowAdmission({
           filePath,
-          instanceId: t4InstanceId,
+          instanceId: n9InstanceId,
           model: "deepseek-flash",
           entry: {
             endpoint: endpoint ?? "",
@@ -1385,7 +1385,7 @@ describe("provider turn start workflow context", () => {
         Effect.provide(
           testLayer({
             fixture: {
-              driver: "t4",
+              driver: "n9",
               trigger: { text: "ultracode: audit" },
             },
             started,
@@ -1683,7 +1683,7 @@ describe("ProviderTurnStartService inline context handoff seam", () => {
                 version: 1,
                 contextId: "room-context-block",
                 label: "room",
-                kind: "t4-room-context",
+                kind: "n9-room-context",
                 payload: roomBlockPayload,
               } as never,
             ],

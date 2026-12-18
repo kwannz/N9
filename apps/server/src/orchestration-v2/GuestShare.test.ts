@@ -69,7 +69,7 @@ const setup = Effect.gen(function* () {
     commandId: CommandId.make("open-guest-share"),
     threadId,
     shareId,
-    host: "env.t4.test",
+    host: "env.n9.test",
     expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 24 })),
   });
   return orchestrator;
@@ -120,7 +120,7 @@ it.effect("redeems a guest link once and sends each guest message once, with its
       commandId: CommandId.make("replace-pending-share"),
       threadId,
       shareId: GuestShareId.make("share:replacement"),
-      host: "env.t4.test",
+      host: "env.n9.test",
       expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
     });
     assert.isTrue(Exit.isFailure(yield* Effect.exit(replacement)));

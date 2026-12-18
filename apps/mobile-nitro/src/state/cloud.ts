@@ -20,7 +20,7 @@ import {
 import type { EnvironmentId } from "@n9tools/contracts";
 import type { RelayHostRequest } from "@n9tools/contracts/relay";
 import { useAtomValue } from "@effect/atom-react";
-import { T4Clerk } from "app-t4clerk";
+import { N9Clerk } from "app-n9clerk";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { ViewController } from "nitro-ui-renderer";
@@ -112,8 +112,8 @@ export function useManagedRelayHostRequests() {
   };
 }
 
-let clerk: T4Clerk | undefined;
-const nativeClerk = () => (clerk ??= new T4Clerk());
+let clerk: N9Clerk | undefined;
+const nativeClerk = () => (clerk ??= new N9Clerk());
 
 let started: Promise<void> | undefined;
 let retryOnActiveInstalled = false;

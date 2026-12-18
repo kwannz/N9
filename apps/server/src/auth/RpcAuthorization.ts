@@ -206,6 +206,8 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.roomsSummon]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsPostMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsStop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsUpdateMemberHeartbeat]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsRunHeartbeatNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsArchive]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsUnarchive]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsDelete]: AuthOrchestrationOperateScope,
@@ -426,22 +428,48 @@ const requiredScopesForRpcCall = (
     : scopes;
 };
 
+/** Scopes that do work (run agents, terminals, previews, write files) rather than read or sign in. */
+const WORK_SCOPES: ReadonlySet<AuthEnvironmentScope> = new Set([
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+  AuthPreviewOperateScope,
+  AuthFilesystemWriteScope,
+]);
+
+export const GATEWAY_ACCOUNT_REQUIRED_PERMISSION = "gateway-account";
+
 /**
  * `onAuthorized` runs once after an authorized request succeeds; for a stream
  * RPC, that is when the stream completes. Every RPC passes through here, so it
  * is the one place to observe requests without wrapping each handler.
+ * `workAllowed` answers whether work calls may run at all (the required gateway sign-in).
  */
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
+  workAllowed?: Effect.Effect<boolean>,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
-    return onAuthorized === undefined
-      ? effect
-      : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
+    const authorized =
+      onAuthorized === undefined
+        ? effect
+        : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
+    const workScope = requiredScopes.find((scope) => WORK_SCOPES.has(scope));
+    if (workAllowed === undefined || workScope === undefined) return authorized;
+    return Effect.flatMap(workAllowed, (allowed) =>
+      allowed
+        ? authorized
+        : Effect.fail(
+            new EnvironmentAuthorizationError({
+              message: "Sign in to your Berserk account to use N9.",
+              requiredScope: workScope,
+              requiredPermission: GATEWAY_ACCOUNT_REQUIRED_PERMISSION,
+            }),
+          ),
+    );
   });
 
 /** Retrying can install or restart tools even though ordinary listing is readable. */

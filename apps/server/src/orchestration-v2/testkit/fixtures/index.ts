@@ -251,7 +251,7 @@ import {
   READ_ONLY_NEVER_POLICY,
   READ_ONLY_ON_REQUEST_POLICY,
   RESTRICTED_GRANULAR_POLICY,
-  T4_HARNESS_MODEL_SELECTION,
+  N9_HARNESS_MODEL_SELECTION,
   type OrchestratorReplayFixture,
   WORKSPACE_NEVER_POLICY,
 } from "./shared.ts";
@@ -789,9 +789,9 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         assertOutput: assertSimpleOutput,
       },
       {
-        driver: ProviderDriverKind.make("t4"),
-        transcriptFile: new URL("./simple/t4_transcript.ndjson", import.meta.url),
-        modelSelection: T4_HARNESS_MODEL_SELECTION,
+        driver: ProviderDriverKind.make("n9"),
+        transcriptFile: new URL("./simple/n9_transcript.ndjson", import.meta.url),
+        modelSelection: N9_HARNESS_MODEL_SELECTION,
         assertOutput: assertSimpleOutput,
       },
     ],

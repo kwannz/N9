@@ -2,7 +2,7 @@ import {
   type ComposerChip,
   type ComposerEditorState,
   ComposerEditorView as NativeComposerEditorView,
-} from "app-t4uikit";
+} from "app-n9uikit";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   type FontAsset,
@@ -130,8 +130,8 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
 }
 
 /**
- * apps/mobile's ComposerEditor on the T4UIKit ComposerEditorView: a native editor with inline
- * mention chips (see Modules/T4UIKit/src/ComposerEditorView.nitro.ts). It owns its text; drive it
+ * apps/mobile's ComposerEditor on the N9UIKit ComposerEditorView: a native editor with inline
+ * mention chips (see Modules/N9UIKit/src/ComposerEditorView.nitro.ts). It owns its text; drive it
  * through the handle `onAttach` hands over.
  */
 export function ComposerEditor(props: ComposerEditorProps) {

@@ -47,7 +47,7 @@ export function ListRowLabel(props: {
       {color ? (
         <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }} />
       ) : null}
-      <Text className={cn("shrink text-2xs font-t4-medium", props.textClassName)} numberOfLines={1}>
+      <Text className={cn("shrink text-2xs font-n9-medium", props.textClassName)} numberOfLines={1}>
         {props.label.name}
       </Text>
     </View>
@@ -211,7 +211,7 @@ export const PullRequestListRow = memo(
                 </Text>
               </View>
               <Text
-                className={cn("text-base leading-5 font-t4-medium", foreground)}
+                className={cn("text-base leading-5 font-n9-medium", foreground)}
                 numberOfLines={2}
                 ellipsizeMode="tail"
               >

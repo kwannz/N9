@@ -7,7 +7,7 @@ import type { RelayManagedEndpoint } from "@n9tools/contracts/relay";
 
 import { msg } from "gt-react";
 
-import { isManagedTunnelActive, t4ConnectMcpUrl } from "~/cloud/t4ConnectState";
+import { isManagedTunnelActive, n9ConnectMcpUrl } from "~/cloud/n9ConnectState";
 import { m, type MessageResolver } from "~/i18n/messages";
 
 type Unreachable = Extract<EnvironmentConnectReachability, { readonly status: "unreachable" }>;
@@ -90,7 +90,7 @@ export function resolveMcpGate(
   }
   const { reachability } = input;
   if (reachability === "checking") return { kind: "checking" };
-  const mcpUrl = t4ConnectMcpUrl({
+  const mcpUrl = n9ConnectMcpUrl({
     thisMachine: input.thisMachine,
     tunnelHostname: linkState.tunnelHostname,
     relayEndpoint: endpoint,

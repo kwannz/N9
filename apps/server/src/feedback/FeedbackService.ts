@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { T4_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 
 import * as ToolFailures from "../mcp/ToolFailures.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
@@ -71,7 +71,7 @@ export class FeedbackService extends Context.Service<
       | FeedbackStorageError
     >;
   }
->()("t4/feedback/FeedbackService") {}
+>()("n9/feedback/FeedbackService") {}
 
 const storageError = (cause: unknown) => new FeedbackStorageError({ cause });
 
@@ -92,7 +92,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
     caller: FeedbackCaller,
   ) {
     // Personal build: feedback never reaches anyone, so the feature is unavailable.
-    if (!T4_HOSTED_SERVICES_ENABLED) {
+    if (!N9_HOSTED_SERVICES_ENABLED) {
       return yield* new FeedbackOffError({});
     }
     const { agentFeedback } = yield* settings.getSettings.pipe(Effect.mapError(storageError));
@@ -196,7 +196,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
           turns: input.turns,
           withText,
           sensitive,
-          t4Tools: mcpToolNames(),
+          n9Tools: mcpToolNames(),
           driverOf: (candidate) =>
             providerList.find((provider) => provider.instanceId === candidate.providerInstanceId)
               ?.driver,

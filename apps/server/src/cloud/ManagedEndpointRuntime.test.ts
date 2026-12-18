@@ -77,7 +77,7 @@ const runtimeDependencies = (
     relayClientLayer,
     secretStoreLayer,
     RelayClientLedger.layerTest,
-    ServerConfig.layerTest(process.cwd(), { prefix: "t4-managed-endpoint-" }),
+    ServerConfig.layerTest(process.cwd(), { prefix: "n9-managed-endpoint-" }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const buildCloudManagedEndpointRuntime = (
@@ -170,7 +170,7 @@ describe("CloudManagedEndpointRuntime", () => {
   it.effect("reads the public hostname and its origin from cloudflared's remote config", () =>
     Effect.gen(function* () {
       let ingress: unknown = [
-        { hostname: "env.example.t4.codes", service: "http://127.0.0.1:3773" },
+        { hostname: "env.example.n9.codes", service: "http://127.0.0.1:3773" },
         { service: "http_status:404" },
       ];
       const httpClient = HttpClient.make((request) =>
@@ -218,7 +218,7 @@ describe("CloudManagedEndpointRuntime", () => {
 
       expect(yield* runtime.inspectConnector).toMatchObject({
         readyConnections: 4,
-        hostname: "env.example.t4.codes",
+        hostname: "env.example.n9.codes",
         origin: "http://127.0.0.1:3773",
       });
       // Before the edge pushes a config, the origin is unknown rather than wrong.
@@ -459,7 +459,7 @@ describe("CloudManagedEndpointRuntime", () => {
       Effect.gen(function* () {
         const context = yield* Layer.build(
           ServerSecretStore.layer.pipe(
-            Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t4-transport-test-" })),
+            Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-transport-test-" })),
             Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
         );
@@ -688,7 +688,7 @@ describe("CloudManagedEndpointRuntime", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       for (const rotationBlocked of [false, true]) {
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-relay-client-log-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-relay-client-log-" });
         const logPath = path.join(baseDir, "userdata", "logs", "relay-client.ndjson");
         const existingLog = "x".repeat(1024 * 1024);
         if (rotationBlocked) {
@@ -884,19 +884,19 @@ describe("CloudManagedEndpointRuntime", () => {
         providerKind: "cloudflare_tunnel",
         connectorToken: "token-1",
         tunnelId: "tunnel-1",
-        tunnelName: "t4-code-env-1",
+        tunnelName: "n9-code-env-1",
       });
       yield* runtime.applyConfig({
         providerKind: "cloudflare_tunnel",
         connectorToken: "token-1",
         tunnelId: "tunnel-1",
-        tunnelName: "t4-code-env-1",
+        tunnelName: "n9-code-env-1",
       });
       yield* runtime.applyConfig({
         providerKind: "cloudflare_tunnel",
         connectorToken: "token-2",
         tunnelId: "tunnel-1",
-        tunnelName: "t4-code-env-1",
+        tunnelName: "n9-code-env-1",
       });
       const stopped = yield* runtime.applyConfig(null);
 

@@ -4,7 +4,7 @@ import type {
   UserInputQuestion,
 } from "@n9tools/contracts";
 import { isWorkspaceImagePreviewPath } from "@n9tools/shared/filePreview";
-import { resolveT4McpToolId } from "@n9tools/shared/t4McpToolPresentation";
+import { resolveN9McpToolId } from "@n9tools/shared/n9McpToolPresentation";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -527,7 +527,7 @@ function stripAntigravityToolSummary(value: unknown): unknown {
  * arguments it received, so the summary is dropped before the shared adapter matches them.
  * Untitled updates cannot be identified and are stripped too; titled non-N9 calls keep it.
  */
-function withoutT4McpToolSummary(
+function withoutN9McpToolSummary(
   update: Extract<
     EffectAcpSchema.SessionNotification["update"],
     { readonly sessionUpdate: "tool_call" | "tool_call_update" }
@@ -547,7 +547,7 @@ function withoutT4McpToolSummary(
     });
     if (
       identity === undefined ||
-      resolveT4McpToolId(`${identity.server}.${identity.tool}`) === null
+      resolveN9McpToolId(`${identity.server}.${identity.tool}`) === null
     ) {
       return rawInput;
     }
@@ -556,7 +556,7 @@ function withoutT4McpToolSummary(
 }
 
 /** Stands in for a content entry the size limits removed or cut, so its paths read as unknown. */
-const UNREAD_TOOL_CONTENT = { type: "_t4_unknown", originalType: "unread", raw: null } as const;
+const UNREAD_TOOL_CONTENT = { type: "_n9_unknown", originalType: "unread", raw: null } as const;
 
 function namesSamePaths(
   sent: { readonly content: ReadonlyArray<unknown> },
@@ -638,7 +638,7 @@ export function normalizeAntigravitySessionUpdate(
               update.rawInput,
               withSentRawInputPaths(
                 update.rawInput,
-                sanitizeAntigravityToolPayload(withoutT4McpToolSummary(update)),
+                sanitizeAntigravityToolPayload(withoutN9McpToolSummary(update)),
               ),
               update.status,
             ),

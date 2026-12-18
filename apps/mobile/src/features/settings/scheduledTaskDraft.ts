@@ -3,6 +3,7 @@ import type {
   ModelSelection,
   ServerConfig,
   ProjectId,
+  RoomId,
   RuntimeMode,
   ScheduledTask,
   ScheduledTaskThreadMode,
@@ -204,6 +205,8 @@ export type ScheduledTaskDraft = {
   readonly prompt: string;
   readonly projectId: ProjectId | null;
   readonly threadId: ThreadId | null;
+  /** Runs post into this room instead of a thread. */
+  readonly roomId: RoomId | null;
   readonly modelSelection: ModelSelection | null;
   readonly modelSelectionIsExplicit: boolean;
   readonly schedule: ScheduleDraft;
@@ -223,6 +226,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.prompt,
     draft.projectId,
     draft.threadId,
+    draft.roomId,
     draft.modelSelection?.instanceId,
     draft.modelSelection?.model,
     [...(draft.modelSelection?.options ?? [])]
@@ -306,6 +310,7 @@ export function createDraft(
     prompt: "",
     projectId,
     threadId: null,
+    roomId: null,
     modelSelection,
     modelSelectionIsExplicit: false,
     schedule: DEFAULT_SCHEDULE,
@@ -327,6 +332,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     prompt: task.prompt,
     projectId: task.projectId,
     threadId: task.threadId,
+    roomId: task.roomId ?? null,
     modelSelection: task.modelSelection,
     modelSelectionIsExplicit: true,
     schedule: scheduleDraftForTask(task),

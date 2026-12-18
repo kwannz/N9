@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["N9ComposerEditorModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.n9composereditor.N9ComposerEditorModule"]
+  }
+}

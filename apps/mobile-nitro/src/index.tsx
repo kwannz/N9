@@ -23,7 +23,7 @@ function FailureScreen(props: { readonly error: unknown }) {
     <ScrollView layout={{ flex: 1 }} style={{ background: 0xffffffff }}>
       <ScrollViewContent layout={{ padding: 20, paddingTop: 80, gap: 12 }}>
         <Text fontWeight="bold" color={0xd70015ff}>
-          {/* oxlint-disable-next-line t4code/no-untranslated-copy -- renders before the app and its catalogs load */}
+          {/* oxlint-disable-next-line n9code/no-untranslated-copy -- renders before the app and its catalogs load */}
           N9 Nitro failed to start
         </Text>
         <Text fontSize={12} color={0x1c1c1eff}>

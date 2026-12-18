@@ -667,7 +667,7 @@ export const resultEnvelope = (input: {
       status: input.status,
       resultOmitted: true,
       bytes,
-      fetch: { tool: "t4_dynamic_workflow", arguments: { getRunId: input.runId } },
+      fetch: { tool: "n9_dynamic_workflow", arguments: { getRunId: input.runId } },
       ...(input.error === undefined ? {} : { error: input.error }),
     }),
     inline: false,
@@ -684,7 +684,7 @@ export class DynamicWorkflowProjection extends Context.Service<
   {
     readonly write: (subagent: OrchestrationV2Subagent) => Effect.Effect<void>;
   }
->()("t4/dynamicWorkflows/projection/DynamicWorkflowProjection") {}
+>()("n9/dynamicWorkflows/projection/DynamicWorkflowProjection") {}
 
 export const layer = Layer.effect(
   DynamicWorkflowProjection,

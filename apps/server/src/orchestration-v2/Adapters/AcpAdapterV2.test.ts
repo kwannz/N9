@@ -141,7 +141,7 @@ const bundledReplayAgentPath = Deferred.await(bundledAgents).pipe(
 const bundleAgents = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const outDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-acp-agents-" });
+  const outDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-acp-agents-" });
   const input = {
     mock: yield* path.fromFileUrl(new URL("../../../scripts/acp-mock-agent.ts", import.meta.url)),
     replay: yield* path.fromFileUrl(
@@ -424,7 +424,7 @@ function makeMockRuntime(input: {
             args: [input.mockAgentPath],
             cwd: runtimeInput.cwd,
             env: {
-              T4_ACP_SESSION_LIFECYCLE: "1",
+              N9_ACP_SESSION_LIFECYCLE: "1",
               NODE_COMPILE_CACHE: (yield* Deferred.await(bundledAgents)).compileCache,
               ...(typeof input.environment === "function"
                 ? input.environment(runtimeOrdinal)
@@ -974,7 +974,7 @@ const runFormElicitation = (input: {
     const path = yield* Path.Path;
     const mockAgentPath = yield* bundledMockAgentPath;
     const directory = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t4-acp-form-elicitation-",
+      prefix: "n9-acp-form-elicitation-",
     });
     const responseLog = path.join(directory, "responses.jsonl");
     const instanceId = ProviderInstanceId.make(`acp-test-form-${input.name}`);
@@ -987,9 +987,9 @@ const runFormElicitation = (input: {
           childProcessSpawner,
           mockAgentPath,
           environment: {
-            T4_ACP_EMIT_ELICITATION: "1",
-            T4_ACP_ELICITATION_SCHEMA: JSON.stringify(input.requestedSchema),
-            T4_ACP_ELICITATION_RESPONSE_LOG_PATH: responseLog,
+            N9_ACP_EMIT_ELICITATION: "1",
+            N9_ACP_ELICITATION_SCHEMA: JSON.stringify(input.requestedSchema),
+            N9_ACP_ELICITATION_RESPONSE_LOG_PATH: responseLog,
           },
         }),
       },
@@ -1474,7 +1474,7 @@ describe("AcpAdapterV2", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-acp-fifo-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-acp-fifo-" });
       const statusPath = path.join(directory, "status.json");
       const instanceId = ProviderInstanceId.make("acp-test-concurrent-prompts");
       const threadId = ThreadId.make("thread-acp-concurrent-prompts");
@@ -1690,7 +1690,7 @@ describe("AcpAdapterV2", () => {
             makeRuntime: makeMockRuntime({
               childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
               mockAgentPath: yield* bundledMockAgentPath,
-              environment: { T4_ACP_IDLE_ERROR: details },
+              environment: { N9_ACP_IDLE_ERROR: details },
             }),
           },
         });
@@ -2053,7 +2053,7 @@ describe("AcpAdapterV2", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-registry-form-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-registry-form-" });
       const expectedResult = typeof result === "function" ? result(directory) : result;
       let preparedAnswers: ProviderUserInputAnswers | undefined = answers;
       if (withAttachments && answers !== undefined) {
@@ -2257,7 +2257,7 @@ describe("AcpAdapterV2", () => {
             makeRuntime: makeMockRuntime({
               childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
               mockAgentPath: yield* bundledMockAgentPath,
-              environment: { T4_ACP_VIBE_RETRY_OUTCOME: outcome },
+              environment: { N9_ACP_VIBE_RETRY_OUTCOME: outcome },
             }),
           },
         });
@@ -2328,7 +2328,7 @@ describe("AcpAdapterV2", () => {
     { modeIds: "plain", environment: {}, planModeId: "architect", buildModeId: "ask" },
     {
       modeIds: "Copilot URL",
-      environment: { T4_ACP_COPILOT_MODES: "1" },
+      environment: { N9_ACP_COPILOT_MODES: "1" },
       planModeId: "https://agentclientprotocol.com/protocol/session-modes#plan",
       buildModeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
     },
@@ -2435,12 +2435,12 @@ describe("AcpAdapterV2", () => {
 
         const command = yield* runTurn(0, defaultPolicy, "/compact");
         assert.isTrue(command.prompt.startsWith("/compact"));
-        assert.notInclude(command.prompt, "<t4_code_instructions>");
+        assert.notInclude(command.prompt, "<n9_code_instructions>");
         assert.equal(command.textBlockCount, 1);
         const whitespaceCommand = yield* runTurn(1, defaultPolicy, "  /repro-skill");
         assert.equal(whitespaceCommand.prompt, "  /repro-skill");
         assert.equal(whitespaceCommand.textBlockCount, 1);
-        assert.notInclude(whitespaceCommand.prompt, "<t4_code_instructions>");
+        assert.notInclude(whitespaceCommand.prompt, "<n9_code_instructions>");
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
         assert.equal(firstDefault.textBlockCount, 2);
         assert.include(firstDefault.prompt, "N9 interaction mode: Default");
@@ -2492,8 +2492,8 @@ describe("AcpAdapterV2", () => {
           reportNextPromptStopped,
         } = yield* makeInstructionCompactionHarness(
           {
-            T4_ACP_COMPACTION_PROMPT_ORDINALS: "2,4",
-            T4_ACP_OPEN_COMPACTION_PROMPT_ORDINALS: "13",
+            N9_ACP_COMPACTION_PROMPT_ORDINALS: "2,4",
+            N9_ACP_OPEN_COMPACTION_PROMPT_ORDINALS: "13",
           },
           stopReason === "error",
         );
@@ -2653,7 +2653,7 @@ describe("AcpAdapterV2", () => {
     () =>
       Effect.gen(function* () {
         const { runTurn } = yield* makeInstructionCompactionHarness({
-          T4_ACP_FAIL_PROMPT_ORDINAL: "2",
+          N9_ACP_FAIL_PROMPT_ORDINAL: "2",
         });
         yield* runTurn("Start work.");
         assert.deepEqual(yield* runTurn("/compact", "failed"), [
@@ -2680,8 +2680,8 @@ describe("AcpAdapterV2", () => {
   it.live.each([false])("sends a bare /compact prompt with protocol compaction %s", (structured) =>
     Effect.gen(function* () {
       const harness = yield* makeAdvertisedCompactionHarness({
-        T4_ACP_AVAILABLE_COMMANDS: "compact,plan",
-        T4_ACP_COMPACTION_PROMPT_ORDINALS: structured ? "1" : "",
+        N9_ACP_AVAILABLE_COMMANDS: "compact,plan",
+        N9_ACP_COMPACTION_PROMPT_ORDINALS: structured ? "1" : "",
       });
       const compacted = yield* harness.compact();
       assert.isTrue(Exit.isSuccess(compacted));
@@ -2728,11 +2728,11 @@ describe("AcpAdapterV2", () => {
     ({ active, target, allowed, loadedCommandsDelayMs }) =>
       Effect.gen(function* () {
         const harness = yield* makeAdvertisedCompactionHarness({
-          T4_ACP_AVAILABLE_COMMANDS: active,
-          ...(target === undefined ? {} : { T4_ACP_LOADED_COMMANDS: target }),
+          N9_ACP_AVAILABLE_COMMANDS: active,
+          ...(target === undefined ? {} : { N9_ACP_LOADED_COMMANDS: target }),
           ...(loadedCommandsDelayMs === undefined
             ? {}
-            : { T4_ACP_LOADED_COMMANDS_DELAY_MS: String(loadedCommandsDelayMs) }),
+            : { N9_ACP_LOADED_COMMANDS_DELAY_MS: String(loadedCommandsDelayMs) }),
         });
         const result = yield* harness.compact(true);
         assert.equal(Exit.isSuccess(result), allowed);
@@ -2774,7 +2774,7 @@ describe("AcpAdapterV2", () => {
             childProcessSpawner,
             mockAgentPath,
             protocolEvents,
-            environment: () => ({ T4_ACP_FAIL_LOAD_SESSION: "1" }),
+            environment: () => ({ N9_ACP_FAIL_LOAD_SESSION: "1" }),
           }),
         },
         selfInvocation,
@@ -2827,7 +2827,7 @@ describe("AcpAdapterV2", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-acp-mode-only-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-acp-mode-only-" });
       const statusPath = path.join(directory, "status.json");
       const sessionId = "mode-only-session";
       const modeOption = (currentValue: string) => ({
@@ -3953,7 +3953,7 @@ describe("AcpAdapterV2", () => {
           (item) =>
             item.threadId === task?.childThreadId &&
             item.type === "dynamic_tool" &&
-            item.toolName === "t4-code.task_status",
+            item.toolName === "n9-code.task_status",
         ),
       );
       const childMcp = items.find(
@@ -4279,7 +4279,7 @@ describe("AcpAdapterV2", () => {
             childProcessSpawner,
             mockAgentPath,
             protocolEvents,
-            environment: { T4_ACP_EMIT_NOTICE: "1" },
+            environment: { N9_ACP_EMIT_NOTICE: "1" },
           }),
         },
         selfInvocation,
@@ -4364,7 +4364,7 @@ describe("AcpAdapterV2", () => {
       environment: {},
       acceptsUnadvertisedHttpMcp: undefined,
       includeUnbridgedHttp: true,
-      sent: ["t4-code", "local", "notes"],
+      sent: ["n9-code", "local", "notes"],
       noticed: 2,
     },
     {
@@ -4372,15 +4372,15 @@ describe("AcpAdapterV2", () => {
       environment: {},
       acceptsUnadvertisedHttpMcp: undefined,
       includeUnbridgedHttp: false,
-      sent: ["t4-code", "local", "notes"],
+      sent: ["n9-code", "local", "notes"],
       noticed: 0,
     },
     {
       name: "stays quiet when the agent advertises http",
-      environment: { T4_ACP_MCP_HTTP: "1" },
+      environment: { N9_ACP_MCP_HTTP: "1" },
       acceptsUnadvertisedHttpMcp: undefined,
       includeUnbridgedHttp: true,
-      sent: ["t4-code", "linear", "local", "sentry", "notes"],
+      sent: ["n9-code", "linear", "local", "sentry", "notes"],
       noticed: 0,
     },
     {
@@ -4388,7 +4388,7 @@ describe("AcpAdapterV2", () => {
       environment: {},
       acceptsUnadvertisedHttpMcp: true,
       includeUnbridgedHttp: true,
-      sent: ["t4-code", "linear", "local", "sentry", "notes"],
+      sent: ["n9-code", "linear", "local", "sentry", "notes"],
       noticed: 0,
     },
   ] as const)(
@@ -4545,7 +4545,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
-            environment: { T4_ACP_EMIT_V2_FIDELITY: "1" },
+            environment: { N9_ACP_EMIT_V2_FIDELITY: "1" },
             wrapRuntime: (runtime) => ({
               ...runtime,
               handleSessionUpdate: (handler) =>
@@ -4716,7 +4716,7 @@ describe("AcpAdapterV2", () => {
       assert.deepEqual(fileSearch("structured-search-single-file"), {
         pattern: "name",
         results: [
-          { fileName: "package.json", line: 2, preview: '  "name": "t4",' },
+          { fileName: "package.json", line: 2, preview: '  "name": "n9",' },
           { fileName: "package.json", line: 3, preview: '  "version": "0.0.0",' },
         ],
       });
@@ -4746,9 +4746,9 @@ describe("AcpAdapterV2", () => {
         results: undefined,
       });
       assert.deepEqual(webItem("grok-web-search", "completed"), {
-        title: "Web search: t4 code",
-        patterns: ["t4 code"],
-        results: [{ url: "https://t4.codes" }, { url: "https://github.com/pingdotgg/t4code" }],
+        title: "Web search: n9 code",
+        patterns: ["n9 code"],
+        results: [{ url: "https://n9.codes" }, { url: "https://github.com/pingdotgg/n9code" }],
       });
       assert.deepEqual(webItem("antigravity-web-search", "completed"), {
         title: "Web search: top story on Hacker News today",
@@ -4770,7 +4770,7 @@ describe("AcpAdapterV2", () => {
         results: [{ url: "https://example.com/streamed_(detail)" }],
       });
       assert.deepEqual(webItem("grok-web-fetch", "completed")?.results, [
-        { url: "https://t4.codes", snippet: "N9 page" },
+        { url: "https://n9.codes", snippet: "N9 page" },
       ]);
       const completedCompaction = items.find(
         (item) =>
@@ -4818,7 +4818,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
-            environment: { T4_ACP_EMIT_TERMINAL_OUTPUT_BYTES: String(1024 * 1024) },
+            environment: { N9_ACP_EMIT_TERMINAL_OUTPUT_BYTES: String(1024 * 1024) },
           }),
         },
         selfInvocation: yield* resolveSelfInvocation(),
@@ -4959,7 +4959,7 @@ describe("AcpAdapterV2", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const directory = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t4code-acp-can-resume-",
+          prefix: "n9code-acp-can-resume-",
         });
         const statusPath = NodePath.join(directory, "status.json");
         const sessionId = "acp-can-resume-session";
@@ -5069,8 +5069,8 @@ describe("AcpAdapterV2", () => {
             mockAgentPath,
             protocolEvents,
             environment: {
-              T4_ACP_DELAY_LOAD_SESSION_AFTER_REPLAY: "1",
-              T4_ACP_LOAD_SESSION_DELAY_MS: "500",
+              N9_ACP_DELAY_LOAD_SESSION_AFTER_REPLAY: "1",
+              N9_ACP_LOAD_SESSION_DELAY_MS: "500",
             },
             sessionLoadReplayIdleGap: "100 millis",
             wrapRuntime: (runtime) => {
@@ -5241,7 +5241,7 @@ describe("AcpAdapterV2", () => {
             mockAgentPath,
             protocolEvents,
             environment: (runtimeOrdinal) =>
-              runtimeOrdinal === 1 ? { T4_ACP_FAIL_LOAD_SESSION: "1" } : {},
+              runtimeOrdinal === 1 ? { N9_ACP_FAIL_LOAD_SESSION: "1" } : {},
           }),
         },
         selfInvocation,
@@ -5423,7 +5423,7 @@ describe("AcpAdapterV2", () => {
     Effect.gen(function* () {
       const harness = yield* makePromptInactivityHarness({
         environment: (runtimeOrdinal) =>
-          runtimeOrdinal === 1 ? { T4_ACP_HANG_PROMPT_FOREVER: "1" } : {},
+          runtimeOrdinal === 1 ? { N9_ACP_HANG_PROMPT_FOREVER: "1" } : {},
       });
       const thought = (sessionId: string) => ({
         sessionId,
@@ -5464,7 +5464,7 @@ describe("AcpAdapterV2", () => {
           progressTokens: ["worker-1:10:0", "worker-2:5:0"],
         };
         const harness = yield* makePromptInactivityHarness({
-          environment: () => ({ T4_ACP_HANG_PROMPT_FOREVER: "1" }),
+          environment: () => ({ N9_ACP_HANG_PROMPT_FOREVER: "1" }),
           readPromptBackgroundActivity: () => Effect.sync(() => activity),
         });
         yield* harness.startTurn(1);
@@ -5491,7 +5491,7 @@ describe("AcpAdapterV2", () => {
 
         // A defect in readPromptBackgroundActivity fails closed and still retires at 15 minutes.
         const defectHarness = yield* makePromptInactivityHarness({
-          environment: () => ({ T4_ACP_HANG_PROMPT_FOREVER: "1" }),
+          environment: () => ({ N9_ACP_HANG_PROMPT_FOREVER: "1" }),
           readPromptBackgroundActivity: () => Effect.die("background probe crashed"),
         });
         yield* defectHarness.startTurn(1);
@@ -5503,7 +5503,7 @@ describe("AcpAdapterV2", () => {
 
         // A finished reply does not make the turn completed when retirement stops stalled work.
         const stalledHarness = yield* makePromptInactivityHarness({
-          environment: () => ({ T4_ACP_HANG_PROMPT_FOREVER: "1" }),
+          environment: () => ({ N9_ACP_HANG_PROMPT_FOREVER: "1" }),
           watchPromptOutcome: () => Effect.succeed(() => Effect.succeed("completed" as const)),
           readPromptBackgroundActivity: () =>
             Effect.succeed({ holdsDeadline: false, progressTokens: ["worker-1:40:1"] }),
@@ -5532,7 +5532,7 @@ describe("AcpAdapterV2", () => {
             ? { holdsDeadline: false, progressTokens: ["worker:10:0"] }
             : undefined;
       const harness = yield* makePromptInactivityHarness({
-        environment: () => ({ T4_ACP_HANG_PROMPT_FOREVER: "1" }),
+        environment: () => ({ N9_ACP_HANG_PROMPT_FOREVER: "1" }),
         unsettledReplyVerifyGrace: "10 seconds",
         watchPromptOutcome: () => Effect.succeed(() => Effect.succeed("completed" as const)),
         readPromptBackgroundActivity: () => Effect.sync(() => activity),
@@ -5584,7 +5584,7 @@ describe("AcpAdapterV2", () => {
         );
       // A hung baseline delays the send by the read bound, and a hung check still retires.
       const hung = yield* makePromptInactivityHarness({
-        environment: () => ({ T4_ACP_HANG_PROMPT_FOREVER: "1" }),
+        environment: () => ({ N9_ACP_HANG_PROMPT_FOREVER: "1" }),
         readPromptBackgroundActivity: hungRead,
       });
       const sending = yield* hung.startTurn(1).pipe(Effect.forkScoped);
@@ -5658,7 +5658,7 @@ describe("AcpAdapterV2", () => {
         yield* Effect.gen(function* () {
           const harness = yield* makePromptInactivityHarness({
             environment: (runtimeOrdinal) =>
-              runtimeOrdinal === 1 ? { T4_ACP_HANG_PROMPT_FOREVER: "1" } : {},
+              runtimeOrdinal === 1 ? { N9_ACP_HANG_PROMPT_FOREVER: "1" } : {},
           });
           yield* harness.startTurn(1);
           yield* TestClock.adjust("5 minutes");
@@ -5694,7 +5694,7 @@ describe("AcpAdapterV2", () => {
       Effect.gen(function* () {
         const harness = yield* makePromptInactivityHarness({
           environment: (runtimeOrdinal) =>
-            runtimeOrdinal === 1 ? { T4_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" } : {},
+            runtimeOrdinal === 1 ? { N9_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" } : {},
         });
         yield* harness.startTurn(1);
         yield* harness.runtime.events.pipe(
@@ -5765,7 +5765,7 @@ describe("AcpAdapterV2", () => {
   it.effect("holds the inactivity timeout while the agent waits on an approval", () =>
     Effect.gen(function* () {
       const harness = yield* makePromptInactivityHarness({
-        environment: () => ({ T4_ACP_EMIT_TOOL_CALLS: "1" }),
+        environment: () => ({ N9_ACP_EMIT_TOOL_CALLS: "1" }),
         runtimeMode: "approval-required",
       });
       yield* harness.startTurn(1);
@@ -5808,9 +5808,9 @@ describe("AcpAdapterV2", () => {
       const harness = yield* makePromptInactivityHarness({
         environment: (runtimeOrdinal) =>
           runtimeOrdinal === 1
-            ? { T4_ACP_EMIT_TOOL_CALLS: "1" }
+            ? { N9_ACP_EMIT_TOOL_CALLS: "1" }
             : runtimeOrdinal === 2
-              ? { T4_ACP_HANG_PROMPT_FOREVER: "1" }
+              ? { N9_ACP_HANG_PROMPT_FOREVER: "1" }
               : {},
         runtimeMode: "approval-required",
       });
@@ -5854,8 +5854,8 @@ describe("AcpAdapterV2", () => {
           environment: (runtimeOrdinal) =>
             runtimeOrdinal === 1
               ? {
-                  T4_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute",
-                  ...(agentExits ? {} : { T4_ACP_FAIL_PROMPT: "1" }),
+                  N9_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute",
+                  ...(agentExits ? {} : { N9_ACP_FAIL_PROMPT: "1" }),
                 }
               : {},
         });
@@ -6005,16 +6005,16 @@ describe("AcpAdapterV2", () => {
         mcpServers: [
           {
             type: "stdio",
-            name: "t4-code",
+            name: "n9-code",
             command: process.execPath,
             args: [
-              process.argv[1] === undefined ? "t4" : NodePath.resolve(process.argv[1]),
+              process.argv[1] === undefined ? "n9" : NodePath.resolve(process.argv[1]),
               "acp-mcp-bridge",
             ],
             env: [
               { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-              { name: "T4_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
-              { name: "T4_ACP_MCP_AUTHORIZATION", value: "Bearer target-thread-token" },
+              { name: "N9_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
+              { name: "N9_ACP_MCP_AUTHORIZATION", value: "Bearer target-thread-token" },
             ],
           },
         ],
@@ -6035,7 +6035,7 @@ describe("AcpAdapterV2", () => {
         {
           sessionId: "mock-child-session-without-credential-scope",
           command: process.execPath,
-          args: ["-e", "process.stdout.write(process.env.T4_ACP_MCP_AUTHORIZATION ?? '')"],
+          args: ["-e", "process.stdout.write(process.env.N9_ACP_MCP_AUTHORIZATION ?? '')"],
         },
         { requestId: "test-unknown-terminal-create", method: "terminal/create" },
       );
@@ -6061,7 +6061,7 @@ describe("AcpAdapterV2", () => {
           command: process.execPath,
           args: [
             "-e",
-            "process.stdout.write(`${process.env.T4CODE_THREAD_ID ?? ''}\n${process.env.T4_ACP_MCP_AUTHORIZATION ?? ''}`)",
+            "process.stdout.write(`${process.env.N9CODE_THREAD_ID ?? ''}\n${process.env.N9_ACP_MCP_AUTHORIZATION ?? ''}`)",
           ],
         },
         { requestId: "test-terminal-create", method: "terminal/create" },
@@ -6097,7 +6097,7 @@ describe("AcpAdapterV2", () => {
         const selfInvocation = yield* resolveSelfInvocation();
         const mockAgentPath = yield* bundledMockAgentPath;
         const workspace = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t4-acp-no-client-fs-",
+          prefix: "n9-acp-no-client-fs-",
         });
         const probePath = path.join(workspace, "planted.txt");
         const probeLogPath = path.join(workspace, "fs-probe.jsonl");
@@ -6113,8 +6113,8 @@ describe("AcpAdapterV2", () => {
               mockAgentPath,
               protocolEvents,
               environment: {
-                T4_ACP_CLIENT_FS_PROBE_PATH: probePath,
-                T4_ACP_CLIENT_FS_PROBE_LOG_PATH: probeLogPath,
+                N9_ACP_CLIENT_FS_PROBE_PATH: probePath,
+                N9_ACP_CLIENT_FS_PROBE_LOG_PATH: probeLogPath,
               },
             }),
           },
@@ -6190,7 +6190,7 @@ describe("AcpAdapterV2", () => {
       const makeRuntime = makeMockRuntime({
         childProcessSpawner,
         mockAgentPath,
-        environment: { T4_ACP_HANG_PROMPT_FOREVER: "1" },
+        environment: { N9_ACP_HANG_PROMPT_FOREVER: "1" },
         wrapRuntime: (runtime) => ({
           ...runtime,
           handleRequestPermission: (handler) =>
@@ -6359,7 +6359,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
             mockAgentPath: yield* bundledMockAgentPath,
-            environment: { T4_ACP_HANG_PROMPT_FOREVER: "1" },
+            environment: { N9_ACP_HANG_PROMPT_FOREVER: "1" },
             wrapRuntime: (runtime) => ({
               ...runtime,
               handleMcpConnect: (handler) =>
@@ -6408,7 +6408,7 @@ describe("AcpAdapterV2", () => {
         return yield* Effect.die("ACP runtime must register MCP-over-ACP handlers");
       }
       const { connectionId } = yield* mcpConnect(
-        { serverId: "t4-code" },
+        { serverId: "n9-code" },
         { requestId: "stop-mcp-connect", method: "mcp/connect" },
       );
       const call = yield* mcpMessage(
@@ -6503,9 +6503,9 @@ describe("AcpAdapterV2", () => {
         childProcessSpawner,
         mockAgentPath,
         environment: {
-          T4_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: kind,
-          T4_ACP_TRACKED_COMMAND_FIELD: commandField,
-          T4_ACP_TRACKED_COMMAND: command,
+          N9_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: kind,
+          N9_ACP_TRACKED_COMMAND_FIELD: commandField,
+          N9_ACP_TRACKED_COMMAND: command,
         },
         wrapRuntime: (runtime) => ({
           ...runtime,
@@ -6678,9 +6678,9 @@ describe("AcpAdapterV2", () => {
         childProcessSpawner,
         mockAgentPath,
         environment: {
-          T4_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: trackedKind,
-          T4_ACP_TRACKED_COMMAND_FIELD: "path",
-          T4_ACP_TRACKED_COMMAND: "src/app.ts",
+          N9_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: trackedKind,
+          N9_ACP_TRACKED_COMMAND_FIELD: "path",
+          N9_ACP_TRACKED_COMMAND: "src/app.ts",
         },
         wrapRuntime: (runtime) => ({
           ...runtime,
@@ -6824,7 +6824,7 @@ describe("AcpAdapterV2", () => {
       const makeRuntime = makeMockRuntime({
         childProcessSpawner,
         mockAgentPath,
-        environment: { T4_ACP_HANG_PROMPT_FOREVER: "1" },
+        environment: { N9_ACP_HANG_PROMPT_FOREVER: "1" },
         wrapRuntime: (runtime) => ({
           ...runtime,
           handleRequestPermission: (handler) =>
@@ -6935,8 +6935,8 @@ describe("AcpAdapterV2", () => {
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-acp-edit-cwd-" });
-    const elsewhere = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-acp-edit-out-" });
+    const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-acp-edit-cwd-" });
+    const elsewhere = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-acp-edit-out-" });
     type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
     let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
     let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
@@ -6945,7 +6945,7 @@ describe("AcpAdapterV2", () => {
       childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
       mockAgentPath: yield* bundledMockAgentPath,
       environment: {
-        T4_ACP_HANG_PROMPT_FOREVER: "1",
+        N9_ACP_HANG_PROMPT_FOREVER: "1",
         ...agentEnvironment?.({ workspace, elsewhere }),
       },
       wrapRuntime: (runtime) => ({
@@ -7158,7 +7158,7 @@ describe("AcpAdapterV2", () => {
   it.effect("auto-accepts an edit named by id whose updates from the agent were all read", () =>
     Effect.gen(function* () {
       const turn = yield* startAutoAcceptEditsTurn("edit-read-updates", ({ workspace }) => ({
-        T4_ACP_EMIT_EDIT_UPDATES_THEN_REQUEST: JSON.stringify([
+        N9_ACP_EMIT_EDIT_UPDATES_THEN_REQUEST: JSON.stringify([
           {
             sessionUpdate: "tool_call_update",
             toolCallId: "edit-tracked",
@@ -7218,7 +7218,7 @@ describe("AcpAdapterV2", () => {
         const turn = yield* startAutoAcceptEditsTurn("edit-unread-update", ({ workspace }) => {
           const inside = `${workspace}/src/a.ts`;
           return {
-            T4_ACP_EMIT_EDIT_UPDATES_THEN_REQUEST: JSON.stringify([
+            N9_ACP_EMIT_EDIT_UPDATES_THEN_REQUEST: JSON.stringify([
               {
                 sessionUpdate: "tool_call_update",
                 toolCallId: "edit-tracked",
@@ -7286,7 +7286,7 @@ describe("AcpAdapterV2", () => {
         childProcessSpawner,
         mockAgentPath,
         protocolEvents,
-        environment: { T4_ACP_PROMPT_DELAY_MS: "100" },
+        environment: { N9_ACP_PROMPT_DELAY_MS: "100" },
         wrapRuntime: (nativeRuntime) => {
           nativeRuntimes.push(nativeRuntime);
           return nativeRuntime;
@@ -7376,11 +7376,11 @@ describe("AcpAdapterV2", () => {
       });
       assert.isString(rolledBack.providerThread.nativeThreadRef?.nativeId);
       assert.equal(
-        runtimeInputs[1]?.processEnvironment?.T4_ACP_MCP_AUTHORIZATION,
+        runtimeInputs[1]?.processEnvironment?.N9_ACP_MCP_AUTHORIZATION,
         "Bearer rollback-target-token",
       );
       assert.equal(
-        runtimeInputs[1]?.processEnvironment?.T4CODE_THREAD_ID,
+        runtimeInputs[1]?.processEnvironment?.N9CODE_THREAD_ID,
         "thread-acp-rollback-session-target",
       );
       const replacementMcpServer = runtimeInputs[1]?.mcpServers[0];
@@ -7391,7 +7391,7 @@ describe("AcpAdapterV2", () => {
           ? replacementMcpServer.env
           : undefined;
       assert.equal(
-        replacementMcpEnvironment?.find((variable) => variable.name === "T4_ACP_MCP_AUTHORIZATION")
+        replacementMcpEnvironment?.find((variable) => variable.name === "N9_ACP_MCP_AUTHORIZATION")
           ?.value,
         "Bearer rollback-target-token",
       );
@@ -7514,7 +7514,7 @@ describe("AcpAdapterV2", () => {
         childProcessSpawner,
         mockAgentPath,
         protocolEvents,
-        environment: { T4_ACP_HANG_CLOSE_SESSION: "1" },
+        environment: { N9_ACP_HANG_CLOSE_SESSION: "1" },
       });
       let runtimeClosed = false;
       const instanceId = ProviderInstanceId.make("acp-test");
@@ -7579,7 +7579,7 @@ describe("AcpAdapterV2", () => {
             childProcessSpawner,
             mockAgentPath,
             environment: (runtimeOrdinal) =>
-              runtimeOrdinal === 1 ? { T4_ACP_EMIT_EMPTY_SUCCESSFUL_BASH_THEN_HANG: "1" } : {},
+              runtimeOrdinal === 1 ? { N9_ACP_EMIT_EMPTY_SUCCESSFUL_BASH_THEN_HANG: "1" } : {},
             ownDetachedProcessGroup: true,
             processGroupTerminationGrace: 0,
             protocolEvents,
@@ -7735,7 +7735,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath: yield* bundledMockAgentPath,
-            environment: { T4_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
+            environment: { N9_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
             protocolEvents,
             cancelBehavior: "wait-for-prompt",
             wrapRuntime: (runtime) => {
@@ -7881,7 +7881,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
-            environment: { T4_ACP_EMIT_TOOL_CALLS: "1" },
+            environment: { N9_ACP_EMIT_TOOL_CALLS: "1" },
             wrapCancel: (cancel) => Deferred.await(releaseCancel).pipe(Effect.andThen(cancel)),
           }),
         },
@@ -8130,7 +8130,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
-            environment: { T4_ACP_EMIT_MCP_TOOL_APPROVAL_ELICITATION: "1" },
+            environment: { N9_ACP_EMIT_MCP_TOOL_APPROVAL_ELICITATION: "1" },
           }),
         },
         selfInvocation,
@@ -8195,7 +8195,7 @@ describe("AcpAdapterV2", () => {
             mockAgentPath,
             ownDetachedProcessGroup: true,
             processGroupTerminationGrace: 0,
-            environment: { T4_ACP_HANG_PROMPT_FOREVER: "1" },
+            environment: { N9_ACP_HANG_PROMPT_FOREVER: "1" },
             protocolEvents,
           }),
         },
@@ -8499,7 +8499,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
-            environment: { T4_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" },
+            environment: { N9_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" },
             protocolEvents,
             wrapRuntime: (runtime) => ({
               ...runtime,
@@ -8744,7 +8744,7 @@ describe("AcpAdapterV2", () => {
               mockAgentPath,
               environment: (runtimeOrdinal) => {
                 runtimeOrdinalSeen = Math.max(runtimeOrdinalSeen, runtimeOrdinal);
-                return { T4_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" };
+                return { N9_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" };
               },
               wrapCancel: (cancel) =>
                 Effect.sync(() => {
@@ -8868,7 +8868,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
-            environment: { T4_ACP_HANG_PROMPT_FOREVER: "1" },
+            environment: { N9_ACP_HANG_PROMPT_FOREVER: "1" },
             protocolEvents,
           }),
         },
@@ -9171,7 +9171,7 @@ describe("AcpAdapterV2", () => {
             makeRuntime: makeMockRuntime({
               childProcessSpawner,
               mockAgentPath,
-              environment: { T4_ACP_HANG_PROMPT_FOREVER: "1" },
+              environment: { N9_ACP_HANG_PROMPT_FOREVER: "1" },
               protocolEvents,
               wrapRuntime: (runtime) => ({
                 ...runtime,
@@ -9416,7 +9416,7 @@ describe("AcpAdapterV2", () => {
             makeRuntime: makeMockRuntime({
               childProcessSpawner,
               mockAgentPath,
-              environment: { T4_ACP_HANG_PROMPT_FOREVER: "1" },
+              environment: { N9_ACP_HANG_PROMPT_FOREVER: "1" },
               protocolEvents,
               wrapRuntime: (runtime) => ({
                 ...runtime,
@@ -9722,7 +9722,7 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
-            environment: { T4_ACP_HANG_PROMPT_FOREVER: "1" },
+            environment: { N9_ACP_HANG_PROMPT_FOREVER: "1" },
             protocolEvents,
           }),
         },
@@ -9814,7 +9814,7 @@ describe("AcpAdapterV2", () => {
               ),
             environment: (runtimeOrdinal) => {
               runtimeOrdinalSeen = runtimeOrdinal;
-              return runtimeOrdinal === 1 ? { T4_ACP_HANG_PROMPT_FOREVER: "1" } : {};
+              return runtimeOrdinal === 1 ? { N9_ACP_HANG_PROMPT_FOREVER: "1" } : {};
             },
             protocolEvents,
           }),
@@ -9918,7 +9918,7 @@ describe("AcpAdapterV2", () => {
               ),
             environment: (runtimeOrdinal) => {
               runtimeOrdinalSeen = runtimeOrdinal;
-              return runtimeOrdinal === 1 ? { T4_ACP_HANG_PROMPT_FOREVER: "1" } : {};
+              return runtimeOrdinal === 1 ? { N9_ACP_HANG_PROMPT_FOREVER: "1" } : {};
             },
             protocolEvents,
           }),
@@ -10022,7 +10022,7 @@ describe("AcpAdapterV2", () => {
             makeRuntime: makeMockRuntime({
               childProcessSpawner,
               mockAgentPath,
-              environment: { T4_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" },
+              environment: { N9_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" },
             }),
           },
           selfInvocation,

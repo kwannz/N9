@@ -1400,7 +1400,7 @@ describe("EnvironmentSupervisor", () => {
         const pathname = new URL(request.url).pathname;
         httpPaths.push(pathname);
         switch (pathname) {
-          case "/.well-known/t4/environment":
+          case "/.well-known/n9/environment":
             return Promise.resolve(
               Response.json({
                 environmentId: TARGET.environmentId,
@@ -1437,7 +1437,7 @@ describe("EnvironmentSupervisor", () => {
                   policy: "loopback-browser",
                   bootstrapMethods: ["one-time-token"],
                   sessionMethods: ["dpop-access-token"],
-                  sessionCookieName: "t4_session_test",
+                  sessionCookieName: "n9_session_test",
                 },
                 scopes: AuthStandardClientScopes,
               }),
@@ -1459,9 +1459,9 @@ describe("EnvironmentSupervisor", () => {
         createEnvironmentLinkChallenge: unused,
         linkEnvironment: unused,
         unlinkEnvironment: unused,
-        getT4ChatLink: unused,
-        createT4ChatLinkRequest: unused,
-        unlinkT4Chat: unused,
+        getN9ChatLink: unused,
+        createN9ChatLinkRequest: unused,
+        unlinkN9Chat: unused,
         listHostRequests: unused,
         approveHostRequest: unused,
         rejectHostRequest: unused,
@@ -1989,7 +1989,7 @@ describe("EnvironmentSupervisor routes", () => {
                         }
                       : {}),
                     learned: true,
-                    authorization: "t4-connect",
+                    authorization: "n9-connect",
                   }),
                 ),
                 alternateRoutes: [{ target: RELAY_TARGET, profile: Option.none() }],

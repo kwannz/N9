@@ -1,4 +1,4 @@
-// The weight client-metrics and mobile-metrics seed: a branch changing many files, and its pull
+// The weight mobile-metrics seeds: a branch changing many files, and its pull
 // request on the fake GitHub with a long body, files, commits and comments.
 import type { FakePullRequestDetail } from "./forge.ts";
 

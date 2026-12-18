@@ -60,10 +60,10 @@ describe("filesystem read access", () => {
 
 describe("filesystem browse model", () => {
   it("derives the browse target and navigation state", () => {
-    expect(getFilesystemBrowsePath("~/projects/t4")).toEqual({
+    expect(getFilesystemBrowsePath("~/projects/n9")).toEqual({
       isBrowsing: true,
       directoryPath: "~/projects/",
-      filterQuery: "t4",
+      filterQuery: "n9",
       parentPath: "~/",
       canBrowseUp: true,
     });
@@ -104,8 +104,8 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowseTabCompletion([], "x")).toBeNull();
     // The list also shows substring and fuzzy matches; Tab completes only the typed name.
-    expect(getFilesystemBrowseTabCompletion([entry("t4code"), entry("my-t4code")], "t4")).toEqual({
-      name: "t4code",
+    expect(getFilesystemBrowseTabCompletion([entry("n9code"), entry("my-n9code")], "n9")).toEqual({
+      name: "n9code",
       isComplete: true,
     });
     expect(
@@ -114,7 +114,7 @@ describe("filesystem browse model", () => {
         "op",
       ),
     ).toEqual({ name: "Open", isComplete: false });
-    expect(getFilesystemBrowseTabCompletion([entry("t4code")], "tcd")).toBeNull();
+    expect(getFilesystemBrowseTabCompletion([entry("n9code")], "tcd")).toBeNull();
     // A decomposed and a composed name share their composed prefix.
     expect(
       getFilesystemBrowseTabCompletion([entry("e\u0301clair"), entry("\u00e9cole")], "\u00e9"),
@@ -186,7 +186,7 @@ describe("browse navigation", () => {
 });
 
 describe("browse entry filtering", () => {
-  const entries = ["my-t4code", "t4code", "cotton", "T4Code-old", ".t4", "docs"].map((name) => ({
+  const entries = ["my-n9code", "n9code", "cotton", "N9Code-old", ".n9", "docs"].map((name) => ({
     name,
     fullPath: `~/code/${name}`,
   }));
@@ -194,9 +194,9 @@ describe("browse entry filtering", () => {
     filterFilesystemBrowseEntries(entries, query).visibleEntries.map((entry) => entry.name);
 
   it("matches substrings and subsequences, best match first", () => {
-    expect(names("code")).toEqual(["t4code", "T4Code-old", "my-t4code"]);
-    expect(names("t4c")).toEqual(["t4code", "T4Code-old", "my-t4code"]);
-    expect(names("tcd")).toEqual(["t4code", "T4Code-old", "my-t4code"]);
+    expect(names("code")).toEqual(["n9code", "N9Code-old", "my-n9code"]);
+    expect(names("n9c")).toEqual(["n9code", "N9Code-old", "my-n9code"]);
+    expect(names("ncd")).toEqual(["n9code", "N9Code-old", "my-n9code"]);
     expect(names("xyz")).toEqual([]);
   });
 });

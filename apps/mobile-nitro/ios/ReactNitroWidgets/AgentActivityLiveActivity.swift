@@ -11,7 +11,7 @@ struct AgentActivityLiveActivity: Widget {
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           HStack(spacing: 5) {
-            T4MarkLogo(height: 15, color: model.tint(for: .dark, monochrome: false))
+            N9MarkLogo(height: 15, color: model.tint(for: .dark, monochrome: false))
             Text(model.allDone || context.isStale ? model.activeLabel : "\(model.activeCount)")
               .font(.system(size: 13, weight: .bold))
               .foregroundStyle(model.tint(for: .dark, monochrome: false))
@@ -35,7 +35,7 @@ struct AgentActivityLiveActivity: Widget {
           .widgetURL(model.deepLinkURL)
         }
       } compactLeading: {
-        T4MarkLogo(height: 14, color: model.tint(for: .dark, monochrome: false))
+        N9MarkLogo(height: 14, color: model.tint(for: .dark, monochrome: false))
           .widgetURL(model.deepLinkURL)
       } compactTrailing: {
         if model.showCompactGlyph {
@@ -65,7 +65,7 @@ struct AgentActivityLiveActivity: Widget {
             )
             .widgetURL(model.deepLinkURL)
         } else {
-          T4MarkLogo(height: 11, color: model.tint(for: .dark, monochrome: false))
+          N9MarkLogo(height: 11, color: model.tint(for: .dark, monochrome: false))
             .widgetURL(model.deepLinkURL)
         }
       }
@@ -264,7 +264,7 @@ private struct AgentActivityMediumBanner: View {
     VStack(alignment: .leading, spacing: 6) {
       ZStack {
         HStack(spacing: 0) {
-          T4MarkLogo(height: 13, color: .primary)
+          N9MarkLogo(height: 13, color: .primary)
           Spacer(minLength: 0)
         }
         HStack(spacing: 6) {
@@ -313,7 +313,7 @@ private struct AgentActivitySmallBanner: View {
     )
     VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 7) {
-        T4MarkLogo(height: 14, color: .primary)
+        N9MarkLogo(height: 14, color: .primary)
         Text(model.attentionRows.isEmpty ? model.activeLabel : model.summary)
           .font(.system(size: 13, weight: .bold))
           .foregroundStyle(headerColor)

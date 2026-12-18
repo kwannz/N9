@@ -26,7 +26,7 @@ function harness(answer: (url: string) => Response = (url) => new Response(url))
         write: async (chunk) => {
           chunks.push(chunk);
         },
-        close: () => `file:///cache/t4-e2ee-tunnel/${name}`,
+        close: () => `file:///cache/n9-e2ee-tunnel/${name}`,
         discard: () => {
           discarded.push(name);
           written.delete(name);
@@ -60,7 +60,7 @@ describe("makeTunnelFiles", () => {
     const url = `${PINNED}/api/assets/token/photo%20one.bin`;
     const [first, second] = await Promise.all([files.localUri(url), files.localUri(url)]);
     expect(first).toBe(second);
-    expect(first).toMatch(/^file:\/\/\/cache\/t4-e2ee-tunnel\/\d+\.png$/);
+    expect(first).toMatch(/^file:\/\/\/cache\/n9-e2ee-tunnel\/\d+\.png$/);
     expect(fetched.map((request) => request.url)).toEqual([url]);
     expect(new TextDecoder().decode(Buffer.concat([...written.values()][0]!))).toBe("png bytes");
     expect(files.isHtmlDocument(first)).toBe(false);
@@ -75,7 +75,7 @@ describe("makeTunnelFiles", () => {
         async (path, ext) => {
           const uri = await files.localUri(`${PINNED}/${path}x${ext}`);
           expect(uri).toMatch(/\.txt$/);
-          expect(files.isHtmlDocument(`${uri}#t4-theme=1`)).toBe(true);
+          expect(files.isHtmlDocument(`${uri}#n9-theme=1`)).toBe(true);
         },
       ),
     );

@@ -1,10 +1,4 @@
-export const CLIENT_NAMES = [
-  "com.n9tools.N9.SnapShot",
-  "com.n9tools.N9.Development.SnapShot",
-  // Builds from before the N9 app ID; drop once they no longer need capture.
-  "com.t4tools.T4Code.SnapShot",
-  "com.t4tools.T4Code.Development.SnapShot",
-];
+export const CLIENT_NAMES = ["com.n9tools.N9.SnapShot", "com.n9tools.N9.Development.SnapShot"];
 
 export function isWaylandSession(meta) {
   // GNOME 50 removed the X11 compositor and this API. GNOME 45–49 still need the check.

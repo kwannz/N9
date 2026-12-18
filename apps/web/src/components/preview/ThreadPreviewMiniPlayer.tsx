@@ -354,7 +354,7 @@ function MiniPlayerShell({
   const handleRef = useRef<HTMLDivElement | null>(null);
   // The player's own window: a thread pop-out is another one.
   const view = useOwnerWindow();
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- document pointerdown listener closes the open pill on an outside press
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- document pointerdown listener closes the open pill on an outside press
   useEffect(() => {
     if (!pillOpen) return;
     const dismiss = (event: PointerEvent) => {
@@ -409,7 +409,7 @@ function MiniPlayerShell({
   const endInterruptedGesture = useEffectEvent(() => {
     finishGesture();
   });
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- window blur ends a gesture whose release went to another window, and unmount ends one in progress
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- window blur ends a gesture whose release went to another window, and unmount ends one in progress
   useEffect(() => {
     view.addEventListener("blur", endInterruptedGesture);
     return () => {

@@ -15,7 +15,7 @@ export interface FrozenStaticPrefix {
 }
 
 /** 身份段是唯一始终存在的前缀内容；其余分段由绑定层按稳定输入追加。 */
-export const T4_HARNESS_IDENTITY = [
+export const N9_HARNESS_IDENTITY = [
   "<harness_identity>",
   "You are N9 Harness, a coding agent running inside N9. Work in the user's workspace and follow the instructions loaded for the files you read.",
   "</harness_identity>",
@@ -50,7 +50,7 @@ export function fnv1a64(text: string): string {
  * 之类的对象强转进来，也不会出现在输出里。
  */
 export function buildStaticPrefix(parts: StaticPrefixParts = {}): string {
-  const identity = typeof parts.identity === "string" ? parts.identity : T4_HARNESS_IDENTITY;
+  const identity = typeof parts.identity === "string" ? parts.identity : N9_HARNESS_IDENTITY;
   const blocks: string[] = [];
   for (const block of [identity, ...(parts.sections ?? [])]) {
     const trimmed = block.trim();
@@ -64,5 +64,5 @@ export function freezeStaticPrefix(parts: StaticPrefixParts = {}): FrozenStaticP
   return { text, bytes: utf8ByteLength(text), hash: fnv1a64(text) };
 }
 
-/** 默认装配的字节数；agentContextBudget.json 的 t4HarnessStaticPrefixBytes 与它相等。 */
-export const T4_HARNESS_STATIC_PREFIX_BYTES: number = utf8ByteLength(buildStaticPrefix());
+/** 默认装配的字节数；agentContextBudget.json 的 n9HarnessStaticPrefixBytes 与它相等。 */
+export const N9_HARNESS_STATIC_PREFIX_BYTES: number = utf8ByteLength(buildStaticPrefix());

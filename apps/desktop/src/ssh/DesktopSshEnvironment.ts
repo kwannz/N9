@@ -79,15 +79,15 @@ export class DesktopSshEnvironment extends Context.Service<
 >()("@n9tools/desktop/ssh/DesktopSshEnvironment") {}
 
 export interface DesktopSshEnvironmentLayerOptions {
-  readonly resolveCliRunner?: Effect.Effect<SshTunnel.RemoteT4RunnerOptions>;
+  readonly resolveCliRunner?: Effect.Effect<SshTunnel.RemoteN9RunnerOptions>;
   readonly resolveLauncherId?: Effect.Effect<string | null>;
 }
 
 export const resolveDesktopSshCliRunner = (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
   env: NodeJS.ProcessEnv,
-): SshTunnel.RemoteT4RunnerOptions => {
-  const devRemoteEntryPath = Option.getOrUndefined(environment.devRemoteT4ServerEntryPath);
+): SshTunnel.RemoteN9RunnerOptions => {
+  const devRemoteEntryPath = Option.getOrUndefined(environment.devRemoteN9ServerEntryPath);
   if (environment.isDevelopment && devRemoteEntryPath !== undefined) {
     return {
       nodeScriptPath: devRemoteEntryPath,

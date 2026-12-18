@@ -4,7 +4,7 @@ import { Atom } from "effect/reactivity";
 
 import { parseAppLink } from "../../navigation/appLinks.ts";
 import { activeNavigationRouteAtom, openAppLink } from "../../navigation/rootNavigation.ts";
-import { t4Platform } from "../../platform/native.ts";
+import { n9Platform } from "../../platform/native.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -31,7 +31,7 @@ const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(ShortcutsFil
 const encodeFile = Schema.encodeSync(Schema.fromJsonString(ShortcutsFileSchema));
 
 async function loadRecentThreadShortcuts(): Promise<ReadonlyArray<RecentThreadShortcut>> {
-  const raw = await t4Platform().readCacheFile(SHORTCUTS_FILE);
+  const raw = await n9Platform().readCacheFile(SHORTCUTS_FILE);
   if (raw === undefined) return [];
   const parsed = decodeFile(raw);
   return parsed._tag === "Some" ? parsed.value.recents : [];
@@ -40,7 +40,7 @@ async function loadRecentThreadShortcuts(): Promise<ReadonlyArray<RecentThreadSh
 async function saveRecentThreadShortcuts(
   recents: ReadonlyArray<RecentThreadShortcut>,
 ): Promise<void> {
-  await t4Platform().writeCacheFile(SHORTCUTS_FILE, encodeFile({ version: 1, recents }));
+  await n9Platform().writeCacheFile(SHORTCUTS_FILE, encodeFile({ version: 1, recents }));
 }
 
 let installedRecents: ReturnType<typeof createRecentThreadShortcuts> | null = null;
@@ -73,7 +73,7 @@ const activeThreadShortcutAtom = Atom.make((get): RecentThreadShortcut | null =>
  * publishing for both iOS and Android.
  */
 export function installAppShortcuts(): () => void {
-  const platform = t4Platform();
+  const platform = n9Platform();
   try {
     platform.setAppShortcutListener((rawHref) => {
       const href = shortcutHref(rawHref);

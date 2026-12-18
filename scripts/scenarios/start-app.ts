@@ -22,11 +22,8 @@ import { ScenarioError } from "./shell.ts";
 
 // The dev runner's web port is 5733 plus an offset. Mirror of BASE_WEB_PORT in dev-runner.ts.
 const BASE_WEB_PORT = 5733;
-// The replay agent `vp run dev` registers: free, recorded turns through the real adapter.
-const REPLAY = { instanceId: "devReplay", model: "showcase" };
-// Generated text (titles) cannot go to the replay agent: the server swaps an ACP agent for the
-// first enabled real provider, else its default, Codex. So every provider it could fall back to
-// is off and Codex is a command that only fails: no run reaches a paid model.
+// Generated text (titles) goes to the first enabled real provider, else its default, Codex. So
+// every provider is off and Codex is a command that only fails: no run reaches a paid model.
 // Mirror of TEXT_GENERATION_FALLBACK_DRIVERS in shared/serverSettings.
 const REAL_PROVIDERS = ["codex", "claudeAgent", "cursor", "muse", "pi", "opencode", "antigravity"];
 
@@ -35,9 +32,9 @@ const REAL_PROVIDERS = ["codex", "claudeAgent", "cursor", "muse", "pi", "opencod
 export const SCENARIO_LINEAR_PORT = 13_997;
 
 export const SCENARIO_MACHINE_ENV = {
-  T4CODE_ENVIRONMENT_LABEL: "Scenario",
-  T4CODE_ENVIRONMENT_MACHINE_KIND: "laptop",
-  T4CODE_LINEAR_API_URL: `http://127.0.0.1:${SCENARIO_LINEAR_PORT}/graphql`,
+  N9CODE_ENVIRONMENT_LABEL: "Scenario",
+  N9CODE_ENVIRONMENT_MACHINE_KIND: "laptop",
+  N9CODE_LINEAR_API_URL: `http://127.0.0.1:${SCENARIO_LINEAR_PORT}/graphql`,
 };
 
 const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -68,7 +65,6 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
   yield* fs.writeFileString(
     path.join(home, "userdata/settings.json"),
     yield* encodeSettings({
-      defaultModelSelection: REPLAY,
       // Process mode classifies each typed message with a text model scenarios do not have, so
       // a message would only get a classification-failed notice. A process scenario turns it on.
       processModeDefault: false,
@@ -133,7 +129,9 @@ const startApp = Effect.fn("startApp")(function* (input: {
     PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
       (yield* HostProcess.Platform) === "win32" ? ";" : ":",
     ),
-    T4CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
+    N9CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
+    // A dev server otherwise resolves bots from the checkout's n9-bots folder and writes back.
+    N9_BOTS_DIR: path.join(input.home, "n9-bots"),
     ...SCENARIO_MACHINE_ENV,
   };
   const devRunner = (mode: string, args: ReadonlyArray<string>) => [
@@ -158,15 +156,15 @@ const startApp = Effect.fn("startApp")(function* (input: {
       mode: 0o600,
     });
     const ports = ["--port", serverPort, "--dev-url", origin];
-    const webEnv = { ...env, T4CODE_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
+    const webEnv = { ...env, N9CODE_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
     const server = yield* start({
       cwd: checkout,
       command: node,
       args: devRunner("dev:server", ports),
       env: {
         ...webEnv,
-        T4CODE_DEV_ALLOWED_ORIGINS: origin,
-        T4CODE_DEV_AUTH_TOKEN: credential,
+        N9CODE_DEV_ALLOWED_ORIGINS: origin,
+        N9CODE_DEV_AUTH_TOKEN: credential,
       },
       onLine: (line) => (line.includes("pairingUrl:") ? Effect.void : Console.log(line)),
     });
@@ -190,7 +188,7 @@ const startApp = Effect.fn("startApp")(function* (input: {
       );
       return 1;
     }).pipe(
-      // oxlint-disable-next-line t4code/no-unbounded-retry -- polls until the web server binds somewhere; raced against the server and web exit codes below
+      // oxlint-disable-next-line n9code/no-unbounded-retry -- polls until the web server binds somewhere; raced against the server and web exit codes below
       Effect.retry({
         schedule: Schedule.spaced("1 second"),
         while: (error) => error._tag === "ScenarioError",
@@ -219,7 +217,7 @@ const startApp = Effect.fn("startApp")(function* (input: {
   const metro = yield* start({
     cwd: path.join(checkout, "apps/mobile"),
     command: "npx",
-    args: ["expo", "start", "--dev-client", "--scheme", "t4code-dev", "--lan", "--port", metroPort],
+    args: ["expo", "start", "--dev-client", "--scheme", "n9code-dev", "--lan", "--port", metroPort],
     env: {
       ...env,
       APP_VARIANT: "development",
@@ -241,7 +239,7 @@ const command = Command.make(
         "web: server and Vite. mobile: server on every interface and Metro.",
       ),
     ),
-    home: Argument.String("t4-home").pipe(Argument.withDescription("N9 home to recreate.")),
+    home: Argument.String("n9-home").pipe(Argument.withDescription("N9 home to recreate.")),
     ports: Argument.String("port").pipe(
       Argument.withDescription(
         "web: <host> <web-port>. mobile: <server-port> <metro-port> <host>.",

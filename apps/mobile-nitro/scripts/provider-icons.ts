@@ -6,7 +6,11 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { openRouterIcon, providerClients } from "@n9tools/client-runtime/provider-clients";
+import {
+  gatewayAccountIcons,
+  openRouterIcon,
+  providerClients,
+} from "@n9tools/client-runtime/provider-clients";
 
 type Icon = {
   readonly viewBox: string;
@@ -50,6 +54,8 @@ const icons = new Map<string, Icon>([
   ["codex", OPENAI],
   ["claudeAgent", CLAUDE],
   ["openrouter", openRouterIcon],
+  ["noexp", gatewayAccountIcons.noexp],
+  ["berserk", gatewayAccountIcons.berserk],
 ]);
 for (const client of providerClients.definitions) {
   if (client.icon && !icons.has(client.driverKind)) icons.set(client.driverKind, client.icon);

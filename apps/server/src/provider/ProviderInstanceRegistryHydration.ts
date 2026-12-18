@@ -88,44 +88,26 @@ export const deriveProviderInstanceConfigMap = (
 
 const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
-/**
- * Dev servers run from source keep a free ACP agent that replays recorded turns, so UI checks
- * need no paid model. Bundled servers, such as desktop dev, have no agent script and skip it.
- */
-const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedDevReplayInstance")(
-  function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    if (config.devUrl === undefined) return;
-    const path = yield* Path.Path;
-    const agentPath = yield* path.fromFileUrl(
-      new URL("../../scripts/dev-replay-agent.ts", import.meta.url),
-    );
-    if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
-    const commandPath = yield* HostProcess.ExecutablePath;
-    const serverSettings = yield* Settings.ServerSettingsService;
-    const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
-    const existingConfig = existing?.config as Record<string, unknown> | undefined;
-    // Rewritten only when stale: the node and checkout paths can move.
-    if (
-      existingConfig?.commandPath === commandPath &&
-      (existingConfig.commandArgs as ReadonlyArray<unknown> | undefined)?.[0] === agentPath
-    ) {
-      return;
-    }
-    // Keeps user edits, such as turning the provider off.
-    const instance: ProviderInstanceConfig = {
-      displayName: "Replay (dev)",
-      ...existing,
-      driver: ProviderDriverKind.make("acpRegistry"),
-      config: { ...existingConfig, source: "local", commandPath, commandArgs: [agentPath] },
-    };
-    yield* serverSettings.updateProviderInstance({
-      operation: "upsert",
-      instanceId: DEV_REPLAY_INSTANCE_ID,
-      instance,
-    });
-  },
-);
+// Dev servers used to seed a "Replay (dev)" instance whose agent script no longer exists.
+const removeSeededDevReplayInstance = Effect.fn(
+  "ProviderInstanceRegistryHydration.removeSeededDevReplayInstance",
+)(function* () {
+  const serverSettings = yield* Settings.ServerSettingsService;
+  const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
+  const script = (existing?.config as { commandArgs?: ReadonlyArray<unknown> } | undefined)
+    ?.commandArgs?.[0];
+  if (
+    existing?.driver !== "acpRegistry" ||
+    typeof script !== "string" ||
+    !script.endsWith("dev-replay-agent.ts")
+  ) {
+    return;
+  }
+  yield* serverSettings.updateProviderInstance({
+    operation: "remove",
+    instanceId: DEV_REPLAY_INSTANCE_ID,
+  });
+});
 
 // A label is display-only, so only kind and config can change what a vault returns.
 const vaultConfigs = (settings: ServerSettings) =>
@@ -144,8 +126,8 @@ export const layerSettingsWatcher = (
       const mutator = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
       const serverSettings = yield* Settings.ServerSettingsService;
       let secretProviders = initialSettings && vaultConfigs(initialSettings);
-      let t4HarnessEnabled = initialSettings?.t4HarnessEnabled === true;
-      const t4Driver = ProviderDriverKind.make("t4");
+      let n9HarnessEnabled = initialSettings?.n9HarnessEnabled === true;
+      const n9Driver = ProviderDriverKind.make("n9");
       yield* settingsChanges.pipe(
         Stream.runForEach(() =>
           // The subscription predates the seed read, so a queued change can be
@@ -155,14 +137,14 @@ export const layerSettingsWatcher = (
               Effect.gen(function* () {
                 const configMap = deriveProviderInstanceConfigMap(current);
                 yield* mutator.reconcile(configMap);
-                // 运行期切换 Labs 开关必须让 t4 实例重新读取开关并重探测快照，而不是等重启。
-                const nextT4HarnessEnabled = current.t4HarnessEnabled === true;
-                if (nextT4HarnessEnabled !== t4HarnessEnabled) {
-                  t4HarnessEnabled = nextT4HarnessEnabled;
-                  const t4InstanceIds = Object.entries(configMap)
-                    .filter(([, instance]) => instance.driver === t4Driver)
+                // 运行期切换 Labs 开关必须让 n9 实例重新读取开关并重探测快照，而不是等重启。
+                const nextN9HarnessEnabled = current.n9HarnessEnabled === true;
+                if (nextN9HarnessEnabled !== n9HarnessEnabled) {
+                  n9HarnessEnabled = nextN9HarnessEnabled;
+                  const n9InstanceIds = Object.entries(configMap)
+                    .filter(([, instance]) => instance.driver === n9Driver)
                     .map(([rawInstanceId]) => ProviderInstanceId.make(rawInstanceId));
-                  if (t4InstanceIds.length > 0) yield* mutator.rebuild(t4InstanceIds);
+                  if (n9InstanceIds.length > 0) yield* mutator.rebuild(n9InstanceIds);
                 }
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.
@@ -191,8 +173,10 @@ export const layer: Layer.Layer<
 > = Layer.unwrap(
   Effect.gen(function* () {
     const serverSettings = yield* Settings.ServerSettingsService;
-    yield* seedDevReplayInstance().pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Dev replay agent unavailable", cause)),
+    yield* removeSeededDevReplayInstance().pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not remove the dev replay instance", cause),
+      ),
     );
     // Subscribe before the seed read so saves during registry construction are queued.
     const settingsChanges = yield* serverSettings.subscribeChanges;

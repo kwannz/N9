@@ -22,8 +22,8 @@ import {
   RelayMobileRegistrationScope,
   type RelayOkResponse,
   type RelayPublicClientId,
-  type RelayT4ChatLinkRequestResponse,
-  type RelayT4ChatLinkResponse,
+  type RelayN9ChatLinkRequestResponse,
+  type RelayN9ChatLinkResponse,
   RelayRegisterDeviceEndpoint,
   RelayAgentActivitySnapshotEndpoint,
   RelayRegisterLiveActivityEndpoint,
@@ -108,9 +108,9 @@ export const ManagedRelayRequestAction = Schema.Literals([
   "unregister relay mobile device",
   "register relay live activity",
   "read relay agent activity snapshot",
-  "read linked T4 Chat account",
-  "start T4 Chat linking",
-  "unlink T4 Chat account",
+  "read linked N9 Chat account",
+  "start N9 Chat linking",
+  "unlink N9 Chat account",
   "list relay host requests",
   "approve relay host request",
   "reject relay host request",
@@ -130,9 +130,9 @@ export const ManagedRelayRequestActivity = Schema.Literals([
   "Relay mobile device unregistration",
   "Relay Live Activity registration",
   "Relay agent activity snapshot",
-  "Relay T4 Chat link lookup",
-  "Relay T4 Chat link request",
-  "Relay T4 Chat unlinking",
+  "Relay N9 Chat link lookup",
+  "Relay N9 Chat link request",
+  "Relay N9 Chat unlinking",
   "Relay host request listing",
   "Relay host request approval",
   "Relay host request rejection",
@@ -152,9 +152,9 @@ const REQUEST_TIMED_OUT_TEXT: Record<ManagedRelayRequestActivity, string> = {
   "Relay mobile device unregistration": msg("Relay mobile device unregistration timed out."),
   "Relay Live Activity registration": msg("Relay Live Activity registration timed out."),
   "Relay agent activity snapshot": msg("Relay agent activity snapshot timed out."),
-  "Relay T4 Chat link lookup": msg("Relay T4 Chat link lookup timed out."),
-  "Relay T4 Chat link request": msg("Relay T4 Chat link request timed out."),
-  "Relay T4 Chat unlinking": msg("Relay T4 Chat unlinking timed out."),
+  "Relay N9 Chat link lookup": msg("Relay N9 Chat link lookup timed out."),
+  "Relay N9 Chat link request": msg("Relay N9 Chat link request timed out."),
+  "Relay N9 Chat unlinking": msg("Relay N9 Chat unlinking timed out."),
   "Relay host request listing": msg("Loading machine requests timed out."),
   "Relay host request approval": msg("Adding the machine timed out."),
   "Relay host request rejection": msg("Rejecting the machine timed out."),
@@ -244,17 +244,17 @@ const REQUEST_FAILED_TEXT: Record<
     failed: msg("Could not read relay agent activity snapshot."),
     failedWithDetail: msg("Could not read relay agent activity snapshot:"),
   },
-  "read linked T4 Chat account": {
-    failed: msg("Could not read linked T4 Chat account."),
-    failedWithDetail: msg("Could not read linked T4 Chat account:"),
+  "read linked N9 Chat account": {
+    failed: msg("Could not read linked N9 Chat account."),
+    failedWithDetail: msg("Could not read linked N9 Chat account:"),
   },
-  "start T4 Chat linking": {
-    failed: msg("Could not start T4 Chat linking."),
-    failedWithDetail: msg("Could not start T4 Chat linking:"),
+  "start N9 Chat linking": {
+    failed: msg("Could not start N9 Chat linking."),
+    failedWithDetail: msg("Could not start N9 Chat linking:"),
   },
-  "unlink T4 Chat account": {
-    failed: msg("Could not unlink T4 Chat account."),
-    failedWithDetail: msg("Could not unlink T4 Chat account:"),
+  "unlink N9 Chat account": {
+    failed: msg("Could not unlink N9 Chat account."),
+    failedWithDetail: msg("Could not unlink N9 Chat account:"),
   },
   "list relay host requests": {
     failed: msg("Could not load machine requests."),
@@ -422,9 +422,9 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
-    readonly getT4ChatLink: (input: {
+    readonly getN9ChatLink: (input: {
       readonly clerkToken: string;
-    }) => Effect.Effect<RelayT4ChatLinkResponse, ManagedRelayClientError>;
+    }) => Effect.Effect<RelayN9ChatLinkResponse, ManagedRelayClientError>;
     /** Pending and approved requests addressed to the signed-in account. */
     readonly listHostRequests: (input: {
       readonly clerkToken: string;
@@ -439,10 +439,10 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly requestId: RelayHostRequestId;
     }) => Effect.Effect<RelayHostRequest, ManagedRelayClientError>;
-    readonly createT4ChatLinkRequest: (input: {
+    readonly createN9ChatLinkRequest: (input: {
       readonly clerkToken: string;
-    }) => Effect.Effect<RelayT4ChatLinkRequestResponse, ManagedRelayClientError>;
-    readonly unlinkT4Chat: (input: {
+    }) => Effect.Effect<RelayN9ChatLinkRequestResponse, ManagedRelayClientError>;
+    readonly unlinkN9Chat: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly getEnvironmentStatus: (input: {
@@ -603,12 +603,12 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     ),
     linkEnvironment: unavailable("clientRuntime.managedRelay.linkEnvironment"),
     unlinkEnvironment: unavailable("clientRuntime.managedRelay.unlinkEnvironment"),
-    getT4ChatLink: unavailable("clientRuntime.managedRelay.getT4ChatLink"),
+    getN9ChatLink: unavailable("clientRuntime.managedRelay.getN9ChatLink"),
     listHostRequests: unavailable("clientRuntime.managedRelay.listHostRequests"),
     approveHostRequest: unavailable("clientRuntime.managedRelay.approveHostRequest"),
     rejectHostRequest: unavailable("clientRuntime.managedRelay.rejectHostRequest"),
-    createT4ChatLinkRequest: unavailable("clientRuntime.managedRelay.createT4ChatLinkRequest"),
-    unlinkT4Chat: unavailable("clientRuntime.managedRelay.unlinkT4Chat"),
+    createN9ChatLinkRequest: unavailable("clientRuntime.managedRelay.createN9ChatLinkRequest"),
+    unlinkN9Chat: unavailable("clientRuntime.managedRelay.unlinkN9Chat"),
     getEnvironmentStatus: unavailable("clientRuntime.managedRelay.getEnvironmentStatus"),
     connectEnvironment: unavailable("clientRuntime.managedRelay.connectEnvironment"),
     registerDevice: unavailable("clientRuntime.managedRelay.registerDevice"),
@@ -1018,40 +1018,40 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       Effect.withSpan("clientRuntime.managedRelay.rejectHostRequest"),
       withRelayClientTracing,
     ),
-    getT4ChatLink: Effect.fnUntraced(
+    getN9ChatLink: Effect.fnUntraced(
       function* (input) {
         return yield* client.client
-          .getT4ChatLink({ headers: bearerHeaders(input.clerkToken) })
+          .getN9ChatLink({ headers: bearerHeaders(input.clerkToken) })
           .pipe(
-            Effect.mapError(relayRequestError("read linked T4 Chat account")),
-            timeoutRelayRequest("Relay T4 Chat link lookup"),
+            Effect.mapError(relayRequestError("read linked N9 Chat account")),
+            timeoutRelayRequest("Relay N9 Chat link lookup"),
           );
       },
-      Effect.withSpan("clientRuntime.managedRelay.getT4ChatLink"),
+      Effect.withSpan("clientRuntime.managedRelay.getN9ChatLink"),
       withRelayClientTracing,
     ),
-    createT4ChatLinkRequest: Effect.fnUntraced(
+    createN9ChatLinkRequest: Effect.fnUntraced(
       function* (input) {
         return yield* client.client
-          .createT4ChatLinkRequest({ headers: bearerHeaders(input.clerkToken) })
+          .createN9ChatLinkRequest({ headers: bearerHeaders(input.clerkToken) })
           .pipe(
-            Effect.mapError(relayRequestError("start T4 Chat linking")),
-            timeoutRelayRequest("Relay T4 Chat link request"),
+            Effect.mapError(relayRequestError("start N9 Chat linking")),
+            timeoutRelayRequest("Relay N9 Chat link request"),
           );
       },
-      Effect.withSpan("clientRuntime.managedRelay.createT4ChatLinkRequest"),
+      Effect.withSpan("clientRuntime.managedRelay.createN9ChatLinkRequest"),
       withRelayClientTracing,
     ),
-    unlinkT4Chat: Effect.fnUntraced(
+    unlinkN9Chat: Effect.fnUntraced(
       function* (input) {
         return yield* client.client
-          .unlinkT4Chat({ headers: bearerHeaders(input.clerkToken) })
+          .unlinkN9Chat({ headers: bearerHeaders(input.clerkToken) })
           .pipe(
-            Effect.mapError(relayRequestError("unlink T4 Chat account")),
-            timeoutRelayRequest("Relay T4 Chat unlinking"),
+            Effect.mapError(relayRequestError("unlink N9 Chat account")),
+            timeoutRelayRequest("Relay N9 Chat unlinking"),
           );
       },
-      Effect.withSpan("clientRuntime.managedRelay.unlinkT4Chat"),
+      Effect.withSpan("clientRuntime.managedRelay.unlinkN9Chat"),
       withRelayClientTracing,
     ),
     getEnvironmentStatus: Effect.fnUntraced(

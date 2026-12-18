@@ -255,7 +255,7 @@ it.effect(
     return Effect.gen(function* () {
       // A route that shares the port with this server's stays, as does one to another loopback
       // address on the same port; a TCP forward here goes too.
-      for (const mount of ["/t4", "/"]) {
+      for (const mount of ["/n9", "/"]) {
         const web: Web = {
           "box.tailnet.ts.net:443": {
             [mount]: "http://127.0.0.1:3773",
@@ -329,8 +329,8 @@ it.effect(
             },
           },
           Services: {
-            "svc:t4": {
-              Web: { "t4:443": { Handlers: { "/t4": { Proxy: "http://127.0.0.1:3773" } } } },
+            "svc:n9": {
+              Web: { "n9:443": { Handlers: { "/n9": { Proxy: "http://127.0.0.1:3773" } } } },
             },
           },
         }),
@@ -342,7 +342,7 @@ it.effect(
       assert.include(owned.message, 'stop the "tailscale serve" command that runs it');
       assert.include(
         owned.message,
-        '"tailscale serve --service=svc:t4 --https=443 --set-path=/t4 off"',
+        '"tailscale serve --service=svc:n9 --https=443 --set-path=/n9 off"',
       );
       // An answer that cannot be read might hide a mapping, so the server does not start.
       const dialFailure = (reason: string) =>

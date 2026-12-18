@@ -14,7 +14,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as T4ProjectFileLoader from "../project/T4ProjectFileLoader.ts";
+import * as N9ProjectFileLoader from "../project/N9ProjectFileLoader.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
@@ -30,7 +30,7 @@ import * as RuntimeLayer from "./runtimeLayer.ts";
 
 const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
   Layer.provide(RepositoryIdentityResolver.layer),
-  Layer.provide(ProjectFaviconResolver.layer.pipe(Layer.provide(T4ProjectFileLoader.layer))),
+  Layer.provide(ProjectFaviconResolver.layer.pipe(Layer.provide(N9ProjectFileLoader.layer))),
   Layer.provideMerge(WorkspacePaths.layer),
 );
 const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
@@ -282,7 +282,7 @@ it.effect(
             scenario,
           );
         }
-        assert.equal(yield* branchConfig("t4-merge-base"), expected.base, scenario);
+        assert.equal(yield* branchConfig("n9-merge-base"), expected.base, scenario);
       }
     }).pipe(Effect.provide(layerTest)),
 );

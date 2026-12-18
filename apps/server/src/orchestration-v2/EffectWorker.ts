@@ -98,7 +98,7 @@ export interface OrchestrationEffectExecutorV2Shape {
 export class OrchestrationEffectExecutorV2 extends Context.Service<
   OrchestrationEffectExecutorV2,
   OrchestrationEffectExecutorV2Shape
->()("t4/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
+>()("n9/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
 
 export const layerExecutor: Layer.Layer<
   OrchestrationEffectExecutorV2,
@@ -861,7 +861,7 @@ const isLockTimeout = (error: EffectOutbox.EffectOutboxError) =>
 const lockRetrySchedule = Schedule.spaced(Duration.millis(100));
 const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOutboxError>) =>
   Effect.interruptible(
-    // oxlint-disable-next-line t4code/no-unbounded-retry -- an unsettled row blocks its thread until restart, so this waits out the lock
+    // oxlint-disable-next-line n9code/no-unbounded-retry -- an unsettled row blocks its thread until restart, so this waits out the lock
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
@@ -882,7 +882,7 @@ export interface OrchestrationEffectWorkerV2Shape {
 export class OrchestrationEffectWorkerV2 extends Context.Service<
   OrchestrationEffectWorkerV2,
   OrchestrationEffectWorkerV2Shape
->()("t4/orchestration-v2/EffectWorker/OrchestrationEffectWorkerV2") {}
+>()("n9/orchestration-v2/EffectWorker/OrchestrationEffectWorkerV2") {}
 
 export interface OrchestrationEffectWorkerOptions {
   readonly workerId?: string;
@@ -890,7 +890,7 @@ export interface OrchestrationEffectWorkerOptions {
 }
 
 const CurrentWorkerSlot = Context.Reference<number | undefined>(
-  "t4/orchestration-v2/EffectWorker/CurrentWorkerSlot",
+  "n9/orchestration-v2/EffectWorker/CurrentWorkerSlot",
   { defaultValue: () => undefined },
 );
 

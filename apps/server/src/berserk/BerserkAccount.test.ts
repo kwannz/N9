@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   type BerserkLoginInput,
+  isBerserkInstanceId,
   normalizeBerserkGatewayOrigin,
   ProviderDriverKind,
   type ProviderInstanceConfig,
@@ -67,15 +68,15 @@ describe("buildBerserkInstances", () => {
         // talks to `<origin>/anthropic`; the other two use `/v1`.
         assert.deepEqual(
           plan.map(([id]) => id),
-          [BERSERK_INSTANCE_IDS.t4, BERSERK_INSTANCE_IDS.codex, BERSERK_INSTANCE_IDS.claude],
+          [BERSERK_INSTANCE_IDS.n9, BERSERK_INSTANCE_IDS.codex, BERSERK_INSTANCE_IDS.claude],
         );
         assert.deepEqual(buildBerserkInstances(access), plan);
-        const [[, t4], [, codex], [, claude]] = plan as [
+        const [[, n9], [, codex], [, claude]] = plan as [
           [ProviderInstanceId, ProviderInstanceConfig],
           [ProviderInstanceId, ProviderInstanceConfig],
           [ProviderInstanceId, ProviderInstanceConfig],
         ];
-        for (const instance of [t4, codex]) {
+        for (const instance of [n9, codex]) {
           assert.notInclude(JSON.stringify(instance).toLowerCase(), "anthropic");
         }
         assert.equal(claude.driver, ProviderDriverKind.make("claudeAgent"));
@@ -88,17 +89,17 @@ describe("buildBerserkInstances", () => {
         );
         assert.deepEqual(
           (claude.config as { customModels: unknown }).customModels,
-          (t4.config as { customModels: unknown }).customModels,
+          (n9.config as { customModels: unknown }).customModels,
         );
         assert.equal(envOf(codex).get("OPENAI_BASE_URL"), `${access.origin}/v1`);
         assert.deepEqual(
-          { ...(t4.config as object) },
+          { ...(n9.config as object) },
           {
             binaryPath: "pi",
             protocol: "openai-chat",
             baseUrl: `${access.origin}/v1`,
             apiKey: access.apiKey,
-            customModels: (t4.config as { customModels: unknown }).customModels,
+            customModels: (n9.config as { customModels: unknown }).customModels,
           },
         );
         for (const [, instance] of plan) {
@@ -396,7 +397,7 @@ const input = (overrides: Partial<BerserkLoginInput> = {}): BerserkLoginInput =>
 });
 
 const berserkIds = (instances: Readonly<Record<string, unknown>>) =>
-  Object.keys(instances).filter((id) => id.startsWith("berserk-"));
+  Object.keys(instances).filter((id) => isBerserkInstanceId(id));
 
 // Throwaway self-signed test root (no private key kept); only its parseability matters here.
 const TEST_CA = `-----BEGIN CERTIFICATE-----
@@ -427,7 +428,7 @@ describe("BerserkAccount", () => {
         gatewayOrigin: ORIGIN,
         models: [MODEL],
         instances: [
-          { instanceId: BERSERK_INSTANCE_IDS.t4, driver: ProviderDriverKind.make("t4") },
+          { instanceId: BERSERK_INSTANCE_IDS.n9, driver: ProviderDriverKind.make("n9") },
           { instanceId: BERSERK_INSTANCE_IDS.codex, driver: ProviderDriverKind.make("codex") },
           {
             instanceId: BERSERK_INSTANCE_IDS.claude,
@@ -437,7 +438,7 @@ describe("BerserkAccount", () => {
       });
       assert.equal(gateway.created(), 0);
       assert.include(JSON.stringify(settings.providerInstances), "sk-reused");
-      assert.isTrue(settings.providerInstances[BERSERK_INSTANCE_IDS.t4]?.enabled);
+      assert.isTrue(settings.providerInstances[BERSERK_INSTANCE_IDS.n9]?.enabled);
       const logout = gateway.recorded.find((request) => request.path === "/api/v1/auth/logout");
       assert.equal(logout?.authorization, `Bearer ${JWT}`);
       assert.deepEqual(logout?.body, { refresh_token: REFRESH });
@@ -736,7 +737,7 @@ describe("BerserkAccount", () => {
           const service = yield* ServerSettings.ServerSettingsService;
           const withCa = (yield* service.getSettings).providerInstances;
           assert.equal(
-            envOf(withCa[BERSERK_INSTANCE_IDS.t4]!).get("NODE_EXTRA_CA_CERTS"),
+            envOf(withCa[BERSERK_INSTANCE_IDS.n9]!).get("NODE_EXTRA_CA_CERTS"),
             caFilePath,
           );
           assert.equal(
@@ -751,7 +752,7 @@ describe("BerserkAccount", () => {
           assert.isTrue(yield* fs.exists(caFilePath));
           const kept = (yield* service.getSettings).providerInstances;
           assert.equal(
-            envOf(kept[BERSERK_INSTANCE_IDS.t4]!).get("NODE_EXTRA_CA_CERTS"),
+            envOf(kept[BERSERK_INSTANCE_IDS.n9]!).get("NODE_EXTRA_CA_CERTS"),
             caFilePath,
           );
           yield* account.login(input({ caCertificate: "" }));
@@ -760,7 +761,7 @@ describe("BerserkAccount", () => {
           yield* account.login(input({ caCertificate: TEST_CA }));
           yield* account.login(input({ gatewayOrigin: "https://other.test" }));
           yield* account.login(input());
-          const moved = (yield* service.getSettings).providerInstances[BERSERK_INSTANCE_IDS.t4];
+          const moved = (yield* service.getSettings).providerInstances[BERSERK_INSTANCE_IDS.n9];
           assert.equal(
             (moved?.config as { baseUrl?: string } | undefined)?.baseUrl,
             "https://other.test/v1",

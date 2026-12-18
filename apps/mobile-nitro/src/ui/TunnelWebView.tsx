@@ -2,7 +2,7 @@ import {
   TunnelWebView as NativeTunnelWebView,
   type TunnelLoadError,
   type TunnelNavigation,
-} from "app-t4uikit";
+} from "app-n9uikit";
 import type { EnvironmentId } from "@n9tools/contracts";
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
@@ -63,7 +63,7 @@ export interface TunnelLoadFailure {
 }
 
 /**
- * apps/mobile's TunnelWebView (Modules/T4UIKit/src/TunnelWebView.nitro.ts): a native webview whose
+ * apps/mobile's TunnelWebView (Modules/N9UIKit/src/TunnelWebView.nitro.ts): a native webview whose
  * localhost is the environment's loopback, reached through its preview tunnel. Remount it with a
  * `key` for another environment.
  */

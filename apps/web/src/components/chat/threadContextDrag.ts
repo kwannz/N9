@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from 
 
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
-export const THREAD_CONTEXT_DROP_EVENT = "t4-thread-context-drop";
+export const THREAD_CONTEXT_DROP_EVENT = "n9-thread-context-drop";
 
 export function useThreadContextDrop(
   targetRef: RefObject<EventTarget | null>,
@@ -12,7 +12,7 @@ export function useThreadContextDrop(
   onDrop: (refs: ReadonlyArray<ThreadContextDropRef>, isActive: () => boolean) => void,
 ) {
   const handleDrop = useEffectEvent(onDrop);
-  // oxlint-disable-next-line t4code/no-unreasoned-state-sync -- subscribes the target element to thread-context drop events and marks old drops inactive
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes the target element to thread-context drop events and marks old drops inactive
   useEffect(() => {
     const target = targetRef.current;
     if (!target) return;

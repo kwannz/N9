@@ -658,7 +658,7 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
     {
       runId: RunId.make("run-1"),
       checkpointTurnCount: 1,
-      checkpointRef: CheckpointRef.make("refs/t4/root-1"),
+      checkpointRef: CheckpointRef.make("refs/n9/root-1"),
       status: "ready",
       files: [],
       assistantMessageId: null,

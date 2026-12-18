@@ -13,6 +13,7 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  GATEWAY_ACCOUNT_IDS,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderAuthResponse,
@@ -41,7 +42,7 @@ import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { BerserkAccountSection } from "./BerserkAccountSection.tsx";
-import { NoexpAccountSection } from "./NoexpAccountSection.tsx";
+import { GatewayAccountSection } from "./NoexpAccountSection.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();
@@ -102,7 +103,9 @@ function EnvironmentProviders(props: {
     <>
       <LocalAgentsDetected target={props.target} />
       <ProviderInstanceSwitches target={props.target} providers={props.providers} />
-      <NoexpAccountSection target={props.target} />
+      {GATEWAY_ACCOUNT_IDS.map((gateway) => (
+        <GatewayAccountSection key={gateway} target={props.target} gateway={gateway} />
+      ))}
       <BerserkAccountSection target={props.target} />
       <GroupedSection title={props.target.label}>
         {accounts.map((provider) => (

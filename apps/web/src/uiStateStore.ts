@@ -4,14 +4,14 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@n9tools/client-runtime/state/projects";
 
-export const PERSISTED_STATE_KEY = "t4code:ui-state:v1";
+export const PERSISTED_STATE_KEY = "n9code:ui-state:v1";
 const LEGACY_PERSISTED_STATE_KEYS = [
-  "t4code:renderer-state:v8",
-  "t4code:renderer-state:v7",
-  "t4code:renderer-state:v6",
-  "t4code:renderer-state:v5",
-  "t4code:renderer-state:v4",
-  "t4code:renderer-state:v3",
+  "n9code:renderer-state:v8",
+  "n9code:renderer-state:v7",
+  "n9code:renderer-state:v6",
+  "n9code:renderer-state:v5",
+  "n9code:renderer-state:v4",
+  "n9code:renderer-state:v3",
   "codething:renderer-state:v4",
   "codething:renderer-state:v3",
   "codething:renderer-state:v2",

@@ -435,7 +435,7 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
     loopStart: send("Runtime.evaluate", {
       awaitPromise: true,
       expression: `(async () => {
-        const bench = (globalThis.__t4ServerMetrics ??= (() => {
+        const bench = (globalThis.__n9ServerMetrics ??= (() => {
           const { monitorEventLoopDelay, PerformanceObserver } = process.getBuiltinModule("node:perf_hooks");
           const state = { delay: monitorEventLoopDelay({ resolution: ${LOOP_RESOLUTION_MS} }), gcCount: 0, gcMs: 0 };
           state.count = (entries) => {
@@ -457,7 +457,7 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
     loopRead: send("Runtime.evaluate", {
       awaitPromise: true,
       expression: `(async () => {
-        const bench = globalThis.__t4ServerMetrics;
+        const bench = globalThis.__n9ServerMetrics;
         bench.delay.disable();
         await new Promise((resolve) => setImmediate(resolve));
         await new Promise((resolve) => setImmediate(resolve));
@@ -480,7 +480,7 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
     // Off-heap and touched, so it adds RSS (and page tables to copy on fork) but no GC work.
     ballast: (mb: number) =>
       send("Runtime.evaluate", {
-        expression: `globalThis.__t4ServerMetricsBallast = Array.from({ length: ${mb} }, () => new Uint8Array(1 << 20).fill(1)), 0`,
+        expression: `globalThis.__n9ServerMetricsBallast = Array.from({ length: ${mb} }, () => new Uint8Array(1 << 20).fill(1)), 0`,
       }).pipe(Effect.asVoid),
     heapAfterGc: Effect.gen(function* () {
       yield* send("HeapProfiler.collectGarbage");
@@ -663,7 +663,7 @@ const seedBaseDir = Effect.fn("serverMetrics.seedBaseDir")(function* (
       pathRewrites(prefix, path.join(gone, `root-${index}`)).map(([from, to], spelling) => ({
         from,
         to,
-        marker: `«t4-bench-gone-${index}-${spelling}»`,
+        marker: `«n9-bench-gone-${index}-${spelling}»`,
       })),
     );
     for (const { table, column } of columns) {
@@ -741,7 +741,7 @@ const prepareSeed = Effect.fn("serverMetrics.prepareSeed")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const node = yield* HostProcess.ExecutablePath;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t4-server-metrics-seed-" });
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-server-metrics-seed-" });
   yield* Console.error(`seeding ${checkout} from the real database (read-only)...`);
   // Its output names the kept projects, so it stays out of ours.
   const seeded = yield* run(
@@ -787,7 +787,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     // Loose refs on purpose: the soak writes them as files, which a reftable store would ignore.
     ["-c", "init.defaultRefFormat=files", "init", "-q", "-b", "main"],
     ["add", "."],
-    ["-c", "user.email=bench@t4.codes", "-c", "user.name=bench", "commit", "-qm", "init"],
+    ["-c", "user.email=bench@n9.codes", "-c", "user.name=bench", "commit", "-qm", "init"],
   ]) {
     yield* run("git", args, { cwd: project });
   }
@@ -807,7 +807,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
   );
   const dropped = new Set([
     "ANTHROPIC_AUTH_TOKEN",
-    "T4CODE_HOME",
+    "N9CODE_HOME",
     "CLAUDE_CONFIG_DIR",
     ...(environment.noAgentScope ? ["XDG_RUNTIME_DIR"] : []),
   ]);
@@ -823,7 +823,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     ANTHROPIC_API_KEY: "sk-bench",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     OTEL_SDK_DISABLED: "true",
-    T4CODE_DEV_SEED: "0",
+    N9CODE_DEV_SEED: "0",
     ...options.forge?.env,
   };
   const port = yield* freePort;
@@ -1629,7 +1629,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
   const platform = yield* HostProcess.Platform;
   const path = yield* Path.Path;
   const machine = yield* watchMachine;
-  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t4-server-metrics-" });
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-server-metrics-" });
   const api = yield* serveFakeAnthropic();
   const environment: Environment = {
     home,

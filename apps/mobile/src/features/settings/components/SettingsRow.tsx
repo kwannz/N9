@@ -1,5 +1,5 @@
 import { CommonActions, useNavigation, useRoute } from "@react-navigation/native";
-import { use, type ComponentProps } from "react";
+import { use, type ComponentProps, type ReactNode } from "react";
 import { Platform } from "react-native";
 
 import { ListRow } from "../../../components/ui/ListRow";
@@ -12,7 +12,9 @@ import { openSettings } from "../settings-navigation";
 
 export function SettingsRow(props: {
   readonly disabled?: boolean;
-  readonly icon: ComponentProps<typeof ListRow>["icon"];
+  readonly icon?: ComponentProps<typeof ListRow>["icon"];
+  readonly leading?: ReactNode;
+  readonly meta?: ReactNode;
   readonly label: string;
   readonly value?: string;
   readonly valuePosition?: "below" | "trailing";
@@ -28,6 +30,8 @@ export function SettingsRow(props: {
     (props.valuePosition === undefined && Platform.OS === "android");
   const content = {
     icon: props.icon,
+    leading: props.leading,
+    meta: props.meta,
     label: props.label,
     description: valueBelow ? props.value : undefined,
     detail: valueBelow ? undefined : props.value,

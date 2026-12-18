@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["N9VoiceTranscriptionModule"],
+    "podspecPath": "ios/N9VoiceTranscription.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.n9voicetranscription.N9VoiceTranscriptionModule"]
+  }
+}

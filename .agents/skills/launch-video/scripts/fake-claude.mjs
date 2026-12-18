@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in `claude` CLI for staged launch videos: T4's real Claude provider runs it, and it
+// A stand-in `claude` CLI for staged launch videos: N9's real Claude provider runs it, and it
 // plays the scripted turns in FAKE_CLAUDE_SCRIPT over the Agent SDK's stream-json protocol.
 // Script format: see the launch-video SKILL.md. FAKE_CLAUDE_LOG records every line.
 import * as NodeChildProcess from "node:child_process";
@@ -62,7 +62,7 @@ const argValue = (name) => {
   return i === -1 ? undefined : process.argv[i + 1];
 };
 
-// `-p --json-schema` is T4's text generation (titles, commit messages, branch names). It answers
+// `-p --json-schema` is N9's text generation (titles, commit messages, branch names). It answers
 // with the first `{ match, json }` turn whose regex matches the schema plus the prompt.
 if (process.argv.includes("-p")) {
   const schema = argValue("--json-schema") ?? "";
@@ -210,10 +210,10 @@ const serverStatuses = () => [
   ...[...signInServers.values()].map(({ name, status }) => ({ name, status, scope: "user" })),
 ];
 
-// One MCP tools/call over streamable HTTP against the server T4 registered.
+// One MCP tools/call over streamable HTTP against the server N9 registered.
 async function callTool(name, args) {
   const [serverName, server] = Object.entries(mcpServers).find(([, s]) => s.url) ?? [];
-  if (!server) return { serverName: "t4-code", text: `No MCP server for ${name}` };
+  if (!server) return { serverName: "n9-code", text: `No MCP server for ${name}` };
   let session;
   const post = async (body) => {
     const response = await fetch(server.url, {
@@ -292,9 +292,9 @@ async function playTurn(prompt) {
   try {
     for (const raw of turn.steps) {
       const filled = fill(raw, local);
-      // `submit` hands a workflow agent step its typed result through T4's own MCP.
+      // `submit` hands a workflow agent step its typed result through N9's own MCP.
       const step = filled.submit
-        ? { ...filled, tool: "t4_submit_output", input: { json: JSON.stringify(filled.submit) } }
+        ? { ...filled, tool: "n9_submit_output", input: { json: JSON.stringify(filled.submit) } }
         : filled;
       if (step.wait) await sleep(step.wait);
       if (step.think) await streamText(step.think, "thinking");
@@ -334,8 +334,8 @@ async function playTurn(prompt) {
       }
       if (step.tool) {
         const id = `toolu_${uuid().replaceAll("-", "").slice(0, 24)}`;
-        // `server` names a scripted server whose answer is `output`; otherwise T4's own MCP runs it.
-        const serverName = step.server ?? Object.keys(mcpServers)[0] ?? "t4-code";
+        // `server` names a scripted server whose answer is `output`; otherwise N9's own MCP runs it.
+        const serverName = step.server ?? Object.keys(mcpServers)[0] ?? "n9-code";
         toolUse({
           type: "tool_use",
           id,

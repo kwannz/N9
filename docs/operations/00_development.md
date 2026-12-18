@@ -12,7 +12,7 @@ curl -fsSL https://vite.plus | bash
 On Windows, clone with long paths enabled so `.repos/` checks out cleanly:
 
 ```powershell
-git clone -c core.longpaths=true https://github.com/pingdotgg/t4code.git
+git clone -c core.longpaths=true https://github.com/pingdotgg/n9code.git
 ```
 
 From the repository root:
@@ -26,11 +26,11 @@ Open the pairing URL printed by the dev runner (the bare origin does not authent
 
 ## Forge mirror (optional)
 
-GitHub is the source of truth; [source.tanstack.com/@pingdotgg/t4code](https://source.tanstack.com/@pingdotgg/t4code) is a two-way mirror for parallel agent work:
+GitHub is the source of truth; [source.tanstack.com/@pingdotgg/n9code](https://source.tanstack.com/@pingdotgg/n9code) is a two-way mirror for parallel agent work:
 
 ```sh
-git remote set-url origin https://source.tanstack.com/@pingdotgg/t4code.git
-git remote add github https://github.com/pingdotgg/t4code.git
+git remote set-url origin https://source.tanstack.com/@pingdotgg/n9code.git
+git remote add github https://github.com/pingdotgg/n9code.git
 src auth login --web && src auth setup-git
 ```
 
@@ -40,20 +40,16 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 
 - `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
 - To hot reload a trusted worktree in the desktop app you already have open, run `vp run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only Vite. The checkout needs the desktop frontend plugin in its Vite config and a compatible desktop bridge and server API. Leave N9 Connect settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
-- Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t4code-dev`, `--browser`).
-- **State and ports:** Linked worktrees default to `<worktree>/.t4/userdata` (outranking `N9_HOME`) and seed on first start from a read-only snapshot of `~/.n9/userdata/statev2.sqlite` (or a legacy `~/.t4/userdata/statev2.sqlite`) when it is at most 500 MiB (`--no-seed` or `N9_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.n9/dev`. Never point a dev server at `~/.n9/userdata` or `~/.t4/userdata`.
-- **Names:** Environment variables are documented as `N9_*`. The legacy `T4CODE_*` spelling still works; when both are set, `N9_*` wins (`@n9tools/shared/n9Env`, applied once at each process entry). Build and CI variables read by release scripts keep `T4CODE_*`. The default home is `~/.n9`; an install from before the rename keeps using `~/.t4` in place until `~/.n9` exists (nothing is copied, since a running server may still be writing `~/.t4`). The worktree-local dev directory stays `.t4`. Read actual ports from `[dev-runner]` output (`N9_PORT_OFFSET` / `N9_DEV_INSTANCE` override).
+- Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/n9code-dev`, `--browser`).
+- **State and ports:** Linked worktrees default to `<worktree>/.n9/userdata` (outranking `N9_HOME`) and seed on first start from a read-only snapshot of `~/.n9/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `N9_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.n9/dev`. Never point a dev server at `~/.n9/userdata`.
+- **Names:** Environment variables are documented as `N9_*`. The `N9CODE_*` spelling still works; when both are set, `N9_*` wins (`@n9tools/shared/n9Env`, applied once at each process entry). Build and CI variables read by release scripts keep `N9CODE_*`. The default home is `~/.n9`. The worktree-local dev directory stays `.n9`. Read actual ports from `[dev-runner]` output (`N9_PORT_OFFSET` / `N9_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
-- **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t4/startup-profiles/<timestamp>`.
-
-### Replay provider
-
-`vp run dev` registers `Replay (dev)` ([dev-replay-agent.ts](../../apps/server/scripts/dev-replay-agent.ts)), a local ACP agent that streams recorded transcripts without calling a paid model. Add scenarios under `SCENARIOS` pointing at a generic ACP fixture (`registry_transcript.ndjson`) or a file in `apps/server/scripts/dev-replay`.
+- **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.n9/startup-profiles/<timestamp>`.
 
 ### Reusable dev credential
 
-Only use this on a hostname where you trust every service (browsers share cookies across ports on the same hostname). Generate one secret once and put it in the main checkout's gitignored `.env` (which `t4.json` links into worktrees):
+Only use this on a hostname where you trust every service (browsers share cookies across ports on the same hostname). Generate one secret once and put it in the main checkout's gitignored `.env` (which `n9.json` links into worktrees):
 
 ```sh
 openssl rand -hex 32

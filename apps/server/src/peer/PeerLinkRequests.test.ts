@@ -179,7 +179,7 @@ const makeLaptopWith = (
       Layer.provide(Layer.mock(ThreadLaunch.ThreadLaunchService)({})),
       Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
       Layer.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t4-peer-link-requests-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "n9-peer-link-requests-" }).pipe(
           Layer.provide(NodeServices.layer),
         ),
       ),
@@ -199,7 +199,7 @@ const makeLaptopWith = (
       sql: Context.get(database, SqlClient.SqlClient),
       call: (args: Record<string, unknown>, callScope = scope) =>
         server
-          .callTool({ name: "t4_environment_link", arguments: args })
+          .callTool({ name: "n9_environment_link", arguments: args })
           .pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, callScope),
             Effect.provideService(McpSchema.McpServerClient, mcpClient),
@@ -823,10 +823,10 @@ it.live("an agent below full access may not ask, and no card is shown", () =>
 it.live("work another environment's link started may not ask, and no card is shown", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
-      yield* seedThread(a, "full-access", { sessionId: "session:desk", label: "T4 · Desk" });
+      yield* seedThread(a, "full-access", { sessionId: "session:desk", label: "N9 · Desk" });
       const refused = yield* a.call({ url: b.url });
       expect(errorOf(refused)).toMatchObject({ code: "capability_denied" });
-      expect(errorOf(refused).message).toContain("T4 · Desk");
+      expect(errorOf(refused).message).toContain("N9 · Desk");
       expect(yield* cardOf(a)).toBeUndefined();
     }),
   ),

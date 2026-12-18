@@ -183,7 +183,7 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
       choices: PI_THINKING_CHOICES,
     },
   ],
-  [ProviderDriverKind.make("t4")]: [
+  [ProviderDriverKind.make("n9")]: [
     {
       id: "thinking",
       label: msg({ context: "model option name" })`Thinking`,

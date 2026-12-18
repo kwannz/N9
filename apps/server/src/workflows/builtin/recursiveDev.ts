@@ -556,7 +556,7 @@ const encodeMarkerPart = (value: string): string =>
  * 片段之间与末尾的 `~` 不在编码字母表里，所以标记两两互不为子串。
  */
 export const issueMarkerOf = (runId: string, taskId: string) =>
-  `t4-recursive-dev-run-${encodeMarkerPart(runId)}~-task-${encodeMarkerPart(taskId)}~`;
+  `n9-recursive-dev-run-${encodeMarkerPart(runId)}~-task-${encodeMarkerPart(taskId)}~`;
 
 /** 真实执行者：每一步都经 step/agent/ask/invoke；建 issue 另带幂等标记，重放不重复创建。 */
 export const realRecursiveExecutor = (

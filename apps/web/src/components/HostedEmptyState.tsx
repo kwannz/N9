@@ -9,9 +9,9 @@ import { APP_DISPLAY_NAME } from "~/branding";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
-import { InstallT4Commands } from "./InstallT4Commands";
+import { InstallN9Commands } from "./InstallN9Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
-import { useT4ConnectAuthPrompt } from "./clerk/useT4ConnectAuthPrompt";
+import { useN9ConnectAuthPrompt } from "./clerk/useN9ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -56,7 +56,7 @@ export function HostedEmptyState() {
               </Button>
             ) : (
               <ol className="w-full space-y-4 text-left">
-                {cloudEnabled ? <T4ConnectSteps /> : <PairingSteps />}
+                {cloudEnabled ? <N9ConnectSteps /> : <PairingSteps />}
               </ol>
             )}
           </EmptyContent>
@@ -66,10 +66,10 @@ export function HostedEmptyState() {
   );
 }
 
-function T4ConnectSteps() {
+function N9ConnectSteps() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT4ConnectAuthPrompt();
+  const { openAuthPrompt } = useN9ConnectAuthPrompt();
   // The connection runtime adds compatible computers by itself, which unmounts this screen.
   // A checkbox adds one it left out: a computer removed on this device earlier.
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
@@ -158,7 +158,7 @@ function RunOnComputer({ command }: { readonly command: string }) {
       <p>
         <T>Run on your computer:</T>
       </p>
-      <InstallT4Commands command={command} className="mt-2" />
+      <InstallN9Commands command={command} className="mt-2" />
     </>
   );
 }

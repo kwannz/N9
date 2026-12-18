@@ -1,12 +1,12 @@
-import { T4Platform } from "app-t4platform";
+import { N9Platform } from "app-n9platform";
 
 import { isPinnedUrl } from "./nativeUrls.ts";
 
-let instance: T4Platform | undefined;
+let instance: N9Platform | undefined;
 
 /** The app's native platform module, created on first use. */
-export function t4Platform(): T4Platform {
-  instance ??= new T4Platform();
+export function n9Platform(): N9Platform {
+  instance ??= new N9Platform();
   return instance;
 }
 
@@ -20,7 +20,7 @@ export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 
 /** A v4 UUID from the platform CSPRNG. */
 export function randomUUID(): `${string}-${string}-${string}-${string}-${string}` {
-  const bytes = new Uint8Array(t4Platform().randomBytes(16));
+  const bytes = new Uint8Array(n9Platform().randomBytes(16));
   bytes[6] = (bytes[6]! & 0x0f) | 0x40;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -46,11 +46,11 @@ export function notifyClipboardWriteStart(): void {
 /** Copies `text` with a success haptic, like apps/mobile's copyTextWithHaptic. */
 export function copyText(text: string): void {
   notifyClipboardWriteStart();
-  t4Platform().copyText(text);
+  n9Platform().copyText(text);
 }
 
 /** Opens a web link in Safari (or the app that claims it); never a pinned one, which it would fetch in the clear. */
 export function openUrl(url: string): void {
   if (isPinnedUrl(url)) return;
-  void t4Platform().openURL(url);
+  void n9Platform().openURL(url);
 }

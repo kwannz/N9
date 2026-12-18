@@ -61,11 +61,11 @@ const makeCheckpointWorkspaceEffect = Effect.fn("makeCheckpointWorkspace")(funct
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cwd = yield* fs.makeTempDirectory({
-    prefix: `t4-orchestrator-v2-${fixtureName}-`,
+    prefix: `n9-orchestrator-v2-${fixtureName}-`,
   });
   yield* runGit(cwd, ["init"]);
   yield* runGit(cwd, ["config", "user.name", "N9 Test"]);
-  yield* runGit(cwd, ["config", "user.email", "t4code-test@example.com"]);
+  yield* runGit(cwd, ["config", "user.email", "n9code-test@example.com"]);
   yield* fs.writeFileString(path.join(cwd, "README.md"), `# ${fixtureName}\n`);
   for (const [relativePath, contents] of Object.entries(files)) {
     const filePath = path.join(cwd, relativePath);

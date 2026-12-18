@@ -18,8 +18,8 @@ import * as Schema from "effect/Schema";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "./CloudMintSigner.ts";
 
-const LINK_CHALLENGE_TYP = "t4-link-challenge+jwt";
-const ACCESS_TOKEN_TYP = "t4-relay-dpop-access+jwt";
+const LINK_CHALLENGE_TYP = "n9-link-challenge+jwt";
+const ACCESS_TOKEN_TYP = "n9-relay-dpop-access+jwt";
 const LINK_CHALLENGE_KIND = "environment_link_challenge";
 export const RELAY_DPOP_ACCESS_TOKEN_TTL = "30 minutes";
 
@@ -103,7 +103,7 @@ export class RelayTokens extends Context.Service<
       readonly token: string;
     }) => Effect.Effect<RelayDpopAccessTokenClaims | null>;
   }
->()("t4code-relay/auth/RelayTokens") {}
+>()("n9code-relay/auth/RelayTokens") {}
 
 const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;

@@ -111,7 +111,7 @@ const summaryText = [
   '<room-data-6666666666666666 author="red" kind="excerpt">',
   "excerpt body",
   "</room-data-6666666666666666>",
-  "- omitted message pointers: room:a, room:b; fetch with t4_thread_read.",
+  "- omitted message pointers: room:a, room:b; fetch with n9_thread_read.",
   "</summary_excerpt>",
   "<omitted>2 summary items omitted</omitted>",
   "</room_summary>",
@@ -163,7 +163,7 @@ const threadedSummaryText = [
   '<room-data-8888888888888888 author="red" kind="excerpt">',
   "excerpt body",
   "</room-data-8888888888888888>",
-  "- omitted message pointers: room:a (thread thread:red), room:b (thread thread:blue), room:a (thread thread:red); fetch with t4_thread_read.",
+  "- omitted message pointers: room:a (thread thread:red), room:b (thread thread:blue), room:a (thread thread:red); fetch with n9_thread_read.",
   "</summary_excerpt>",
   "<omitted>2 summary items omitted</omitted>",
   "</room_summary>",
@@ -285,7 +285,7 @@ describe("room summary parsing", () => {
 
   it("parses omitted pointers without duplicates regardless of spacing", () => {
     const line = (items: string) =>
-      `- omitted message pointers: ${items}; fetch with t4_thread_read.`;
+      `- omitted message pointers: ${items}; fetch with n9_thread_read.`;
     fc.assert(
       fc.property(
         fc.array(fc.constantFrom("room:a", "room:b", "room:c", " "), { maxLength: 8 }),
@@ -390,7 +390,7 @@ describe("room summary parsing", () => {
           const rendered = entries
             .map((entry) => `${entry.id} (thread ${entry.thread})`)
             .join(", ");
-          const text = `- omitted message pointers: ${rendered}; fetch with t4_thread_read.`;
+          const text = `- omitted message pointers: ${rendered}; fetch with n9_thread_read.`;
           const pointers = parseOmittedSummaryPointers(text);
           expect(pointers).toEqual([...new Set(entries.map((entry) => entry.id))]);
           expect(pointers.every((pointer) => /^room:[a-z0-9]{1,6}$/u.test(pointer))).toBe(true);
@@ -414,7 +414,7 @@ describe("room summary parsing", () => {
           const rendered = entries
             .map((entry) => `${entry.id} (thread ${entry.thread})`)
             .join(", ");
-          const text = `- omitted message pointers: ${rendered}; fetch with t4_thread_read.`;
+          const text = `- omitted message pointers: ${rendered}; fetch with n9_thread_read.`;
           const pointers = parseOmittedSummaryPointers(text);
           expect(pointers).toEqual([...new Set(entries.map((entry) => entry.id))]);
           expect(pointers.every((pointer) => !pointer.includes("(thread "))).toBe(true);

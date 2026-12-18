@@ -222,7 +222,7 @@ mod tests {
             address: "0x123456789abcdef".into(),
             pid,
             title: title.into(),
-            class: "t4".into(),
+            class: "n9".into(),
             at: [-1920, 20],
             size: [1000, 800],
             mapped: true,
@@ -263,7 +263,7 @@ mod tests {
             next_event(&mut events, deadline).unwrap_err().to_string(),
             "N9 did not become visible."
         );
-        hyprland.write_all(b"openwindow>>1,1,t4,T4\n").unwrap();
+        hyprland.write_all(b"openwindow>>1,1,n9,N9\n").unwrap();
         assert!(next_event(&mut events, deadline).is_ok());
         drop(hyprland);
         assert_eq!(

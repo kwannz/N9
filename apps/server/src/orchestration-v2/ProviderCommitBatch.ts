@@ -22,7 +22,7 @@ const STARVATION_MILLIS = 30_000;
 const MAX_QUEUED = 4 * MAX_EVENTS;
 const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-export const enabled = Config.Boolean("T4CODE_PROVIDER_COMMIT_BATCHING").pipe(
+export const enabled = Config.Boolean("N9CODE_PROVIDER_COMMIT_BATCHING").pipe(
   Config.withDefault(true),
   Effect.orDie,
 );
@@ -145,7 +145,7 @@ function coalesce(jobs: ReadonlyArray<Job>): Array<Unit> {
 }
 
 const CurrentWorker = Context.Reference<number | undefined>(
-  "t4/ProviderCommitBatch/CurrentWorker",
+  "n9/ProviderCommitBatch/CurrentWorker",
   {
     defaultValue: () => undefined,
   },
