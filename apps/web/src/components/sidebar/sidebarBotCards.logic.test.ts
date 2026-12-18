@@ -141,5 +141,6 @@ describe("botDescription", () => {
     );
     expect(botDescription("# only a title\n")).toBe("");
     expect(botDescription("- does `reviews`")).toBe("does reviews");
+    expect(botDescription("---\n# leo\n***\nships growth")).toBe("ships growth");
   });
 });

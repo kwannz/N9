@@ -43,7 +43,8 @@ export function botDescription(persona: string): string {
       .replace(/[*_`]/g, "")
       .trim();
     // A heading is usually just the bot's own name: skip it, the card already shows the name.
-    if (line.length === 0 || /^\s*#/.test(raw)) continue;
+    // A rule such as `---` (no letter or digit) is decoration, not a description.
+    if (!/[\p{L}\p{N}]/u.test(line) || /^\s*#/.test(raw)) continue;
     return line;
   }
   return "";
