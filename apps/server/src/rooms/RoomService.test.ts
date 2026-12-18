@@ -3,6 +3,8 @@
 // 不变量：同一数据库两次构建服务得到同一路由状态；确定性投递 id 使重试不会产生第二份消息。
 import { assert, describe, it } from "@effect/vitest";
 import {
+  AuthProvidersManageScope,
+  AuthSessionId,
   BotId,
   MessageId,
   RoomId,
@@ -53,9 +55,16 @@ import F014RoomMemberHeartbeat from "../persistence/ForkMigrations/F014_RoomMemb
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { CurrentCaller, type CallerContext } from "./access/RoomManagementGuard.ts";
 import * as RoomService from "./RoomService.ts";
 import { appendRoomPin, readRoomPins, ROOM_PIN_MAX_COUNT } from "./roomPins.ts";
 import { buildRoomSummary } from "./roomSummary.ts";
+
+const TEST_OWNER_CALLER: CallerContext = {
+  kind: "ws_session",
+  sessionId: AuthSessionId.make("room-service-test-owner"),
+  scopes: [AuthProvidersManageScope, "orchestration:read", "orchestration:operate"],
+};
 
 const projectId = "project:rooms" as never;
 const hostThread = ThreadId.make("thread:host");
@@ -350,7 +359,10 @@ const withHarness = <A, E>(
         compactions,
         providerThreadFixtures,
       });
-    }).pipe(Effect.provide(Layer.merge(database, layer)));
+    }).pipe(
+      Effect.provideService(CurrentCaller, TEST_OWNER_CALLER),
+      Effect.provide(Layer.merge(database, layer)),
+    );
   });
 
 const tempDatabase = () => {
@@ -3296,6 +3308,13 @@ it.effect(
                     ) VALUES (
                       ${tplId}, ${botName}, ${botName.toLowerCase()}, 'active', 1,
                       '{"kind":"manual"}', ${createdAt}, ${createdAt}, NULL
+                    )
+                  `;
+                  yield* sql`
+                    INSERT INTO bot_template_versions (
+                      template_id, version, spec_json, content_hash, change_note, created_at
+                    ) VALUES (
+                      ${tplId}, 1, ${specJson}, 'prop-hash', NULL, ${createdAt}
                     )
                   `;
                   const instId = `rmi:prop-${roomIndex}-${memberIndex}`;

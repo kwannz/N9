@@ -43,6 +43,13 @@ const withDatabase = <A, E>(
         ('tpl:legacy:bot:blue', 'blue', 'blue', 'active', 1, '{"kind":"manual"}', '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL)
     `;
     yield* sql`
+      INSERT INTO bot_template_versions (
+        template_id, version, content_hash, spec_json, created_at
+      ) VALUES
+        ('tpl:legacy:bot:red', 1, 'hash:red', '{}', '2026-12-13T00:00:00.000Z'),
+        ('tpl:legacy:bot:blue', 1, 'hash:blue', '{}', '2026-12-13T00:00:00.000Z')
+    `;
+    yield* sql`
       INSERT INTO rooms (
         room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
         runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,

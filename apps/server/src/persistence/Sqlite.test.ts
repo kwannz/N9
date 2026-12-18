@@ -337,14 +337,32 @@ it.effect(
         yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
         yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
 
-        // Trap 1: post-F016 bots row + orphan bot_id referenced in room_members.
+        // Trap 1: post-F016 bots row + pre-F016 edited bot (head_version advances to 2, pinned_version = 2) + orphan bot_id.
+        yield* sql`
+          INSERT INTO bot_templates (
+            template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+          ) VALUES (
+            'tpl:legacy:bot-post-f016', 'PostF016Admin', 'postf016admin', 'active', 1,
+            '{"kind":"legacy_bot","legacyBotId":"bot-post-f016"}',
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+          )
+        `;
+        yield* sql`
+          INSERT INTO bot_template_versions (
+            template_id, version, spec_json, content_hash, change_note, created_at
+          ) VALUES (
+            'tpl:legacy:bot-post-f016', 1,
+            '{"persona":"Old v1 persona","defaultModel":{"instanceId":"n9","model":"deepseek-chat"},"runtimeModeLimit":"full-access","allowMcp":true,"skills":[],"seedNotes":[]}',
+            'old-v1-hash', 'F016 backfill', '2026-01-01T00:00:00.000Z'
+          )
+        `;
         yield* sql`
           INSERT INTO bots (
             bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
           ) VALUES (
-            'bot-post-f016', 'PostF016Admin', 'postf016admin', 'Admin bot',
+            'bot-post-f016', 'PostF016Admin', 'postf016admin', 'Admin bot updated post-F016',
             '{"instanceId":"n9","model":"deepseek-chat"}', 'full-access', 1,
-            '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'
+            '2026-01-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'
           )
         `;
 
@@ -432,7 +450,7 @@ it.effect(
             id: msgId,
             threadId: "thread-shared",
             role: "user",
-            text: `Pre-ring ${u}`,
+            text: `[Room New Room] Alice: Pre-ring ${u}`,
             context: {
               version: 1,
               records: [
@@ -475,10 +493,16 @@ it.effect(
         const fkViolations = yield* sql`PRAGMA foreign_key_check`;
         assert.strictEqual(fkViolations.length, 0);
 
-        const postTpl = yield* sql<{ readonly status: string }>`
-          SELECT status FROM bot_templates WHERE template_id = 'tpl:legacy:bot-post-f016'
+        const postTpl = yield* sql<{ readonly status: string; readonly head_version: number }>`
+          SELECT status, head_version FROM bot_templates WHERE template_id = 'tpl:legacy:bot-post-f016'
         `;
         assert.strictEqual(postTpl[0]?.status, "active");
+        assert.strictEqual(postTpl[0]?.head_version, 2);
+        const postInst = yield* sql<{ readonly pinned_version: number }>`
+          SELECT pinned_version FROM room_member_instances
+          WHERE room_id = 'room-new' AND template_id = 'tpl:legacy:bot-post-f016'
+        `;
+        assert.strictEqual(postInst[0]?.pinned_version, 2);
         const orphanTpl = yield* sql<{ readonly status: string }>`
           SELECT status FROM bot_templates WHERE template_id = 'tpl:legacy:bot-missing-999'
         `;
@@ -545,6 +569,10 @@ it.effect(
           SELECT COUNT(*) AS count FROM room_human_utterances WHERE room_id = 'room-new'
         `;
         assert.strictEqual(utterances[0]?.count, 206);
+        const preRing1 = yield* sql<{ readonly text: string }>`
+          SELECT text FROM room_human_utterances WHERE room_id = 'room-new' AND utterance_number = 1
+        `;
+        assert.strictEqual(preRing1[0]?.text, "Pre-ring 1");
         const routeRow = yield* sql<{
           readonly pending_json: string;
           readonly route_state_version: number;

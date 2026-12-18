@@ -105,8 +105,8 @@ const RoomMembersResult = Schema.Struct({
       name: TrimmedNonEmptyString,
       role: Schema.Literals(["host", "bot"]),
       you: Schema.Boolean,
-      /** Folder (project id) of the member's current thread. */
-      folder: ProjectId,
+      /** Folder (project id) of the member's current thread, or null in zero-folder rooms. */
+      folder: Schema.NullOr(ProjectId),
       /** idle, working, stalled (no provider activity for a while) or crashed (latest run failed). */
       health: Schema.optional(RoomMemberHealth),
       lastActivityAt: Schema.optional(IsoDateTime),

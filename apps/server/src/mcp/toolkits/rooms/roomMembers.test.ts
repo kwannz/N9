@@ -1,4 +1,4 @@
-import { RoomSummary, RoomWorkLedger, ThreadId } from "@n9tools/contracts";
+import { ProjectId, RoomSummary, RoomWorkLedger, ThreadId } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { assert, describe, it } from "@effect/vitest";
 
@@ -116,8 +116,14 @@ describe("roomMembersView", () => {
         work: work.map((item) => `${item.kind}:${item.with}`),
       })),
       [
-        { name: "You", role: "host", you: false, folder: "home", work: [] },
-        { name: "red", role: "bot", you: true, folder: "api", work: ["owe_answer:You"] },
+        { name: "You", role: "host", you: false, folder: ProjectId.make("home"), work: [] },
+        {
+          name: "red",
+          role: "bot",
+          you: true,
+          folder: ProjectId.make("api"),
+          work: ["owe_answer:You"],
+        },
       ],
     );
   });

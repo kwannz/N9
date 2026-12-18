@@ -36,6 +36,7 @@ const decodeFolderMode = Schema.decodeUnknownOption(RoomFolderAccessMode);
 interface ThreadBindingRow {
   readonly room_id: string;
   readonly instance_id: string;
+  readonly project_id: string;
   readonly binding_kind: string;
   readonly binding_status: string;
   readonly scratch_dir: string | null;
@@ -44,6 +45,11 @@ interface ThreadBindingRow {
   readonly overrides_json: string;
   readonly folder_access_json: string;
   readonly runtime_mode_ceiling: string;
+}
+
+interface DeletedTombstoneRow {
+  readonly room_id: string;
+  readonly instance_id: string;
 }
 
 interface RoomFolderRow {
@@ -72,6 +78,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       SELECT
         rit.room_id,
         rit.instance_id,
+        rit.project_id,
         rit.binding_kind,
         rit.binding_status,
         rit.scratch_dir,
@@ -89,6 +96,20 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
 
     const row = bindings[0];
     if (row === undefined) {
+      const deletedTombstones = yield* sql<DeletedTombstoneRow>`
+        SELECT room_id, instance_id
+        FROM room_deleted_tombstoned_threads
+        WHERE thread_id = ${threadId}
+        LIMIT 1
+      `;
+      const deleted = deletedTombstones[0];
+      if (deleted !== undefined) {
+        return {
+          kind: "tombstoned",
+          roomId: RoomId.make(deleted.room_id),
+          instanceId: RoomMemberInstanceId.make(deleted.instance_id),
+        } as const;
+      }
       return { kind: "unmanaged" } as const;
     }
 
@@ -155,6 +176,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       effectiveRuntimeModeCeiling,
       allowedFolders,
       isScratchZeroFolder,
+      boundProjectId: ProjectId.make(row.project_id),
       ...(trimmedScratchDir !== undefined && trimmedScratchDir.length > 0
         ? { scratchDir: trimmedScratchDir }
         : {}),

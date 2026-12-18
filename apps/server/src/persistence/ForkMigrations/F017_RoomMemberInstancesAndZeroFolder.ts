@@ -301,7 +301,8 @@ export default Effect.gen(function* () {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE,
-      FOREIGN KEY (template_id) REFERENCES bot_templates(template_id)
+      FOREIGN KEY (template_id) REFERENCES bot_templates(template_id),
+      FOREIGN KEY (template_id, pinned_version) REFERENCES bot_template_versions(template_id, version)
     )
   `;
   yield* sql`
@@ -311,6 +312,20 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_room_member_instances_template
     ON room_member_instances (template_id)
+  `;
+  yield* sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_room_member_instances_active_name
+    ON room_member_instances (room_id, lower(display_name))
+    WHERE status <> 'removed'
+  `;
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_deleted_tombstoned_threads (
+      thread_id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL,
+      instance_id TEXT NOT NULL,
+      deleted_at TEXT NOT NULL
+    )
   `;
 
   yield* sql`
@@ -422,13 +437,18 @@ export default Effect.gen(function* () {
   const hasLegacyBotNotes = yield* tableExists(sql, "_legacy_bot_notes");
   const hasLegacySessions = yield* tableExists(sql, "_legacy_room_member_sessions");
 
-  // Map legacy bot_id -> template_id + spec_json.
+  // Map legacy bot_id -> template_id + headVersion + spec_json.
   const botIdToTemplate = new Map<
     string,
-    { readonly templateId: string; readonly specJson: string; readonly name: string }
+    {
+      readonly templateId: string;
+      readonly headVersion: number;
+      readonly specJson: string;
+      readonly name: string;
+    }
   >();
 
-  // Trap 1a: Catch-up mirror any _legacy_bots rows created after F016.
+  // Trap 1a: Catch-up mirror any _legacy_bots rows created OR edited after F016.
   if (hasLegacyBots) {
     const legacyBots = yield* sql<LegacyBotRow>`
       SELECT
@@ -447,8 +467,25 @@ export default Effect.gen(function* () {
     for (const row of legacyBots) {
       const safeBotId = sanitizeLegacyId(row.bot_id);
       const templateId = `tpl:legacy:${safeBotId}`;
-      const existing = yield* sql<{ readonly spec_json: string; readonly name: string }>`
-        SELECT v.spec_json, t.name
+      const legacySpec = {
+        persona: row.persona,
+        defaultModel: parseLegacyModelSelection(row.default_model_json),
+        runtimeModeLimit: parseLegacyRuntimeMode(row.runtime_mode_limit),
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      const legacySpecJson = encodeUnknownJson(legacySpec);
+      const legacyContentHash = canonicalJsonDigest(legacySpec);
+
+      const existing = yield* sql<{
+        readonly head_version: number;
+        readonly spec_json: string;
+        readonly content_hash: string;
+        readonly name: string;
+        readonly updated_at: string;
+      }>`
+        SELECT t.head_version, v.spec_json, v.content_hash, t.name, t.updated_at
         FROM bot_templates t
         JOIN bot_template_versions v
           ON v.template_id = t.template_id AND v.version = t.head_version
@@ -456,11 +493,37 @@ export default Effect.gen(function* () {
         LIMIT 1
       `;
       if (existing.length > 0 && existing[0] !== undefined) {
-        botIdToTemplate.set(row.bot_id, {
-          templateId,
-          specJson: existing[0].spec_json,
-          name: existing[0].name,
-        });
+        const cur = existing[0];
+        if (row.updated_at > cur.updated_at && legacyContentHash !== cur.content_hash) {
+          const nextVersion = cur.head_version + 1;
+          yield* sql`
+            INSERT INTO bot_template_versions (
+              template_id, version, spec_json, content_hash, change_note, created_at
+            )
+            VALUES (
+              ${templateId}, ${nextVersion}, ${legacySpecJson}, ${legacyContentHash},
+              'Catch-up edit migrated from legacy bot in F017', ${row.updated_at}
+            )
+          `;
+          yield* sql`
+            UPDATE bot_templates
+            SET head_version = ${nextVersion}, updated_at = ${row.updated_at}
+            WHERE template_id = ${templateId}
+          `;
+          botIdToTemplate.set(row.bot_id, {
+            templateId,
+            headVersion: nextVersion,
+            specJson: legacySpecJson,
+            name: cur.name,
+          });
+        } else {
+          botIdToTemplate.set(row.bot_id, {
+            templateId,
+            headVersion: cur.head_version,
+            specJson: cur.spec_json,
+            name: cur.name,
+          });
+        }
         continue;
       }
 
@@ -470,16 +533,6 @@ export default Effect.gen(function* () {
         baseName,
         safeBotId,
       );
-      const spec = {
-        persona: row.persona,
-        defaultModel: parseLegacyModelSelection(row.default_model_json),
-        runtimeModeLimit: parseLegacyRuntimeMode(row.runtime_mode_limit),
-        allowMcp: true,
-        skills: [],
-        seedNotes: [],
-      };
-      const specJson = encodeUnknownJson(spec);
-      const contentHash = canonicalJsonDigest(spec);
       const sourceJson = encodeUnknownJson({
         kind: "legacy_bot",
         legacyBotId: row.bot_id.trim().length > 0 ? row.bot_id.trim() : safeBotId,
@@ -499,10 +552,15 @@ export default Effect.gen(function* () {
           template_id, version, spec_json, content_hash, change_note, created_at
         )
         VALUES (
-          ${templateId}, 1, ${specJson}, ${contentHash}, 'Catch-up migrated from legacy bot in F017', ${row.created_at}
+          ${templateId}, 1, ${legacySpecJson}, ${legacyContentHash}, 'Catch-up migrated from legacy bot in F017', ${row.created_at}
         )
       `;
-      botIdToTemplate.set(row.bot_id, { templateId, specJson, name: resolvedName });
+      botIdToTemplate.set(row.bot_id, {
+        templateId,
+        headVersion: 1,
+        specJson: legacySpecJson,
+        name: resolvedName,
+      });
     }
   }
 
@@ -527,7 +585,9 @@ export default Effect.gen(function* () {
 
   // Trap 2 & Trap 3: Dedupe duplicate host_thread_id (newest room wins) & dedupe room_folders.
   const roomMountedFolders = new Map<string, Set<string>>();
+  const roomNameById = new Map<string, string>();
   const validRoomIds = new Set<string>();
+  const claimedHostThreads = new Set<string>();
   if (hasLegacyRooms) {
     const legacyRooms = yield* sql<LegacyRoomRow>`
       SELECT
@@ -536,13 +596,13 @@ export default Effect.gen(function* () {
       FROM _legacy_rooms
       ORDER BY updated_at DESC, room_id ASC
     `;
-    const seenHostThreads = new Set<string>();
     for (const room of legacyRooms) {
       validRoomIds.add(room.room_id);
+      roomNameById.set(room.room_id, room.name);
       const rawHost = room.host_thread_id?.trim() ?? "";
       let hostThreadId: string | null = null;
-      if (rawHost.length > 0 && !seenHostThreads.has(rawHost)) {
-        seenHostThreads.add(rawHost);
+      if (rawHost.length > 0 && !claimedHostThreads.has(rawHost)) {
+        claimedHostThreads.add(rawHost);
         hostThreadId = rawHost;
       }
       const humanName = humanNameByRoom.get(room.room_id) ?? "User";
@@ -612,8 +672,12 @@ export default Effect.gen(function* () {
     if (templateInfo === undefined) {
       const safeBotId = sanitizeLegacyId(rawBotId);
       const templateId = `tpl:legacy:${safeBotId}`;
-      const existing = yield* sql<{ readonly spec_json: string; readonly name: string }>`
-        SELECT v.spec_json, t.name
+      const existing = yield* sql<{
+        readonly head_version: number;
+        readonly spec_json: string;
+        readonly name: string;
+      }>`
+        SELECT t.head_version, v.spec_json, t.name
         FROM bot_templates t
         JOIN bot_template_versions v
           ON v.template_id = t.template_id AND v.version = t.head_version
@@ -623,6 +687,7 @@ export default Effect.gen(function* () {
       if (existing.length > 0 && existing[0] !== undefined) {
         templateInfo = {
           templateId,
+          headVersion: existing[0].head_version,
           specJson: existing[0].spec_json,
           name: existing[0].name,
         };
@@ -660,13 +725,26 @@ export default Effect.gen(function* () {
             ${templateId}, 1, ${specJson}, ${contentHash}, 'Synthesized deleted placeholder for orphaned legacy bot_id', ${member.joined_at}
           )
         `;
-        templateInfo = { templateId, specJson, name: placeholderName };
+        templateInfo = { templateId, headVersion: 1, specJson, name: placeholderName };
       }
       botIdToTemplate.set(rawBotId, templateInfo);
     }
 
     const instanceId = deterministicInstanceId(member.room_id, member.member_id);
-    const displayName = member.name.trim() || templateInfo.name;
+    const baseDisplayName = member.name.trim() || templateInfo.name;
+    let displayName = baseDisplayName;
+    const existingNames = yield* sql<{ readonly display_name: string }>`
+      SELECT display_name FROM room_member_instances
+      WHERE room_id = ${member.room_id} AND status <> 'removed'
+    `;
+    const takenLower = new Set(existingNames.map((n) => n.display_name.toLowerCase()));
+    if (takenLower.has(displayName.toLowerCase())) {
+      let suffix = 2;
+      while (takenLower.has(`${baseDisplayName} (${suffix})`.toLowerCase())) {
+        suffix += 1;
+      }
+      displayName = `${baseDisplayName} (${suffix})`;
+    }
     yield* sql`
       INSERT INTO room_member_instances (
         instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
@@ -675,7 +753,8 @@ export default Effect.gen(function* () {
         created_at, updated_at
       )
       VALUES (
-        ${instanceId}, ${member.room_id}, ${member.member_id}, ${templateInfo.templateId}, 1, 'active',
+        ${instanceId}, ${member.room_id}, ${member.member_id}, ${templateInfo.templateId},
+        ${templateInfo.headVersion}, 'active',
         ${displayName}, ${templateInfo.specJson}, '{}', '{"kind":"all_mounted"}', ${DEFAULT_CAPABILITIES_JSON},
         NULL, ${member.heartbeat_json}, ${member.joined_at}, NULL, NULL,
         ${member.joined_at}, ${member.joined_at}
@@ -907,10 +986,26 @@ export default Effect.gen(function* () {
   const hasRunOwnersTable = yield* tableExists(sql, "room_timeline_run_owners");
 
   for (const [threadId, candidates] of botThreadCandidatesByThreadId.entries()) {
-    // Score each candidate by MAX(event_sequence) in room_timeline_messages, tie-break smallest room_id.
+    // Prevent cross-room collision where Room A's host_thread_id matches Room B's member thread_id.
+    if (claimedHostThreads.has(threadId)) {
+      for (const displaced of candidates) {
+        displacedRoomInstances.add(`${displaced.row.room_id}\0${displaced.inst.instanceId}`);
+        if (hasRunOwnersTable) {
+          yield* sql`
+            DELETE FROM room_timeline_run_owners
+            WHERE room_id = ${displaced.row.room_id} AND thread_id = ${threadId}
+          `;
+        }
+      }
+      continue;
+    }
+
+    // Score each candidate: in-room mounted folder FIRST (so out-of-room legacy admin never steals),
+    // then MAX(event_sequence) DESC, tie-break smallest room_id.
     const scored: Array<{
       readonly row: LegacyMemberThreadRow;
       readonly inst: MigratedInstanceInfo;
+      readonly isInRoomFolder: boolean;
       readonly maxSeq: number;
     }> = [];
     for (const candidate of candidates) {
@@ -923,18 +1018,19 @@ export default Effect.gen(function* () {
         `;
         maxSeq = seqRows[0]?.max_seq ?? -1;
       }
-      scored.push({ ...candidate, maxSeq });
+      const candidateFolders = roomMountedFolders.get(candidate.row.room_id);
+      const isInRoomFolder = candidateFolders?.has(candidate.row.project_id) ?? false;
+      scored.push({ ...candidate, isInRoomFolder, maxSeq });
     }
     scored.sort((a, b) => {
+      if (a.isInRoomFolder !== b.isInRoomFolder) return a.isInRoomFolder ? -1 : 1;
       if (b.maxSeq !== a.maxSeq) return b.maxSeq - a.maxSeq;
       if (a.row.room_id !== b.row.room_id) return a.row.room_id.localeCompare(b.row.room_id);
       return a.inst.instanceId.localeCompare(b.inst.instanceId);
     });
 
     const winner = scored[0]!;
-    const winnerFolders = roomMountedFolders.get(winner.row.room_id);
-    const isInRoomFolder = winnerFolders?.has(winner.row.project_id) ?? false;
-    const bindingStatus = isInRoomFolder ? "active" : "detached";
+    const bindingStatus = winner.isInRoomFolder ? "active" : "detached";
 
     yield* sql`
       INSERT OR IGNORE INTO room_instance_threads (
@@ -951,7 +1047,17 @@ export default Effect.gen(function* () {
         ${winner.row.created_at}
       )
     `;
-    if (bindingStatus === "active") {
+    // Verify the row was actually inserted (not ignored due to PK conflict) before setting current_thread_id.
+    const storedBinding = yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id
+      FROM room_instance_threads
+      WHERE room_id = ${winner.row.room_id}
+        AND instance_id = ${winner.inst.instanceId}
+        AND project_id = ${winner.row.project_id}
+      LIMIT 1
+    `;
+    const actuallyInserted = storedBinding[0]?.thread_id === threadId;
+    if (actuallyInserted && bindingStatus === "active") {
       const threads = activeThreadsByInstance.get(winner.inst.instanceId) ?? [];
       threads.push(threadId);
       activeThreadsByInstance.set(winner.inst.instanceId, threads);
@@ -962,7 +1068,7 @@ export default Effect.gen(function* () {
           WHERE instance_id = ${winner.inst.instanceId}
         `;
       }
-    } else if (hasRunOwnersTable) {
+    } else if ((!actuallyInserted || bindingStatus !== "active") && hasRunOwnersTable) {
       yield* sql`
         DELETE FROM room_timeline_run_owners
         WHERE room_id = ${winner.row.room_id} AND thread_id = ${threadId}
@@ -1101,7 +1207,9 @@ export default Effect.gen(function* () {
       }
 
       // 2. Recover any pre-ring (>200) human utterances from room_timeline_messages + projection messages.
-      if (hasTimelineTable) {
+      const hasProjectionMessages = yield* tableExists(sql, "orchestration_v2_projection_messages");
+      if (hasTimelineTable && hasProjectionMessages) {
+        const roomName = roomNameById.get(state.room_id) ?? "";
         const preRingRows = yield* sql<{
           readonly message_id: string;
           readonly event_sequence: number;
@@ -1148,7 +1256,12 @@ export default Effect.gen(function* () {
               typeof authorObj?.["name"] === "string" && authorObj["name"].trim().length > 0
                 ? authorObj["name"].trim()
                 : (humanNameByRoom.get(state.room_id) ?? "User");
-            const text = typeof payload["text"] === "string" ? payload["text"] : "";
+            const rawText = typeof payload["text"] === "string" ? payload["text"] : "";
+            const prefix = `[Room ${roomName}] ${authorName}: `;
+            const text =
+              roomName.length > 0 && rawText.startsWith(prefix)
+                ? rawText.slice(prefix.length)
+                : rawText;
             yield* sql`
               INSERT OR IGNORE INTO room_human_utterances (
                 room_id, utterance_number, message_id, author_name, text, event_sequence, created_at

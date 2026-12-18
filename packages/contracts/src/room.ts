@@ -826,6 +826,7 @@ export const RoomErrorCode = Schema.Literals([
   "not_found",
   "unknown_target",
   "conflict",
+  "forbidden",
   "invalid_request",
   "paused",
   "stale",

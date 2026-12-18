@@ -64,6 +64,7 @@ import * as RoomAccessPolicy from "../rooms/access/RoomAccessPolicy.ts";
 import * as RoomMemberService from "../rooms/RoomMemberService.ts";
 import { reconcileRoomRuntimeModes } from "../rooms/RoomRuntimeModeReconciler.ts";
 import * as RoomService from "../rooms/RoomService.ts";
+import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -468,6 +469,8 @@ const layerRoomRouter = Layer.effectDiscard(
 ).pipe(
   Layer.provideMerge(RoomService.layer),
   Layer.provideMerge(RoomMemberService.layer),
+  Layer.provide(RoomWriteLock.layer),
+  Layer.provide(layerManagedProjectFoldersProvided),
   Layer.provide(RoomAccessPolicy.layer),
   // The room service reads threads; provide its dependency here so the server layer's own
   // environment is unchanged for every caller (CLI, tests) that never touches rooms.

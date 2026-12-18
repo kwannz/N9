@@ -20,7 +20,6 @@ import { minRuntimeMode } from "../rooms/memberUpgrade.ts";
 import {
   READ_ONLY_SANDBOX_POLICY,
   evaluateRoomThreadAccessPolicy,
-  isPathWithinRoot,
   isRealPathWithinRoot,
   resolveThreadAccessOrUnmanaged,
   type ThreadAccessResolution,
@@ -139,10 +138,10 @@ const filterWorkspaceForRoomMember = (input: {
   const readRoots = Array.from(allowedReadPaths);
   const writeRoots = Array.from(allowedWritePaths);
   const filteredFolders = rawWorkspace.folders.filter((folder) =>
-    readRoots.some((root) => isPathWithinRoot(folder.path, root)),
+    readRoots.some((root) => isRealPathWithinRoot(folder.path, root)),
   );
   const filteredExtraRoots = rawWorkspace.extraRoots.filter((extra) =>
-    writeRoots.some((root) => isPathWithinRoot(extra, root)),
+    writeRoots.some((root) => isRealPathWithinRoot(extra, root)),
   );
   return filteredFolders.length === 0 && filteredExtraRoots.length === 0
     ? undefined

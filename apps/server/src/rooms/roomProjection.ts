@@ -184,24 +184,34 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       });
       continue;
     }
-    // 投递副本来自源 bot；作者必须是房间里的另一个 bot 成员，不能借标记自称任意身份。
-    // 优先按 botId 匹配，改名后仍能找回成员；缺失 botId 的旧行再退化到名称匹配。
+    // 投递副本来自源 bot；优先信任 F017 落盘的不可变 storedAuthor（保证墓碑/改名后历史不丢失且作者名不变），
+    // 无 storedAuthor 的旧行再回退按 botId / 名称校验并保留历史 markerAuthor.name。
     const target = memberByThread.get(message.threadId);
     const markerAuthor = marker.author.kind === "bot" ? marker.author : null;
-    const author =
-      markerAuthor === null
-        ? undefined
-        : (input.members.find(
-            (candidate) =>
-              candidate.kind === "bot" &&
-              candidate.botId !== null &&
-              candidate.botId === markerAuthor.botId,
-          ) ??
-          input.members.find(
-            (candidate) => candidate.kind === "bot" && candidate.name === markerAuthor.name,
-          ));
-    if (target === undefined || target.kind !== "bot" || author === undefined) continue;
-    if (author.memberId === target.memberId) continue;
+    let resolvedAuthor: RoomMessageAuthor | undefined;
+    if (storedAuthor !== undefined && storedAuthor.kind === "bot") {
+      resolvedAuthor = storedAuthor;
+    } else {
+      const author =
+        markerAuthor === null
+          ? undefined
+          : (input.members.find(
+              (candidate) =>
+                candidate.kind === "bot" &&
+                candidate.botId !== null &&
+                candidate.botId === markerAuthor.botId,
+            ) ??
+            input.members.find(
+              (candidate) => candidate.kind === "bot" && candidate.name === markerAuthor.name,
+            ));
+      if (target === undefined || target.kind !== "bot" || author === undefined) continue;
+      if (author.memberId === target.memberId) continue;
+      resolvedAuthor = {
+        kind: "bot",
+        botId: author.botId ?? BotId.make(author.memberId),
+        name: markerAuthor?.name ?? author.name,
+      };
+    }
     const sourceKey = marker.sourceMessageId ?? message.id;
     if (seenBotSources.has(sourceKey)) continue;
     seenBotSources.add(sourceKey);
@@ -212,11 +222,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       messageId: message.id,
       threadId: message.threadId,
       role: "user",
-      author: {
-        kind: "bot",
-        botId: author.botId ?? BotId.make(author.memberId),
-        name: author.name,
-      },
+      author: resolvedAuthor,
       text: roomEnvelopePayload(message.text),
       createdAt: DateTime.formatIso(message.createdAt),
     });

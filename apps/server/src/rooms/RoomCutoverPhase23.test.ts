@@ -19,6 +19,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -36,6 +37,7 @@ import * as RuntimePolicyV2 from "../orchestration-v2/RuntimePolicy.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -46,15 +48,21 @@ import {
   authorizeRoomAction,
   type CallerContext,
 } from "./access/RoomManagementGuard.ts";
-import { ThreadAccessPolicyPort } from "./access/ThreadAccessPolicyPort.ts";
+import {
+  ThreadAccessPolicyPort,
+  evaluateRoomThreadAccessPolicy,
+  isRealPathWithinRoot,
+} from "./access/ThreadAccessPolicyPort.ts";
+import { readInstanceNotes } from "./botNotes.ts";
 import * as RoomMemberService from "./RoomMemberService.ts";
 import { reconcileRoomRuntimeModes } from "./RoomRuntimeModeReconciler.ts";
 import * as RoomService from "./RoomService.ts";
+import * as RoomWriteLock from "./RoomWriteLock.ts";
 
 const OWNER_CALLER: CallerContext = {
   kind: "ws_session",
   sessionId: AuthSessionId.make("test-owner-session"),
-  scopes: [AuthProvidersManageScope],
+  scopes: [AuthProvidersManageScope, "orchestration:read", "orchestration:operate"],
 };
 
 const READONLY_CALLER: CallerContext = {
@@ -73,8 +81,29 @@ const MODEL: ModelSelection = {
   model: "claude-sonnet-4-5",
 };
 
-const makeHarnessLayer = (_stateDir: string) => {
+const makeHarnessLayer = (stateDir: string) => {
   const sqliteLayer = SqlitePersistence.layerMemory;
+  const scratchProjectId = ProjectId.make("proj-scratch-root");
+  const scratchBaseDir = NodePath.join(stateDir, "managed-scratch");
+  NodeFS.mkdirSync(scratchBaseDir, { recursive: true });
+  const managedFoldersLayer = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+    scratchRoot: Effect.succeedSome(scratchBaseDir),
+    settledScratchRoot: Effect.succeedSome(scratchBaseDir),
+    ensureScratchProject: Effect.succeed({ projectId: scratchProjectId }),
+    isScratchProject: (pid: ProjectId) => Effect.succeed(pid === scratchProjectId),
+    folderForThread: ({ threadId }: { readonly threadId: ThreadId }) =>
+      Effect.sync(() => {
+        const dir = NodePath.join(
+          scratchBaseDir,
+          String(threadId).replace(/[^a-zA-Z0-9._-]/gu, "_"),
+        );
+        NodeFS.mkdirSync(dir, { recursive: true });
+        return Option.some(dir);
+      }),
+    namedProjectsRoot: scratchBaseDir,
+    createNamedProject: () => Effect.die("unused"),
+  } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]);
+  const writeLockLayer = RoomWriteLock.layer;
   const secureRandomLayer = Layer.succeed(
     SecureRandom.SecureRandom,
     SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
@@ -122,7 +151,17 @@ const makeHarnessLayer = (_stateDir: string) => {
     },
   );
   const threadMgmtLayer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
-    getThreadShell: () => Effect.succeed(null),
+    getThreadShell: (tid: ThreadId) =>
+      Effect.flatMap(Orchestrator.OrchestratorV2, (orch) =>
+        orch.getThreadRecords(tid, []).pipe(
+          Effect.map((r) => r.thread),
+          Effect.orElseSucceed(() => null),
+        ),
+      ),
+    getThreadRecords: (tid: ThreadId, include: ReadonlyArray<string>) =>
+      Effect.flatMap(Orchestrator.OrchestratorV2, (orch) =>
+        orch.getThreadRecords(tid, include as never),
+      ),
     getThreadActiveRun: () => Effect.succeed(null),
     getThreadMessages: () => Effect.succeed([]),
     streamDomainEventsFrom: () => Stream.empty,
@@ -142,7 +181,7 @@ const makeHarnessLayer = (_stateDir: string) => {
   );
   const templateLayer = BotTemplateService.layer.pipe(Layer.provide(sqliteLayer));
   const roomMemberLayer = RoomMemberService.layer.pipe(
-    Layer.provide(Layer.mergeAll(sqliteLayer, replayLayer)),
+    Layer.provide(Layer.mergeAll(sqliteLayer, replayLayer, writeLockLayer)),
   );
   const roomServiceLayer = RoomService.layerWithOptions({ botsRootDir: null }).pipe(
     Layer.provide(
@@ -153,6 +192,8 @@ const makeHarnessLayer = (_stateDir: string) => {
         threadMgmtLayer,
         providerLayer,
         settingsLayer,
+        managedFoldersLayer,
+        writeLockLayer,
       ),
     ),
   );
@@ -816,6 +857,257 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               .pipe(Effect.result);
             assert.strictEqual(elevateExit._tag, "Failure");
           }).pipe(Effect.provide(layer));
+        } finally {
+          NodeFS.rmSync(work, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "R2 hardening: cross-room note isolation, end-to-end 0-folder postHumanMessage scratchDir auto-creation, dangling symlink/loop fail-closed, deleteRoom tombstone preservation, createRoom commandId retry, and applyUpgrade(take_template) clamp",
+    () =>
+      Effect.gen(function* () {
+        const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r2-"));
+        const repoA = NodePath.join(work, "repo-a");
+        NodeFS.mkdirSync(repoA, { recursive: true });
+        const layer = makeHarnessLayer(work);
+
+        try {
+          // 1. Dangling symlink outside root & symlink loop must fail closed in isRealPathWithinRoot.
+          const danglingLink = NodePath.join(repoA, "dangling-escape");
+          NodeFS.symlinkSync("/etc/nonexistent-n9-r2-target", danglingLink);
+          assert.isFalse(isRealPathWithinRoot(danglingLink, repoA));
+
+          const loopA = NodePath.join(repoA, "loop-a");
+          const loopB = NodePath.join(repoA, "loop-b");
+          NodeFS.symlinkSync(loopB, loopA);
+          NodeFS.symlinkSync(loopA, loopB);
+          assert.isFalse(isRealPathWithinRoot(loopA, repoA));
+
+          // 0-folder boundProjectId mismatch must be denied.
+          const scratchMismatch = evaluateRoomThreadAccessPolicy({
+            access: {
+              kind: "active_room_member",
+              roomId: "room:z" as never,
+              instanceId: RoomMemberInstanceId.make("rmi:11111111-1111-4111-8111-111111111111"),
+              effectiveRuntimeModeCeiling: "approval-required",
+              allowedFolders: new Map(),
+              isScratchZeroFolder: true,
+              boundProjectId: ProjectId.make("proj-scratch-root"),
+              scratchDir: NodePath.join(work, "managed-scratch", "t1"),
+              allowMcp: false,
+            },
+            threadId: ThreadId.make("thread:z"),
+            projectId: ProjectId.make("proj-other"),
+            managedMaxRuntimeMode: undefined,
+            managedOrganization: undefined,
+          });
+          assert.strictEqual(scratchMismatch.kind, "denied");
+
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const templates = yield* BotTemplateService.BotTemplateService;
+            const rooms = yield* RoomService.RoomService;
+            const members = yield* RoomMemberService.RoomMemberService;
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const policyPort = yield* ThreadAccessPolicyPort;
+            const runtimePolicy = yield* RuntimePolicyV2.RuntimePolicyV2;
+
+            const projA = ProjectId.make("proj-r2-a");
+            const projScratch = ProjectId.make("proj-scratch-root");
+            yield* insertProjectRow(sql, projA, "Repo A", repoA);
+            yield* insertProjectRow(
+              sql,
+              projScratch,
+              "Scratch",
+              NodePath.join(work, "managed-scratch"),
+            );
+
+            // 2. Non-zero-folder rooms.create commandId retry must succeed idempotently (no conflict).
+            const created1 = (yield* rooms.createRoom({
+              commandId: CommandId.make("cmd-r2-mounted-create"),
+              name: "Mounted Idempotent Room",
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+            })).room;
+            const createdRetry = (yield* rooms.createRoom({
+              commandId: CommandId.make("cmd-r2-mounted-create"),
+              name: "Mounted Idempotent Room",
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+            })).room;
+            assert.strictEqual(createdRetry.id, created1.id);
+
+            // 3. rooms.summon without providers:manage must fail with forbidden.
+            const summonDenied = yield* rooms
+              .summon({ threadId: created1.hostThreadId, text: "@Helper hi" })
+              .pipe(Effect.provideService(CurrentCaller, READONLY_CALLER), Effect.result);
+            assert.strictEqual(summonDenied._tag, "Failure");
+            if (summonDenied._tag === "Failure") {
+              assert.strictEqual(summonDenied.failure.code, "forbidden");
+            }
+
+            // 4. Cross-room note isolation: same template in Room A and Room B must never mix notes.
+            const tpl = yield* templates.create({
+              commandId: CommandId.make("cmd-r2-tpl"),
+              name: "SharedBot",
+              spec: {
+                persona: "v1 persona",
+                defaultModel: MODEL,
+                runtimeModeLimit: "full-access",
+                allowMcp: false,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+            const zeroRoom = (yield* rooms.createRoom({
+              name: "Zero E2E Room",
+              replyPolicy: "all",
+              handoffLimit: 4,
+            })).room;
+            const instA = yield* members.instantiate({
+              roomId: created1.id,
+              templateId: tpl.templateId,
+            });
+            const instB = yield* members.instantiate({
+              roomId: zeroRoom.id,
+              templateId: tpl.templateId,
+            });
+            yield* members.addNote({
+              roomId: created1.id,
+              instanceId: instA.instanceId,
+              text: "secret-only-in-room-A",
+            });
+            yield* members.addNote({
+              roomId: zeroRoom.id,
+              instanceId: instB.instanceId,
+              text: "secret-only-in-room-B",
+            });
+            const notesA = yield* readInstanceNotes({
+              roomId: created1.id,
+              instanceId: instA.instanceId,
+            });
+            const notesB = yield* readInstanceNotes({
+              roomId: zeroRoom.id,
+              instanceId: instB.instanceId,
+            });
+            assert.deepStrictEqual(
+              notesA.map((n) => n.text),
+              ["secret-only-in-room-A"],
+            );
+            assert.deepStrictEqual(
+              notesB.map((n) => n.text),
+              ["secret-only-in-room-B"],
+            );
+
+            // 5. End-to-end 0-folder: rooms.create -> instantiateMember -> postHumanMessage
+            // auto-creates a real scratch thread with non-empty scratch_dir & readOnly RuntimePolicy.
+            const posted = yield* rooms.postHumanMessage({
+              roomId: zeroRoom.id,
+              text: "Hello zero-folder bot",
+            });
+            assert.strictEqual(posted.recipients.length, 1);
+            const scratchRows = yield* sql<{
+              readonly thread_id: string;
+              readonly project_id: string;
+              readonly binding_kind: string;
+              readonly scratch_dir: string | null;
+            }>`
+              SELECT thread_id, project_id, binding_kind, scratch_dir
+              FROM room_instance_threads
+              WHERE room_id = ${zeroRoom.id} AND instance_id = ${instB.instanceId}
+            `;
+            assert.strictEqual(scratchRows.length, 1);
+            assert.strictEqual(scratchRows[0]?.binding_kind, "scratch");
+            assert.isNotNull(scratchRows[0]?.scratch_dir);
+            assert.notStrictEqual(scratchRows[0]?.project_id, "__chat__");
+
+            const autoThreadId = ThreadId.make(scratchRows[0]!.thread_id);
+            const resolvedAutoPolicy = yield* runtimePolicy.resolve({
+              thread: {
+                id: autoThreadId,
+                projectId: ProjectId.make(scratchRows[0]!.project_id),
+                worktreePath: scratchRows[0]!.scratch_dir,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                modelSelection: MODEL,
+              } as never,
+              modelSelection: MODEL,
+            });
+            assert.strictEqual(resolvedAutoPolicy.cwd, scratchRows[0]!.scratch_dir);
+            assert.deepStrictEqual(resolvedAutoPolicy.sandboxPolicy, { type: "readOnly" });
+
+            // 6. deleteRoom must preserve tombstoned thread access (never promote to unmanaged!).
+            yield* rooms.deleteRoom(zeroRoom.id);
+            const accessAfterDelete = yield* policyPort!.resolveThreadAccess(autoThreadId);
+            assert.strictEqual(accessAfterDelete.kind, "tombstoned");
+
+            // 7. applyUpgrade(take_template) narrowing runtimeModeLimit must clamp active thread.
+            const upgradeThreadId = ThreadId.make("thread-r2-upgrade-clamp");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("cmd-r2-upg-thread"),
+              threadId: upgradeThreadId,
+              projectId: projA,
+              title: "Upgrade clamp thread",
+              modelSelection: MODEL,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+              ) VALUES (
+                ${created1.id}, ${instA.instanceId}, ${projA}, 'mounted', 'active', ${upgradeThreadId}, NULL, '2026-01-01T00:00:01.000Z'
+              )
+            `;
+            yield* members.updateInstance({
+              roomId: created1.id,
+              instanceId: instA.instanceId,
+              overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+            });
+            yield* templates.update({
+              commandId: CommandId.make("cmd-r2-tpl-v2"),
+              templateId: tpl.templateId,
+              expectedHeadVersion: tpl.headVersion,
+              spec: {
+                persona: "v2 strict persona",
+                defaultModel: MODEL,
+                runtimeModeLimit: "approval-required",
+                allowMcp: false,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+            yield* members.applyUpgrade({
+              commandId: CommandId.make("cmd-r2-apply-upg"),
+              roomId: created1.id,
+              instanceId: instA.instanceId,
+              expectedPinnedVersion: instA.pinnedVersion,
+              resolutions: [{ field: "runtimeModeLimit", choice: "take_template" }],
+            });
+            const clampedRecord = yield* orchestrator.getThreadRecords(upgradeThreadId, []);
+            assert.strictEqual(clampedRecord.thread.runtimeMode, "approval-required");
+
+            // 8. Archived room rejects writes; removed instance rejects note updates.
+            yield* rooms.archive(created1.id);
+            const noteOnArchived = yield* members
+              .addNote({
+                roomId: created1.id,
+                instanceId: instA.instanceId,
+                text: "blocked on archived",
+              })
+              .pipe(Effect.result);
+            assert.strictEqual(noteOnArchived._tag, "Failure");
+          }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
         } finally {
           NodeFS.rmSync(work, { recursive: true, force: true });
         }

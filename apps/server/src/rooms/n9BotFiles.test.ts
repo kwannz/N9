@@ -1,7 +1,12 @@
 // 职责：验证 N9 Bot 文件路径安全校验、解析工具，以及 Phase 2.3 已断开运行期 n9-bots 磁盘自动同步的不变量。
 // oxlint-disable effecttsgo/node-builtin-import -- Tests create real temporary directories and SQLite files on the Node filesystem.
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ModelSelection } from "@n9tools/contracts";
+import {
+  AuthProvidersManageScope,
+  AuthSessionId,
+  ProviderInstanceId,
+  type ModelSelection,
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -17,6 +22,7 @@ import { runMigrations } from "../persistence/Migrations.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { CurrentCaller } from "./access/RoomManagementGuard.ts";
 import * as RoomService from "./RoomService.ts";
 import {
   N9_BOT_MEMORY_HEADER,
@@ -351,7 +357,14 @@ describe("Phase 2.3 disconnected runtime disk sync", () => {
               SELECT COUNT(*) AS cnt FROM _legacy_bots
             `;
             assert.strictEqual(legacyRows[0]?.cnt, 0);
-          }).pipe(Effect.provide(runtime));
+          }).pipe(
+            Effect.provideService(CurrentCaller, {
+              kind: "ws_session",
+              sessionId: AuthSessionId.make("n9-bot-files-test-owner"),
+              scopes: [AuthProvidersManageScope],
+            }),
+            Effect.provide(runtime),
+          );
         } finally {
           NodeFS.rmSync(work, { recursive: true, force: true });
         }

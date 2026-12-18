@@ -78,6 +78,23 @@ export function normalizeBotNoteText(text: string): string | null {
   return trimmed.slice(0, BOT_NOTE_MAX_CHARS);
 }
 
+/** Strictly scoped to a single (room_id, instance_id) pair; never leaks notes across rooms or tombstones. */
+export const readInstanceNotes = Effect.fn("botNotes.readInstance")(function* (input: {
+  readonly roomId: string;
+  readonly instanceId: string;
+  readonly botId?: BotId;
+}): Effect.fn.Return<ReadonlyArray<RoomBotNote>, SqlError.SqlError, SqlClient.SqlClient> {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<InstanceNoteRow>`
+    SELECT note_id, room_id, instance_id, text, source, created_at
+    FROM room_instance_notes
+    WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
+    ORDER BY created_at, note_id
+  `;
+  const effectiveBotId = input.botId ?? (input.instanceId as BotId);
+  return clampBotNotesToBudget(rows.map((row) => instanceRowToBotNote(row, effectiveBotId)));
+});
+
 const appendInstanceNote = Effect.fn("botNotes.appendInstance")(function* (input: {
   readonly noteId: string;
   readonly roomId: string;

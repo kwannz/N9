@@ -3097,6 +3097,16 @@ const make = Effect.gen(function* () {
       ) {
         return yield* failure("invalid_request", "You can only schedule into a room you are in.");
       }
+      if (room.isZeroFolder === true || (room.projectId as string) === "__chat__") {
+        const resolved = input.projectId ?? parent?.thread.projectId;
+        if (resolved !== undefined && (resolved as string) !== "__chat__") {
+          return resolved;
+        }
+        return yield* failure(
+          "invalid_request",
+          "A zero-folder room has no home folder; pass an explicit projectId when scheduling a task.",
+        );
+      }
       if (input.projectId !== undefined && input.projectId !== room.projectId) {
         return yield* failure(
           "invalid_request",

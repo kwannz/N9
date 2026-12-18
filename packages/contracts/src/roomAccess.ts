@@ -340,7 +340,7 @@ export const ROOM_ACTIONS = {
     allowBotCaller: false,
   },
   "rooms.summon": {
-    requiredScopes: [AuthOrchestrationOperateScope],
+    requiredScopes: [AuthProvidersManageScope],
     destructive: false,
     allowBotCaller: false,
   },

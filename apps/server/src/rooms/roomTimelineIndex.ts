@@ -80,7 +80,9 @@ export function isProposalAcceptable(
     author.kind === "human" ||
     members.some((member) => {
       if (member.kind !== "bot") return false;
-      if ("instanceId" in author && member.memberId === (author.instanceId as string)) return true;
+      if ("instanceId" in author && author.instanceId !== undefined) {
+        return member.memberId === (author.instanceId as string);
+      }
       return member.botId !== null && author.botId !== undefined && member.botId === author.botId;
     });
   if (!authorPresent) return false;

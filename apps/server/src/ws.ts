@@ -2293,9 +2293,7 @@ export const layerWsRpc = (
         run: () => Effect.Effect<A, RoomError>,
       ): Effect.Effect<A, RoomError> =>
         authorizeRoomAction(action).pipe(
-          Effect.mapError(
-            (err) => new RoomError({ code: "invalid_request", message: err.message }),
-          ),
+          Effect.mapError((err) => new RoomError({ code: "forbidden", message: err.message })),
           Effect.andThen(run()),
           Effect.provideService(CurrentCaller, wsCaller),
         );
@@ -3335,14 +3333,17 @@ export const layerWsRpc = (
           withBotTemplates((service) => service.importDirectory(input)),
         [WS_METHODS.botTemplatesExportDirectory]: (input) =>
           withBotTemplates((service) => service.exportDirectory(input)),
-        [WS_METHODS.roomsListBots]: () => rooms.listBots(),
+        [WS_METHODS.roomsListBots]: () => withRoomAction("rooms.listBots", () => rooms.listBots()),
         [WS_METHODS.roomsCreateBot]: (input) =>
           withRoomAction("rooms.createBot", () => rooms.createBot(input)),
         [WS_METHODS.roomsUpdateBot]: (input) =>
           withRoomAction("rooms.updateBot", () => rooms.updateBot(input)),
         [WS_METHODS.roomsList]: () =>
-          rooms.listRooms().pipe(Effect.map((entries) => ({ rooms: entries }))),
-        [WS_METHODS.roomsGet]: (input) => rooms.getRoom(input.roomId),
+          withRoomAction("rooms.list", () =>
+            rooms.listRooms().pipe(Effect.map((entries) => ({ rooms: entries }))),
+          ),
+        [WS_METHODS.roomsGet]: (input) =>
+          withRoomAction("rooms.get", () => rooms.getRoom(input.roomId)),
         [WS_METHODS.roomsCreate]: (input) =>
           withRoomAction("rooms.create", () => rooms.createRoom(input)),
         [WS_METHODS.roomsAddMember]: (input) =>
@@ -3377,52 +3378,73 @@ export const layerWsRpc = (
           withRoomMembers("rooms.updateMemberNote", (service) => service.updateNote(input)),
         [WS_METHODS.roomsRemoveMemberNote]: (input) =>
           withRoomMembers("rooms.removeMemberNote", (service) => service.removeNote(input)),
-        [WS_METHODS.roomsSummon]: (input) => rooms.summon(input),
-        [WS_METHODS.roomsPostMessage]: (input) => rooms.postHumanMessage(input),
-        [WS_METHODS.roomsStop]: (input) => rooms.stop(input.roomId),
+        [WS_METHODS.roomsSummon]: (input) =>
+          withRoomAction("rooms.summon", () => rooms.summon(input)),
+        [WS_METHODS.roomsPostMessage]: (input) =>
+          withRoomAction("rooms.postMessage", () => rooms.postHumanMessage(input)),
+        [WS_METHODS.roomsStop]: (input) =>
+          withRoomAction("rooms.stop", () => rooms.stop(input.roomId)),
         [WS_METHODS.roomsArchive]: (input) =>
           withRoomAction("rooms.archive", () => rooms.archive(input.roomId)),
         [WS_METHODS.roomsUnarchive]: (input) =>
           withRoomAction("rooms.unarchive", () => rooms.unarchive(input.roomId)),
         [WS_METHODS.roomsDelete]: (input) =>
           withRoomAction("rooms.delete", () => rooms.deleteRoom(input.roomId)),
-        [WS_METHODS.roomsResume]: (input) => rooms.resume(input.roomId),
-        [WS_METHODS.roomsAcceptPending]: (input) => rooms.acceptPending(input),
-        [WS_METHODS.roomsTimeline]: (input) => rooms.timeline(input),
-        [WS_METHODS.roomsContext]: (input) => rooms.context(input.roomId),
+        [WS_METHODS.roomsResume]: (input) =>
+          withRoomAction("rooms.resume", () => rooms.resume(input.roomId)),
+        [WS_METHODS.roomsAcceptPending]: (input) =>
+          withRoomAction("rooms.acceptPending", () => rooms.acceptPending(input)),
+        [WS_METHODS.roomsTimeline]: (input) =>
+          withRoomAction("rooms.timeline", () => rooms.timeline(input)),
+        [WS_METHODS.roomsContext]: (input) =>
+          withRoomAction("rooms.context", () => rooms.context(input.roomId)),
         [WS_METHODS.roomsRebuildSummary]: (input) =>
-          rooms.rebuildSummary(input.roomId).pipe(
-            Effect.map((stored) =>
-              stored === null
-                ? null
-                : {
-                    roomId: RoomId.make(stored.roomId),
-                    text: stored.text,
-                    bytes: stored.bytes,
-                    coveredMessageBytes: stored.coveredMessageBytes,
-                    watermark: stored.watermark,
-                    pointers: stored.pointers,
-                    generatedAt: stored.generatedAt,
-                  },
+          withRoomAction("rooms.rebuildSummary", () =>
+            rooms.rebuildSummary(input.roomId).pipe(
+              Effect.map((stored) =>
+                stored === null
+                  ? null
+                  : {
+                      roomId: RoomId.make(stored.roomId),
+                      text: stored.text,
+                      bytes: stored.bytes,
+                      coveredMessageBytes: stored.coveredMessageBytes,
+                      watermark: stored.watermark,
+                      pointers: stored.pointers,
+                      generatedAt: stored.generatedAt,
+                    },
+              ),
             ),
           ),
         [WS_METHODS.roomsRotateMemberSession]: (input) =>
-          rooms.rotateMemberSession({ roomId: input.roomId, memberId: input.memberId }).pipe(
-            Effect.map((rotated) => ({
-              memberId: input.memberId,
-              ...rotated,
-            })),
+          withRoomAction("rooms.rotateMemberSession", () =>
+            rooms.rotateMemberSession({ roomId: input.roomId, memberId: input.memberId }).pipe(
+              Effect.map((rotated) => ({
+                memberId: input.memberId,
+                ...rotated,
+              })),
+            ),
           ),
         [WS_METHODS.roomsBotNotes]: (input) =>
-          rooms.listBotNotes(input.botId).pipe(Effect.map((notes) => ({ notes }))),
-        [WS_METHODS.roomsAddPin]: (input) => rooms.addPin(input),
-        [WS_METHODS.roomsRemovePin]: (input) => rooms.removePin(input),
+          withRoomAction("rooms.botNotes", () =>
+            rooms.listBotNotes(input.botId).pipe(Effect.map((notes) => ({ notes }))),
+          ),
+        [WS_METHODS.roomsAddPin]: (input) =>
+          withRoomAction("rooms.addPin", () => rooms.addPin(input)),
+        [WS_METHODS.roomsRemovePin]: (input) =>
+          withRoomAction("rooms.removePin", () => rooms.removePin(input)),
         [WS_METHODS.roomsAddBotNote]: (input) =>
-          rooms.addBotNote({ botId: input.botId, text: input.text, source: "person" }),
-        [WS_METHODS.roomsUpdateBotNote]: (input) => rooms.updateBotNote(input),
-        [WS_METHODS.roomsRemoveBotNote]: (input) => rooms.removeBotNote(input),
-        [WS_METHODS.roomsUpdateMemberHeartbeat]: (input) => rooms.updateMemberHeartbeat(input),
-        [WS_METHODS.roomsRunHeartbeatNow]: (input) => rooms.runHeartbeatNow(input),
+          withRoomAction("rooms.addBotNote", () =>
+            rooms.addBotNote({ botId: input.botId, text: input.text, source: "person" }),
+          ),
+        [WS_METHODS.roomsUpdateBotNote]: (input) =>
+          withRoomAction("rooms.updateBotNote", () => rooms.updateBotNote(input)),
+        [WS_METHODS.roomsRemoveBotNote]: (input) =>
+          withRoomAction("rooms.removeBotNote", () => rooms.removeBotNote(input)),
+        [WS_METHODS.roomsUpdateMemberHeartbeat]: (input) =>
+          withRoomAction("rooms.updateMemberHeartbeat", () => rooms.updateMemberHeartbeat(input)),
+        [WS_METHODS.roomsRunHeartbeatNow]: (input) =>
+          withRoomAction("rooms.runHeartbeatNow", () => rooms.runHeartbeatNow(input)),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),

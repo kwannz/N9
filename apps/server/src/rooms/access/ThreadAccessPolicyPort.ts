@@ -31,6 +31,8 @@ export type ThreadAccessResolution =
       readonly effectiveRuntimeModeCeiling: RuntimeMode;
       readonly allowedFolders: ReadonlyMap<ProjectId, RoomFolderAccessMode>;
       readonly isScratchZeroFolder: boolean;
+      /** Exact projectId bound to this thread row (enforced for 0-folder scratch threads). */
+      readonly boundProjectId?: ProjectId;
       /** Per-thread isolated scratch root for 0-folder members; required to validate non-null worktreePath. */
       readonly scratchDir?: string;
       readonly allowMcp: boolean;
@@ -65,23 +67,72 @@ export const isPathWithinRoot = (candidatePath: string, rootPath: string): boole
   );
 };
 
+const MAX_SYMLINK_HOPS = 40;
+
+const getErrnoCode = (error: unknown): string | undefined =>
+  typeof error === "object" && error !== null && "code" in error
+    ? typeof (error as { readonly code?: unknown }).code === "string"
+      ? (error as { readonly code: string }).code
+      : undefined
+    : undefined;
+
 /**
- * Resolves the deepest existing ancestor via realpathSync so symlinks on the host filesystem cannot
- * escape an authorized root, while still supporting not-yet-created virtual paths in unit tests.
+ * Resolves symlinks (including dangling symlinks pointing outside the root) up to MAX_SYMLINK_HOPS.
+ * Returns null (fail-closed) on symlink loops, EACCES, or any non-ENOENT filesystem error.
  */
-const canonicalizeWithExistingAncestor = (targetPath: string): string => {
-  const resolved = NodePath.resolve(targetPath);
-  let probe = resolved;
-  const suffix: Array<string> = [];
+const canonicalizeWithExistingAncestor = (targetPath: string): string | null => {
+  let probe = NodePath.resolve(targetPath);
+  let suffix: Array<string> = [];
+  let hops = 0;
+
   while (true) {
     try {
       const real = NodeFS.realpathSync(probe);
-      return suffix.length === 0 ? real : NodePath.join(real, ...suffix.reverse());
-    } catch {
-      const parent = NodePath.dirname(probe);
-      if (parent === probe) return resolved;
-      suffix.push(NodePath.basename(probe));
-      probe = parent;
+      return suffix.length === 0 ? real : NodePath.join(real, ...suffix.toReversed());
+    } catch (realErr) {
+      const realCode = getErrnoCode(realErr);
+      if (realCode === "ELOOP" || realCode === "EACCES" || realCode === "EPERM") {
+        return null;
+      }
+      let lstat: NodeFS.Stats | undefined;
+      try {
+        lstat = NodeFS.lstatSync(probe);
+      } catch (lstatErr) {
+        const lstatCode = getErrnoCode(lstatErr);
+        if (lstatCode !== "ENOENT") {
+          return null;
+        }
+        const parent = NodePath.dirname(probe);
+        if (parent === probe) {
+          return suffix.length === 0 ? probe : NodePath.join(probe, ...suffix.toReversed());
+        }
+        suffix.push(NodePath.basename(probe));
+        probe = parent;
+        continue;
+      }
+
+      if (lstat.isSymbolicLink()) {
+        hops += 1;
+        if (hops > MAX_SYMLINK_HOPS) {
+          return null;
+        }
+        let linkTarget: string;
+        try {
+          linkTarget = NodeFS.readlinkSync(probe);
+        } catch {
+          return null;
+        }
+        const resolvedTarget = NodePath.resolve(NodePath.dirname(probe), linkTarget);
+        probe =
+          suffix.length === 0
+            ? resolvedTarget
+            : NodePath.resolve(resolvedTarget, ...suffix.toReversed());
+        suffix = [];
+        continue;
+      }
+
+      // Entry exists and is not a symlink, yet realpathSync failed (e.g., permission error on ancestor).
+      return null;
     }
   }
 };
@@ -89,10 +140,10 @@ const canonicalizeWithExistingAncestor = (targetPath: string): string => {
 /** Host-FS symlink-safe containment check combining lexical and realpath ancestor verification. */
 export const isRealPathWithinRoot = (candidatePath: string, rootPath: string): boolean => {
   if (!isPathWithinRoot(candidatePath, rootPath)) return false;
-  return isPathWithinRoot(
-    canonicalizeWithExistingAncestor(candidatePath),
-    canonicalizeWithExistingAncestor(rootPath),
-  );
+  const canonicalCandidate = canonicalizeWithExistingAncestor(candidatePath);
+  const canonicalRoot = canonicalizeWithExistingAncestor(rootPath);
+  if (canonicalCandidate === null || canonicalRoot === null) return false;
+  return isPathWithinRoot(canonicalCandidate, canonicalRoot);
 };
 
 export type EvaluatedRoomThreadPolicy =
@@ -139,7 +190,15 @@ export function evaluateRoomThreadAccessPolicy(input: {
         message: `Thread ${threadId} belongs to removed room member ${access.instanceId}.`,
       };
     case "active_room_member": {
-      if (!access.isScratchZeroFolder && !access.allowedFolders.has(projectId)) {
+      if (access.isScratchZeroFolder) {
+        if (access.boundProjectId !== undefined && projectId !== access.boundProjectId) {
+          return {
+            kind: "denied",
+            reason: "folder_not_allowed",
+            message: `Zero-folder thread ${threadId} is bound to scratch project ${access.boundProjectId} and is not authorized for project ${projectId}.`,
+          };
+        }
+      } else if (!access.allowedFolders.has(projectId)) {
         return {
           kind: "denied",
           reason: "folder_not_allowed",

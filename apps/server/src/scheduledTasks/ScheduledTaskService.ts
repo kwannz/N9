@@ -1932,12 +1932,27 @@ export const layer = Layer.effect(
         roomId === undefined
           ? null
           : yield* requireRoomTarget(roomId, roomId !== existingTask?.roomId, id);
-      const projectId =
-        room === null
-          ? input.projectId
-          : room.isZeroFolder === true
-            ? (input.projectId ?? room.projectId)
-            : room.projectId;
+      let projectId: ProjectId;
+      if (room === null) {
+        projectId = input.projectId;
+      } else if (room.isZeroFolder === true || (room.projectId as string) === "__chat__") {
+        if (input.projectId !== undefined && (input.projectId as string) !== "__chat__") {
+          projectId = input.projectId;
+        } else {
+          const ensured = yield* managedFolders.ensureScratchProject.pipe(
+            Effect.mapError(
+              (err) =>
+                new ScheduledTaskError({
+                  message: `Failed to resolve scratch project for zero-folder room: ${err.message}`,
+                  taskId: id,
+                }),
+            ),
+          );
+          projectId = ensured.projectId;
+        }
+      } else {
+        projectId = room.projectId;
+      }
       // A room task posts into its room, so it never binds a thread.
       const threadMode =
         roomId === undefined ? resolveThreadMode(input, existingTask) : "new_thread";

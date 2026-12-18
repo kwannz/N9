@@ -1,6 +1,8 @@
 // 职责：服务端内部启动期对账器，扫描所有活跃 Room 成员线程并将超过生效上限的 runtimeMode 夹紧至合法值。
 // 边界：不暴露给 WS 或 MCP；依赖 SqlClient、ThreadAccessPolicyPort 与 OrchestratorV2，仅在服务端启动或显式内部测试中调用。
 // 不变量：只降不升；遇到缺失投影或非法线程记录日志并继续，不中断其他成员线程夹紧。
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto randomUUID for unique reconcile commandIds.
+import * as NodeCrypto from "node:crypto";
 import { CommandId, ProjectId, ThreadId, isRuntimeModeAbove } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -66,7 +68,9 @@ export const reconcileRoomRuntimeModes = Effect.fn("RoomRuntimeModeReconciler.re
       const result = yield* orchestrator
         .dispatch({
           type: "thread.runtime-mode.set",
-          commandId: CommandId.make(`reconcile:room-mode:${threadId}:${targetMode}`),
+          commandId: CommandId.make(
+            `reconcile:room-mode:${threadId}:${targetMode}:${NodeCrypto.randomUUID()}`,
+          ),
           threadId,
           runtimeMode: targetMode,
         })
