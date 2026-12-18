@@ -264,7 +264,7 @@ it.effect("enqueue deduplicates by effect id and claim respects lease ownership"
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
 
-it.effect("thread.stop fence matching rejects stale room generations and newer runs", () =>
+it.effect("thread.stop fence matching ignores room bumps and rejects newer runs or sessions", () =>
   Effect.sync(() => {
     const threadId = ThreadId.make("thread:fence");
     const roomId = RoomId.make("room:fence");
@@ -306,7 +306,8 @@ it.effect("thread.stop fence matching rejects stale room generations and newer r
         },
       }),
     );
-    assert.isFalse(
+    // Unrelated room epoch/routeGeneration bumps do not supersede a continuing run.
+    assert.isTrue(
       stopFenceMatches(fence, {
         room: { roomFound: true, roomEpoch: 4, roomRouteGeneration: 8 },
         thread: { activeRunId: RunId.make("run:new") },
@@ -317,6 +318,15 @@ it.effect("thread.stop fence matching rejects stale room generations and newer r
         thread: { activeRunId: RunId.make("run:newer") },
       }),
     );
+    assert.isFalse(
+      stopFenceMatches(fence, {
+        thread: {
+          activeRunId: RunId.make("run:new"),
+          providerSessionId: ProviderSessionId.make("s:2"),
+        },
+      }),
+    );
+    assert.isFalse(stopFenceMatches(fence, {}));
     assert.isTrue(
       stopFenceMatches(fence, {
         room: { roomFound: false },

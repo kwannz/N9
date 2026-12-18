@@ -471,7 +471,7 @@ const layerRoomRouter = Layer.effectDiscard(
   Layer.provideMerge(RoomMemberService.layer),
   Layer.provideMerge(RoomWriteLock.layer),
   Layer.provide(layerManagedProjectFoldersProvided),
-  Layer.provide(RoomAccessPolicy.layer),
+  Layer.provideMerge(RoomAccessPolicy.layer),
   // The room service reads threads; provide its dependency here so the server layer's own
   // environment is unchanged for every caller (CLI, tests) that never touches rooms.
   Layer.provide(layerThreadManagementProvided),

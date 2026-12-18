@@ -2863,3 +2863,536 @@ it.effect(
       }
     }),
 );
+
+it.effect(
+  "R2: updateInstance replay reads persisted postCommit.stopFences and re-executes stops and MCP revocations",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r2-replay-update-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      const layer = makeHarnessLayer(work, { mcpTracker: tracker });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r2-replay-update");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R2 Replay Update Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r2-replay-update-tpl"),
+            name: "ReplayUpdateBot",
+            spec: {
+              persona: "replay update",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r2-replay-update-inst"),
+          });
+          const t1 = ThreadId.make("thread-r2-replay-update");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r2-replay-update-create"),
+            threadId: t1,
+            projectId: projA,
+            title: "Thread t1",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          const input = {
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            overrides: {
+              runtimeModeLimit: { mode: "override" as const, value: "approval-required" as const },
+            },
+            commandId: CommandId.make("cmd-r2-replay-update-call"),
+          };
+          const first = yield* members.updateInstance(input);
+          assert.strictEqual(first.instanceId, inst.instanceId);
+          const stored = yield* sql<{ readonly result_json: string }>`
+            SELECT result_json FROM room_command_receipts WHERE command_id = 'cmd-r2-replay-update-call'
+          `;
+          const parsed = JSON.parse(stored[0]!.result_json) as {
+            readonly postCommit?: {
+              readonly stopFences?: ReadonlyArray<{ readonly threadId: string }>;
+            };
+          };
+          assert.isTrue(
+            (parsed.postCommit?.stopFences ?? []).some((fence) => fence.threadId === String(t1)),
+          );
+          tracker.revoked.length = 0;
+          tracker.cleared.length = 0;
+          tracker.forgotten.length = 0;
+          const replayed = yield* members.updateInstance(input);
+          assert.strictEqual(replayed.instanceId, inst.instanceId);
+          assert.include(tracker.revoked, String(t1));
+          assert.include(tracker.cleared, String(t1));
+          assert.include(tracker.forgotten, String(t1));
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R2: applyUpgrade replay reads persisted postCommit.stopFences and re-executes stops and MCP revocations",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r2-replay-upgrade-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      const layer = makeHarnessLayer(work, { mcpTracker: tracker });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r2-replay-upgrade");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R2 Replay Upgrade Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r2-replay-upgrade-tpl"),
+            name: "ReplayUpgradeBot",
+            spec: {
+              persona: "v1",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r2-replay-upgrade-inst"),
+          });
+          const t1 = ThreadId.make("thread-r2-replay-upgrade");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r2-replay-upgrade-create"),
+            threadId: t1,
+            projectId: projA,
+            title: "Thread upgrade",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          yield* templates.update({
+            commandId: CommandId.make("cmd-r2-replay-upgrade-tpl-v2"),
+            templateId: tpl.templateId,
+            expectedHeadVersion: tpl.headVersion,
+            spec: {
+              persona: "v2",
+              defaultModel: MODEL,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const input = {
+            commandId: CommandId.make("cmd-r2-replay-upgrade-call"),
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            expectedPinnedVersion: inst.pinnedVersion,
+            resolutions: [{ field: "runtimeModeLimit" as const, choice: "take_template" as const }],
+          };
+          yield* members.applyUpgrade(input);
+          const stored = yield* sql<{ readonly result_json: string }>`
+            SELECT result_json FROM room_command_receipts WHERE command_id = 'cmd-r2-replay-upgrade-call'
+          `;
+          const parsed = JSON.parse(stored[0]!.result_json) as {
+            readonly postCommit?: {
+              readonly stopFences?: ReadonlyArray<{ readonly threadId: string }>;
+            };
+          };
+          assert.isTrue(
+            (parsed.postCommit?.stopFences ?? []).some((fence) => fence.threadId === String(t1)),
+          );
+          tracker.revoked.length = 0;
+          tracker.cleared.length = 0;
+          tracker.forgotten.length = 0;
+          const replayed = yield* members.applyUpgrade(input);
+          assert.strictEqual(replayed.instanceId, inst.instanceId);
+          assert.include(tracker.revoked, String(t1));
+          assert.include(tracker.cleared, String(t1));
+          assert.include(tracker.forgotten, String(t1));
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R2: removeInstance replay reads persisted postCommit.stopFences and re-executes stops and MCP revocations",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r2-replay-remove-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      const layer = makeHarnessLayer(work, { mcpTracker: tracker });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r2-replay-remove");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R2 Replay Remove Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "approval-required",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r2-replay-remove-tpl"),
+            name: "ReplayRemoveBot",
+            spec: {
+              persona: "replay remove",
+              defaultModel: MODEL,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r2-replay-remove-inst"),
+          });
+          const t2 = ThreadId.make("thread-r2-replay-remove");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r2-replay-remove-create"),
+            threadId: t2,
+            projectId: projA,
+            title: "Thread t2",
+            modelSelection: MODEL,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t2}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          const input = {
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            commandId: CommandId.make("cmd-r2-replay-remove-call"),
+          };
+          yield* members.removeInstance(input);
+          assert.include(tracker.revoked, String(t2));
+          const stored = yield* sql<{ readonly result_json: string }>`
+            SELECT result_json FROM room_command_receipts WHERE command_id = 'cmd-r2-replay-remove-call'
+          `;
+          const parsed = JSON.parse(stored[0]!.result_json) as {
+            readonly roomId?: string;
+            readonly instanceId?: string;
+            readonly postCommit?: {
+              readonly stopFences?: ReadonlyArray<{ readonly threadId: string }>;
+            };
+          };
+          assert.strictEqual(parsed.roomId, String(room.id));
+          assert.strictEqual(parsed.instanceId, String(inst.instanceId));
+          assert.isTrue(
+            (parsed.postCommit?.stopFences ?? []).some((fence) => fence.threadId === String(t2)),
+          );
+          tracker.revoked.length = 0;
+          tracker.cleared.length = 0;
+          tracker.forgotten.length = 0;
+          const replayed = yield* members.removeInstance(input);
+          assert.strictEqual(replayed.roomId, room.id);
+          assert.strictEqual(replayed.instanceId, inst.instanceId);
+          assert.include(tracker.revoked, String(t2));
+          assert.include(tracker.cleared, String(t2));
+          assert.include(tracker.forgotten, String(t2));
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R2: removeFolder persists fence and revokes MCP sessions, provider sessions, and gateway routes",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r2-remove-folder-"));
+      const repoA = NodePath.join(work, "repo-a");
+      const repoB = NodePath.join(work, "repo-b");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      NodeFS.mkdirSync(repoB, { recursive: true });
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      const layer = makeHarnessLayer(work, { mcpTracker: tracker });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r2-folder-a");
+          const projB = ProjectId.make("proj-r2-folder-b");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          yield* insertProjectRow(sql, projB, "Repo B", repoB);
+          const room = (yield* rooms.createRoom({
+            name: "R2 Remove Folder Room",
+            mountedFolders: [
+              { projectId: projA, access: "read-write" },
+              { projectId: projB, access: "read-write" },
+            ],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "approval-required",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r2-remove-folder-tpl"),
+            name: "RemoveFolderBot",
+            spec: {
+              persona: "remove folder",
+              defaultModel: MODEL,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r2-remove-folder-inst"),
+          });
+          const tB = ThreadId.make("thread-r2-remove-folder-b");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r2-remove-folder-create"),
+            threadId: tB,
+            projectId: projB,
+            title: "Folder B thread",
+            modelSelection: MODEL,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projB}, 'mounted', 'active', ${tB}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          yield* rooms.removeFolder({ roomId: room.id, projectId: projB });
+          assert.include(tracker.revoked, String(tB));
+          assert.include(tracker.cleared, String(tB));
+          assert.include(tracker.forgotten, String(tB));
+          const pending = yield* sql<{
+            readonly payload_json: string;
+          }>`
+            SELECT payload_json FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${tB} AND effect_type = 'thread.stop'
+          `;
+          assert.isAtLeast(pending.length, 1);
+          const payload = JSON.parse(pending[0]!.payload_json) as {
+            readonly roomId?: string;
+            readonly epoch?: number;
+            readonly routeGeneration?: number;
+          };
+          assert.strictEqual(payload.roomId, String(room.id));
+          assert.isNumber(payload.epoch);
+          assert.isNumber(payload.routeGeneration);
+          const bindings = yield* sql<{ readonly binding_status: string }>`
+            SELECT binding_status FROM room_instance_threads WHERE thread_id = ${tB}
+          `;
+          assert.strictEqual(bindings[0]?.binding_status, "detached");
+          const tombstones = yield* sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${tB}
+          `;
+          assert.lengthOf(tombstones, 1);
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R2: lowering runtimeModeCeiling persists a fence, stops the thread, and clamps the mode",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r2-ceiling-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      const layer = makeHarnessLayer(work, { mcpTracker: tracker });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r2-ceiling");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R2 Ceiling Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r2-ceiling-tpl"),
+            name: "CeilingBot",
+            spec: {
+              persona: "ceiling",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r2-ceiling-inst"),
+          });
+          const t1 = ThreadId.make("thread-r2-ceiling");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r2-ceiling-create"),
+            threadId: t1,
+            projectId: projA,
+            title: "Ceiling thread",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          yield* rooms.updateOrchestration({
+            roomId: room.id,
+            orchestration: { mode: "router", replyPolicy: "mentions", handoffLimit: 4 },
+            runtimeModeCeiling: "approval-required",
+            commandId: CommandId.make("cmd-r2-ceiling-update"),
+          });
+          const fenceRows = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${t1} AND effect_type = 'thread.stop'
+          `;
+          assert.isAtLeast(fenceRows.length, 1);
+          assert.include(tracker.revoked, String(t1));
+          const record = yield* orchestrator.getThreadRecords(t1, []);
+          assert.strictEqual(record.thread.runtimeMode, "approval-required");
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);

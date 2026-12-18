@@ -45,6 +45,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -119,6 +120,48 @@ interface ReceiptRow {
   readonly result_json: string;
 }
 
+const RECEIPT_WRAPPER_KEY = "__n9RoomReceiptVersion";
+
+const wrapReceiptResult = (result: unknown, postCommit: unknown): unknown =>
+  typeof result === "object" && result !== null && !Array.isArray(result)
+    ? { ...(result as Record<string, unknown>), [RECEIPT_WRAPPER_KEY]: 1, postCommit }
+    : { [RECEIPT_WRAPPER_KEY]: 1, result, postCommit };
+
+const unwrapReceiptResult = (
+  raw: unknown,
+): { readonly result: unknown; readonly postCommit: unknown } => {
+  if (
+    typeof raw === "object" &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>)[RECEIPT_WRAPPER_KEY] === 1
+  ) {
+    const {
+      [RECEIPT_WRAPPER_KEY]: _version,
+      postCommit,
+      result,
+      ...rest
+    } = raw as Record<string, unknown>;
+    return {
+      result: Object.prototype.hasOwnProperty.call(raw, "result") ? result : rest,
+      postCommit,
+    };
+  }
+  return { result: raw, postCommit: undefined };
+};
+
+const decodePersistedStopFences = (raw: unknown): ReadonlyArray<ThreadStopFence> => {
+  if (typeof raw !== "object" || raw === null) return [];
+  const fences = (raw as { readonly stopFences?: unknown }).stopFences;
+  if (!Array.isArray(fences)) return [];
+  return fences.filter(
+    (entry): entry is ThreadStopFence =>
+      typeof entry === "object" &&
+      entry !== null &&
+      typeof (entry as { readonly threadId?: unknown }).threadId === "string",
+  );
+};
+
 const executeWithRoomReceiptDetailed = Effect.fn(
   "RoomMemberService.executeWithRoomReceiptDetailed",
 )(function* <A>(input: {
@@ -128,11 +171,15 @@ const executeWithRoomReceiptDetailed = Effect.fn(
   readonly action: string;
   readonly requestPayload: unknown;
   readonly run: Effect.Effect<A, RoomError>;
-}): Effect.fn.Return<{ readonly value: A; readonly replayed: boolean }, RoomError> {
+  readonly postCommit?: () => unknown;
+}): Effect.fn.Return<
+  { readonly value: A; readonly replayed: boolean; readonly postCommit: unknown },
+  RoomError
+> {
   const trimmedCommandId = input.commandId?.trim();
   if (trimmedCommandId === undefined || trimmedCommandId.length === 0) {
     const value = yield* input.run;
-    return { value, replayed: false };
+    return { value, replayed: false, postCommit: input.postCommit?.() };
   }
   const requestHash = canonicalJsonDigest(input.requestPayload);
   const existing = yield* input.sql<ReceiptRow>`
@@ -162,10 +209,13 @@ const executeWithRoomReceiptDetailed = Effect.fn(
         message: `Stored receipt for commandId '${trimmedCommandId}' could not be decoded.`,
       });
     }
-    return { value: parsed.value as A, replayed: true };
+    const unwrapped = unwrapReceiptResult(parsed.value);
+    return { value: unwrapped.result as A, replayed: true, postCommit: unwrapped.postCommit };
   }
 
   const result = yield* input.run;
+  const postCommit = input.postCommit?.();
+  const stored = input.postCommit === undefined ? result : wrapReceiptResult(result, postCommit);
   const now = yield* nowIso;
   yield* input.sql`
     INSERT INTO room_command_receipts (
@@ -177,11 +227,11 @@ const executeWithRoomReceiptDetailed = Effect.fn(
       ${input.scopeId},
       ${input.action},
       ${requestHash},
-      ${encodeUnknownJson(result)},
+      ${encodeUnknownJson(stored)},
       ${now}
     )
   `.pipe(Effect.mapError(mapSqlError));
-  return { value: result, replayed: false };
+  return { value: result, replayed: false, postCommit };
 });
 
 /**
@@ -331,6 +381,30 @@ export class RoomMemberService extends Context.Service<RoomMemberService, RoomMe
 const makeRoomMemberService = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const maybeOrchestrator = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
+  const maybeProviderSessions = yield* Effect.serviceOption(
+    ProviderSessionManager.ProviderSessionManagerV2,
+  );
+  const maybeMcpRegistry = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
+  const maybeMcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+  const resolveMcpServices = Effect.gen(function* () {
+    return {
+      providerSessions: Option.getOrUndefined(
+        Option.isSome(maybeProviderSessions)
+          ? maybeProviderSessions
+          : yield* Effect.serviceOption(ProviderSessionManager.ProviderSessionManagerV2),
+      ),
+      mcpRegistry: Option.getOrUndefined(
+        Option.isSome(maybeMcpRegistry)
+          ? maybeMcpRegistry
+          : yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry),
+      ),
+      gateway: Option.getOrUndefined(
+        Option.isSome(maybeMcpGateway)
+          ? maybeMcpGateway
+          : yield* Effect.serviceOption(McpGateway.McpGateway),
+      ),
+    };
+  });
   const writeLock = Option.getOrElse(yield* Effect.serviceOption(RoomWriteLock), () =>
     makeRoomWriteLock(),
   );
@@ -457,18 +531,14 @@ const makeRoomMemberService = Effect.gen(function* () {
     reason: string | undefined,
   ) {
     const stopThreads = yield* resolveStopThreads;
-    const providerSessions = Option.getOrUndefined(
-      yield* Effect.serviceOption(ProviderSessionManager.ProviderSessionManagerV2),
-    );
-    const mcpRegistry = Option.getOrUndefined(
-      yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry),
-    );
+    const { providerSessions, mcpRegistry, gateway } = yield* resolveMcpServices;
     const confirmedThreads: Array<ThreadId> = [];
     const unconfirmed: Array<ThreadId> = [];
     for (const fence of fences) {
       yield* revokeThreadMcpAccess(fence.threadId, {
         ...(providerSessions === undefined ? {} : { providerSessions }),
         ...(mcpRegistry === undefined ? {} : { mcpRegistry }),
+        ...(gateway === undefined ? {} : { gateway }),
       }).pipe(Effect.ignore);
       const outcome =
         stopThreads === undefined
@@ -482,6 +552,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               stopDelegatedTasks: true,
               reason,
               waitTimeoutMs: ROOM_STOP_WAIT_TIMEOUT_MS,
+              gateway,
             }).pipe(Effect.catchCause(() => Effect.succeed({ status: "unconfirmed" as const })));
       const resolvedOutcome = yield* outcome;
       if (
@@ -511,9 +582,14 @@ const makeRoomMemberService = Effect.gen(function* () {
       WHERE room_id = ${roomId}
         AND instance_id = ${instanceId}
     `.pipe(Effect.orElseSucceed(() => []));
+    const { providerSessions, mcpRegistry, gateway } = yield* resolveMcpServices;
     for (const row of rows) {
       if (row.thread_id.startsWith("pending:")) continue;
-      yield* revokeThreadMcpAccess(ThreadId.make(row.thread_id));
+      yield* revokeThreadMcpAccess(ThreadId.make(row.thread_id), {
+        ...(providerSessions === undefined ? {} : { providerSessions }),
+        ...(mcpRegistry === undefined ? {} : { mcpRegistry }),
+        ...(gateway === undefined ? {} : { gateway }),
+      });
     }
   });
 
@@ -858,7 +934,11 @@ const makeRoomMemberService = Effect.gen(function* () {
           clampSpec: null,
           stopFences: [],
         };
-        const { value: instance, replayed } = yield* sql
+        const {
+          value: instance,
+          replayed,
+          postCommit: persistedPostCommit,
+        } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
               sql,
@@ -873,6 +953,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 capabilities: input.capabilities ?? null,
                 overrides: input.overrides ?? null,
               },
+              postCommit: () => ({ stopFences: postCommit.stopFences }),
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
                 const current = yield* loadInstance(input.roomId, input.instanceId);
@@ -1117,6 +1198,12 @@ const makeRoomMemberService = Effect.gen(function* () {
           )
           .pipe(Effect.mapError((e) => (isRoomError(e) ? e : mapSqlError(e))));
 
+        if (replayed) {
+          const persistedFences = decodePersistedStopFences(persistedPostCommit);
+          if (persistedFences.length > 0) {
+            yield* executeMemberStopFences(input.roomId, persistedFences, "Room folder downgraded");
+          }
+        }
         if (!replayed) {
           if (postCommit.detachedThreadIds.length > 0) {
             yield* stopThreadsBestEffort(postCommit.detachedThreadIds);
@@ -1227,7 +1314,11 @@ const makeRoomMemberService = Effect.gen(function* () {
           } | null;
           stopFences: Array<ThreadStopFence>;
         } = { clampSpec: null, stopFences: [] };
-        const { value: instance, replayed } = yield* sql
+        const {
+          value: instance,
+          replayed,
+          postCommit: persistedPostCommit,
+        } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
               sql,
@@ -1241,6 +1332,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 expectedPinnedVersion: input.expectedPinnedVersion,
                 resolutions: input.resolutions ?? [],
               },
+              postCommit: () => ({ stopFences: postCommit.stopFences }),
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
                 const current = yield* loadInstance(input.roomId, input.instanceId);
@@ -1401,6 +1493,12 @@ const makeRoomMemberService = Effect.gen(function* () {
           )
           .pipe(Effect.mapError((e) => (isRoomError(e) ? e : mapSqlError(e))));
 
+        if (replayed) {
+          const persistedFences = decodePersistedStopFences(persistedPostCommit);
+          if (persistedFences.length > 0) {
+            yield* executeMemberStopFences(input.roomId, persistedFences, "Room upgraded");
+          }
+        }
         if (!replayed && postCommit.clampSpec !== null) {
           yield* clampInstanceThreadsIfNeeded(
             input.roomId,
@@ -1437,7 +1535,11 @@ const makeRoomMemberService = Effect.gen(function* () {
       Effect.gen(function* () {
         let threadsToStop: Array<string> = [];
         let stopFences: Array<ThreadStopFence> = [];
-        const { value: result } = yield* sql
+        const {
+          value: result,
+          replayed,
+          postCommit: persistedPostCommit,
+        } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
               sql,
@@ -1448,6 +1550,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 roomId: input.roomId,
                 instanceId: input.instanceId,
               },
+              postCommit: () => ({ stopFences }),
               run: Effect.gen(function* () {
                 const current = yield* loadInstance(input.roomId, input.instanceId);
                 if (current.status === "removed") {
@@ -1574,9 +1677,12 @@ const makeRoomMemberService = Effect.gen(function* () {
           )
           .pipe(Effect.mapError((e) => (isRoomError(e) ? e : mapSqlError(e))));
 
+        const persistedFences = replayed
+          ? decodePersistedStopFences(persistedPostCommit)
+          : stopFences;
         const receipt =
-          stopFences.length > 0
-            ? yield* executeMemberStopFences(input.roomId, stopFences, "Room member removed")
+          persistedFences.length > 0
+            ? yield* executeMemberStopFences(input.roomId, persistedFences, "Room member removed")
             : {
                 roomId: input.roomId,
                 confirmedThreads: [],

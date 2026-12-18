@@ -372,4 +372,147 @@ describe("MCP room access gate", () => {
       );
     }),
   );
+
+  it.effect("rejects task and thread escape tools for room members", () =>
+    Effect.gen(function* () {
+      for (const tool of [
+        "delegate_task",
+        "schedule_task",
+        "list_scheduled_tasks",
+        "delete_scheduled_task",
+        "n9_dynamic_workflow",
+        "n9_thread_handoff",
+        "n9_mcp_servers_read",
+        "n9_mcp_servers_update",
+        "n9_mcp_server_update",
+      ]) {
+        expectDenied(
+          yield* checkRoomToolCall(tool, { thread: otherRoomThread }, active(), callerThread),
+        );
+      }
+      for (const tool of [
+        "delegate_task",
+        "schedule_task",
+        "list_scheduled_tasks",
+        "delete_scheduled_task",
+        "n9_dynamic_workflow",
+        "n9_thread_handoff",
+        "n9_mcp_servers_read",
+        "n9_mcp_servers_update",
+      ]) {
+        assert.isUndefined(yield* checkRoomToolCall(tool, {}, { kind: "unmanaged" }, callerThread));
+      }
+    }),
+  );
+
+  it.effect("restricts preview uploads to absolute paths inside allowed folders", () =>
+    Effect.gen(function* () {
+      const projects = Layer.succeed(ProjectService.ProjectService, {
+        getById: (pid: ProjectId) =>
+          Effect.succeed(
+            pid === projectAllowed
+              ? Option.some({ workspaceRoot: "/workspace/allowed" } as never)
+              : Option.none(),
+          ),
+      } as never);
+      const zeroFolder = active({ allowedFolders: [], isScratchZeroFolder: true });
+      expectDenied(
+        yield* checkRoomToolCall(
+          "preview_act",
+          { action: "upload", paths: ["/etc/passwd"] },
+          zeroFolder,
+          callerThread,
+        ),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "preview_act",
+          { action: "upload", paths: ["/etc/passwd"] },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projects)),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "preview_act",
+          { action: "upload", paths: ["relative/file.txt"] },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projects)),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "preview_act",
+          { action: "upload", paths: [] },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projects)),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "preview_act",
+          { action: "upload", paths: ["/workspace/allowed/wt/file.txt"] },
+          active(),
+          callerThread,
+        ).pipe(Effect.provide(projects)),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "preview_act",
+          { action: "upload", paths: ["/etc/passwd"] },
+          { kind: "unmanaged" },
+          callerThread,
+        ),
+      );
+    }),
+  );
+
+  it.effect("validates projectId and write access across toolkits", () =>
+    Effect.gen(function* () {
+      const readOnly = active({
+        allowedFolders: [{ projectId: projectAllowed, access: "read-only" }],
+      });
+      for (const tool of [
+        "create_issue",
+        "comment_on_issue",
+        "set_issue_state",
+        "pull_request_update",
+        "pull_request_respond",
+        "pull_request_review",
+        "pull_request_merge",
+        "ci_rerun",
+      ]) {
+        expectDenied(
+          yield* checkRoomToolCall(tool, { projectId: projectAllowed }, readOnly, callerThread),
+        );
+      }
+      expectDenied(
+        yield* checkRoomToolCall("preview_act", { action: "click" }, readOnly, callerThread),
+      );
+      expectDenied(
+        yield* checkRoomToolCall(
+          "list_issues",
+          { projectId: projectOther },
+          active(),
+          callerThread,
+        ),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "list_issues",
+          { projectId: projectAllowed },
+          active(),
+          callerThread,
+        ),
+      );
+      assert.isUndefined(
+        yield* checkRoomToolCall(
+          "create_issue",
+          { projectId: projectAllowed },
+          active(),
+          callerThread,
+        ),
+      );
+    }),
+  );
 });

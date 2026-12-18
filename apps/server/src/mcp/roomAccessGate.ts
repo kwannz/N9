@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Absolute path checks for preview uploads.
+import * as NodePath from "node:path";
 import {
   OrchestratorMcpFailure,
   type ProjectId,
@@ -35,6 +37,15 @@ const THREAD_ESCAPE_TOOLS = new Set([
   "n9_thread_import",
   "create_threads",
   "n9_worktree_handoff",
+  "delegate_task",
+  "schedule_task",
+  "list_scheduled_tasks",
+  "delete_scheduled_task",
+  "n9_dynamic_workflow",
+  "n9_thread_handoff",
+  "n9_mcp_servers_read",
+  "n9_mcp_servers_update",
+  "n9_mcp_server_update",
 ]);
 const PROJECT_MUTATION_TOOLS = new Set([
   "n9_project_create",
@@ -42,6 +53,39 @@ const PROJECT_MUTATION_TOOLS = new Set([
   "n9_project_delete",
   "n9_project_clone",
 ]);
+const WRITE_EXTERNAL_TOOLS = new Set([
+  "create_issue",
+  "comment_on_issue",
+  "set_issue_state",
+  "link_issue",
+  "unlink_issue",
+  "link_pull_request",
+  "link_pull_requests",
+  "unlink_pull_request",
+  "unlink_pull_requests",
+  "watch_pull_request",
+  "unwatch_pull_request",
+  "pull_request_create",
+  "pull_request_update",
+  "pull_request_respond",
+  "pull_request_review",
+  "pull_request_merge",
+  "ci_rerun",
+  "n9_environment_preferences_update",
+]);
+const PREVIEW_WRITE_TOOLS = new Set([
+  "preview_act",
+  "preview_evaluate",
+  "preview_dialog",
+  "preview_open",
+  "preview_navigate",
+  "preview_resize",
+  "preview_set_appearance",
+  "preview_recording_start",
+  "preview_recording_stop",
+  "n9_preview_close",
+]);
+const WORKFLOW_READ_ACTIONS = new Set(["list", "read", "questions", "hooks", "store"]);
 
 const failClosedTombstoned = () => Effect.succeed({ kind: "tombstoned" as const });
 
@@ -181,6 +225,58 @@ const checkWorktreePath = Effect.fn("mcp.roomAccessGate.checkWorktreePath")(func
   return undefined;
 });
 
+const isRealPathWithinAnyRoot = (candidate: string, roots: ReadonlyArray<string>): boolean => {
+  try {
+    return roots.some((root) => isRealPathWithinRoot(candidate, root));
+  } catch {
+    return false;
+  }
+};
+
+const hasReadWriteFolder = (access: McpRoomAccess): boolean =>
+  !access.isScratchZeroFolder &&
+  access.allowedFolders.some((entry) => entry.access === "read-write");
+
+const checkPreviewUpload = Effect.fn("mcp.roomAccessGate.checkPreviewUpload")(function* (
+  access: McpRoomAccess,
+  params: Readonly<Record<string, unknown>>,
+) {
+  if (access.isScratchZeroFolder || access.allowedFolders.length === 0) {
+    return roomDenied("Zero-folder room members cannot upload files through a browser preview.");
+  }
+  const paths = params.paths;
+  if (
+    !Array.isArray(paths) ||
+    paths.length === 0 ||
+    !paths.every((entry): entry is string => typeof entry === "string" && entry.length > 0)
+  ) {
+    return roomDenied("preview_act upload requires a non-empty list of paths.");
+  }
+  const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+  if (Option.isNone(projects)) return roomDenied("Project workspace root is unavailable.");
+  const roots: Array<string> = [];
+  for (const folder of access.allowedFolders) {
+    const project = yield* projects.value
+      .getById(folder.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(project) && typeof project.value.workspaceRoot === "string") {
+      roots.push(project.value.workspaceRoot);
+    }
+  }
+  if (roots.length === 0)
+    return roomDenied("No authorized project folder is available for uploads.");
+  for (const candidate of paths) {
+    if (!NodePath.isAbsolute(candidate)) {
+      return roomDenied("Upload paths must be absolute.");
+    }
+    const contained = isRealPathWithinAnyRoot(candidate, roots);
+    if (!contained) {
+      return roomDenied("Upload paths must stay inside this room member's allowed folders.");
+    }
+  }
+  return undefined;
+});
+
 export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall")(function* (
   name: string,
   params: Readonly<Record<string, unknown>>,
@@ -207,10 +303,40 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   if (PROJECT_MUTATION_TOOLS.has(name)) {
     return roomDenied(`Tool '${name}' is not available to room members.`);
   }
+  if (
+    Object.prototype.hasOwnProperty.call(params, "projectId") &&
+    params.projectId !== undefined &&
+    params.projectId !== null
+  ) {
+    if (
+      typeof params.projectId !== "string" ||
+      !projectAllowedIds(access).has(params.projectId as ProjectId)
+    ) {
+      return roomDenied("This room member is not authorized for that project.");
+    }
+  }
   if (name === "n9_project_read") {
     const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
     if (projectId === undefined || !projectAllowedIds(access).has(projectId as ProjectId)) {
       return roomDenied("This room member is not authorized for that project.");
+    }
+  }
+  if (name === "preview_act" && params.action === "upload") {
+    const denial = yield* checkPreviewUpload(access, params);
+    if (denial !== undefined) return denial;
+  }
+  if (
+    !hasReadWriteFolder(access) &&
+    (WRITE_EXTERNAL_TOOLS.has(name) || PREVIEW_WRITE_TOOLS.has(name))
+  ) {
+    return roomDenied(`Tool '${name}' requires a read-write room folder.`);
+  }
+  if (name === "n9_workflow") {
+    const action = typeof params.action === "string" ? params.action : undefined;
+    if (action === undefined || !WORKFLOW_READ_ACTIONS.has(action)) {
+      if (!hasReadWriteFolder(access)) {
+        return roomDenied("This room member cannot change workflows without a read-write folder.");
+      }
     }
   }
   const targets = new Set<ThreadId>();
@@ -218,16 +344,10 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   if (typeof params.targetThreadId === "string") {
     targets.add(params.targetThreadId as ThreadId);
   }
+  if (typeof params.thread === "string") targets.add(params.thread as ThreadId);
   for (const target of targets) {
     const denial = yield* checkTargetThread(target, access, callerThreadId);
     if (denial !== undefined) return denial;
-  }
-  if (
-    (name === "n9_thread_list" || name === "n9_thread_search") &&
-    typeof params.projectId === "string" &&
-    !projectAllowedIds(access).has(params.projectId as ProjectId)
-  ) {
-    return roomDenied("This room member is not authorized for that project.");
   }
   if (name.startsWith("n9_worktree_")) {
     const wtTargets =

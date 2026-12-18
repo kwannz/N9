@@ -21,6 +21,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadAccessPolicyPort } from "./access/ThreadAccessPolicyPort.ts";
 import { fnv1aHex } from "./roomRouter.ts";
 
 export type { RoomStopReceipt } from "@n9tools/contracts";
@@ -95,6 +96,10 @@ export interface ThreadStopRecords {
     readonly status?: string;
     readonly ordinal?: number;
   }>;
+  readonly subagents?: ReadonlyArray<{
+    readonly id?: string;
+    readonly status?: string;
+  }>;
 }
 
 const ACTIVE_RUN_STATUSES = new Set<string>(ThreadManagementService.ACTIVE_RUN_STATUSES);
@@ -166,39 +171,27 @@ export const stopFenceMatches = (
     readonly thread?: ThreadStopSnapshotData | undefined;
   },
 ): boolean => {
-  if (fence.roomId !== undefined && snapshot.room?.roomFound === true) {
-    if (fence.epoch !== undefined && snapshot.room.roomEpoch !== fence.epoch) return false;
-    if (
-      fence.routeGeneration !== undefined &&
-      snapshot.room.roomRouteGeneration !== fence.routeGeneration
-    ) {
-      return false;
-    }
-  }
   const thread = snapshot.thread;
-  if (thread === undefined) return true;
-  if (fence.runId === undefined && thread.activeRunId !== undefined) return false;
-  if (fence.runId !== undefined) {
+  if (thread === undefined) return false;
+  // Room-level epoch/routeGeneration are provenance only: unrelated member/folder updates bump
+  // them while the same run continues. Only a different run or provider session supersedes.
+  if (fence.runId === undefined) {
+    if (thread.activeRunId !== undefined || thread.latestRunId !== undefined) return false;
+  } else {
     if (thread.activeRunId !== undefined && thread.activeRunId !== fence.runId) return false;
     if (thread.latestRunId !== undefined && thread.latestRunId !== fence.runId) return false;
   }
-  if (fence.providerTurnId !== undefined) {
-    if (thread.runningProviderTurnId !== undefined) {
-      if (thread.runningProviderTurnId !== fence.providerTurnId) return false;
-    } else if (thread.activeRunId !== undefined) {
-      return false;
-    }
-  }
-  if (fence.providerSessionId !== undefined) {
-    if (
-      thread.providerSessionId !== undefined &&
-      thread.providerSessionId !== fence.providerSessionId
-    ) {
-      return false;
-    }
+  if (
+    fence.providerSessionId !== undefined &&
+    thread.providerSessionId !== undefined &&
+    thread.providerSessionId !== fence.providerSessionId
+  ) {
+    return false;
   }
   return true;
 };
+
+const TERMINAL_SUBAGENT_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
 
 const isThreadObservedTerminal = (records: ThreadStopRecords | null | undefined): boolean => {
   if (records === null || records === undefined) return false;
@@ -208,6 +201,15 @@ const isThreadObservedTerminal = (records: ThreadStopRecords | null | undefined)
   }
   const turns = Array.isArray(records.providerTurns) ? records.providerTurns : [];
   if (turns.some((turn) => turn.status === "running")) return false;
+  const subagents = Array.isArray(records.subagents) ? records.subagents : [];
+  if (
+    subagents.some(
+      (subagent) =>
+        typeof subagent.status !== "string" || !TERMINAL_SUBAGENT_STATUSES.has(subagent.status),
+    )
+  ) {
+    return false;
+  }
   return true;
 };
 
@@ -274,6 +276,7 @@ export const revokeThreadMcpAccess = Effect.fn("RoomStop.revokeThreadMcpAccess")
       | ProviderSessionManager.ProviderSessionManagerV2["Service"]
       | undefined;
     readonly mcpRegistry?: McpSessionRegistry.McpSessionRegistry["Service"] | undefined;
+    readonly gateway?: McpGateway.McpGateway["Service"] | undefined;
   } = {},
 ) {
   const registry =
@@ -284,7 +287,8 @@ export const revokeThreadMcpAccess = Effect.fn("RoomStop.revokeThreadMcpAccess")
     Option.getOrUndefined(
       yield* Effect.serviceOption(ProviderSessionManager.ProviderSessionManagerV2),
     );
-  const gateway = Option.getOrUndefined(yield* Effect.serviceOption(McpGateway.McpGateway));
+  const gateway =
+    provided.gateway ?? Option.getOrUndefined(yield* Effect.serviceOption(McpGateway.McpGateway));
   if (registry !== undefined) {
     yield* registry.revokeThread(threadId).pipe(Effect.ignore);
   }
@@ -297,6 +301,43 @@ export const revokeThreadMcpAccess = Effect.fn("RoomStop.revokeThreadMcpAccess")
   return undefined;
 });
 
+const shouldRevokeOnStale = Effect.fn("RoomStop.shouldRevokeOnStale")(function* (
+  sql: SqlClient.SqlClient | undefined,
+  threadId: ThreadId,
+) {
+  const port = yield* ThreadAccessPolicyPort;
+  if (port !== undefined) {
+    const resolution = yield* port
+      .resolveThreadAccess(threadId)
+      .pipe(Effect.catchCause(() => Effect.succeed({ kind: "tombstoned" as const })));
+    if (resolution.kind === "tombstoned") return true;
+    if (resolution.kind === "active_room_member" && !resolution.allowMcp) return true;
+    if (resolution.kind === "unmanaged") return false;
+  }
+  if (sql === undefined) return false;
+  const deleted = yield* sql<{ readonly thread_id: string }>`
+    SELECT thread_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId} LIMIT 1
+  `.pipe(Effect.orElseSucceed(() => []));
+  if (deleted.length > 0) return true;
+  const bindings = yield* sql<{
+    readonly binding_status: string;
+    readonly member_status: string;
+    readonly archived_at: string | null;
+  }>`
+    SELECT rit.binding_status, rmi.status AS member_status, r.archived_at
+    FROM room_instance_threads rit
+    JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
+    JOIN rooms r ON r.room_id = rit.room_id
+    WHERE rit.thread_id = ${threadId}
+    LIMIT 1
+  `.pipe(Effect.orElseSucceed(() => []));
+  const row = bindings[0];
+  return (
+    row !== undefined &&
+    (row.binding_status !== "active" || row.member_status === "removed" || row.archived_at !== null)
+  );
+});
+
 export interface ExecuteThreadStopInput {
   readonly fence: ThreadStopFence;
   readonly effectId: string;
@@ -306,6 +347,7 @@ export interface ExecuteThreadStopInput {
     | ProviderSessionManager.ProviderSessionManagerV2["Service"]
     | undefined;
   readonly mcpRegistry?: McpSessionRegistry.McpSessionRegistry["Service"] | undefined;
+  readonly gateway?: McpGateway.McpGateway["Service"] | undefined;
   readonly stopDelegatedTasks?: boolean | undefined;
   readonly reason?: string | undefined;
   readonly waitTimeoutMs?: number | undefined;
@@ -321,7 +363,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   const forceCommandId = input.forceCommandId ?? CommandId.make(`${input.effectId}:force-stop`);
   const readRecords = () =>
     input.threads
-      .getThreadRecords(fence.threadId, ["runs", "providerThreads", "providerTurns"])
+      .getThreadRecords(fence.threadId, ["runs", "providerThreads", "providerTurns", "subagents"])
       .pipe(
         Effect.map((records) => records as unknown as ThreadStopRecords),
         Effect.orElseSucceed(() => null),
@@ -359,6 +401,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     revokeThreadMcpAccess(fence.threadId, {
       ...(input.providerSessions === undefined ? {} : { providerSessions: input.providerSessions }),
       ...(input.mcpRegistry === undefined ? {} : { mcpRegistry: input.mcpRegistry }),
+      ...(input.gateway === undefined ? {} : { gateway: input.gateway }),
     });
   const classify = Effect.fn("RoomStop.classify")(function* () {
     const state = yield* readState();
@@ -367,10 +410,15 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     return { kind: "active" as const };
   });
 
-  const initial = yield* classify();
-  if (initial.kind === "stale") {
+  const staleOutcome = Effect.fn("RoomStop.staleOutcome")(function* () {
+    if (yield* shouldRevokeOnStale(sql, fence.threadId)) {
+      yield* revoke();
+    }
     return { status: "stale" as const, forced: false, commandId: stopCommandId };
-  }
+  });
+
+  const initial = yield* classify();
+  if (initial.kind === "stale") return yield* staleOutcome();
   if (initial.kind === "terminal") {
     yield* revoke();
     return { status: "terminal" as const, forced: false, commandId: stopCommandId };
@@ -387,9 +435,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     );
   }
   const afterDispatch = yield* classify();
-  if (afterDispatch.kind === "stale") {
-    return { status: "stale" as const, forced: false, commandId: stopCommandId };
-  }
+  if (afterDispatch.kind === "stale") return yield* staleOutcome();
   if (afterDispatch.kind === "terminal") {
     yield* revoke();
     return { status: "stopped" as const, forced: false, commandId: stopCommandId };
@@ -398,9 +444,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   const deadline = waitMs > 0 ? Date.now() + waitMs : 0;
   while (waitMs > 0) {
     const current = yield* classify();
-    if (current.kind === "stale") {
-      return { status: "stale" as const, forced: false, commandId: stopCommandId };
-    }
+    if (current.kind === "stale") return yield* staleOutcome();
     if (current.kind === "terminal") {
       yield* revoke();
       return { status: "stopped" as const, forced: false, commandId: stopCommandId };
@@ -411,9 +455,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
     );
   }
   const beforeForce = yield* classify();
-  if (beforeForce.kind === "stale") {
-    return { status: "stale" as const, forced: false, commandId: stopCommandId };
-  }
+  if (beforeForce.kind === "stale") return yield* staleOutcome();
   if (beforeForce.kind === "terminal") {
     yield* revoke();
     return { status: "stopped" as const, forced: false, commandId: stopCommandId };
@@ -437,9 +479,7 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   if (Exit.isFailure(forcedExit)) {
     const failure = Cause.findErrorOption(forcedExit.cause);
     const error = Option.getOrUndefined(failure) as { readonly reason?: string } | undefined;
-    if (error?.reason === "superseded") {
-      return { status: "stale" as const, forced: false, commandId: stopCommandId };
-    }
+    if (error?.reason === "superseded") return yield* staleOutcome();
     yield* Effect.logWarning("room-stop.force-stop-failed", {
       threadId: fence.threadId,
       cause: forcedExit.cause,
