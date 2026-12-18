@@ -104,6 +104,7 @@ import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
+import { BerserkAccountCard } from "./BerserkAccountCard";
 import { GatewayAccountCard } from "./GatewayAccountCard";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
@@ -1137,16 +1138,22 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
-        {canManageProviders && !readOnly
-          ? GATEWAY_ACCOUNT_IDS.map((gateway) => (
+        {canManageProviders && !readOnly ? (
+          <>
+            {GATEWAY_ACCOUNT_IDS.map((gateway) => (
               <GatewayAccountCard
                 key={gateway}
                 environmentId={environmentId}
                 gateway={gateway}
                 onConfigured={setSelectedInstanceId}
               />
-            ))
-          : null}
+            ))}
+            <BerserkAccountCard
+              environmentId={environmentId}
+              onConfigured={setSelectedInstanceId}
+            />
+          </>
+        ) : null}
         {localAgentRows.length > 0 ? (
           <LocalAgentsDetected
             rows={localAgentRows}

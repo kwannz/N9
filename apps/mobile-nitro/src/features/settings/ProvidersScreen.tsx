@@ -41,6 +41,7 @@ import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { BerserkAccountSection } from "./BerserkAccountSection.tsx";
 import { GatewayAccountSection } from "./NoexpAccountSection.tsx";
 
 export function ProvidersScreen() {
@@ -105,6 +106,7 @@ function EnvironmentProviders(props: {
       {GATEWAY_ACCOUNT_IDS.map((gateway) => (
         <GatewayAccountSection key={gateway} target={props.target} gateway={gateway} />
       ))}
+      <BerserkAccountSection target={props.target} />
       <GroupedSection title={props.target.label}>
         {accounts.map((provider) => (
           <ProviderAccount

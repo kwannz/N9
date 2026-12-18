@@ -21,6 +21,7 @@ export * from "./provider.ts";
 export * from "./providerInstance.ts";
 export * from "./providerRelayDiscovery.ts";
 export * from "./noexp.ts";
+export * from "./berserk.ts";
 export * from "./globalInstructions.ts";
 export * from "./providerSetup.ts";
 export * from "./providerRuntime.ts";

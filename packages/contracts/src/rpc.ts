@@ -271,6 +271,16 @@ import {
   GatewayDeviceStartResult,
 } from "./noexp.ts";
 import {
+  BerserkAccountError,
+  BerserkLoginInput,
+  BerserkLoginResult,
+  BerserkLogoutResult,
+  BerserkRegisterInput,
+  BerserkSendCodeInput,
+  BerserkSendCodeResult,
+  BerserkStatusResult,
+} from "./berserk.ts";
+import {
   GlobalInstructionsError,
   GlobalInstructionsFile,
   GlobalInstructionsResult,
@@ -764,6 +774,11 @@ export const WS_METHODS = {
   serverNoexpStatus: "server.noexpStatus",
   serverGatewayDeviceStart: "server.gatewayDeviceStart",
   serverGatewayDevicePoll: "server.gatewayDevicePoll",
+  serverBerserkSendCode: "server.berserkSendCode",
+  serverBerserkRegister: "server.berserkRegister",
+  serverBerserkLogin: "server.berserkLogin",
+  serverBerserkLogout: "server.berserkLogout",
+  serverBerserkStatus: "server.berserkStatus",
   serverGetGlobalInstructions: "server.getGlobalInstructions",
   serverWriteGlobalInstructions: "server.writeGlobalInstructions",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
@@ -1455,6 +1470,36 @@ const WsServerGatewayDevicePollRpc = Rpc.make(WS_METHODS.serverGatewayDevicePoll
 const WsServerNoexpStatusRpc = Rpc.make(WS_METHODS.serverNoexpStatus, {
   payload: GatewaySelector,
   success: NoexpStatusResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerBerserkSendCodeRpc = Rpc.make(WS_METHODS.serverBerserkSendCode, {
+  payload: BerserkSendCodeInput,
+  success: BerserkSendCodeResult,
+  error: Schema.Union([BerserkAccountError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerBerserkRegisterRpc = Rpc.make(WS_METHODS.serverBerserkRegister, {
+  payload: BerserkRegisterInput,
+  success: BerserkLoginResult,
+  error: Schema.Union([BerserkAccountError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerBerserkLoginRpc = Rpc.make(WS_METHODS.serverBerserkLogin, {
+  payload: BerserkLoginInput,
+  success: BerserkLoginResult,
+  error: Schema.Union([BerserkAccountError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerBerserkLogoutRpc = Rpc.make(WS_METHODS.serverBerserkLogout, {
+  payload: Schema.Struct({}),
+  success: BerserkLogoutResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerBerserkStatusRpc = Rpc.make(WS_METHODS.serverBerserkStatus, {
+  payload: Schema.Struct({}),
+  success: BerserkStatusResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -3437,6 +3482,11 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsServerNoexpStatusRpc,
   WsServerGatewayDeviceStartRpc,
   WsServerGatewayDevicePollRpc,
+  WsServerBerserkSendCodeRpc,
+  WsServerBerserkRegisterRpc,
+  WsServerBerserkLoginRpc,
+  WsServerBerserkLogoutRpc,
+  WsServerBerserkStatusRpc,
   WsServerGetGlobalInstructionsRpc,
   WsServerWriteGlobalInstructionsRpc,
   WsServerGetTraceDiagnosticsRpc,

@@ -972,6 +972,9 @@ describe("Claude endpoint models named in env", () => {
       ["API.DeepSeek.com", true],
       ["eu.api.deepseek.com", true],
       ["api.siliconflow.cn", true],
+      // BerserkAPI serves only deepseek-v4.1-flash on /anthropic; a Claude catalog row there always 404s.
+      ["api.berserkapi.com", true],
+      ["berserkapi.com.evil.test", false],
       ["openrouter.ai", false],
       ["deepseek.com.evil.test", false],
       ["notdeepseek.com", false],

@@ -104,6 +104,7 @@ import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitio
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as NoexpAccount from "./noexp/NoexpAccount.ts";
+import * as BerserkAccount from "./berserk/BerserkAccount.ts";
 import * as GlobalInstructions from "./globalInstructions/GlobalInstructions.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
@@ -844,7 +845,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
   ),
-  Layer.provideMerge(Layer.merge(SecretCheck.layer, NoexpAccount.layer)),
+  Layer.provideMerge(Layer.mergeAll(SecretCheck.layer, NoexpAccount.layer, BerserkAccount.layer)),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),

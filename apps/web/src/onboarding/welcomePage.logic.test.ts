@@ -1,4 +1,5 @@
 import {
+  isBerserkInstanceId,
   isGatewayInstanceId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -110,10 +111,10 @@ describe("groupWelcomeAgents", () => {
     expect(groups.readyCount).toBe(3);
   });
 
-  it("∀ provider lists: gateway instances leave every other group exactly as without them", () => {
+  it("∀ provider lists: gateway and BerserkAPI instances leave every other group exactly as without them", () => {
     const entry = fc
       .record({
-        gateway: fc.constantFrom(null, "noexp", "berserk"),
+        gateway: fc.constantFrom(null, "noexp", "berserk", "berserkapi"),
         driver: fc.constantFrom("claudeAgent", "codex", "antigravity", "n9Harness", "pi"),
         suffix: fc.nat({ max: 5 }),
         state: fc.constantFrom("ready", "disabled", "signIn", "install", "checking"),
@@ -144,8 +145,12 @@ describe("groupWelcomeAgents", () => {
       fc.property(
         fc.uniqueArray(entry, { selector: (item) => item.instanceId, maxLength: 12 }),
         (providers) => {
-          const local = providers.filter((item) => !isGatewayInstanceId(item.instanceId));
+          const local = providers.filter(
+            (item) =>
+              !isGatewayInstanceId(item.instanceId) && !isBerserkInstanceId(item.instanceId),
+          );
           const gatewayInput = providers.filter((item) => isGatewayInstanceId(item.instanceId));
+          const berserkApiInput = providers.filter((item) => isBerserkInstanceId(item.instanceId));
           const all = groupWelcomeAgents(providers, undefined, nameOf, allowAll);
           const base = groupWelcomeAgents(local, undefined, nameOf, allowAll);
 
@@ -153,9 +158,12 @@ describe("groupWelcomeAgents", () => {
           expect(all.found).toEqual(base.found);
           expect(all.available).toEqual(base.available);
           expect(all.gateway).toEqual(gatewayInput.filter((item) => item.enabled));
+          expect(all.berserkApi).toEqual(berserkApiInput.filter((item) => item.enabled));
           expect(all.readyCount).toBe(
             base.readyCount +
-              gatewayInput.filter((item) => item.enabled && item.status === "ready").length,
+              [...gatewayInput, ...berserkApiInput].filter(
+                (item) => item.enabled && item.status === "ready",
+              ).length,
           );
         },
       ),

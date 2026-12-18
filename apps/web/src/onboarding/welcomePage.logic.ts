@@ -1,4 +1,5 @@
 import {
+  isBerserkInstanceId,
   isGatewayInstanceId,
   isProviderAvailable,
   managedCapabilityDenial,
@@ -47,10 +48,12 @@ export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
 export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
   (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
 
-// Gateway account instances (NOEXP, Berserk) share Claude Code's and Codex's drivers but are set
-// up by signing in, not here.
+// Gateway account instances (NOEXP, Berserk) and BerserkAPI instances share Claude Code's and
+// Codex's drivers but are set up by signing in, not here.
+const isSignInInstanceId = (id: string) => isGatewayInstanceId(id) || isBerserkInstanceId(id);
+
 const firstClassAgents = (providers: ReadonlyArray<ServerProvider>) => {
-  const allowed = providers.filter((provider) => !isGatewayInstanceId(provider.instanceId));
+  const allowed = providers.filter((provider) => !isSignInInstanceId(provider.instanceId));
   return FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
     const pick =
       allowed.find((provider) => provider.instanceId === driver && provider.driver === driver) ??
@@ -69,7 +72,7 @@ export const welcomeGuidesInstance = (
 ) => firstClassAgents(allowed).some((provider) => provider.instanceId === instanceId);
 
 /**
- * Splits allowed providers into gateway account instances (on ones, server order), first-class
+ * Splits allowed providers into gateway account and BerserkAPI instances (on ones, server order), first-class
  * agents, other agents on the computer (by state, then name), and agents to add (by name). Agents still being
  * checked go with the ones to add.
  */
@@ -80,6 +83,7 @@ export function groupWelcomeAgents(
   isAllowed: (provider: ServerProvider) => boolean,
 ) {
   const gateway: ServerProvider[] = [];
+  const berserkApi: ServerProvider[] = [];
   const found: Array<{ readonly provider: ServerProvider; readonly state: FoundState }> = [];
   const available: ServerProvider[] = [];
   const allowed = (providers ?? []).filter(isAllowed);
@@ -91,9 +95,11 @@ export function groupWelcomeAgents(
     if (state === "ready") readyCount += 1;
     if (state === "checking") checking = true;
     if (firstClass.includes(provider)) continue;
-    if (isGatewayInstanceId(provider.instanceId)) {
+    if (isSignInInstanceId(provider.instanceId)) {
       // Signing out turns these off; signing in again, not Turn on, brings them back.
-      if (state !== "disabled") gateway.push(provider);
+      if (state !== "disabled") {
+        (isBerserkInstanceId(provider.instanceId) ? berserkApi : gateway).push(provider);
+      }
     } else if (isFoundState(state)) found.push({ provider, state });
     else available.push(provider);
   }
@@ -106,6 +112,7 @@ export function groupWelcomeAgents(
     checking,
     readyCount,
     gateway,
+    berserkApi,
     firstClass,
     found: found.map((entry) => entry.provider),
     available,

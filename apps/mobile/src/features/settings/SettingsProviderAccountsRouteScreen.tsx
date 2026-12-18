@@ -47,6 +47,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { LocalAgentsDetected, ProviderInstanceSwitches } from "./LocalAgentsDetected";
+import { BerserkAccountSection } from "./BerserkAccountSection";
 import { GatewayAccountSection } from "./NoexpAccountSection";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -143,6 +144,7 @@ function EnvironmentProviders({
       {GATEWAY_ACCOUNT_IDS.map((gateway) => (
         <GatewayAccountSection key={gateway} environment={environment} gateway={gateway} />
       ))}
+      <BerserkAccountSection environment={environment} />
     </>
   );
 }

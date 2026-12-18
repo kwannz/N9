@@ -89,6 +89,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 
 - [Berserk](./berserk.md) — Recommended prepaid models: sign in once and N9 sets up Claude Code, Codex, and N9 Harness per group.
 - [NOEXP](./noexp.md) — An alternative prepaid gateway that works the same way.
+- [BerserkAPI](./berserkapi.md) — Prepaid `deepseek-v4.1-flash` billed in yuan: sign in or sign up in N9 and it sets up Codex and N9 Harness.
 - [Codex](./providers-codex.md) — ChatGPT sign-in, CLI/shadow-home multi-account, image generation, async questions, Daybreak.
 - [Claude](./providers-claude.md) — Multi-account `CLAUDE_CONFIG_DIR`, idle compaction, skills, MCP OAuth, Claude in Chrome, OpenRouter.
 - [Grok Build](./providers-grok.md) — SDK sign-in, existing threads, MCP/plugins, and permissions.

@@ -23,6 +23,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
+import { BerserkBalanceSummary, useBerserkAccount } from "./BerserkAccountCard";
 import {
   GatewayAccountIcon,
   GatewayBalanceSummary,
@@ -56,6 +57,7 @@ export function UsageProviderSettings({
   const signedIn = canReadBalance
     ? GATEWAY_ACCOUNT_IDS.filter((gateway) => isGatewaySignedIn(instances, gateway))
     : [];
+  const berserk = useBerserkAccount(environmentId).account;
 
   return (
     <>
@@ -79,8 +81,14 @@ export function UsageProviderSettings({
         {signedIn.map((gateway) => (
           <GatewayBalanceRow key={gateway} environmentId={environmentId} gateway={gateway} />
         ))}
+        {berserk ? (
+          <SettingsRow
+            title="BerserkAPI"
+            description={<BerserkBalanceSummary account={berserk} />}
+          />
+        ) : null}
         {entries.length === 0 ? (
-          signedIn.length > 0 ? null : (
+          signedIn.length > 0 || berserk ? null : (
             <SettingsRow title={gt`No usage sources configured.`} />
           )
         ) : (

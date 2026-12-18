@@ -105,6 +105,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
+import { BerserkAccountCard } from "../settings/BerserkAccountCard";
 import { GatewayAccountCard, GatewayAccountIcon } from "../settings/GatewayAccountCard";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
@@ -521,7 +522,7 @@ function AgentsSection({
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
 }) {
-  const { serverConfig, checking, readyCount, gateway, firstClass, found, available } =
+  const { serverConfig, checking, readyCount, gateway, berserkApi, firstClass, found, available } =
     useWelcomeAgents(environmentId);
   const gt = useGT();
   const m = useMessages();
@@ -547,6 +548,7 @@ function AgentsSection({
     moreOpen === null &&
     !checking &&
     gateway.length === 0 &&
+    berserkApi.length === 0 &&
     found.length === 0 &&
     firstClass.length === 0
   ) {
@@ -801,6 +803,34 @@ function AgentsSection({
             </WelcomeSection>
           );
         })}
+        <WelcomeSection title="BerserkAPI">
+          <div className="space-y-2 py-1">
+            <p className="text-sm text-foreground">
+              <T>
+                Sign in or create a BerserkAPI account; N9 sets up Claude Code, Codex and N9 Harness
+                for you.
+              </T>
+            </p>
+            {canManageProviders ? (
+              <BerserkAccountCard
+                environmentId={environmentId}
+                onConfigured={() => void refreshProviders({ environmentId, input: {} })}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {gt`This connection cannot manage agents.`}
+              </p>
+            )}
+            {berserkApi.map((provider) => (
+              <AgentRow
+                key={provider.instanceId}
+                provider={provider}
+                state={stateOf(provider)}
+                action={settingsAction(provider, gt`Details`)}
+              />
+            ))}
+          </div>
+        </WelcomeSection>
         <WelcomeSection title={gt`Agents`}>
           <p className="text-sm leading-10 text-muted-foreground">
             <T>Or use agents already on this computer</T>
