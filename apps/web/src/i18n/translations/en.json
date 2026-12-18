@@ -41,6 +41,7 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "0b1dd3ad4b16f502": [["organization"], "'s policy does not allow sharing usage data."],
   "7f077a6f7a5a8548": [
     "Prepare context while the agent works with ",
     ["providers"],
@@ -13721,7 +13722,7 @@
   "e91952ce5869d80c": "now",
   "352b281d78cf584d": "New 0→1 project",
   "216ab7514aea1d61": "Start without an agent",
-  "163ab313ccdd1764": "This build sends no product usage data, crash reports, or connection traces.",
+  "71bb2664ff786c83": "Usage data is off unless you turn on Share usage data in Settings. Crash reports and connection traces are never sent.",
   "f77d000c0710f066": "Turn on",
   "867aad9fa51d58df": "Set up all",
   "a7189fca55c64330": [
@@ -20914,6 +20915,8 @@
   "85f5f7c3376675f8": "Welcome page",
   "52cc0414cbdbfbcf": "onboarding setup first run getting started agents import projects",
   "ed563ada609c0b4a": "logs traces processes resource history failures spans cpu memory",
+  "9d1e52b823aa4e61": "Share usage data",
+  "af56b7d68b060d61": "telemetry analytics anonymous usage statistics privacy tracking opt in",
   "5201b8c26ff58c79": "keyboard shortcuts hotkeys commands bindings json",
   "fd99201d73f2bd1d": "window capture screenshot",
   "e3a45cb8f4591ace": "Include app text",
@@ -21009,6 +21012,7 @@
   "9576ed9e37ba8a78": "Clear settings search",
   "df39fd80b3b9e7e7": "Settings search results",
   "be82bbfef472ab44": "No settings found",
+  "5a49f24cae1f5d78": "Help improve N9 by sending anonymous usage events: which features and providers you use, app version and OS. Never includes prompts, code, file paths or repository names.",
   "6dc60d2bf74253b3": "Show all navigation entries",
   "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
   "e164e8883d084536": "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",

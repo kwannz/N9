@@ -1,18 +1,42 @@
 # Data and telemetry
 
-This is a personal build with no telemetry. Nothing is collected and nothing leaves the machine:
+N9 sends no usage data unless you turn it on. Usage data is off by default on every install.
 
-- No product usage events are queued, buffered, or sent.
-- No crash reports, connection traces, or agent feedback are uploaded.
-- No OTLP export: traces, metrics, and logs stay in the local files under the server's state
-  directory.
-- No update checks, release lookups, or N9-hosted relay connections.
+## Share usage data
 
-The only outbound connections are the ones you start: your coding agents' provider APIs and any
-Git remotes you use.
+Turn on **Share usage data** in Settings to send anonymous usage events that help improve N9. The
+switch belongs to the environment you have selected, so each machine running N9 has its own. Turning it off stops sending
+right away and discards any events that were still waiting to be sent.
 
-## Local diagnostics
+When it is on, N9 sends:
 
-Logs and span files are still written locally so you can debug your own runs. **Settings →
-Maintenance → Diagnostics** shows them for the selected environment. Nothing there uploads
+- Which features and providers you use, and whether provider requests completed.
+- Counts such as how many projects and threads exist when the server starts.
+- The app version, release channel, operating system and CPU architecture, and whether N9 runs as
+  the desktop app or the `n9` CLI.
+- A random install id kept in N9's state directory, so events from one install can be counted
+  together. It is not derived from any account.
+
+N9 never sends prompts, agent output, code, file contents, file paths, repository or project names,
+or anything you type.
+
+## Where it goes
+
+Events go to the analytics project of whoever built your copy of N9, configured when the app is
+built. A build made without an analytics project sends nothing, even with the setting on.
+
+## Turning it off for everyone
+
+These always win over the setting:
+
+- `DO_NOT_TRACK=1` in the server's environment.
+- `N9CODE_TELEMETRY_ENABLED=false` in the server's environment.
+- A [managed policy](./managed-policy.md#other-capabilities) with `telemetry: false`. Settings then
+  shows the switch disabled.
+
+## What is never sent
+
+Crash reports, connection traces, agent feedback, and OTLP traces, metrics, and logs are not
+uploaded. Logs and span files are written locally so you can debug your own runs: **Settings →
+Maintenance → Diagnostics** shows them for the selected environment, and nothing there uploads
 anything.

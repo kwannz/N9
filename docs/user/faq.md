@@ -69,7 +69,7 @@ No. N9 focuses on frontier coding agents.
 
 No. Code and prompts go directly from your machine to your chosen provider. With N9 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); N9's relay coordinates the link without proxying your HTTP/WebSocket sessions.
 
-This personal build sends no product usage events, crash reports, or connection traces. See [Data and telemetry](./telemetry.md).
+N9 sends no crash reports or connection traces. Anonymous usage events (never prompts, code, file paths, or repository names) are sent only if you turn on **Share usage data** in Settings; it is off by default. See [Data and telemetry](./telemetry.md).
 
 ## Worktrees are eating my disk. How do I clean them up?
 

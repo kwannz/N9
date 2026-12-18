@@ -3461,6 +3461,9 @@
   "cc219dda86f357ab": "Reanuda los hilos interrumpidos tras una actualización o un reinicio.",
   "ed2b58aa84b4ca1c": "Mantener activo mientras trabajan los agentes",
   "6422aaf10e826a7a": "Evita que el equipo entre en reposo mientras los agentes trabajan. Cerrar la tapa de un portátil lo pone en reposo igualmente.",
+  "499860ca38e0c4e4": "Privacidad",
+  "9d1e52b823aa4e61": "Compartir datos de uso",
+  "5a49f24cae1f5d78": "Ayuda a mejorar N9 enviando eventos de uso anónimos: qué funciones y proveedores usas, versión de la app y sistema operativo. Nunca incluye prompts, código, rutas de archivos ni nombres de repositorios.",
   "b35682794f0edef1": "Conexiones",
   "cc1813e8eb67053d": "Cuenta de N9",
   "d29aa6295b2ed960": "iniciar sesión",
@@ -3593,6 +3596,9 @@
   "231fe0fdc5cf87a1": "reiniciar",
   "75ae5b22718a4133": "gestionar entornos",
   "1c6dd8b2bd4bc368": "mantener activo",
+  "10b7b33be4f1d446": "datos de uso",
+  "4a10983d55ce279a": "analítica",
+  "54e750da52eb3017": "telemetría",
   "65be55ab7a5695a0": "Experimentos",
   "6200e29a6517a89e": "beta",
   "d8869422c5aa73ba": "barra lateral simple",
@@ -5076,6 +5082,7 @@
     ["organization"],
     " no permite comandos de diseño de worktrees de proyectos."
   ],
+  "0b1dd3ad4b16f502": ["La política de ", ["organization"], " no permite compartir datos de uso."],
   "7f077a6f7a5a8548": [
     "Prepara el contexto mientras el agente trabaja con ",
     ["providers"],

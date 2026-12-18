@@ -50,6 +50,11 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
+  "0b1dd3ad4b16f502": [
+    "Policyn för ",
+    ["organization"],
+    " tillåter inte delning av användningsdata."
+  ],
   "7f077a6f7a5a8548": [
     "Förbered kontexten medan agenten arbetar med ",
     ["providers"],
@@ -13874,7 +13879,7 @@
   "e91952ce5869d80c": "nu",
   "352b281d78cf584d": "Nytt 0→1-projekt",
   "216ab7514aea1d61": "Starta utan agent",
-  "163ab313ccdd1764": "Det här bygget skickar ingen produktanvändningsdata, kraschrapporter eller anslutningsspår.",
+  "71bb2664ff786c83": "Användningsdata är avstängt om du inte aktiverar Dela användningsdata i Inställningar. Kraschrapporter och anslutningsspårningar skickas aldrig.",
   "f77d000c0710f066": "Aktivera",
   "867aad9fa51d58df": "Konfigurera alla",
   "a7189fca55c64330": [
@@ -21037,6 +21042,8 @@
   "85f5f7c3376675f8": "Välkomstsida",
   "52cc0414cbdbfbcf": "introduktion konfiguration första start kom igång agenter importera projekt",
   "ed563ada609c0b4a": "loggar spår processer resurshistorik fel spans cpu minne",
+  "9d1e52b823aa4e61": "Dela användningsdata",
+  "af56b7d68b060d61": "telemetri analys anonym användningsstatistik integritet spårning opt in",
   "5201b8c26ff58c79": "kortkommandon snabbtangenter kommandon tangentbindningar json",
   "fd99201d73f2bd1d": "fönster fånga skärmbild",
   "e3a45cb8f4591ace": "Ta med apptext",
@@ -21132,6 +21139,7 @@
   "9576ed9e37ba8a78": "Rensa sökningen i inställningar",
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
   "be82bbfef472ab44": "Inga inställningar hittades",
+  "5a49f24cae1f5d78": "Hjälp till att förbättra N9 genom att skicka anonyma användningshändelser: vilka funktioner och leverantörer du använder, appversion och operativsystem. Innehåller aldrig prompter, kod, filsökvägar eller repositorynamn.",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
   "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
   "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",

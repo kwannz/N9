@@ -51,6 +51,11 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
+  "0b1dd3ad4b16f502": [
+    "A política de ",
+    ["organization"],
+    " não permite compartilhar dados de uso."
+  ],
   "7f077a6f7a5a8548": [
     "Prepara o contexto enquanto o agente trabalha com ",
     ["providers"],
@@ -13973,7 +13978,7 @@
   "e91952ce5869d80c": "agora",
   "352b281d78cf584d": "Novo projeto 0→1",
   "216ab7514aea1d61": "Começar sem agente",
-  "163ab313ccdd1764": "Este build não envia dados de uso do produto, relatórios de falhas nem traces de conexão.",
+  "71bb2664ff786c83": "Os dados de uso ficam desativados, a menos que você ative Compartilhar dados de uso nas Configurações. Relatórios de falhas e rastros de conexão nunca são enviados.",
   "f77d000c0710f066": "Ativar",
   "867aad9fa51d58df": "Configurar todos",
   "a7189fca55c64330": [
@@ -21172,6 +21177,8 @@
   "85f5f7c3376675f8": "Página de boas-vindas",
   "52cc0414cbdbfbcf": "integração configuração primeira execução primeiros passos agentes importar projetos",
   "ed563ada609c0b4a": "logs traces processos histórico de recursos falhas spans cpu memória",
+  "9d1e52b823aa4e61": "Compartilhar dados de uso",
+  "af56b7d68b060d61": "telemetria análise anônimo estatísticas de uso privacidade rastreamento opt in",
   "5201b8c26ff58c79": "atalhos de teclado teclas de atalho comandos bindings json",
   "fd99201d73f2bd1d": "janela captura captura de tela",
   "e3a45cb8f4591ace": "Incluir texto do app",
@@ -21267,6 +21274,7 @@
   "9576ed9e37ba8a78": "Limpar pesquisa de configurações",
   "df39fd80b3b9e7e7": "Resultados da pesquisa de configurações",
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
+  "5a49f24cae1f5d78": "Ajude a melhorar o N9 enviando eventos de uso anônimos: quais recursos e provedores você usa, versão do app e sistema operacional. Nunca inclui prompts, código, caminhos de arquivos ou nomes de repositórios.",
   "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
   "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
   "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",

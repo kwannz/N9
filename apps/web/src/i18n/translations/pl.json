@@ -54,6 +54,11 @@
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
   ],
+  "0b1dd3ad4b16f502": [
+    "Polityka organizacji ",
+    ["organization"],
+    " nie pozwala na udostępnianie danych o użyciu."
+  ],
   "7f077a6f7a5a8548": [
     "Przygotowuj kontekst, gdy agent pracuje z ",
     ["providers"],
@@ -15053,7 +15058,7 @@
   "e91952ce5869d80c": "teraz",
   "352b281d78cf584d": "Nowy projekt 0→1",
   "216ab7514aea1d61": "Rozpocznij bez agenta",
-  "163ab313ccdd1764": "Ta kompilacja nie wysyła danych o użyciu produktu, raportów awarii ani śladów połączeń.",
+  "71bb2664ff786c83": "Dane o użyciu są wyłączone, chyba że włączysz Udostępniaj dane o użyciu w Ustawieniach. Raporty awarii i ślady połączeń nigdy nie są wysyłane.",
   "f77d000c0710f066": "Włącz",
   "867aad9fa51d58df": "Skonfiguruj wszystkie",
   "a7189fca55c64330": [
@@ -22599,6 +22604,8 @@
   "85f5f7c3376675f8": "Strona powitalna",
   "52cc0414cbdbfbcf": "onboarding konfiguracja pierwsze uruchomienie zaczynamy agenci import projekty",
   "ed563ada609c0b4a": "logi trace'y procesy historia zasobów awarie spany cpu pamięć",
+  "9d1e52b823aa4e61": "Udostępniaj dane o użyciu",
+  "af56b7d68b060d61": "telemetria analityka anonimowe statystyki użycia prywatność śledzenie zgoda",
   "5201b8c26ff58c79": "skróty klawiszowe skróty komendy powiązania json",
   "fd99201d73f2bd1d": "okno przechwytywanie zrzut ekranu",
   "e3a45cb8f4591ace": "Dołącz tekst aplikacji",
@@ -22694,6 +22701,7 @@
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
   "be82bbfef472ab44": "Nie znaleziono ustawień",
+  "5a49f24cae1f5d78": "Pomóż ulepszać N9, wysyłając anonimowe zdarzenia użycia: z jakich funkcji i dostawców korzystasz, wersję aplikacji i system operacyjny. Nigdy nie obejmuje promptów, kodu, ścieżek plików ani nazw repozytoriów.",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
   "e164e8883d084536": "Wybierz linki widoczne na pasku bocznym. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",

@@ -193,6 +193,18 @@ export function managedCapabilityDenial(
     : undefined;
 }
 
+/** @public Why product analytics cannot be turned on; a policy can only turn it off. */
+export function managedTelemetryDenial(
+  summary: ManagedPolicySummary | undefined,
+  resolve: M = mFallback,
+): string | undefined {
+  return summary?.limits?.telemetry === false
+    ? resolve(
+        msg`${{ organization: summary.organization }}'s policy does not allow sharing usage data.`,
+      )
+    : undefined;
+}
+
 export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Codex, Claude, Pi, OpenCode 1.x" }}. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn.`;
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {

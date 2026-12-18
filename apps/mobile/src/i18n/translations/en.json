@@ -3411,6 +3411,9 @@
   "cc219dda86f357ab": "Resume interrupted threads after an update or restart.",
   "ed2b58aa84b4ca1c": "Keep awake while agents work",
   "6422aaf10e826a7a": "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
+  "499860ca38e0c4e4": "Privacy",
+  "9d1e52b823aa4e61": "Share usage data",
+  "5a49f24cae1f5d78": "Help improve N9 by sending anonymous usage events: which features and providers you use, app version and OS. Never includes prompts, code, file paths or repository names.",
   "b35682794f0edef1": "Connections",
   "cc1813e8eb67053d": "N9 Account",
   "d29aa6295b2ed960": "sign in",
@@ -3543,6 +3546,9 @@
   "231fe0fdc5cf87a1": "restart",
   "75ae5b22718a4133": "manage environments",
   "1c6dd8b2bd4bc368": "keep awake",
+  "10b7b33be4f1d446": "usage data",
+  "4a10983d55ce279a": "analytics",
+  "54e750da52eb3017": "telemetry",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "d8869422c5aa73ba": "boring sidebar",
@@ -4994,6 +5000,7 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "0b1dd3ad4b16f502": [["organization"], "'s policy does not allow sharing usage data."],
   "7f077a6f7a5a8548": [
     "Prepare context while the agent works with ",
     ["providers"],

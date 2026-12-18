@@ -54,6 +54,11 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
+  "0b1dd3ad4b16f502": [
+    "La politique de ",
+    ["organization"],
+    " n’autorise pas le partage des données d’utilisation."
+  ],
   "7f077a6f7a5a8548": [
     "Prépare le contexte pendant que l’agent travaille avec ",
     ["providers"],
@@ -14014,7 +14019,7 @@
   "e91952ce5869d80c": "maintenant",
   "352b281d78cf584d": "Nouveau projet 0→1",
   "216ab7514aea1d61": "Commencer sans agent",
-  "163ab313ccdd1764": "Ce build n’envoie aucune donnée d’utilisation, aucun rapport de plantage ni trace de connexion.",
+  "71bb2664ff786c83": "Les données d’utilisation sont désactivées sauf si vous activez Partager les données d’utilisation dans les Réglages. Les rapports de plantage et les traces de connexion ne sont jamais envoyés.",
   "f77d000c0710f066": "Activer",
   "867aad9fa51d58df": "Tout configurer",
   "a7189fca55c64330": [
@@ -21255,6 +21260,8 @@
   "85f5f7c3376675f8": "Page d’accueil",
   "52cc0414cbdbfbcf": "prise en main configuration premier lancement démarrer agents importer projets",
   "ed563ada609c0b4a": "journaux traces processus historique des ressources échecs spans cpu mémoire",
+  "9d1e52b823aa4e61": "Partager les données d’utilisation",
+  "af56b7d68b060d61": "télémétrie analytique anonyme statistiques d’utilisation confidentialité suivi opt in",
   "5201b8c26ff58c79": "raccourcis clavier touches commandes associations json",
   "fd99201d73f2bd1d": "fenêtre capture capture d’écran",
   "e3a45cb8f4591ace": "Inclure le texte de l’app",
@@ -21350,6 +21357,7 @@
   "9576ed9e37ba8a78": "Effacer la recherche dans les paramètres",
   "df39fd80b3b9e7e7": "Résultats de la recherche dans les paramètres",
   "be82bbfef472ab44": "Aucun paramètre trouvé",
+  "5a49f24cae1f5d78": "Aidez à améliorer N9 en envoyant des événements d’utilisation anonymes : les fonctionnalités et fournisseurs que vous utilisez, la version de l’app et l’OS. N’inclut jamais de prompts, de code, de chemins de fichiers ni de noms de dépôts.",
   "6dc60d2bf74253b3": "Afficher tous les éléments de navigation",
   "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
   "e164e8883d084536": "Choisissez les liens de la barre latérale. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",

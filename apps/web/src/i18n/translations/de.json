@@ -54,6 +54,11 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
+  "0b1dd3ad4b16f502": [
+    "Die Richtlinie von ",
+    ["organization"],
+    " erlaubt das Teilen von Nutzungsdaten nicht."
+  ],
   "7f077a6f7a5a8548": [
     "Kontext vorbereiten, während der Agent mit ",
     ["providers"],
@@ -14068,7 +14073,7 @@
   "e91952ce5869d80c": "jetzt",
   "352b281d78cf584d": "Neues 0→1-Projekt",
   "216ab7514aea1d61": "Ohne Agenten starten",
-  "163ab313ccdd1764": "Dieser Build sendet keine Produktnutzungsdaten, Absturzberichte oder Verbindungs-Traces.",
+  "71bb2664ff786c83": "Nutzungsdaten werden nur gesendet, wenn du „Nutzungsdaten teilen“ in den Einstellungen aktivierst. Absturzberichte und Verbindungs-Traces werden nie gesendet.",
   "f77d000c0710f066": "Aktivieren",
   "867aad9fa51d58df": "Alle einrichten",
   "a7189fca55c64330": [
@@ -21200,6 +21205,8 @@
   "85f5f7c3376675f8": "Willkommensseite",
   "52cc0414cbdbfbcf": "onboarding einrichtung erster start erste schritte agenten import projekte",
   "ed563ada609c0b4a": "logs traces prozesse ressourcenverlauf fehler spans cpu speicher",
+  "9d1e52b823aa4e61": "Nutzungsdaten teilen",
+  "af56b7d68b060d61": "telemetrie analyse anonym nutzungsstatistiken datenschutz tracking opt-in",
   "5201b8c26ff58c79": "tastenkürzel hotkeys befehle tastenzuweisungen json",
   "fd99201d73f2bd1d": "fenster aufnahme bildschirmfoto",
   "e3a45cb8f4591ace": "App-Text einbeziehen",
@@ -21295,6 +21302,7 @@
   "9576ed9e37ba8a78": "Einstellungssuche leeren",
   "df39fd80b3b9e7e7": "Suchergebnisse in den Einstellungen",
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
+  "5a49f24cae1f5d78": "Hilf, N9 zu verbessern, indem anonyme Nutzungsereignisse gesendet werden: welche Funktionen und Anbieter du nutzt, App-Version und Betriebssystem. Enthält niemals Prompts, Code, Dateipfade oder Repository-Namen.",
   "6dc60d2bf74253b3": "Alle Navigationseinträge anzeigen",
   "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
   "e164e8883d084536": "Wähle die Links für die Seitenleiste. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",

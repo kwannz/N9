@@ -433,7 +433,10 @@ function WelcomeHeadline({
 function TelemetryNotice() {
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
-      <T>This build sends no product usage data, crash reports, or connection traces.</T>
+      <T>
+        Usage data is off unless you turn on Share usage data in Settings. Crash reports and
+        connection traces are never sent.
+      </T>
     </p>
   );
 }

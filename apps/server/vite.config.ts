@@ -158,6 +158,12 @@ export default mergeConfig(
       define: {
         __N9CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __N9CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
+        __N9CODE_BUILD_TELEMETRY_HOST__: JSON.stringify(
+          process.env.N9CODE_TELEMETRY_HOST?.trim().replace(/\/+$/, "") ?? "",
+        ),
+        __N9CODE_BUILD_TELEMETRY_KEY__: JSON.stringify(
+          process.env.N9CODE_TELEMETRY_KEY?.trim() ?? "",
+        ),
         __N9CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.N9CODE_RELAY_URL?.trim() ?? ""),
         __N9CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
           repoEnv.N9CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",

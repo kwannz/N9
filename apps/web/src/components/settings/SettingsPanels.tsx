@@ -44,6 +44,7 @@ import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { ShareUsageDataSettingsRow } from "./ShareUsageDataSettingsRow";
 import {
   canCheckForUpdate,
   getDesktopUpdateActionError,
@@ -2687,6 +2688,7 @@ export function MaintenanceSettingsPanel() {
       <StorageCleanupSections />
 
       <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
+        <ShareUsageDataSettingsRow />
         <SettingsRow
           {...setting("diagnostics")}
           description={

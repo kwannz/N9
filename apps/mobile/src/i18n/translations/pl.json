@@ -3606,6 +3606,9 @@
   "cc219dda86f357ab": "Wznawiaj przerwane wątki po aktualizacji lub ponownym uruchomieniu.",
   "ed2b58aa84b4ca1c": "Nie usypiaj, gdy pracują agenci",
   "6422aaf10e826a7a": "Powstrzymuj komputer przed usypianiem, gdy pracują agenci. Zamknięcie pokrywy laptopa nadal go usypia.",
+  "499860ca38e0c4e4": "Prywatność",
+  "9d1e52b823aa4e61": "Udostępniaj dane o użyciu",
+  "5a49f24cae1f5d78": "Pomóż ulepszać N9, wysyłając anonimowe zdarzenia użycia: z jakich funkcji i dostawców korzystasz, wersję aplikacji i system operacyjny. Nigdy nie obejmuje promptów, kodu, ścieżek plików ani nazw repozytoriów.",
   "b35682794f0edef1": "Połączenia",
   "cc1813e8eb67053d": "Konto N9",
   "d29aa6295b2ed960": "zaloguj się",
@@ -3738,6 +3741,9 @@
   "231fe0fdc5cf87a1": "ponowne uruchomienie",
   "75ae5b22718a4133": "zarządzaj środowiskami",
   "1c6dd8b2bd4bc368": "nie usypiaj",
+  "10b7b33be4f1d446": "dane o użyciu",
+  "4a10983d55ce279a": "analityka",
+  "54e750da52eb3017": "telemetria",
   "65be55ab7a5695a0": "Laboratorium",
   "6200e29a6517a89e": "beta",
   "d8869422c5aa73ba": "nieciekawy panel boczny",
@@ -5241,6 +5247,11 @@
     "Polityka organizacji ",
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
+  ],
+  "0b1dd3ad4b16f502": [
+    "Polityka organizacji ",
+    ["organization"],
+    " nie pozwala na udostępnianie danych o użyciu."
   ],
   "7f077a6f7a5a8548": [
     "Przygotowuj kontekst, gdy agent pracuje z ",

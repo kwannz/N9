@@ -1222,6 +1222,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "share-usage-data",
+    title: msg("Share usage data"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("telemetry analytics anonymous usage statistics privacy tracking opt in")],
+  },
+  {
     id: "keybindings",
     title: msg("Keybindings"),
     to: "/settings/keybindings",

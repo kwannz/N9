@@ -51,6 +51,7 @@
     ["organization"],
     " no permite comandos de diseño de worktrees de proyectos."
   ],
+  "0b1dd3ad4b16f502": ["La política de ", ["organization"], " no permite compartir datos de uso."],
   "7f077a6f7a5a8548": [
     "Prepara el contexto mientras el agente trabaja con ",
     ["providers"],
@@ -13938,7 +13939,7 @@
   "e91952ce5869d80c": "ahora",
   "352b281d78cf584d": "Nuevo proyecto 0→1",
   "216ab7514aea1d61": "Empezar sin agente",
-  "163ab313ccdd1764": "Esta compilación no envía datos de uso del producto, informes de fallos ni trazas de conexión.",
+  "71bb2664ff786c83": "Los datos de uso están desactivados a menos que actives Compartir datos de uso en Configuración. Nunca se envían informes de errores ni trazas de conexión.",
   "f77d000c0710f066": "Activar",
   "867aad9fa51d58df": "Configurar todos",
   "a7189fca55c64330": [
@@ -21148,6 +21149,8 @@
   "85f5f7c3376675f8": "Página de bienvenida",
   "52cc0414cbdbfbcf": "bienvenida configuración primer inicio primeros pasos agentes importar proyectos",
   "ed563ada609c0b4a": "registros trazas procesos historial de recursos fallos spans cpu memoria",
+  "9d1e52b823aa4e61": "Compartir datos de uso",
+  "af56b7d68b060d61": "telemetría analítica anónimo estadísticas de uso privacidad seguimiento opt in",
   "5201b8c26ff58c79": "atajos de teclado teclas rápidas comandos combinaciones json",
   "fd99201d73f2bd1d": "ventana captura captura de pantalla",
   "e3a45cb8f4591ace": "Incluir el texto de la app",
@@ -21243,6 +21246,7 @@
   "9576ed9e37ba8a78": "Borrar búsqueda de ajustes",
   "df39fd80b3b9e7e7": "Resultados de búsqueda de ajustes",
   "be82bbfef472ab44": "No se encontraron ajustes",
+  "5a49f24cae1f5d78": "Ayuda a mejorar N9 enviando eventos de uso anónimos: qué funciones y proveedores usas, versión de la app y sistema operativo. Nunca incluye prompts, código, rutas de archivos ni nombres de repositorios.",
   "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
   "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
   "e164e8883d084536": "Elige qué enlaces aparecen en la barra lateral. Ajustes siempre permanece visible. Se guarda en este dispositivo.",

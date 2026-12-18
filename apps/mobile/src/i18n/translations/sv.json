@@ -3419,6 +3419,9 @@
   "cc219dda86f357ab": "Återuppta avbrutna trådar efter en uppdatering eller omstart.",
   "ed2b58aa84b4ca1c": "Håll vaken medan agenter arbetar",
   "6422aaf10e826a7a": "Hindra datorn från att gå i viloläge medan agenter arbetar. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
+  "499860ca38e0c4e4": "Integritet",
+  "9d1e52b823aa4e61": "Dela användningsdata",
+  "5a49f24cae1f5d78": "Hjälp till att förbättra N9 genom att skicka anonyma användningshändelser: vilka funktioner och leverantörer du använder, appversion och operativsystem. Innehåller aldrig prompter, kod, filsökvägar eller repositorynamn.",
   "b35682794f0edef1": "Anslutningar",
   "cc1813e8eb67053d": "N9-konto",
   "d29aa6295b2ed960": "logga in",
@@ -3551,6 +3554,9 @@
   "231fe0fdc5cf87a1": "starta om",
   "75ae5b22718a4133": "hantera miljöer",
   "1c6dd8b2bd4bc368": "håll vaken",
+  "10b7b33be4f1d446": "användningsdata",
+  "4a10983d55ce279a": "analys",
+  "54e750da52eb3017": "telemetri",
   "65be55ab7a5695a0": "Labb",
   "6200e29a6517a89e": "beta",
   "d8869422c5aa73ba": "enkelt sidofält",
@@ -5013,6 +5019,11 @@
     "Policyn för ",
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
+  ],
+  "0b1dd3ad4b16f502": [
+    "Policyn för ",
+    ["organization"],
+    " tillåter inte delning av användningsdata."
   ],
   "7f077a6f7a5a8548": [
     "Förbered kontexten medan agenten arbetar med ",

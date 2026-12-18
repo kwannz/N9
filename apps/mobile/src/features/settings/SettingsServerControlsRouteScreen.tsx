@@ -45,6 +45,7 @@ import {
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import { supportsSharedSettingsSync } from "@n9tools/client-runtime/state/shared-settings";
+import { managedTelemetryDenial } from "@n9tools/client-runtime/contract-labels";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -285,6 +286,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
+  const telemetryDenial = targets
+    .map((target) => managedTelemetryDenial(target.environment.serverConfig.managedPolicy, m))
+    .find((reason) => reason !== undefined);
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -584,6 +588,28 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       onValueChange={(value) => write({ keepAwakeWhileAgentsWork: value })}
                     />
                   </View>
+                </SettingsSection>
+                <SettingsSection title={gt`Privacy`}>
+                  <SettingsSwitchRow
+                    icon="chart.bar.xaxis"
+                    label={gt`Share usage data`}
+                    subtitle={
+                      telemetryDenial ??
+                      managedSubtitle(
+                        "productAnalyticsEnabled",
+                        projectSelected
+                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          : gt`Help improve N9 by sending anonymous usage events: which features and providers you use, app version and OS. Never includes prompts, code, file paths or repository names.`,
+                      )
+                    }
+                    value={
+                      telemetryDenial === undefined ? uniform("productAnalyticsEnabled") : false
+                    }
+                    disabled={
+                      disabledFor("productAnalyticsEnabled") || telemetryDenial !== undefined
+                    }
+                    onValueChange={(value) => write({ productAnalyticsEnabled: value })}
+                  />
                 </SettingsSection>
               </>
             ) : null}

@@ -3474,6 +3474,9 @@
   "cc219dda86f357ab": "Reprend les fils interrompus après une mise à jour ou un redémarrage.",
   "ed2b58aa84b4ca1c": "Empêcher la mise en veille pendant que les agents travaillent",
   "6422aaf10e826a7a": "Empêche l’ordinateur de se mettre en veille pendant que les agents travaillent. Fermer le capot d’un portable le met quand même en veille.",
+  "499860ca38e0c4e4": "Confidentialité",
+  "9d1e52b823aa4e61": "Partager les données d’utilisation",
+  "5a49f24cae1f5d78": "Aidez à améliorer N9 en envoyant des événements d’utilisation anonymes : les fonctionnalités et fournisseurs que vous utilisez, la version de l’app et l’OS. N’inclut jamais de prompts, de code, de chemins de fichiers ni de noms de dépôts.",
   "b35682794f0edef1": "Connexions",
   "cc1813e8eb67053d": "Compte N9",
   "d29aa6295b2ed960": "se connecter",
@@ -3606,6 +3609,9 @@
   "231fe0fdc5cf87a1": "redémarrer",
   "75ae5b22718a4133": "gérer les environnements",
   "1c6dd8b2bd4bc368": "garder éveillé",
+  "10b7b33be4f1d446": "données d’utilisation",
+  "4a10983d55ce279a": "analytique",
+  "54e750da52eb3017": "télémétrie",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "bêta",
   "d8869422c5aa73ba": "barre latérale classique",
@@ -5092,6 +5098,11 @@
     "La politique de ",
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
+  ],
+  "0b1dd3ad4b16f502": [
+    "La politique de ",
+    ["organization"],
+    " n’autorise pas le partage des données d’utilisation."
   ],
   "7f077a6f7a5a8548": [
     "Prépare le contexte pendant que l’agent travaille avec ",

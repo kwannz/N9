@@ -3434,6 +3434,9 @@
   "cc219dda86f357ab": "Unterbrochene Threads nach einem Update oder Neustart fortsetzen.",
   "ed2b58aa84b4ca1c": "Wach halten, während Agenten arbeiten",
   "6422aaf10e826a7a": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
+  "499860ca38e0c4e4": "Datenschutz",
+  "9d1e52b823aa4e61": "Nutzungsdaten teilen",
+  "5a49f24cae1f5d78": "Hilf, N9 zu verbessern, indem anonyme Nutzungsereignisse gesendet werden: welche Funktionen und Anbieter du nutzt, App-Version und Betriebssystem. Enthält niemals Prompts, Code, Dateipfade oder Repository-Namen.",
   "b35682794f0edef1": "Verbindungen",
   "cc1813e8eb67053d": "N9-Konto",
   "d29aa6295b2ed960": "anmelden",
@@ -3566,6 +3569,9 @@
   "231fe0fdc5cf87a1": "neustart",
   "75ae5b22718a4133": "umgebungen verwalten",
   "1c6dd8b2bd4bc368": "wach halten",
+  "10b7b33be4f1d446": "Nutzungsdaten",
+  "4a10983d55ce279a": "Analyse",
+  "54e750da52eb3017": "Telemetrie",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "Beta",
   "d8869422c5aa73ba": "schlichte Seitenleiste",
@@ -5055,6 +5061,11 @@
     "Die Richtlinie von ",
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
+  ],
+  "0b1dd3ad4b16f502": [
+    "Die Richtlinie von ",
+    ["organization"],
+    " erlaubt das Teilen von Nutzungsdaten nicht."
   ],
   "7f077a6f7a5a8548": [
     "Kontext vorbereiten, während der Agent mit ",
