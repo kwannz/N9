@@ -106,8 +106,13 @@ function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
       };
       if (typeof value.stack === "string") result.stack = redactString(value.stack);
       if ("cause" in value) result.cause = redactValue(Reflect.get(value, "cause"), ancestors);
+      const aggregateErrors = Reflect.get(value, "errors");
+      if (Array.isArray(aggregateErrors)) {
+        result.errors = redactValue(aggregateErrors, ancestors);
+      }
       for (const [name, nested] of Object.entries(value)) {
         if (name === "name" || name === "message" || name === "stack" || name === "cause") continue;
+        if (name === "errors" && "errors" in result) continue;
         result[name] = redactKeyedValue(name, nested, ancestors);
       }
       return result;
@@ -128,16 +133,24 @@ function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
     if (ancestors.has(value)) return REDACTED;
     ancestors.add(value);
     try {
-      const result = new Map<unknown, unknown>();
+      const entries: Array<[unknown, unknown]> = [];
+      const objectResult: Record<string, unknown> = {};
+      let allStringKeys = true;
       for (const [key, nested] of value) {
-        result.set(
-          typeof key === "string" ? redactString(key) : redactValue(key, ancestors),
+        const redactedKey =
+          typeof key === "string" ? redactString(key) : redactValue(key, ancestors);
+        const redactedValue =
           typeof key === "string"
             ? redactKeyedValue(key, nested, ancestors)
-            : redactValue(nested, ancestors),
-        );
+            : redactValue(nested, ancestors);
+        entries.push([redactedKey, redactedValue]);
+        if (typeof redactedKey !== "string" || Object.hasOwn(objectResult, redactedKey)) {
+          allStringKeys = false;
+        } else {
+          objectResult[redactedKey] = redactedValue;
+        }
       }
-      return result;
+      return allStringKeys ? objectResult : entries;
     } finally {
       ancestors.delete(value);
     }
@@ -146,7 +159,7 @@ function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
     if (ancestors.has(value)) return REDACTED;
     ancestors.add(value);
     try {
-      return new Set([...value].map((entry) => redactValue(entry, ancestors)));
+      return [...value].map((entry) => redactValue(entry, ancestors));
     } finally {
       ancestors.delete(value);
     }

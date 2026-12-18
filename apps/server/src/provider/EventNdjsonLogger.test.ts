@@ -458,9 +458,15 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
           apiKey: "own-api-key-secret",
           detail: { token: "nested-own-secret" },
         });
+        const aggregate = new AggregateError(
+          [new Error("nested Bearer agg-token sk-secret-agg"), "Bearer agg-string-secret"],
+          "aggregate sk-secret-outer",
+          { cause: new Error("aggregate cause sk-secret-cause") },
+        );
         const special = redactProviderProtocolValue({
           date,
           error,
+          aggregate,
           map: new Map<unknown, unknown>([
             ["apiKey", "map-api-secret"],
             ["model", "gpt-keep"],
@@ -470,8 +476,9 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         }) as {
           readonly date: unknown;
           readonly error: { readonly [key: string]: unknown };
-          readonly map: Map<unknown, unknown>;
-          readonly set: Set<unknown>;
+          readonly aggregate: { readonly [key: string]: unknown };
+          readonly map: unknown;
+          readonly set: unknown;
         };
         assert(special.date instanceof Date);
         assert.strictEqual((special.date as Date).toISOString(), date.toISOString());
@@ -483,16 +490,147 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         assert.notInclude(String(redactedCause.message), "sk-secret-999");
         assert.strictEqual(special.error.apiKey, "[REDACTED]");
         assert.deepStrictEqual(special.error.detail, { token: "[REDACTED]" });
-        assert(special.map instanceof Map);
-        assert.strictEqual(special.map.get("apiKey"), "[REDACTED]");
-        assert.strictEqual(special.map.get("model"), "gpt-keep");
-        const nestedMap = special.map.get("nested") as Map<unknown, unknown>;
-        assert.strictEqual(nestedMap.get("token"), "[REDACTED]");
-        assert(special.set instanceof Set);
-        const setValues = [...special.set];
-        assert.notInclude(JSON.stringify(setValues), "set-token");
-        assert.notInclude(JSON.stringify(setValues), "sk-set-secret");
-        assert.include(setValues, "plain-set");
+        assert(!(special.map instanceof Map));
+        assert.deepStrictEqual(special.map, {
+          apiKey: "[REDACTED]",
+          model: "gpt-keep",
+          nested: { token: "[REDACTED]" },
+        });
+        assert(Array.isArray(special.set));
+        assert.deepStrictEqual(special.set, ["[REDACTED]", "[REDACTED]", "plain-set"]);
+        const aggregateErrors = special.aggregate.errors as ReadonlyArray<unknown>;
+        assert.strictEqual(aggregateErrors.length, 2);
+        assert.notInclude(JSON.stringify(aggregateErrors), "agg-token");
+        assert.notInclude(JSON.stringify(aggregateErrors), "sk-secret-agg");
+        assert.include(aggregateErrors, "[REDACTED]");
+        assert.notInclude(JSON.stringify(special.aggregate), "sk-secret-cause");
+
+        const mixedKeyMap = redactProviderProtocolValue(
+          new Map<unknown, unknown>([
+            [1, "one"],
+            ["token", "map-key-secret"],
+          ]),
+        );
+        assert.deepStrictEqual(mixedKeyMap, [
+          [1, "one"],
+          ["token", "[REDACTED]"],
+        ]);
+        const cyclicMap = new Map<unknown, unknown>();
+        cyclicMap.set("self", cyclicMap);
+        cyclicMap.set("token", "cycle-map-secret");
+        assert.deepStrictEqual(redactProviderProtocolValue(cyclicMap), {
+          self: "[REDACTED]",
+          token: "[REDACTED]",
+        });
+        const cyclicSet = new Set<unknown>();
+        cyclicSet.add(cyclicSet);
+        assert.deepStrictEqual(redactProviderProtocolValue(cyclicSet), ["[REDACTED]"]);
       }),
+  );
+
+  it.effect("persists redacted Date, Error, AggregateError, Map and Set structures as JSON", () =>
+    Effect.gen(function* () {
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-provider-log-"));
+      const basePath = NodePath.join(tempDir, "events.log");
+      const threadId = ThreadId.make("thread-structured-redact");
+
+      try {
+        const store = yield* makeEventNdjsonLogStore(basePath, { batchWindowMs: 0 });
+        // oxlint-disable-next-line effecttsgo/global-date-in-effect -- fixed timestamp fixture for JSON persistence test.
+        const date = new Date("2026-12-18T00:00:00.000Z");
+        const cause = new Error("inner Bearer cause-token sk-secret-999");
+        const error = Object.assign(new Error("boom Bearer err-token", { cause }), {
+          apiKey: "own-api-key-secret",
+          detail: { token: "nested-own-secret" },
+        });
+        const aggregate = new AggregateError(
+          [new Error("nested Bearer agg-token sk-secret-agg"), "Bearer agg-string-secret"],
+          "aggregate sk-secret-outer",
+          { cause: new Error("aggregate cause sk-secret-cause") },
+        );
+        yield* store.logger("native").write(
+          {
+            date,
+            error,
+            aggregate,
+            map: new Map<unknown, unknown>([
+              ["apiKey", "map-api-secret"],
+              ["model", "gpt-keep"],
+              ["nested", new Map([["token", "nested-map-secret"]])],
+            ]),
+            set: new Set(["Bearer set-token", "sk-set-secret", "plain-set"]),
+            model: "keep-model",
+          },
+          threadId,
+        );
+        yield* store.close();
+
+        const contents = NodeFS.readFileSync(
+          ownedLogPath(basePath, "thread-structured-redact"),
+          "utf8",
+        );
+        const lines = contents.trim().split("\n");
+        assert.strictEqual(lines.length, 1);
+        const record = JSON.parse(parseLogLine(lines[0]!).payload) as {
+          readonly date: unknown;
+          readonly error: { readonly [key: string]: unknown };
+          readonly aggregate: { readonly [key: string]: unknown };
+          readonly map: unknown;
+          readonly set: unknown;
+          readonly model: unknown;
+        };
+
+        assert.strictEqual(record.date, "2026-12-18T00:00:00.000Z");
+        assert.strictEqual(record.model, "keep-model");
+        assert.strictEqual(record.error.name, "Error");
+        assert.notInclude(String(record.error.message), "err-token");
+        assert.notInclude(String(record.error.stack), "err-token");
+        assert.strictEqual(record.error.apiKey, "[REDACTED]");
+        assert.deepStrictEqual(record.error.detail, { token: "[REDACTED]" });
+
+        assert.notStrictEqual(JSON.stringify(record.aggregate), "{}");
+        assert.strictEqual(record.aggregate.name, "AggregateError");
+        assert.notInclude(String(record.aggregate.message), "sk-secret-outer");
+        const aggregateErrors = record.aggregate.errors as ReadonlyArray<unknown>;
+        assert.strictEqual(aggregateErrors.length, 2);
+        const firstAggregateError = aggregateErrors[0] as {
+          readonly name: unknown;
+          readonly message: unknown;
+        };
+        assert.strictEqual(firstAggregateError.name, "Error");
+        assert.include(String(firstAggregateError.message), "[REDACTED]");
+        assert.notInclude(String(firstAggregateError.message), "agg-token");
+        assert.notInclude(String(firstAggregateError.message), "sk-secret-agg");
+        assert.strictEqual(aggregateErrors[1], "[REDACTED]");
+        assert.deepStrictEqual(record.map, {
+          apiKey: "[REDACTED]",
+          model: "gpt-keep",
+          nested: { token: "[REDACTED]" },
+        });
+        assert.deepStrictEqual(record.set, ["[REDACTED]", "[REDACTED]", "plain-set"]);
+        for (const secret of [
+          "err-token",
+          "cause-token",
+          "sk-secret-999",
+          "own-api-key-secret",
+          "nested-own-secret",
+          "agg-token",
+          "sk-secret-agg",
+          "agg-string-secret",
+          "sk-secret-outer",
+          "sk-secret-cause",
+          "map-api-secret",
+          "nested-map-secret",
+          "set-token",
+          "sk-set-secret",
+        ]) {
+          assert.notInclude(contents, secret);
+        }
+        assert.include(contents, "keep-model");
+        assert.include(contents, "plain-set");
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }),
   );
 });
