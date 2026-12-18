@@ -2033,3 +2033,109 @@ it("DW-04: resume wakes a paused wait and re-arms idle watchdog and deadline", a
     expect(outcome.error?.message, JSON.stringify(timing)).toMatch(/interrupt/);
   }
 });
+
+it("DW-01: finalize quiesce guard preserves its explicit error instead of interrupted", async () => {
+  const chain = Array.from({ length: 8 }, (_, index) => `agent("A${index}")`).reduce(
+    (left, right) => `${left}.then(() => ${right})`,
+  );
+  const result = await runWorkflow({
+    script: script(`${chain}\nreturn "done"`),
+    agentPort: textPort().port,
+    finalizeQuiesceLimit: 2,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toBe("workflow finalize did not quiesce");
+  expect(result.error?.message).not.toMatch(/interrupted/);
+});
+
+it("DW-02: clears scheduler and host cancellation timers before run.result resolves", async () => {
+  const timeoutCount = () =>
+    process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const baseline = timeoutCount();
+  const run = startWorkflow({
+    script: script(`void agent("stuck"); while (true) {}`),
+    deadlineMs: 30,
+    agentPort: {
+      agent() {
+        return new Promise<AgentOutcome>(() => {});
+      },
+    },
+  });
+  const result = await run.result;
+  expect(result.status).toBe("failed");
+  expect(timeoutCount()).toBe(baseline);
+
+  const started = deferred<void>();
+  const run2 = startWorkflow({
+    script: script(`return await agent("stuck")`),
+    agentPort: {
+      agent() {
+        started.resolve();
+        return new Promise<AgentOutcome>(() => {});
+      },
+    },
+  });
+  await started.promise;
+  run2.stop();
+  const result2 = await run2.result;
+  expect(result2.status).toBe("stopped");
+  expect(timeoutCount()).toBe(baseline);
+});
+
+it("DW-02: a deadline beyond the 32-bit timer limit does not interrupt early", async () => {
+  const run = startWorkflow({
+    script: script(`await new Promise(() => {})`),
+    deadlineMs: 2_147_483_647 + 60_000,
+    agentPort: textPort().port,
+  });
+  const outcome = await Promise.race([
+    run.result.then(() => "done" as const),
+    sleep(80).then(() => "pending" as const),
+  ]);
+  expect(outcome).toBe("pending");
+  run.stop();
+  const result = await run.result;
+  expect(result.status).toBe("stopped");
+});
+
+it("DW-04: resume before the deadline re-arms the deadline timer", async () => {
+  const run = startWorkflow({
+    script: script(`await new Promise(() => {})`),
+    deadlineMs: 120,
+    agentPort: textPort().port,
+  });
+  run.pause();
+  await sleep(20);
+  run.resume();
+  const outcome = await Promise.race([run.result, sleep(400).then(() => "pending" as const)]);
+  expect(outcome).not.toBe("pending");
+  if (outcome === "pending") return;
+  expect(outcome.status).toBe("failed");
+  expect(outcome.error?.message).toMatch(/interrupt/);
+});
+
+it("DW-03: rejects BigInt and cyclic agent values without losing settlement", async () => {
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  for (const malformed of [1n, cyclic]) {
+    const endings: string[] = [];
+    const result = await runWorkflow({
+      script: script(
+        `let caught = null\ntry { await agent("weird") } catch (error) { caught = error.message }\nreturn caught`,
+      ),
+      agentPort: {
+        async agent() {
+          return { status: "ok", value: malformed as never, usage: { totalTokens: 4 } };
+        },
+      },
+      idleExecutionLimitMs: 100,
+      hooks: { onAgentEnd: (event) => endings.push(event.prompt) },
+    });
+    expect(result.status).toBe("completed");
+    expect(String(result.value)).toMatch(/JSON-serializable/);
+    const entry = result.journal.find((item) => item.kind === "agent");
+    expect(entry?.status).toBe("failed");
+    expect(entry?.usage).toEqual({ totalTokens: 4 });
+    expect(endings).toEqual(["weird"]);
+  }
+});
