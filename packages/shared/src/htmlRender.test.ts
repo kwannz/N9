@@ -62,6 +62,20 @@ describe("injectHtmlRenderBootstrap", () => {
       expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     },
   );
+
+  it("does not treat markup inside quoted attribute values as head or html tags", () => {
+    for (const html of [
+      `<!doctype html><div title="<head><img src='/outside/secret.png'>">`,
+      `<div title='<html><head>'></div>`,
+    ]) {
+      const injected = injectHtmlRenderBootstrap(html);
+      const divStart = injected.indexOf("<div");
+      const bootstrapAt = injected.indexOf('<style id="n9-theme">');
+      expect(bootstrapAt).toBeGreaterThan(-1);
+      expect(bootstrapAt).toBeLessThan(divStart);
+      expect(injected.slice(divStart)).toBe(html.slice(html.indexOf("<div")));
+    }
+  });
 });
 
 describe("readHtmlRenderLinkRequest", () => {

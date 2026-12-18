@@ -3824,11 +3824,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           .pipe(
             Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("update folder access")(e))),
           );
+        // Re-read current persisted access so a replay after a newer upgrade cannot stop or
+        // downgrade threads that the room now allows again.
+        const currentFolderRows = yield* sql<{ readonly access: string }>`
+          SELECT access FROM room_folders
+          WHERE room_id = ${input.roomId} AND project_id = ${input.projectId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const currentAccess = currentFolderRows[0]?.access;
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
-        if (fencesToExecute.length > 0) {
+        if (fencesToExecute.length > 0 && (!replayed || currentAccess === "read-only")) {
           yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder downgraded");
         }
-        if (input.access === "read-only") {
+        if (currentAccess === "read-only") {
           yield* clampRoomThreadsToCeiling(input.roomId, "approval-required", input.projectId);
         }
         return yield* getRoom(input.roomId);
@@ -3935,8 +3943,20 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               isRoomError(e) ? e : toRoomError("update room orchestration")(e),
             ),
           );
+        // Clamp to the currently persisted ceiling, not this possibly stale command's ceiling,
+        // so replaying an old downgrade after a newer upgrade never lowers thread modes.
+        const currentCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`
+          SELECT runtime_mode_ceiling FROM rooms
+          WHERE room_id = ${input.roomId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const currentCeiling = Option.getOrElse(
+          runtimeModeDecode(currentCeilingRows[0]?.runtime_mode_ceiling ?? ""),
+          () => "approval-required" as const,
+        );
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
-        if (fencesToExecute.length > 0) {
+        const replayCeilingUpgraded = replayed && isRuntimeModeAbove(currentCeiling, nextCeiling);
+        if (fencesToExecute.length > 0 && !replayCeilingUpgraded) {
           yield* executeRoomStopFences(
             input.roomId,
             fencesToExecute,
@@ -3944,7 +3964,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           );
         }
         if (input.runtimeModeCeiling !== undefined) {
-          yield* clampRoomThreadsToCeiling(input.roomId, nextCeiling);
+          yield* clampRoomThreadsToCeiling(input.roomId, currentCeiling);
         }
         return yield* getRoom(input.roomId);
       }),

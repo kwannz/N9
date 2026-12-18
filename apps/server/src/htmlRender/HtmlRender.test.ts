@@ -61,10 +61,12 @@ describe("HtmlRender", () => {
       const png = path.join(directory, "private.png");
       yield* fileSystem.writeFile(png, PNG_BYTES);
 
-      for (const html of [`<img src="${png}">`, `<p title="<head>">"${png}"</p>`]) {
-        const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
-        expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
-      }
+      const denied = yield* htmlRender.prepare(`<img src="${png}">`, false).pipe(Effect.flip);
+      expect(denied._tag).toBe("HtmlRenderLocalImagesDeniedError");
+      const attributeHtml = `<p title="<head>">"${png}"</p>`;
+      const prepared = yield* htmlRender.prepare(attributeHtml, false);
+      expect(prepared).not.toContain("data:image/png");
+      expect(prepared.endsWith(attributeHtml.slice(attributeHtml.indexOf("<p")))).toBe(true);
       yield* htmlRender.prepare(`<div title="Saved to '/n9-missing/a.png'"></div>`, false);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -142,6 +144,57 @@ describe("HtmlRender", () => {
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="n9-theme">'));
       expect(prepared.indexOf('<style id="n9-theme">')).toBeLessThan(prepared.indexOf("<title>"));
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "ignores local paths hidden inside tag attributes and re-checks authorized paths before reading",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-attrs-" });
+        const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-outside-" });
+        const png = path.join(directory, "shot.png");
+        const secret = path.join(outside, "secret.png");
+        yield* fileSystem.writeFile(png, PNG_BYTES);
+        yield* fileSystem.writeFile(secret, PNG_BYTES);
+
+        const html = `<!doctype html><div title="<head><img src='${secret}'>">`;
+        const prepared = yield* htmlRender.prepare(html, true);
+        expect(prepared).not.toContain("data:image/png");
+        expect(prepared.endsWith(html.slice(html.indexOf("<div")))).toBe(true);
+
+        const denied = yield* htmlRender
+          .prepare(`<img src="${png}">`, true, () => false)
+          .pipe(Effect.flip);
+        expect(denied).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        const realPng = yield* fileSystem.realPath(png);
+        const allowed = yield* htmlRender.prepare(
+          `<img src="${png}">`,
+          true,
+          (real) => real === realPng,
+        );
+        expect(allowed).toContain("data:image/png;base64,");
+
+        const page = path.join(directory, "attr.html");
+        yield* fileSystem.writeFileString(page, html);
+        const pushed = yield* htmlRender.publish({
+          localImages: true,
+          threadId: ThreadId.make("thread-html-attr-guard"),
+          path: page,
+          title: "X",
+          height: 200,
+        });
+        const stored = yield* fileSystem.readFileString(
+          resolveAttachmentPathById({
+            attachmentsDir: config.attachmentsDir,
+            attachmentId: pushed.attachmentId,
+          }) ?? "",
+        );
+        expect(stored).toContain(`title="<head><img src='${secret}'>"`);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("rejects viewport height units, which make the fitted frame grow without end", () =>

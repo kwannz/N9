@@ -3718,3 +3718,368 @@ it.effect("R5-2: real thread.stop holds queued runs and confirms terminal state"
     }
   }),
 );
+
+it.effect(
+  "R6-4: legacy clamp receipts without kind are applied on replay and {kind:'none'} receipts are ignored",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r6-legacy-clamp-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const dispatched: Array<{
+        readonly type: string;
+        readonly threadId?: ThreadId;
+        readonly runtimeMode?: string;
+      }> = [];
+      const layer = makeHarnessLayer(work, {
+        onOrchestratorDispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push({
+              type: command.type,
+              ...(command.threadId === undefined ? {} : { threadId: command.threadId }),
+              ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
+            });
+          }),
+      });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r6-legacy");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R6 Legacy Clamp Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r6-legacy-tpl"),
+            name: "LegacyClampBot",
+            spec: {
+              persona: "legacy",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r6-legacy-inst"),
+          });
+          const t1 = ThreadId.make("thread-r6-legacy-clamp");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r6-legacy-create"),
+            threadId: t1,
+            projectId: projA,
+            title: "Legacy clamp thread",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+              scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          const legacyInput = {
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            overrides: {
+              runtimeModeLimit: { mode: "override" as const, value: "approval-required" as const },
+            },
+            commandId: CommandId.make("cmd-r6-legacy-call"),
+          };
+          yield* members.updateInstance(legacyInput);
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(t1, [])).thread.runtimeMode,
+            "approval-required",
+          );
+          const stored = yield* sql<{ readonly result_json: string }>`
+            SELECT result_json FROM room_command_receipts WHERE command_id = 'cmd-r6-legacy-call'
+          `;
+          const parsed = JSON.parse(stored[0]!.result_json) as {
+            readonly postCommit?: {
+              readonly clampSpec?: {
+                readonly kind?: string;
+                readonly baseCeiling: string;
+                readonly allowedByProject: ReadonlyArray<readonly [string, string]>;
+              };
+            };
+          };
+          const applySpec = parsed.postCommit?.clampSpec;
+          assert.strictEqual(applySpec?.kind, "apply");
+          const previousPostCommit = parsed.postCommit!;
+          const legacyResult = {
+            ...parsed,
+            postCommit: {
+              ...previousPostCommit,
+              clampSpec: {
+                baseCeiling: previousPostCommit.clampSpec!.baseCeiling,
+                allowedByProject: previousPostCommit.clampSpec!.allowedByProject,
+              },
+            },
+          };
+          yield* sql`
+            UPDATE room_command_receipts
+            SET result_json = ${JSON.stringify(legacyResult)}
+            WHERE command_id = 'cmd-r6-legacy-call'
+          `;
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            overrides: {
+              runtimeModeLimit: { mode: "override" as const, value: "full-access" as const },
+            },
+            commandId: CommandId.make("cmd-r6-legacy-upgrade"),
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("cmd-r6-legacy-raise"),
+            threadId: t1,
+            runtimeMode: "full-access",
+          });
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(t1, [])).thread.runtimeMode,
+            "full-access",
+          );
+          dispatched.length = 0;
+          yield* members.updateInstance(legacyInput);
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(t1, [])).thread.runtimeMode,
+            "approval-required",
+          );
+          assert.isTrue(
+            dispatched.some(
+              (command) =>
+                command.type === "thread.runtime-mode.set" &&
+                command.threadId === t1 &&
+                command.runtimeMode === "approval-required",
+            ),
+          );
+
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            overrides: {
+              runtimeModeLimit: { mode: "override" as const, value: "full-access" as const },
+            },
+            commandId: CommandId.make("cmd-r6-kind-none-upgrade"),
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("cmd-r6-kind-none-raise"),
+            threadId: t1,
+            runtimeMode: "full-access",
+          });
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(t1, [])).thread.runtimeMode,
+            "full-access",
+          );
+          const metadataInput = {
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            displayName: "LegacyClampBot Renamed",
+            commandId: CommandId.make("cmd-r6-kind-none-call"),
+          };
+          yield* members.updateInstance(metadataInput);
+          const noneStored = yield* sql<{ readonly result_json: string }>`
+            SELECT result_json FROM room_command_receipts WHERE command_id = 'cmd-r6-kind-none-call'
+          `;
+          const noneParsed = JSON.parse(noneStored[0]!.result_json) as {
+            readonly postCommit?: { readonly clampSpec?: unknown };
+          };
+          assert.deepEqual(noneParsed.postCommit?.clampSpec, { kind: "none" });
+          dispatched.length = 0;
+          yield* members.updateInstance(metadataInput);
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(t1, [])).thread.runtimeMode,
+            "full-access",
+          );
+          assert.deepEqual(
+            dispatched.filter((command) => command.type === "thread.runtime-mode.set"),
+            [],
+          );
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R6-4: stale folder-access and ceiling downgrade replays do not lower upgraded runtimeMode",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r6-stale-replay-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const dispatched: Array<{
+        readonly type: string;
+        readonly threadId?: ThreadId;
+        readonly runtimeMode?: string;
+      }> = [];
+      const layer = makeHarnessLayer(work, {
+        onOrchestratorDispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push({
+              type: command.type,
+              ...(command.threadId === undefined ? {} : { threadId: command.threadId }),
+              ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
+            });
+          }),
+      });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r6-stale");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "R6 Stale Replay Room",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r6-stale-tpl"),
+            name: "StaleReplayBot",
+            spec: {
+              persona: "stale replay",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r6-stale-inst"),
+          });
+          const t1 = ThreadId.make("thread-r6-stale");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r6-stale-create"),
+            threadId: t1,
+            projectId: projA,
+            title: "Stale replay thread",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+              scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${t1}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
+          const threadMode = () =>
+            orchestrator
+              .getThreadRecords(t1, [])
+              .pipe(Effect.map((records) => records.thread.runtimeMode));
+
+          const folderLower = {
+            roomId: room.id,
+            projectId: projA,
+            access: "read-only" as const,
+            commandId: CommandId.make("cmd-r6-folder-lower"),
+          };
+          yield* rooms.setFolderAccess(folderLower);
+          assert.strictEqual(yield* threadMode(), "approval-required");
+          yield* rooms.setFolderAccess({
+            roomId: room.id,
+            projectId: projA,
+            access: "read-write",
+            commandId: CommandId.make("cmd-r6-folder-up"),
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("cmd-r6-folder-raise"),
+            threadId: t1,
+            runtimeMode: "full-access",
+          });
+          assert.strictEqual(yield* threadMode(), "full-access");
+          dispatched.length = 0;
+          yield* rooms.setFolderAccess(folderLower);
+          assert.strictEqual(yield* threadMode(), "full-access");
+          assert.isFalse(
+            dispatched.some(
+              (command) =>
+                command.type === "thread.runtime-mode.set" &&
+                command.runtimeMode === "approval-required",
+            ),
+          );
+
+          const orchestration = {
+            mode: "router" as const,
+            replyPolicy: "mentions" as const,
+            handoffLimit: 4,
+          };
+          const ceilingLower = {
+            roomId: room.id,
+            orchestration,
+            runtimeModeCeiling: "approval-required" as const,
+            commandId: CommandId.make("cmd-r6-ceiling-lower"),
+          };
+          yield* rooms.updateOrchestration(ceilingLower);
+          assert.strictEqual(yield* threadMode(), "approval-required");
+          yield* rooms.updateOrchestration({
+            roomId: room.id,
+            orchestration,
+            runtimeModeCeiling: "full-access",
+            commandId: CommandId.make("cmd-r6-ceiling-up"),
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("cmd-r6-ceiling-raise"),
+            threadId: t1,
+            runtimeMode: "full-access",
+          });
+          assert.strictEqual(yield* threadMode(), "full-access");
+          dispatched.length = 0;
+          yield* rooms.updateOrchestration(ceilingLower);
+          assert.strictEqual(yield* threadMode(), "full-access");
+          assert.isFalse(
+            dispatched.some(
+              (command) =>
+                command.type === "thread.runtime-mode.set" &&
+                command.runtimeMode === "approval-required",
+            ),
+          );
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);

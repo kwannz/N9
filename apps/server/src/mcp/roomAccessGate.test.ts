@@ -15,7 +15,10 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { ThreadAccessPolicyPort } from "../rooms/access/ThreadAccessPolicyPort.ts";
+import {
+  isRealPathWithinRoot,
+  ThreadAccessPolicyPort,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import {
@@ -937,5 +940,95 @@ describe("MCP room access gate", () => {
       NodeFS.rmSync(root, { recursive: true, force: true });
       NodeFS.rmSync(outside, { recursive: true, force: true });
     }),
+  );
+
+  it.effect(
+    "rejects attribute-injected bootstrap HTML and symlinked parent traversal for html and path",
+    () =>
+      Effect.gen(function* () {
+        const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r6-html-"));
+        const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r6-outside-"));
+        const aliases = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r6-alias-"));
+        try {
+          const rootAlias = NodePath.join(aliases, "root-alias");
+          NodeFS.symlinkSync(root, rootAlias, "dir");
+          const projectsLayer = Layer.succeed(ProjectService.ProjectService, {
+            getById: () =>
+              Effect.succeedSome({ id: projectAllowed, workspaceRoot: rootAlias } as never),
+          } as never);
+          const secret = NodePath.join(outside, "secret.png");
+          NodeFS.writeFileSync(secret, "png");
+          const spaceDir = NodePath.join(root, "space dir");
+          NodeFS.mkdirSync(spaceDir, { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(spaceDir, "a.png"), "png");
+          const outsideLink = NodePath.join(root, "outside-link");
+          NodeFS.symlinkSync(outside, outsideLink, "dir");
+          const evilHtml = `<!doctype html><div title="<head><img src='${secret}'>">`;
+
+          expectDenied(
+            yield* checkRoomToolCall(
+              "html_preview",
+              { html: evilHtml },
+              active(),
+              callerThread,
+            ).pipe(Effect.provide(projectsLayer)),
+          );
+          const evilPage = NodePath.join(root, "attr-injected.html");
+          NodeFS.writeFileSync(evilPage, evilHtml);
+          expectDenied(
+            yield* checkRoomToolCall(
+              "html_render",
+              { path: evilPage, title: "t", height: 200 },
+              active(),
+              callerThread,
+            ).pipe(Effect.provide(projectsLayer)),
+          );
+          expectDenied(
+            yield* checkRoomToolCall(
+              "html_preview",
+              { html: `<img src="${outsideLink}/../${NodePath.basename(outside)}/secret.png">` },
+              active(),
+              callerThread,
+            ).pipe(Effect.provide(projectsLayer)),
+          );
+          expectDenied(
+            yield* checkRoomToolCall(
+              "html_preview",
+              {
+                html: `<img src="${root}/outside-link/%2e%2e/${NodePath.basename(outside)}/secret.png">`,
+              },
+              active(),
+              callerThread,
+            ).pipe(Effect.provide(projectsLayer)),
+          );
+          assert.isFalse(
+            isRealPathWithinRoot(
+              `${outsideLink}/../${NodePath.basename(outside)}/secret.png`,
+              root,
+            ),
+          );
+          assert.isFalse(
+            isRealPathWithinRoot(
+              `${outsideLink}/../${NodePath.basename(outside)}/missing.png`,
+              root,
+            ),
+          );
+          // A valid %20 directory and a symlinked root alias still pass.
+          for (const candidate of [`${root}/space%20dir/a.png`, `${rootAlias}/space%20dir/a.png`]) {
+            assert.isUndefined(
+              yield* checkRoomToolCall(
+                "html_preview",
+                { html: `<img src="${candidate}">` },
+                active(),
+                callerThread,
+              ).pipe(Effect.provide(projectsLayer)),
+            );
+          }
+        } finally {
+          NodeFS.rmSync(root, { recursive: true, force: true });
+          NodeFS.rmSync(outside, { recursive: true, force: true });
+          NodeFS.rmSync(aliases, { recursive: true, force: true });
+        }
+      }),
   );
 });

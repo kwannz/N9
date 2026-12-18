@@ -151,6 +151,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
     runId: Schema.optional(RunId),
+    executedRunId: Schema.optional(RunId),
     providerTurnId: Schema.optional(ProviderTurnId),
     providerSessionId: Schema.optional(ProviderSessionId),
     queuedRunIds: Schema.optional(Schema.Array(RunId)),

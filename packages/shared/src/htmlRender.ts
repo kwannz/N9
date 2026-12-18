@@ -534,7 +534,7 @@ function bootstrapMarkup(markup: string): string {
 }
 
 // Blank inert content without shifting offsets so it cannot receive the bootstrap.
-const blankNonMarkup = (html: string) => {
+const blankInertMarkup = (html: string) => {
   const scan = html.replace(
     /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)|<plaintext\b[\s\S]*$/gi,
     (match) => " ".repeat(match.length),
@@ -560,9 +560,109 @@ const blankNonMarkup = (html: string) => {
   return parts.join("");
 };
 
+const isWhitespaceCode = (code: number) =>
+  code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d;
+
+const isTagNameCode = (code: number) =>
+  (code >= 0x41 && code <= 0x5a) ||
+  (code >= 0x61 && code <= 0x7a) ||
+  (code >= 0x30 && code <= 0x39) ||
+  code === 0x2d ||
+  code === 0x3a;
+
+// Blank attribute values inside ordinary start tags so markup-shaped text in an attribute (for
+// example title="<head>") cannot become a bootstrap injection point, keeping every offset intact.
+const blankTagAttributeValues = (scan: string) => {
+  const ranges: Array<readonly [number, number]> = [];
+  const length = scan.length;
+  let at = 0;
+  while (at < length) {
+    const lt = scan.indexOf("<", at);
+    if (lt === -1) break;
+    const first = scan.charCodeAt(lt + 1);
+    if (!((first >= 0x41 && first <= 0x5a) || (first >= 0x61 && first <= 0x7a))) {
+      at = lt + 1;
+      continue;
+    }
+    let next = lt + 2;
+    while (next < length && isTagNameCode(scan.charCodeAt(next))) next++;
+    let tagEnd = -1;
+    while (next < length) {
+      while (next < length) {
+        const code = scan.charCodeAt(next);
+        if (isWhitespaceCode(code) || code === 0x2f) next++;
+        else break;
+      }
+      if (next >= length) break;
+      const code = scan.charCodeAt(next);
+      if (code === 0x3e) {
+        tagEnd = next + 1;
+        break;
+      }
+      if (code === 0x3c) break;
+      const nameStart = next;
+      while (next < length) {
+        const nameCode = scan.charCodeAt(next);
+        if (
+          isWhitespaceCode(nameCode) ||
+          nameCode === 0x3d ||
+          nameCode === 0x3e ||
+          nameCode === 0x2f ||
+          nameCode === 0x3c
+        ) {
+          break;
+        }
+        next++;
+      }
+      if (next === nameStart) {
+        next++;
+        continue;
+      }
+      while (next < length && isWhitespaceCode(scan.charCodeAt(next))) next++;
+      if (next < length && scan.charCodeAt(next) === 0x3d) {
+        next++;
+        while (next < length && isWhitespaceCode(scan.charCodeAt(next))) next++;
+        if (next >= length) break;
+        const quote = scan.charCodeAt(next);
+        if (quote === 0x22 || quote === 0x27) {
+          const valueStart = next + 1;
+          const close = scan.indexOf(String.fromCharCode(quote), valueStart);
+          if (close === -1) {
+            ranges.push([valueStart, length]);
+            next = length;
+            break;
+          }
+          ranges.push([valueStart, close]);
+          next = close + 1;
+        } else {
+          const valueStart = next;
+          while (next < length) {
+            const valueCode = scan.charCodeAt(next);
+            if (isWhitespaceCode(valueCode) || valueCode === 0x3e || valueCode === 0x3c) break;
+            next++;
+          }
+          if (next > valueStart) ranges.push([valueStart, next]);
+        }
+      }
+    }
+    at = tagEnd === -1 ? Math.max(next, lt + 1) : tagEnd;
+  }
+  if (ranges.length === 0) return scan;
+  const parts: Array<string> = [];
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (end <= start) continue;
+    parts.push(scan.slice(cursor, start), " ".repeat(end - start));
+    cursor = end;
+  }
+  parts.push(scan.slice(cursor));
+  return parts.join("");
+};
+
 export function injectHtmlRenderBootstrap(html: string): string {
-  const scan = blankNonMarkup(html);
-  const markup = bootstrapMarkup(scan);
+  const inert = blankInertMarkup(html);
+  const scan = blankTagAttributeValues(inert);
+  const markup = bootstrapMarkup(inert);
   const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
   if (headOpen) {
     const at = headOpen.index + headOpen[0].length;

@@ -781,6 +781,9 @@ export const layerExecutor: Layer.Layer<
                 fence: {
                   threadId: effect.threadId,
                   ...(request.runId === undefined ? {} : { runId: request.runId }),
+                  ...(request.executedRunId === undefined
+                    ? {}
+                    : { executedRunId: request.executedRunId }),
                   ...(request.providerTurnId === undefined
                     ? {}
                     : { providerTurnId: request.providerTurnId }),

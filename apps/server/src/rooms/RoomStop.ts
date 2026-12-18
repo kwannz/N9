@@ -54,6 +54,7 @@ export const ROOM_STOP_WAIT_TIMEOUT_MS = 2_000;
 export interface ThreadStopFence {
   readonly threadId: ThreadId;
   readonly runId?: RunId | undefined;
+  readonly executedRunId?: RunId | undefined;
   readonly providerTurnId?: ProviderTurnId | undefined;
   readonly providerSessionId?: ProviderSessionId | undefined;
   readonly queuedRunIds?: ReadonlyArray<RunId> | undefined;
@@ -71,7 +72,7 @@ export interface RoomStopSnapshot {
 
 export interface ThreadStopSnapshotData {
   readonly activeRunId?: RunId | undefined;
-  readonly latestRunId?: RunId | undefined;
+  readonly latestExecutedRunId?: RunId | undefined;
   readonly runningProviderTurnId?: ProviderTurnId | undefined;
   readonly providerSessionId?: ProviderSessionId | undefined;
   readonly queuedRunIds?: ReadonlyArray<RunId> | undefined;
@@ -162,9 +163,11 @@ const threadFenceState = (
     (left.ordinal ?? 0) - (right.ordinal ?? 0);
   const sortedRuns = [...runs].toSorted(order);
   const activeRun = sortedRuns.findLast((run) => isActiveRunStatus(run.status));
-  const latestRun = sortedRuns.at(-1);
-  const queuedRuns = sortedRuns.filter((run) => run.status === "queued");
-  const targetRun = activeRun ?? queuedRuns.at(-1) ?? latestRun;
+  // Highest-ordinal run that actually started, matching ThreadManagementService.forceStopThread.
+  const latestExecutedRun = sortedRuns.findLast((run) => run.status !== "queued");
+  const queuedRuns = sortedRuns.filter((run) => run.status === "queued" && run.queueHeld !== true);
+  const queuedRunIds = queuedRuns.flatMap((run) => (run.id === undefined ? [] : [run.id]));
+  const targetRun = activeRun ?? latestExecutedRun ?? queuedRuns.at(-1);
   const runningTurns = providerTurns
     .filter(
       (turn) => turn.status === "running" && turnOwnedByTarget(turn, targetRun, providerThreads),
@@ -189,12 +192,8 @@ const threadFenceState = (
         : undefined;
   return {
     ...(activeRun?.id === undefined ? {} : { activeRunId: activeRun.id }),
-    ...(latestRun?.id === undefined ? {} : { latestRunId: latestRun.id }),
-    ...(queuedRuns.length === 0
-      ? {}
-      : {
-          queuedRunIds: queuedRuns.flatMap((run) => (run.id === undefined ? [] : [run.id])),
-        }),
+    ...(latestExecutedRun?.id === undefined ? {} : { latestExecutedRunId: latestExecutedRun.id }),
+    ...(queuedRunIds.length === 0 ? {} : { queuedRunIds }),
     ...(runningTurn?.id === undefined ? {} : { runningProviderTurnId: runningTurn.id }),
     ...(selectedProviderThread?.providerSessionId == null
       ? {}
@@ -219,10 +218,12 @@ export const captureThreadStopFence = (input: {
     return { threadId: input.threadId, captureUnknown: true, ...roomFields };
   }
   const state = threadFenceState(input.records);
-  const runId = state.activeRunId ?? state.queuedRunIds?.at(-1) ?? state.latestRunId;
+  const runId = state.activeRunId ?? state.queuedRunIds?.at(-1) ?? state.latestExecutedRunId;
+  const executedRunId = state.activeRunId ?? state.latestExecutedRunId;
   return {
     threadId: input.threadId,
     ...(runId === undefined ? {} : { runId }),
+    ...(executedRunId === undefined ? {} : { executedRunId }),
     ...(state.runningProviderTurnId === undefined
       ? {}
       : { providerTurnId: state.runningProviderTurnId }),
@@ -253,31 +254,34 @@ export const stopFenceMatches = (
     }
     return true;
   }
-  const queuedRunIds = thread.queuedRunIds ?? [];
-  const matchesStillQueued = queuedRunIds.some(
-    (queuedRunId) =>
-      queuedRunId === fence.runId || (fence.queuedRunIds ?? []).includes(queuedRunId),
-  );
-  if (matchesStillQueued) return true;
   // Room-level epoch/routeGeneration are provenance only: unrelated member/folder updates bump
   // them while the same run continues. Only a different run or provider session supersedes.
-  if (fence.runId === undefined) {
-    if (thread.activeRunId !== undefined || thread.latestRunId !== undefined) return false;
-  } else {
-    const activeRunId = thread.activeRunId;
-    const matchesActive = activeRunId === fence.runId;
-    const matchesLatest = activeRunId === undefined && thread.latestRunId === fence.runId;
-    const matchesQueued =
-      activeRunId !== undefined &&
-      (fence.queuedRunIds ?? []).some((queuedRunId) => queuedRunId === activeRunId);
-    const capturedQueuedRun =
-      fence.runId !== undefined &&
-      (fence.queuedRunIds ?? []).some((runId) => runId === fence.runId);
-    const noRuns = activeRunId === undefined && thread.latestRunId === undefined;
-    if (!matchesActive && !matchesLatest && !matchesQueued && !noRuns) return false;
+  const capturedRunIds = new Set<RunId>();
+  if (fence.runId !== undefined) capturedRunIds.add(fence.runId);
+  if (fence.executedRunId !== undefined) capturedRunIds.add(fence.executedRunId);
+  const capturedQueuedRunIds = fence.queuedRunIds ?? [];
+  for (const queuedRunId of capturedQueuedRunIds) capturedRunIds.add(queuedRunId);
+  const activeRunId = thread.activeRunId;
+
+  if (activeRunId !== undefined) {
+    // An active run always takes precedence: an unrelated newer active run R2 is stale even
+    // when an old captured queued run Q1 is still waiting.
+    if (!capturedRunIds.has(activeRunId)) return false;
     // A captured queued run promoted to running is identified by its run id alone; the
     // fence's turn/session belong to the earlier run and must not veto the promotion.
-    if (matchesQueued && (!matchesActive || capturedQueuedRun)) return true;
+    if (capturedQueuedRunIds.includes(activeRunId)) return true;
+  } else {
+    const liveQueuedRunIds = thread.queuedRunIds ?? [];
+    const matchesStillQueued = liveQueuedRunIds.some((queuedRunId) =>
+      capturedRunIds.has(queuedRunId),
+    );
+    const matchesLatestExecuted =
+      thread.latestExecutedRunId !== undefined &&
+      (fence.executedRunId !== undefined
+        ? fence.executedRunId === thread.latestExecutedRunId
+        : fence.runId === thread.latestExecutedRunId);
+    const noRuns = thread.latestExecutedRunId === undefined && liveQueuedRunIds.length === 0;
+    if (!matchesStillQueued && !matchesLatestExecuted && !noRuns) return false;
   }
   if (
     fence.providerSessionId !== undefined &&
@@ -288,8 +292,8 @@ export const stopFenceMatches = (
   }
   if (
     fence.providerTurnId !== undefined &&
-    fence.runId !== undefined &&
-    thread.activeRunId === fence.runId &&
+    activeRunId !== undefined &&
+    (activeRunId === fence.runId || activeRunId === fence.executedRunId) &&
     thread.runningProviderTurnId !== undefined &&
     thread.runningProviderTurnId !== fence.providerTurnId
   ) {
@@ -376,6 +380,7 @@ export const persistThreadStopIntent = Effect.fn("RoomStop.persistThreadStopInte
   const request: EffectOutbox.OrchestrationEffectRequestV2 = {
     type: "thread.stop",
     ...(fence.runId === undefined ? {} : { runId: fence.runId }),
+    ...(fence.executedRunId === undefined ? {} : { executedRunId: fence.executedRunId }),
     ...(fence.providerTurnId === undefined ? {} : { providerTurnId: fence.providerTurnId }),
     ...(fence.providerSessionId === undefined
       ? {}
@@ -558,16 +563,15 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
       : sql<{ readonly epoch: number; readonly route_generation: number }>`
           SELECT epoch, route_generation FROM rooms WHERE room_id = ${fence.roomId} LIMIT 1
         `.pipe(
-          Effect.orElseSucceed(() => []),
-          Effect.map((rows) => {
+          Effect.map((rows): RoomStopSnapshot => {
             const row = rows[0];
             return row === undefined
-              ? ({ roomFound: false } satisfies RoomStopSnapshot)
-              : ({
+              ? { roomFound: false }
+              : {
                   roomFound: true,
                   roomEpoch: row.epoch,
                   roomRouteGeneration: row.route_generation,
-                } satisfies RoomStopSnapshot);
+                };
           }),
         );
   const readState = Effect.fn("RoomStop.readState")(function* () {
@@ -581,6 +585,13 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
       },
     };
   });
+  // readRoom SQL failures must surface as unknown/unconfirmed, never as a missing room.
+  const readStateSafe = Effect.fn("RoomStop.readStateSafe")(function* () {
+    return yield* readState().pipe(
+      Effect.map((state) => ({ ok: true as const, state })),
+      Effect.catchCause(() => Effect.succeed({ ok: false as const })),
+    );
+  });
   const revoke = () =>
     revokeThreadMcpAccess(fence.threadId, {
       ...(input.providerSessions === undefined ? {} : { providerSessions: input.providerSessions }),
@@ -588,7 +599,11 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
       ...(input.gateway === undefined ? {} : { gateway: input.gateway }),
     });
   const classify = Effect.fn("RoomStop.classify")(function* () {
-    const state = yield* readState();
+    const read = yield* readStateSafe();
+    if (!read.ok) {
+      return { kind: "unknown" as const } as const;
+    }
+    const state = read.state;
     if (state.records === null) {
       return { kind: "unknown" as const } as const;
     }
@@ -703,14 +718,28 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
   }
   const forceFence = beforeForce.forced;
   const matchedThread = forceFence ? undefined : beforeForce.thread;
-  const matchedRunId = matchedThread?.activeRunId ?? fence.runId;
+  // Escalate only onto an executed run (active or latest non-queued), matching
+  // ThreadManagementService.forceStopThread. Queued runs are never forced directly; with only a
+  // queued run left, retry through the outbox instead of letting forceStopThread report stale.
+  const targetExecutedRunId = matchedThread?.activeRunId ?? matchedThread?.latestExecutedRunId;
+  const capturedRunIds = new Set<RunId>();
+  if (fence.runId !== undefined) capturedRunIds.add(fence.runId);
+  if (fence.executedRunId !== undefined) capturedRunIds.add(fence.executedRunId);
+  for (const queuedRunId of fence.queuedRunIds ?? []) capturedRunIds.add(queuedRunId);
+  const targetAllowed =
+    targetExecutedRunId !== undefined &&
+    (forceFence || fence.captureUnknown === true || capturedRunIds.has(targetExecutedRunId));
+  if (!forceFence && !targetAllowed) {
+    yield* revoke();
+    return { status: "unconfirmed" as const, forced: false, commandId: forceCommandId };
+  }
   const forcedExit = yield* Effect.exit(
     forceMethod.call(input.threads, {
       threadId: fence.threadId,
       ...(forceFence
         ? {}
         : {
-            ...(matchedRunId === undefined ? {} : { runId: matchedRunId }),
+            ...(targetExecutedRunId === undefined ? {} : { runId: targetExecutedRunId }),
             ...(matchedThread?.runningProviderTurnId === undefined
               ? {}
               : { providerTurnId: matchedThread.runningProviderTurnId }),
@@ -732,11 +761,12 @@ export const executeThreadStop = Effect.fn("RoomStop.executeThreadStop")(functio
       cause: forcedExit.cause,
     });
   }
-  const finalState = yield* readState();
+  const finalRead = yield* readStateSafe();
+  const finalRecords = finalRead.ok ? finalRead.state.records : null;
   yield* revoke();
   if (
     Exit.isSuccess(forcedExit) &&
-    (finalState.records === null || !isThreadObservedTerminal(finalState.records))
+    (finalRecords === null || !isThreadObservedTerminal(finalRecords))
   ) {
     return { status: "unconfirmed" as const, forced: false, commandId: forceCommandId };
   }

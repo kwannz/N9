@@ -290,6 +290,7 @@ it.effect("thread.stop fence matching ignores room bumps and rejects newer runs 
       threadId,
       roomId,
       runId: RunId.make("run:new"),
+      executedRunId: RunId.make("run:new"),
       providerTurnId: ProviderTurnId.make("turn:new"),
       providerSessionId: ProviderSessionId.make("s:1"),
       epoch: 3,
@@ -300,7 +301,7 @@ it.effect("thread.stop fence matching ignores room bumps and rejects newer runs 
         room: { roomFound: true, roomEpoch: 3, roomRouteGeneration: 7 },
         thread: {
           activeRunId: RunId.make("run:new"),
-          latestRunId: RunId.make("run:new"),
+          latestExecutedRunId: RunId.make("run:new"),
           runningProviderTurnId: ProviderTurnId.make("turn:new"),
           providerSessionId: ProviderSessionId.make("s:1"),
         },
@@ -384,9 +385,11 @@ it.effect("thread.stop intent round-trips queuedRunIds and captureUnknown fences
     const threadId = ThreadId.make("thread:fence:outbox-queued");
     const roomId = RoomId.make("room:fence:outbox-queued");
     const queuedRunIds = [RunId.make("run:queued:1"), RunId.make("run:queued:2")] as const;
+    const executedRunId = RunId.make("run:executed:1");
     const queuedFence = {
       threadId,
       runId: RunId.make("run:active:1"),
+      executedRunId,
       queuedRunIds,
       roomId,
       epoch: 4,
@@ -402,6 +405,7 @@ it.effect("thread.stop intent round-trips queuedRunIds and captureUnknown fences
       assert.deepEqual(queuedStored.value.request, {
         type: "thread.stop",
         runId: queuedFence.runId,
+        executedRunId,
         queuedRunIds: [...queuedRunIds],
         roomId,
         epoch: 4,
@@ -454,14 +458,54 @@ it.effect(
         epoch: 1,
         routeGeneration: 1,
       } as const;
+      // A legacy fence without executedRunId still matches its captured active run after it ends.
       assert.isTrue(
         stopFenceMatches(fence, {
-          thread: { latestRunId: queuedRunId, queuedRunIds: [queuedRunId] },
+          thread: { latestExecutedRunId: activeRunId },
         }),
       );
-      assert.isTrue(
+      // An unrelated newer active run R2 supersedes the old fence even while old Q1 is queued.
+      assert.isFalse(
         stopFenceMatches(fence, {
           thread: { activeRunId: RunId.make("run:fence:other"), queuedRunIds: [queuedRunId] },
+        }),
+      );
+      const executedRun = RunId.make("run:fence:executed");
+      const doneFence = captureThreadStopFence({
+        threadId,
+        records: {
+          runs: [
+            { id: executedRun, ordinal: 1, status: "completed" },
+            { id: queuedRunId, ordinal: 2, status: "queued" },
+          ],
+          providerThreads: [],
+          providerTurns: [],
+        },
+      });
+      assert.equal(doneFence.executedRunId, executedRun);
+      assert.equal(doneFence.runId, queuedRunId);
+      assert.deepEqual(doneFence.queuedRunIds, [queuedRunId]);
+      assert.isTrue(
+        stopFenceMatches(doneFence, {
+          thread: { latestExecutedRunId: executedRun },
+        }),
+      );
+      assert.isFalse(
+        stopFenceMatches(doneFence, {
+          thread: {
+            activeRunId: RunId.make("run:fence:other"),
+            latestExecutedRunId: RunId.make("run:fence:other"),
+            queuedRunIds: [queuedRunId],
+          },
+        }),
+      );
+      // Held queued Q1 is excluded from the live snapshot's queuedRunIds.
+      assert.isFalse(
+        stopFenceMatches(doneFence, {
+          thread: {
+            activeRunId: RunId.make("run:fence:other"),
+            latestExecutedRunId: RunId.make("run:fence:other"),
+          },
         }),
       );
       const unknown = {

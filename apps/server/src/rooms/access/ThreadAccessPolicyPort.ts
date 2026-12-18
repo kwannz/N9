@@ -77,73 +77,128 @@ const getErrnoCode = (error: unknown): string | undefined =>
       : undefined
     : undefined;
 
+const splitAbsolutePath = (input: string) => {
+  const parsed = NodePath.parse(input);
+  const separator = NodePath.sep === "\\" ? /[\\/]+/ : /\/+/;
+  return {
+    root: parsed.root,
+    components: input
+      .slice(parsed.root.length)
+      .split(separator)
+      .filter((component) => component.length > 0),
+  };
+};
+
+const joinPhysical = (base: string, component: string) =>
+  base.endsWith(NodePath.sep) ? `${base}${component}` : `${base}${NodePath.sep}${component}`;
+
+const parentPhysical = (value: string, root: string) => {
+  const parent = NodePath.dirname(value);
+  return parent.length === 0 || parent === value ? root : parent;
+};
+
 /**
- * Resolves symlinks (including dangling symlinks pointing outside the root) up to MAX_SYMLINK_HOPS.
+ * Resolves symlinks and `..` in filesystem order (including dangling symlinks) up to
+ * MAX_SYMLINK_HOPS. Never lexically resolves `..` before following a symlink, because a path
+ * like `root/outside-link/../outside/secret.png` opens outside the root when the OS resolves it.
  * Returns null (fail-closed) on symlink loops, EACCES, or any non-ENOENT filesystem error.
  */
 const canonicalizeWithExistingAncestor = (targetPath: string): string | null => {
-  let probe = NodePath.resolve(targetPath);
-  let suffix: Array<string> = [];
+  // Existing paths: let the OS resolve symlinks and `..` directly.
+  try {
+    return NodeFS.realpathSync.native(targetPath);
+  } catch (error) {
+    const code = getErrnoCode(error);
+    if (code === "ELOOP" || code === "EACCES" || code === "EPERM") return null;
+  }
+
+  // Missing tails (and dangling symlinks): resolve components left-to-right, following symlinks
+  // genuinely and applying `..` to the physical path already resolved.
+  const absolute = NodePath.isAbsolute(targetPath)
+    ? targetPath
+    : `${process.cwd()}${NodePath.sep}${targetPath}`;
+  const initial = splitAbsolutePath(absolute);
+  let root = initial.root;
+  try {
+    root = NodeFS.realpathSync.native(root);
+  } catch {
+    // Keep the lexical root when the root itself is unreadable.
+  }
+  let resolved = root;
+  const pending = initial.components.toReversed();
   let hops = 0;
 
-  while (true) {
+  while (pending.length > 0) {
+    const component = pending.pop()!;
+    if (component === "." || component === "") continue;
+    if (component === "..") {
+      resolved = parentPhysical(resolved, root);
+      continue;
+    }
+    const candidate = joinPhysical(resolved, component);
+    let real: string;
     try {
-      const real = NodeFS.realpathSync(probe);
-      return suffix.length === 0 ? real : NodePath.join(real, ...suffix.toReversed());
+      real = NodeFS.realpathSync.native(candidate);
     } catch (realErr) {
       const realCode = getErrnoCode(realErr);
-      if (realCode === "ELOOP" || realCode === "EACCES" || realCode === "EPERM") {
-        return null;
-      }
+      if (realCode === "ELOOP" || realCode === "EACCES" || realCode === "EPERM") return null;
+      if (realCode !== "ENOENT" && realCode !== "ENOTDIR") return null;
       let lstat: NodeFS.Stats | undefined;
       try {
-        lstat = NodeFS.lstatSync(probe);
+        lstat = NodeFS.lstatSync(candidate);
       } catch (lstatErr) {
         const lstatCode = getErrnoCode(lstatErr);
-        if (lstatCode !== "ENOENT") {
-          return null;
+        if (lstatCode === "ENOENT") {
+          // Nothing deeper can be a symlink until a later `..` returns to an existing parent.
+          resolved = candidate;
+          continue;
         }
-        const parent = NodePath.dirname(probe);
-        if (parent === probe) {
-          return suffix.length === 0 ? probe : NodePath.join(probe, ...suffix.toReversed());
-        }
-        suffix.push(NodePath.basename(probe));
-        probe = parent;
-        continue;
+        return null;
       }
-
-      if (lstat.isSymbolicLink()) {
-        hops += 1;
-        if (hops > MAX_SYMLINK_HOPS) {
-          return null;
-        }
-        let linkTarget: string;
+      if (!lstat.isSymbolicLink()) {
+        // Entry exists and is not a symlink, yet realpathSync failed (e.g., permission error).
+        return null;
+      }
+      hops += 1;
+      if (hops > MAX_SYMLINK_HOPS) return null;
+      let linkTarget: string;
+      try {
+        linkTarget = NodeFS.readlinkSync(candidate);
+      } catch {
+        return null;
+      }
+      if (NodePath.isAbsolute(linkTarget)) {
+        const targetPathParts = splitAbsolutePath(linkTarget);
+        root = targetPathParts.root;
         try {
-          linkTarget = NodeFS.readlinkSync(probe);
+          root = NodeFS.realpathSync.native(root);
         } catch {
-          return null;
+          // Keep the lexical root when the target root is unreadable.
         }
-        const resolvedTarget = NodePath.resolve(NodePath.dirname(probe), linkTarget);
-        probe =
-          suffix.length === 0
-            ? resolvedTarget
-            : NodePath.resolve(resolvedTarget, ...suffix.toReversed());
-        suffix = [];
-        continue;
+        resolved = root;
+        for (let index = targetPathParts.components.length - 1; index >= 0; index--) {
+          pending.push(targetPathParts.components[index]!);
+        }
+      } else {
+        // Relative targets resolve against the physical parent already held in `resolved`.
+        const targetComponents = splitAbsolutePath(linkTarget).components;
+        for (let index = targetComponents.length - 1; index >= 0; index--) {
+          pending.push(targetComponents[index]!);
+        }
       }
-
-      // Entry exists and is not a symlink, yet realpathSync failed (e.g., permission error on ancestor).
-      return null;
+      continue;
     }
+    resolved = real;
   }
+  return resolved;
 };
 
-/** Host-FS symlink-safe containment check combining lexical and realpath ancestor verification. */
+/** Host-FS canonical containment check (symlinks and `..` resolved in filesystem order). */
 export const isRealPathWithinRoot = (candidatePath: string, rootPath: string): boolean => {
-  if (!isPathWithinRoot(candidatePath, rootPath)) return false;
   const canonicalCandidate = canonicalizeWithExistingAncestor(candidatePath);
+  if (canonicalCandidate === null) return false;
   const canonicalRoot = canonicalizeWithExistingAncestor(rootPath);
-  if (canonicalCandidate === null || canonicalRoot === null) return false;
+  if (canonicalRoot === null) return false;
   return isPathWithinRoot(canonicalCandidate, canonicalRoot);
 };
 

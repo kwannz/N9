@@ -12,6 +12,7 @@ import {
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { injectHtmlRenderBootstrap } from "@n9tools/shared/htmlRender";
 import { isNetworkPath } from "@n9tools/shared/path";
 
 import {
@@ -401,9 +402,13 @@ const checkPreviewUpload = Effect.fn("mcp.roomAccessGate.checkPreviewUpload")(fu
   return undefined;
 });
 
+const hasParentPathSegment = (candidate: string): boolean =>
+  candidate.split(/[/\\]+/).some((segment) => segment === "..");
+
 const isAllowedHtmlCandidate = (candidate: string, roots: ReadonlyArray<string>): boolean =>
   NodePath.isAbsolute(candidate) &&
   !isNetworkPath(candidate) &&
+  !hasParentPathSegment(candidate) &&
   isRealPathWithinAnyRoot(candidate, roots);
 
 const isStrictlyMissingPath = (candidate: string): boolean => {
@@ -430,6 +435,20 @@ const isAllowedHtmlReference = (reference: string, roots: ReadonlyArray<string>)
   return isStrictlyMissingPath(literal);
 };
 
+// The renderer runs findLocalImages after injecting the bootstrap; validate both parsings, plus
+// plain-text attribute values (e.g. title="<head><img src=...>") so hidden markup cannot escape.
+const collectHtmlLocalImages = (html: string): ReadonlyArray<string> => {
+  const bootstrapped = injectHtmlRenderBootstrap(html);
+  const references = new Set<string>();
+  for (const source of [html, bootstrapped]) {
+    for (const reference of findLocalImages(source)) references.add(reference.path);
+    for (const reference of findLocalImages(source, { includePlainTextAttributes: true })) {
+      references.add(reference.path);
+    }
+  }
+  return [...references];
+};
+
 const readHtmlFileReferences = (
   filePath: string,
 ): { readonly ok: true; readonly references: ReadonlyArray<string> } | { readonly ok: false } => {
@@ -438,9 +457,7 @@ const readHtmlFileReferences = (
     if (!info.isFile() || info.size > MAX_HTML_FILE_BYTES) return { ok: false };
     return {
       ok: true,
-      references: findLocalImages(NodeFS.readFileSync(filePath, "utf8")).map(
-        (reference) => reference.path,
-      ),
+      references: collectHtmlLocalImages(NodeFS.readFileSync(filePath, "utf8")),
     };
   } catch {
     return { ok: false };
@@ -460,9 +477,7 @@ const checkHtmlLocalPaths = Effect.fn("mcp.roomAccessGate.checkHtmlLocalPaths")(
     references.push(params.path);
   }
   if (typeof params.html === "string") {
-    for (const reference of findLocalImages(params.html)) {
-      references.push(reference.path);
-    }
+    references.push(...collectHtmlLocalImages(params.html));
   }
   if (references.length === 0) return undefined;
   if (access.isScratchZeroFolder || access.allowedFolders.length === 0) {
@@ -503,6 +518,42 @@ const checkHtmlLocalPaths = Effect.fn("mcp.roomAccessGate.checkHtmlLocalPaths")(
     }
   }
   return undefined;
+});
+
+/**
+ * Authorizer passed to HtmlRender so it re-checks each resolved image path inside the room member's
+ * allowed project roots immediately before opening it, independent of the gate's HTML parsing.
+ */
+export const resolveRoomLocalImageAuthorizer = Effect.fn(
+  "mcp.roomAccessGate.resolveRoomLocalImageAuthorizer",
+)(function* (scope: McpInvocationContext.McpInvocationScope) {
+  if (scope.thread === undefined) return undefined;
+  const principal = yield* resolveLiveRoomPrincipal(scope);
+  if (principal.kind === "unmanaged") return undefined;
+  if (principal.kind === "tombstoned") return () => false;
+  const access = principal.roomAccess;
+  if (!access.allowMcp || access.isScratchZeroFolder || access.allowedFolders.length === 0) {
+    return () => false;
+  }
+  const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+  if (Option.isNone(projects)) return () => false;
+  const roots: Array<string> = [];
+  for (const folder of access.allowedFolders) {
+    const project = yield* projects.value
+      .getById(folder.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(project) && typeof project.value.workspaceRoot === "string") {
+      roots.push(project.value.workspaceRoot);
+    }
+  }
+  if (roots.length === 0) return () => false;
+  return (realPath: string) => {
+    try {
+      return roots.some((root) => isRealPathWithinRoot(realPath, root));
+    } catch {
+      return false;
+    }
+  };
 });
 
 export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall")(function* (

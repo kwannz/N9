@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves symlinks and .. at the OS layer before opening local images.
+import * as NodeFS from "node:fs";
+
 import type { ThreadId } from "@n9tools/contracts";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@n9tools/shared/HostProcess";
@@ -201,6 +204,9 @@ export type HtmlRenderPrepareError =
 
 export type HtmlRenderSource = { readonly html: string } | { readonly path: string };
 
+/** Checks a resolved, canonical local path against the caller's allowed roots at read time. */
+export type HtmlRenderLocalImageAuthorizer = (realPath: string) => boolean;
+
 export interface HtmlPreview {
   readonly png: string;
   readonly width: number;
@@ -217,6 +223,7 @@ export class HtmlRender extends Context.Service<
     readonly prepare: (
       html: string,
       localImages: boolean,
+      authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined,
     ) => Effect.Effect<string, HtmlRenderPrepareError>;
     readonly publish: (
       input: HtmlRenderSource & {
@@ -224,6 +231,7 @@ export class HtmlRender extends Context.Service<
         readonly title: string;
         readonly height: number;
         readonly localImages: boolean;
+        readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
       },
     ) => Effect.Effect<
       HtmlRenderReference,
@@ -238,6 +246,7 @@ export class HtmlRender extends Context.Service<
         readonly width?: number | undefined;
         readonly appearance?: ThemeAppearance | undefined;
         readonly localImages: boolean;
+        readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
       },
     ) => Effect.Effect<
       HtmlPreview,
@@ -323,9 +332,25 @@ const afterDoctype = (text: string, from: number) => {
   return -1;
 };
 
+const canonicalRealPath = (filePath: string): string | undefined => {
+  try {
+    return NodeFS.realpathSync.native(filePath);
+  } catch {
+    return undefined;
+  }
+};
+
+interface ResolvedLocalImageFile {
+  readonly path: string;
+  readonly filePath: string | undefined;
+  readonly size: number | undefined;
+  readonly denied: boolean;
+}
+
 const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   html: string,
   localImages: boolean,
+  authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const references = findLocalImages(html);
@@ -335,20 +360,34 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
       paths: [...new Set(references.map((reference) => reference.path))],
     });
   }
-  const files = yield* Effect.forEach(
+  const resolvedFiles: ReadonlyArray<ResolvedLocalImageFile> = yield* Effect.forEach(
     [...new Set(references.map((reference) => reference.path))],
     (path) =>
-      Effect.gen(function* () {
+      Effect.gen(function* (): Effect.fn.Return<ResolvedLocalImageFile> {
         for (const candidate of filePathCandidatesFor(path)) {
-          const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
-          if (Option.isSome(info) && info.value.type === "File") {
-            return { path, filePath: candidate, size: Number(info.value.size) };
+          // Resolve symlinks and `..` with the OS before statting or authorizing the file.
+          const filePath = canonicalRealPath(candidate);
+          if (filePath === undefined) continue;
+          const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
+          if (!Option.isSome(info) || info.value.type !== "File") continue;
+          if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(filePath)) {
+            return { path, filePath: undefined, size: undefined, denied: true };
           }
+          return { path, filePath, size: Number(info.value.size), denied: false };
         }
-        return { path, filePath: undefined, size: undefined };
+        return { path, filePath: undefined, size: undefined, denied: false };
       }),
     { concurrency: 8 },
   );
+  const deniedPaths = resolvedFiles.filter((file) => file.denied).map((file) => file.path);
+  if (deniedPaths.length > 0) {
+    return yield* new HtmlRenderLocalImagesDeniedError({ paths: [...new Set(deniedPaths)] });
+  }
+  const files = resolvedFiles.map((file) => ({
+    path: file.path,
+    filePath: file.filePath,
+    size: file.size,
+  }));
   const oversized = files.find((file) => file.size !== undefined && file.size > MAX_IMAGE_BYTES);
   if (oversized?.size !== undefined) {
     return yield* new HtmlRenderImageTooLargeError({
@@ -376,8 +415,14 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
     (file) =>
       Effect.gen(function* () {
         if (file.filePath === undefined) return [];
+        // Re-resolve right before opening so a swapped symlink cannot leave the authorized root.
+        const currentRealPath = canonicalRealPath(file.filePath);
+        if (currentRealPath === undefined) return [];
+        if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(currentRealPath)) {
+          return yield* new HtmlRenderLocalImagesDeniedError({ paths: [file.path] });
+        }
         const read = yield* fileSystem
-          .stream(file.filePath, { bytesToRead: MAX_IMAGE_BYTES + 1 })
+          .stream(currentRealPath, { bytesToRead: MAX_IMAGE_BYTES + 1 })
           .pipe(Stream.mkUint8Array, Effect.option);
         if (Option.isNone(read) || !isImageBytes(read.value)) return [];
         const bytes = read.value;
@@ -555,14 +600,22 @@ const make = Effect.gen(function* () {
     "path" in input ? readPageFile(input.path) : Effect.succeed(input.html);
 
   // The bootstrap goes in first so its head scan never runs over inlined image data.
-  const inline = (html: string, localImages: boolean) =>
-    inlineLocalImages(injectHtmlRenderBootstrap(html), localImages).pipe(
+  const inline = (
+    html: string,
+    localImages: boolean,
+    authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer,
+  ) =>
+    inlineLocalImages(injectHtmlRenderBootstrap(html), localImages, authorizeLocalImagePath).pipe(
       Effect.provideContext(services),
     );
 
-  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string, localImages: boolean) {
+  const prepare = Effect.fn("HtmlRender.prepare")(function* (
+    html: string,
+    localImages: boolean,
+    authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer,
+  ) {
     yield* rejectViewportHeight(html);
-    const inlined = yield* inline(html, localImages);
+    const inlined = yield* inline(html, localImages, authorizeLocalImagePath);
     if (inlined.missing.length > 0) {
       return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
     }
@@ -575,10 +628,11 @@ const make = Effect.gen(function* () {
       readonly title: string;
       readonly height: number;
       readonly localImages: boolean;
+      readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
     },
   ) {
     const source = yield* readSource(input);
-    const html = yield* prepare(source, input.localImages);
+    const html = yield* prepare(source, input.localImages, input.authorizeLocalImagePath);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
     const attachmentId = createAttachmentId(input.threadId, "html");
     const filePath =
@@ -637,6 +691,7 @@ const make = Effect.gen(function* () {
       readonly width?: number | undefined;
       readonly appearance?: ThemeAppearance | undefined;
       readonly localImages: boolean;
+      readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
     },
   ) {
     const width = Math.min(
@@ -648,7 +703,7 @@ const make = Effect.gen(function* () {
     const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
-    const inlined = yield* inline(source, input.localImages);
+    const inlined = yield* inline(source, input.localImages, input.authorizeLocalImagePath);
     const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
       appearance === "light" ? N9_CODE_LIGHT_THEME_COLORS : N9_CODE_DARK_THEME_COLORS,

@@ -25,7 +25,11 @@ const blankPlainTextAttrs = (tag: string) =>
   );
 
 // A path in text content or a text attribute like `title` is visible text, never an image reference.
-export const findLocalImages = (html: string) => {
+export const findLocalImages = (
+  html: string,
+  options?: { readonly includePlainTextAttributes?: boolean | undefined },
+) => {
+  const includePlainTextAttributes = options?.includePlainTextAttributes === true;
   const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
   let context = contexts.next().value;
   return Array.from(
@@ -35,9 +39,12 @@ export const findLocalImages = (html: string) => {
         source.startsWith("<!--")
           ? blank(source)
           : openTag
-            ? blankPlainTextAttrs(openTag) + source.slice(openTag.length)
+            ? (includePlainTextAttributes ? openTag : blankPlainTextAttrs(openTag)) +
+              source.slice(openTag.length)
             : isStartTag(source)
-              ? blankPlainTextAttrs(source)
+              ? includePlainTextAttributes
+                ? source
+                : blankPlainTextAttrs(source)
               : source,
       )
       .matchAll(LOCAL_IMAGE_PATTERN),

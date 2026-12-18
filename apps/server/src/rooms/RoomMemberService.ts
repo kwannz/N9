@@ -200,7 +200,7 @@ const decodePersistedClampSpec = (
     readonly baseCeiling?: unknown;
     readonly allowedByProject?: unknown;
   };
-  if (spec.kind !== "apply") return null;
+  if (spec.kind === "none" || (spec.kind !== undefined && spec.kind !== "apply")) return null;
   const baseCeiling = decodeRuntimeMode(spec.baseCeiling);
   if (Option.isNone(baseCeiling)) return null;
   if (!Array.isArray(spec.allowedByProject)) return null;
