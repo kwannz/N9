@@ -2617,6 +2617,22 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGatewayDevicePoll,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    /** What the gateway's sign-up form asks for; a gateway admin can change it at any time. */
+    gatewayRegisterOptions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:gateway-register-options",
+      tag: WS_METHODS.serverGatewayRegisterOptions,
+      idleTtlMs: 0,
+    }),
+    gatewaySendVerifyCode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-send-verify-code",
+      tag: WS_METHODS.serverGatewaySendVerifyCode,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    gatewayRegister: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-register",
+      tag: WS_METHODS.serverGatewayRegister,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     noexpLogout: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:noexp-logout",
       tag: WS_METHODS.serverNoexpLogout,

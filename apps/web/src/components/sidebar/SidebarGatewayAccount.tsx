@@ -52,7 +52,9 @@ function SidebarGatewayAccountRow({ environmentId }: { readonly environmentId: E
             <GatewayAccountIcon gateway={gateway} />
             <div className="flex min-w-0 flex-1 flex-col leading-4">
               <span className="truncate text-sidebar-foreground">{gt`Sign in to ${{ label }}`}</span>
-              <span className="truncate text-muted-foreground text-xs">{gt`Not signed in`}</span>
+              <span className="truncate text-muted-foreground text-xs">
+                {gt`Not signed in · or create an account`}
+              </span>
             </div>
           </SidebarMenuButton>
         </SidebarMenuItem>

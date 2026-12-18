@@ -1,4 +1,4 @@
-// 职责：NOEXP 账号的线路契约：登录输入、两步验证/完成结果、失败原因、退出结果与余额状态。
+// 职责：网关账号（NOEXP、Berserk）的线路契约：登录/注册输入、两步验证/完成结果、注册选项与邮箱验证码、失败原因、退出结果与余额状态。
 // 边界：只描述报文；网关调用、密钥复用与实例写入都在服务端完成。
 // 不变量：密码只以 Redacted 形态解码；结果（含余额状态）里不出现密码、JWT 或 API 密钥。
 import * as Schema from "effect/Schema";
@@ -153,6 +153,42 @@ export const GatewayDevicePollResult = Schema.Union([
 ]);
 export type GatewayDevicePollResult = typeof GatewayDevicePollResult.Type;
 
+/** What the gateway's own sign-up form asks for, read from its public settings. */
+export const GatewayRegisterOptionsInput = Schema.Struct(gatewayFields);
+export type GatewayRegisterOptionsInput = typeof GatewayRegisterOptionsInput.Type;
+
+export const GatewayRegisterOptions = Schema.Struct({
+  registrationEnabled: Schema.Boolean,
+  emailVerifyRequired: Schema.Boolean,
+  invitationCodeRequired: Schema.Boolean,
+  /** The form needs a captcha N9 cannot solve: clients open `registerUrl` instead. */
+  captchaRequired: Schema.Boolean,
+  /** The gateway's own sign-up page, always on the chosen origin. */
+  registerUrl: Schema.String,
+});
+export type GatewayRegisterOptions = typeof GatewayRegisterOptions.Type;
+
+const GatewayEmail = TrimmedNonEmptyString.check(Schema.isMaxLength(255));
+
+export const GatewaySendVerifyCodeInput = Schema.Struct({ ...gatewayFields, email: GatewayEmail });
+export type GatewaySendVerifyCodeInput = typeof GatewaySendVerifyCodeInput.Type;
+
+export const GatewaySendVerifyCodeResult = Schema.Struct({
+  /** Seconds before the gateway accepts another request for this address. */
+  countdownSeconds: NonNegativeInt,
+});
+export type GatewaySendVerifyCodeResult = typeof GatewaySendVerifyCodeResult.Type;
+
+/** Creating an account signs in and configures it exactly as a password sign-in does. */
+export const GatewayRegisterInput = Schema.Struct({
+  ...gatewayFields,
+  email: GatewayEmail,
+  password: Schema.RedactedFromValue(Schema.String.check(Schema.isNonEmpty())),
+  verifyCode: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
+  invitationCode: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+});
+export type GatewayRegisterInput = typeof GatewayRegisterInput.Type;
+
 export const NoexpLoginFailureReason = Schema.Literals([
   "invalid_credentials",
   "invalid_totp",
@@ -160,6 +196,8 @@ export const NoexpLoginFailureReason = Schema.Literals([
   "network_error",
   /** The gateway has no browser sign-in; clients fall back to the password form. */
   "unsupported",
+  /** Sign-up needs a captcha or is closed; clients send the user to the gateway's own page. */
+  "register_unavailable",
 ]);
 export type NoexpLoginFailureReason = typeof NoexpLoginFailureReason.Type;
 

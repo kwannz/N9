@@ -1,6 +1,6 @@
-// 职责：守住网关账号一键登录：分组到实例映射的全称性质，以及对假网关的密码/浏览器授权/密钥登录、退出与多网关隔离。
-// 边界：不触网络；注入 fetch 与测试设置层。
-// 不变量：实例 id 稳定唯一、合并幂等、只有 anthropic/openai 映射到 CLI 驱动；密码与 JWT 永不落盘。
+// 职责：守住网关账号一键登录：分组到实例映射的全称性质，以及对假网关的密码/浏览器授权/密钥登录、注册、退出与多网关隔离。
+// 边界：不触网络；注入 fetch 与测试设置层；假 berserkserver 没有分组接口、建密钥不收 group_id。
+// 不变量：实例 id 稳定唯一、合并幂等、只有 anthropic/openai 映射到 CLI 驱动；反复登录/注册只留一把 N9 密钥；密码与 JWT 永不落盘。
 import { assert, describe, it } from "@effect/vitest";
 import {
   type CustomModelSetting,
@@ -10,6 +10,7 @@ import {
   type ProviderInstanceConfig,
 } from "@n9tools/contracts";
 import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -282,7 +283,7 @@ const resolverLayer = Layer.succeed(SecretResolver.SecretResolver, {
 });
 
 const run = <A, E>(
-  gateway: ReturnType<typeof fakeGateway>,
+  gateway: { readonly fetch: typeof globalThis.fetch },
   use: (
     account: NoexpAccount.NoexpAccount["Service"],
   ) => Effect.Effect<A, E, ServerSettings.ServerSettingsService>,
@@ -292,7 +293,13 @@ const run = <A, E>(
     const result = yield* use(account);
     const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
     return { result, settings };
-  }).pipe(Effect.provide(Layer.orDie(Layer.merge(ServerSettings.layerTest(), resolverLayer))));
+  }).pipe(
+    Effect.provide(
+      Layer.orDie(
+        Layer.mergeAll(ServerSettings.layerTest(), resolverLayer, NodeCrypto.layerSecureRandom),
+      ),
+    ),
+  );
 
 const input = (overrides: Partial<NoexpLoginInput> = {}): NoexpLoginInput => ({
   email: "u@x.com",
@@ -839,6 +846,221 @@ describe("NoexpAccount.refreshModels", () => {
         | { readonly customModels?: unknown }
         | undefined;
       assert.deepEqual(config?.customModels, ["model-b"]);
+    }),
+  );
+});
+
+const BERSERK = "https://berserk.test";
+const FLASH = "deepseek-v4.1-flash";
+const N9_KEY_NAME = "N9 · DeepSeek";
+
+/**
+ * berserkserver as its Go handlers answer: no groups route (gin's plain-text 404), keys listed and
+ * created without `group_id`, creation refused without an Idempotency-Key, register returns a session.
+ */
+const fakeBerserk = (options: {
+  readonly userExists?: boolean;
+  readonly emailVerify?: boolean;
+  readonly captcha?: boolean;
+  readonly existingKeys?: ReadonlyArray<{ key: string; name: string; status: string }>;
+}) => {
+  const recorded: Recorded[] = [];
+  const keys = [...(options.existingKeys ?? [])];
+  let userExists = options.userExists ?? false;
+  let created = 0;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input.toString());
+    const headers = new Headers(init?.headers);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const method = init?.method ?? "GET";
+    recorded.push({
+      origin: url.origin,
+      method,
+      path: `${url.pathname}${url.search}`,
+      body,
+      authorization: headers.get("authorization"),
+    });
+    const session = {
+      access_token: JWT,
+      refresh_token: REFRESH,
+      token_type: "Bearer",
+      user: { email: "new@x.com" },
+    };
+    switch (`${method} ${url.pathname}`) {
+      case "GET /api/v1/settings/public":
+        return json({
+          registration_enabled: true,
+          email_verify_enabled: options.emailVerify ?? false,
+          invitation_code_enabled: false,
+          turnstile_enabled: options.captcha ?? false,
+          tencent_captcha_enabled: false,
+        });
+      case "POST /api/v1/auth/send-verify-code":
+        return json({ message: "Verification code sent successfully", countdown: 60 });
+      case "POST /api/v1/auth/register":
+        if (userExists) return json({ code: 409, message: "email already exists" }, 409);
+        if (options.emailVerify && body.verify_code !== "246810") {
+          return json({ code: 400, message: "invalid verify code" }, 400);
+        }
+        userExists = true;
+        return json(session);
+      case "POST /api/v1/auth/login":
+        return userExists && body.password === PASSWORD
+          ? json(session)
+          : json({ code: 401, message: "invalid email or password" }, 401);
+      case "POST /api/v1/auth/logout":
+        return json({ message: "ok" });
+      case "GET /api/v1/keys":
+        return json({
+          items: keys.map((key) => ({ id: 1, user_id: 1, ...key })),
+          total: keys.length,
+        });
+      case "POST /api/v1/keys": {
+        if ("group_id" in body) return json({ code: 400, message: "unknown field group_id" }, 400);
+        if (headers.get("idempotency-key") === null) {
+          return json(
+            {
+              code: 400,
+              message: "idempotency key is required",
+              reason: "IDEMPOTENCY_KEY_REQUIRED",
+            },
+            400,
+          );
+        }
+        created += 1;
+        const key = { key: `sk-berserk-${created}`, name: body.name, status: "active" };
+        keys.push(key);
+        return json(key);
+      }
+      case "GET /v1/models":
+        return new Response(
+          JSON.stringify({ object: "list", data: [{ id: FLASH, object: "model" }] }),
+          {
+            status: 200,
+          },
+        );
+      default:
+        return new Response("404 page not found", { status: 404 });
+    }
+  };
+  return { fetch, recorded, created: () => created, keys: () => keys };
+};
+
+const berserkTarget = { gateway: "berserk", origin: BERSERK } as const;
+const berserkLogin = { ...berserkTarget, email: "new@x.com", password: Redacted.make(PASSWORD) };
+
+describe("NoexpAccount against berserkserver", () => {
+  it.effect("registers, then configures one implicit DeepSeek group with an auto-created key", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ emailVerify: true });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const options = yield* account.registerOptions(berserkTarget);
+          assert.deepEqual(options, {
+            registrationEnabled: true,
+            emailVerifyRequired: true,
+            invitationCodeRequired: false,
+            captchaRequired: false,
+            registerUrl: `${BERSERK}/register`,
+          });
+          assert.deepEqual(
+            yield* account.sendVerifyCode({ ...berserkTarget, email: "new@x.com" }),
+            { countdownSeconds: 60 },
+          );
+          const wrong = yield* Effect.flip(
+            account.register({ ...berserkLogin, verifyCode: "000000" }),
+          );
+          assert.equal(wrong._tag === "NoexpLoginError" && wrong.message, "invalid verify code");
+          return yield* account.register({ ...berserkLogin, verifyCode: "246810" });
+        }),
+      );
+      assert.equal(result._tag, "done");
+      if (result._tag !== "done") return;
+      assert.deepEqual(
+        result.configured.map((group) => [group.groupId, group.groupName, group.models]),
+        [[1, "DeepSeek", [FLASH]]],
+      );
+      assert.deepEqual(result.skipped, []);
+      // Witness: the create path ran, without group_id and with an idempotency key.
+      assert.equal(gateway.created(), 1);
+      assert.deepEqual(
+        gateway.keys().map((key) => key.name),
+        [N9_KEY_NAME],
+      );
+      const keyList = gateway.recorded.find((request) => request.path.startsWith("/api/v1/keys?"));
+      assert.notInclude(keyList?.path ?? "group_id", "group_id");
+      const harness = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")];
+      assert.include(JSON.stringify(harness), "sk-berserk-1");
+      assert.include(JSON.stringify(harness), `${BERSERK}/v1`);
+      assert.equal(settings.defaultModelSelection?.model, FLASH);
+      const persisted = JSON.stringify(settings);
+      for (const leaked of [PASSWORD, JWT, REFRESH]) assert.notInclude(persisted, leaked);
+      for (const leaked of [PASSWORD, JWT, REFRESH, "sk-berserk-1"]) {
+        assert.notInclude(JSON.stringify(result), leaked);
+      }
+      assert.isTrue(gateway.recorded.some((request) => request.path === "/api/v1/auth/logout"));
+    }),
+  );
+
+  it.effect("a captcha-guarded sign-up is refused before anything reaches the gateway", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ captcha: true });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.flip(account.register(berserkLogin)),
+      );
+      assert.equal(result._tag === "NoexpLoginError" && result.reason, "register_unavailable");
+      assert.isFalse(gateway.recorded.some((request) => request.path === "/api/v1/auth/register"));
+      assert.isFalse(
+        Object.keys(settings.providerInstances).some((id) => id.startsWith("berserk-")),
+      );
+    }),
+  );
+
+  it.effect("repeated sign-ins and sign-ups converge to exactly one active N9 key", () =>
+    Effect.gen(function* () {
+      // Sampled (seeded) rather than fc.assert: each case runs as an Effect under it.effect.
+      const cases = fc.sample(
+        fc.tuple(
+          fc.array(fc.constantFrom("login", "register"), { minLength: 1, maxLength: 5 }),
+          fc.boolean(),
+          fc.constantFrom("none", "active", "inactive", "other-name"),
+        ),
+        { numRuns: 80, seed: 20261219 },
+      );
+      let runsThatCreated = 0;
+      for (const [operations, userExists, existing] of cases) {
+        const gateway = fakeBerserk({
+          userExists,
+          existingKeys:
+            existing === "none"
+              ? []
+              : [
+                  {
+                    key: "sk-existing",
+                    name: existing === "other-name" ? "my laptop" : N9_KEY_NAME,
+                    status: existing === "inactive" ? "inactive" : "active",
+                  },
+                ],
+        });
+        const { result: outcomes } = yield* run(gateway, (account) =>
+          Effect.forEach(operations, (operation) =>
+            (operation === "login"
+              ? account.login(berserkLogin)
+              : account.register(berserkLogin)
+            ).pipe(Effect.option),
+          ),
+        );
+        const anySucceeded = outcomes.some((outcome) => outcome._tag === "Some");
+        const active = gateway
+          .keys()
+          .filter((key) => key.name === N9_KEY_NAME && key.status === "active");
+        assert.equal(active.length, anySucceeded || existing === "active" ? 1 : 0);
+        assert.isAtMost(gateway.created(), 1);
+        if (existing === "active") assert.equal(gateway.created(), 0);
+        if (gateway.created() > 0) runsThatCreated += 1;
+      }
+      // Non-vacuous: some runs had to create the key rather than only reuse one.
+      assert.isAbove(runsThatCreated, 0);
     }),
   );
 });

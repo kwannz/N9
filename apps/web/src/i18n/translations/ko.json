@@ -21624,7 +21624,6 @@
   "b1334089f58d4000": "파일을 첨부하려면 스레드에 끌어다 놓으세요.",
   "ba96aa0a018ba351": "프로젝트를 추가하려면 폴더를 끌어다 놓으세요",
   "861e05d883ae2d04": [["label"], "에 로그인"],
-  "2da10feda785e931": "로그인되지 않음",
   "413b95903bb0ede2": "잔액 부족",
   "6696f97c0217a883": "잔액 새로고침",
   "eb1aed9bef14a41e": ["오늘 ", ["amount"]],
@@ -23100,5 +23099,30 @@
   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
   "6d7f7e9d1c304fbf": "검토 가이드 실패",
   "3c0251c48f1b09b1": "가이드 열기",
-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
+  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
+  "16c099ed98cd9195": "Sign up",
+  "af5c3b9b91c5da03": [["label"], " sign-up failed. Try again later."],
+  "eb41829133c0183b": [
+    "Couldn't read ",
+    ["label"],
+    "'s sign-up form. Create your account on its page, then sign in here."
+  ],
+  "04dd064494be3d2d": [["label"], " isn't accepting new accounts right now."],
+  "e7dd11ca365b129a": [
+    ["label"],
+    " asks for a human check to sign up. Create your account on its page, then sign in here."
+  ],
+  "eb6b97e514a4dbe1": "Open sign-up page",
+  "eaf1d37073facad1": "I have an account",
+  "5f906399845f916b": "Email",
+  "18269f2c1fbc4ba7": "Password (6+ characters)",
+  "6d495b2108feb1f5": "Email code",
+  "a520733d247f4a50": "Email verification code",
+  "24173c0873de48fa": ["Resend in ", ["seconds"], "s"],
+  "1aeb08d0bf9bcace": "Send code",
+  "321d0410147a1eb1": "Invitation code",
+  "f08983f948e5a815": "Creating account…",
+  "da21fd1f858b4a10": "Create account",
+  "99344633af3fabd2": ["Check ", ["email"], " for the code."],
+  "b75a324e2472ebb4": "Not signed in · or create an account"
 }
