@@ -1825,3 +1825,211 @@ return { spent: budget.spent(), remaining: budget.remaining(), total: budget.tot
   expect(result.status).toBe("completed");
   expect(result.value).toEqual({ spent: 12, remaining: 88, total: 100 });
 });
+
+it("DW-01: waits for agents started by guest microtask chains before completing", async () => {
+  const bStarted = deferred<void>();
+  const bGate = deferred<void>();
+  const endings: string[] = [];
+  const run = startWorkflow({
+    script: script(`agent("A").then(() => agent("B"))\nreturn "done"`),
+    budgetTotal: 1_000,
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "A") {
+          return { status: "ok", value: "a", usage: { totalTokens: 1 } };
+        }
+        bStarted.resolve();
+        await bGate.promise;
+        return { status: "ok", value: "b", usage: { totalTokens: 2 } };
+      },
+    },
+    hooks: { onAgentEnd: (event) => endings.push(event.prompt) },
+  });
+  await bStarted.promise;
+  let resolved = false;
+  void run.result.then(() => {
+    resolved = true;
+  });
+  for (let index = 0; index < 100; index += 1) await Promise.resolve();
+  expect(resolved).toBe(false);
+  bGate.resolve();
+  const result = await run.result;
+  expect(result.status).toBe("completed");
+  expect(result.value).toBe("done");
+  const agents = result.journal.filter((entry) => entry.kind === "agent");
+  expect(agents.map((entry) => entry.prompt)).toEqual(["A", "B"]);
+  expect(agents.find((entry) => entry.prompt === "B")).toMatchObject({
+    status: "completed",
+    outcome: "ok",
+    usage: { totalTokens: 2 },
+  });
+  expect(endings).toEqual(["A", "B"]);
+});
+
+it("DW-01: nested finalize also waits for agents started by guest microtasks", async () => {
+  const bStarted = deferred<void>();
+  const bGate = deferred<void>();
+  const run = startWorkflow({
+    script: script(`return await workflow("inner", {})`),
+    budgetTotal: 1_000,
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "A") {
+          return { status: "ok", value: "a", usage: { totalTokens: 1 } };
+        }
+        bStarted.resolve();
+        await bGate.promise;
+        return { status: "ok", value: "b", usage: { totalTokens: 2 } };
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        return {
+          script: `export const meta = { name: "inner", description: "inner" }\nagent("A").then(() => agent("B"))\nreturn "inner-done"`,
+        };
+      },
+    },
+  });
+  await bStarted.promise;
+  let resolved = false;
+  void run.result.then(() => {
+    resolved = true;
+  });
+  for (let index = 0; index < 100; index += 1) await Promise.resolve();
+  expect(resolved).toBe(false);
+  bGate.resolve();
+  const result = await run.result;
+  expect(result.status).toBe("completed");
+  expect(result.value).toBe("inner-done");
+  const agents = result.journal.filter((entry) => entry.kind === "agent");
+  expect(agents.map((entry) => entry.prompt)).toEqual(["A", "B"]);
+  expect(agents.find((entry) => entry.prompt === "B")?.status).toBe("completed");
+});
+
+it("DW-02: deadline cancels a stuck agent when the guest loop is interrupted", async () => {
+  let signal: AbortSignal | undefined;
+  const run = startWorkflow({
+    script: script(`void agent("stuck"); while (true) {}`),
+    deadlineMs: 50,
+    agentPort: {
+      agent(request) {
+        signal = request.signal;
+        return new Promise<AgentOutcome>(() => {});
+      },
+    },
+  });
+  const outcome = await Promise.race([run.result, sleep(1_000).then(() => "pending" as const)]);
+  expect(outcome).not.toBe("pending");
+  if (outcome === "pending") return;
+  expect(outcome.status).toBe("failed");
+  expect(outcome.error?.message).toMatch(/interrupt/);
+  expect(signal?.aborted).toBe(true);
+});
+
+it("DW-02: deadline during finalize releases a never-settling agent within bounded grace", async () => {
+  let signal: AbortSignal | undefined;
+  const started = deferred<void>();
+  const run = startWorkflow({
+    script: script(`void agent("stuck"); throw new Error("boom")`),
+    deadlineMs: 50,
+    agentPort: {
+      agent(request) {
+        signal = request.signal;
+        started.resolve();
+        return new Promise<AgentOutcome>(() => {});
+      },
+    },
+  });
+  await started.promise;
+  const outcome = await Promise.race([run.result, sleep(1_000).then(() => "pending" as const)]);
+  expect(outcome).not.toBe("pending");
+  if (outcome === "pending") return;
+  expect(outcome.status).toBe("failed");
+  expect(outcome.error).toBeDefined();
+  expect(signal?.aborted).toBe(true);
+});
+
+it("DW-02: deadline wakes an awaited never-settling agent instead of hanging", async () => {
+  let signal: AbortSignal | undefined;
+  const run = startWorkflow({
+    script: script(`return await agent("stuck")`),
+    deadlineMs: 50,
+    agentPort: {
+      agent(request) {
+        signal = request.signal;
+        return new Promise<AgentOutcome>(() => {});
+      },
+    },
+  });
+  const outcome = await Promise.race([run.result, sleep(1_000).then(() => "pending" as const)]);
+  expect(outcome).not.toBe("pending");
+  if (outcome === "pending") return;
+  expect(outcome.status).toBe("failed");
+  expect(outcome.error?.message).toMatch(/interrupt/);
+  expect(signal?.aborted).toBe(true);
+});
+
+it("DW-02: stop returns within bounded grace when a nested loader ignores abort", async () => {
+  const loaderStarted = deferred<void>();
+  const run = startWorkflow({
+    script: script(`return await workflow("inner", {})`),
+    agentPort: textPort().port,
+    loadWorkflow: {
+      load(_ref, signal) {
+        loaderStarted.resolve();
+        expect(signal.aborted).toBe(false);
+        return new Promise<never>(() => {});
+      },
+    },
+  });
+  await loaderStarted.promise;
+  run.stop();
+  const outcome = await Promise.race([run.result, sleep(1_000).then(() => "pending" as const)]);
+  expect(outcome).not.toBe("pending");
+  if (outcome === "pending") return;
+  expect(outcome.status).toBe("stopped");
+});
+
+it("DW-03: invalid schema patterns fail structurally with journal, usage and hooks preserved", async () => {
+  const endings: string[] = [];
+  const result = await runWorkflow({
+    script: script(
+      `return await agent("invalid-pattern", { schema: { type: "object", additionalProperties: { pattern: "(" } } })`,
+    ),
+    budgetTotal: 100,
+    idleExecutionLimitMs: 100,
+    agentPort: {
+      async agent() {
+        return { status: "ok", value: { x: "y" }, usage: { totalTokens: 5 } };
+      },
+    },
+    hooks: { onAgentEnd: (event) => endings.push(event.prompt) },
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toMatch(/schema validation/);
+  const agentEntry = result.journal.find((entry) => entry.kind === "agent");
+  expect(agentEntry?.status).toBe("failed");
+  expect(agentEntry?.error).toMatch(/pattern|regular expression/);
+  expect(agentEntry?.usage).toEqual({ totalTokens: 5 });
+  expect(endings).toEqual(["invalid-pattern"]);
+});
+
+it("DW-04: resume wakes a paused wait and re-arms idle watchdog and deadline", async () => {
+  for (const timing of [{ idleExecutionLimitMs: 50 }, { deadlineMs: 50 }] as const) {
+    const run = startWorkflow({
+      script: script(`await new Promise(() => {})`),
+      agentPort: textPort().port,
+      ...timing,
+    });
+    run.pause();
+    expect(run.state, JSON.stringify(timing)).toBe("paused");
+    await sleep(80);
+    expect(run.state, JSON.stringify(timing)).toBe("paused");
+    run.resume();
+    const outcome = await Promise.race([run.result, sleep(300).then(() => "pending" as const)]);
+    expect(outcome, JSON.stringify(timing)).not.toBe("pending");
+    if (outcome === "pending") continue;
+    expect(outcome.status, JSON.stringify(timing)).toBe("failed");
+    expect(outcome.error?.message, JSON.stringify(timing)).toMatch(/interrupt/);
+  }
+});

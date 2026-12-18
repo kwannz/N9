@@ -105,3 +105,16 @@ it("validates agent results against the schema", () => {
   expect(validateJsonSchema({ not: { type: "string" } }, "x").valid).toBe(false);
   expect(validateJsonSchema({ not: { type: "string" } }, 1).valid).toBe(true);
 });
+
+it("returns a validation failure for an invalid pattern instead of throwing", () => {
+  expect(() => validateJsonSchema({ type: "string", pattern: "(" }, "x")).not.toThrow();
+  const direct = validateJsonSchema({ type: "string", pattern: "(" }, "x");
+  expect(direct.valid).toBe(false);
+  expect(direct.reason).toMatch(/pattern|regular expression/iu);
+  const nested = validateJsonSchema(
+    { type: "object", additionalProperties: { pattern: "(" } },
+    { a: "x" },
+  );
+  expect(nested.valid).toBe(false);
+  expect(nested.reason).toMatch(/pattern|regular expression/iu);
+});
