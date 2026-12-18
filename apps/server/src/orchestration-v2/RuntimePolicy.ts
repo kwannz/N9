@@ -153,13 +153,37 @@ const assertWorktreeContainedForRoomMember = (input: {
   readonly thread: OrchestrationV2AppThread;
   readonly providerInstanceId: ProviderInstanceId;
   readonly authorizedRoot: string | undefined;
-}): Effect.Effect<void, RuntimePolicyResolveError> => {
+}): Effect.Effect<string | undefined, RuntimePolicyResolveError> => {
   const { access, thread, providerInstanceId, authorizedRoot } = input;
-  if (access.kind !== "active_room_member" || thread.worktreePath === null) {
-    return Effect.void;
+  if (access.kind !== "active_room_member") {
+    return Effect.undefined;
   }
-  const requiredRoot = access.isScratchZeroFolder ? access.scratchDir : authorizedRoot;
-  if (requiredRoot === undefined || !isPathWithinRoot(thread.worktreePath, requiredRoot)) {
+  if (access.isScratchZeroFolder) {
+    const scratchDir = access.scratchDir?.trim();
+    if (scratchDir === undefined || scratchDir.length === 0) {
+      return Effect.fail(
+        new RuntimePolicyResolveError({
+          projectId: thread.projectId,
+          providerInstanceId,
+          cause: `Thread ${thread.id} is a 0-folder room member without an isolated scratchDir.`,
+        }),
+      );
+    }
+    if (thread.worktreePath !== null && !isPathWithinRoot(thread.worktreePath, scratchDir)) {
+      return Effect.fail(
+        new RuntimePolicyResolveError({
+          projectId: thread.projectId,
+          providerInstanceId,
+          cause: `Thread ${thread.id} worktreePath '${thread.worktreePath}' escapes authorized room root.`,
+        }),
+      );
+    }
+    return Effect.succeed(thread.worktreePath ?? scratchDir);
+  }
+  if (thread.worktreePath === null) {
+    return Effect.undefined;
+  }
+  if (authorizedRoot === undefined || !isPathWithinRoot(thread.worktreePath, authorizedRoot)) {
     return Effect.fail(
       new RuntimePolicyResolveError({
         projectId: thread.projectId,
@@ -168,7 +192,7 @@ const assertWorktreeContainedForRoomMember = (input: {
       }),
     );
   }
-  return Effect.void;
+  return Effect.undefined;
 };
 
 /** Lays the policy's ceiling over another runtime policy, as `layerFromProjectStore` does. */
@@ -230,7 +254,7 @@ export const layerEnforcingCeiling: Layer.Layer<
           allowedWritePaths = roots.allowedWritePaths;
         }
 
-        yield* assertWorktreeContainedForRoomMember({
+        const lockedScratchCwd = yield* assertWorktreeContainedForRoomMember({
           access,
           thread: input.thread,
           providerInstanceId: input.modelSelection.instanceId,
@@ -259,6 +283,7 @@ export const layerEnforcingCeiling: Layer.Layer<
         } = resolved;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...restResolved,
+          ...(lockedScratchCwd === undefined ? {} : { cwd: lockedScratchCwd }),
           runtimeMode: clampedRuntimeMode,
           maxRuntimeMode: clampedMaxRuntimeMode,
           ...(evaluated.isReadOnlyOrZeroFolder
@@ -355,48 +380,14 @@ export const layerFromProjectStore: Layer.Layer<
           }
         }
 
-        yield* assertWorktreeContainedForRoomMember({
+        const lockedScratchCwd = yield* assertWorktreeContainedForRoomMember({
           access,
           thread: input.thread,
           providerInstanceId: input.modelSelection.instanceId,
           authorizedRoot: projectRoot,
         });
 
-        let cwd: string;
-        if (access.kind === "active_room_member" && access.isScratchZeroFolder) {
-          if (input.thread.worktreePath !== null) {
-            cwd = input.thread.worktreePath;
-          } else if (access.scratchDir !== undefined) {
-            cwd = access.scratchDir;
-          } else {
-            const fallbackProject = yield* projects.get(input.thread.projectId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new RuntimePolicyResolveError({
-                    projectId: input.thread.projectId,
-                    providerInstanceId: input.modelSelection.instanceId,
-                    cause,
-                  }),
-              ),
-              Effect.flatMap(
-                Option.match({
-                  onNone: () =>
-                    Effect.fail(
-                      new RuntimePolicyResolveError({
-                        projectId: input.thread.projectId,
-                        providerInstanceId: input.modelSelection.instanceId,
-                        cause: "Scratch directory or project not found.",
-                      }),
-                    ),
-                  onSome: (project) => Effect.succeed(project.workspaceRoot),
-                }),
-              ),
-            );
-            cwd = fallbackProject;
-          }
-        } else {
-          cwd = input.thread.worktreePath ?? projectRoot!;
-        }
+        const cwd = lockedScratchCwd ?? input.thread.worktreePath ?? projectRoot!;
 
         // The turn can still run in its own cwd, as a single-folder thread does.
         const rawWorkspace = yield* workspaceFolders

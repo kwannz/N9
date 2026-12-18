@@ -399,6 +399,100 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
         expect(zeroResolved.approvalPolicy).toBeUndefined();
         expect(zeroResolved.workspace).toBeUndefined();
 
+        // 0-folder without scratchDir (undefined or whitespace) + worktreePath: null fails closed for both
+        // authorized and unauthorized projectIds, never falling back to project.workspaceRoot.
+        const zeroMissingScratchDisallowed = makeAppThread({
+          id: ThreadId.make("thread:zero-missing-scratch-disallowed"),
+          projectId: projectDisallowed,
+          runtimeMode: "approval-required",
+          worktreePath: null,
+          now,
+        });
+        const zeroMissingScratchAllowed = makeAppThread({
+          id: ThreadId.make("thread:zero-missing-scratch-allowed"),
+          projectId: projectAllowed,
+          runtimeMode: "approval-required",
+          worktreePath: null,
+          now,
+        });
+        const zeroBlankScratch = makeAppThread({
+          id: ThreadId.make("thread:zero-blank-scratch"),
+          projectId: projectAllowed,
+          runtimeMode: "approval-required",
+          worktreePath: null,
+          now,
+        });
+        const zeroNullWorktreeWithScratch = makeAppThread({
+          id: ThreadId.make("thread:zero-null-wt-with-scratch"),
+          projectId: projectDisallowed,
+          runtimeMode: "approval-required",
+          worktreePath: null,
+          now,
+        });
+        const zeroMissingScratchPort: ThreadAccessPolicyPortShape = {
+          resolveThreadAccess: (threadId) => {
+            if (
+              threadId === zeroMissingScratchDisallowed.id ||
+              threadId === zeroMissingScratchAllowed.id
+            ) {
+              return Effect.succeed({
+                kind: "active_room_member",
+                roomId: RoomId.make("room-1"),
+                instanceId: RoomMemberInstanceId.make("rmi:zero-missing"),
+                effectiveRuntimeModeCeiling: "full-access",
+                allowedFolders: new Map(),
+                isScratchZeroFolder: true,
+                allowMcp: false,
+              });
+            }
+            if (threadId === zeroBlankScratch.id) {
+              return Effect.succeed({
+                kind: "active_room_member",
+                roomId: RoomId.make("room-1"),
+                instanceId: RoomMemberInstanceId.make("rmi:zero-blank"),
+                effectiveRuntimeModeCeiling: "full-access",
+                allowedFolders: new Map(),
+                isScratchZeroFolder: true,
+                scratchDir: "   ",
+                allowMcp: false,
+              });
+            }
+            if (threadId === zeroNullWorktreeWithScratch.id) {
+              return Effect.succeed({
+                kind: "active_room_member",
+                roomId: RoomId.make("room-1"),
+                instanceId: RoomMemberInstanceId.make("rmi:zero-ok"),
+                effectiveRuntimeModeCeiling: "full-access",
+                allowedFolders: new Map(),
+                isScratchZeroFolder: true,
+                scratchDir: "/tmp/scratch/thread-zero-null",
+                allowMcp: false,
+              });
+            }
+            return port.resolveThreadAccess(threadId);
+          },
+        };
+        for (const thread of [
+          zeroMissingScratchDisallowed,
+          zeroMissingScratchAllowed,
+          zeroBlankScratch,
+        ]) {
+          const err = yield* policy
+            .resolve({ thread, modelSelection })
+            .pipe(
+              Effect.provideService(ThreadAccessPolicyPort, zeroMissingScratchPort),
+              Effect.flip,
+            );
+          expect(err._tag).toBe("RuntimePolicyResolveError");
+        }
+        const zeroNullWtResolved = yield* policy
+          .resolve({ thread: zeroNullWorktreeWithScratch, modelSelection })
+          .pipe(Effect.provideService(ThreadAccessPolicyPort, zeroMissingScratchPort));
+        expect(zeroNullWtResolved.cwd).toBe("/tmp/scratch/thread-zero-null");
+        expect(zeroNullWtResolved.workspace).toBeUndefined();
+        expect(zeroNullWtResolved.sandboxPolicy).toEqual(READ_ONLY_SANDBOX_POLICY);
+        expect(zeroNullWtResolved.approvalPolicy).toBeUndefined();
+
         // resolveThreadAccess defect fails closed rather than falling back to unmanaged.
         const throwingPort: ThreadAccessPolicyPortShape = {
           resolveThreadAccess: () => Effect.die(new Error("policy store unavailable")),
@@ -459,6 +553,96 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
           .resolve({ thread: revokedThread, modelSelection })
           .pipe(Effect.provideService(ThreadAccessPolicyPort, port), Effect.flip);
         expect(revokedError._tag).toBe("RuntimePolicyResolveError");
+
+        // 0-folder in layerEnforcingCeiling: missing scratchDir fails closed, valid scratchDir locks cwd
+        // (never passing through base's cwd), contained worktreePath succeeds, escaping worktreePath fails closed.
+        const ceilingZeroMissing = makeAppThread({
+          id: ThreadId.make("thread:ceiling-zero-missing"),
+          projectId: projectAllowed,
+          runtimeMode: "approval-required",
+          worktreePath: null,
+          now,
+        });
+        const ceilingZeroNullWt = makeAppThread({
+          id: ThreadId.make("thread:ceiling-zero-null-wt"),
+          projectId: projectAllowed,
+          runtimeMode: "approval-required",
+          worktreePath: null,
+          now,
+        });
+        const ceilingZeroSubWt = makeAppThread({
+          id: ThreadId.make("thread:ceiling-zero-sub-wt"),
+          projectId: projectAllowed,
+          runtimeMode: "approval-required",
+          worktreePath: "/tmp/scratch/ceiling-zero/sub",
+          now,
+        });
+        const ceilingZeroEscapeWt = makeAppThread({
+          id: ThreadId.make("thread:ceiling-zero-escape-wt"),
+          projectId: projectAllowed,
+          runtimeMode: "approval-required",
+          worktreePath: "/tmp/scratch/other",
+          now,
+        });
+
+        const ceilingZeroPort: ThreadAccessPolicyPortShape = {
+          resolveThreadAccess: (threadId) => {
+            if (threadId === ceilingZeroMissing.id) {
+              return Effect.succeed({
+                kind: "active_room_member",
+                roomId: RoomId.make("room-1"),
+                instanceId: RoomMemberInstanceId.make("rmi:ceiling-zero-missing"),
+                effectiveRuntimeModeCeiling: "full-access",
+                allowedFolders: new Map(),
+                isScratchZeroFolder: true,
+                allowMcp: false,
+              });
+            }
+            if (
+              threadId === ceilingZeroNullWt.id ||
+              threadId === ceilingZeroSubWt.id ||
+              threadId === ceilingZeroEscapeWt.id
+            ) {
+              return Effect.succeed({
+                kind: "active_room_member",
+                roomId: RoomId.make("room-1"),
+                instanceId: RoomMemberInstanceId.make("rmi:ceiling-zero"),
+                effectiveRuntimeModeCeiling: "full-access",
+                allowedFolders: new Map(),
+                isScratchZeroFolder: true,
+                scratchDir: "/tmp/scratch/ceiling-zero",
+                allowMcp: false,
+              });
+            }
+            return port.resolveThreadAccess(threadId);
+          },
+        };
+
+        const ceilingZeroMissingErr = yield* policy
+          .resolve({ thread: ceilingZeroMissing, modelSelection })
+          .pipe(Effect.provideService(ThreadAccessPolicyPort, ceilingZeroPort), Effect.flip);
+        expect(ceilingZeroMissingErr._tag).toBe("RuntimePolicyResolveError");
+
+        const ceilingZeroNullResolved = yield* policy
+          .resolve({ thread: ceilingZeroNullWt, modelSelection })
+          .pipe(Effect.provideService(ThreadAccessPolicyPort, ceilingZeroPort));
+        expect(ceilingZeroNullResolved.cwd).toBe("/tmp/scratch/ceiling-zero");
+        expect(ceilingZeroNullResolved.workspace).toBeUndefined();
+        expect(ceilingZeroNullResolved.sandboxPolicy).toEqual(READ_ONLY_SANDBOX_POLICY);
+        expect(ceilingZeroNullResolved.approvalPolicy).toBeUndefined();
+
+        const ceilingZeroSubResolved = yield* policy
+          .resolve({ thread: ceilingZeroSubWt, modelSelection })
+          .pipe(Effect.provideService(ThreadAccessPolicyPort, ceilingZeroPort));
+        expect(ceilingZeroSubResolved.cwd).toBe("/tmp/scratch/ceiling-zero/sub");
+        expect(ceilingZeroSubResolved.workspace).toBeUndefined();
+        expect(ceilingZeroSubResolved.sandboxPolicy).toEqual(READ_ONLY_SANDBOX_POLICY);
+        expect(ceilingZeroSubResolved.approvalPolicy).toBeUndefined();
+
+        const ceilingZeroEscapeErr = yield* policy
+          .resolve({ thread: ceilingZeroEscapeWt, modelSelection })
+          .pipe(Effect.provideService(ThreadAccessPolicyPort, ceilingZeroPort), Effect.flip);
+        expect(ceilingZeroEscapeErr._tag).toBe("RuntimePolicyResolveError");
       }).pipe(
         Effect.provide(
           RuntimePolicy.layerEnforcingCeiling.pipe(
@@ -469,7 +653,7 @@ describe("ThreadAccessPolicyPort RuntimePolicyV2 enforcement", () => {
                     ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
                       runtimeMode: input.thread.runtimeMode,
                       interactionMode: input.thread.interactionMode,
-                      cwd: "/workspace/readonly",
+                      cwd: "/workspace/allowed",
                       approvalPolicy: "on-request",
                       workspace: {
                         folders: [
