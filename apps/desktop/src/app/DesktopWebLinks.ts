@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { providerAuthReturnUrl } from "@n9tools/shared/providerAuthReturnUrl";
 import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
 
 export const isWebLink = (value: string) => {
@@ -15,18 +16,32 @@ export const isWebLink = (value: string) => {
 
 export const isWebPageFile = (path: string) => /\.x?html?$/i.test(path);
 
+type DesktopLinkDestination = "renderer" | "main-window";
+
+const isProviderAuthAppLink = (url: string): boolean => {
+  const destination = providerAuthReturnUrl(url);
+  if (destination === undefined) return false;
+  const parsed = URL.parse(destination);
+  return (
+    parsed !== null &&
+    (parsed.protocol === "n9code:" || parsed.protocol === "n9code-dev:") &&
+    parsed.host === "app"
+  );
+};
+
 export class DesktopWebLinks extends Context.Service<
   DesktopWebLinks,
   {
-    readonly receive: (url: string) => Effect.Effect<void>;
+    readonly receive: (url: string, destination?: DesktopLinkDestination) => Effect.Effect<void>;
     readonly setRendererReady: (ready: boolean) => Effect.Effect<void>;
+    readonly activateMain?: Effect.Effect<void>;
   }
 >()("@n9tools/desktop/app/DesktopWebLinks") {}
 
 const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
-  const pending: Array<string> = [];
+  const pending: Array<{ readonly url: string; readonly destination: DesktopLinkDestination }> = [];
   let listening: Electron.WebContents | null = null;
   let detachListening: (() => void) | null = null;
   let rendererHasListened = false;
@@ -45,7 +60,30 @@ const make = Effect.gen(function* () {
       stopListening();
       return;
     }
-    for (const url of pending.splice(0)) listening.send(WEB_LINK_OPEN_CHANNEL, url);
+    const entries = pending.splice(0);
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]!;
+      if (entry.destination === "renderer") {
+        listening.send(WEB_LINK_OPEN_CHANNEL, entry.url);
+        continue;
+      }
+      const navigationFailure = yield* Effect.promise(() =>
+        Promise.resolve()
+          .then(() => window.value.loadURL(entry.url))
+          .then(
+            () => undefined,
+            (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
+          ),
+      );
+      if (navigationFailure !== undefined) {
+        pending.unshift(...entries.slice(index));
+        yield* Effect.logWarning(
+          "Could not navigate the main window to a desktop link",
+          navigationFailure,
+        );
+        return;
+      }
+    }
     yield* desktopWindow.activate.pipe(Effect.ignore);
   });
 
@@ -73,8 +111,14 @@ const make = Effect.gen(function* () {
   });
 
   return DesktopWebLinks.of({
-    receive: Effect.fn("DesktopWebLinks.receive")(function* (url) {
-      pending.push(url);
+    receive: Effect.fn("DesktopWebLinks.receive")(function* (
+      url: string,
+      destination?: DesktopLinkDestination,
+    ) {
+      pending.push({
+        url,
+        destination: destination ?? (isProviderAuthAppLink(url) ? "main-window" : "renderer"),
+      });
       yield* flush;
       if (!rendererHasListened || Option.isSome(yield* electronWindow.main)) return;
       // macOS fires `activate` only on reopen, not when a link opens the app.
@@ -83,6 +127,7 @@ const make = Effect.gen(function* () {
     setRendererReady: Effect.fn("DesktopWebLinks.setRendererReady")(function (ready) {
       return ready ? startListening : Effect.sync(stopListening);
     }, Effect.andThen(flush)),
+    activateMain: desktopWindow.activate.pipe(Effect.ignore),
   });
 });
 

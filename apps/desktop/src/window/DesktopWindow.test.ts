@@ -74,6 +74,7 @@ function makeFakeBrowserWindow() {
     id: 1,
     session: {
       setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
       getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
       setSpellCheckerLanguages: vi.fn(),
@@ -960,15 +961,104 @@ describe("DesktopWindow", () => {
         if (!answerPermission) {
           return yield* Effect.die("permission request handler was not registered");
         }
-        const answers = (["openExternal", "media"] as const).map((permission) => {
+        const trusted = "n9code-dev://app/settings/providers?instanceId=work";
+        const foreign = "https://example.com/";
+        const askPermission = (
+          permission:
+            | "openExternal"
+            | "media"
+            | "geolocation"
+            | "notifications"
+            | "clipboard-read"
+            | "clipboard-sanitized-write"
+            | "display-capture"
+            | "fullscreen",
+          isMainFrame: boolean,
+          requestingUrl: string,
+          mediaTypes?: Array<"audio" | "video">,
+        ) => {
           const callback = vi.fn();
           answerPermission(fakeWindow.window.webContents, permission, callback, {
-            isMainFrame: false,
-            requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",
+            isMainFrame,
+            requestingUrl,
+            ...(mediaTypes === undefined ? {} : { mediaTypes }),
           });
           return callback.mock.lastCall?.[0];
-        });
-        assert.deepEqual(answers, [false, true]);
+        };
+        assert.deepEqual(
+          [
+            askPermission("openExternal", true, trusted),
+            askPermission("media", true, trusted, ["audio"]),
+            askPermission("media", true, trusted, ["video"]),
+            askPermission("media", false, trusted),
+            askPermission("geolocation", true, trusted),
+            askPermission("geolocation", false, foreign),
+            askPermission(
+              "notifications",
+              false,
+              "http://127.0.0.1:3773/api/assets/token/page.html",
+            ),
+            askPermission("clipboard-read", false, trusted),
+            askPermission("clipboard-sanitized-write", false, foreign),
+          ],
+          [false, true, false, false, false, false, false, false, false],
+        );
+        assert.deepEqual(
+          [
+            askPermission("notifications", true, trusted),
+            askPermission("clipboard-read", true, trusted),
+            askPermission("clipboard-sanitized-write", true, trusted),
+            askPermission("display-capture", true, trusted, ["video"]),
+            askPermission("fullscreen", true, trusted),
+            askPermission("media", true, foreign),
+            askPermission("media", true, trusted, ["audio"]),
+          ],
+          [true, true, true, true, true, false, true],
+        );
+        const checkPermission = vi.mocked(
+          fakeWindow.window.webContents.session.setPermissionCheckHandler,
+        ).mock.lastCall?.[0];
+        if (!checkPermission) {
+          return yield* Effect.die("permission check handler was not registered");
+        }
+        const check = (
+          permission:
+            | "openExternal"
+            | "media"
+            | "geolocation"
+            | "clipboard-read"
+            | "clipboard-sanitized-write"
+            | "display-capture"
+            | "fullscreen",
+          requestingOrigin: string,
+          details: { isMainFrame: boolean; requestingUrl: string; mediaType?: "audio" | "video" },
+        ) => checkPermission(fakeWindow.window.webContents, permission, requestingOrigin, details);
+        assert.deepEqual(
+          [
+            check("openExternal", trusted, { isMainFrame: true, requestingUrl: trusted }),
+            check("media", "n9code-dev://app", {
+              isMainFrame: true,
+              requestingUrl: trusted,
+              mediaType: "audio",
+            }),
+            check("media", "n9code-dev://app", {
+              isMainFrame: true,
+              requestingUrl: trusted,
+              mediaType: "video",
+            }),
+            check("media", "n9code-dev://app", { isMainFrame: false, requestingUrl: trusted }),
+            check("geolocation", "n9code-dev://app", { isMainFrame: true, requestingUrl: trusted }),
+            check("clipboard-sanitized-write", foreign, {
+              isMainFrame: true,
+              requestingUrl: foreign,
+            }),
+            check("clipboard-sanitized-write", "n9code-dev://app", {
+              isMainFrame: true,
+              requestingUrl: trusted,
+            }),
+          ],
+          [false, true, false, false, false, false, true],
+        );
       }).pipe(Effect.provide(layer));
     }),
   );

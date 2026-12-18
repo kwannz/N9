@@ -1940,3 +1940,32 @@ describe("composerDraftStore checkout pull request", () => {
     expect(toLink()).toBeNull();
   });
 });
+
+describe("composerDraftStore blocked localStorage", () => {
+  it("loads and keeps drafts in memory when storage access throws", async () => {
+    const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const blocked = () => {
+      throw new DOMException("Storage is disabled", "SecurityError");
+    };
+    const blockedWindow = new EventTarget();
+    Object.defineProperty(blockedWindow, "localStorage", { configurable: true, get: blocked });
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, get: blocked });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: blockedWindow });
+    vi.resetModules();
+    try {
+      const loaded = await import("./composerDraftStore");
+      const ref = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("blocked-storage"));
+      loaded.useComposerDraftStore.getState().setPrompt(ref, "written without storage");
+      expect(
+        loaded.useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(ref)]?.prompt,
+      ).toBe("written without storage");
+    } finally {
+      if (storageDescriptor) Object.defineProperty(globalThis, "localStorage", storageDescriptor);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+      if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
+      else Reflect.deleteProperty(globalThis, "window");
+      vi.resetModules();
+    }
+  });
+});

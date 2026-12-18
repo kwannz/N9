@@ -838,14 +838,80 @@ export const make = Effect.gen(function* () {
         },
       };
     });
+    const trustedMainFramePermissions: ReadonlySet<string> = new Set([
+      "clipboard-read",
+      "clipboard-sanitized-write",
+      "display-capture",
+      "fullscreen",
+      "media",
+      "notifications",
+    ]);
+    type PermissionDetails = {
+      readonly isMainFrame?: boolean;
+      readonly requestingUrl?: string;
+      readonly securityOrigin?: string;
+      readonly mediaTypes?: ReadonlyArray<string>;
+      readonly mediaType?: string;
+    };
+    const isTrustedTopLevelContents = (contents: Electron.WebContents | null): boolean => {
+      if (contents === null) return false;
+      if (contents === window.webContents) return true;
+      return (
+        window.webContents.mainFrame !== undefined &&
+        contents.opener === window.webContents.mainFrame
+      );
+    };
+    const isTrustedRendererOrigin = (
+      contents: Electron.WebContents | null,
+      value: string,
+    ): boolean =>
+      isSameOriginRendererNavigation({ applicationUrl, navigationUrl: value }) ||
+      (value === "about:blank" &&
+        contents !== window.webContents &&
+        isTrustedTopLevelContents(contents));
+    const isAllowedPermission = (
+      permission: string,
+      details: PermissionDetails | undefined,
+    ): boolean => {
+      if (!trustedMainFramePermissions.has(permission)) return false;
+      if (permission === "media") {
+        if (details?.mediaTypes?.includes("video") === true) return false;
+        if (details?.mediaType === "video") return false;
+      }
+      return true;
+    };
     // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
     // when nothing answers. External links are opened through ElectronShell only.
-    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
-    );
+    const session = window.webContents.session;
+    session.setPermissionRequestHandler((contents, permission, callback, details) => {
+      const permissionDetails = details as PermissionDetails | undefined;
+      const securityOrigin = permissionDetails?.securityOrigin;
+      const requestingUrl = permissionDetails?.requestingUrl;
+      callback(
+        permissionDetails?.isMainFrame === true &&
+          isTrustedTopLevelContents(contents) &&
+          [securityOrigin, requestingUrl]
+            .filter((value): value is string => typeof value === "string")
+            .every((value) => isTrustedRendererOrigin(contents, value)) &&
+          (typeof requestingUrl === "string" || typeof securityOrigin === "string") &&
+          isAllowedPermission(permission, permissionDetails),
+      );
+    });
+    if (typeof session.setPermissionCheckHandler === "function") {
+      session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+        const permissionDetails = details as PermissionDetails | undefined;
+        return (
+          permissionDetails?.isMainFrame === true &&
+          contents !== null &&
+          isTrustedTopLevelContents(contents) &&
+          isTrustedRendererOrigin(contents, requestingOrigin) &&
+          isTrustedRendererOrigin(contents, permissionDetails.requestingUrl ?? requestingOrigin) &&
+          isAllowedPermission(permission, permissionDetails)
+        );
+      });
+    }
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {
-      const session = window.webContents.session;
       const spellCheckerLanguages = resolveSpellCheckerLanguages(
         session.getSpellCheckerLanguages(),
         yield* electronApp.preferredSystemLanguages,

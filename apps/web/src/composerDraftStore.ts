@@ -105,7 +105,7 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
-import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
+import { createDeferredStorage, createMemoryStorage, type StateStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
 import {
   replaceComposerContextReferences,
@@ -139,8 +139,32 @@ type ComposerPersistState =
   | { capturedState: ComposerDraftStoreState }
   | PersistedComposerDraftStoreState;
 
-const composerDraftBaseStorage =
-  typeof localStorage !== "undefined" ? localStorage : createMemoryStorage();
+function resolveComposerDraftBaseStorage(): StateStorage {
+  const usableStorage = (value: unknown): StateStorage | undefined => {
+    if (value === null || typeof value !== "object") return undefined;
+    const candidate = value as Partial<StateStorage>;
+    return typeof candidate.getItem === "function" &&
+      typeof candidate.setItem === "function" &&
+      typeof candidate.removeItem === "function"
+      ? (candidate as StateStorage)
+      : undefined;
+  };
+  try {
+    const storage = usableStorage(typeof window !== "undefined" ? window.localStorage : undefined);
+    if (storage !== undefined) return storage;
+  } catch {
+    // Accessing localStorage itself can throw SecurityError before get or set.
+  }
+  try {
+    const storage = usableStorage(typeof localStorage !== "undefined" ? localStorage : undefined);
+    if (storage !== undefined) return storage;
+  } catch {
+    // Accessing localStorage itself can throw SecurityError before get or set.
+  }
+  return createMemoryStorage();
+}
+
+const composerDraftBaseStorage = resolveComposerDraftBaseStorage();
 
 interface ComposerDraftWrite {
   readonly text: string;

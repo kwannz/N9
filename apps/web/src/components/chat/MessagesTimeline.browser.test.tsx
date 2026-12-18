@@ -32,6 +32,7 @@ import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
+import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@n9tools/shared/composerContextClipboard";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
@@ -2583,5 +2584,85 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     const row = screen.container.querySelector('[data-work-entry-id="cmd-trailing-running"]');
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("git status");
+  });
+});
+
+describe("MessagesTimeline pop-out user message copy", () => {
+  it("copies the pop-out selection and context MIME instead of the main window selection", async () => {
+    setup();
+    const mainText = document.createElement("p");
+    mainText.textContent = "main window selection";
+    document.body.append(mainText);
+    const mainRange = document.createRange();
+    mainRange.selectNodeContents(mainText);
+    const mainSelection = window.getSelection()!;
+    mainSelection.removeAllRanges();
+    mainSelection.addRange(mainRange);
+    const popout = document.createElement("iframe");
+    popout.style.width = "900px";
+    popout.style.height = "800px";
+    popout.setAttribute("sandbox", "allow-same-origin");
+    document.body.append(popout);
+    const container = document.createElement("div");
+    try {
+      const popoutDocument = popout.contentDocument!;
+      const popoutWindow = popout.contentWindow as Window & typeof globalThis;
+      container.style.cssText =
+        "height: 1200px; width: 900px; display: flex; flex-direction: column;";
+      popoutDocument.body.append(container);
+      const comment = {
+        version: 1 as const,
+        kind: "review-comment" as const,
+        contextId: ComposerContextId.make("review-comment_patch"),
+        label: "patches/fix.diff:L5 to L6",
+        sectionId: "file:patches/fix.diff",
+        sectionTitle: "File comment",
+        filePath: "patches/fix.diff",
+        startIndex: 4,
+        endIndex: 5,
+        rangeLabel: "L5 to L6",
+        text: "Is this still needed?",
+        diff: "-const retries = 1;\n+const retries = 3;",
+        fenceLanguage: "diff",
+      };
+      await using _screen = await render(
+        <MessagesTimeline
+          {...baseProps()}
+          timelineEntries={
+            [
+              message(`Please check\n\n${formatComposerContextReference(comment)}`, {
+                context: { version: 1, records: [comment] },
+              }),
+            ] as Entry[]
+          }
+        />,
+        { container },
+      );
+      const bubble = popoutDocument.querySelector<HTMLElement>("[data-user-message-bubble]")!;
+      const markdown = bubble.querySelector<HTMLElement>(".chat-markdown")!;
+      const target = markdown.querySelector<HTMLElement>("p") ?? markdown;
+      const range = popoutDocument.createRange();
+      range.selectNodeContents(markdown);
+      const selection = popoutWindow.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+
+      const clipboardData = new DataTransfer();
+      const event = new popoutWindow.ClipboardEvent("copy", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData,
+      });
+      target.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(clipboardData.getData("text/plain")).toContain("Please check");
+      expect(clipboardData.getData("text/plain")).not.toContain("main window selection");
+      expect(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)).not.toBe("");
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      container.remove();
+      popout.remove();
+    }
   });
 });

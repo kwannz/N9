@@ -1462,3 +1462,49 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
     markdown.lastIndexOf("x"),
   );
 });
+
+it("copies the selection from a thread pop-out document instead of the main window selection", async () => {
+  setup();
+  const mainText = document.createElement("p");
+  mainText.textContent = "main window selection";
+  document.body.append(mainText);
+  const mainRange = document.createRange();
+  mainRange.selectNodeContents(mainText);
+  const mainSelection = window.getSelection()!;
+  mainSelection.removeAllRanges();
+  mainSelection.addRange(mainRange);
+
+  const popout = document.createElement("iframe");
+  popout.setAttribute("sandbox", "allow-same-origin");
+  document.body.append(popout);
+  try {
+    const popoutDocument = popout.contentDocument!;
+    const popoutWindow = popout.contentWindow as Window & typeof globalThis;
+    const container = document.createElement("div");
+    popoutDocument.body.append(container);
+    await using _screen = await render(<ChatMarkdown cwd="/tmp/project" text="**Popout** text" />, {
+      container,
+    });
+    const paragraph = popoutDocument.querySelector("p")!;
+    const range = popoutDocument.createRange();
+    range.selectNodeContents(paragraph);
+    const selection = popoutWindow.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const clipboardData = new DataTransfer();
+    const event = new popoutWindow.ClipboardEvent("copy", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData,
+    });
+    paragraph.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(clipboardData.getData("text/plain")).toBe("**Popout** text");
+  } finally {
+    window.getSelection()?.removeAllRanges();
+    mainText.remove();
+    popout.remove();
+  }
+});

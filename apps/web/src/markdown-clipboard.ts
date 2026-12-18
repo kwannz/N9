@@ -1025,27 +1025,29 @@ export function serializeTableElementToHtml(table: Element): string {
   return lines.length > 0 ? [open, ...lines, "</table>"].join("\n") : "";
 }
 
-function mermaidSourceHtml(source: string) {
-  const pre = document.createElement("pre");
-  const code = document.createElement("code");
+function mermaidSourceHtml(source: string, ownerDocument: Document = document) {
+  const pre = ownerDocument.createElement("pre");
+  const code = ownerDocument.createElement("code");
   code.textContent = source.trim();
   pre.appendChild(code);
   return pre;
 }
 
 function mathSourceElement(wrapper: Element): Element {
-  const code = document.createElement("code");
+  const ownerDocument = wrapper.ownerDocument ?? document;
+  const code = ownerDocument.createElement("code");
   code.textContent = wrapper.getAttribute("data-markdown-copy")?.trim() ?? "";
   if (wrapper.getAttribute("data-markdown-math") !== "display") return code;
-  const pre = document.createElement("pre");
+  const pre = ownerDocument.createElement("pre");
   pre.append(code);
   return pre;
 }
 
 function sanitizedHtmlFrom(container: Element): string {
+  const ownerDocument = container.ownerDocument ?? document;
   for (const diagram of container.querySelectorAll("[data-markdown-mermaid]")) {
     const source = diagram.getAttribute("data-markdown-copy");
-    if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source));
+    if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source, ownerDocument));
   }
   for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
     wrapper.replaceWith(mathSourceElement(wrapper));
@@ -1213,7 +1215,12 @@ export function chatMarkdownClipboardPayload(
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
     if (range.collapsed) continue;
-    const container = document.createElement("div");
+    const anchor = range.commonAncestorContainer;
+    const ownerDocument =
+      anchor.nodeType === Node.DOCUMENT_NODE
+        ? (anchor as Document)
+        : (anchor.ownerDocument ?? document);
+    const container = ownerDocument.createElement("div");
     cloneWithListMarkers(range, container);
     // The indentation typed at a line start only shows; pasted, it would turn lines into code.
     for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
@@ -1229,7 +1236,7 @@ export function chatMarkdownClipboardPayload(
       const text = diagramSource.trim();
       if (!text) continue;
       texts.push(text);
-      container.replaceChildren(mermaidSourceHtml(diagramSource));
+      container.replaceChildren(mermaidSourceHtml(diagramSource, ownerDocument));
       htmls.push(sanitizedHtmlFrom(container));
       continue;
     }

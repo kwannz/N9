@@ -284,3 +284,46 @@ describe("McpApp document link", () => {
     }
   });
 });
+
+describe("McpApp document link in a thread pop-out", () => {
+  it("answers the bootstrap and delivers app messages from the pop-out window", async () => {
+    const popout = document.createElement("iframe");
+    popout.setAttribute("sandbox", "allow-same-origin");
+    document.body.append(popout);
+    const popoutWindow = popout.contentWindow as Window & typeof globalThis;
+    const popoutDocument = popout.contentDocument!;
+    // oxlint-disable-next-line react/iframe-missing-sandbox -- The test frame only supplies a contentWindow for synthetic messages.
+    const frame = popoutDocument.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-same-origin");
+    popoutDocument.body.append(frame);
+    const deliver = vi.fn();
+    const stop = vi.fn();
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
+    const channel = new MessageChannel();
+    try {
+      popoutWindow.dispatchEvent(
+        new popoutWindow.MessageEvent("message", {
+          source: frame.contentWindow,
+          data: { n9: MCP_APP_DOCUMENT_MESSAGE, proof: DOCUMENT_PROOF },
+          ports: [channel.port2],
+        }),
+      );
+      const payload = { jsonrpc: "2.0", id: 7, method: "ui/initialize", params: {} };
+      channel.port1.onmessage = (event) => {
+        if (event.data?.alive !== undefined) {
+          channel.port1.postMessage({ alive: event.data.alive });
+        }
+      };
+      popoutWindow.dispatchEvent(
+        new popoutWindow.MessageEvent("message", { source: frame.contentWindow, data: payload }),
+      );
+      await vi.waitFor(() => expect(deliver).toHaveBeenCalledExactlyOnceWith(payload));
+      expect(stop).not.toHaveBeenCalled();
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+      link.dispose();
+      popout.remove();
+    }
+  });
+});
