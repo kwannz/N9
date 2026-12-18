@@ -332,9 +332,14 @@ const afterDoctype = (text: string, from: number) => {
   return -1;
 };
 
+const isNetworkImagePath = (value: string): boolean =>
+  isNetworkPath(value) || /^[\\/]{2}/.test(value);
+
 const canonicalRealPath = (filePath: string): string | undefined => {
+  if (isNetworkImagePath(filePath)) return undefined;
   try {
-    return NodeFS.realpathSync.native(filePath);
+    const realPath = NodeFS.realpathSync.native(filePath);
+    return isNetworkImagePath(realPath) ? undefined : realPath;
   } catch {
     return undefined;
   }
@@ -364,25 +369,34 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
     [...new Set(references.map((reference) => reference.path))],
     (path) =>
       Effect.gen(function* (): Effect.fn.Return<ResolvedLocalImageFile> {
+        let sawDenied = false;
         for (const candidate of filePathCandidatesFor(path)) {
+          // Reject network/UNC candidates before any filesystem call can touch a share.
+          if (isNetworkImagePath(candidate)) {
+            return { path, filePath: undefined, size: undefined, denied: true };
+          }
           // Resolve symlinks and `..` with the OS before authorizing, statting, or reading the file.
           const filePath = canonicalRealPath(candidate);
           if (filePath === undefined) {
             // Missing paths still go through the authorizer so unauthorized paths cannot probe existence.
             if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(candidate)) {
-              return { path, filePath: undefined, size: undefined, denied: true };
+              sawDenied = true;
             }
             continue;
           }
+          if (isNetworkImagePath(filePath)) {
+            return { path, filePath: undefined, size: undefined, denied: true };
+          }
           // Authorize before stat so an unauthorized path cannot reveal whether it exists.
           if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(filePath)) {
-            return { path, filePath: undefined, size: undefined, denied: true };
+            sawDenied = true;
+            continue;
           }
           const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
           if (!Option.isSome(info) || info.value.type !== "File") continue;
           return { path, filePath, size: Number(info.value.size), denied: false };
         }
-        return { path, filePath: undefined, size: undefined, denied: false };
+        return { path, filePath: undefined, size: undefined, denied: sawDenied };
       }),
     { concurrency: 8 },
   );

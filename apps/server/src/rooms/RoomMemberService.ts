@@ -706,7 +706,10 @@ const makeRoomMemberService = Effect.gen(function* () {
     };
   });
 
-  const isReplayPolicyRelaxed = (
+  const selectReplayStopFences = Effect.fn("RoomMemberService.selectReplayStopFences")(function* (
+    roomId: RoomId,
+    instanceId: RoomMemberInstanceId,
+    fences: ReadonlyArray<ThreadStopFence>,
     persisted: {
       readonly baseCeiling: RuntimeMode;
       readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
@@ -715,15 +718,60 @@ const makeRoomMemberService = Effect.gen(function* () {
       readonly effectiveCeiling: RuntimeMode;
       readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
     },
-  ): boolean => {
-    if (isRuntimeModeAbove(live.effectiveCeiling, persisted.baseCeiling)) return true;
-    for (const [projectId, access] of live.allowedByProject) {
-      if (access === "read-write" && persisted.allowedByProject.get(projectId) !== "read-write") {
-        return true;
+  ) {
+    if (fences.length === 0) return [];
+    const stopThreads = yield* resolveStopThreads;
+    const rows = yield* sql<{
+      readonly thread_id: string;
+      readonly project_id: string;
+      readonly binding_kind: string;
+      readonly binding_status: string;
+    }>`
+      SELECT thread_id, project_id, binding_kind, binding_status
+      FROM room_instance_threads
+      WHERE room_id = ${roomId} AND instance_id = ${instanceId}
+    `.pipe(Effect.orElseSucceed(() => []));
+    const rowsByThreadId = new Map(rows.map((row) => [row.thread_id, row]));
+    const kept: Array<ThreadStopFence> = [];
+    for (const fence of fences) {
+      const row = rowsByThreadId.get(fence.threadId);
+      if (row === undefined) {
+        kept.push(fence);
+        continue;
+      }
+      const targetFor = (
+        allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>,
+        ceiling: RuntimeMode,
+      ) =>
+        row.binding_kind === "scratch" || allowedByProject.get(row.project_id) !== "read-write"
+          ? "approval-required"
+          : ceiling;
+      const persistedTarget = targetFor(persisted.allowedByProject, persisted.baseCeiling);
+      const liveTarget = targetFor(live.allowedByProject, live.effectiveCeiling);
+      const targetRelaxed = isRuntimeModeAbove(liveTarget, persistedTarget);
+      const projectRelaxed =
+        persisted.allowedByProject.get(row.project_id) !== "read-write" &&
+        live.allowedByProject.get(row.project_id) === "read-write";
+      if (!targetRelaxed && !projectRelaxed) {
+        kept.push(fence);
+        continue;
+      }
+      // Policy relaxed on the project/ceiling relevant to this fence's thread; skip only if it now fits.
+      if (stopThreads === undefined) {
+        kept.push(fence);
+        continue;
+      }
+      const records = yield* stopThreads.getThreadRecords(fence.threadId, []).pipe(Effect.option);
+      const mode = Option.isSome(records)
+        ? (records.value as { readonly thread?: { readonly runtimeMode?: RuntimeMode } }).thread
+            ?.runtimeMode
+        : undefined;
+      if (mode === undefined || isRuntimeModeAbove(mode, liveTarget)) {
+        kept.push(fence);
       }
     }
-    return false;
-  };
+    return kept;
+  });
 
   const clampInstanceThreadsIfNeeded = Effect.fn("RoomMemberService.clampInstanceThreads")(
     function* (
@@ -1272,28 +1320,30 @@ const makeRoomMemberService = Effect.gen(function* () {
           const live = yield* readLiveMemberPolicy(input.roomId, input.instanceId);
           currentInstance = live.instance;
           effectiveNow = live.effective;
-          const relaxed =
-            persistedClampSpec !== null &&
-            isReplayPolicyRelaxed(persistedClampSpec, {
-              effectiveCeiling: live.effective.effectiveRuntimeModeLimit,
-              allowedByProject: live.allowedByProject,
-            });
-          if (!relaxed) {
-            if (fencesToExecute.length > 0) {
-              yield* executeMemberStopFences(
-                input.roomId,
-                fencesToExecute,
-                "Room folder downgraded",
-              );
-            }
-            if (persistedClampSpec !== null) {
-              yield* clampInstanceThreadsIfNeeded(
-                input.roomId,
-                input.instanceId,
-                live.effective.effectiveRuntimeModeLimit,
-                live.allowedByProject,
-              );
-            }
+          const livePolicy = {
+            effectiveCeiling: live.effective.effectiveRuntimeModeLimit,
+            allowedByProject: live.allowedByProject,
+          };
+          const fencesToKeep =
+            persistedClampSpec === null
+              ? fencesToExecute
+              : yield* selectReplayStopFences(
+                  input.roomId,
+                  input.instanceId,
+                  fencesToExecute,
+                  persistedClampSpec,
+                  livePolicy,
+                );
+          if (fencesToKeep.length > 0) {
+            yield* executeMemberStopFences(input.roomId, fencesToKeep, "Room folder downgraded");
+          }
+          if (persistedClampSpec !== null) {
+            yield* clampInstanceThreadsIfNeeded(
+              input.roomId,
+              input.instanceId,
+              livePolicy.effectiveCeiling,
+              livePolicy.allowedByProject,
+            );
           }
         } else {
           if (fencesToExecute.length > 0) {
@@ -1604,24 +1654,30 @@ const makeRoomMemberService = Effect.gen(function* () {
           const live = yield* readLiveMemberPolicy(input.roomId, input.instanceId);
           currentInstance = live.instance;
           effectiveNow = live.effective;
-          const relaxed =
-            persistedClampSpec !== null &&
-            isReplayPolicyRelaxed(persistedClampSpec, {
-              effectiveCeiling: live.effective.effectiveRuntimeModeLimit,
-              allowedByProject: live.allowedByProject,
-            });
-          if (!relaxed) {
-            if (fencesToExecute.length > 0) {
-              yield* executeMemberStopFences(input.roomId, fencesToExecute, "Room upgraded");
-            }
-            if (persistedClampSpec !== null) {
-              yield* clampInstanceThreadsIfNeeded(
-                input.roomId,
-                input.instanceId,
-                live.effective.effectiveRuntimeModeLimit,
-                live.allowedByProject,
-              );
-            }
+          const livePolicy = {
+            effectiveCeiling: live.effective.effectiveRuntimeModeLimit,
+            allowedByProject: live.allowedByProject,
+          };
+          const fencesToKeep =
+            persistedClampSpec === null
+              ? fencesToExecute
+              : yield* selectReplayStopFences(
+                  input.roomId,
+                  input.instanceId,
+                  fencesToExecute,
+                  persistedClampSpec,
+                  livePolicy,
+                );
+          if (fencesToKeep.length > 0) {
+            yield* executeMemberStopFences(input.roomId, fencesToKeep, "Room upgraded");
+          }
+          if (persistedClampSpec !== null) {
+            yield* clampInstanceThreadsIfNeeded(
+              input.roomId,
+              input.instanceId,
+              livePolicy.effectiveCeiling,
+              livePolicy.allowedByProject,
+            );
           }
         } else {
           if (fencesToExecute.length > 0) {

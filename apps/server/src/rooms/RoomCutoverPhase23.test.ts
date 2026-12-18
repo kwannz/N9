@@ -4336,3 +4336,214 @@ it.effect(
       }
     }),
 );
+
+it.effect(
+  "R8-3: replaying an older mixed folder downgrade still clamps A and ceiling threads",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r8-mixed-"));
+      const repoA = NodePath.join(work, "repo-a");
+      const repoB = NodePath.join(work, "repo-b");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      NodeFS.mkdirSync(repoB, { recursive: true });
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      const dispatched: Array<{
+        readonly type: string;
+        readonly threadId?: ThreadId;
+        readonly runtimeMode?: string;
+      }> = [];
+      const layer = makeHarnessLayer(work, {
+        mcpTracker: tracker,
+        onOrchestratorDispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push({
+              type: command.type,
+              ...(command.threadId === undefined ? {} : { threadId: command.threadId }),
+              ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
+            });
+          }),
+      });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r8-mixed");
+          const projB = ProjectId.make("proj-r8-mixed-b");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          yield* insertProjectRow(sql, projB, "Repo B", repoB);
+          const room = (yield* rooms.createRoom({
+            name: "R8 Mixed Relaxation Room",
+            mountedFolders: [
+              { projectId: projA, access: "read-write" },
+              { projectId: projB, access: "read-write" },
+            ],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r8-mixed-tpl"),
+            name: "R8MixedBot",
+            spec: {
+              persona: "r8 mixed",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const inst = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+            commandId: CommandId.make("cmd-r8-mixed-inst"),
+          });
+          const tA = ThreadId.make("thread-r8-mixed-a");
+          const tB = ThreadId.make("thread-r8-mixed-b");
+          const tLateB = ThreadId.make("thread-r8-mixed-late-b");
+          for (const threadId of [tA, tB, tLateB]) {
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`cmd-r8-create-${threadId}`),
+              threadId,
+              projectId: threadId === tB || threadId === tLateB ? projB : projA,
+              title: "R8 mixed thread",
+              modelSelection: MODEL,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+          }
+          const bind = (threadId: ThreadId, projectId: ProjectId) =>
+            sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+                scratch_dir, created_at
+              ) VALUES (
+                ${room.id}, ${inst.instanceId}, ${projectId}, 'mounted', 'active', ${threadId}, NULL,
+                '2026-01-01T00:00:01.000Z'
+              )
+            `;
+          yield* bind(tA, projA);
+          yield* bind(tB, projB);
+          const cmd1 = {
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            overrides: {
+              runtimeModeLimit: { mode: "override" as const, value: "approval-required" as const },
+            },
+            folderAccess: {
+              kind: "subset" as const,
+              folders: [{ projectId: projA, access: "read-only" as const }],
+            },
+            commandId: CommandId.make("cmd-r8-mixed-cmd1"),
+          };
+          dispatched.length = 0;
+          tracker.revoked.length = 0;
+          tracker.cleared.length = 0;
+          tracker.forgotten.length = 0;
+          yield* members.updateInstance(cmd1);
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(tA, [])).thread.runtimeMode,
+            "approval-required",
+          );
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            folderAccess: {
+              kind: "subset" as const,
+              folders: [
+                { projectId: projA, access: "read-only" as const },
+                { projectId: projB, access: "read-write" as const },
+              ],
+            },
+            commandId: CommandId.make("cmd-r8-mixed-cmd2"),
+          });
+          yield* sql`
+            UPDATE room_instance_threads
+            SET thread_id = ${tLateB}, binding_status = 'active'
+            WHERE room_id = ${room.id} AND instance_id = ${inst.instanceId}
+              AND project_id = ${projB}
+          `;
+          dispatched.length = 0;
+          tracker.revoked.length = 0;
+          tracker.cleared.length = 0;
+          tracker.forgotten.length = 0;
+          yield* members.updateInstance(cmd1);
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(tA, [])).thread.runtimeMode,
+            "approval-required",
+          );
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(tLateB, [])).thread.runtimeMode,
+            "approval-required",
+          );
+          assert.isTrue(
+            dispatched.some(
+              (command) =>
+                command.type === "thread.runtime-mode.set" &&
+                command.threadId === tLateB &&
+                command.runtimeMode === "approval-required",
+            ),
+          );
+          assert.include(tracker.revoked, String(tA));
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: inst.instanceId,
+            folderAccess: { kind: "all_mounted" },
+            overrides: {
+              runtimeModeLimit: { mode: "override" as const, value: "full-access" as const },
+              allowMcp: { mode: "override" as const, value: true },
+            },
+            commandId: CommandId.make("cmd-r8-mixed-upgrade"),
+          });
+          for (const threadId of [tA, tLateB]) {
+            yield* orchestrator.dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make(`cmd-r8-mixed-raise-${threadId}`),
+              threadId,
+              runtimeMode: "full-access",
+            });
+            assert.strictEqual(
+              (yield* orchestrator.getThreadRecords(threadId, [])).thread.runtimeMode,
+              "full-access",
+            );
+          }
+          dispatched.length = 0;
+          tracker.revoked.length = 0;
+          tracker.cleared.length = 0;
+          tracker.forgotten.length = 0;
+          yield* members.updateInstance(cmd1);
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(tA, [])).thread.runtimeMode,
+            "full-access",
+          );
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(tLateB, [])).thread.runtimeMode,
+            "full-access",
+          );
+          assert.isFalse(
+            dispatched.some(
+              (command) =>
+                command.type === "thread.runtime-mode.set" &&
+                command.runtimeMode === "approval-required",
+            ),
+          );
+          assert.notInclude(tracker.revoked, String(tA));
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);

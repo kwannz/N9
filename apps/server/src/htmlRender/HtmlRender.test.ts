@@ -11,9 +11,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as NodeFS from "node:fs";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
+import { vi } from "vite-plus/test";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -653,5 +655,52 @@ describe("HtmlRender", () => {
         });
         expect(allowed.attachmentId).toBeTruthy();
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "inlines percent-encoded image paths under an allowed root with spaces and still denies missing unauthorized paths",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-r8-" });
+        const root = path.join(directory, "My Projects");
+        yield* fileSystem.makeDirectory(root);
+        const png = path.join(root, "pic.png");
+        yield* fileSystem.writeFile(png, PNG_BYTES);
+        const realPng = path.join(yield* fileSystem.realPath(root), "pic.png");
+        const encoded = path.join(root, "pic.png").replaceAll(" ", "%20");
+        const seen: Array<string> = [];
+        const prepared = yield* htmlRender.prepare(`<img src="${encoded}">`, true, (candidate) => {
+          seen.push(candidate);
+          return candidate === realPng;
+        });
+        expect(prepared).toContain("data:image/png;base64,");
+        expect(seen.some((candidate) => candidate.includes("My%20Projects"))).toBe(true);
+        expect(seen).toContain(realPng);
+
+        const missing = path.join(root, "missing.png").replaceAll(" ", "%20");
+        const denied = yield* htmlRender
+          .prepare(`<img src="${missing}">`, true, () => false)
+          .pipe(Effect.flip);
+        expect(denied).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("denies network and UNC image candidates without touching the filesystem", () =>
+    Effect.gen(function* () {
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const realpathNative = vi.spyOn(NodeFS.realpathSync, "native");
+      try {
+        const mixed = yield* htmlRender
+          .prepare('<img src="/\\attacker/share/a.png">', true, () => true)
+          .pipe(Effect.flip);
+        expect(mixed).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        expect(realpathNative).not.toHaveBeenCalled();
+      } finally {
+        realpathNative.mockRestore();
+      }
+    }).pipe(Effect.provide(layerTest)),
   );
 });

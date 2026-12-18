@@ -1,7 +1,7 @@
 // 职责：定义无持久化耦合的 ThreadAccessPolicyPort 上下文端口与统一策略求值纯函数，供 Orchestrator 与 RuntimePolicyV2 共享强制边界。
 // 边界：纯 Context.Reference、路径包含校验与策略求值，不依赖 SqlClient 或 rooms 表；默认值为 undefined（未挂载时对普通非 Room 线程零影响）。
 // 不变量：tombstoned 与未授权 projectId 一律 fail-closed 拒绝；0-folder 或 read-only 挂载强制上限 approval-required；worktreePath 必须严格位于授权根目录内。
-// oxlint-disable effecttsgo/node-builtin-import -- Pure path normalization and realpath containment checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure path normalization and lstat/readlink containment checks.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type {
@@ -71,6 +71,11 @@ export const isPathWithinRoot = (candidatePath: string, rootPath: string): boole
 
 const MAX_SYMLINK_HOPS = 40;
 
+const UNC_DEVICE_PATH = /^\\\\\?\\unc(?:[\\/]|$)/i;
+
+const isUncOrNetworkPath = (value: string): boolean =>
+  isNetworkPath(value) || UNC_DEVICE_PATH.test(value);
+
 const getErrnoCode = (error: unknown): string | undefined =>
   typeof error === "object" && error !== null && "code" in error
     ? typeof (error as { readonly code?: unknown }).code === "string"
@@ -105,26 +110,16 @@ const parentPhysical = (value: string, root: string) => {
  * Returns null (fail-closed) on symlink loops, EACCES, or any non-ENOENT filesystem error.
  */
 const canonicalizeWithExistingAncestor = (targetPath: string): string | null => {
-  // Existing paths: let the OS resolve symlinks and `..` directly.
-  try {
-    return NodeFS.realpathSync.native(targetPath);
-  } catch (error) {
-    const code = getErrnoCode(error);
-    if (code === "ELOOP" || code === "EACCES" || code === "EPERM") return null;
-  }
+  if (isUncOrNetworkPath(targetPath)) return null;
 
-  // Missing tails (and dangling symlinks): resolve components left-to-right, following symlinks
-  // genuinely and applying `..` to the physical path already resolved.
+  // Resolve components left-to-right, following symlinks genuinely and applying `..` to the
+  // physical path already resolved.
   const absolute = NodePath.isAbsolute(targetPath)
     ? targetPath
     : `${process.cwd()}${NodePath.sep}${targetPath}`;
   const initial = splitAbsolutePath(absolute);
   let root = initial.root;
-  try {
-    root = NodeFS.realpathSync.native(root);
-  } catch {
-    // Keep the lexical root when the root itself is unreadable.
-  }
+  if (isUncOrNetworkPath(root)) return null;
   let resolved = root;
   const pending = initial.components.toReversed();
   let hops = 0;
@@ -137,29 +132,19 @@ const canonicalizeWithExistingAncestor = (targetPath: string): string | null => 
       continue;
     }
     const candidate = joinPhysical(resolved, component);
-    let real: string;
+    let lstat: NodeFS.Stats;
     try {
-      real = NodeFS.realpathSync.native(candidate);
-    } catch (realErr) {
-      const realCode = getErrnoCode(realErr);
-      if (realCode === "ELOOP" || realCode === "EACCES" || realCode === "EPERM") return null;
-      if (realCode !== "ENOENT" && realCode !== "ENOTDIR") return null;
-      let lstat: NodeFS.Stats | undefined;
-      try {
-        lstat = NodeFS.lstatSync(candidate);
-      } catch (lstatErr) {
-        const lstatCode = getErrnoCode(lstatErr);
-        if (lstatCode === "ENOENT") {
-          // Nothing deeper can be a symlink until a later `..` returns to an existing parent.
-          resolved = candidate;
-          continue;
-        }
-        return null;
+      lstat = NodeFS.lstatSync(candidate);
+    } catch (lstatErr) {
+      const lstatCode = getErrnoCode(lstatErr);
+      if (lstatCode === "ENOENT") {
+        // Nothing deeper can be a symlink until a later `..` returns to an existing parent.
+        resolved = candidate;
+        continue;
       }
-      if (!lstat.isSymbolicLink()) {
-        // Entry exists and is not a symlink, yet realpathSync failed (e.g., permission error).
-        return null;
-      }
+      return null;
+    }
+    if (lstat.isSymbolicLink()) {
       hops += 1;
       if (hops > MAX_SYMLINK_HOPS) return null;
       let linkTarget: string;
@@ -168,14 +153,15 @@ const canonicalizeWithExistingAncestor = (targetPath: string): string | null => 
       } catch {
         return null;
       }
+      const resolvedTarget = NodePath.isAbsolute(linkTarget)
+        ? linkTarget
+        : joinPhysical(resolved, linkTarget);
+      if (isUncOrNetworkPath(linkTarget) || isUncOrNetworkPath(resolvedTarget)) {
+        return null;
+      }
       if (NodePath.isAbsolute(linkTarget)) {
         const targetPathParts = splitAbsolutePath(linkTarget);
         root = targetPathParts.root;
-        try {
-          root = NodeFS.realpathSync.native(root);
-        } catch {
-          // Keep the lexical root when the target root is unreadable.
-        }
         resolved = root;
         for (let index = targetPathParts.components.length - 1; index >= 0; index--) {
           pending.push(targetPathParts.components[index]!);
@@ -189,19 +175,20 @@ const canonicalizeWithExistingAncestor = (targetPath: string): string | null => 
       }
       continue;
     }
-    resolved = real;
+    resolved = candidate;
   }
+  if (isUncOrNetworkPath(resolved)) return null;
   return resolved;
 };
 
 /** Host-FS canonical containment check (symlinks and `..` resolved in filesystem order). */
 export const isRealPathWithinRoot = (candidatePath: string, rootPath: string): boolean => {
   // Reject UNC/network paths before any filesystem call; on Windows, touching one authenticates to the share.
-  if (isNetworkPath(candidatePath) || isNetworkPath(rootPath)) return false;
+  if (isUncOrNetworkPath(candidatePath) || isUncOrNetworkPath(rootPath)) return false;
   const canonicalCandidate = canonicalizeWithExistingAncestor(candidatePath);
-  if (canonicalCandidate === null) return false;
+  if (canonicalCandidate === null || isUncOrNetworkPath(canonicalCandidate)) return false;
   const canonicalRoot = canonicalizeWithExistingAncestor(rootPath);
-  if (canonicalRoot === null) return false;
+  if (canonicalRoot === null || isUncOrNetworkPath(canonicalRoot)) return false;
   return isPathWithinRoot(canonicalCandidate, canonicalRoot);
 };
 
