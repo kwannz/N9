@@ -22,6 +22,7 @@ import * as NetService from "@n9tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@n9tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@n9tools/shared/semver";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -71,6 +72,8 @@ const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
 const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
+// sshd refuses each forwarded channel this way; ExitOnForwardFailure does not catch it.
+const FORWARD_REFUSED_PATTERN = /channel \d+: open failed: administratively prohibited/;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
@@ -1683,6 +1686,12 @@ const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(functi
   );
 });
 
+export type TunnelStderrClass = "forwardingRefused" | null;
+
+export function classifyTunnelStderr(stderr: string): TunnelStderrClass {
+  return FORWARD_REFUSED_PATTERN.test(stderr) ? "forwardingRefused" : null;
+}
+
 const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: {
   readonly key: string;
   readonly resolvedTarget: DesktopSshEnvironmentTarget;
@@ -1853,11 +1862,15 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   };
   // Readiness cancels the exit waiter, but diagnostics must drain until the tunnel closes.
   let stderrTail = "";
+  const forwardRefused = yield* Deferred.make<void>();
   const stderrDrain = yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
+        return classifyTunnelStderr(stderrTail) === "forwardingRefused"
+          ? Deferred.succeed(forwardRefused, undefined)
+          : Effect.void;
       }),
     ),
     // Diagnostics are best-effort: a failed read must not hide the real exit.
@@ -1904,7 +1917,20 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       }).pipe(Effect.andThen(Effect.fail(error)));
     }),
   );
-  yield* Effect.raceFirst(
+  // Each forwarded connection is refused while ssh keeps running, so fail now, not at the readiness timeout.
+  const forwardRefusedFailure = Deferred.await(forwardRefused).pipe(
+    Effect.andThen(() =>
+      Effect.fail(
+        new SshCommandError({
+          command: tunnelCommand,
+          exitCode: null,
+          stderr: stderrTail,
+          message: `${input.resolvedTarget.alias} refuses SSH port forwarding (sshd AllowTcpForwarding). N9 reaches its remote server through a local forward: set \`AllowTcpForwarding local\` in sshd_config and reload sshd.`,
+        }),
+      ),
+    ),
+  );
+  yield* Effect.raceAllFirst([
     waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
       Effect.andThen(
         waitForHttpReady({
@@ -1914,7 +1940,8 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       ),
     ),
     exitFailure,
-  ).pipe(
+    forwardRefusedFailure,
+  ]).pipe(
     Effect.tap(() =>
       Effect.logInfo("ssh.tunnel.ready", {
         ...sshTargetLogFields(input.resolvedTarget),
