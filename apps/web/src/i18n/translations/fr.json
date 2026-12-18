@@ -24453,5 +24453,17 @@
   "f4cbe189cf7af8ee": "Aucun hôte trouvé dans ~/.ssh/config",
   "8398171e1d72bb63": "Hôtes SSH",
   "b207573264d7504a": "Nouvel hôte",
-  "bd9b813297505c54": "Rechercher des hôtes SSH ou saisir user@host:port"
+  "bd9b813297505c54": "Rechercher des hôtes SSH ou saisir user@host:port",
+  "4b4347a583a51a97": "Vous attend",
+  "0f8bf9c96f5dc5c4": [["count"], " actives"],
+  "fead2da31d774527": "Aucun bot pour l’instant",
+  "99231380acfad1a2": "Ajouter un bot",
+  "f05f8990250a96a0": [
+    "Tous les bots (+",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ]
 }

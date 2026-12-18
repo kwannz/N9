@@ -24399,5 +24399,17 @@
   "f4cbe189cf7af8ee": "Keine Hosts in ~/.ssh/config gefunden",
   "8398171e1d72bb63": "SSH-Hosts",
   "b207573264d7504a": "Neuer Host",
-  "bd9b813297505c54": "SSH-Hosts suchen oder user@host:port eingeben"
+  "bd9b813297505c54": "SSH-Hosts suchen oder user@host:port eingeben",
+  "4b4347a583a51a97": "Braucht dich",
+  "0f8bf9c96f5dc5c4": [["count"], " aktiv"],
+  "fead2da31d774527": "Noch keine Bots",
+  "99231380acfad1a2": "Bot hinzufügen",
+  "f05f8990250a96a0": [
+    "Alle Bots (+",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ]
 }

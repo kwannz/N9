@@ -24186,5 +24186,17 @@
   "f4cbe189cf7af8ee": "Inga värdar hittades i ~/.ssh/config",
   "8398171e1d72bb63": "SSH-värdar",
   "b207573264d7504a": "Ny värd",
-  "bd9b813297505c54": "Sök SSH-värdar eller skriv user@host:port"
+  "bd9b813297505c54": "Sök SSH-värdar eller skriv user@host:port",
+  "4b4347a583a51a97": "Behöver dig",
+  "0f8bf9c96f5dc5c4": [["count"], " aktiva"],
+  "fead2da31d774527": "Inga botar än",
+  "99231380acfad1a2": "Lägg till bot",
+  "f05f8990250a96a0": [
+    "Alla botar (+",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ]
 }
