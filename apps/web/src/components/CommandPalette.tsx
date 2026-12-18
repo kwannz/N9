@@ -52,6 +52,7 @@ import {
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
   type DesktopWslState,
+  type DesktopSshEnvironmentTarget,
   type EnvironmentId,
   type FilesystemBrowseResult,
   SourceControlProviderKind,
@@ -81,6 +82,7 @@ import {
   MessagesSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
+  ServerIcon,
   SettingsIcon,
   MonitorIcon,
   PinIcon,
@@ -316,9 +318,21 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@n9tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import * as Option from "effect/Option";
+import { connectSshEnvironment as connectSshEnvironmentAtom } from "../connection/onboarding";
+import { desktopSshHostsStateAtom } from "../state/desktopSshHosts";
+import { formatDesktopSshTarget } from "./settings/EnvironmentRow";
+import { formatDesktopSshConnectionError } from "./settings/ConnectionsSettings.logic";
+import {
+  type AddProjectSshHostChoice,
+  type SavedSshEnvironment,
+  buildAddProjectSshHostChoices,
+  parseSshHostQuery,
+} from "./CommandPaletteSshHosts.logic";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
+const ADD_PROJECT_SSH_GROUP = "add-project-ssh-hosts";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
@@ -693,6 +707,17 @@ function OpenCommandPaletteDialog(props: {
     query: deferredQuery,
   });
   const currentView = viewStack.at(-1)?.view ?? null;
+  // SSH hosts are reached through the desktop shell's existing SSH stack; browsers have none.
+  const canUseSshHosts = window.desktopBridge !== undefined;
+  const isSshHostView = currentView?.groups[0]?.value === ADD_PROJECT_SSH_GROUP;
+  const desktopSshHosts = useEnvironmentQuery(
+    isSshHostView && canUseSshHosts ? desktopSshHostsStateAtom : null,
+    messages,
+  );
+  const connectSshEnvironment = useAtomCommand(connectSshEnvironmentAtom, {
+    reportFailure: false,
+  });
+  const [sshConnectingKey, setSshConnectingKey] = useState<string | null>(null);
   const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
   const [previousThreadSearchQuery, setPreviousThreadSearchQuery] = useState(threadSearchQuery);
   if (previousThreadSearchQuery !== threadSearchQuery) {
@@ -1351,6 +1376,165 @@ function OpenCommandPaletteDialog(props: {
     void navigate({ to: "/settings/source-control" });
   };
 
+  const openSshHostView = (): void => {
+    setSshConnectingKey(null);
+    pushPaletteView({
+      addonIcon: <ServerIcon className={ADDON_ICON_CLASS} />,
+      groups: [{ value: ADD_PROJECT_SSH_GROUP, label: "", items: [] }],
+    });
+  };
+
+  const sshHostEntryItem: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:add-project:ssh-host",
+    searchTerms: ["ssh", "remote", "host", "server", "folder"],
+    title: gt`SSH host`,
+    description: canUseSshHosts
+      ? gt`Open a folder on a remote machine over SSH`
+      : gt`SSH hosts need the N9 desktop app`,
+    disabled: !canUseSshHosts,
+    icon: <ServerIcon className={ITEM_ICON_CLASS} />,
+    keepOpen: true,
+    run: async () => {
+      openSshHostView();
+    },
+  };
+
+  const savedSshEnvironments = environments.flatMap((environment): SavedSshEnvironment[] => {
+    const profile = environment.entry.profile;
+    if (
+      environment.entry.target._tag !== "SshConnectionTarget" ||
+      Option.isNone(profile) ||
+      profile.value._tag !== "SshConnectionProfile"
+    ) {
+      return [];
+    }
+    return [
+      {
+        environmentId: environment.environmentId,
+        label: environment.label,
+        target: profile.value.target,
+      },
+    ];
+  });
+
+  const resolveSshChoiceTarget = async (
+    choice: AddProjectSshHostChoice,
+  ): Promise<DesktopSshEnvironmentTarget> => {
+    switch (choice.kind) {
+      case "environment":
+        return choice.environment.target;
+      case "manual":
+        return choice.target;
+      case "discovered": {
+        const bridge = window.desktopBridge;
+        if (bridge === undefined) return choice.host;
+        const resolved = await bridge.resolveSshHost(choice.host.alias);
+        // A known_hosts entry names its own port; the alias lookup would lose it.
+        return choice.host.port === null ? resolved : { ...resolved, port: choice.host.port };
+      }
+    }
+  };
+
+  const openSshHostChoice = useStableCallback(async (choice: AddProjectSshHostChoice) => {
+    if (sshConnectingKey !== null) return;
+    if (choice.kind === "environment") {
+      const environment = environments.find(
+        (candidate) => candidate.environmentId === choice.environment.environmentId,
+      );
+      if (canCreateProjectInEnvironment(environment?.connection.phase)) {
+        await startAddProjectBrowse(choice.environment.environmentId);
+        return;
+      }
+    }
+    const generation = viewGeneration.current;
+    const fail = (error: unknown) =>
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not connect to ${{ host: choice.label }}`,
+          description: formatDesktopSshConnectionError(error),
+        }),
+      );
+    setSshConnectingKey(choice.key);
+    try {
+      const target = await resolveSshChoiceTarget(choice);
+      const result = await connectSshEnvironment({
+        target,
+        label: "",
+        ...(choice.kind === "environment"
+          ? { expectedEnvironmentId: choice.environment.environmentId }
+          : {}),
+      });
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
+        return;
+      }
+      // The user went back or elsewhere while the host was connecting.
+      if (generation !== viewGeneration.current) return;
+      await startAddProjectBrowse(result.value);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setSshConnectingKey(null);
+    }
+  });
+
+  const buildSshHostGroups = (): ReadonlyArray<CommandPaletteGroup> => {
+    const { hosts, manual } = buildAddProjectSshHostChoices({
+      hosts: desktopSshHosts.data ?? [],
+      savedEnvironments: savedSshEnvironments,
+      manualTarget: parseSshHostQuery(deferredQuery),
+      formatAddress: formatDesktopSshTarget,
+    });
+    const toItem = (choice: AddProjectSshHostChoice): CommandPaletteActionItem => ({
+      kind: "action",
+      value: `action:add-project:ssh:${choice.key}`,
+      searchTerms: choice.kind === "manual" ? [deferredQuery] : [choice.label, choice.address],
+      title: choice.kind === "manual" ? gt`Connect to ${{ host: choice.address }}` : choice.label,
+      description:
+        sshConnectingKey === choice.key
+          ? gt`Connecting…`
+          : choice.kind === "manual"
+            ? gt`New SSH host`
+            : choice.address,
+      disabled: sshConnectingKey !== null,
+      icon: <ServerIcon className={ITEM_ICON_CLASS} />,
+      // A typed host never outranks a listed host that matches the same text.
+      ...(choice.kind === "manual" ? { secondary: true } : {}),
+      keepOpen: true,
+      run: async () => {
+        await openSshHostChoice(choice);
+      },
+    });
+    const isLoading = desktopSshHosts.isPending && desktopSshHosts.data === null;
+    const hostItems: CommandPaletteActionItem[] =
+      hosts.length > 0
+        ? hosts.map(toItem)
+        : [
+            {
+              kind: "action",
+              value: "action:add-project:ssh:hint",
+              searchTerms: [],
+              title: gt`Type user@host or user@host:port`,
+              description: isLoading
+                ? gt`Reading ~/.ssh/config…`
+                : (desktopSshHosts.error ?? gt`No hosts found in ~/.ssh/config`),
+              disabled: true,
+              icon: <ServerIcon className={ITEM_ICON_CLASS} />,
+              run: async () => {},
+            },
+          ];
+    return [
+      { value: ADD_PROJECT_SSH_GROUP, label: gt`SSH hosts`, items: hostItems },
+      ...(manual === null
+        ? []
+        : [
+            { value: `${ADD_PROJECT_SSH_GROUP}:new`, label: gt`New host`, items: [toItem(manual)] },
+          ]),
+    ];
+  };
+
   const buildAddProjectSourceGroups = (
     environmentId: EnvironmentId,
     readinessBySource: AddProjectRemoteSourceReadiness,
@@ -1369,6 +1553,8 @@ function OpenCommandPaletteDialog(props: {
         },
       },
     ];
+    // With several environments the SSH entry sits beside them instead.
+    if (addProjectEnvironmentOptions.length === 1) sourceItems.push(sshHostEntryItem);
 
     if (newProjectsRootFor(environmentId) !== null) {
       sourceItems.unshift({
@@ -1531,7 +1717,7 @@ function OpenCommandPaletteDialog(props: {
     {
       value: "environments",
       label: gt`Environments`,
-      items: addProjectEnvironmentItems,
+      items: [...addProjectEnvironmentItems, sshHostEntryItem],
     },
   ];
 
@@ -2392,26 +2578,29 @@ function OpenCommandPaletteDialog(props: {
           addProjectEnvironmentId,
           buildPaletteRemoteSourceReadiness(sourceControlDiscovery.data, messages),
         )
-      : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
-        ? addProjectEntryGroups()
-        : currentView?.groups[0]?.value === "environments"
-          ? addProjectEnvironmentGroups
-          : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
-            ? [
-                {
-                  value: NEW_THREAD_IN_GROUP,
-                  label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
-                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
-                },
-              ]
-            : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
-              ? portForwardItem.groups
-              : currentView?.groups[0]?.value === "themes"
-                ? changeThemeItem.groups
-                : currentView?.groups[0]?.value === "appearance"
-                  ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+      : isSshHostView
+        ? buildSshHostGroups()
+        : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
+          ? addProjectEntryGroups()
+          : currentView?.groups[0]?.value === "environments"
+            ? addProjectEnvironmentGroups
+            : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
+              ? [
+                  {
+                    value: NEW_THREAD_IN_GROUP,
+                    label: gt`Projects`,
+                    // Every project archived and no "No project" home leaves only adding one.
+                    items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                  },
+                ]
+              : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) &&
+                  portForwardItem
+                ? portForwardItem.groups
+                : currentView?.groups[0]?.value === "themes"
+                  ? changeThemeItem.groups
+                  : currentView?.groups[0]?.value === "appearance"
+                    ? changeAppearanceItem.groups
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -3240,8 +3429,10 @@ function OpenCommandPaletteDialog(props: {
       ? gt`Choose a workspace folder`
       : newProjectFlow !== null
         ? gt`Project name`
-        : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
-          getCommandPaletteInputPlaceholder(paletteMode, messages));
+        : isSshHostView
+          ? gt`Search SSH hosts or type user@host:port`
+          : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
+            getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
   const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
   const canWriteSourceControl = useEnvironmentScope(

@@ -22701,5 +22701,17 @@
   "8a7fde7c3ead39fc": "審查導覽已就緒",
   "6d7f7e9d1c304fbf": "審查導覽生成失敗",
   "3c0251c48f1b09b1": "打開導覽",
-  "f105ebba00bd4f07": "無法開始生成審查導覽"
+  "f105ebba00bd4f07": "無法開始生成審查導覽",
+  "e6a9445bccdf94d5": "SSH 主機",
+  "a6eab3f75701bd1f": "透過 SSH 開啟遠端機器上的資料夾",
+  "a93739cbc23e6805": "SSH 主機需要 N9 桌面應用程式",
+  "4d041d39617aeddd": ["無法連線到 ", ["host"]],
+  "dfc0ef600a156998": ["連線到 ", ["host"]],
+  "7ebea0706bf88323": "新的 SSH 主機",
+  "976ef094a89439a2": "輸入 user@host 或 user@host:port",
+  "daf8570ac35a69af": "正在讀取 ~/.ssh/config…",
+  "f4cbe189cf7af8ee": "~/.ssh/config 中找不到主機",
+  "8398171e1d72bb63": "SSH 主機",
+  "b207573264d7504a": "新主機",
+  "bd9b813297505c54": "搜尋 SSH 主機或輸入 user@host:port"
 }

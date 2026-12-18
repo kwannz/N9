@@ -24417,5 +24417,17 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "e6a9445bccdf94d5": "Hôte SSH",
+  "a6eab3f75701bd1f": "Ouvrir un dossier sur une machine distante via SSH",
+  "a93739cbc23e6805": "Les hôtes SSH nécessitent l’app de bureau N9",
+  "4d041d39617aeddd": ["Impossible de se connecter à ", ["host"]],
+  "dfc0ef600a156998": ["Se connecter à ", ["host"]],
+  "7ebea0706bf88323": "Nouvel hôte SSH",
+  "976ef094a89439a2": "Saisissez user@host ou user@host:port",
+  "daf8570ac35a69af": "Lecture de ~/.ssh/config…",
+  "f4cbe189cf7af8ee": "Aucun hôte trouvé dans ~/.ssh/config",
+  "8398171e1d72bb63": "Hôtes SSH",
+  "b207573264d7504a": "Nouvel hôte",
+  "bd9b813297505c54": "Rechercher des hôtes SSH ou saisir user@host:port"
 }

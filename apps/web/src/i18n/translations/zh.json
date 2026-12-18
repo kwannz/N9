@@ -22697,5 +22697,17 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览"
+  "f105ebba00bd4f07": "无法开始生成审查导览",
+  "e6a9445bccdf94d5": "SSH 主机",
+  "a6eab3f75701bd1f": "通过 SSH 打开远程机器上的文件夹",
+  "a93739cbc23e6805": "SSH 主机需要 N9 桌面应用",
+  "4d041d39617aeddd": ["无法连接到 ", ["host"]],
+  "dfc0ef600a156998": ["连接到 ", ["host"]],
+  "7ebea0706bf88323": "新的 SSH 主机",
+  "976ef094a89439a2": "输入 user@host 或 user@host:port",
+  "daf8570ac35a69af": "正在读取 ~/.ssh/config…",
+  "f4cbe189cf7af8ee": "~/.ssh/config 中没有找到主机",
+  "8398171e1d72bb63": "SSH 主机",
+  "b207573264d7504a": "新主机",
+  "bd9b813297505c54": "搜索 SSH 主机或输入 user@host:port"
 }

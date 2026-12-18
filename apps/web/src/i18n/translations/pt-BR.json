@@ -24311,5 +24311,17 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "e6a9445bccdf94d5": "Host SSH",
+  "a6eab3f75701bd1f": "Abrir uma pasta em uma máquina remota via SSH",
+  "a93739cbc23e6805": "Hosts SSH exigem o app para desktop do N9",
+  "4d041d39617aeddd": ["Não foi possível conectar a ", ["host"]],
+  "dfc0ef600a156998": ["Conectar a ", ["host"]],
+  "7ebea0706bf88323": "Novo host SSH",
+  "976ef094a89439a2": "Digite user@host ou user@host:port",
+  "daf8570ac35a69af": "Lendo ~/.ssh/config…",
+  "f4cbe189cf7af8ee": "Nenhum host encontrado em ~/.ssh/config",
+  "8398171e1d72bb63": "Hosts SSH",
+  "b207573264d7504a": "Novo host",
+  "bd9b813297505c54": "Pesquise hosts SSH ou digite user@host:port"
 }

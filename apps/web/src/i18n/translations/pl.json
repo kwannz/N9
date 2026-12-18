@@ -25944,5 +25944,17 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "e6a9445bccdf94d5": "Host SSH",
+  "a6eab3f75701bd1f": "Otwórz folder na zdalnej maszynie przez SSH",
+  "a93739cbc23e6805": "Hosty SSH wymagają aplikacji desktopowej N9",
+  "4d041d39617aeddd": ["Nie można połączyć z ", ["host"]],
+  "dfc0ef600a156998": ["Połącz z ", ["host"]],
+  "7ebea0706bf88323": "Nowy host SSH",
+  "976ef094a89439a2": "Wpisz user@host lub user@host:port",
+  "daf8570ac35a69af": "Odczytywanie ~/.ssh/config…",
+  "f4cbe189cf7af8ee": "Nie znaleziono hostów w ~/.ssh/config",
+  "8398171e1d72bb63": "Hosty SSH",
+  "b207573264d7504a": "Nowy host",
+  "bd9b813297505c54": "Szukaj hostów SSH lub wpisz user@host:port"
 }
