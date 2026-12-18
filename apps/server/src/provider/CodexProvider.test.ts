@@ -34,6 +34,39 @@ function childEnvironment(spawn: {
   return { ...process.env, ...(spawn.env as NodeJS.ProcessEnv | undefined) };
 }
 
+function makeCodexCliVersionSpawner() {
+  const spawns: Array<{
+    readonly env: unknown;
+    readonly extendEnv: boolean | undefined;
+  }> = [];
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (command._tag === "StandardCommand") {
+      spawns.push({
+        env: command.options.env,
+        extendEnv: command.options.extendEnv,
+      });
+    }
+    const code = ChildProcessSpawner.ExitCode(0);
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(900_000_100),
+        exitCode: Effect.succeed(code),
+        exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
+    );
+  });
+  return { spawns, spawner };
+}
+
 function makeFakeCodexAppServers() {
   const helpers: Array<{
     readonly codexHome: unknown;
@@ -426,35 +459,7 @@ it.effect("keeps cleaned ambient Codex overrides out of probe and helper childre
       CODEX_HOME: "/managed/codex-home",
       MISE_OFFLINE: "1",
     };
-    const versionSpawns: Array<{
-      readonly env: unknown;
-      readonly extendEnv: boolean | undefined;
-    }> = [];
-    const versionSpawner = ChildProcessSpawner.make((command) => {
-      if (command._tag === "StandardCommand") {
-        versionSpawns.push({
-          env: command.options.env,
-          extendEnv: command.options.extendEnv,
-        });
-      }
-      const code = ChildProcessSpawner.ExitCode(0);
-      return Effect.succeed(
-        ChildProcessSpawner.makeHandle({
-          pid: ChildProcessSpawner.ProcessId(900_000_100),
-          exitCode: Effect.succeed(code),
-          exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
-          isRunning: Effect.succeed(false),
-          kill: () => Effect.void,
-          unref: Effect.succeed(Effect.void),
-          stdin: Sink.drain,
-          stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
-          stderr: Stream.empty,
-          all: Stream.empty,
-          getInputFd: () => Sink.drain,
-          getOutputFd: () => Stream.empty,
-        }),
-      );
-    });
+    const { spawns: versionSpawns, spawner: versionSpawner } = makeCodexCliVersionSpawner();
     const version = yield* probeCodexCliVersion({
       binaryPath: "codex",
       homePath: "/managed/codex-home",
@@ -495,5 +500,38 @@ it.effect("keeps cleaned ambient Codex overrides out of probe and helper childre
     }
     assert.strictEqual(helperChildEnvironment.CODEX_HOME, "/managed/codex-home");
     yield* Scope.close(providerScope, Exit.void);
+
+    const hostEnvironment: NodeJS.ProcessEnv = {
+      PATH: "/host/bin",
+      HOME: "/host/home",
+      USERPROFILE: "C:\\Users\\host",
+      TMPDIR: "/host/tmp",
+      SystemRoot: "C:\\Windows",
+    };
+    const { spawns: fallbackSpawns, spawner: fallbackSpawner } = makeCodexCliVersionSpawner();
+    const fallbackVersion = yield* probeCodexCliVersion({
+      binaryPath: "codex",
+      cwd: "/tmp",
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fallbackSpawner),
+      Effect.provideService(HostProcess.Environment, hostEnvironment),
+    );
+    assert.strictEqual(fallbackVersion, "0.156.1");
+    assert.strictEqual(fallbackSpawns.length, 1);
+    const fallbackChildEnvironment = childEnvironment(fallbackSpawns[0]!);
+    for (const name of [
+      "OPENAI_BASE_URL",
+      "OPENAI_API_KEY",
+      "ACCESS_TOKEN",
+      "N9CODE_CODEX_LAUNCH_ARGS",
+      "T4CODE_CODEX_LAUNCH_ARGS",
+    ]) {
+      assert.notProperty(fallbackChildEnvironment, name);
+    }
+    assert.strictEqual(fallbackChildEnvironment.PATH, "/host/bin");
+    assert.strictEqual(fallbackChildEnvironment.HOME, "/host/home");
+    assert.strictEqual(fallbackChildEnvironment.USERPROFILE, "C:\\Users\\host");
+    assert.strictEqual(fallbackChildEnvironment.TMPDIR, "/host/tmp");
+    assert.strictEqual(fallbackChildEnvironment.SystemRoot, "C:\\Windows");
   }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
 );

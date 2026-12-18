@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeEventNdjsonLogStore } from "./EventNdjsonLogger.ts";
+import { redactProviderProtocolValue } from "./ProviderProtocolRedaction.ts";
 const decodeRecord = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Number })),
 );
@@ -389,5 +390,109 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }),
+  );
+  it.effect(
+    "redacts JSON strings, mixed credential strings, nested env headers, and special structures",
+    () =>
+      Effect.sync(() => {
+        const jsonRedacted = redactProviderProtocolValue(
+          '{"authorization":"Bearer tok123","ANTHROPIC_AUTH_TOKEN":"raw-secret","apiKey":"plain-key","model":"keep"}',
+        );
+        assert.strictEqual(typeof jsonRedacted, "string");
+        const parsedJson = JSON.parse(jsonRedacted as string) as {
+          readonly authorization: unknown;
+          readonly ANTHROPIC_AUTH_TOKEN: unknown;
+          readonly apiKey: unknown;
+          readonly model: unknown;
+        };
+        assert.strictEqual(parsedJson.authorization, "[REDACTED]");
+        assert.strictEqual(parsedJson.ANTHROPIC_AUTH_TOKEN, "[REDACTED]");
+        assert.strictEqual(parsedJson.apiKey, "[REDACTED]");
+        assert.strictEqual(parsedJson.model, "keep");
+        for (const secret of ["tok123", "raw-secret", "plain-key"]) {
+          assert.notInclude(jsonRedacted as string, secret);
+        }
+
+        const mixed = redactProviderProtocolValue(
+          "Bearer bearer-tok and Basic dXNlcjpwYXNz at https://user:pass@proxy.example:8443/path http://token@proxy:8080 sk-secret-123",
+        ) as string;
+        for (const secret of [
+          "bearer-tok",
+          "dXNlcjpwYXNz",
+          "user:pass",
+          "token@proxy",
+          "sk-secret-123",
+        ]) {
+          assert.notInclude(mixed, secret);
+        }
+        assert.include(mixed, "https://[REDACTED]@proxy.example:8443/path");
+        assert.include(mixed, "http://[REDACTED]@proxy:8080");
+
+        const nested = redactProviderProtocolValue({
+          env: {
+            ANTHROPIC_BASE_URL: "https://relay.example/anthropic",
+            ANTHROPIC_AUTH_TOKEN: "env-raw-secret",
+            headers: {
+              "X-Custom": "env-custom-header-secret",
+              Authorization: "Bearer env-bearer-secret",
+            },
+            http_headers: { "X-Other": "env-http-header-secret" },
+          },
+        }) as { readonly env: Record<string, unknown> };
+        assert.strictEqual(nested.env.ANTHROPIC_BASE_URL, "https://relay.example/anthropic");
+        assert.strictEqual(nested.env.ANTHROPIC_AUTH_TOKEN, "[REDACTED]");
+        assert.deepStrictEqual(nested.env.headers, {
+          "X-Custom": "[REDACTED]",
+          Authorization: "[REDACTED]",
+        });
+        assert.deepStrictEqual(nested.env.http_headers, { "X-Other": "[REDACTED]" });
+        assert.notInclude(JSON.stringify(nested), "env-raw-secret");
+        assert.notInclude(JSON.stringify(nested), "env-custom-header-secret");
+        assert.notInclude(JSON.stringify(nested), "env-bearer-secret");
+        assert.notInclude(JSON.stringify(nested), "env-http-header-secret");
+
+        // oxlint-disable-next-line effecttsgo/global-date-in-effect -- fixed timestamp fixture for redaction structure test.
+        const date = new Date("2026-12-18T00:00:00.000Z");
+        const cause = new Error("inner Bearer cause-token sk-secret-999");
+        const error = Object.assign(new Error("boom Bearer err-token", { cause }), {
+          apiKey: "own-api-key-secret",
+          detail: { token: "nested-own-secret" },
+        });
+        const special = redactProviderProtocolValue({
+          date,
+          error,
+          map: new Map<unknown, unknown>([
+            ["apiKey", "map-api-secret"],
+            ["model", "gpt-keep"],
+            ["nested", new Map([["token", "nested-map-secret"]])],
+          ]),
+          set: new Set(["Bearer set-token", "sk-set-secret", "plain-set"]),
+        }) as {
+          readonly date: unknown;
+          readonly error: { readonly [key: string]: unknown };
+          readonly map: Map<unknown, unknown>;
+          readonly set: Set<unknown>;
+        };
+        assert(special.date instanceof Date);
+        assert.strictEqual((special.date as Date).toISOString(), date.toISOString());
+        assert.strictEqual(special.error.name, "Error");
+        assert.notInclude(String(special.error.message), "err-token");
+        assert.notInclude(String(special.error.stack), "err-token");
+        const redactedCause = special.error.cause as { readonly message: unknown };
+        assert.notInclude(String(redactedCause.message), "cause-token");
+        assert.notInclude(String(redactedCause.message), "sk-secret-999");
+        assert.strictEqual(special.error.apiKey, "[REDACTED]");
+        assert.deepStrictEqual(special.error.detail, { token: "[REDACTED]" });
+        assert(special.map instanceof Map);
+        assert.strictEqual(special.map.get("apiKey"), "[REDACTED]");
+        assert.strictEqual(special.map.get("model"), "gpt-keep");
+        const nestedMap = special.map.get("nested") as Map<unknown, unknown>;
+        assert.strictEqual(nestedMap.get("token"), "[REDACTED]");
+        assert(special.set instanceof Set);
+        const setValues = [...special.set];
+        assert.notInclude(JSON.stringify(setValues), "set-token");
+        assert.notInclude(JSON.stringify(setValues), "sk-set-secret");
+        assert.include(setValues, "plain-set");
+      }),
   );
 });

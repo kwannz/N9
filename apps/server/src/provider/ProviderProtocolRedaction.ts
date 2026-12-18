@@ -6,6 +6,9 @@ const REDACTED = "[REDACTED]";
 
 const SECRET_VALUE_PATTERN =
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{6,}\b|\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_-]{6,}\b|\bxox[baprs]-[A-Za-z0-9_-]{6,}\b/gu;
+const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=%:-]+/giu;
+const BASIC_PATTERN = /\bBasic\s+[A-Za-z0-9+/=_-]+/giu;
+const URL_USERINFO_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/giu;
 
 function normalizeKey(key: string): string {
   return key.replace(/[^A-Za-z0-9]/gu, "").toLowerCase();
@@ -31,26 +34,26 @@ function isSensitiveProviderProtocolKey(key: string): boolean {
 
 function redactString(value: string): string {
   const trimmed = value.trim();
-  if (/^Bearer\s+/iu.test(trimmed)) return REDACTED;
-  if (/\bBearer\s+/iu.test(value)) {
-    return value.replace(/\bBearer\s+[^\s"',}]+/giu, `Bearer ${REDACTED}`);
-  }
-  if (SECRET_VALUE_PATTERN.test(value)) {
-    SECRET_VALUE_PATTERN.lastIndex = 0;
-    return value.replace(SECRET_VALUE_PATTERN, REDACTED);
-  }
-  SECRET_VALUE_PATTERN.lastIndex = 0;
   if (
     (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
     (trimmed.startsWith("[") && trimmed.endsWith("]"))
   ) {
     try {
-      return JSON.stringify(redactValue(JSON.parse(trimmed), new WeakSet()));
+      return JSON.stringify(redactValue(JSON.parse(trimmed), new WeakSet<object>()));
     } catch {
-      return value;
+      // Not valid JSON: fall through to credential patterns below.
     }
   }
-  return value;
+  let redacted = value;
+  redacted = redacted.replace(BEARER_PATTERN, REDACTED);
+  redacted = redacted.replace(BASIC_PATTERN, REDACTED);
+  redacted = redacted.replace(
+    URL_USERINFO_PATTERN,
+    (_match: string, scheme: string) => `${scheme}${REDACTED}@`,
+  );
+  SECRET_VALUE_PATTERN.lastIndex = 0;
+  redacted = redacted.replace(SECRET_VALUE_PATTERN, REDACTED);
+  return redacted;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -60,7 +63,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function redactHeaderMap(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactHeaderMap);
   if (!isRecord(value)) return REDACTED;
-  return Object.fromEntries(Object.keys(value).map((name) => [name, REDACTED]));
+  return Object.fromEntries(Object.keys(value).map((name) => [redactString(name), REDACTED]));
+}
+
+function redactKeyedValue(key: string, nested: unknown, ancestors: WeakSet<object>): unknown {
+  const normalized = normalizeKey(key);
+  if (isSensitiveProviderProtocolKey(key)) return REDACTED;
+  if (normalized === "headers" || normalized === "httpheaders") {
+    return redactHeaderMap(nested);
+  }
+  if (normalized === "env") return redactEnvMap(nested, ancestors);
+  return redactValue(nested, ancestors);
 }
 
 function redactEnvMap(value: unknown, ancestors: WeakSet<object>): unknown {
@@ -72,7 +85,7 @@ function redactEnvMap(value: unknown, ancestors: WeakSet<object>): unknown {
     return Object.fromEntries(
       Object.entries(value).map(([name, nested]) => [
         name,
-        isSensitiveProviderProtocolKey(name) ? REDACTED : redactValue(nested, ancestors),
+        redactKeyedValue(name, nested, ancestors),
       ]),
     );
   } finally {
@@ -82,6 +95,26 @@ function redactEnvMap(value: unknown, ancestors: WeakSet<object>): unknown {
 
 function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
   if (typeof value === "string") return redactString(value);
+  if (value instanceof Date) return value;
+  if (value instanceof Error) {
+    if (ancestors.has(value)) return REDACTED;
+    ancestors.add(value);
+    try {
+      const result: Record<string, unknown> = {
+        name: redactString(value.name),
+        message: redactString(value.message),
+      };
+      if (typeof value.stack === "string") result.stack = redactString(value.stack);
+      if ("cause" in value) result.cause = redactValue(Reflect.get(value, "cause"), ancestors);
+      for (const [name, nested] of Object.entries(value)) {
+        if (name === "name" || name === "message" || name === "stack" || name === "cause") continue;
+        result[name] = redactKeyedValue(name, nested, ancestors);
+      }
+      return result;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
   if (Array.isArray(value)) {
     if (ancestors.has(value)) return REDACTED;
     ancestors.add(value);
@@ -91,24 +124,40 @@ function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
       ancestors.delete(value);
     }
   }
+  if (value instanceof Map) {
+    if (ancestors.has(value)) return REDACTED;
+    ancestors.add(value);
+    try {
+      const result = new Map<unknown, unknown>();
+      for (const [key, nested] of value) {
+        result.set(
+          typeof key === "string" ? redactString(key) : redactValue(key, ancestors),
+          typeof key === "string"
+            ? redactKeyedValue(key, nested, ancestors)
+            : redactValue(nested, ancestors),
+        );
+      }
+      return result;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (value instanceof Set) {
+    if (ancestors.has(value)) return REDACTED;
+    ancestors.add(value);
+    try {
+      return new Set([...value].map((entry) => redactValue(entry, ancestors)));
+    } finally {
+      ancestors.delete(value);
+    }
+  }
   if (!isRecord(value)) return value;
   if (ancestors.has(value)) return REDACTED;
   ancestors.add(value);
   try {
-    const result: Record<string, unknown> = {};
-    for (const [key, nested] of Object.entries(value)) {
-      const normalized = normalizeKey(key);
-      if (isSensitiveProviderProtocolKey(key)) {
-        result[key] = REDACTED;
-      } else if (normalized === "headers" || normalized === "httpheaders") {
-        result[key] = redactHeaderMap(nested);
-      } else if (normalized === "env") {
-        result[key] = redactEnvMap(nested, ancestors);
-      } else {
-        result[key] = redactValue(nested, ancestors);
-      }
-    }
-    return result;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nested]) => [key, redactKeyedValue(key, nested, ancestors)]),
+    );
   } finally {
     ancestors.delete(value);
   }

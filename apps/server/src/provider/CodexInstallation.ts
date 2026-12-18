@@ -4,7 +4,7 @@ import {
   type ProviderInstallState,
   type ServerProviderCompatibilityAdvisory,
 } from "@n9tools/contracts";
-import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
+import { cleanProviderChildEnvironment } from "./ProviderChildEnvironment.ts";
 import { cliArchiveTarCommand, parseChecksums } from "@n9tools/shared/cliRelease";
 import { compareSemverVersions } from "@n9tools/shared/semver";
 import * as HostProcess from "@n9tools/shared/HostProcess";
@@ -208,9 +208,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const serviceScope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
-  // Spawns extend process.env, so only an env with the AppImage keys set to undefined removes them.
-  const appImageFreeEnv = stripAppImageRuntimeEnv(environment);
-  const spawnEnv = appImageFreeEnv === environment ? {} : { env: appImageFreeEnv, extendEnv: true };
+  const spawnEnv = { env: cleanProviderChildEnvironment(environment), extendEnv: false };
   const arch = yield* HostProcess.Architecture;
   const asset =
     options.releaseAsset === undefined
@@ -490,9 +488,10 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     command: string,
     args: ReadonlyArray<string>,
   ) {
-    const resolved = yield* resolveSpawnCommand(command, args).pipe(
-      Effect.provideService(HostProcess.Platform, platform),
-    );
+    const resolved = yield* resolveSpawnCommand(command, args, {
+      env: spawnEnv.env,
+      extendEnv: false,
+    }).pipe(Effect.provideService(HostProcess.Platform, platform));
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, { ...spawnEnv, shell: resolved.shell }),
     );

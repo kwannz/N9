@@ -7,6 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 const DEFAULT_LEASE_TTL_MS = 30_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 10_000;
@@ -209,12 +210,12 @@ export const acquireManagedRuntimeLease = Effect.fn("ManagedRuntimeLeases.acquir
           cause,
         }),
     });
-    const heartbeat = yield* Effect.forkDetach(
-      Effect.gen(function* () {
-        while (true) {
-          yield* Effect.sleep(Duration.millis(heartbeatIntervalMs));
-          const effectUpdatedAt = yield* Clock.currentTimeMillis;
-          const updatedAt = wallClockNow();
+    const writeGate = yield* Semaphore.make(1);
+    let released = false;
+    const refreshLease = (updatedAt: number, effectUpdatedAt: number) =>
+      writeGate.withPermit(
+        Effect.gen(function* () {
+          if (released) return;
           yield* Effect.tryPromise({
             try: () =>
               writeLeaseFile(filePath, {
@@ -233,12 +234,26 @@ export const acquireManagedRuntimeLease = Effect.fn("ManagedRuntimeLeases.acquir
                 cause,
               }),
           }).pipe(Effect.ignore);
+        }),
+      );
+    const heartbeat = yield* Effect.forkDetach(
+      Effect.gen(function* () {
+        while (true) {
+          yield* Effect.sleep(Duration.millis(heartbeatIntervalMs));
+          const effectUpdatedAt = yield* Clock.currentTimeMillis;
+          const updatedAt = wallClockNow();
+          yield* refreshLease(updatedAt, effectUpdatedAt);
         }
       }),
     );
     const release = Effect.gen(function* () {
-      yield* Fiber.interrupt(heartbeat);
-      yield* Effect.promise(() => NodeFSP.unlink(filePath).catch(() => undefined));
+      released = true;
+      yield* writeGate.withPermit(
+        Effect.gen(function* () {
+          yield* Fiber.interrupt(heartbeat);
+          yield* Effect.promise(() => NodeFSP.unlink(filePath).catch(() => undefined));
+        }),
+      );
     }).pipe(Effect.uninterruptible);
     return { filePath, directory, release } satisfies ManagedRuntimeLease;
   },
