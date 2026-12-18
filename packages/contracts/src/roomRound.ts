@@ -1,0 +1,34 @@
+// 职责：定义 Wave 1 group-engine 轮次模式、主持人裁决与只读隔离会话策略契约。
+// 边界：纯 Schema 定义，不依赖数据库或运行时服务。
+// 不变量：IsolatedReadOnlyPolicy 强制 mcpAllowed 为字面量 false，结构性阻断隔离回合访问 MCP。
+import * as Schema from "effect/Schema";
+
+import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { RoomMemberInstanceId } from "./roomAccess.ts";
+
+export const RoomGroupEngineMode = Schema.Literals(["free_form", "moderated", "round_robin"]);
+export type RoomGroupEngineMode = typeof RoomGroupEngineMode.Type;
+
+export const ModeratorDecision = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("next_speaker"),
+    instanceId: RoomMemberInstanceId,
+    instruction: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("conclude"),
+    summary: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("needs_user"),
+    question: Schema.String,
+  }),
+]);
+export type ModeratorDecision = typeof ModeratorDecision.Type;
+
+export const IsolatedReadOnlyPolicy = Schema.Struct({
+  mode: Schema.Literals(["reply_only", "read_only_scoped"]),
+  mcpAllowed: Schema.Literal(false),
+  allowedReadRoots: Schema.Array(TrimmedNonEmptyString),
+});
+export type IsolatedReadOnlyPolicy = typeof IsolatedReadOnlyPolicy.Type;

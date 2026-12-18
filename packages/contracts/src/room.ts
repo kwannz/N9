@@ -14,9 +14,11 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { BotTemplateId } from "./botTemplate.ts";
 import type { OrchestrationMessageContext } from "./composerContext.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import { RoomMemberInstanceId } from "./roomAccess.ts";
 
 const entityId = <Brand extends string>(brand: Parameters<typeof Schema.brand<Brand>>[0]) =>
   TrimmedNonEmptyString.pipe(Schema.brand<Brand>(brand));
@@ -40,6 +42,15 @@ export type RoomMemberKind = typeof RoomMemberKind.Type;
 
 export const RoomMessageAuthor = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("human"), name: TrimmedNonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("bot"),
+    instanceId: RoomMemberInstanceId,
+    templateId: BotTemplateId,
+    name: TrimmedNonEmptyString,
+    legacyBotId: Schema.optional(BotId),
+    /** Retained optional during pre-cutover so legacy readers accessing `author.botId` stay type-safe. */
+    botId: Schema.optional(BotId),
+  }),
   Schema.Struct({ kind: Schema.Literal("bot"), botId: BotId, name: TrimmedNonEmptyString }),
 ]);
 export type RoomMessageAuthor = typeof RoomMessageAuthor.Type;

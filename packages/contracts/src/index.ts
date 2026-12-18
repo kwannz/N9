@@ -50,6 +50,8 @@ export * from "./orchestrationV2.ts";
 export * from "./room.ts";
 export * from "./botTemplate.ts";
 export * from "./roomAccess.ts";
+export * from "./roomInstance.ts";
+export * from "./roomRound.ts";
 export * from "./guestShare.ts";
 export * from "./guestStream.ts";
 export * from "./applicationEvent.ts";

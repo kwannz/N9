@@ -203,6 +203,13 @@ import {
   threadsStartingWork,
 } from "./DispatchModeLimit.ts";
 import {
+  evaluateRoomThreadAccessPolicy,
+  isPathWithinRoot,
+  resolveThreadAccessOrUnmanaged,
+  ThreadAccessPolicyPort,
+  type ThreadAccessResolution,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
+import {
   applyToProjection,
   emptyProjection,
   isSnoozed,
@@ -2836,6 +2843,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (isRuntimeModeAbove(projection.thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
         return;
       }
+      const queuedThreadAccess = yield* resolveThreadAccessOrUnmanaged(projection.thread.id);
+      const queuedPolicy = evaluateRoomThreadAccessPolicy({
+        access: queuedThreadAccess,
+        threadId: projection.thread.id,
+        projectId: projection.thread.projectId,
+        managedMaxRuntimeMode: runtimeModeCeiling?.maxRuntimeMode,
+        managedOrganization: runtimeModeCeiling?.organization,
+      });
+      if (queuedPolicy.kind === "denied") {
+        return;
+      }
+      if (
+        queuedPolicy.kind === "allowed" &&
+        isRuntimeModeAbove(projection.thread.runtimeMode, queuedPolicy.maxRuntimeMode)
+      ) {
+        return;
+      }
       // Failed worktree creation would run queued work in the project checkout; wait for the user.
       const failedRun = latestExecutedRun(projection.runs);
       const endedRunId = options?.latestRunEnded === true ? failedRun?.id : options?.endedRunId;
@@ -5249,6 +5273,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
+    const assertRoomWorktreePathAllowed = Effect.fn("Orchestrator.assertRoomWorktreePathAllowed")(
+      function* (
+        access: ThreadAccessResolution,
+        targetProjectId: ProjectId,
+        targetWorktreePath: string | null,
+        reject: (cause: string) => OrchestratorDispatchError,
+      ) {
+        if (access.kind !== "active_room_member" || targetWorktreePath === null) return;
+        if (access.isScratchZeroFolder) {
+          if (
+            access.scratchDir === undefined ||
+            !isPathWithinRoot(targetWorktreePath, access.scratchDir)
+          ) {
+            return yield* reject(
+              `Thread ${command.threadId} worktreePath '${targetWorktreePath}' escapes its isolated scratch root.`,
+            );
+          }
+          return;
+        }
+        if (!access.allowedFolders.has(targetProjectId)) {
+          return yield* reject(
+            `Thread ${command.threadId} is not authorized to access project ${targetProjectId}.`,
+          );
+        }
+        const project = yield* projects
+          .get(targetProjectId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isNone(project) ||
+          !isPathWithinRoot(targetWorktreePath, project.value.workspaceRoot)
+        ) {
+          return yield* reject(
+            `Thread ${command.threadId} worktreePath '${targetWorktreePath}' escapes authorized project ${targetProjectId}.`,
+          );
+        }
+      },
+    );
+
+    if (command.type === "thread.metadata.update" && command.worktreePath !== undefined) {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      const metadataAccess = yield* resolveThreadAccessOrUnmanaged(command.threadId);
+      const metadataPolicy = evaluateRoomThreadAccessPolicy({
+        access: metadataAccess,
+        threadId: command.threadId,
+        projectId: thread.projectId,
+        managedMaxRuntimeMode: runtimeModeCeiling?.maxRuntimeMode,
+        managedOrganization: runtimeModeCeiling?.organization,
+      });
+      if (metadataPolicy.kind === "denied") {
+        return yield* reject(metadataPolicy.message);
+      }
+      yield* assertRoomWorktreePathAllowed(
+        metadataAccess,
+        thread.projectId,
+        command.worktreePath,
+        reject,
+      );
+    }
+
     let workspaceChanged = false;
     if (command.type === "thread.workspace.move") {
       yield* refuseMovedThread(command, thread.handoff);
@@ -5258,6 +5346,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause,
         });
+      const moveAccess = yield* resolveThreadAccessOrUnmanaged(command.threadId);
+      if (moveAccess.kind === "tombstoned") {
+        return yield* reject(
+          `Thread ${command.threadId} belongs to removed room member ${moveAccess.instanceId} and cannot move workspaces.`,
+        );
+      }
+      if (moveAccess.kind === "active_room_member") {
+        if (moveAccess.isScratchZeroFolder || !moveAccess.allowedFolders.has(command.projectId)) {
+          return yield* reject(
+            `Thread ${command.threadId} is bound to room ${moveAccess.roomId} and is not allowed to move to project ${command.projectId}.`,
+          );
+        }
+        yield* assertRoomWorktreePathAllowed(
+          moveAccess,
+          command.projectId,
+          command.worktreePath,
+          reject,
+        );
+      }
       if (
         thread.projectId !== command.expectedProjectId ||
         thread.worktreePath !== command.expectedWorktreePath
@@ -6765,23 +6872,99 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
   ) {
-    if (runtimeModeCeiling === undefined) return;
+    const accessPort = yield* ThreadAccessPolicyPort;
+    if (runtimeModeCeiling === undefined && accessPort === undefined) return;
+
     const runtimeModes = new Map<ThreadId, RuntimeMode>();
     for (const threadId of threadsStartingWork(events)) {
       const thread = yield* findThread(threadId);
       if (thread !== null) runtimeModes.set(threadId, thread.runtimeMode);
     }
-    const refusal = runtimeModeCeilingRefusal(
-      runtimeModeCeiling.maxRuntimeMode,
-      events,
-      runtimeModes,
-    );
-    if (refusal === undefined) return;
-    return yield* new OrchestratorRuntimeModeAboveCeilingError({
-      commandId: command.commandId,
-      ...refusal,
-      ...runtimeModeCeiling,
-    });
+
+    if (runtimeModeCeiling !== undefined) {
+      const refusal = runtimeModeCeilingRefusal(
+        runtimeModeCeiling.maxRuntimeMode,
+        events,
+        runtimeModes,
+      );
+      if (refusal !== undefined) {
+        return yield* new OrchestratorRuntimeModeAboveCeilingError({
+          commandId: command.commandId,
+          ...refusal,
+          ...runtimeModeCeiling,
+        });
+      }
+    }
+
+    if (accessPort === undefined) return;
+
+    const eventsByThread = new Map<ThreadId, Array<OrchestrationV2DomainEvent>>();
+    for (const event of events) {
+      const bucket = eventsByThread.get(event.threadId);
+      if (bucket === undefined) eventsByThread.set(event.threadId, [event]);
+      else bucket.push(event);
+    }
+
+    for (const [threadId, threadEvents] of eventsByThread) {
+      const access = yield* accessPort.resolveThreadAccess(threadId);
+      if (access.kind === "unmanaged") continue;
+      const existingThread = yield* findThread(threadId);
+      const createdEvent = threadEvents.find(
+        (
+          event,
+        ): event is Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }> =>
+          event.type === "thread.created",
+      );
+      const projectId = createdEvent?.payload.projectId ?? existingThread?.projectId;
+      if (projectId === undefined) {
+        if (access.kind === "tombstoned") {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${threadId} belongs to removed room member ${access.instanceId}.`,
+          });
+        }
+        continue;
+      }
+
+      const evaluated = evaluateRoomThreadAccessPolicy({
+        access,
+        threadId,
+        projectId,
+        managedMaxRuntimeMode: runtimeModeCeiling?.maxRuntimeMode,
+        managedOrganization: runtimeModeCeiling?.organization,
+      });
+
+      const blocksDenied = threadEvents.some(
+        (event) =>
+          event.type === "run.created" ||
+          event.type === "run-attempt.created" ||
+          event.type === "thread.runtime-mode-updated" ||
+          event.type === "thread.created",
+      );
+      if (evaluated.kind === "denied" && blocksDenied) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: evaluated.message,
+        });
+      }
+      if (evaluated.kind === "allowed") {
+        const refusal = runtimeModeCeilingRefusal(
+          evaluated.maxRuntimeMode,
+          threadEvents,
+          runtimeModes,
+        );
+        if (refusal !== undefined) {
+          return yield* new OrchestratorRuntimeModeAboveCeilingError({
+            commandId: command.commandId,
+            ...refusal,
+            maxRuntimeMode: evaluated.maxRuntimeMode,
+            organization: evaluated.organization,
+          });
+        }
+      }
+    }
   });
 
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
@@ -6815,6 +6998,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     // Read under the source's lock; validate the modes copied here, not an earlier read.
     yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, sourceProjection.thread);
+    const forkSourceAccess = yield* resolveThreadAccessOrUnmanaged(command.sourceThreadId);
+    const forkPolicy = evaluateRoomThreadAccessPolicy({
+      access: forkSourceAccess,
+      threadId: command.sourceThreadId,
+      projectId: sourceProjection.thread.projectId,
+      managedMaxRuntimeMode: runtimeModeCeiling?.maxRuntimeMode,
+      managedOrganization: runtimeModeCeiling?.organization,
+    });
+    if (forkPolicy.kind === "denied") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: forkPolicy.message,
+      });
+    }
+    if (
+      forkPolicy.kind === "allowed" &&
+      isRuntimeModeAbove(sourceProjection.thread.runtimeMode, forkPolicy.maxRuntimeMode)
+    ) {
+      return yield* new OrchestratorRuntimeModeAboveCeilingError({
+        commandId: command.commandId,
+        threadId: command.targetThreadId,
+        refused: "mode",
+        runtimeMode: sourceProjection.thread.runtimeMode,
+        maxRuntimeMode: forkPolicy.maxRuntimeMode,
+        organization: forkPolicy.organization,
+      });
+    }
     if (sourceProjection.thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -7491,9 +7702,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.command.threadId,
         turnStartedModes(input.projection.attempts, targetRun),
       );
-      if (runtimeModeCeiling !== undefined) {
+      const steerAccess = yield* resolveThreadAccessOrUnmanaged(input.command.threadId);
+      const steerPolicy = evaluateRoomThreadAccessPolicy({
+        access: steerAccess,
+        threadId: input.command.threadId,
+        projectId: input.projection.thread.projectId,
+        managedMaxRuntimeMode: runtimeModeCeiling?.maxRuntimeMode,
+        managedOrganization: runtimeModeCeiling?.organization,
+      });
+      if (steerPolicy.kind === "denied") {
+        return yield* new OrchestratorDispatchError({
+          commandId: input.command.commandId,
+          commandType: input.command.type,
+          cause: steerPolicy.message,
+        });
+      }
+      if (steerPolicy.maxRuntimeMode !== undefined && steerPolicy.organization !== undefined) {
         const ceilingRefusal = runtimeModeCeilingRefusalForSteer(
-          runtimeModeCeiling.maxRuntimeMode,
+          steerPolicy.maxRuntimeMode,
           input.command.threadId,
           input.projection.thread.runtimeMode,
           turnStartedModes(input.projection.attempts, targetRun).runtimeMode,
@@ -7502,7 +7728,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorRuntimeModeAboveCeilingError({
             commandId: input.command.commandId,
             ...ceilingRefusal,
-            ...runtimeModeCeiling,
+            maxRuntimeMode: steerPolicy.maxRuntimeMode,
+            organization: steerPolicy.organization,
           });
         }
       }

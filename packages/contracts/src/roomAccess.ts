@@ -11,8 +11,13 @@ import {
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
-import { IsoDateTime, NonNegativeInt, ProjectId } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BOT_TEMPLATE_WS_METHODS } from "./botTemplate.ts";
+
+export const RoomMemberInstanceId = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^rmi:[^\s]+$/u),
+).pipe(Schema.brand("RoomMemberInstanceId"));
+export type RoomMemberInstanceId = typeof RoomMemberInstanceId.Type;
 
 export const RoomFolderAccessMode = Schema.Literals(["read-only", "read-write"]);
 export type RoomFolderAccessMode = typeof RoomFolderAccessMode.Type;
