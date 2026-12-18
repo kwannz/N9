@@ -19,6 +19,7 @@ import * as NodeOS from "node:os";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
@@ -104,12 +105,29 @@ const layerDesktopEnvironment = Layer.unwrap(
     );
     const platform = yield* HostProcess.Platform;
     const processArch = yield* HostProcess.Architecture;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // Unpackaged runs load dist-electron/main.cjs, so Electron cannot see apps/desktop/package.json.
+    const parentPackageVersion = metadata.isPackaged
+      ? undefined
+      : yield* fileSystem.readFileString(path.join(metadata.appPath, "..", "package.json")).pipe(
+          Effect.map((text) => {
+            const version: unknown = JSON.parse(text).version;
+            return typeof version === "string" && version !== "" ? version : undefined;
+          }),
+          Effect.orElseSucceed(() => undefined),
+        );
     return DesktopEnvironment.layer({
       dirname: __dirname,
       homeDirectory: NodeOS.homedir(),
       platform,
       processArch,
       ...metadata,
+      appVersion: ElectronApp.resolveAppVersion({
+        reported: metadata.appVersion,
+        isPackaged: metadata.isPackaged,
+        parentPackageVersion,
+      }),
     });
   }),
 );

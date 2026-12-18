@@ -29,4 +29,32 @@ describe("ElectronApp", () => {
     assert.strictEqual(ElectronApp.toSystemLocaleTag("en_US@rg=nlzzzz"), "en-NL");
     assert.strictEqual(ElectronApp.toSystemLocaleTag("en-GB", "h23"), "en-GB-u-hc-h23");
   });
+
+  it("reports the app's own version, not Electron's, when run unpackaged from dist-electron", () => {
+    // Measured: `electron dist-electron/main.cjs` gives getAppPath() = dist-electron and getVersion() = "45.7.0".
+    assert.strictEqual(
+      ElectronApp.resolveAppVersion({
+        reported: "45.7.0",
+        isPackaged: false,
+        parentPackageVersion: "0.3.0",
+      }),
+      "0.3.0",
+    );
+    assert.strictEqual(
+      ElectronApp.resolveAppVersion({
+        reported: "0.3.2",
+        isPackaged: true,
+        parentPackageVersion: "0.3.0",
+      }),
+      "0.3.2",
+    );
+    assert.strictEqual(
+      ElectronApp.resolveAppVersion({
+        reported: "45.7.0",
+        isPackaged: false,
+        parentPackageVersion: undefined,
+      }),
+      "45.7.0",
+    );
+  });
 });
