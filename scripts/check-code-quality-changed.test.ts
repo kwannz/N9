@@ -1091,4 +1091,310 @@ describe("check:code-quality:changed", () => {
       "3:explicit-any",
     ]);
   });
+
+  // R4 P1: explicit-any regression coverage (angle assertions, definite assignment, member access, mapped/template types, conditional branches).
+  it("detects R4 explicit-any regressions and ignores value-position identifiers", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const badLines = [
+      "export const angleIdent = <any>foo;",
+      "export const angleMember = <any>foo.bar;",
+      "export const angleCall = <any>foo();",
+      "export const angleAdd = <any>foo + 1;",
+      "export let definiteLet!: any;",
+      "export var definiteVar!: any;",
+      "export class DefiniteField { private value!: any; }",
+      "export const asMember = foo as any",
+      "  .bar;",
+      "export type Mapped = { [K in any]: K };",
+      "export type TemplateType = `${any}`;",
+      "export type CondUnion<U> = U extends string ? Foo | any : number;",
+      "export type CondArrow<U> = U extends string ? () => any : number;",
+      "export type CondKeyof<U> = U extends string ? keyof any : number;",
+      "export type CondGeneric<U> = U extends string ? Record<string, number> : any;",
+      "export function blockDefinite() { let blockLet!: any; }",
+      "export type CondIntersection<U> = U extends string ? Foo & any : number;",
+    ];
+    const badResult = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r4-any-regressions.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: badLines.map((text, idx) => ({ line: idx + 1, text })),
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/r4-any-regressions.ts", badLines.join("\n")]]),
+      config,
+    });
+    expect(badResult.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:explicit-any",
+      "2:explicit-any",
+      "3:explicit-any",
+      "4:explicit-any",
+      "5:explicit-any",
+      "6:explicit-any",
+      "7:explicit-any",
+      "8:explicit-any",
+      "10:explicit-any",
+      "11:explicit-any",
+      "12:explicit-any",
+      "13:explicit-any",
+      "14:explicit-any",
+      "15:explicit-any",
+      "16:explicit-any",
+      "17:explicit-any",
+    ]);
+
+    const safeLines = [
+      "const any = 1;",
+      "export const cmpNum = a < any > 0;",
+      "export const cmpIdent = a < any > b;",
+      "export const cmpArray = a < any > [b][0];",
+      "export const computed = { [key]: any };",
+      "export const computedArray = { [key]: [any] };",
+      "export const computedObject = { [key]: { a: any } };",
+      "const { [key]: any } = source;",
+      "export const keyofCall = keyof(any);",
+      "export const asCall = as(any);",
+      "export const satisfiesCall = satisfies(any);",
+      "export const valueTernaryGeneric = cond ? foo<A, B>() : any;",
+      "export const valueTemplate = `${any}`;",
+      "for (const key in any) {}",
+      "export const inValue = key in any;",
+      "const foo = 1",
+      "!/as any/.test(x);",
+    ];
+    const safeResult = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r4-any-safe.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: safeLines.map((text, idx) => ({ line: idx + 1, text })),
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/r4-any-safe.ts", safeLines.join("\n")]]),
+      config,
+    });
+    expect(safeResult.ok).toBe(true);
+    expect(safeResult.violations).toEqual([]);
+  });
+
+  // R4 P1: decorated directives and lexer/strip boundaries.
+  it("catches decorated directive variants and keeps lexer state synchronized", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const lines = [
+      "/// * @ts-ignore",
+      "/*** * @ts-ignore */",
+      "/** @ts-expect-error */",
+      "// @ts-expect-error * ",
+      "// @ts-expect-error */",
+      "/** @ts-expect-error ** */",
+      "const prev = 1",
+      '!/["]/.test(s); // @ts-ignore',
+      "class C { #if = 1; #of = 2; #default = 3; m() { return this.#default / 2; } }",
+      "// @ts-ignore",
+      "function(){}! / 2; // @ts-ignore",
+      "const ok = a</as any/.test(x);",
+      "of! / 2; // @ts-ignore",
+      "const div = {a: 1}! / 2; // @ts-ignore",
+      "class {}! / 2; // @ts-ignore",
+      'const quote = a</["]/.test(x); // @ts-ignore',
+    ];
+    const result = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r4-lexer.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/r4-lexer.ts", lines.join("\n")]]),
+      config,
+    });
+    expect(result.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:banned-suppression-directive",
+      "2:banned-suppression-directive",
+      "3:unreasoned-suppression-directive",
+      "4:unreasoned-suppression-directive",
+      "5:unreasoned-suppression-directive",
+      "6:unreasoned-suppression-directive",
+      "8:banned-suppression-directive",
+      "10:banned-suppression-directive",
+      "11:banned-suppression-directive",
+      "13:banned-suppression-directive",
+      "14:banned-suppression-directive",
+      "15:banned-suppression-directive",
+      "16:banned-suppression-directive",
+    ]);
+  });
+
+  it("handles compound decorated directives, TSX JSX text/tags, and line terminators", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluateLines = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      });
+    };
+
+    const compound = evaluateLines("src/r4-compound.ts", [
+      "/// * @ts-ignore",
+      "// @ts-expect-error",
+    ]);
+    expect(compound.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:banned-suppression-directive",
+      "2:unreasoned-suppression-directive",
+    ]);
+
+    const tsxSafe = evaluateLines("src/r4-safe.tsx", [
+      "export const prose = <p>acts as any, really</p>;",
+      "export const multiline = (",
+      "  <p>",
+      "    acts as any",
+      "    user",
+      "  </p>",
+      ");",
+      "export const bracket = <p>any[]</p>;",
+      "export const tagParen = <any>(foo)</any>;",
+      "export const tagText = <any>foo</any>;",
+      "export const selfClosing = <any />;",
+      "export const nested = <div><any /></div>;",
+      "export const expr = <p>{any}</p>;",
+    ]);
+    expect(tsxSafe.violations).toEqual([]);
+
+    const defaultTsx = evaluateLines("src/r4-default.tsx", [
+      "const el = <Switch default />; // @ts-ignore",
+    ]);
+    expect(defaultTsx.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:banned-suppression-directive",
+    ]);
+
+    const crlf = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r4-crlf.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: [
+                { line: 1, text: "const a = 1;" },
+                { line: 2, text: "// @ts-ignore" },
+                { line: 3, text: "const b = 2;" },
+              ],
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/r4-crlf.ts", "const a = 1;\r\n// @ts-ignore\r\nconst b = 2;"]]),
+      config,
+    });
+    expect(crlf.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "2:banned-suppression-directive",
+    ]);
+
+    const u2028 = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r4-u2028.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: [
+                { line: 1, text: "const a = 1;" },
+                { line: 2, text: "// @ts-ignore" },
+                { line: 3, text: "const b = 2;" },
+              ],
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([
+        ["src/r4-u2028.ts", "const a = 1;\u2028// @ts-ignore\u2028const b = 2;"],
+      ]),
+      config,
+    });
+    expect(u2028.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "2:banned-suppression-directive",
+    ]);
+
+    const u2029 = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r4-u2029.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: [
+                { line: 1, text: "const a = 1;" },
+                { line: 2, text: "// @ts-ignore" },
+                { line: 3, text: "const b = 2;" },
+              ],
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([
+        ["src/r4-u2029.ts", "const a = 1;\u2029// @ts-ignore\u2029const b = 2;"],
+      ]),
+      config,
+    });
+    expect(u2029.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "2:banned-suppression-directive",
+    ]);
+  });
+
+  it("resolves plugins arrays with variables, spread, shorthand, and templates, and fails closed otherwise", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r4-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      write(
+        [
+          'const shared = ["eslint"];',
+          'const extra = "typescript";',
+          "const literal = `react`;",
+          "const plugins = [...shared, extra, literal];",
+          "export default { lint: { plugins } };",
+        ].join("\n"),
+      );
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint", "react", "typescript"]);
+
+      for (const fixture of [
+        'import shared from "./plugins";\nexport default { lint: { plugins: [...shared] } };',
+        "export default { lint: { plugins: [unknownPlugin] } };",
+        'const name = "eslint";\nexport default { lint: { plugins: [`${name}`] } };',
+        "export default { lint: { plugins: getPlugins() } };",
+        'export default { lint: { plugins: "eslint" } };',
+      ]) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

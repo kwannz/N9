@@ -1347,3 +1347,48 @@ it("rejects option-injected --base values such as --base=--octopus fail-closed",
   );
   expect(nonexistent.status, nonexistent.stdout + nonexistent.stderr).toBe(1);
 });
+
+// R4: lexer/strip boundaries (ASI unary !, expression-closing }, contextual of, private names, regex </ guard, line terminators).
+it("keeps lexer and comment stripping synchronized on R4 boundaries", () => {
+  const sample = [
+    "const foo = 1",
+    '!/as any/.test(x); // import "./fake-asi";',
+    'import "./real-1";',
+    "const prev = 1",
+    '!/["]/.test(s); // import "./fake-bang";',
+    'import "./real-2";',
+    'const div = {a: 1}! / 2; // import "./fake-div";',
+    'function(){}! / 2; // import "./fake-func";',
+    'class {}! / 2; // import "./fake-class";',
+    'of! / 2; // import "./fake-of";',
+    'const spread = [.../["]/.test(s)]; // import "./fake-spread";',
+    'class C { #if = 1; #of = 2; #default = 3; m() { return this.#default / 2; } } // import "./fake-private";',
+    'import "./real-3";',
+  ].join("\n");
+  const specs = extractModuleSpecifiers(sample);
+  expect(specs).toContain("./real-1");
+  expect(specs).toContain("./real-2");
+  expect(specs).toContain("./real-3");
+  expect(specs).not.toContain("./fake-asi");
+  expect(specs).not.toContain("./fake-bang");
+  expect(specs).not.toContain("./fake-div");
+  expect(specs).not.toContain("./fake-func");
+  expect(specs).not.toContain("./fake-class");
+  expect(specs).not.toContain("./fake-of");
+  expect(specs).not.toContain("./fake-spread");
+  expect(specs).not.toContain("./fake-private");
+
+  const tsxDefault =
+    'const el = <Switch default />; // import "./fake-default";\nimport "./real-tsx";';
+  expect(extractModuleSpecifiers(tsxDefault, true)).toEqual(["./real-tsx"]);
+
+  const ltComparison = 'const ok = a</["]/.test(x); // import "./fake-lt";\nimport "./real-lt";';
+  expect(extractModuleSpecifiers(ltComparison, false)).toEqual(["./real-lt"]);
+
+  const crlf = 'const a = 1; // import "./fake-crlf";\r\nimport "./real-crlf";';
+  expect(extractModuleSpecifiers(crlf)).toEqual(["./real-crlf"]);
+  const u2028 = 'const a = 1; // import "./fake-u2028";\u2028import "./real-u2028";';
+  expect(extractModuleSpecifiers(u2028)).toEqual(["./real-u2028"]);
+  const u2029 = 'const a = 1; // import "./fake-u2029";\u2029import "./real-u2029";';
+  expect(extractModuleSpecifiers(u2029)).toEqual(["./real-u2029"]);
+});

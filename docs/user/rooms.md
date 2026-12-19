@@ -17,7 +17,7 @@ A room can mount zero, one, or many project folders, each with its own access mo
 
 - **Chat-only rooms (zero folders).** A room does not need a project folder. With no folders mounted, members run in isolated per-thread scratch directories with read-only workspace restrictions and cannot access host projects.
 - **Mounting and access modes.** Mount folders when creating the room or later from **Folders** in the **Context** panel. Each mounted folder is either **Read-only** or **Read-write**, and you can change that access mode at any time. Narrowing a folder to **Read-only** immediately clamps member runs and MCP access for that folder.
-- **Removing folders.** Removal is refused while work for that folder is still queued: stop the room or wait for active work to finish first. Removing a folder detaches and tombstones the old folder thread bindings while leaving the existing threads intact as ordinary threads; mounting that folder again starts a new thread on later deliveries instead of reconnecting old threads.
+- **Removing folders.** Removal is refused while work for that folder is still queued: stop the room or wait for active work to finish first. Removing a folder detaches its thread bindings, records the old folder threads as tombstoned in `room_deleted_tombstoned_threads`, and stops active work for that folder; the old threads remain as history, but the room access policy rejects running new turns on them. Mounting that folder again starts a new thread on later deliveries instead of reconnecting the old threads.
 - **Home folder lock.** Any room created with one or more folders (whether standalone via **New room**, summoned from a thread, or migrated) binds a host thread and locks its primary Home folder so it cannot be removed. Only a chat-only room created with zero folders has no bound host thread, so folders mounted onto it later can all be removed to return it to zero folders.
 - **Per-folder threads.** A bot picks which mounted folder to work in on each request or handoff, and reuses one thread per folder. In a multi-folder room, the member list shows where each bot works and lets you open its thread in each folder.
 
@@ -82,7 +82,7 @@ Heartbeats, router proposals (bot-proposed pins), and questions with a deadline 
 
 - **Restore** returns an archived room to the active list in a stopped state until you choose **Resume** or reply.
 - Summoning a bot with `@` from a host-bound room's thread restores and resumes the room automatically.
-- **Delete**, available on an archived room, stops any remaining runs and removes the room and its timeline permanently. Existing user and bot threads remain as ordinary threads.
+- **Delete**, available on an archived room, stops any remaining runs and removes the room and its timeline permanently. Existing user and bot threads remain as history, but they are marked tombstoned in `room_deleted_tombstoned_threads`, the room access policy denies running turns on them, and their thread IDs cannot be bound to a room again.
 
 ## Status posts
 
@@ -117,7 +117,7 @@ Choose **Context** in the room header to inspect and manage room state beside th
 - **Source.** Expand a conclusion or open question to inspect its excerpt and jump to **Open source message** in the timeline or member thread.
 - **Pinned notes.** A shared room-level board visible to all members. People add and remove pins; in **Router** mode, bots can propose pins from handoffs (router proposals are not available in **Group engine** mode). Count and byte limits appear above the list.
 - **Unfinished work.** Per-member ledger of owed answers, pending questions, and unanswered handoffs derived from routing state.
-- **Member notes.** Server-managed notes isolated to each member instance inside this room (not shared across other rooms). People add, edit, and delete notes directly in the UI rather than having bots propose them through MCP tools. Adding a duplicate note (matching trimmed text) is idempotent and returns the existing note, and the web editor enforces a 2,000-character limit per note.
+- **Member notes.** Server-managed notes stored per member instance inside this room and edited from the member's notes editor in the Context panel. People add, edit, and delete notes directly in the UI rather than having bots propose them through MCP tools. Adding a duplicate note (matching trimmed text) is idempotent and returns the existing note, and the web editor enforces a 2,000-character limit per note. The legacy `rooms.botNotes`, `addBotNote`, `updateBotNote`, and `removeBotNote` RPCs still address notes by `botId` or `noteId` rather than a room and member instance, so they can read or mutate notes across rooms or matching member instances; the member-notes RPCs behind the Context panel are scoped to `(roomId, instanceId)`.
 - **Session rotation.** Use **Rotate session** on a member to start a fresh provider session while keeping the member's pinned template, overrides, unfinished work, pins, and instance notes.
 
 ## Permissions and MCP isolation
