@@ -1392,3 +1392,43 @@ it("keeps lexer and comment stripping synchronized on R4 boundaries", () => {
   const u2029 = 'const a = 1; // import "./fake-u2029";\u2029import "./real-u2029";';
   expect(extractModuleSpecifiers(u2029)).toEqual(["./real-u2029"]);
 });
+
+// R5: helper comment stripping shares declaration/type/arrow brace classification with the quality lexer.
+it("keeps export declarations and statement-closing braces synchronized in extractModuleSpecifiers", () => {
+  const sample = 'export function f() {}\n/["]/.test(s); // import "./fake";\nimport "./real";';
+  expect(extractModuleSpecifiers(sample, false)).toEqual(["./real"]);
+
+  for (const declaration of [
+    "type T = { a: string }",
+    "export const f = () => { const x = 1; }",
+    "export const f = () => {}",
+    "export default class { m() {} }",
+    "export default class {}",
+    "export default function() {}",
+    "export default async function() {}",
+  ]) {
+    const source = `${declaration}\n/["]/.test(s); // import "./fake";\nimport "./real";`;
+    expect(extractModuleSpecifiers(source, false)).toEqual(["./real"]);
+  }
+
+  const objectDivision = 'const x = { a: 1 } / 2; // import "./fake";\nimport "./real";';
+  expect(extractModuleSpecifiers(objectDivision, false)).toEqual(["./real"]);
+
+  for (const sample of [
+    'for (const x of of / 2 / 3) {}\n// import "./fake";\nimport "./real";',
+    'for (let x = of / 2 / 3; x < 10; x++) {}\n// import "./fake";\nimport "./real";',
+    'const z = 1;\n!function f() {} / 1 // import "./fake";\nimport "./real";',
+    '"use strict"\nfunction f() {}\n/["]/.test(s); // import "./fake";\nimport "./real";',
+  ]) {
+    expect(extractModuleSpecifiers(sample, false)).toEqual(["./real"]);
+  }
+
+  for (const sample of [
+    'const el = <div>hi</div> / 2 / 3; // import "./fake";\nimport "./real";',
+    'const el = <Switch default /> / 2 / 3; // import "./fake";\nimport "./real";',
+    'const C = () => <p>it\'s fine</p>; // import "./fake";\nimport "./real";',
+    'const C = () => <p>Press ` key</p>; // import "./fake";\nimport "./real";',
+  ]) {
+    expect(extractModuleSpecifiers(sample, true)).toEqual(["./real"]);
+  }
+});

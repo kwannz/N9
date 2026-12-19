@@ -408,6 +408,19 @@ describe("check:code-quality:changed", () => {
       expect(withBaseFlag.status, withBaseFlag.stdout + withBaseFlag.stderr).toBe(0);
       expect(withBaseFlag.stdout).toContain("check:code-quality:changed: ok");
 
+      // Untracked content is split by physical LF lines; U+2028/U+2029 must not shift line numbers.
+      write("src/untracked-u2028.ts", 'const a = "a\u2028b";\n// @ts-ignore\nconst y: any = 1;\n');
+      const untrackedRun = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-code-quality-changed.ts", "HEAD"],
+        { cwd: temp, encoding: "utf8", env: gitEnv },
+      );
+      expect(untrackedRun.status, untrackedRun.stdout + untrackedRun.stderr).toBe(1);
+      expect(untrackedRun.stdout).toContain(
+        "src/untracked-u2028.ts:2 [banned-suppression-directive]",
+      );
+      expect(untrackedRun.stdout).toContain("src/untracked-u2028.ts:3 [explicit-any]");
+
       const bothRefs = NodeChildProcess.spawnSync(
         process.execPath,
         ["scripts/check-code-quality-changed.ts", "--base", "HEAD", "HEAD"],
@@ -1316,6 +1329,7 @@ describe("check:code-quality:changed", () => {
       "2:banned-suppression-directive",
     ]);
 
+    const u2028Lines = ["const a = 1;\u2028const b = 2;", "// @ts-ignore", "const c = 3;"];
     const u2028 = evaluateChangedCodeQuality({
       fileHunks: new Map([
         [
@@ -1323,24 +1337,19 @@ describe("check:code-quality:changed", () => {
           [
             {
               deletedLines: [],
-              addedLines: [
-                { line: 1, text: "const a = 1;" },
-                { line: 2, text: "// @ts-ignore" },
-                { line: 3, text: "const b = 2;" },
-              ],
+              addedLines: u2028Lines.map((text, idx) => ({ line: idx + 1, text })),
             },
           ],
         ],
       ]),
-      fileContents: new Map([
-        ["src/r4-u2028.ts", "const a = 1;\u2028// @ts-ignore\u2028const b = 2;"],
-      ]),
+      fileContents: new Map([["src/r4-u2028.ts", u2028Lines.join("\n")]]),
       config,
     });
     expect(u2028.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
       "2:banned-suppression-directive",
     ]);
 
+    const u2029Lines = ["const a = 1;\u2029const b = 2;", "// @ts-ignore", "const c = 3;"];
     const u2029 = evaluateChangedCodeQuality({
       fileHunks: new Map([
         [
@@ -1348,23 +1357,168 @@ describe("check:code-quality:changed", () => {
           [
             {
               deletedLines: [],
-              addedLines: [
-                { line: 1, text: "const a = 1;" },
-                { line: 2, text: "// @ts-ignore" },
-                { line: 3, text: "const b = 2;" },
-              ],
+              addedLines: u2029Lines.map((text, idx) => ({ line: idx + 1, text })),
             },
           ],
         ],
       ]),
-      fileContents: new Map([
-        ["src/r4-u2029.ts", "const a = 1;\u2029// @ts-ignore\u2029const b = 2;"],
-      ]),
+      fileContents: new Map([["src/r4-u2029.ts", u2029Lines.join("\n")]]),
       config,
     });
     expect(u2029.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
       "2:banned-suppression-directive",
     ]);
+  });
+
+  // CHECK34-01: parseUnifiedDiffHunks physical lines align with lexer lines across U+2028/U+2029/template terminators.
+  it("aligns parsed diff line numbers with lexer lines containing U+2028/U+2029 line terminators", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluateAdded = (file: string, added: Array<string>) => {
+      const diff = [
+        `diff --git a/${file} b/${file}`,
+        "index 1111111..2222222 100644",
+        `--- a/${file}`,
+        `+++ b/${file}`,
+        `@@ -0,0 +1,${added.length} @@`,
+        ...added.map((line) => `+${line}`),
+      ].join("\n");
+      const hunks = parseUnifiedDiffHunks(diff);
+      const content = added.join("\n") + "\n";
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([[file, hunks]]),
+        fileContents: new Map([[file, content]]),
+        config,
+      });
+    };
+
+    const u2028 = evaluateAdded("src/u2028.ts", ['const a = "a\u2028b";', "// @ts-ignore"]);
+    expect(u2028.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "2:banned-suppression-directive",
+    ]);
+
+    const u2029 = evaluateAdded("src/u2029.ts", ['const a = "a\u2029b";', "// @ts-ignore"]);
+    expect(u2029.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "2:banned-suppression-directive",
+    ]);
+
+    const templateU2028 = evaluateAdded("src/tpl-u2028.ts", [
+      "const t = `a\u2028b`;",
+      "// @ts-ignore",
+      "const y: any = 1;",
+    ]);
+    expect(templateU2028.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "2:banned-suppression-directive",
+      "3:explicit-any",
+    ]);
+  });
+
+  // CHECK34-02 + R5 JSX text: directives inside JSX text are not treated as suppression comments.
+  it("does not scan directives inside JSX text and still catches real ones outside tags", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      });
+    };
+
+    expect(
+      evaluate("src/jsx-text.tsx", ["const C = () => <p>", "  // @ts-ignore", "  text", "</p>;"])
+        .violations,
+    ).toEqual([]);
+
+    expect(
+      evaluate("src/jsx-apostrophe.tsx", [
+        "const C = () => <p>it's fine</p>; // @ts-ignore",
+      ]).violations.map((v) => `${v.line}:${v.rule}`),
+    ).toEqual(["1:banned-suppression-directive"]);
+
+    expect(
+      evaluate("src/jsx-outside.tsx", [
+        "const C = () => <p>it's fine</p>; // @ts-ignore",
+        "const x: any = 1;",
+      ]).violations.map((v) => `${v.line}:${v.rule}`),
+    ).toEqual(["1:banned-suppression-directive", "2:explicit-any"]);
+  });
+
+  // New P2: mapped type +?/-? modifiers and extractNamedBlock lint topLevelOnly/ignorePatterns fail-closed.
+  it("detects any in mapped types with +?/-? modifiers and fails closed on unresolved config", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    for (const line of [
+      "export type M = { [K in any]+?: K };",
+      "export type M = { [K in any]-?: K };",
+      "export type M = { [K in any]?: K };",
+      "export type M = { readonly [K in any]+?: K };",
+      "export type M = { [K in string | any]-?: K };",
+      "export type M = { [K in any as string]+?: K };",
+    ]) {
+      const result = evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            "src/mapped.ts",
+            [
+              {
+                deletedLines: [],
+                addedLines: [{ line: 1, text: line }],
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([["src/mapped.ts", line]]),
+        config,
+      });
+      expect(result.violations.map((v) => `${v.line}:${v.rule}`)).toEqual(["1:explicit-any"]);
+    }
+  });
+
+  it("fails closed on hidden, shadowed, or unparseable ignorePatterns and lint blocks", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r5-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const fixtures = [
+        [
+          'const base = { plugins: ["typescript"] };',
+          'export default { lint: { ...base, rules: { "n9code/require-suppression-reason": "error" } } };',
+        ].join("\n"),
+        ['export default { settings: { lint: { plugins: ["evil"] } } };'].join("\n"),
+        ['const r = /lint: \\{ plugins: \\["evil"\\] \\}/;', "export default {};"].join("\n"),
+        [
+          "import patterns from './patterns';",
+          "export default { lint: { ignorePatterns: [...patterns] } };",
+        ].join("\n"),
+        [
+          "const name = 'gen';",
+          "export default { lint: { ignorePatterns: [`${name}/**`] } };",
+        ].join("\n"),
+        ["export default { lint: { ignorePatterns: ['a' + 'b/**'] } };"].join("\n"),
+      ];
+      for (const fixture of fixtures) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+      }
+
+      const valid = [
+        "const extra = ['dist/**'];",
+        "export default { lint: { ignorePatterns: [...extra, 'gen/**'], plugins: ['typescript'] } };",
+      ].join("\n");
+      write(valid);
+      expect(deriveQualityConfig(temp).lintIgnorePatterns).toEqual(["dist/**", "gen/**"]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
   });
 
   it("resolves plugins arrays with variables, spread, shorthand, and templates, and fails closed otherwise", () => {
@@ -1390,6 +1544,335 @@ describe("check:code-quality:changed", () => {
         "export default { lint: { plugins: getPlugins() } };",
         'export default { lint: { plugins: "eslint" } };',
       ]) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  // R5 P1: closing braces for declarations and type aliases restore regex start.
+  it("stays synchronized across declaration bodies and object literal division", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      });
+    };
+    const violationLabels = (file: string, content: string) =>
+      evaluate(file, content.split("\n")).violations.map((v) => `${v.line}:${v.rule}`);
+
+    expect(
+      violationLabels(
+        "src/r5-brace.ts",
+        "declare const s: string;\ntype T = { a: string }\n/as any/.test(x);",
+      ),
+    ).toEqual([]);
+    expect(
+      violationLabels(
+        "src/r5-brace.ts",
+        "declare const s: string;\nexport const f = () => { const x = 1; }\n/as any/.test(x);",
+      ),
+    ).toEqual([]);
+    expect(
+      violationLabels(
+        "src/r5-brace.ts",
+        "declare const s: string;\nexport default class { m() {} }\n/as any/.test(x);",
+      ),
+    ).toEqual([]);
+    expect(
+      violationLabels(
+        "src/r5-brace.ts",
+        [
+          "declare const s: string;",
+          "export default class {}",
+          '/["]/.test(s); // @ts-ignore',
+        ].join("\n"),
+      ),
+    ).toEqual(["3:banned-suppression-directive"]);
+    expect(
+      violationLabels(
+        "src/r5-brace.ts",
+        'declare const s: string;\nexport default function() {}\n/["]/.test(s); // @ts-expect-error',
+      ),
+    ).toEqual(["3:unreasoned-suppression-directive"]);
+    expect(
+      violationLabels(
+        "src/r5-brace.ts",
+        'declare const s: string;\nexport default async function() {}\n/["]/.test(s); // @ts-ignore',
+      ),
+    ).toEqual(["3:banned-suppression-directive"]);
+    expect(
+      violationLabels(
+        "src/r5-brace.ts",
+        'declare const s: string;\nexport const f = () => {}\n/["]/.test(s); // @ts-ignore',
+      ),
+    ).toEqual(["3:banned-suppression-directive"]);
+    expect(violationLabels("src/r5-brace.ts", "const x = { a: 1 } / 2;")).toEqual([]);
+    expect(violationLabels("src/r5-brace.ts", "const x = { a: 1 } / 2; // @ts-ignore")).toEqual([
+      "1:banned-suppression-directive",
+    ]);
+
+    expect(
+      violationLabels(
+        "src/r5-angle.ts",
+        [
+          "export default <any>foo;",
+          "if (cond) <any>foo;",
+          "if (cond) {}",
+          "<any>foo;",
+          "export const cmpNum = a < any > 0;",
+          "export const cmpIdent = x < any > y;",
+          "export const cmpCall = foo(cond) < any > 0;",
+          "export const cmpObject = ({} < any > 0);",
+        ].join("\n"),
+      ),
+    ).toEqual(["1:explicit-any", "2:explicit-any", "4:explicit-any"]);
+
+    expect(
+      violationLabels(
+        "src/r5-tsx-nested.tsx",
+        [
+          "export const C = () => <Foo>{cond ? <p>acts as any, really</p> : null}</Foo>;",
+          "export const D = () => <Foo>{cond ? <p>any[]</p> : null}</Foo>;",
+          "export const E = () => <Foo>{items.map((x) => <p>any[]</p>)}</Foo>;",
+        ].join("\n"),
+      ),
+    ).toEqual([]);
+    expect(
+      violationLabels(
+        "src/r5-tsx-component.tsx",
+        [
+          "export const a = <Comp<any> x={1} />;",
+          "export const b = <Comp<any> x={any} />;",
+          "export const c = <div><Comp<any> x={1} /></div>;",
+        ].join("\n"),
+      ),
+    ).toEqual(["1:explicit-any", "2:explicit-any", "3:explicit-any"]);
+    expect(
+      violationLabels(
+        "src/r5-tsx-text.tsx",
+        ["export const C = () => <p>Don't</p>; // @ts-expect-error", ""].join("\n"),
+      ),
+    ).toEqual(["1:unreasoned-suppression-directive"]);
+
+    const backtickLines = [
+      "export const C = () => <p>Press ` key</p>;",
+      "// @ts-expect-error",
+      "const y: any = x;",
+    ];
+    expect(violationLabels("src/r5-tsx-text.tsx", backtickLines.join("\n"))).toEqual([
+      "2:unreasoned-suppression-directive",
+      "3:explicit-any",
+    ]);
+  });
+
+  // R5 P2: leading block comment on a code line is not an own-line explanation.
+  it("does not treat a leading block comment on a code line as an explanation", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      });
+    };
+
+    expect(
+      evaluate("src/r5-comment.ts", [
+        "/* unrelated */ const a = 1;",
+        "// @ts-expect-error",
+        "const x = 1;",
+      ]).violations.map((v) => `${v.line}:${v.rule}`),
+    ).toEqual(["2:unreasoned-suppression-directive"]);
+
+    expect(
+      evaluate("src/r5-comment-safe.ts", ["/* reason */", "// @ts-expect-error", "const x = 1;"])
+        .violations,
+    ).toEqual([]);
+  });
+
+  // R5 P2: angle-bracket assertions after default/control headers/blocks; comparisons stay clean.
+  it("detects angle-bracket type assertions in default, control-header, and post-block positions", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluateLines = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      });
+    };
+
+    const assertions = evaluateLines("src/r5-angle.ts", [
+      "export default <any>foo;",
+      "if (cond) <any>foo;",
+      "if (cond) {}",
+      "<any>foo;",
+    ]);
+    expect(assertions.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:explicit-any",
+      "2:explicit-any",
+      "4:explicit-any",
+    ]);
+
+    const comparisons = evaluateLines("src/r5-angle-safe.ts", [
+      "export const cmpNum = a < any > 0;",
+      "export const cmpIdent = x < any > y;",
+      "export const cmpCall = foo(cond) < any > 0;",
+      "export const cmpObject = ({} < any > 0);",
+    ]);
+    expect(comparisons.violations).toEqual([]);
+  });
+
+  // R5 P2: nested JSX inside expression containers, JSX tag type arguments, and JSX text lexing.
+  it("handles TSX nested JSX, component type arguments, and JSX text lexing", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluateLines = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      });
+    };
+
+    const nestedJsxSafe = evaluateLines("src/r5-tsx-nested.tsx", [
+      "export const C = () => <Foo>{cond ? <p>acts as any, really</p> : null}</Foo>;",
+      "export const D = () => <Foo>{cond ? <p>any[]</p> : null}</Foo>;",
+      "export const E = () => <Foo>{items.map((x) => <p>any[]</p>)}</Foo>;",
+      "export const F = () => <Foo>{cond ? <any>x</any> : null}</Foo>;",
+    ]);
+    expect(nestedJsxSafe.violations).toEqual([]);
+
+    const genericComponents = evaluateLines("src/r5-tsx-generic.tsx", [
+      "const a = <Comp<any> x={1} />;",
+      "const b = <Comp<any> x={any} />;",
+      "const c = <div><Comp<any> x={1} /></div>;",
+      "const d = <Comp<string, any> y={1} />;",
+      "const e = <Comp<any> />;",
+      "const f = <Comp<any>>text</Comp>;",
+    ]);
+    expect(genericComponents.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:explicit-any",
+      "2:explicit-any",
+      "3:explicit-any",
+      "4:explicit-any",
+      "5:explicit-any",
+      "6:explicit-any",
+    ]);
+
+    const jsxTextApostrophe = evaluateLines("src/r5-tsx-apostrophe.tsx", [
+      "export const C = () => <p>Don't</p>; // @ts-expect-error",
+    ]);
+    expect(jsxTextApostrophe.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:unreasoned-suppression-directive",
+    ]);
+    expect(
+      evaluateLines("src/r5-jsx-apostrophe.jsx", [
+        "export const C = () => <p>it's fine</p>; // @ts-ignore",
+      ]).violations.map((v) => `${v.line}:${v.rule}`),
+    ).toEqual(["1:banned-suppression-directive"]);
+
+    const jsxTextBacktick = evaluateLines("src/r5-tsx-backtick.tsx", [
+      "export const C = () => <p>Press ` key</p>;",
+      "// @ts-expect-error",
+      "const y: any = x;",
+    ]);
+    expect(jsxTextBacktick.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "2:unreasoned-suppression-directive",
+      "3:explicit-any",
+    ]);
+  });
+
+  // R5 P2: deriveQualityConfig fails closed on spread, mutation, reassignment, shadowing, and duplicate keys.
+  it("fails closed on hidden, mutated, shadowed, or duplicate lint plugin declarations", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r5-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const fixtures = [
+        [
+          'const base = { plugins: ["typescript"] };',
+          'export default { lint: { ...base, rules: { "n9code/require-suppression-reason": "error" } } };',
+        ].join("\n"),
+        [
+          'const plugins = ["eslint"];',
+          'plugins.push("typescript");',
+          "export default { lint: { plugins } };",
+        ].join("\n"),
+        [
+          'let plugins = ["eslint"];',
+          'plugins = ["typescript"];',
+          "export default { lint: { plugins } };",
+        ].join("\n"),
+        [
+          'function f() { const plugins = ["typescript"]; return plugins; }',
+          'const plugins = ["eslint"];',
+          "export default { lint: { plugins } };",
+        ].join("\n"),
+        [
+          'const decoy = "const plugins = [\\"evil\\"];";',
+          'const plugins = ["eslint"];',
+          "export default { lint: { plugins } };",
+        ].join("\n"),
+        [
+          "const decoy = /const plugins = \\['evil'\\];/;",
+          'const plugins = ["eslint"];',
+          "export default { lint: { plugins } };",
+        ].join("\n"),
+        ["{", '  const plugins = ["eslint"];', "}", "export default { lint: { plugins } };"].join(
+          "\n",
+        ),
+        'export default { lint: { plugins: ["eslint"], plugins: getPlugins() } };',
+        'export default { lint: { plugins: ["eslint"], plugins: ["typescript"] } };',
+      ];
+      for (const fixture of fixtures) {
         write(fixture);
         expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
       }

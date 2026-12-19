@@ -805,12 +805,115 @@ interface ParenFrame {
   readonly controlKeyword: string | null;
   readonly isFunctionParams: boolean;
   readonly functionIsExpression: boolean;
+  forOfKeywordSeen: boolean;
 }
 
-type BraceKind = "block" | "expression";
+type BraceKind = "block" | "expression" | "jsxExpr" | "jsxTagExpr";
 
 const isForHeaderFrame = (frame: ParenFrame | undefined): boolean =>
   frame?.controlKeyword === "for" || frame?.controlKeyword === "for-await";
+
+const NON_CONTINUATION_IDENTS = new Set([
+  "typeof",
+  "void",
+  "delete",
+  "new",
+  "await",
+  "yield",
+  "in",
+  "instanceof",
+  "else",
+  "do",
+  "case",
+  "of",
+  "as",
+  "satisfies",
+  "extends",
+]);
+
+const nextSignificantCharAt = (source: string, pos: number): string => {
+  let j = pos;
+  while (j < source.length) {
+    const ch = source[j]!;
+    if (isLineTerminator(ch) || /\s/u.test(ch)) {
+      j += 1;
+      continue;
+    }
+    if (ch === "/" && source[j + 1] === "/") {
+      j += 2;
+      while (j < source.length && !isLineTerminator(source[j]!)) j += 1;
+      continue;
+    }
+    if (ch === "/" && source[j + 1] === "*") {
+      j += 2;
+      while (j < source.length && !(source[j] === "*" && source[j + 1] === "/")) j += 1;
+      j = Math.min(source.length, j + 2);
+      continue;
+    }
+    break;
+  }
+  return source[j] ?? "";
+};
+
+const isAnonymousClassAheadInSource = (source: string, pos: number): boolean => {
+  let j = pos;
+  while (j < source.length) {
+    const ch = source[j]!;
+    if (isLineTerminator(ch) || /\s/u.test(ch)) {
+      j += 1;
+      continue;
+    }
+    if (ch === "/" && source[j + 1] === "/") {
+      j += 2;
+      while (j < source.length && !isLineTerminator(source[j]!)) j += 1;
+      continue;
+    }
+    if (ch === "/" && source[j + 1] === "*") {
+      j += 2;
+      while (j < source.length && !(source[j] === "*" && source[j + 1] === "/")) j += 1;
+      j = Math.min(source.length, j + 2);
+      continue;
+    }
+    break;
+  }
+  if (j >= source.length) return false;
+  if (!isIdentStart(source[j]!)) return true;
+  let k = j;
+  while (k < source.length && isIdentPart(source[k]!)) k += 1;
+  const nextWord = source.slice(j, k);
+  return nextWord === "extends" || nextWord === "implements";
+};
+
+const isClassKeywordAt = (source: string, pos: number): boolean => {
+  const next = nextSignificantCharAt(source, pos);
+  return next !== "" && (isIdentStart(next) || next === "{");
+};
+
+const isFunctionKeywordAt = (source: string, pos: number): boolean => {
+  const next = nextSignificantCharAt(source, pos);
+  return next !== "" && (isIdentStart(next) || next === "(" || next === "*");
+};
+
+const isForOfKeywordToken = (
+  word: string,
+  topParen: ParenFrame | undefined,
+  beforeOf: { readonly kind: "ident" | "punct" | "other"; readonly value: string } | undefined,
+): boolean => {
+  if (word !== "of" || !isForHeaderFrame(topParen) || topParen === undefined) return false;
+  if (topParen.forOfKeywordSeen) return false;
+  if (beforeOf === undefined) return false;
+  const bindingEnd =
+    (beforeOf.kind === "ident" &&
+      beforeOf.value !== "const" &&
+      beforeOf.value !== "let" &&
+      beforeOf.value !== "var") ||
+    beforeOf.value === "]" ||
+    beforeOf.value === "}" ||
+    beforeOf.value === ")";
+  if (!bindingEnd) return false;
+  topParen.forOfKeywordSeen = true;
+  return true;
+};
 
 const tryScanRegexLiteral = (source: string, start: number, isTsx = false): number => {
   // Never treat JSX closing tags (`</Tag>`) as regex literals in TSX files.
@@ -839,10 +942,95 @@ const tryScanRegexLiteral = (source: string, start: number, isTsx = false): numb
   return -1;
 };
 
+const isTsxGenericArrowStart = (source: string, start: number): boolean => {
+  let depth = 1;
+  let braceDepth = 0;
+  let j = start + 1;
+  let sawTypeParamSyntax = false;
+  while (j < source.length) {
+    const ch = source[j]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      j += 1;
+      while (j < source.length) {
+        if (source[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (source[j] === quote) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && source[j + 1] === "/") {
+      j += 2;
+      while (j < source.length && !isLineTerminator(source[j]!)) j += 1;
+      continue;
+    }
+    if (ch === "/" && source[j + 1] === "*") {
+      j += 2;
+      while (j < source.length && !(source[j] === "*" && source[j + 1] === "/")) j += 1;
+      j = Math.min(source.length, j + 2);
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      j += 1;
+      continue;
+    }
+    if (ch === "}") {
+      if (braceDepth > 0) braceDepth -= 1;
+      j += 1;
+      continue;
+    }
+    if (braceDepth === 0) {
+      if (ch === "=" && source[j + 1] === ">") {
+        j += 2;
+        continue;
+      }
+      if (ch === "<") {
+        depth += 1;
+      } else if (ch === ">") {
+        depth -= 1;
+        if (depth === 0) {
+          j += 1;
+          while (j < source.length) {
+            const after = source[j]!;
+            if (isLineTerminator(after) || /\s/u.test(after)) {
+              j += 1;
+              continue;
+            }
+            if (after === "/" && source[j + 1] === "/") {
+              j += 2;
+              while (j < source.length && !isLineTerminator(source[j]!)) j += 1;
+              continue;
+            }
+            if (after === "/" && source[j + 1] === "*") {
+              j += 2;
+              while (j < source.length && !(source[j] === "*" && source[j + 1] === "/")) j += 1;
+              j = Math.min(source.length, j + 2);
+              continue;
+            }
+            break;
+          }
+          return sawTypeParamSyntax && source[j] === "(";
+        }
+      } else if (ch === "," || ch === "=" || (ch === "e" && source.startsWith("extends", j))) {
+        sawTypeParamSyntax = true;
+      }
+    }
+    j += 1;
+  }
+  return false;
+};
+
 const stripJsComments = (source: string, isTsx = false): string => {
   let out = "";
   let i = 0;
-  let mode: "code" | "template" = "code";
+  let mode: "code" | "template" | "jsxText" | "jsxTag" = "code";
   const templateBraceDepths: Array<number> = [];
   const parenStack: Array<ParenFrame> = [];
   const braceKindStack: Array<BraceKind> = [];
@@ -855,15 +1043,128 @@ const stripJsComments = (source: string, isTsx = false): string => {
   let canStartRegex = true;
   let codeOnLine = false;
   let pendingFunctionContext: "declaration" | "expression" | null = null;
+  let pendingFunctionExportDefault = false;
   let pendingClassContext: "declaration" | "expression" | null = null;
   let lastClosedParen: ParenFrame | null = null;
+  const jsxTagStack: Array<{
+    angleDepth: number;
+    readonly closing: boolean;
+    readonly returnMode: "code" | "jsxText";
+  }> = [];
+  const jsxElementStack: Array<"code" | "jsxText"> = [];
 
   const pushHistory = (kind: "ident" | "punct" | "other", value: string) => {
     tokenHistory.push({ kind, value });
-    if (tokenHistory.length > 16) tokenHistory.shift();
+    if (tokenHistory.length > 32) tokenHistory.shift();
   };
 
-  const isDeclarationContext = (): boolean => {
+  const isJsxExpressionStart = (): boolean => {
+    const prev = tokenHistory[tokenHistory.length - 1];
+    if (prev === undefined) return true;
+    if (prev.kind === "punct") {
+      return [
+        "=",
+        "(",
+        "[",
+        ",",
+        "?",
+        ";",
+        "{",
+        "=>",
+        "&&",
+        "||",
+        "??",
+        "!",
+        "~",
+        "+",
+        "-",
+        "*",
+        "/",
+        "%",
+        "...",
+        "<",
+        ">",
+        ":",
+      ].includes(prev.value);
+    }
+    if (prev.kind === "ident") {
+      return [
+        "return",
+        "throw",
+        "yield",
+        "await",
+        "case",
+        "default",
+        "else",
+        "do",
+        "typeof",
+        "void",
+        "delete",
+        "new",
+        "in",
+        "instanceof",
+        "of",
+        "as",
+        "satisfies",
+      ].includes(prev.value);
+    }
+    return false;
+  };
+
+  const isTypeAliasBodyBrace = (): boolean => {
+    let idx = tokenHistory.length - 1;
+    if (tokenHistory[idx]?.kind !== "punct" || tokenHistory[idx]?.value !== "=") return false;
+    idx -= 1;
+    if (tokenHistory[idx]?.kind === "punct" && tokenHistory[idx]?.value === ">") {
+      let depth = 1;
+      idx -= 1;
+      while (idx >= 0 && depth > 0) {
+        const tok = tokenHistory[idx]!;
+        if (tok.kind === "punct" && tok.value === ">") depth += 1;
+        else if (tok.kind === "punct" && tok.value === "<") depth -= 1;
+        idx -= 1;
+      }
+    }
+    if (tokenHistory[idx]?.kind !== "ident") return false;
+    idx -= 1;
+    return tokenHistory[idx]?.kind === "ident" && tokenHistory[idx]?.value === "type";
+  };
+
+  const isBlockBraceAfterColon = (): boolean => {
+    const topKind = braceKindStack[braceKindStack.length - 1];
+    if (topKind !== undefined && topKind !== "block") return false;
+    const colonIdx = tokenHistory.length - 1;
+    const label = tokenHistory[colonIdx - 1];
+    if (label?.kind === "ident" && label.value === "default") return true;
+    let scan = colonIdx - 1;
+    while (scan >= 0) {
+      const tok = tokenHistory[scan]!;
+      if (tok.kind === "ident" && tok.value === "case") return true;
+      if (
+        tok.kind === "punct" &&
+        (tok.value === ";" ||
+          tok.value === ":" ||
+          tok.value === "{" ||
+          tok.value === "}" ||
+          tok.value === "?")
+      ) {
+        break;
+      }
+      scan -= 1;
+    }
+    if (label?.kind !== "ident") return false;
+    if (tokenHistory[colonIdx - 2]?.value === ".") return false;
+    const before = tokenHistory[colonIdx - 2];
+    if (before === undefined) return true;
+    if (before.kind === "punct") {
+      return (
+        before.value === ";" || before.value === "{" || before.value === "}" || before.value === ")"
+      );
+    }
+    return before.kind === "ident" && before.value === "else";
+  };
+
+  const isDeclarationContext = (atLineStart = false): boolean => {
     let idx = tokenHistory.length - 1;
     while (idx >= 0) {
       const tok = tokenHistory[idx]!;
@@ -875,36 +1176,47 @@ const stripJsComments = (source: string, isTsx = false): string => {
         continue;
       }
       if (tok.kind === "punct") {
-        return tok.value === ";" || tok.value === "{" || tok.value === "}" || tok.value === ")";
+        if (tok.value === ";" || tok.value === "{" || tok.value === "}" || tok.value === ")") {
+          return true;
+        }
+        if (
+          tok.value === "]" ||
+          tok.value === "++" ||
+          tok.value === "--" ||
+          tok.value === "regex"
+        ) {
+          return atLineStart;
+        }
+        return false;
       }
-      return false;
+      if (tok.kind === "ident") {
+        if (tok.value === "export" || tok.value === "default") return true;
+        return atLineStart && !NON_CONTINUATION_IDENTS.has(tok.value);
+      }
+      return atLineStart;
     }
     return true;
   };
 
-  const isAnonymousClassAhead = (pos: number): boolean => {
-    let j = pos;
-    while (j < source.length) {
-      const ch = source[j]!;
-      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === "\f" || ch === "\v") {
-        j += 1;
+  const isExportDefaultContext = (): boolean => {
+    let idx = tokenHistory.length - 1;
+    while (idx >= 0) {
+      const tok = tokenHistory[idx]!;
+      if (
+        tok.kind === "ident" &&
+        (tok.value === "async" || tok.value === "declare" || tok.value === "abstract")
+      ) {
+        idx -= 1;
         continue;
       }
-      if (ch === "/" && source[j + 1] === "/") {
-        j += 2;
-        while (j < source.length && source[j] !== "\n") j += 1;
-        continue;
-      }
-      if (ch === "/" && source[j + 1] === "*") {
-        j += 2;
-        while (j < source.length && !(source[j] === "*" && source[j + 1] === "/")) j += 1;
-        j = Math.min(source.length, j + 2);
-        continue;
-      }
-      break;
+      return (
+        tok.kind === "ident" &&
+        tok.value === "default" &&
+        tokenHistory[idx - 1]?.kind === "ident" &&
+        tokenHistory[idx - 1]?.value === "export"
+      );
     }
-    if (j >= source.length) return false;
-    return source[j] === "#" || !isIdentStart(source[j]!);
+    return false;
   };
 
   while (i < source.length) {
@@ -936,6 +1248,123 @@ const stripJsComments = (source: string, isTsx = false): string => {
         continue;
       }
       out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (mode === "jsxText") {
+      const ch = source[i]!;
+      if (ch === "{") {
+        braceKindStack.push("jsxExpr");
+        mode = "code";
+        out += " ";
+        i += 1;
+        canStartRegex = true;
+        controlHeaderKeyword = null;
+        afterDot = false;
+        continue;
+      }
+      if (ch === "<") {
+        const jsxNext = source[i + 1];
+        if (jsxNext === "/") {
+          jsxTagStack.push({ angleDepth: 1, closing: true, returnMode: "jsxText" });
+          mode = "jsxTag";
+          i += 1;
+          continue;
+        }
+        if (jsxNext === ">" || isIdentStart(jsxNext ?? "")) {
+          jsxTagStack.push({ angleDepth: 1, closing: false, returnMode: "jsxText" });
+          mode = "jsxTag";
+          i += 1;
+          continue;
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    if (mode === "jsxTag") {
+      const ch = source[i]!;
+      const top = jsxTagStack[jsxTagStack.length - 1];
+      if (top === undefined) {
+        mode = "code";
+        i += 1;
+        continue;
+      }
+      if (isLineTerminator(ch) || /\s/u.test(ch)) {
+        i += 1;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        i += 1;
+        while (i < source.length) {
+          if (source[i] === "\\") {
+            i += 2;
+            continue;
+          }
+          if (source[i] === quote) {
+            i += 1;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "/") {
+        i += 2;
+        while (i < source.length && !isLineTerminator(source[i]!)) i += 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        i += 2;
+        while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+        i = Math.min(source.length, i + 2);
+        continue;
+      }
+      if (ch === "=" && source[i + 1] === ">") {
+        i += 2;
+        continue;
+      }
+      if (ch === "<") {
+        top.angleDepth += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === "{") {
+        braceKindStack.push("jsxTagExpr");
+        mode = "code";
+        out += " ";
+        i += 1;
+        canStartRegex = true;
+        controlHeaderKeyword = null;
+        afterDot = false;
+        codeOnLine = true;
+        continue;
+      }
+      if (ch === ">") {
+        let p = i - 1;
+        while (p >= 0 && (isLineTerminator(source[p]!) || /\s/u.test(source[p]!))) p -= 1;
+        const selfClosing = source[p] === "/";
+        top.angleDepth -= 1;
+        i += 1;
+        if (top.angleDepth <= 0) {
+          jsxTagStack.pop();
+          canStartRegex = false;
+          controlHeaderKeyword = null;
+          afterDot = false;
+          codeOnLine = true;
+          if (top.closing) {
+            mode = jsxElementStack.pop() ?? "code";
+          } else if (selfClosing) {
+            mode = top.returnMode;
+          } else {
+            jsxElementStack.push(top.returnMode);
+            mode = "jsxText";
+          }
+        }
+        continue;
+      }
       i += 1;
       continue;
     }
@@ -1024,6 +1453,17 @@ const stripJsComments = (source: string, isTsx = false): string => {
         controlHeaderKeyword = null;
         afterDot = false;
         codeOnLine = true;
+        pushHistory("punct", "regex");
+        continue;
+      }
+    }
+    if (isTsx && ch === "<" && isJsxExpressionStart()) {
+      const jsxNext = source[i + 1];
+      if ((jsxNext === ">" || isIdentStart(jsxNext ?? "")) && !isTsxGenericArrowStart(source, i)) {
+        jsxTagStack.push({ angleDepth: 1, closing: false, returnMode: "code" });
+        mode = "jsxTag";
+        out += " ";
+        i += 1;
         continue;
       }
     }
@@ -1031,14 +1471,21 @@ const stripJsComments = (source: string, isTsx = false): string => {
       const prev = tokenHistory[tokenHistory.length - 1];
       const prev2 = tokenHistory[tokenHistory.length - 2];
       const anonymousFunction =
-        (prev?.kind === "ident" && prev.value === "function") ||
-        (prev?.value === "*" && prev2?.kind === "ident" && prev2.value === "function");
+        pendingFunctionContext !== null &&
+        ((prev?.kind === "ident" && prev.value === "function") ||
+          (prev?.value === "*" && prev2?.kind === "ident" && prev2.value === "function"));
       parenStack.push({
         controlKeyword: controlHeaderKeyword,
         isFunctionParams: pendingFunctionContext !== null,
-        functionIsExpression: anonymousFunction ? true : pendingFunctionContext === "expression",
+        functionIsExpression:
+          pendingFunctionContext === "expression" ||
+          (anonymousFunction && !pendingFunctionExportDefault),
+        forOfKeywordSeen: false,
       });
-      if (pendingFunctionContext !== null) pendingFunctionContext = null;
+      if (pendingFunctionContext !== null) {
+        pendingFunctionContext = null;
+        pendingFunctionExportDefault = false;
+      }
       controlHeaderKeyword = null;
       afterDot = false;
       codeOnLine = true;
@@ -1052,6 +1499,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
         controlKeyword: null,
         isFunctionParams: false,
         functionIsExpression: false,
+        forOfKeywordSeen: false,
       };
       lastClosedParen = frame;
       controlHeaderKeyword = null;
@@ -1112,29 +1560,34 @@ const stripJsComments = (source: string, isTsx = false): string => {
             ? lastClosedParen.functionIsExpression
               ? "expression"
               : "block"
-            : prev.value === "=>" ||
-                prev.value === "=" ||
-                prev.value === "(" ||
-                prev.value === "[" ||
-                prev.value === "," ||
-                prev.value === ":" ||
-                prev.value === "?" ||
-                prev.value === "${" ||
-                prev.value === "&&" ||
-                prev.value === "||" ||
-                prev.value === "??" ||
-                prev.value === "!" ||
-                prev.value === "~" ||
-                prev.value === "+" ||
-                prev.value === "-" ||
-                prev.value === "*" ||
-                prev.value === "/" ||
-                prev.value === "%" ||
-                prev.value === "..." ||
-                prev.value === "." ||
-                prev.value === "?."
-              ? "expression"
-              : "block";
+            : prev.value === "=>"
+              ? "block"
+              : prev.value === ":" && isBlockBraceAfterColon()
+                ? "block"
+                : prev.value === "=" && isTypeAliasBodyBrace()
+                  ? "block"
+                  : prev.value === "=" ||
+                      prev.value === "(" ||
+                      prev.value === "[" ||
+                      prev.value === "," ||
+                      prev.value === ":" ||
+                      prev.value === "?" ||
+                      prev.value === "${" ||
+                      prev.value === "&&" ||
+                      prev.value === "||" ||
+                      prev.value === "??" ||
+                      prev.value === "!" ||
+                      prev.value === "~" ||
+                      prev.value === "+" ||
+                      prev.value === "-" ||
+                      prev.value === "*" ||
+                      prev.value === "/" ||
+                      prev.value === "%" ||
+                      prev.value === "..." ||
+                      prev.value === "." ||
+                      prev.value === "?."
+                    ? "expression"
+                    : "block";
       }
       braceKindStack.push(kind);
       out += ch;
@@ -1158,6 +1611,20 @@ const stripJsComments = (source: string, isTsx = false): string => {
       const kind = braceKindStack.pop() ?? "block";
       out += ch;
       i += 1;
+      if (kind === "jsxExpr") {
+        mode = "jsxText";
+        canStartRegex = false;
+        codeOnLine = true;
+        pushHistory("punct", "}");
+        continue;
+      }
+      if (kind === "jsxTagExpr") {
+        mode = "jsxTag";
+        canStartRegex = false;
+        codeOnLine = true;
+        pushHistory("punct", "}");
+        continue;
+      }
       canStartRegex = kind === "block";
       codeOnLine = true;
       pushHistory("punct", "}");
@@ -1188,11 +1655,10 @@ const stripJsComments = (source: string, isTsx = false): string => {
         controlHeaderKeyword = null;
       } else {
         const topParen = parenStack[parenStack.length - 1];
-        const isForHeader = isForHeaderFrame(topParen);
         const prevIsExport = prev?.kind === "ident" && prev.value === "export";
         canStartRegex =
           REGEX_PRECEDING_KEYWORDS.has(word) ||
-          (word === "of" && isForHeader) ||
+          isForOfKeywordToken(word, topParen, prev) ||
           (word === "default" && prevIsExport);
         if (CONTROL_HEADER_KEYWORDS.has(word)) {
           controlHeaderKeyword = word;
@@ -1202,13 +1668,15 @@ const stripJsComments = (source: string, isTsx = false): string => {
           controlHeaderKeyword = null;
         }
       }
-      if (word === "function") {
-        pendingFunctionContext = isDeclarationContext() ? "declaration" : "expression";
+      const atLineStart = !codeOnLine;
+      if (word === "function" && !wasAfterDot && isFunctionKeywordAt(source, i)) {
+        pendingFunctionContext = isDeclarationContext(atLineStart) ? "declaration" : "expression";
+        pendingFunctionExportDefault = isExportDefaultContext();
       }
-      if (word === "class") {
-        pendingClassContext = isAnonymousClassAhead(i)
-          ? "expression"
-          : isDeclarationContext()
+      if (word === "class" && !wasAfterDot && isClassKeywordAt(source, i)) {
+        pendingClassContext =
+          isExportDefaultContext() ||
+          (isDeclarationContext(atLineStart) && !isAnonymousClassAheadInSource(source, i))
             ? "declaration"
             : "expression";
       }
@@ -1275,6 +1743,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
       controlHeaderKeyword = null;
       afterDot = false;
       codeOnLine = true;
+      pushHistory("punct", "!");
       i += 1;
       continue;
     }
@@ -1557,7 +2026,7 @@ export function selectImportingTests(input: {
     const absTestPath = NodePath.join(input.root, testFile);
     if (!NodeFS.existsSync(absTestPath)) continue;
     const content = NodeFS.readFileSync(absTestPath, "utf8");
-    const specifiers = extractModuleSpecifiers(content, /\.tsx$/iu.test(testFile));
+    const specifiers = extractModuleSpecifiers(content, /\.(?:tsx|jsx)$/iu.test(testFile));
     for (const specifier of specifiers) {
       const candidates = resolveSpecifierCandidates(specifier, testFile, input.aliases);
       if (candidates.some((candidate) => targetSet.has(candidate))) {
