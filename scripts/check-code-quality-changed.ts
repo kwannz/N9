@@ -3570,11 +3570,24 @@ const previousStatementIsTypeAlias = (source: string, slashIdx: number): boolean
     if (isIdentStart(charAtCodePoint(source, k))) {
       const start = identifierStartEndingAt(source, k);
       const word = source.slice(start, k + 1);
-      if (word === "type") return sawEquals && rightKind === "ident";
+      if (word === "type") {
+        if (sawEquals && rightKind === "ident") return true;
+        rightKind = "ident";
+        k = start - 1;
+        continue;
+      }
+      if (word === "import") {
+        const afterWord = skipJsTriviaAt(source, k + 1);
+        if (source[afterWord] === "(") {
+          rightKind = "ident";
+          k = start - 1;
+          continue;
+        }
+        return false;
+      }
       if (
         [
           "const",
-          "let",
           "var",
           "function",
           "class",
@@ -3587,12 +3600,7 @@ const previousStatementIsTypeAlias = (source: string, slashIdx: number): boolean
           "try",
           "catch",
           "do",
-          "import",
           "enum",
-          "interface",
-          "namespace",
-          "abstract",
-          "declare",
         ].includes(word)
       ) {
         return false;
@@ -6962,6 +6970,54 @@ const methodNameStartBeforeParen = (
   return memberPropertyNameStartIndex(tokens, nameIdx);
 };
 
+const MEMBER_PREVIOUS_LINE_CONTINUATION_KEYWORDS = new Set([
+  "extends",
+  "keyof",
+  "typeof",
+  "readonly",
+  "infer",
+  "new",
+  "in",
+  "instanceof",
+  "return",
+  "throw",
+  "delete",
+  "await",
+  "yield",
+]);
+
+const isMemberDeclarationBoundaryBefore = (
+  tokens: ReadonlyArray<{
+    readonly kind: string;
+    readonly value: string;
+    readonly logicalLine?: number;
+  }>,
+  boundaryIdx: number,
+  nameStartIdx: number,
+): boolean => {
+  const before = boundaryIdx >= 0 ? tokens[boundaryIdx] : undefined;
+  if (before === undefined) return false;
+  if (before.kind === "punct" && ["{", ";", "}", ","].includes(before.value)) return true;
+  const nameTok = tokens[nameStartIdx];
+  if (
+    before.logicalLine === undefined ||
+    nameTok?.logicalLine === undefined ||
+    before.logicalLine >= nameTok.logicalLine
+  ) {
+    return false;
+  }
+  if (before.kind === "punct") {
+    return [")", "]", ">", "++", "--", "!"].includes(before.value);
+  }
+  return (
+    before.kind === "number" ||
+    before.kind === "string" ||
+    before.kind === "template" ||
+    before.kind === "regex" ||
+    (before.kind === "ident" && !MEMBER_PREVIOUS_LINE_CONTINUATION_KEYWORDS.has(before.value))
+  );
+};
+
 const isMethodDeclarationParamsHeader = (
   tokens: ReadonlyArray<CodeToken>,
   openIdx: number,
@@ -6969,10 +7025,7 @@ const isMethodDeclarationParamsHeader = (
   const nameStart = methodNameStartBeforeParen(tokens, openIdx);
   if (nameStart < 0) return false;
   const p = skipMemberModifiersBackward(tokens, nameStart - 1);
-  const before = p >= 0 ? tokens[p] : undefined;
-  if (!before || before.kind !== "punct" || !["{", "}", ";", ","].includes(before.value)) {
-    return false;
-  }
+  if (!isMemberDeclarationBoundaryBefore(tokens, p, nameStart)) return false;
   const enclosing = findEnclosingGroupOpen(tokens, openIdx);
   if (enclosing < 0) return false;
   const enclosingTok = tokens[enclosing];
@@ -7080,17 +7133,19 @@ const isGenericTypeParamsParenToken = (
   if (tokens[openParenIdx - 1]?.value !== ">") return false;
   const openAngle = findMatchingOpenToken(tokens, openParenIdx - 1);
   if (openAngle < 0) return false;
+  const closeParen = findMatchingCloseToken(tokens, openParenIdx);
+  if (closeParen < 0) return false;
+  const afterParen = tokens[closeParen + 1];
+  if (afterParen?.kind !== "punct" || afterParen.value !== "=>") return false;
   const before = tokens[openAngle - 1];
-  if (before === undefined) return true;
+  if (before === undefined) return false;
   if (before.kind === "punct") {
-    return ![")", "]", "}", ">", "."].includes(before.value);
+    return ["=", "|", "&", "?", ":", "=>", ",", "("].includes(before.value);
   }
-  return (
-    before.kind === "ident" &&
-    ["is", "new", "extends", "keyof", "typeof", "readonly", "infer", "asserts"].includes(
-      before.value,
-    )
-  );
+  if (before.kind !== "ident") return false;
+  if (before.value === "is") return isTypePredicateIsTokenAt(tokens, openAngle - 1);
+  if (before.value === "extends") return typeAliasTokenCanEndAt(tokens, openAngle - 2, "extends");
+  return before.value === "new";
 };
 
 const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<number> => {
@@ -8264,10 +8319,7 @@ const isOptionalMemberQuestionMark = (
   const nameStart = memberPropertyNameStartIndex(tokens, qIdx - 1);
   if (nameStart < 0) return false;
   const p = skipMemberModifiersBackward(tokens, nameStart - 1);
-  const before = p >= 0 ? tokens[p] : undefined;
-  if (!before || before.kind !== "punct" || !["{", ";", "}", ","].includes(before.value)) {
-    return false;
-  }
+  if (!isMemberDeclarationBoundaryBefore(tokens, p, nameStart)) return false;
   let parenDepth = 0;
   let bracketDepth = 0;
   let braceDepth = 0;
@@ -8298,6 +8350,36 @@ const isOptionalMemberQuestionMark = (
   return enclosingTok.braceKind === "type" || isInterfaceOrClassBodyBrace(tokens, enclosing);
 };
 
+const angleSpanHasUnmatchedTernaryQuestion = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  openAngleIdx: number,
+  closeAngleIdx: number,
+): boolean => {
+  let questionDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let angleDepth = 0;
+  for (let i = openAngleIdx + 1; i < closeAngleIdx; i += 1) {
+    const tok = tokens[i]!;
+    if (tok.kind !== "punct") continue;
+    const v = tok.value;
+    if (v === "(") parenDepth += 1;
+    else if (v === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (v === "[") bracketDepth += 1;
+    else if (v === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (v === "{" || v === "${") braceDepth += 1;
+    else if (v === "}") braceDepth = Math.max(0, braceDepth - 1);
+    else if (v === "<") angleDepth += 1;
+    else if (v === ">" && angleDepth > 0) angleDepth -= 1;
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && angleDepth === 0) {
+      if (v === "?") questionDepth += 1;
+      else if (v === ":" && questionDepth > 0) questionDepth -= 1;
+    }
+  }
+  return questionDepth > 0;
+};
+
 const findTernaryQuestionForColon = (
   tokens: ReadonlyArray<ClassifiableToken>,
   colonIdx: number,
@@ -8325,7 +8407,7 @@ const findTernaryQuestionForColon = (
     } else if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
       if (tok.value === ">") {
         const openAngle = findMatchingOpenToken(tokens, i);
-        if (openAngle >= 0) {
+        if (openAngle >= 0 && !angleSpanHasUnmatchedTernaryQuestion(tokens, openAngle, i)) {
           i = openAngle;
           continue;
         }
