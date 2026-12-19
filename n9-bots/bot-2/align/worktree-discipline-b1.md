@@ -1,1 +1,0 @@
-工作树纪律 (强制, 违反即打回): 只允许在你启动时的隔离工作树内读写并留在当前分支 (/Users/leon/orca/workspaces/pro-sub2api/w4b1-frontend-429)。严禁 cd 到主仓库目录, 严禁 git checkout 新建/切换其他分支, 严禁在主工作树内 git add/commit/stash/merge。如果你之前在别处留下了未提交改动, 立刻把它迁回你的工作树。其余任务不变。
