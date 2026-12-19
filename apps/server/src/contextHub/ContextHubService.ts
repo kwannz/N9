@@ -457,13 +457,8 @@ function fitRows<T>(rows: ReadonlyArray<T>, reserved: number): ReadonlyArray<T> 
   return result;
 }
 
-function parseStoredSections(raw: string, content: string): ReadonlyArray<Section> {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed as ReadonlyArray<Section>;
-  } catch {
-    // fall through
-  }
+function parseStoredSections(_raw: string, content: string): ReadonlyArray<Section> {
+  // Persisted sections predate frontmatter-aware parsing; always recompute from content.
   return parseSections(content, { frontmatter: true });
 }
 

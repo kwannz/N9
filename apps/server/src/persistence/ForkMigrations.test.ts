@@ -1086,4 +1086,118 @@ describe("fork migrations", () => {
       assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect(
+    "F020 backfill binds exact keys/frontmatter names, skips disk and mismatches, and is idempotent",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
+        yield* sql`PRAGMA foreign_keys = ON`;
+        yield* F019_ContextHub;
+        const now = "2026-03-01T00:00:00.000Z";
+        const insertEntry = (key: string, content: string, expiresAt: string | null) =>
+          sql<{ readonly id: number }>`
+            INSERT INTO context_hub_entries (
+              room_id, owner, scope, key, title, summary, content, sections_json,
+              char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+            ) VALUES (
+              'room-f020-r4', 'rmi:r4', 'skill:session:rmi:r4', ${key}, 'T', 'S', ${content},
+              '[]', ${content.length}, 'rmi:r4', NULL, ${expiresAt}, ${now}, ${now}
+            )
+            RETURNING id
+          `;
+        const insertSkill = (name: string, content: string, sourcePath: string | null) =>
+          sql`
+            INSERT INTO context_hub_skills_index (
+              room_id, source_layer, owner_instance_id, skill_id, skill_name,
+              description, content, sections_json, char_count, source_path, updated_at
+            ) VALUES (
+              'room-f020-r4', 'session', 'rmi:r4', ${`skill:${name}`}, ${name}, 'desc', ${content},
+              '[]', ${content.length}, ${sourcePath}, ${now}
+            )
+          `;
+        yield* sql`
+          INSERT INTO rooms (
+            room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+            runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+            metadata_version, paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-f020-r4', 'Context Room', 'User', NULL, 'mentions', 8,
+            'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+            0, 0, 0, 0, NULL, ${now}, ${now}
+          )
+        `;
+        const entrySameA = Number(
+          (yield* insertEntry("same-a", "same body", "2999-01-01T00:00:00.000Z"))[0]!.id,
+        );
+        const entrySameB = Number(
+          (yield* insertEntry("same-b", "same body", "2999-01-01T00:00:00.000Z"))[0]!.id,
+        );
+        yield* insertEntry("disk-scanned", "disk scanned body", "2999-01-01T00:00:00.000Z");
+        yield* insertEntry("wrong-content", "entry source body", "2999-01-01T00:00:00.000Z");
+        yield* insertEntry("target-name", "name body", "2999-01-01T00:00:00.000Z");
+        const entryFm = Number(
+          (yield* insertEntry(
+            "any-key",
+            "---\nname: fm-name\ndescription: d\n---\nfm body",
+            "2999-01-01T00:00:00.000Z",
+          ))[0]!.id,
+        );
+        yield* insertEntry("expired-entry", "expired body", "2000-01-01T00:00:00.000Z");
+        yield* insertSkill("same-a", "same body", null);
+        yield* insertSkill("same-b", "same body", null);
+        yield* insertSkill("disk-scanned", "disk scanned body", "/tmp/disk-scanned/SKILL.md");
+        yield* insertSkill("wrong-content", "different content body", null);
+        yield* insertSkill("mismatched-name", "name body", null);
+        yield* insertSkill("fm-name", "---\nname: fm-name\ndescription: d\n---\nfm body", null);
+        yield* insertSkill("fm-key", "---\nname: fm-actual\ndescription: d\n---\nfm body", null);
+        yield* insertSkill("expired-entry", "expired body", null);
+        yield* F020_ContextHubSkillExpiry;
+        const readRows = () =>
+          sql<{
+            readonly skill_name: string;
+            readonly source_path: string | null;
+            readonly source_entry_id: number | null;
+            readonly expires_at: string | null;
+          }>`
+            SELECT skill_name, source_path, source_entry_id, expires_at
+            FROM context_hub_skills_index
+            WHERE room_id = 'room-f020-r4'
+            ORDER BY skill_name
+          `;
+        const firstRows = yield* readRows();
+        const byName = new Map(
+          firstRows.map((row) => [
+            String(row.skill_name),
+            {
+              source_path: row.source_path === null ? null : String(row.source_path),
+              source_entry_id: row.source_entry_id === null ? null : Number(row.source_entry_id),
+              expires_at: row.expires_at === null ? null : String(row.expires_at),
+            },
+          ]),
+        );
+        assert.strictEqual(byName.get("same-a")?.source_entry_id, entrySameA);
+        assert.strictEqual(byName.get("same-b")?.source_entry_id, entrySameB);
+        assert.strictEqual(byName.get("fm-name")?.source_entry_id, entryFm);
+        assert.notStrictEqual(entrySameA, entrySameB);
+        for (const name of [
+          "disk-scanned",
+          "wrong-content",
+          "mismatched-name",
+          "fm-key",
+          "expired-entry",
+        ]) {
+          assert.strictEqual(byName.get(name)?.source_entry_id, null, name);
+          assert.strictEqual(byName.get(name)?.expires_at, null, name);
+        }
+        const secondRows = yield* readRows();
+        assert.deepStrictEqual(secondRows, firstRows);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });

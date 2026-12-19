@@ -8,19 +8,24 @@ import * as ContextHubService from "./ContextHubService.ts";
 
 const CONTEXT_HUB_PRUNE_INTERVAL = Duration.minutes(5);
 
+export const pruneLoop = (
+  contextHub: ContextHubService.ContextHubService["Service"],
+  interval: Duration.Input = CONTEXT_HUB_PRUNE_INTERVAL,
+) =>
+  contextHub.pruneExpiredEntries().pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("[context-hub] Expired entry prune failed", { cause }),
+    ),
+    Effect.repeat(Schedule.spaced(interval)),
+  );
+
 export const makePruneWorker = (interval: Duration.Input = CONTEXT_HUB_PRUNE_INTERVAL) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const contextHub = yield* ContextHubService.ContextHubService;
-      yield* contextHub.pruneExpiredEntries().pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("[context-hub] Expired entry prune failed", { cause }),
-        ),
-        Effect.repeat(Schedule.spaced(interval)),
-        Effect.forkScoped,
-      );
+      yield* pruneLoop(contextHub, interval).pipe(Effect.forkScoped);
     }),
   );
 

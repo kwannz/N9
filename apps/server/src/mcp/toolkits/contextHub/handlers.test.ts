@@ -23,7 +23,8 @@ import {
   formatLargeTextPointer,
   storeLargeTextPointer,
 } from "../../../contextHub/largeTextPointer.ts";
-import { scanSkillDirectory } from "../../../contextHub/skillIndex.ts";
+import { scanSkillDirectory, sessionSkillMetadata } from "../../../contextHub/skillIndex.ts";
+import type { SkillSourceRoot } from "../../../contextHub/skillIndex.ts";
 import { parseSections, resolveSection } from "../../../contextHub/sections.ts";
 import * as RoomAccessPolicy from "../../../rooms/access/RoomAccessPolicy.ts";
 import { ThreadAccessPolicyPort } from "../../../rooms/access/ThreadAccessPolicyPort.ts";
@@ -1326,6 +1327,59 @@ describe("ContextHub section parsing and page bounds", () => {
     );
   });
 
+  it("ignores indented YAML closing fences in frontmatter block scalars", () => {
+    const content =
+      "---\nname: demo\ndescription: |\n  first\n  ---\n  # fake heading\n  more\n---\n# Real\nbody";
+    assert.deepStrictEqual(
+      parseSections(content, { frontmatter: true }).map((section) => section.heading),
+      ["Real"],
+    );
+  });
+
+  it("handles BOM, YAML document-end markers, and CR-only metadata consistently", () => {
+    assert.deepStrictEqual(
+      parseSections("\uFEFF---\nname: demo\n# fake heading\n---\n# Real\nbody", {
+        frontmatter: true,
+      }).map((section) => section.heading),
+      ["Real"],
+    );
+    assert.deepStrictEqual(
+      parseSections("\uFEFF# One\nbody").map((section) => section.heading),
+      ["One"],
+    );
+    const dots = "---\nname: demo\n# fake heading\n...\nIntro\n# Real\nbody";
+    const dotSections = parseSections(dots, { frontmatter: true });
+    assert.deepStrictEqual(
+      dotSections.map((section) => section.heading),
+      ["(preamble)", "Real"],
+    );
+    assert.strictEqual(dotSections[0]?.start, dots.indexOf("Intro"));
+    assert.deepStrictEqual(
+      sessionSkillMetadata(
+        "---\rname: cr-demo\rdescription: cr description\r---\r# Real\rbody",
+        "fallback",
+        "summary",
+      ),
+      { name: "cr-demo", description: "cr description" },
+    );
+    assert.deepStrictEqual(
+      sessionSkillMetadata(
+        "---\nname: dots-demo\ndescription: dots desc\n...\n# Real\nbody",
+        "fallback",
+        "summary",
+      ),
+      { name: "dots-demo", description: "dots desc" },
+    );
+  });
+
+  it("falls back to heading matching for out-of-range and zero integer selectors", () => {
+    const sections = parseSections("# 2024 roadmap\nbody\n# Alpha\nbody");
+    assert.strictEqual(resolveSection(sections, "2024")?.heading, "2024 roadmap");
+    assert.isUndefined(resolveSection(sections, "9999"));
+    const zero = parseSections("# 0 setup\nbody");
+    assert.strictEqual(resolveSection(zero, "0")?.heading, "0 setup");
+  });
+
   it("rejects invalid section selectors", () => {
     const sections = parseSections(
       [
@@ -1486,6 +1540,19 @@ describe("ContextHub skill shadowing", () => {
         threadA,
       );
       assert.strictEqual(viaTool.structuredContent?.count, 0);
+      const sessionHits = yield* service.skillSearch(principal, {
+        query: "deploy",
+        layer: "session",
+      });
+      assert.strictEqual(sessionHits.count, 1);
+      assert.strictEqual(sessionHits.skills[0]!.layer, "session");
+      assert.strictEqual(sessionHits.skills[0]!.name, "Deploy");
+      const sessionViaTool = yield* callView(
+        "skill_search",
+        { query: "deploy", layer: "session" },
+        threadA,
+      );
+      assert.strictEqual(sessionViaTool.structuredContent?.count, 1);
       const sessionGet = yield* service.skillGet(principal, { skill_id: "deploy" });
       assert.strictEqual(sessionGet.layer, "session");
       const globalGet = yield* service
@@ -1586,6 +1653,40 @@ describe("ContextHub skill shadowing", () => {
       assert.strictEqual(shadowedAfter.skills[0]!.layer, "global");
     }).pipe(Effect.provide(layerTest)),
   );
+  it.effect("hides orphan session rows that have no entry source", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, updated_at
+        ) VALUES
+          (${roomA}, 'role', ${instanceA}, 'skill:role:orphan-shadow', 'orphan-shadow',
+           'role desc', '# Role\nrole body', '[]', 18, NULL, ${ts}),
+          (${roomA}, 'session', ${instanceA}, 'skill:session:orphan-shadow', 'orphan-shadow',
+           'orphan desc', '# Orphan\norphan body', '[]', 22, NULL, ${ts}),
+          (${roomA}, 'session', ${instanceA}, 'skill:session:orphan-only', 'orphan-only',
+           'orphan only desc', '# Orphan\nonly body', '[]', 20, NULL, ${ts})
+      `;
+      const hits = yield* service.skillSearch(principal, { query: "orphan-shadow" });
+      assert.strictEqual(hits.skills.length, 1);
+      assert.strictEqual(hits.skills[0]!.layer, "role");
+      assert.strictEqual(hits.skills[0]!.description, "role desc");
+      const got = yield* service.skillGet(principal, { skill_id: "orphan-shadow" });
+      assert.strictEqual(got.layer, "role");
+      assert.strictEqual(
+        (yield* service.skillSearch(principal, { query: "orphan-only" })).skills.length,
+        0,
+      );
+      const missing = yield* service
+        .skillGet(principal, { skill_id: "orphan-only" })
+        .pipe(Effect.flip);
+      assert.strictEqual(missing.code, "NOT_FOUND");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("ContextHub skill search bounds", () => {
@@ -1641,6 +1742,29 @@ describe("ContextHub skill search bounds", () => {
         ])
         .pipe(Effect.flip);
       assert.strictEqual(rejected.code, "INVALID_PARAMS");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects session sources for another room, instance, or empty owner", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHubService.ContextHubService;
+      yield* seedRoomWithMember(yield* SqlClient.SqlClient, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+      });
+      const rejectedSources: ReadonlyArray<SkillSourceRoot> = [
+        { layer: "session", roomId: roomB, ownerInstanceId: instanceA, directory: "/nope" },
+        { layer: "session", roomId: roomA, ownerInstanceId: instanceB, directory: "/nope" },
+        { layer: "session", roomId: roomA, ownerInstanceId: "", directory: "/nope" },
+        { layer: "session", roomId: roomA, directory: "/nope" },
+      ];
+      for (const source of rejectedSources) {
+        const rejected = yield* service
+          .refreshSkills({ roomId: roomA, instanceId: instanceA }, [source])
+          .pipe(Effect.flip);
+        assert.strictEqual(rejected.code, "INVALID_PARAMS");
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 });
@@ -1732,6 +1856,52 @@ describe("ContextHub frontmatter wiring and session skill reconciliation", () =>
       }),
       Effect.void,
     ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("recomputes pre-R3 stored sections_json with frontmatter awareness", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      const content =
+        "---\nname: pre-r3\ndescription: pre r3\n# fake heading\n---\nIntro\n# Real\nbody";
+      const staleSections = JSON.stringify([
+        { index: 1, level: 1, heading: "# fake heading", start: 0, end: 10, chars: 10 },
+      ]);
+      yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, updated_at
+        ) VALUES (
+          '', 'global', '', 'skill-pre-r3', 'pre-r3', 'desc', ${content},
+          ${staleSections}, ${content.length}, NULL, ${ts}
+        )
+      `;
+      const got = yield* service.skillGet(principal, { skill_id: "skill-pre-r3" });
+      assert.deepStrictEqual(
+        got.sections.map((section) => section.heading),
+        ["(preamble)", "Real"],
+      );
+      assert.strictEqual(got.sections[0]?.start, content.indexOf("Intro"));
+      yield* sql`
+        INSERT INTO context_hub_entries (
+          room_id, owner, scope, key, title, summary, content, sections_json,
+          char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+        ) VALUES (
+          ${roomA}, '', 'pre-r3-entry', 'k', 'T', 'S', ${content}, ${staleSections},
+          ${content.length}, ${instanceA}, NULL, NULL, ${ts}, ${ts}
+        )
+      `;
+      const entry = yield* service.ctxGet(principal, { handle: "ctx://pre-r3-entry/k" });
+      assert.deepStrictEqual(
+        entry.sections.map((section) => section.heading),
+        ["(preamble)", "Real"],
+      );
+      assert.strictEqual(entry.sections[0]?.start, content.indexOf("Intro"));
+      const indexed = yield* service.ctxIndex(principal, { scope: "pre-r3-entry" });
+      assert.strictEqual(indexed.entries[0]?.section_count, 2);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("disk refresh resets session skill TTL and source link", () =>
@@ -1889,8 +2059,7 @@ describe("ContextHub frontmatter wiring and session skill reconciliation", () =>
           { layer: "role", rootDir: tempRoot, directory: skillsDir },
         ]);
         assert.strictEqual(rooted.indexed, 1);
-        NodeFS.rmSync(sibling, { recursive: true, force: true });
-        NodeFS.rmSync(NodePath.join(skillsDir, "linked"));
+        NodeFS.rmSync(NodePath.join(sibling, "SKILL.md"));
         const cleaned = yield* service.refreshSkills(principal, [
           { layer: "role", rootDir: tempRoot, directory: skillsDir },
         ]);
@@ -1898,6 +2067,226 @@ describe("ContextHub frontmatter wiring and session skill reconciliation", () =>
         assert.strictEqual(
           (yield* service.skillSearch(principal, { query: "sibling-skill" })).skills.length,
           0,
+        );
+      } finally {
+        NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub disk scan failure boundaries", () => {
+  it.effect("preserves symlink-reachable rows on top-level and subdirectory readdir failures", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-readdir-"));
+      const skillsDir = NodePath.join(tempRoot, "skills");
+      const siblingDir = NodePath.join(tempRoot, "sibling");
+      const directDir = NodePath.join(skillsDir, "direct");
+      try {
+        NodeFS.mkdirSync(directDir, { recursive: true });
+        NodeFS.mkdirSync(siblingDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(directDir, "SKILL.md"),
+          "---\nname: direct-skill\ndescription: direct\n---\n# Direct\ndirect body",
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(siblingDir, "SKILL.md"),
+          "---\nname: sibling-skill\ndescription: sibling\n---\n# Sibling\nsibling body",
+        );
+        NodeFS.symlinkSync(siblingDir, NodePath.join(skillsDir, "linked"));
+        const first = yield* service.refreshSkills(principal, [
+          { layer: "role", rootDir: tempRoot, directory: skillsDir },
+        ]);
+        assert.strictEqual(first.indexed, 2);
+
+        NodeFS.rmSync(directDir, { recursive: true, force: true });
+        NodeFS.chmodSync(siblingDir, 0o000);
+        try {
+          const scanned = scanSkillDirectory({
+            layer: "role",
+            rootDir: tempRoot,
+            directory: skillsDir,
+          });
+          if ((process.getuid?.() ?? 1) !== 0) {
+            assert.strictEqual(scanned.scanned, false);
+            assert.isAbove(scanned.warnings.length, 0);
+          }
+          const second = yield* service.refreshSkills(principal, [
+            { layer: "role", rootDir: tempRoot, directory: skillsDir },
+          ]);
+          if ((process.getuid?.() ?? 1) !== 0) assert.isAbove(second.warnings.length, 0);
+        } finally {
+          NodeFS.chmodSync(siblingDir, 0o755);
+        }
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "direct-skill" })).skills.length,
+          0,
+        );
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "sibling-skill" })).skills.length,
+          1,
+        );
+
+        NodeFS.chmodSync(skillsDir, 0o000);
+        try {
+          const scannedTop = scanSkillDirectory({
+            layer: "role",
+            rootDir: tempRoot,
+            directory: skillsDir,
+          });
+          if ((process.getuid?.() ?? 1) !== 0) {
+            assert.strictEqual(scannedTop.scanned, false);
+            assert.isNull(scannedTop.root);
+          }
+          yield* service.refreshSkills(principal, [
+            { layer: "role", rootDir: tempRoot, directory: skillsDir },
+          ]);
+        } finally {
+          NodeFS.chmodSync(skillsDir, 0o755);
+        }
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "sibling-skill" })).skills.length,
+          1,
+        );
+      } finally {
+        NodeFS.chmodSync(siblingDir, 0o755);
+        NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("escaping symlink does not suppress stale row cleanup", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-escape-"));
+      const skillsDir = NodePath.join(tempRoot, "skills");
+      const removableDir = NodePath.join(skillsDir, "removable");
+      try {
+        NodeFS.mkdirSync(removableDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(removableDir, "SKILL.md"),
+          "---\nname: removable-skill\ndescription: removable\n---\n# Removable\nremovable body",
+        );
+        const first = yield* service.refreshSkills(principal, [
+          { layer: "role", rootDir: tempRoot, directory: skillsDir },
+        ]);
+        assert.strictEqual(first.indexed, 1);
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "removable-skill" })).skills.length,
+          1,
+        );
+        NodeFS.rmSync(removableDir, { recursive: true, force: true });
+        NodeFS.symlinkSync(NodeOS.tmpdir(), NodePath.join(skillsDir, "escape"));
+        const after = yield* service.refreshSkills(principal, [
+          { layer: "role", rootDir: tempRoot, directory: skillsDir },
+        ]);
+        assert.strictEqual(after.indexed, 0);
+        assert.isAbove(after.warnings.length, 0);
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "removable-skill" })).skills.length,
+          0,
+        );
+      } finally {
+        NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("symlink child canonicalization failure protects stale rows", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-canon-"));
+      const skillsDir = NodePath.join(tempRoot, "skills");
+      const restrictedDir = NodePath.join(tempRoot, "restricted");
+      const targetDir = NodePath.join(restrictedDir, "sibling");
+      let warnings: ReadonlyArray<string> = [];
+      try {
+        NodeFS.mkdirSync(targetDir, { recursive: true });
+        NodeFS.mkdirSync(skillsDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(targetDir, "SKILL.md"),
+          "---\nname: restricted-skill\ndescription: restricted\n---\n# Restricted\nrestricted body",
+        );
+        NodeFS.symlinkSync(targetDir, NodePath.join(skillsDir, "up"));
+        const first = yield* service.refreshSkills(principal, [
+          { layer: "role", rootDir: tempRoot, directory: skillsDir },
+        ]);
+        assert.strictEqual(first.indexed, 1);
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "restricted-skill" })).skills.length,
+          1,
+        );
+        NodeFS.chmodSync(restrictedDir, 0o000);
+        const scanned = scanSkillDirectory({
+          layer: "role",
+          rootDir: tempRoot,
+          directory: skillsDir,
+        });
+        warnings = scanned.warnings;
+        const second = yield* service.refreshSkills(principal, [
+          { layer: "role", rootDir: tempRoot, directory: skillsDir },
+        ]);
+        if ((process.getuid?.() ?? 1) !== 0) assert.strictEqual(second.indexed, 0);
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "restricted-skill" })).skills.length,
+          1,
+        );
+      } finally {
+        NodeFS.chmodSync(restrictedDir, 0o755);
+        NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+      }
+      if ((process.getuid?.() ?? 1) !== 0) {
+        assert.isAbove(warnings.length, 0);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("partial source refresh only evaluates actually scanned source directories", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-scope-"));
+      const dirA = NodePath.join(tempRoot, "a");
+      const dirB = NodePath.join(tempRoot, "b");
+      try {
+        NodeFS.mkdirSync(dirA, { recursive: true });
+        NodeFS.mkdirSync(dirB, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(dirA, "SKILL.md"),
+          "---\nname: source-a\ndescription: a\n---\n# A\nbody",
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(dirB, "SKILL.md"),
+          "---\nname: source-b\ndescription: b\n---\n# B\nbody",
+        );
+        const both = yield* service.refreshSkills(principal, [
+          { layer: "role", rootDir: tempRoot, directory: dirA },
+          { layer: "role", rootDir: tempRoot, directory: dirB },
+        ]);
+        assert.strictEqual(both.indexed, 2);
+        NodeFS.rmSync(NodePath.join(dirA, "SKILL.md"));
+        const partial = yield* service.refreshSkills(principal, [
+          { layer: "role", rootDir: tempRoot, directory: dirA },
+        ]);
+        assert.strictEqual(partial.indexed, 0);
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "source-a" })).skills.length,
+          0,
+        );
+        assert.strictEqual(
+          (yield* service.skillSearch(principal, { query: "source-b" })).skills.length,
+          1,
         );
       } finally {
         NodeFS.rmSync(tempRoot, { recursive: true, force: true });
@@ -2003,6 +2392,133 @@ describe("ContextHub same-name session skills", () => {
       assert.include(gotFuture.text, "live2 body");
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("prune reconcile preserves disk-refreshed session skill rows", () =>
+    Effect.ensuring(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        const principal = { roomId: roomA, instanceId: instanceA };
+        yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+        const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-prune-disk-"));
+        try {
+          const diskDir = NodePath.join(tempRoot, "disk");
+          NodeFS.mkdirSync(diskDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(diskDir, "SKILL.md"),
+            "---\nname: disk-prune\ndescription: disk fresh\n---\n# Disk\ndisk body",
+          );
+          const scanned = yield* service.refreshSkills(principal, [
+            { layer: "session", roomId: roomA, ownerInstanceId: instanceA, directory: diskDir },
+          ]);
+          assert.strictEqual(scanned.indexed, 1);
+          yield* sql`
+            INSERT INTO context_hub_entries (
+              room_id, owner, scope, key, title, summary, content, sections_json,
+              char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+            ) VALUES
+              (${roomA}, ${instanceA}, ${`skill:session:${instanceA}`}, 'expired-key', 'T', 'S',
+               '---\nname: disk-prune\ndescription: expired\n---\n# Exp\nbody', '[]', 10,
+               ${instanceA}, NULL, '2000-01-01T00:00:00.000Z', ${ts}, ${ts}),
+              (${roomA}, ${instanceA}, ${`skill:session:${instanceA}`}, 'live-key', 'T', 'S',
+               '---\nname: disk-prune\ndescription: live\n---\n# Live\nbody', '[]', 11,
+               ${instanceA}, NULL, NULL, ${ts}, ${ts})
+          `;
+          const pruned = yield* service.pruneExpiredEntries("2026-06-01T00:00:00.000Z");
+          assert.strictEqual(pruned, 1);
+          const rows = yield* sql<{
+            readonly skill_name: string;
+            readonly description: string;
+            readonly content: string;
+            readonly source_path: string | null;
+            readonly source_entry_id: number | null;
+            readonly expires_at: string | null;
+          }>`
+            SELECT skill_name, description, content, source_path, source_entry_id, expires_at
+            FROM context_hub_skills_index
+            WHERE room_id = ${roomA} AND source_layer = 'session' AND skill_name = 'disk-prune'
+          `;
+          assert.strictEqual(rows.length, 1);
+          assert.strictEqual(rows[0]!.description, "disk fresh");
+          assert.include(rows[0]!.content, "disk body");
+          assert.notStrictEqual(rows[0]!.source_path, null);
+          assert.strictEqual(rows[0]!.source_entry_id, null);
+          assert.strictEqual(rows[0]!.expires_at, null);
+          const hits = yield* service.skillSearch(principal, { query: "disk-prune" });
+          assert.strictEqual(hits.skills.length, 1);
+          assert.strictEqual(hits.skills[0]!.description, "disk fresh");
+        } finally {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }
+      }),
+      Effect.void,
+    ).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("ctxPut rename reconcile preserves disk-refreshed session skill rows", () =>
+    Effect.ensuring(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        const principal = { roomId: roomA, instanceId: instanceA };
+        yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+        const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-ctxput-disk-"));
+        try {
+          const diskDir = NodePath.join(tempRoot, "disk");
+          NodeFS.mkdirSync(diskDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(diskDir, "SKILL.md"),
+            "---\nname: disk-ctxput\ndescription: disk fresh\n---\n# Disk\ndisk body",
+          );
+          const scanned = yield* service.refreshSkills(principal, [
+            { layer: "session", roomId: roomA, ownerInstanceId: instanceA, directory: diskDir },
+          ]);
+          assert.strictEqual(scanned.indexed, 1);
+          const sessionScope = `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`;
+          yield* service.ctxPut(principal, {
+            scope: sessionScope,
+            key: "k1",
+            title: "K1",
+            summary: "k1 summary",
+            content: "---\nname: disk-ctxput\ndescription: k1 desc\n---\n# K1\nk1 body",
+          });
+          yield* service.ctxPut(principal, {
+            scope: sessionScope,
+            key: "k2",
+            title: "K2",
+            summary: "k2 summary",
+            content: "---\nname: disk-ctxput\ndescription: k2 desc\n---\n# K2\nk2 body",
+          });
+          yield* service.ctxPut(principal, {
+            scope: sessionScope,
+            key: "k2",
+            title: "Renamed",
+            summary: "renamed summary",
+            content:
+              "---\nname: renamed-ctxput\ndescription: renamed desc\n---\n# Renamed\nrenamed body",
+          });
+          const rows = yield* sql<{
+            readonly skill_name: string;
+            readonly description: string;
+            readonly content: string;
+            readonly source_path: string | null;
+          }>`
+            SELECT skill_name, description, content, source_path
+            FROM context_hub_skills_index
+            WHERE room_id = ${roomA} AND source_layer = 'session' AND skill_name = 'disk-ctxput'
+          `;
+          assert.strictEqual(rows.length, 1);
+          assert.strictEqual(rows[0]!.description, "disk fresh");
+          assert.include(rows[0]!.content, "disk body");
+          assert.notStrictEqual(rows[0]!.source_path, null);
+          const renamed = yield* service.skillSearch(principal, { query: "renamed-ctxput" });
+          assert.strictEqual(renamed.skills.length, 1);
+        } finally {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }
+      }),
+      Effect.void,
+    ).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("ContextHub non-ASCII case shadowing", () => {
@@ -2047,6 +2563,66 @@ describe("ContextHub non-ASCII case shadowing", () => {
         .skillGet(principal, { skill_id: "skill-global-cafe" })
         .pipe(Effect.flip);
       assert.strictEqual(shadowed.code, "NOT_FOUND");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("shadows sharp-s and final-sigma using full Unicode case folding", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, updated_at
+        ) VALUES
+          ('', 'global', '', 'skill-global-strasse', 'STRASSE', 'global sharp desc',
+           '# Global\nglobal strasse body', '[]', 27, NULL, ${ts}),
+          ('', 'global', '', 'skill-global-sigma', 'Σ', 'global sigma desc',
+           '# Global\nglobal sigma body', '[]', 25, NULL, ${ts})
+      `;
+      const sessionScope = `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`;
+      yield* service.ctxPut(principal, {
+        scope: sessionScope,
+        key: "strasse-key",
+        title: "Straße",
+        summary: "session summary",
+        content: "---\nname: straße\ndescription: session sharp desc\n---\n# Session\nstrasse body",
+      });
+      yield* service.ctxPut(principal, {
+        scope: sessionScope,
+        key: "sigma-key",
+        title: "Sigma",
+        summary: "session summary",
+        content: "---\nname: ς\ndescription: session sigma desc\n---\n# Session\nsigma body",
+      });
+      const strasseHits = yield* service.skillSearch(principal, { query: "STRASSE" });
+      assert.strictEqual(strasseHits.skills.length, 1);
+      assert.strictEqual(strasseHits.skills[0]!.layer, "session");
+      assert.strictEqual(strasseHits.skills[0]!.name, "straße");
+      assert.strictEqual(
+        (yield* service.skillSearch(principal, { query: "STRASSE", layer: "global" })).skills
+          .length,
+        0,
+      );
+      const strasseGet = yield* service.skillGet(principal, { skill_id: "STRASSE" });
+      assert.strictEqual(strasseGet.layer, "session");
+      assert.strictEqual(strasseGet.name, "straße");
+      const sigmaHits = yield* service.skillSearch(principal, { query: "Σ" });
+      assert.strictEqual(sigmaHits.skills.length, 1);
+      assert.strictEqual(sigmaHits.skills[0]!.layer, "session");
+      assert.strictEqual(sigmaHits.skills[0]!.name, "ς");
+      assert.strictEqual(
+        (yield* service.skillSearch(principal, { query: "ς", layer: "global" })).skills.length,
+        0,
+      );
+      const sigmaGet = yield* service.skillGet(principal, { skill_id: "Σ" });
+      assert.strictEqual(sigmaGet.layer, "session");
+      const shadowedSigma = yield* service
+        .skillGet(principal, { skill_id: "skill-global-sigma" })
+        .pipe(Effect.flip);
+      assert.strictEqual(shadowedSigma.code, "NOT_FOUND");
     }).pipe(Effect.provide(layerTest)),
   );
 });

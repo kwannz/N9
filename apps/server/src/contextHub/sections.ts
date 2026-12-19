@@ -87,6 +87,36 @@ function lineAt(content: string, start: number): LineSlice | undefined {
   return { text: content.slice(start, end), start, next };
 }
 
+const BOM_CODE = 0xfeff;
+
+export function stripBom(text: string): string {
+  return text.charCodeAt(0) === BOM_CODE ? text.slice(1) : text;
+}
+
+export interface FrontmatterInfo {
+  readonly fields: ReadonlyMap<string, string>;
+  readonly end: number;
+}
+
+export function parseFrontmatter(content: string): FrontmatterInfo | undefined {
+  const start = content.charCodeAt(0) === BOM_CODE ? 1 : 0;
+  const opening = lineAt(content, start);
+  if (opening === undefined || opening.text.trimEnd() !== "---") return undefined;
+  const fields = new Map<string, string>();
+  let cursor = opening.next;
+  while (cursor < content.length) {
+    const line = lineAt(content, cursor);
+    if (line === undefined) break;
+    if (line.text.trimEnd() === "---" || line.text.trimEnd() === "...") {
+      return { fields, end: line.next };
+    }
+    const match = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*?)\s*$/u.exec(line.text);
+    if (match !== null) fields.set(match[1]!, match[2]!);
+    cursor = line.next;
+  }
+  return undefined;
+}
+
 function headingOfLine(
   rawLine: string,
 ): { readonly level: number; readonly heading: string } | undefined {
@@ -125,28 +155,15 @@ export function parseSections(
     });
   };
   let fence: { readonly marker: "`" | "~"; readonly length: number } | undefined;
-  let frontmatterEnd = 0;
-  if (options.frontmatter === true && content.startsWith("---")) {
-    const firstLine = lineAt(content, 0);
-    if (firstLine !== undefined && firstLine.text.trim() === "---") {
-      let cursor = firstLine.next;
-      while (cursor < content.length) {
-        const line = lineAt(content, cursor);
-        if (line === undefined) break;
-        if (line.text.trim() === "---") {
-          frontmatterEnd = line.next;
-          break;
-        }
-        cursor = line.next;
-      }
-    }
-  }
+  const frontmatter = options.frontmatter === true ? parseFrontmatter(content) : undefined;
+  const frontmatterEnd = frontmatter?.end ?? 0;
   let lineStart = frontmatterEnd;
   let sawHeading = false;
   while (lineStart <= content.length) {
     const line = lineAt(content, lineStart);
     if (line === undefined) break;
-    const trimmed = line.text.trimStart();
+    const lineText = line.start === 0 ? stripBom(line.text) : line.text;
+    const trimmed = lineText.trimStart();
     const fenceMatch = /^(`{3,}|~{3,})/u.exec(trimmed);
     if (fenceMatch !== null) {
       const marker = fenceMatch[1]![0] as "`" | "~";
@@ -154,7 +171,7 @@ export function parseSections(
       if (fence === undefined) fence = { marker, length };
       else if (fence.marker === marker && length >= fence.length) fence = undefined;
     } else if (fence === undefined) {
-      const heading = headingOfLine(line.text);
+      const heading = headingOfLine(lineText);
       if (heading !== undefined) {
         if (
           !sawHeading &&
@@ -205,7 +222,7 @@ export function resolveSection(
   if (text.length === 0) return undefined;
   if (/^[1-9]\d*$/u.test(text)) {
     const index = Number(text);
-    if (Number.isSafeInteger(index)) return sections[index - 1];
+    if (Number.isSafeInteger(index) && index <= sections.length) return sections[index - 1];
   }
   const lower = text.toLowerCase();
   return sections.find((section) => section.heading.toLowerCase().includes(lower));

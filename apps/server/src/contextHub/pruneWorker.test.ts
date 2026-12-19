@@ -1,8 +1,12 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Tests assert production server wiring from source.
+import * as NodeFS from "node:fs";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Ref from "effect/Ref";
@@ -85,29 +89,41 @@ it.effect("logs a prune failure and keeps scheduling after it", () =>
   }),
 );
 
-it.effect("propagates interruption instead of swallowing it", () =>
-  Effect.gen(function* () {
+it.effect("propagates interruption instead of swallowing it", () => {
+  const logs: Array<string> = [];
+  const captureLogger = Logger.make(({ message }) => {
+    logs.push(Array.isArray(message) ? message.map(String).join(" ") : String(message));
+  });
+  return Effect.gen(function* () {
     const calls = yield* Ref.make(0);
     const first = yield* Deferred.make<void>();
-    const logs: Array<string> = [];
-    const captureLogger = Logger.make(({ message }) => {
-      logs.push(Array.isArray(message) ? message.map(String).join(" ") : String(message));
-    });
     const prune: ContextHubService.ContextHubService["Service"]["pruneExpiredEntries"] = () =>
       Effect.gen(function* () {
         yield* Ref.update(calls, (value) => value + 1);
         yield* Deferred.succeed(first, undefined);
         return yield* Effect.interrupt;
       });
-    const scope = yield* Scope.make();
-    yield* Layer.buildWithScope(
-      PruneWorker.makePruneWorker(Duration.seconds(10)).pipe(Layer.provide(serviceLayer(prune))),
-      scope,
-    ).pipe(Effect.provide(Logger.layer([captureLogger])));
+    const service = {
+      pruneExpiredEntries: prune,
+    } as unknown as ContextHubService.ContextHubService["Service"];
+    const fiber = yield* Effect.forkChild(PruneWorker.pruneLoop(service, Duration.seconds(10)));
     yield* Deferred.await(first);
-    yield* TestClock.adjust("1 minute");
+    const exit = yield* Fiber.await(fiber);
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
     assert.strictEqual(yield* Ref.get(calls), 1);
     assert.isFalse(logs.some((line) => line.includes("Expired entry prune failed")));
-    yield* Scope.close(scope, Exit.void);
-  }),
-);
+  }).pipe(Effect.provide(Logger.layer([captureLogger])));
+});
+it("wires the Context Hub prune worker into server.ts", () => {
+  const serverSource = NodeFS.readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+  assert.include(
+    serverSource,
+    'import * as ContextHubPruneWorker from "./contextHub/pruneWorker.ts";',
+  );
+  assert.match(serverSource, /const layerContextHubPruneWorker = ContextHubPruneWorker\.layer;/);
+  const start = serverSource.indexOf("const layerServerApplication = Layer.mergeAll(");
+  assert.isAbove(start, -1);
+  const end = serverSource.indexOf(");", start);
+  assert.isAbove(end, start);
+  assert.include(serverSource.slice(start, end), "layerContextHubPruneWorker");
+});

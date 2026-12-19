@@ -18,23 +18,19 @@ import {
   isRealPathWithinRoot,
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { MAX_TOOL_PAYLOAD_BYTES, jsonByteLength } from "./mcpWireBudget.ts";
-import { directory, parseSections, truncateCodeUnits } from "./sections.ts";
+import {
+  directory,
+  parseFrontmatter,
+  parseSections,
+  stripBom,
+  truncateCodeUnits,
+} from "./sections.ts";
 import type { Section } from "./sections.ts";
 
 export class InvalidSkillSourceError extends Schema.TaggedError<InvalidSkillSourceError>()(
   "InvalidSkillSourceError",
   { message: Schema.String },
 ) {}
-
-const isPathInsideDirectory = (filePath: string, directory: string): boolean => {
-  const relative = NodePath.relative(directory, filePath);
-  return (
-    relative.length > 0 &&
-    relative !== ".." &&
-    !relative.startsWith(`..${NodePath.sep}`) &&
-    !NodePath.isAbsolute(relative)
-  );
-};
 
 const isPathAtOrInsideDirectory = (filePath: string, directory: string): boolean => {
   const relative = NodePath.relative(directory, filePath);
@@ -162,32 +158,25 @@ function parseSkillMetadata(
   content: string,
   fallbackName: string,
 ): { readonly name: string; readonly description: string } {
-  if (content.startsWith("---")) {
-    const firstNewline = content.indexOf("\n");
-    if (firstNewline !== -1) {
-      const closing = content.indexOf("\n---", firstNewline);
-      if (closing !== -1) {
-        const body = content.slice(firstNewline + 1, closing);
-        const fields = new Map<string, string>();
-        for (const line of body.split("\n")) {
-          const match = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*?)\s*$/u.exec(line);
-          if (match !== null) fields.set(match[1]!, match[2]!);
-        }
-        const name = unquoteYamlScalar(fields.get("name") ?? "") || fallbackName;
-        const description = (unquoteYamlScalar(fields.get("description") ?? "") || "")
-          .replace(/\s+/gu, " ")
-          .trim();
-        return {
-          name: truncateCodeUnits(
-            name.replace(/\s+/gu, " ").trim() || fallbackName,
-            SKILL_NAME_MAX_CHARS,
-          ),
-          description: truncateCodeUnits(description, SKILL_DESCRIPTION_MAX_CHARS),
-        };
-      }
-    }
+  const frontmatter = parseFrontmatter(content);
+  if (frontmatter !== undefined) {
+    const fields = frontmatter.fields;
+    const name = unquoteYamlScalar(fields.get("name") ?? "") || fallbackName;
+    const description = (unquoteYamlScalar(fields.get("description") ?? "") || "")
+      .replace(/\s+/gu, " ")
+      .trim();
+    return {
+      name: truncateCodeUnits(
+        name.replace(/\s+/gu, " ").trim() || fallbackName,
+        SKILL_NAME_MAX_CHARS,
+      ),
+      description: truncateCodeUnits(description, SKILL_DESCRIPTION_MAX_CHARS),
+    };
   }
-  const firstLine = content.split("\n")[0]?.trim() ?? "";
+  const firstLine =
+    stripBom(content)
+      .split(/\r\n|\r|\n/u)[0]
+      ?.trim() ?? "";
   return {
     name: truncateCodeUnits(fallbackName, SKILL_NAME_MAX_CHARS),
     description: truncateCodeUnits(firstLine, SKILL_DESCRIPTION_MAX_CHARS),
@@ -206,6 +195,42 @@ export function sessionSkillMetadata(
   };
 }
 
+interface CollectSkillFilesResult {
+  readonly readdirFailed: boolean;
+  readonly rootUnreadable: boolean;
+}
+
+function canonicalizeExistingAncestor(target: string): string {
+  let current = target;
+  const suffix: Array<string> = [];
+  while (true) {
+    try {
+      const canonical = canonicalizeExistingLocalPath(current);
+      if (canonical !== null) {
+        return suffix.length === 0 ? canonical : NodePath.join(canonical, ...suffix.toReversed());
+      }
+    } catch {
+      // ignore and walk up to the nearest canonicalizable ancestor
+    }
+    const parent = NodePath.dirname(current);
+    if (parent === current) return target;
+    suffix.push(NodePath.basename(current));
+    current = parent;
+  }
+}
+
+function unreadableChildPath(child: string, canonicalFolder: string): string {
+  let target = NodePath.resolve(canonicalFolder, NodePath.basename(child));
+  try {
+    if (NodeFS.lstatSync(child).isSymbolicLink()) {
+      target = NodePath.resolve(canonicalFolder, NodeFS.readlinkSync(child));
+    }
+  } catch {
+    // fall through to the lexical target path
+  }
+  return canonicalizeExistingAncestor(target);
+}
+
 function collectSkillFiles(
   folder: string,
   allowedRoot: string,
@@ -214,7 +239,9 @@ function collectSkillFiles(
   warnings: Array<string>,
   out: Array<ScannedSkill>,
   failedPaths: Array<string>,
-): void {
+  scannedPaths: Array<string>,
+  isRoot: boolean,
+): CollectSkillFilesResult {
   let canonicalFolder: string | null;
   try {
     canonicalFolder = canonicalizeExistingLocalPath(folder);
@@ -227,14 +254,14 @@ function collectSkillFiles(
       warnings.push(`Skipping unavailable skill directory: ${folder}`);
     }
     failedPaths.push(NodePath.resolve(folder));
-    return;
+    return { readdirFailed: true, rootUnreadable: isRoot };
   }
   if (!isRealPathWithinRoot(canonicalFolder, allowedRoot)) {
     warnings.push(`Skipping skill directory outside allowed root: ${folder}`);
     failedPaths.push(NodePath.resolve(folder));
-    return;
+    return { readdirFailed: false, rootUnreadable: isRoot };
   }
-  if (visited.has(canonicalFolder)) return;
+  if (visited.has(canonicalFolder)) return { readdirFailed: false, rootUnreadable: false };
   visited.add(canonicalFolder);
   let entries: ReadonlyArray<NodeFS.Dirent>;
   try {
@@ -244,8 +271,9 @@ function collectSkillFiles(
       `Skipping unreadable skill directory ${folder}: ${errorCode(error) ?? "unknown error"}`,
     );
     failedPaths.push(canonicalFolder);
-    return;
+    return { readdirFailed: true, rootUnreadable: isRoot };
   }
+  scannedPaths.push(canonicalFolder);
   const hasSkillFile = entries.some((entry) => entry.name === "SKILL.md");
   if (hasSkillFile) {
     const file = NodePath.join(canonicalFolder, "SKILL.md");
@@ -257,42 +285,48 @@ function collectSkillFiles(
       warnings.push(
         `Skipping unreadable skill file ${file}: ${errorCode(error) ?? "unknown error"}`,
       );
-      failedPaths.push(NodePath.resolve(file));
+      failedPaths.push(unreadableChildPath(file, canonicalFolder));
+      return { readdirFailed: false, rootUnreadable: false };
     }
-    if (canonicalFile !== null && !isRealPathWithinRoot(canonicalFile, allowedRoot)) {
+    if (canonicalFile === null) {
+      warnings.push(`Skipping unreadable skill file ${file}`);
+      failedPaths.push(unreadableChildPath(file, canonicalFolder));
+      return { readdirFailed: false, rootUnreadable: false };
+    }
+    if (!isRealPathWithinRoot(canonicalFile, allowedRoot)) {
       warnings.push(`Skipping skill file outside allowed root: ${file}`);
       failedPaths.push(canonicalFile);
-      return;
+      return { readdirFailed: false, rootUnreadable: false };
     }
-    if (canonicalFile !== null && isRealPathWithinRoot(canonicalFile, allowedRoot)) {
-      try {
-        const stat = NodeFS.statSync(canonicalFile);
-        if (stat.isFile() && stat.size <= 1_000_000) {
-          const content = NodeFS.readFileSync(canonicalFile, "utf8");
-          if (content.isWellFormed() && !content.includes("\0")) {
-            const metadata = parseSkillMetadata(content, NodePath.basename(canonicalFolder));
-            out.push({
-              name: truncateCodeUnits(
-                metadata.name.replace(/\s+/gu, " ").trim() || NodePath.basename(canonicalFolder),
-                SKILL_NAME_MAX_CHARS,
-              ),
-              description: truncateCodeUnits(metadata.description, SKILL_DESCRIPTION_MAX_CHARS),
-              content,
-              sections: parseSections(content, { frontmatter: true }),
-              sourcePath: canonicalFile,
-            });
-          }
+    scannedPaths.push(canonicalFile);
+    try {
+      const stat = NodeFS.statSync(canonicalFile);
+      if (stat.isFile() && stat.size <= 1_000_000) {
+        const content = NodeFS.readFileSync(canonicalFile, "utf8");
+        if (content.isWellFormed() && !content.includes("\0")) {
+          const metadata = parseSkillMetadata(content, NodePath.basename(canonicalFolder));
+          out.push({
+            name: truncateCodeUnits(
+              metadata.name.replace(/\s+/gu, " ").trim() || NodePath.basename(canonicalFolder),
+              SKILL_NAME_MAX_CHARS,
+            ),
+            description: truncateCodeUnits(metadata.description, SKILL_DESCRIPTION_MAX_CHARS),
+            content,
+            sections: parseSections(content, { frontmatter: true }),
+            sourcePath: canonicalFile,
+          });
         }
-      } catch (error) {
-        warnings.push(
-          `Skipping unreadable skill file ${file}: ${errorCode(error) ?? "unknown error"}`,
-        );
-        failedPaths.push(canonicalFile);
       }
+    } catch (error) {
+      warnings.push(
+        `Skipping unreadable skill file ${file}: ${errorCode(error) ?? "unknown error"}`,
+      );
+      failedPaths.push(canonicalFile);
     }
-    return;
+    return { readdirFailed: false, rootUnreadable: false };
   }
-  if (depth <= 0) return;
+  if (depth <= 0) return { readdirFailed: false, rootUnreadable: false };
+  let readdirFailed = false;
   for (const entry of entries) {
     if (entry.name.startsWith(".")) continue;
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
@@ -304,12 +338,17 @@ function collectSkillFiles(
       warnings.push(
         `Skipping unreadable skill path ${child}: ${errorCode(error) ?? "unknown error"}`,
       );
-      failedPaths.push(NodePath.resolve(child));
+      failedPaths.push(unreadableChildPath(child, canonicalFolder));
       continue;
     }
-    if (canonicalChild === null || !isRealPathWithinRoot(canonicalChild, allowedRoot)) {
+    if (canonicalChild === null) {
+      warnings.push(`Skipping unreadable skill path ${child}`);
+      failedPaths.push(unreadableChildPath(child, canonicalFolder));
+      continue;
+    }
+    if (!isRealPathWithinRoot(canonicalChild, allowedRoot)) {
       warnings.push(`Skipping skill entry outside allowed root: ${child}`);
-      failedPaths.push(canonicalChild ?? NodePath.resolve(child));
+      failedPaths.push(canonicalChild);
       continue;
     }
     let stat: NodeFS.Stats;
@@ -323,8 +362,20 @@ function collectSkillFiles(
       continue;
     }
     if (!stat.isDirectory()) continue;
-    collectSkillFiles(canonicalChild, allowedRoot, depth - 1, visited, warnings, out, failedPaths);
+    const childResult = collectSkillFiles(
+      canonicalChild,
+      allowedRoot,
+      depth - 1,
+      visited,
+      warnings,
+      out,
+      failedPaths,
+      scannedPaths,
+      false,
+    );
+    if (childResult.readdirFailed) readdirFailed = true;
   }
+  return { readdirFailed, rootUnreadable: false };
 }
 
 export interface ScanSkillDirectoryResult {
@@ -333,6 +384,7 @@ export interface ScanSkillDirectoryResult {
   readonly scanned: boolean;
   readonly root: string | null;
   readonly failedPaths: ReadonlyArray<string>;
+  readonly scannedPaths: ReadonlyArray<string>;
 }
 
 export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDirectoryResult {
@@ -349,7 +401,7 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
   if (canonicalRoot === null) {
     if (warnings.length === 0) warnings.push(`Skipping unavailable skill root: ${rootDir}`);
     failedPaths.push(NodePath.resolve(rootDir));
-    return { skills: [], warnings, scanned: false, root: null, failedPaths };
+    return { skills: [], warnings, scanned: false, root: null, failedPaths, scannedPaths: [] };
   }
   let canonicalDirectory: string | null;
   try {
@@ -364,15 +416,16 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
     if (warnings.length === 0)
       warnings.push(`Skipping unavailable skill directory: ${input.directory}`);
     failedPaths.push(NodePath.resolve(input.directory));
-    return { skills: [], warnings, scanned: false, root: null, failedPaths };
+    return { skills: [], warnings, scanned: false, root: null, failedPaths, scannedPaths: [] };
   }
   if (!isRealPathWithinRoot(canonicalDirectory, canonicalRoot)) {
     warnings.push(`Skipping skill directory outside allowed root: ${input.directory}`);
     failedPaths.push(canonicalDirectory);
-    return { skills: [], warnings, scanned: false, root: null, failedPaths };
+    return { skills: [], warnings, scanned: false, root: null, failedPaths, scannedPaths: [] };
   }
   const skills: Array<ScannedSkill> = [];
-  collectSkillFiles(
+  const scannedPaths: Array<string> = [];
+  const collected = collectSkillFiles(
     canonicalDirectory,
     canonicalRoot,
     SKILL_FILE_MAX_DEPTH,
@@ -380,17 +433,28 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
     warnings,
     skills,
     failedPaths,
+    scannedPaths,
+    true,
   );
-  return { skills, warnings, scanned: true, root: canonicalRoot, failedPaths };
+  return {
+    skills,
+    warnings,
+    scanned: !collected.readdirFailed,
+    root: collected.rootUnreadable ? null : canonicalRoot,
+    failedPaths,
+    scannedPaths,
+  };
 }
 
 const SKILL_FILE_MAX_DEPTH = 6;
 
+// Known limitation: an expired winning session row stays hidden until prune reconciles an older live same-name entry.
 const VISIBILITY_WHERE = `(
   (s.source_layer = 'session' AND s.room_id = ? AND s.owner_instance_id = ?)
   OR (s.source_layer = 'role' AND s.room_id = ? AND s.owner_instance_id IN ('', ?))
   OR (s.source_layer IN ('global', 'builtin') AND s.room_id IN ('', ?) AND s.owner_instance_id IN ('', ?))
-) AND (s.expires_at IS NULL OR s.expires_at > ?)`;
+) AND (s.expires_at IS NULL OR s.expires_at > ?)
+  AND (s.source_layer <> 'session' OR s.source_path IS NOT NULL OR s.source_entry_id IS NOT NULL)`;
 
 const skillRowColumns = `d.id,d.room_id,d.owner_instance_id,d.skill_id,d.skill_name,d.source_layer,d.description,d.content,d.sections_json,d.char_count,d.source_path,d.updated_at`;
 
@@ -407,15 +471,8 @@ const visibilityParams = (
   now,
 ];
 
-function parseStoredSections(raw: string, content: string): ReadonlyArray<Section> {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed as ReadonlyArray<Section>;
-    }
-  } catch {
-    // fall through
-  }
+function parseStoredSections(_raw: string, content: string): ReadonlyArray<Section> {
+  // Persisted sections predate frontmatter-aware parsing; always recompute from content.
   return parseSections(content, { frontmatter: true });
 }
 
@@ -439,7 +496,8 @@ function escapeFtsQuery(raw: string): string {
     .join(" ");
 }
 
-const foldSkillName = (name: string): string => name.normalize("NFC").toLowerCase();
+const foldSkillName = (name: string): string =>
+  name.normalize("NFKC").toLowerCase().toUpperCase().toLowerCase();
 const skillLayerRank = (layer: string): number =>
   layer === "session" ? 0 : layer === "role" ? 1 : layer === "global" ? 2 : 3;
 const compareSkillRows = (left: SkillQueryRow, right: SkillQueryRow): number =>
@@ -585,7 +643,8 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
       readonly roomId: string;
       readonly ownerInstanceId: string;
       readonly skillsByPath: Map<string, Set<string>>;
-      readonly scannedRoots: Set<string>;
+      readonly scannedPaths: Set<string>;
+      readonly allowedRoots: Set<string>;
       readonly failedPaths: Set<string>;
     }
   >();
@@ -596,10 +655,19 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
       source.layer === "role"
         ? (source.ownerInstanceId ?? principal.instanceId)
         : (source.ownerInstanceId ?? "");
-    if (source.layer === "session" && roomId.trim().length === 0) {
-      return yield* new InvalidSkillSourceError({
-        message: "Session skill source requires a non-empty roomId.",
-      });
+    if (source.layer === "session") {
+      if (
+        source.roomId === undefined ||
+        source.roomId.trim().length === 0 ||
+        source.roomId !== principal.roomId ||
+        source.ownerInstanceId === undefined ||
+        source.ownerInstanceId.trim().length === 0 ||
+        source.ownerInstanceId !== principal.instanceId
+      ) {
+        return yield* new InvalidSkillSourceError({
+          message: "Session skill source must match the principal room and instance.",
+        });
+      }
     }
     const groupKey = `${source.layer}\0${roomId}\0${ownerInstanceId}`;
     let group = groups.get(groupKey);
@@ -609,7 +677,8 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
         roomId,
         ownerInstanceId,
         skillsByPath: new Map(),
-        scannedRoots: new Set(),
+        scannedPaths: new Set(),
+        allowedRoots: new Set(),
         failedPaths: new Set(),
       };
       groups.set(groupKey, group);
@@ -617,9 +686,8 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
     const scanned = scanSkillDirectory(source);
     warnings.push(...scanned.warnings);
     for (const failedPath of scanned.failedPaths) group.failedPaths.add(failedPath);
-    if (scanned.scanned) {
-      if (scanned.root !== null) group.scannedRoots.add(scanned.root);
-    }
+    for (const scannedPath of scanned.scannedPaths) group.scannedPaths.add(scannedPath);
+    if (scanned.root !== null) group.allowedRoots.add(scanned.root);
     for (const skill of scanned.skills) {
       upserts.push({ source, roomId, ownerInstanceId, skill });
       const names = group.skillsByPath.get(skill.sourcePath) ?? new Set<string>();
@@ -680,14 +748,16 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
           for (const row of existingRows) {
             const sourcePath = row.source_path;
             if (sourcePath === null) continue;
-            const inScannedRoot = [...group.scannedRoots].some((root) =>
-              isPathInsideDirectory(sourcePath, root),
+            const inScannedPath = [...group.scannedPaths].some((scannedPath) =>
+              isPathAtOrInsideDirectory(sourcePath, scannedPath),
             );
-            if (!inScannedRoot) continue;
-            if (
-              [...group.failedPaths].some((failed) => isPathAtOrInsideDirectory(sourcePath, failed))
-            )
-              continue;
+            if (!inScannedPath) continue;
+            const protectedByFailure = [...group.failedPaths].some(
+              (failed) =>
+                [...group.allowedRoots].some((root) => isPathAtOrInsideDirectory(failed, root)) &&
+                isPathAtOrInsideDirectory(sourcePath, failed),
+            );
+            if (protectedByFailure) continue;
             if (!group.skillsByPath.get(sourcePath)?.has(String(row.skill_name))) {
               yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
             }
@@ -794,6 +864,7 @@ export const reconcileSessionSkillRows = Effect.fn(
         expires_at = excluded.expires_at,
         source_entry_id = excluded.source_entry_id,
         updated_at = excluded.updated_at
+      WHERE context_hub_skills_index.source_path IS NULL
     `;
   }
 });
