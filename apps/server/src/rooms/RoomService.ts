@@ -6692,9 +6692,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     }
     const afterSequence = yield* currentEventSequence;
     yield* threads.streamDomainEventsFrom(afterSequence).pipe(
-      Stream.runForEach((event) => {
-        const threadId = event.threadId;
-        const handleEvent = (() => {
+      Stream.runForEach((event) =>
+        Effect.suspend(() => {
+          const threadId = event.threadId;
           if (event.type === "message.updated") {
             const message = event.payload;
             if (message.role !== "assistant" || message.streaming) return Effect.void;
@@ -6714,19 +6714,24 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             });
           }
           return Effect.void;
-        })();
-        return handleEvent.pipe(
+        }).pipe(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logWarning("Room event stream handler failed; continuing", {
-                eventType: event.type,
-                threadId,
+            (cause) => {
+              const rawEvent: unknown = event;
+              const eventRecord =
+                typeof rawEvent === "object" && rawEvent !== null
+                  ? (rawEvent as { readonly type?: unknown; readonly threadId?: unknown })
+                  : undefined;
+              return Effect.logWarning("Room event stream handler failed; continuing", {
+                eventType: eventRecord?.type,
+                threadId: eventRecord?.threadId,
                 cause: String(cause),
-              }),
+              });
+            },
           ),
-        );
-      }),
+        ),
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Room event stream stopped", { cause: String(cause) }),
       ),

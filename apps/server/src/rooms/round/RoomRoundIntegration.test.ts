@@ -1320,4 +1320,237 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
       );
     },
   );
+
+  it.effect(
+    "same-generation replay does not kill a newly launched Round 2, still stops when no newer round exists (including legacy routeGeneration: null), and stream survives malformed event payloads",
+    () => {
+      const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-round-r4-replay-"));
+      const stoppedIsolatedRooms: Array<string> = [];
+      let round2ModEntered: Deferred.Deferred<void> | null = null;
+      let round2ModRelease: Deferred.Deferred<void> | null = null;
+      let round2ModActive = false;
+
+      const isolatedPort: IsolatedTurnSessionPortShape = {
+        runIsolatedTurn: (req) =>
+          Effect.gen(function* () {
+            if (round2ModEntered !== null && round2ModRelease !== null) {
+              round2ModActive = true;
+              yield* Deferred.succeed(round2ModEntered, undefined);
+              yield* Deferred.await(round2ModRelease);
+              round2ModActive = false;
+              return {
+                text: JSON.stringify({
+                  kind: "conclude",
+                  summary: "Round 2 survived same-generation replay.",
+                }),
+                providerSessionId: ProviderSessionId.make(`iso:${req.attemptKey}`),
+                providerTurnId: null,
+              };
+            }
+            return {
+              text: JSON.stringify({
+                kind: "needs_user",
+                question: "Waiting on user before cancel",
+              }),
+              providerSessionId: ProviderSessionId.make(`iso:${req.attemptKey}`),
+              providerTurnId: null,
+            };
+          }),
+        stopSessionsForRoom: (roomId) =>
+          Effect.sync(() => {
+            stoppedIsolatedRooms.push(roomId);
+            return [ProviderSessionId.make(`iso:stopped:${roomId}`)];
+          }),
+      };
+
+      return Effect.gen(function* () {
+        const eventQueue = yield* Queue.unbounded<unknown>();
+        yield* Effect.gen(function* () {
+          const rooms = yield* RoomService.RoomService;
+          const sql = yield* SqlClient.SqlClient;
+          const random = yield* SecureRandom.SecureRandom;
+
+          // 1. Same-generation replay MUST NOT kill a newly launched Round 2 (P1-1).
+          const { roomId, modId } = yield* setupGroupRoom(stateDir, (mId) => ({
+            mode: "group_engine",
+            engineMode: "moderated",
+            moderatorInstanceId: mId,
+            maxTurnsPerRound: 2,
+          }));
+
+          yield* rooms.postHumanMessage({ roomId, text: "Start Round 1" });
+          const round1 = yield* rooms.getActiveRound(roomId);
+          assert.strictEqual(round1?.status, "needs_user");
+
+          const cmd1 = CommandId.make(`cmd-same-gen-${yield* random.uuidV4()}`);
+          const cmd1Orchestration: RoomOrchestrationPolicy = {
+            mode: "group_engine",
+            engineMode: "moderated",
+            moderatorInstanceId: modId,
+            maxTurnsPerRound: 3,
+          };
+          stoppedIsolatedRooms.length = 0;
+          yield* rooms.updateOrchestration({
+            commandId: cmd1,
+            roomId,
+            orchestration: cmd1Orchestration,
+          });
+          assert.strictEqual(stoppedIsolatedRooms.filter((id) => id === roomId).length, 1);
+
+          const genRowsAfterCmd1 = yield* sql<{ readonly route_generation: number }>`
+            SELECT route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+          `;
+          const genAfterCmd1 = genRowsAfterCmd1[0]!.route_generation;
+
+          // 2. Same-generation legitimate replay with NO newer round STILL triggers stopSessionsForRoom.
+          stoppedIsolatedRooms.length = 0;
+          yield* rooms.updateOrchestration({
+            commandId: cmd1,
+            roomId,
+            orchestration: cmd1Orchestration,
+          });
+          assert.strictEqual(
+            stoppedIsolatedRooms.filter((id) => id === roomId).length,
+            1,
+            "same-generation replay with no newer open round must still call stopSessionsForRoom",
+          );
+
+          // Launch Round 2 at the EXACT SAME rooms.route_generation with a live in-flight moderator.
+          round2ModEntered = yield* Deferred.make<void>();
+          round2ModRelease = yield* Deferred.make<void>();
+          const round2Fiber = yield* Effect.forkChild(
+            rooms.postHumanMessage({ roomId, text: "Start Round 2 at same generation" }),
+          );
+          yield* Deferred.await(round2ModEntered);
+          assert.isTrue(round2ModActive);
+
+          const genRowsDuringRound2 = yield* sql<{ readonly route_generation: number }>`
+            SELECT route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+          `;
+          assert.strictEqual(genRowsDuringRound2[0]!.route_generation, genAfterCmd1);
+          const activeRound2 = yield* rooms.getActiveRound(roomId);
+          assert.strictEqual(activeRound2?.status, "active");
+          assert.notStrictEqual(activeRound2?.roundId, round1!.roundId);
+
+          // Replay old cmd1 at the SAME route_generation -> MUST NOT call stopSessionsForRoom or kill Round 2!
+          stoppedIsolatedRooms.length = 0;
+          yield* rooms.updateOrchestration({
+            commandId: cmd1,
+            roomId,
+            orchestration: cmd1Orchestration,
+          });
+          assert.strictEqual(
+            stoppedIsolatedRooms.filter((id) => id === roomId).length,
+            0,
+            "same-generation replay must not call stopSessionsForRoom while newer Round 2 is open",
+          );
+          assert.isTrue(round2ModActive, "Round 2 live moderator must remain active");
+          assert.strictEqual((yield* rooms.getActiveRound(roomId))?.status, "active");
+
+          yield* Deferred.succeed(round2ModRelease, undefined);
+          yield* Fiber.join(round2Fiber);
+          round2ModEntered = null;
+          round2ModRelease = null;
+          const roundsAfterRound2 = yield* rooms.listRounds(roomId);
+          assert.strictEqual(roundsAfterRound2[0]?.status, "completed");
+          assert.strictEqual(
+            roundsAfterRound2[0]?.summary,
+            "Round 2 survived same-generation replay.",
+          );
+
+          // 3. Legacy receipt (routeGeneration: null, non-empty cancelledRoundIds) with no newer open round STILL calls stopSessionsForRoom (P2-2).
+          const receiptRows = yield* sql<{ readonly result_json: string }>`
+            SELECT result_json FROM room_command_receipts WHERE command_id = ${cmd1} LIMIT 1
+          `;
+          const parsedReceipt = JSON.parse(receiptRows[0]!.result_json) as {
+            postCommit: {
+              routeGeneration: number | null;
+              cancelledRoundIds: ReadonlyArray<string>;
+            };
+          };
+          assert.isAbove(parsedReceipt.postCommit.cancelledRoundIds.length, 0);
+          parsedReceipt.postCommit.routeGeneration = null;
+          yield* sql`
+            UPDATE room_command_receipts
+            SET result_json = ${JSON.stringify(parsedReceipt)}
+            WHERE command_id = ${cmd1}
+          `;
+          stoppedIsolatedRooms.length = 0;
+          yield* rooms.updateOrchestration({
+            commandId: cmd1,
+            roomId,
+            orchestration: cmd1Orchestration,
+          });
+          assert.strictEqual(
+            stoppedIsolatedRooms.filter((id) => id === roomId).length,
+            1,
+            "legacy receipt replay with routeGeneration: null and no newer round must still call stopSessionsForRoom",
+          );
+
+          // 4. Stream.runForEach survives malformed payloads and keeps processing subsequent valid run.updated terminal events (P2-3).
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* rooms.start();
+
+              const rMalformed = yield* setupGroupRoom(stateDir, () => ({
+                mode: "group_engine",
+                engineMode: "round_robin",
+                moderatorInstanceId: null,
+                maxTurnsPerRound: 1,
+              }));
+              yield* rooms.postHumanMessage({
+                roomId: rMalformed.roomId,
+                text: "Test malformed event payload isolation",
+              });
+              const activeRound = yield* rooms.getActiveRound(rMalformed.roomId);
+              assert.isNotNull(activeRound);
+              const spkTurn = activeRound!.turns[0]!;
+
+              // Emit malformed events that synchronously throw TypeError during payload decoding.
+              yield* Queue.offer(eventQueue, {
+                type: "run.updated",
+                threadId: spkTurn.threadId!,
+                payload: null,
+              });
+              yield* Queue.offer(eventQueue, {
+                type: "message.updated",
+                threadId: spkTurn.threadId!,
+                payload: undefined,
+              });
+              // Follow immediately with a valid run.updated terminal event -> MUST still be processed!
+              yield* Queue.offer(eventQueue, {
+                type: "run.updated",
+                threadId: spkTurn.threadId!,
+                payload: { id: spkTurn.runId, status: "completed" },
+              });
+
+              const completed = yield* Effect.yieldNow.pipe(
+                Effect.andThen(readRoomRoundById(sql, activeRound!.roundId)),
+                Effect.filterOrFail(
+                  (snap): snap is NonNullable<typeof snap> => snap?.status === "completed",
+                  () => "waiting_for_stream_event_after_malformed_payload" as const,
+                ),
+                Effect.retry({ times: 200 }),
+              );
+              assert.strictEqual(completed.status, "completed");
+              assert.strictEqual(completed.turnsUsed, 1);
+            }),
+          );
+        }).pipe(
+          Effect.provideService(CurrentCaller, OWNER_CALLER),
+          Effect.provide(
+            makeIntegrationLayer({
+              stateDir,
+              isolatedPort,
+              domainEventStream: Stream.fromQueue(eventQueue),
+            }),
+          ),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => NodeFS.rmSync(stateDir, { recursive: true, force: true })),
+        ),
+      );
+    },
+  );
 });

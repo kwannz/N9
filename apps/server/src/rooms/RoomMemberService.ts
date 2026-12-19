@@ -177,7 +177,7 @@ const decodePersistedStopIsolatedSessions = (raw: unknown): boolean => {
 const decodePersistedRouteGeneration = (raw: unknown): number | null => {
   if (typeof raw !== "object" || raw === null) return null;
   const value = (raw as { readonly routeGeneration?: unknown }).routeGeneration;
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 };
 
 const decodePersistedCancelledRoundIds = (raw: unknown): ReadonlyArray<string> => {
@@ -189,37 +189,27 @@ const decodePersistedCancelledRoundIds = (raw: unknown): ReadonlyArray<string> =
 
 export const shouldReplayStopIsolatedSessions = Effect.fn(
   "RoomMemberService.shouldReplayStopIsolatedSessions",
-)(function* (
-  sql: SqlClient.SqlClient,
-  roomId: RoomId,
-  persistedPostCommit: unknown,
-): Effect.fn.Return<boolean> {
+)(function* (sql: SqlClient.SqlClient, roomId: RoomId, persistedPostCommit: unknown) {
   if (!decodePersistedStopIsolatedSessions(persistedPostCommit)) return false;
+  const cancelledRoundIds = new Set(decodePersistedCancelledRoundIds(persistedPostCommit));
+  const openRounds = yield* sql<{ readonly round_id: string }>`
+      SELECT round_id FROM room_rounds
+      WHERE room_id = ${roomId}
+        AND status IN ('active', 'needs_user')
+    `;
+  if (openRounds.some((row) => !cancelledRoundIds.has(row.round_id))) {
+    return false;
+  }
   const recordedGeneration = decodePersistedRouteGeneration(persistedPostCommit);
   if (recordedGeneration !== null) {
     const roomRows = yield* sql<{ readonly route_generation: number }>`
-      SELECT route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
-    `.pipe(Effect.orElseSucceed(() => []));
+        SELECT route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+      `;
     const currentGeneration = roomRows[0]?.route_generation;
-    if (currentGeneration !== undefined && currentGeneration <= recordedGeneration) {
-      return true;
-    }
+    return currentGeneration !== undefined && currentGeneration === recordedGeneration;
   }
-  const cancelledRoundIds = decodePersistedCancelledRoundIds(persistedPostCommit);
-  if (cancelledRoundIds.length > 0) {
-    const openTargetRounds = yield* sql<{ readonly round_id: string }>`
-      SELECT round_id FROM room_rounds
-      WHERE room_id = ${roomId}
-        AND round_id IN ${sql.in(cancelledRoundIds)}
-        AND status IN ('active', 'needs_user')
-      LIMIT 1
-    `.pipe(Effect.orElseSucceed(() => []));
-    if (openTargetRounds.length > 0) {
-      return true;
-    }
-  }
-  return recordedGeneration === null && cancelledRoundIds.length === 0;
-});
+  return true;
+}, Effect.mapError(mapSqlError));
 
 const encodePersistedClampSpec = (
   spec: {
@@ -1329,7 +1319,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                     SELECT epoch, route_generation FROM rooms
                     WHERE room_id = ${input.roomId}
                     LIMIT 1
-                  `.pipe(Effect.orElseSucceed(() => []));
+                  `.pipe(Effect.mapError(mapSqlError));
                   postCommit.routeGeneration = roomStateRows[0]?.route_generation ?? null;
 
                   const effective = resolveEffectiveMemberConfig(
@@ -1986,7 +1976,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   SELECT epoch, route_generation FROM rooms
                   WHERE room_id = ${input.roomId}
                   LIMIT 1
-                `.pipe(Effect.orElseSucceed(() => []));
+                `.pipe(Effect.mapError(mapSqlError));
                 committedRouteGeneration = roomStateRows[0]?.route_generation ?? null;
                 stopFences = yield* captureMemberThreadFences(
                   input.roomId,
