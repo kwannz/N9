@@ -2331,4 +2331,225 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+  // R7: TSX generic-arrow defaults, call signatures, JSX tag type args, labels, and ASI JSX text.
+  it("closes R7 TSX generic-arrow, type-angle, label, and JSX lexer gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(
+      evaluate("src/r7-generic-arrow.tsx", ["const f = <T,>(x = /[)]/, y: any) => x;"]),
+    ).toEqual(["1:explicit-any"]);
+    expect(
+      evaluate("src/r7-generic-arrow.tsx", [
+        "const f = <T,>(x = /[)]/, y: T) => x;",
+        "// @ts-ignore",
+        "const y: any = 1;",
+      ]),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    expect(
+      evaluate("src/r7-generic-arrow.tsx", ["const f = <T,>(x = <Foo>/*</Foo>, y: any) => x;"]),
+    ).toEqual(["1:explicit-any"]);
+    expect(
+      evaluate("src/r7-generic-arrow.tsx", [
+        "const f = <T,>(x = <Foo>/*</Foo>, y: T) => x;",
+        "// @ts-ignore",
+        "const y: any = 1;",
+      ]),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+
+    for (const callSignature of [
+      "type Obj = { a: string; <T = any>(x: T): T };",
+      "type Obj = { a: string, <T = any>(x: T): T };",
+      "type Obj = { a: string; new <T = any>(x: T): T };",
+    ]) {
+      expect(
+        evaluate("src/r7-angle-context.tsx", [callSignature, "// @ts-ignore", "const y: any = 1;"]),
+      ).toEqual(["1:explicit-any", "2:banned-suppression-directive", "3:explicit-any"]);
+    }
+
+    for (const signature of [
+      "interface I { <T>(x: any): T }",
+      "type Obj = { <T>(...args: any[]): T };",
+      "interface Props { render: <T extends unknown>(value: any): T; }",
+    ]) {
+      expect(evaluate("src/r7-call-signature.tsx", [signature])).toEqual(["1:explicit-any"]);
+    }
+
+    for (const tag of [
+      "const C = () => <Foo<Foo<any>[]> x={1} />;",
+      "const C = () => <Foo<Array<any>[]> x={1} />;",
+      "const C = () => <Foo<readonly Foo<any>[]> x={1} />;",
+      "const C = () => <Foo<[...Foo<any>[]]> x={1} />;",
+      "const C = () => <Foo<[...Promise<any>[]]> x={1} />;",
+      'const C = () => <Foo<Foo<any>["x"]> x={1} />;',
+      "const C = () => <Foo<Record<string, any>[]>> x={1} />;",
+    ]) {
+      expect(evaluate("src/r7-jsx-tag-types.tsx", [tag])).toEqual(["1:explicit-any"]);
+    }
+
+    expect(
+      evaluate("src/r7-type-params.ts", [
+        "type Fn = <const T>(x: T) => any;",
+        'type X = Foo<import("./x").Y, any>;',
+        'type X = Foo<any, import("./x").Y>;',
+      ]),
+    ).toEqual(["1:explicit-any", "2:explicit-any", "3:explicit-any"]);
+    expect(evaluate("src/r7-type-params.tsx", ["type Fn = <const T>(x: T) => any;"])).toEqual([
+      "1:explicit-any",
+    ]);
+    expect(evaluate("src/r7-type-params.tsx", ["interface I { <const T>(x: T): any }"])).toEqual([
+      "1:explicit-any",
+    ]);
+    expect(
+      evaluate("src/r7-type-params.tsx", ['const C = () => <Foo<any, import("./x").Y> x={1} />;']),
+    ).toEqual(["1:explicit-any"]);
+
+    expect(evaluate("src/r7-labels.ts", ["a: b: {}", "<any>foo;"])).toEqual(["2:explicit-any"]);
+    expect(evaluate("src/r7-labels.ts", ["a: b: {}", "/as any/.test(x);"])).toEqual([]);
+    expect(evaluate("src/r7-labels.ts", ["a: b: {}", '/["]/.test(s); // @ts-ignore'])).toEqual([
+      "2:banned-suppression-directive",
+    ]);
+
+    for (const declaration of [
+      "type X = Foo",
+      "type X = () => void",
+      "type X = (a: string) => void",
+      "type X = string | number",
+      "type X = `a`",
+      "type X = { a: string }",
+      'type X = Foo["x"]',
+      "const x: Foo",
+      "declare const x: Foo",
+      "export type X = Foo",
+      "declare type X = Foo",
+    ]) {
+      expect(
+        evaluate("src/r7-asi-jsx.tsx", [declaration, "<Foo>", "// @ts-ignore", "any[]", "</Foo>;"]),
+      ).toEqual([]);
+    }
+
+    expect(
+      evaluate("src/r7-jsx-attr.tsx", ['const C = () => <Foo text="', "// @ts-ignore", '" />;']),
+    ).toEqual([]);
+    expect(
+      evaluate("src/r7-jsx-attr.tsx", ['const C = () => <Foo text="a\\" />;', "// @ts-ignore"]),
+    ).toEqual(["2:banned-suppression-directive"]);
+
+    expect(
+      evaluate("src/r7-anon.ts", [
+        "const f = function <T>(x: T, y: any) { return x; };",
+        "const C = class <T> { m: any };",
+      ]),
+    ).toEqual(["1:explicit-any", "2:explicit-any"]);
+    expect(
+      evaluate("src/r7-anon.tsx", [
+        "const f = function <T>(x: T) { const y: any = 1; return x; };",
+        "// @ts-ignore",
+      ]),
+    ).toEqual(["1:explicit-any", "2:banned-suppression-directive"]);
+
+    expect(
+      evaluate("src/r7-jsx-child.tsx", [
+        "const C = () => <Foo>",
+        "  (x): text",
+        "  // @ts-ignore",
+        "  more",
+        "</Foo>",
+        "const f = (y) => y;",
+      ]),
+    ).toEqual([]);
+    expect(
+      evaluate("src/r7-class-expr.ts", [
+        "const C = (class A {});",
+        "const f = () => 1 / 2;",
+        "/as any/.test(x);",
+      ]),
+    ).toEqual([]);
+  });
+
+  // R7: config parsing resolves multiline chains and wrappers while failing closed on hidden mutation.
+  it("closes R7 config multiline, wrapper, template, and mutation gaps", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r7-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+
+      write(
+        'const plugins = ["eslint"]\n  .concat(["typescript"]);\nexport default { lint: { plugins } };',
+      );
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint", "typescript"]);
+
+      write('const plugins = ["type\\\r\nscript"]; export default { lint: { plugins } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+
+      const validFixtures = [
+        'const config = { lint: { plugins: ["typescript"], rules: { "n9code/require-suppression-reason": "error" } } };\nexport default defineConfig(config);',
+        'type UserConfig = { lint: { plugins: string[] } };\nexport default defineConfig<UserConfig>({ lint: { plugins: ["typescript"] } });',
+        'export default vite.defineConfig({ lint: { plugins: ["typescript"] } });',
+        'import { defineConfig as dc } from "vite-plus";\nexport default dc({ lint: { plugins: ["typescript"] } });',
+        'export default defineConfig({ lint: { plugins: ["typescript"] } },);',
+        'const plugins = ["typescript"]; export default { lint: { plugins } }\nconst later = 1;',
+        'export default defineConfig({ lint: { plugins: ["typescript"] } })\nconst later = 1;',
+        'export default (_env: unknown): { lint: { plugins: string[] } } => ({ lint: { plugins: ["typescript"] } });',
+        'export default async () => ({ lint: { plugins: ["typescript"] } });',
+        'type UserConfig = { re: RegExp };\nexport default { re: /\'/, lint: { plugins: ["typescript"] } } satisfies UserConfig;',
+        'const plugins = ["typescript"]; type P = typeof plugins; type Q = typeof plugins[number]; interface X { plugins?: string[] }\nexport default { lint: { plugins } };',
+        'const s = `${`}`}`;\nexport default { lint: { plugins: ["typescript"] } };',
+        'const s = `export default { lint: { plugins: ["evil"] } }`;\nexport default { lint: { plugins: ["typescript"] } };',
+      ];
+      for (const fixture of validFixtures) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+
+      const throwingFixtures = [
+        'const ignorePatterns = ["dist/**"]\n  .filter(() => false);\nexport default { lint: { ignorePatterns, plugins: ["typescript"] } };',
+        'const plugins = ["eslint"]; plugins?.push("typescript"); export default { lint: { plugins: [...plugins] } };',
+        'const plugins = ["eslint"]; Reflect.apply(Array.prototype.push, plugins, ["typescript"]); export default { lint: { plugins: [...plugins] } };',
+        'const plugins = ["eslint"]; foo(1, plugins); export default { lint: { plugins: [...plugins] } };',
+        'const plugins = ["eslint"]; const alias = plugins; alias.push("typescript"); export default { lint: { plugins: [...plugins] } };',
+        'const plugins = ["eslint"]; const s = `${plugins.push("typescript")}`; export default { lint: { plugins: [...plugins] } };',
+        'const plugins = ["eslint"]; const s = `${`${plugins.push("typescript")}`}`; export default { lint: { plugins: [...plugins] } };',
+        'const plugins = ["eslint"]; export default { lint: { plugins: [...plugins.fill("typescript")] } };',
+        'const plugins = ["eslint"]; const Object = { keys: (x) => { x.push("evil"); return x; } }; Object.keys(plugins); export default { lint: { plugins } };',
+      ];
+      for (const fixture of throwingFixtures) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate/i,
+        );
+      }
+
+      NodeFS.writeFileSync(
+        NodePath.join(temp, "vite.config.ts"),
+        'export default { lint: { plugins: ["eslint"], jsPlugins: ["./plugin.ts"] } };',
+      );
+      for (const plugin of [
+        'const other = { name: "evil" }; export default definePlugin({ meta: { name: "good", ...other }, rules: {} });',
+        'export default definePlugin({ meta: { name: "good", name: "evil" }, rules: {} });',
+      ]) {
+        NodeFS.writeFileSync(NodePath.join(temp, "plugin.ts"), plugin);
+        expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

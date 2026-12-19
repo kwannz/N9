@@ -148,6 +148,13 @@ interface PendingFunctionBodyState {
   inReturnType: boolean;
 }
 
+interface PendingClassContextState {
+  readonly kind: "declaration" | "expression";
+  readonly baseBrace: number;
+  readonly baseParen: number;
+  readonly baseBracket: number;
+}
+
 type BraceKind = "block" | "expression" | "type" | "jsxExpr" | "jsxTagExpr";
 
 interface ClassifiableToken {
@@ -336,12 +343,12 @@ const isAnonymousClassAheadInSource = (source: string, pos: number): boolean => 
 
 const isClassKeywordAt = (source: string, pos: number): boolean => {
   const next = nextSignificantCharAt(source, pos);
-  return next !== "" && (isIdentStart(next) || next === "{");
+  return next !== "" && (isIdentStart(next) || next === "{" || next === "<");
 };
 
 const isFunctionKeywordAt = (source: string, pos: number): boolean => {
   const next = nextSignificantCharAt(source, pos);
-  return next !== "" && (isIdentStart(next) || next === "(" || next === "*");
+  return next !== "" && (isIdentStart(next) || next === "(" || next === "*" || next === "<");
 };
 
 const tryScanRegexLiteral = (source: string, start: number, isTsx = false): number => {
@@ -395,10 +402,22 @@ const trySkipRegexLiteral = (text: string, start: number): number => {
   if (p >= 0) {
     const previous = text[p]!;
     if (/[A-Za-z0-9_$)\]]/u.test(previous)) {
-      let q = p;
-      while (q >= 0 && isIdentPart(text[q]!)) q -= 1;
-      const word = text.slice(q + 1, p + 1);
-      if (!REGEX_PRECEDING_WORDS.has(word)) return -1;
+      if (previous === ")") {
+        let depth = 1;
+        let open = p - 1;
+        while (open >= 0 && depth > 0) {
+          if (text[open] === ")") depth += 1;
+          else if (text[open] === "(") depth -= 1;
+          open -= 1;
+        }
+        const beforeOpen = open >= 0 ? text.slice(Math.max(0, open - 24), open) : "";
+        if (!/\b(?:if|while|for|with|catch|switch)\s*$/u.test(beforeOpen)) return -1;
+      } else {
+        let q = p;
+        while (q >= 0 && isIdentPart(text[q]!)) q -= 1;
+        const word = text.slice(q + 1, p + 1);
+        if (!REGEX_PRECEDING_WORDS.has(word)) return -1;
+      }
     }
   }
   return tryScanRegexLiteral(text, start, false);
@@ -428,14 +447,73 @@ const skipJsTriviaAt = (source: string, start: number): number => {
   return j;
 };
 
+const skipSimpleQuotedAt = (text: string, start: number): number => {
+  const quote = text[start]!;
+  let k = start + 1;
+  while (k < text.length) {
+    const ch = text[k]!;
+    if (ch === "\\") {
+      k += 2;
+      continue;
+    }
+    if (ch === quote) return k + 1;
+    k += 1;
+  }
+  return text.length;
+};
+
+const skipBalancedBracesSource = (text: string, openBraceIdx: number): number => {
+  let depth = 1;
+  let k = openBraceIdx + 1;
+  while (k < text.length) {
+    const ch = text[k]!;
+    if (ch === "'" || ch === '"') {
+      k = skipSimpleQuotedAt(text, k);
+      continue;
+    }
+    if (ch === "`") {
+      k = skipTemplateLiteralSource(text, k);
+      continue;
+    }
+    if (ch === "/" && text[k + 1] === "/") {
+      k += 2;
+      while (k < text.length && !isLineTerminator(text[k]!)) k += 1;
+      continue;
+    }
+    if (ch === "/" && text[k + 1] === "*") {
+      k += 2;
+      while (k < text.length && !(text[k] === "*" && text[k + 1] === "/")) k += 1;
+      k = Math.min(text.length, k + 2);
+      continue;
+    }
+    if (ch === "/") {
+      const regexEnd = trySkipRegexLiteral(text, k);
+      if (regexEnd > 0) {
+        k = regexEnd;
+        continue;
+      }
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) break;
+    }
+    k += 1;
+  }
+  if (depth > 0) return text.length;
+  return k + 1;
+};
+
 const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): boolean => {
   if (source[openParenIdx] !== "(") return false;
   let depth = 1;
   let k = openParenIdx + 1;
+  let lastSignificant = "(";
   while (k < source.length && depth > 0) {
     const ch = source[k]!;
     if (ch === "'" || ch === '"' || ch === "`") {
       k = skipQuotedAt(source, k);
+      lastSignificant = "s";
       continue;
     }
     if (ch === "/" && source[k + 1] === "/") {
@@ -449,11 +527,28 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       k = Math.min(source.length, k + 2);
       continue;
     }
+    if (ch === "/") {
+      const regexEnd = trySkipRegexLiteral(source, k);
+      if (regexEnd > 0) {
+        k = regexEnd;
+        lastSignificant = "r";
+        continue;
+      }
+    }
+    if (ch === "<" && isJsxValueStartChar(lastSignificant)) {
+      const jsxEnd = skipJsxElementSource(source, k);
+      if (jsxEnd > k) {
+        k = jsxEnd;
+        lastSignificant = "e";
+        continue;
+      }
+    }
     if (ch === "(") depth += 1;
     else if (ch === ")") {
       depth -= 1;
       if (depth === 0) break;
     }
+    if (!/\s/u.test(ch)) lastSignificant = ch;
     k += 1;
   }
   if (depth > 0) return false;
@@ -481,6 +576,14 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       t = Math.min(source.length, t + 2);
       continue;
     }
+    if (ch === "/") {
+      const regexEnd = trySkipRegexLiteral(source, t);
+      if (regexEnd > 0) {
+        t = regexEnd;
+        continue;
+      }
+    }
+    if (ch === "<" && source[t + 1] === "/") return false;
     if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
       if (ch === "=" && source[t + 1] === ">") return true;
       if (ch === ";") return false;
@@ -501,6 +604,130 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
     t += 1;
   }
   return false;
+};
+
+const skipTemplateLiteralSource = (text: string, start: number): number => {
+  let i = start + 1;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") return i + 1;
+    if (ch === "$" && text[i + 1] === "{") {
+      i = skipBalancedBracesSource(text, i + 1);
+      continue;
+    }
+    i += 1;
+  }
+  return text.length;
+};
+
+const isJsxValueStartChar = (ch: string): boolean => "=(,:?![&|;{>".includes(ch);
+
+const skipJsxQuotedSource = (source: string, start: number): number => {
+  const quote = source[start]!;
+  let i = start + 1;
+  while (i < source.length) {
+    if (source[i] === quote) return i + 1;
+    i += 1;
+  }
+  return source.length;
+};
+
+const skipJsxElementSource = (source: string, start: number): number => {
+  const skipOpeningAndChildren = (openIdx: number): number => {
+    let i = openIdx + 1;
+    if (source[i] === ">") return parseChildren(i + 1);
+    if (source[i] === undefined || !isJsxNameStart(source[i]!)) return -1;
+    i += 1;
+    while (i < source.length && isJsxNamePart(source[i]!)) i += 1;
+    let angleDepth = 1;
+    let lastSignificant = "<";
+    while (i < source.length) {
+      const ch = source[i]!;
+      if (ch === "'" || ch === '"') {
+        i = skipJsxQuotedSource(source, i);
+        lastSignificant = ch;
+        continue;
+      }
+      if (ch === "`") {
+        i = skipTemplateLiteralSource(source, i);
+        lastSignificant = "`";
+        continue;
+      }
+      if (ch === "{") {
+        const end = skipBalancedBracesSource(source, i);
+        if (end >= source.length) return -1;
+        i = end;
+        lastSignificant = "}";
+        continue;
+      }
+      if (ch === "<") {
+        angleDepth += 1;
+        lastSignificant = "<";
+        i += 1;
+        continue;
+      }
+      if (ch === ">") {
+        angleDepth -= 1;
+        if (angleDepth === 0) {
+          const selfClosing = lastSignificant === "/";
+          i += 1;
+          return selfClosing ? i : parseChildren(i);
+        }
+        lastSignificant = ">";
+        i += 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "/") {
+        i += 2;
+        while (i < source.length && !isLineTerminator(source[i]!)) i += 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        i += 2;
+        while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+        i = Math.min(source.length, i + 2);
+        continue;
+      }
+      if (!/\s/u.test(ch)) lastSignificant = ch;
+      i += 1;
+    }
+    return i;
+  };
+  const parseChildren = (startIdx: number): number => {
+    let i = startIdx;
+    while (i < source.length) {
+      const ch = source[i]!;
+      if (ch === "{") {
+        const end = skipBalancedBracesSource(source, i);
+        if (end >= source.length) return -1;
+        i = end;
+        continue;
+      }
+      if (ch === "<") {
+        if (source[i + 1] === "/") {
+          let j = i + 2;
+          while (j < source.length && source[j] !== ">") j += 1;
+          return j < source.length ? j + 1 : -1;
+        }
+        if (
+          source[i + 1] === ">" ||
+          (source[i + 1] !== undefined && isJsxNameStart(source[i + 1]!))
+        ) {
+          const end = skipOpeningAndChildren(i);
+          if (end < 0) return -1;
+          i = end;
+          continue;
+        }
+      }
+      i += 1;
+    }
+    return -1;
+  };
+  return skipOpeningAndChildren(start);
 };
 
 const isTsxGenericArrowStart = (source: string, start: number): boolean => {
@@ -585,7 +812,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   let canStartRegex = true;
   let pendingFunctionContext: "declaration" | "expression" | null = null;
   let pendingFunctionExportDefault = false;
-  let pendingClassContext: "declaration" | "expression" | null = null;
+  const pendingClassContexts: Array<PendingClassContextState> = [];
   let lastClosedParen: ParenFrame | null = null;
   let pendingStatementStart = false;
   let bracketDepth = 0;
@@ -1140,16 +1367,10 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         advanceChar();
         while (i < content.length) {
           const cur = content[i]!;
-          if (cur === "\\") {
-            advanceChar();
-            if (i < content.length) advanceChar();
-            continue;
-          }
           if (cur === quote) {
             advanceChar();
             break;
           }
-          if (cur === "\n" || cur === "\r") break;
           advanceChar();
         }
         pushToken("string", '""', stringLine, startLogicalLine);
@@ -1357,7 +1578,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       isTsx &&
       ch === "<" &&
       (isExpressionStartBefore(tokens, tokens.length) || pendingStatementStart) &&
-      !isCurrentAngleTypeContext()
+      (pendingStatementStart || !isCurrentAngleTypeContext())
     ) {
       const lookPos = skipContentWhitespace(i + 1);
       const jsxNext = content[lookPos];
@@ -1479,21 +1700,23 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         kind = "type";
         decided = true;
       }
-      if (
-        !decided &&
-        pendingClassContext !== null &&
-        parenStack.length === 0 &&
-        prev !== undefined
-      ) {
-        const prevCompleteClassHeader =
-          prev.kind === "ident"
-            ? prev.value === "class" ||
-              !["extends", "implements", "new", "typeof", "keyof"].includes(prev.value)
-            : prev.kind === "punct" && [">", "]", ")", "}"].includes(prev.value);
-        if (prevCompleteClassHeader) {
-          kind = pendingClassContext === "expression" ? "expression" : "block";
-          pendingClassContext = null;
-          decided = true;
+      if (!decided && pendingClassContexts.length > 0 && prev !== undefined) {
+        const ctx = pendingClassContexts[pendingClassContexts.length - 1]!;
+        if (
+          parenStack.length === ctx.baseParen &&
+          braceKindStack.length === ctx.baseBrace &&
+          bracketDepth === ctx.baseBracket
+        ) {
+          const prevCompleteClassHeader =
+            prev.kind === "ident"
+              ? prev.value === "class" ||
+                !["extends", "implements", "new", "typeof", "keyof"].includes(prev.value)
+              : prev.kind === "punct" && [">", "]", ")", "}"].includes(prev.value);
+          if (prevCompleteClassHeader) {
+            kind = ctx.kind === "expression" ? "expression" : "block";
+            pendingClassContexts.pop();
+            decided = true;
+          }
         }
       }
       if (!decided) {
@@ -1677,12 +1900,17 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         const contextEnd = tokens.length - 2;
         const atLineStart = prevToken === undefined || prevToken.logicalLine < logicalLine;
         const exportDefaultContext = isExportDefaultContextAt(tokens, contextEnd);
-        pendingClassContext =
-          exportDefaultContext ||
-          (isDeclarationContextAt(tokens, contextEnd, atLineStart) &&
-            !isAnonymousClassAheadInSource(content, i))
-            ? "declaration"
-            : "expression";
+        pendingClassContexts.push({
+          kind:
+            exportDefaultContext ||
+            (isDeclarationContextAt(tokens, contextEnd, atLineStart) &&
+              !isAnonymousClassAheadInSource(content, i))
+              ? "declaration"
+              : "expression",
+          baseBrace: braceKindStack.length,
+          baseParen: parenStack.length,
+          baseBracket: bracketDepth,
+        });
       }
       if (!afterDot && word === "type" && isTypeAliasStart(i)) {
         typeAliasState = {
@@ -2272,18 +2500,8 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
   return out;
 };
 const skipQuotedAt = (text: string, start: number): number => {
-  const quote = text[start]!;
-  let i = start + 1;
-  while (i < text.length) {
-    const ch = text[i]!;
-    if (ch === "\\") {
-      i += 2;
-      continue;
-    }
-    if (ch === quote) return i + 1;
-    i += 1;
-  }
-  return text.length;
+  if (text[start] === "`") return skipTemplateLiteralSource(text, start);
+  return skipSimpleQuotedAt(text, start);
 };
 
 const skipWsAndComments = (text: string, start: number): number => {
@@ -2430,6 +2648,26 @@ const stripTrailingTypeAssertion = (input: string): string => {
         i = skipQuotedAt(expr, i);
         continue;
       }
+      if (ch === "/" && expr[i + 1] === "/") {
+        i += 2;
+        while (i < expr.length && !isLineTerminator(expr[i]!)) i += 1;
+        continue;
+      }
+      if (ch === "/" && expr[i + 1] === "*") {
+        i += 2;
+        while (i < expr.length && !(expr[i] === "*" && expr[i + 1] === "/")) i += 1;
+        i = Math.min(expr.length, i + 2);
+        continue;
+      }
+      if (ch === "/") {
+        const regexEnd = trySkipRegexLiteral(expr, i);
+        if (regexEnd > 0) {
+          previousNonWs = "r";
+          sawExpression = true;
+          i = regexEnd;
+          continue;
+        }
+      }
       if (ch === "(") parenDepth += 1;
       else if (ch === ")") parenDepth -= 1;
       else if (ch === "[") bracketDepth += 1;
@@ -2481,6 +2719,11 @@ const parseStaticStringLiteral = (expr: string): string | null => {
       const escaped = trimmed[i + 1]!;
       i += 2;
       switch (escaped) {
+        case "\n":
+          break;
+        case "\r":
+          if (trimmed[i] === "\n") i += 1;
+          break;
         case "n":
           out += "\n";
           break;
@@ -2656,23 +2899,53 @@ interface SourceIdentifierOccurrence {
   readonly value: string;
 }
 
-const collectSourceIdentifiers = (source: string): Array<SourceIdentifierOccurrence> => {
-  const occurrences: Array<SourceIdentifierOccurrence> = [];
-  let i = 0;
-  while (i < source.length) {
+const collectSourceIdentifiersRange = (
+  source: string,
+  start: number,
+  end: number,
+  occurrences: Array<SourceIdentifierOccurrence>,
+): void => {
+  let i = start;
+  while (i < end) {
     const ch = source[i]!;
-    if (ch === "'" || ch === '"' || ch === "`") {
-      i = skipQuotedAt(source, i);
+    if (ch === "'" || ch === '"') {
+      const quoteEnd = skipSimpleQuotedAt(source, i);
+      i = Math.min(quoteEnd, end);
+      continue;
+    }
+    if (ch === "`") {
+      i += 1;
+      while (i < end) {
+        const c = source[i]!;
+        if (c === "\\") {
+          i += 2;
+          continue;
+        }
+        if (c === "`") {
+          i += 1;
+          break;
+        }
+        if (c === "$" && source[i + 1] === "{") {
+          const afterClose = skipBalancedBracesSource(source, i + 1);
+          const closeIdx = Math.min(afterClose - 1, end);
+          if (closeIdx > i + 1) {
+            collectSourceIdentifiersRange(source, i + 2, closeIdx, occurrences);
+          }
+          i = Math.min(afterClose, end);
+          continue;
+        }
+        i += 1;
+      }
       continue;
     }
     if (ch === "/" && source[i + 1] === "/") {
       i += 2;
-      while (i < source.length && !isLineTerminator(source[i]!)) i += 1;
+      while (i < end && !isLineTerminator(source[i]!)) i += 1;
       continue;
     }
     if (ch === "/" && source[i + 1] === "*") {
       i += 2;
-      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+      while (i < end && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
       i = Math.min(source.length, i + 2);
       continue;
     }
@@ -2684,14 +2957,19 @@ const collectSourceIdentifiers = (source: string): Array<SourceIdentifierOccurre
       }
     }
     if (isIdentStart(ch)) {
-      const start = i;
+      const identStart = i;
       i += 1;
-      while (i < source.length && isIdentPart(source[i]!)) i += 1;
-      occurrences.push({ index: start, end: i, value: source.slice(start, i) });
+      while (i < end && isIdentPart(source[i]!)) i += 1;
+      occurrences.push({ index: identStart, end: i, value: source.slice(identStart, i) });
       continue;
     }
     i += 1;
   }
+};
+
+const collectSourceIdentifiers = (source: string): Array<SourceIdentifierOccurrence> => {
+  const occurrences: Array<SourceIdentifierOccurrence> = [];
+  collectSourceIdentifiersRange(source, 0, source.length, occurrences);
   return occurrences;
 };
 
@@ -2717,23 +2995,26 @@ const isTopLevelSourceOffset = (source: string, target: number): boolean => {
   while (i < target) {
     const ch = source[i]!;
     if (ch === "'" || ch === '"' || ch === "`") {
-      i = skipQuotedAt(source, i);
+      const end = skipQuotedAt(source, i);
+      if (end > target) return false;
+      i = end;
       continue;
     }
     if (ch === "/" && source[i + 1] === "/") {
       i += 2;
-      while (i < source.length && !isLineTerminator(source[i]!)) i += 1;
+      while (i < target && !isLineTerminator(source[i]!)) i += 1;
       continue;
     }
     if (ch === "/" && source[i + 1] === "*") {
       i += 2;
-      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+      while (i < target && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
       i = Math.min(source.length, i + 2);
       continue;
     }
     if (ch === "/") {
       const regexEnd = trySkipRegexLiteral(source, i);
       if (regexEnd > 0) {
+        if (regexEnd > target) return false;
         i = regexEnd;
         continue;
       }
@@ -2763,43 +3044,142 @@ const skipSourceWhitespace = (source: string, start: number): number => {
   return i;
 };
 
-const isSafeObjectInspectCall = (
-  source: string,
-  occurrence: SourceIdentifierOccurrence,
-): boolean => {
-  const before = source.slice(Math.max(0, occurrence.index - 24), occurrence.index);
-  const after = source.slice(occurrence.end, occurrence.end + 8);
-  return /Object\.(?:keys|values|entries)\(\s*$/u.test(before) && /^\s*\)/u.test(after);
+const isCallExpressionParen = (source: string, openParenIdx: number): boolean => {
+  let q = openParenIdx - 1;
+  while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
+  if (q < 0) return false;
+  const ch = source[q]!;
+  if (ch === ")" || ch === "]" || ch === ">") return true;
+  if (!isIdentPart(ch)) return false;
+  let start = q;
+  while (start >= 0 && isIdentPart(source[start]!)) start -= 1;
+  const word = source.slice(start + 1, q + 1);
+  if (["if", "while", "for", "with", "switch", "catch", "function"].includes(word)) return false;
+  let p = start;
+  while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
+  if (p >= 0 && source[p] === "*") {
+    p -= 1;
+    while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
+  }
+  if (p >= 0 && isIdentPart(source[p]!)) {
+    let s = p;
+    while (s >= 0 && isIdentPart(source[s]!)) s -= 1;
+    const prevWord = source.slice(s + 1, p + 1);
+    if (prevWord === "function") return false;
+  }
+  return true;
 };
 
-const isWithinCallArguments = (source: string, index: number): boolean => {
-  let depth = 0;
-  for (let p = index - 1; p >= 0; p -= 1) {
-    const ch = source[p]!;
-    if (ch === ")" || ch === "]" || ch === "}") {
-      depth += 1;
-    } else if (ch === "(" || ch === "[" || ch === "{") {
-      if (depth > 0) {
-        depth -= 1;
+const isDefineConfigCallee = (source: string, openParenIdx: number): boolean => {
+  let q = openParenIdx - 1;
+  while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
+  if (q < 0) return false;
+  if (source[q] === ">") {
+    let depth = 0;
+    while (q >= 0) {
+      if (source[q] === ">" && source[q - 1] === "=") {
+        q -= 2;
         continue;
       }
-      if (ch !== "(") return false;
-      let q = p - 1;
-      while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
-      if (q < 0) return false;
-      if (isIdentPart(source[q]!)) {
-        const end = q + 1;
-        let start = q;
-        while (start >= 0 && isIdentPart(source[start]!)) start -= 1;
-        const word = source.slice(start + 1, end);
-        return !["if", "while", "for", "with", "switch", "catch", "function"].includes(word);
+      if (source[q] === ">") depth += 1;
+      else if (source[q] === "<") {
+        depth -= 1;
+        if (depth === 0) {
+          q -= 1;
+          break;
+        }
       }
-      return true;
-    } else if (ch === ";" || ch === "=" || ch === ",") {
-      if (depth === 0) return false;
+      q -= 1;
     }
+    if (depth !== 0) return false;
+    while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
   }
-  return false;
+  if (q < 0 || !isIdentPart(source[q]!)) return false;
+  let start = q;
+  while (start >= 0 && isIdentPart(source[start]!)) start -= 1;
+  const word = source.slice(start + 1, q + 1);
+  if (word === "defineConfig") return true;
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`\\bdefineConfig\\s+as\\s+${escaped}\\b`, "u").test(source);
+};
+
+const isWithinUnsafeCallArguments = (source: string, index: number): boolean => {
+  const stack: Array<{ readonly isCall: boolean; readonly safe: boolean }> = [];
+  const scanRange = (rangeStart: number, rangeEnd: number): void => {
+    let i = rangeStart;
+    while (i < rangeEnd) {
+      const ch = source[i]!;
+      if (ch === "'" || ch === '"') {
+        i = Math.min(skipSimpleQuotedAt(source, i), rangeEnd);
+        continue;
+      }
+      if (ch === "`") {
+        i += 1;
+        while (i < rangeEnd) {
+          const c = source[i]!;
+          if (c === "\\") {
+            i += 2;
+            continue;
+          }
+          if (c === "`") {
+            i += 1;
+            break;
+          }
+          if (c === "$" && source[i + 1] === "{") {
+            const afterClose = skipBalancedBracesSource(source, i + 1);
+            const exprEnd = Math.min(afterClose - 1, rangeEnd);
+            scanRange(i + 2, exprEnd);
+            i = Math.min(afterClose, rangeEnd);
+            continue;
+          }
+          i += 1;
+        }
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "/") {
+        i += 2;
+        while (i < rangeEnd && !isLineTerminator(source[i]!)) i += 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        i += 2;
+        while (i < rangeEnd && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+        i = Math.min(source.length, i + 2);
+        continue;
+      }
+      if (ch === "/") {
+        const regexEnd = trySkipRegexLiteral(source, i);
+        if (regexEnd > 0 && regexEnd <= rangeEnd) {
+          i = regexEnd;
+          continue;
+        }
+      }
+      if (ch === "(") {
+        const isCall = isCallExpressionParen(source, i);
+        stack.push({ isCall, safe: !isCall || isDefineConfigCallee(source, i) });
+        i += 1;
+        continue;
+      }
+      if (ch === ")") {
+        stack.pop();
+        i += 1;
+        continue;
+      }
+      if (ch === "[" || ch === "{") {
+        stack.push({ isCall: false, safe: true });
+        i += 1;
+        continue;
+      }
+      if (ch === "]" || ch === "}") {
+        stack.pop();
+        i += 1;
+        continue;
+      }
+      i += 1;
+    }
+  };
+  scanRange(0, index);
+  return stack.some((entry) => entry.isCall && !entry.safe);
 };
 
 const isDestructuringValue = (source: string, index: number): boolean => {
@@ -2825,17 +3205,17 @@ const isDestructuringValue = (source: string, index: number): boolean => {
 };
 
 const isUnsafeBindingUse = (source: string, occurrence: SourceIdentifierOccurrence): boolean => {
-  const beforeChar = previousSourceChar(source, occurrence.index);
   if (source.slice(Math.max(0, occurrence.index - 2), occurrence.index) === "++") return true;
   if (source.slice(Math.max(0, occurrence.index - 2), occurrence.index) === "--") return true;
   if (previousSourceWord(source, occurrence.index) === "delete") return true;
-  const after = skipSourceWhitespace(source, occurrence.end);
+  let after = skipSourceWhitespace(source, occurrence.end);
+  while (source[after] === "!") after = skipSourceWhitespace(source, after + 1);
   const nextChar = source[after] ?? "";
   if (nextChar === "." || nextChar === "[" || nextChar === "(" || nextChar === "`") return true;
+  if (nextChar === "?" && (source[after + 1] === "." || source[after + 1] === "[")) return true;
   if (matchesAssignmentOperator(source, after)) return true;
-  if (isWithinCallArguments(source, occurrence.index)) return true;
+  if (isWithinUnsafeCallArguments(source, occurrence.index)) return true;
   if (isDestructuringValue(source, occurrence.index)) return true;
-  void beforeChar;
   return false;
 };
 
@@ -2932,7 +3312,22 @@ const extractBindingInitializer = (
         }
         const prev = source[p] ?? "";
         const prevTwo = source.slice(Math.max(0, p - 1), p + 1);
-        if (!("=+-*/%&|^?:,.(<".includes(prev) || prevTwo === "=>")) break;
+        let nextP = i + 1;
+        while (
+          nextP < source.length &&
+          (source[nextP] === " " ||
+            source[nextP] === "\t" ||
+            source[nextP] === "\r" ||
+            source[nextP] === "\n")
+        ) {
+          nextP += 1;
+        }
+        const nextChar = source[nextP] ?? "";
+        const nextWord = /^[A-Za-z_$][A-Za-z0-9_$]*/u.exec(source.slice(nextP))?.[0] ?? "";
+        const prevContinues = "=+-*/%&|^?:,.(<>".includes(prev) || prevTwo === "=>";
+        const nextContinues =
+          ".[(`+-*/%&|^?:,=<>".includes(nextChar) || nextWord === "as" || nextWord === "satisfies";
+        if (!prevContinues && !nextContinues) break;
       }
     }
     i += 1;
@@ -2972,6 +3367,18 @@ const sourceHasDecoyDeclarationInLiteral = (source: string, name: string): boole
   return false;
 };
 
+const sourceShadowsGlobalObject = (source: string): boolean =>
+  /\b(?:const|let|var|function|class)\s+Object\b|\bimport\b[^;\n]*\bObject\b/u.test(source);
+
+const isSafeObjectInspectCall = (
+  source: string,
+  occurrence: SourceIdentifierOccurrence,
+): boolean => {
+  if (sourceShadowsGlobalObject(source)) return false;
+  const before = source.slice(Math.max(0, occurrence.index - 24), occurrence.index);
+  const after = source.slice(occurrence.end, occurrence.end + 8);
+  return /Object\.(?:keys|values|entries)\(\s*$/u.test(before) && /^\s*\)/u.test(after);
+};
 const resolveBindingInitializer = (source: string, name: string, context: string): string => {
   if (sourceHasDecoyDeclarationInLiteral(source, name)) throw failConfig(context);
   const occurrences = collectSourceIdentifiers(source);
@@ -2983,16 +3390,52 @@ const resolveBindingInitializer = (source: string, name: string, context: string
   for (const occurrence of occurrences) {
     if (occurrence.value !== name) continue;
     const previousChar = previousSourceChar(source, occurrence.index);
-    if (previousChar === "." || previousChar === "?") {
-      if (previousChar === ".") continue;
-    }
+    let beforeIdx = occurrence.index - 1;
+    while (beforeIdx >= 0 && /\s/u.test(source[beforeIdx]!)) beforeIdx -= 1;
+    const isSpread = beforeIdx >= 2 && source.slice(beforeIdx - 2, beforeIdx + 1) === "...";
+    if (previousChar === "." && !isSpread) continue;
     const previousWord = previousSourceWord(source, occurrence.index);
     if (previousWord === "const" || previousWord === "let" || previousWord === "var") {
       declarations.push({ occurrence, keyword: previousWord });
       continue;
     }
     const nextIdx = skipSourceWhitespace(source, occurrence.end);
-    if (source[nextIdx] === ":" && (previousChar === "{" || previousChar === ",")) continue;
+    const nextAfterOptional =
+      source[nextIdx] === "?" ? skipSourceWhitespace(source, nextIdx + 1) : nextIdx;
+    if (
+      source[nextAfterOptional] === ":" &&
+      (previousChar === "{" ||
+        previousChar === "," ||
+        previousChar === ";" ||
+        ["readonly", "public", "private", "protected", "static", "override", "accessor"].includes(
+          previousWord,
+        ))
+    ) {
+      continue;
+    }
+    if (previousWord === "typeof" || previousWord === "keyof") {
+      const afterChar = source[nextIdx] ?? "";
+      let isReadOnlyTypeQuery = false;
+      if (afterChar === "[") {
+        const closeBracket = findMatchingDelimiter(source, nextIdx, "[", "]");
+        if (closeBracket > 0) {
+          const afterBracket = skipSourceWhitespace(source, closeBracket + 1);
+          const afterBracketChar = source[afterBracket] ?? "";
+          if (
+            ![".", "[", "(", "`"].includes(afterBracketChar) &&
+            !matchesAssignmentOperator(source, afterBracket)
+          ) {
+            isReadOnlyTypeQuery = true;
+          }
+        }
+      } else if (
+        ![".", "[", "(", "`"].includes(afterChar) &&
+        !matchesAssignmentOperator(source, nextIdx)
+      ) {
+        isReadOnlyTypeQuery = true;
+      }
+      if (isReadOnlyTypeQuery) continue;
+    }
     if (isSafeObjectInspectCall(source, occurrence)) continue;
     useCount += 1;
     if (useCount > 1 || isUnsafeBindingUse(source, occurrence)) {
@@ -3077,6 +3520,57 @@ const resolveStaticString = (
   return parseStaticStringLiteral(expr);
 };
 
+const splitTopLevelExpressions = (
+  text: string,
+  start: number,
+  endIdx: number,
+): Array<string> | null => {
+  const items: Array<string> = [];
+  let itemStart = start;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  for (let i = start; i < endIdx; i += 1) {
+    const c = text[i]!;
+    if (c === "'" || c === '"' || c === "`") {
+      i = skipQuotedAt(text, i) - 1;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "/") {
+      i += 1;
+      while (i + 1 < endIdx && !isLineTerminator(text[i + 1]!)) i += 1;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "*") {
+      i += 1;
+      while (i + 1 < endIdx && !(text[i + 1] === "*" && text[i + 2] === "/")) i += 1;
+      i += 1;
+      continue;
+    }
+    if (c === "/") {
+      const regexEnd = trySkipRegexLiteral(text, i);
+      if (regexEnd > 0 && regexEnd <= endIdx) {
+        i = regexEnd - 1;
+        continue;
+      }
+    }
+    if (c === "(") parenDepth += 1;
+    else if (c === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (c === "[") bracketDepth += 1;
+    else if (c === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (c === "{") braceDepth += 1;
+    else if (c === "}") braceDepth = Math.max(0, braceDepth - 1);
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && c === ",") {
+      items.push(text.slice(itemStart, i).trim());
+      itemStart = i + 1;
+    }
+  }
+  const tail = text.slice(itemStart, endIdx).trim();
+  if (tail.length > 0) items.push(tail);
+  if (items.some((item) => item.length === 0)) return null;
+  return items;
+};
+
 const resolveStaticStringArray = (
   raw: string,
   source: string,
@@ -3093,9 +3587,9 @@ const resolveStaticStringArray = (
     return resolveStaticStringArray(init, source, context, nextSeen);
   }
   if (!expr.startsWith("[")) return null;
-  const closeIdx = findMatchingDelimiter(expr, 0, "[", "]");
-  if (closeIdx < 0 || expr.slice(closeIdx + 1).trim() !== "") return null;
-  const items = splitConfigArrayItems(expr, closeIdx);
+  const baseClose = findMatchingDelimiter(expr, 0, "[", "]");
+  if (baseClose < 0) return null;
+  const items = splitConfigArrayItems(expr, baseClose);
   if (items === null) return null;
   const out: Array<string> = [];
   for (const item of items) {
@@ -3109,9 +3603,31 @@ const resolveStaticStringArray = (
       out.push(value);
     }
   }
+  let suffix = expr.slice(baseClose + 1).trim();
+  while (suffix.length > 0) {
+    const match = /^\.concat\s*\(/u.exec(suffix);
+    if (!match) return null;
+    const openParen = suffix.indexOf("(");
+    const closeParen = findMatchingDelimiter(suffix, openParen, "(", ")");
+    if (closeParen < 0) return null;
+    const args = splitTopLevelExpressions(suffix, openParen + 1, closeParen);
+    if (args === null) return null;
+    for (const arg of args) {
+      const argExpr = stripConfigExpression(arg);
+      if (argExpr.length === 0 || argExpr.startsWith("...")) return null;
+      const argArray = resolveStaticStringArray(argExpr, source, context, seen);
+      if (argArray !== null) {
+        out.push(...argArray);
+        continue;
+      }
+      const argString = resolveStaticString(argExpr, source, context, seen);
+      if (argString === null) return null;
+      out.push(argString);
+    }
+    suffix = suffix.slice(closeParen + 1).trim();
+  }
   return out;
 };
-
 const extractJsPluginMetaName = (sourceText: string): string | null => {
   const names = new Set<string>();
   let i = 0;
@@ -3154,13 +3670,21 @@ const extractJsPluginMetaName = (sourceText: string): string | null => {
             const close = findMatchingDelimiter(sourceText, p, "{", "}");
             if (close >= 0) {
               const scan = parseConfigObjectLiteral(sourceText.slice(p, close + 1));
-              const nameEntry = scan?.entries.find(
-                (entry) => entry.kind === "property" && entry.key === "name",
-              );
-              if (nameEntry) {
-                const name = parseStaticStringLiteral(nameEntry.value);
-                if (name !== null && name.length > 0) names.add(name);
+              if (scan === null) return null;
+              const seenKeys = new Set<string>();
+              let nameValue: string | null = null;
+              for (const entry of scan.entries) {
+                if (entry.kind !== "property" || entry.key === null) return null;
+                if (seenKeys.has(entry.key)) return null;
+                seenKeys.add(entry.key);
+                if (entry.key === "name") {
+                  const parsed = parseStaticStringLiteral(entry.value);
+                  if (parsed === null || parsed.length === 0) return null;
+                  nameValue = parsed;
+                }
               }
+              if (nameValue === null) return null;
+              names.add(nameValue);
               i = close + 1;
               continue;
             }
@@ -3253,64 +3777,177 @@ const extractExportDefaultExpression = (cleaned: string): string => {
     else if (c === "]") bracketDepth = Math.max(0, bracketDepth - 1);
     else if (c === "{") braceDepth += 1;
     else if (c === "}") braceDepth = Math.max(0, braceDepth - 1);
-    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && c === ";") break;
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      if (c === ";") break;
+      if (isLineTerminator(c)) {
+        const nextIdx = skipWsAndComments(cleaned, i + 1);
+        if (nextIdx >= cleaned.length) break;
+        const nextChar = cleaned[nextIdx]!;
+        const nextWord = /^[A-Za-z_$][A-Za-z0-9_$]*/u.exec(cleaned.slice(nextIdx))?.[0] ?? "";
+        const continues =
+          ".[(`+-*/%&|^?:,=<>".includes(nextChar) ||
+          nextWord === "as" ||
+          nextWord === "satisfies" ||
+          nextWord === "in" ||
+          nextWord === "instanceof";
+        if (!continues) break;
+      }
+    }
     i += 1;
   }
   return cleaned.slice(start, i).trim();
 };
 
-const hasTopLevelComma = (text: string): boolean => {
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i]!;
-    if (c === "'" || c === '"' || c === "`") {
-      i = skipQuotedAt(text, i);
+const parseDefineConfigCall = (expr: string, source: string): { readonly inner: string } | null => {
+  let q = 0;
+  while (q < expr.length && /\s/u.test(expr[q]!)) q += 1;
+  let lastWord = "";
+  let parsedCallee = false;
+  while (q < expr.length && isIdentStart(expr[q]!)) {
+    const wordStart = q;
+    q += 1;
+    while (q < expr.length && isIdentPart(expr[q]!)) q += 1;
+    lastWord = expr.slice(wordStart, q);
+    parsedCallee = true;
+    let after = q;
+    while (after < expr.length && /\s/u.test(expr[after]!)) after += 1;
+    if (expr[after] === ".") {
+      q = after + 1;
+      while (q < expr.length && /\s/u.test(expr[q]!)) q += 1;
       continue;
     }
-    if (c === "(") parenDepth += 1;
-    else if (c === ")") parenDepth = Math.max(0, parenDepth - 1);
-    else if (c === "[") bracketDepth += 1;
-    else if (c === "]") bracketDepth = Math.max(0, bracketDepth - 1);
-    else if (c === "{") braceDepth += 1;
-    else if (c === "}") braceDepth = Math.max(0, braceDepth - 1);
-    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && c === ",") return true;
-    i += 1;
+    break;
   }
-  return false;
+  if (!parsedCallee) return null;
+  const aliasEscaped = lastWord.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const isKnownCallee =
+    lastWord === "defineConfig" ||
+    new RegExp(`\\bdefineConfig\\s+as\\s+${aliasEscaped}\\b`, "u").test(source);
+  if (!isKnownCallee) return null;
+  let after = q;
+  while (after < expr.length && /\s/u.test(expr[after]!)) after += 1;
+  if (expr[after] === "<") {
+    let depth = 0;
+    let k = after;
+    while (k < expr.length) {
+      const ch = expr[k]!;
+      if (ch === "'" || ch === '"' || ch === "`") {
+        k = skipQuotedAt(expr, k);
+        continue;
+      }
+      if (ch === "=" && expr[k + 1] === ">") {
+        k += 2;
+        continue;
+      }
+      if (ch === "<") depth += 1;
+      else if (ch === ">") {
+        depth -= 1;
+        if (depth === 0) {
+          k += 1;
+          break;
+        }
+      }
+      k += 1;
+    }
+    if (depth !== 0) return null;
+    after = k;
+  }
+  while (after < expr.length && /\s/u.test(expr[after]!)) after += 1;
+  if (expr[after] !== "(") return null;
+  const closeIdx = findMatchingDelimiter(expr, after, "(", ")");
+  if (closeIdx < 0 || expr.slice(closeIdx + 1).trim() !== "") return null;
+  const inner = expr.slice(after + 1, closeIdx).trim();
+  if (inner.length === 0) return null;
+  const args = splitTopLevelExpressions(inner, 0, inner.length);
+  if (args === null || args.length !== 1) return null;
+  return { inner: args[0]! };
 };
 
-const unwrapConfigWrapper = (expr: string): string | null => {
-  if (/^defineConfig\s*\(/u.test(expr)) {
-    const openParen = expr.indexOf("(");
-    const closeIdx = findMatchingDelimiter(expr, openParen, "(", ")");
-    if (closeIdx < 0 || expr.slice(closeIdx + 1).trim() !== "") return null;
-    const inner = expr.slice(openParen + 1, closeIdx).trim();
-    if (hasTopLevelComma(inner)) return null;
-    return inner;
+const parseArrowConfigWrapper = (expr: string): string | null => {
+  let q = 0;
+  const skipWs = () => {
+    while (q < expr.length && /\s/u.test(expr[q]!)) q += 1;
+  };
+  skipWs();
+  if (expr.startsWith("async", q) && !isIdentPart(expr[q + 5] ?? "")) {
+    q += 5;
+    skipWs();
   }
-  let afterParams = -1;
-  if (expr.startsWith("(")) {
-    const closeIdx = findMatchingDelimiter(expr, 0, "(", ")");
+  if (expr[q] === "(") {
+    const closeIdx = findMatchingDelimiter(expr, q, "(", ")");
     if (closeIdx < 0) return null;
-    afterParams = closeIdx + 1;
-  } else if (isIdentStart(expr[0] ?? "")) {
-    let q = 1;
+    q = closeIdx + 1;
+  } else if (isIdentStart(expr[q] ?? "")) {
+    q += 1;
     while (q < expr.length && isIdentPart(expr[q]!)) q += 1;
-    afterParams = q;
   } else {
     return null;
   }
-  let q = skipWsAndComments(expr, afterParams);
-  if (expr[q] === "=" && expr.slice(q + 1).trim() === ">") {
-    return expr.slice(expr.indexOf("=>") + 2).trim();
+  q = skipWsAndComments(expr, q);
+  if (expr[q] === ":") {
+    q += 1;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let braceDepth = 0;
+    let angleDepth = 0;
+    let foundArrow = -1;
+    while (q < expr.length) {
+      const ch = expr[q]!;
+      if (ch === "'" || ch === '"' || ch === "`") {
+        q = skipQuotedAt(expr, q);
+        continue;
+      }
+      if (ch === "/" && expr[q + 1] === "/") {
+        q += 2;
+        while (q < expr.length && !isLineTerminator(expr[q]!)) q += 1;
+        continue;
+      }
+      if (ch === "/" && expr[q + 1] === "*") {
+        q += 2;
+        while (q < expr.length && !(expr[q] === "*" && expr[q + 1] === "/")) q += 1;
+        q = Math.min(expr.length, q + 2);
+        continue;
+      }
+      if (ch === "(") parenDepth += 1;
+      else if (ch === ")") {
+        if (parenDepth === 0) return null;
+        parenDepth -= 1;
+      } else if (ch === "[") bracketDepth += 1;
+      else if (ch === "]") {
+        if (bracketDepth === 0) return null;
+        bracketDepth -= 1;
+      } else if (ch === "{") braceDepth += 1;
+      else if (ch === "}") {
+        if (braceDepth === 0) return null;
+        braceDepth -= 1;
+      }
+      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+        if (ch === "=" && expr[q + 1] === ">") {
+          if (angleDepth === 0) {
+            foundArrow = q;
+            break;
+          }
+          q += 2;
+          continue;
+        }
+        if (ch === ";") return null;
+        if (ch === "<") angleDepth += 1;
+        else if (ch === ">" && angleDepth > 0) angleDepth -= 1;
+      }
+      q += 1;
+    }
+    if (foundArrow < 0) return null;
+    return expr.slice(foundArrow + 2).trim();
   }
   if (expr[q] === "=" && expr[q + 1] === ">") return expr.slice(q + 2).trim();
   return null;
 };
 
+const unwrapConfigWrapper = (expr: string, source = ""): string | null => {
+  const defineConfigInner = parseDefineConfigCall(expr, source);
+  if (defineConfigInner !== null) return defineConfigInner.inner;
+  return parseArrowConfigWrapper(expr);
+};
 const resolveObjectExpression = (
   raw: string,
   source: string,
@@ -3412,7 +4049,7 @@ const resolveConfigObjectExpression = (
 ): string => {
   if (depth > 16) failConfig("export default config");
   const expr = stripConfigExpression(raw);
-  const wrapped = unwrapConfigWrapper(expr);
+  const wrapped = unwrapConfigWrapper(expr, source);
   if (wrapped !== null && wrapped !== expr) {
     return resolveConfigObjectExpression(wrapped, source, seen, depth + 1);
   }
@@ -3861,7 +4498,6 @@ const ANGLE_ABORT_PUNCT = new Set([";", "&&", "||", "??", "==", "===", "!=", "!=
 
 const ANGLE_ABORT_KEYWORDS = new Set([
   "return",
-  "const",
   "let",
   "var",
   "if",
@@ -3876,7 +4512,6 @@ const ANGLE_ABORT_KEYWORDS = new Set([
   "finally",
   "class",
   "function",
-  "import",
   "export",
 ]);
 
@@ -4275,7 +4910,13 @@ const findEnclosingAngleOpen = (
                   candidate.value === "=" ||
                   (candidate.kind === "ident" && candidate.value === "extends"),
               );
-          const isTypeReferenceContext = isAngleOpenerInTypeContext(tokens, i, isTsx);
+          const isTypeReferenceContext = isAngleOpenerInTypeContext(
+            tokens,
+            i,
+            isTsx,
+            0,
+            jsxTagTypeArgAngles,
+          );
           if (
             isTsx &&
             isExpressionStartBefore(tokens, i) &&
@@ -4488,7 +5129,11 @@ const isLabelColonTokens = (tokens: ReadonlyArray<CodeToken>, colonIdx: number):
   if (before === undefined) return true;
   if (before.kind === "punct") {
     return (
-      before.value === ";" || before.value === "{" || before.value === "}" || before.value === ")"
+      before.value === ";" ||
+      before.value === "{" ||
+      before.value === "}" ||
+      before.value === ")" ||
+      before.value === ":"
     );
   }
   if (before.kind === "ident" && before.value === "else") return true;
@@ -4931,23 +5576,52 @@ const findEnclosingTypeAnchor = (
   return null;
 };
 
+const isTypeBodyBraceAt = (
+  tokens: ReadonlyArray<CodeToken>,
+  braceIdx: number,
+  isTsx: boolean,
+  depth: number,
+  jsxTagTypeArgAngles?: ReadonlySet<number>,
+): boolean => {
+  if (tokens[braceIdx]?.value !== "{") return false;
+  if (isInterfaceOrClassBodyBrace(tokens, braceIdx)) return true;
+  if (
+    braceIdx > 0 &&
+    tokens[braceIdx - 1]?.kind === "punct" &&
+    tokens[braceIdx - 1]?.value === "=" &&
+    isTypeAliasBodyBraceTokens(tokens, braceIdx - 1)
+  ) {
+    return true;
+  }
+  return findEnclosingTypeAnchor(tokens, braceIdx, isTsx, depth + 1, jsxTagTypeArgAngles) !== null;
+};
+
 const isAngleOpenerInTypeContext = (
   tokens: ReadonlyArray<CodeToken>,
   openIdx: number,
   isTsx: boolean,
   depth = 0,
+  jsxTagTypeArgAngles?: ReadonlySet<number>,
 ): boolean => {
   if (depth > 16 || openIdx <= 0) return false;
   const prev = tokens[openIdx - 1];
   if (prev === undefined) return false;
   if (prev.value === "{") {
-    if (isInterfaceOrClassBodyBrace(tokens, openIdx - 1)) return true;
-    return findEnclosingTypeAnchor(tokens, openIdx - 1, isTsx, depth + 1) !== null;
+    return isTypeBodyBraceAt(tokens, openIdx - 1, isTsx, depth + 1, jsxTagTypeArgAngles);
   }
   if (prev.value === "<") {
-    return isAngleOpenerInTypeContext(tokens, openIdx - 1, isTsx, depth + 1);
+    return isAngleOpenerInTypeContext(tokens, openIdx - 1, isTsx, depth + 1, jsxTagTypeArgAngles);
   }
   if (prev.kind === "ident") {
+    if (prev.value === "new") {
+      const braceIdx = findEnclosingGroupOpen(tokens, openIdx);
+      if (
+        braceIdx >= 0 &&
+        isTypeBodyBraceAt(tokens, braceIdx, isTsx, depth + 1, jsxTagTypeArgAngles)
+      ) {
+        return true;
+      }
+    }
     let headIdx = openIdx - 1;
     while (
       headIdx >= 2 &&
@@ -4980,12 +5654,24 @@ const isAngleOpenerInTypeContext = (
     ) {
       return true;
     }
-    return findEnclosingTypeAnchor(tokens, headIdx, isTsx, depth + 1) !== null;
+    return findEnclosingTypeAnchor(tokens, headIdx, isTsx, depth + 1, jsxTagTypeArgAngles) !== null;
   }
   if (prev.value === ">" || prev.value === "]" || prev.value === ")") {
-    return findEnclosingTypeAnchor(tokens, openIdx - 1, isTsx, depth + 1) !== null;
+    return (
+      findEnclosingTypeAnchor(tokens, openIdx - 1, isTsx, depth + 1, jsxTagTypeArgAngles) !== null
+    );
   }
-  return findEnclosingTypeAnchor(tokens, openIdx, isTsx, depth + 1) !== null;
+  if (prev.value === ";" || prev.value === ",") {
+    const braceIdx = findEnclosingGroupOpen(tokens, openIdx);
+    if (
+      braceIdx >= 0 &&
+      isTypeBodyBraceAt(tokens, braceIdx, isTsx, depth + 1, jsxTagTypeArgAngles)
+    ) {
+      return true;
+    }
+    return findEnclosingTypeAnchor(tokens, openIdx, isTsx, depth + 1, jsxTagTypeArgAngles) !== null;
+  }
+  return findEnclosingTypeAnchor(tokens, openIdx, isTsx, depth + 1, jsxTagTypeArgAngles) !== null;
 };
 
 const computeTsxJsxIgnoredTokenIndices = (
@@ -5062,24 +5748,24 @@ const computeTsxJsxIgnoredTokenIndices = (
       const tok = tokens[k]!;
       if (tok.value === "(") parenDepth += 1;
       else if (tok.value === ")") {
-        if (parenDepth === 0) return false;
+        if (parenDepth === 0) return true;
         parenDepth -= 1;
       } else if (tok.value === "[") bracketDepth += 1;
       else if (tok.value === "]") {
-        if (bracketDepth === 0) return false;
+        if (bracketDepth === 0) return true;
         bracketDepth -= 1;
       } else if (tok.value === "{" || tok.value === "${") braceDepth += 1;
       else if (tok.value === "}") {
-        if (braceDepth === 0) return false;
+        if (braceDepth === 0) return true;
         braceDepth -= 1;
       } else if (tok.value === "<") angleDepth += 1;
       else if (tok.value === ">" && angleDepth > 0) angleDepth -= 1;
       if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && angleDepth === 0) {
         if (tok.value === "=>") return true;
-        if (tok.value === ";") return false;
+        if (tok.value === ";") return true;
       }
     }
-    return false;
+    return true;
   };
 
   const isJsxOpeningAt = (idx: number): boolean => {

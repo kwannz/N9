@@ -1490,3 +1490,62 @@ it("keeps R6 TSX generic function types and ASI boundaries synchronized", () => 
     extractModuleSpecifiers('const C = () => <É>import "./fake"</É>;\nimport "./real";', true),
   ).toEqual(["./real"]);
 });
+
+// R7: extractModuleSpecifiers stays synced on generic-arrow defaults, call signatures, and ASI JSX text.
+it("closes R7 TSX generic-arrow defaults, type-angle, label, and JSX dependency gaps", () => {
+  expect(
+    extractModuleSpecifiers('const f = <T,>(x = /[)]/, y: T) => x;\nimport "./real";', true),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const f = <T,>(x = <Foo>/*</Foo>, y: T) => x;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'type Obj = { a: string; <T = any>(x: T): T };\n// import "./fake";\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'type Obj = { a: string; new <T = any>(x: T): T };\n// import "./fake";\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'type X = Foo\n<Foo>\n// import "./fake"\nany[]\n</Foo>;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const C = () => <Foo>(x): text</Foo>;\nconst f = (y) => y;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const C = () => <Foo text="\n// import \\"./fake\\"\n" />;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const C = () => <Foo<`${import("./target")}`> x={1} />;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real", "./target"]);
+  expect(
+    extractModuleSpecifiers(
+      'a: b: {}\n/["]/.test(s); // import "./fake";\nimport "./real";',
+      false,
+    ),
+  ).toEqual(["./real"]);
+  expect(extractModuleSpecifiers('const s = `${`}`}`;\nimport "./real";', false)).toEqual([
+    "./real",
+  ]);
+  expect(extractModuleSpecifiers("const s = `${`}`}`;", false)).toEqual([]);
+});

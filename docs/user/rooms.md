@@ -1,6 +1,6 @@
 # Rooms
 
-Rooms are multi-agent group chats where you and several bots share one timeline, while each bot works in threads of its own. Turn on **Rooms** in **Settings -> Labs** to unlock rooms (listed as **N9 Bots** in the sidebar) and [Bot templates](./bot-templates.md).
+Rooms are multi-agent group chats where you and several bots share one timeline, while each bot works in threads of its own. Rooms are on by default; turn **Rooms** off in **Settings -> Labs** to hide **N9 Bots** in the sidebar and the [Bot templates](./bot-templates.md) page.
 
 ## Start a room
 
@@ -30,7 +30,7 @@ Adding a bot to a room creates an isolated **member instance** from an active [B
 Each member instance carries its own room-scoped settings:
 
 - **Display name.** Optional per-room label for this member.
-- **Runtime mode limit.** Inherit the template default or override it for this room. Effective runtime mode is always clamped to the strictest limit among the room ceiling, managed policy, and the member's override.
+- **Runtime mode limit.** Inherit the template default or override it for this room. The effective limit is the stricter of the member's resolved limit (the template default or your local override) and the room ceiling (which defaults to **Approval required** when unset); managed-policy ceilings also apply when threads run.
 - **Allow MCP tools.** Inherit the template default, set **Allowed**, or set **Blocked** for this member.
 - **Folder access.** Choose **All mounted folders**, **Subset** (pick specific mounted folders and optionally narrow any of them to **Read-only**), or **None** (chat-only). Member folder grants can only stay equal to or narrow the room's mounted folder access; they never grant write access to a read-only mount or expose unmounted folders.
 
@@ -41,7 +41,7 @@ When a template publishes a newer version, members pinned to an older version ke
 1. Open the member's settings and choose **Upgrade**.
 2. N9 computes a 3-way diff comparing the member's pinned baseline, your local overrides, and the target template version across upgradeable fields (persona, default model, runtime mode limit, avatar, system prompt, specialty, MCP default, and allowed tools).
 3. Fields you did not override locally update automatically. Fields where both the template and your local overrides changed appear as conflicts and require an explicit choice: **Keep local override** or **Take template**.
-4. The preview flags whether applying the upgrade will clamp active thread runtime modes or revoke MCP access.
+4. The preview warns whether applying the auto-applied changes alone will clamp active thread runtime modes or revoke MCP access. Conflict resolutions are not reflected in that warning: choosing **Take template** can narrow the effective runtime mode or revoke MCP access further when the upgrade is applied.
 
 Template seed notes are copied into the member's room-local notes by default only when you instantiate a member through the **Add member** dialog, and are never overwritten during an upgrade. The legacy `@` summon path does not copy seed notes automatically.
 
@@ -74,7 +74,7 @@ Group engine runs bounded multi-turn discussion rounds whenever you post a messa
 
 Changing orchestration, stopping the room, archiving, or deleting cancels any active round cleanly. Removing a member cancels an active round only when that member is the current moderator or the current speaker.
 
-Heartbeats, router proposals (bot-proposed pins), and questions with a deadline (`room.ask`/`room.tell`) are available only in **Router** mode and are unavailable or rejected while a room uses **Group engine** mode.
+Heartbeats, router proposals (bot-proposed pins), and `room.ask`/`room.tell` handoffs are available only in **Router** mode and are unavailable or rejected while a room uses **Group engine** mode; only `room.ask` carries a reply deadline.
 
 ## Archive and delete
 
@@ -100,7 +100,7 @@ A **heartbeat** lets a member check in on the room on a schedule. Heartbeats app
 
 ## Questions with a deadline
 
-In **Router** mode, when one bot asks another a question (`room.ask`/`room.tell`), it carries a deadline (30 minutes by default unless the bot sets another). Halfway to the deadline, an unanswered bot receives a reminder. If the deadline expires, the timeline records it, the asking bot is told to continue or ask again, and late answers are dropped. Questions with a deadline are rejected in **Group engine** mode.
+In **Router** mode, when one bot asks another a question with `room.ask`, the question carries a deadline (30 minutes by default unless the bot sets another with `deadlineMinutes`). `room.tell` is a handoff and has no deadline. Halfway to an ask's deadline, an unanswered bot receives a reminder. If the deadline expires, the timeline records it, the asking bot is told to continue or ask again, and late answers are dropped. `room.ask` is rejected in **Group engine** mode.
 
 ## Scheduled tasks in a room
 
