@@ -1698,3 +1698,46 @@ it("closes R10 P2 control-keyword JSX, escaped slash, comment, and object-key ga
     expect(extractModuleSpecifiers(source, isTsx)).toEqual(["./real"]);
   }
 });
+
+// R11: sentinel collision, for-of `of`, char-class regex, and astral identifier scans.
+it("closes R11 keyword sentinel, of, char-class slash, and astral identifier gaps", () => {
+  for (const [source, isTsx] of [
+    [
+      'const f = <T,>(x = delete /)/.test(s), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = () => { if (a) {} else /)/.test(s); }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = () => { switch (z) { case /)/: break; } }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const of = a;\nconst f = <T,>(x = of / /)/.test(s), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = /[//]/ / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = /[/*]/ / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = function 𝒙() { return /}/; } / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    ['const 𝒙 = 1;\nconst y = 𝒙 / 2; // import "./fake";\nimport "./real";', false],
+  ] as const) {
+    expect(extractModuleSpecifiers(source, isTsx)).toEqual(["./real"]);
+  }
+  expect(
+    extractModuleSpecifiers(
+      'const f = <T,>(x = () => { for (const y of /)/.test(s)) {} }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+});

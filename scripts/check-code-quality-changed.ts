@@ -77,14 +77,21 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
 
 const CONTROL_HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
 
+const EXPRESSION_END_SENTINEL = Symbol("expression-end");
+
 // `!` is handled explicitly in the lexer so unary `!` preserves regex start while
 // TS postfix non-null assertions (`expr! / 2`) keep division mode.
 const REGEX_PRECEDING_PUNCT_RE = /[=(:,[&|?{};+\-*/%^~<>]/u;
 
-const isIdentStart = (ch: string): boolean => /[\p{ID_Start}_$]/u.test(ch);
-const isIdentPart = (ch: string): boolean => /[\p{ID_Continue}$\u200C\u200D]/u.test(ch);
-const isJsxNameStart = (ch: string): boolean => /[\p{ID_Start}_$]/u.test(ch);
-const isJsxNamePart = (ch: string): boolean => /[\p{ID_Continue}_$]/u.test(ch);
+const isIdentStart = (ch: string): boolean => /^[\p{ID_Start}_$]$/u.test(ch);
+const isIdentPart = (ch: string): boolean => /^[\p{ID_Continue}$\u200C\u200D]$/u.test(ch);
+const isJsxNameStart = (ch: string): boolean => /^[\p{ID_Start}_$]$/u.test(ch);
+const isJsxNamePart = (ch: string): boolean => /^[\p{ID_Continue}_$]$/u.test(ch);
+
+const charAtCodePoint = (text: string, index: number): string => {
+  const cp = text.codePointAt(index);
+  return cp === undefined ? "" : String.fromCodePoint(cp);
+};
 
 interface CommentLineSlice {
   readonly line: number;
@@ -311,7 +318,7 @@ const nextSignificantCharAt = (source: string, pos: number): string => {
     }
     break;
   }
-  return source[j] ?? "";
+  return charAtCodePoint(source, j);
 };
 
 const isAnonymousClassAheadInSource = (source: string, pos: number): boolean => {
@@ -336,9 +343,13 @@ const isAnonymousClassAheadInSource = (source: string, pos: number): boolean => 
     break;
   }
   if (j >= source.length) return false;
-  if (!isIdentStart(source[j]!)) return true;
+  if (!isIdentStart(charAtCodePoint(source, j))) return true;
   let k = j;
-  while (k < source.length && isIdentPart(source[k]!)) k += 1;
+  while (k < source.length) {
+    const cp = charAtCodePoint(source, k);
+    if (!isIdentPart(cp)) break;
+    k += cp.length;
+  }
   const nextWord = source.slice(j, k);
   return nextWord === "extends" || nextWord === "implements";
 };
@@ -443,7 +454,6 @@ const REGEX_PRECEDING_WORDS = new Set([
   "await",
   "else",
   "do",
-  "of",
 ]);
 
 const trySkipRegexLiteral = (text: string, start: number): number =>
@@ -534,12 +544,12 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
   if (source[openParenIdx] !== "(") return false;
   let depth = 1;
   let k = openParenIdx + 1;
-  let lastSignificant = "(";
+  let lastSignificant: string | symbol = "(";
   while (k < source.length && depth > 0) {
     const ch = source[k]!;
     if (ch === "'" || ch === '"' || ch === "`") {
       k = skipQuotedAt(source, k);
-      lastSignificant = "s";
+      lastSignificant = EXPRESSION_END_SENTINEL;
       continue;
     }
     if (ch === "/" && source[k + 1] === "/") {
@@ -553,11 +563,11 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       k = Math.min(source.length, k + 2);
       continue;
     }
-    if (ch === "/" && lastSignificant !== "e") {
+    if (ch === "/" && lastSignificant !== EXPRESSION_END_SENTINEL) {
       const regexEnd = trySkipRegexLiteral(source, k);
       if (regexEnd > 0) {
         k = regexEnd;
-        lastSignificant = "r";
+        lastSignificant = EXPRESSION_END_SENTINEL;
         continue;
       }
     }
@@ -566,7 +576,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       const jsxEnd = skipJsxElementSource(source, k);
       if (jsxEnd > k) {
         k = jsxEnd;
-        lastSignificant = "e";
+        lastSignificant = EXPRESSION_END_SENTINEL;
         continue;
       }
     }
@@ -665,9 +675,13 @@ const skipJsxElementSource = (source: string, start: number): number => {
   const skipOpeningAndChildren = (openIdx: number): number => {
     let i = openIdx + 1;
     if (source[i] === ">") return parseChildren(i + 1);
-    if (source[i] === undefined || !isJsxNameStart(source[i]!)) return -1;
-    i += 1;
-    while (i < source.length && isJsxNamePart(source[i]!)) i += 1;
+    if (source[i] === undefined || !isJsxNameStart(charAtCodePoint(source, i))) return -1;
+    i += charAtCodePoint(source, i).length;
+    while (i < source.length) {
+      const cp = charAtCodePoint(source, i);
+      if (!isJsxNamePart(cp)) break;
+      i += cp.length;
+    }
     let angleDepth = 1;
     let lastSignificant = "<";
     while (i < source.length) {
@@ -740,7 +754,7 @@ const skipJsxElementSource = (source: string, start: number): number => {
         }
         if (
           source[i + 1] === ">" ||
-          (source[i + 1] !== undefined && isJsxNameStart(source[i + 1]!))
+          (source[i + 1] !== undefined && isJsxNameStart(charAtCodePoint(source, i + 1)))
         ) {
           const end = skipOpeningAndChildren(i);
           if (end < 0) return -1;
@@ -865,9 +879,13 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   ]);
 
   const readWordAt = (pos: number): string => {
-    if (!isIdentStart(content[pos] ?? "")) return "";
-    let p = pos + 1;
-    while (p < content.length && isIdentPart(content[p]!)) p += 1;
+    if (!isIdentStart(charAtCodePoint(content, pos))) return "";
+    let p = pos + charAtCodePoint(content, pos).length;
+    while (p < content.length) {
+      const cp = charAtCodePoint(content, p);
+      if (!isIdentPart(cp)) break;
+      p += cp.length;
+    }
     return content.slice(pos, p);
   };
 
@@ -1091,9 +1109,13 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
 
   const isTypeAliasStart = (afterWord: number): boolean => {
     const nameStart = skipJsTriviaAt(content, afterWord);
-    if (!isIdentStart(content[nameStart] ?? "")) return false;
-    let p = nameStart + 1;
-    while (p < content.length && isIdentPart(content[p]!)) p += 1;
+    if (!isIdentStart(charAtCodePoint(content, nameStart))) return false;
+    let p = nameStart + charAtCodePoint(content, nameStart).length;
+    while (p < content.length) {
+      const cp = charAtCodePoint(content, p);
+      if (!isIdentPart(cp)) break;
+      p += cp.length;
+    }
     p = skipJsTriviaAt(content, p);
     if (content[p] === "<") {
       let depth = 1;
@@ -1262,6 +1284,11 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       logicalLine += 1;
     }
     i += 1;
+  };
+  const advanceCodePoint = () => {
+    const cp = charAtCodePoint(content, i);
+    advanceChar();
+    if (cp.length === 2) advanceChar();
   };
 
   while (i < content.length) {
@@ -1491,10 +1518,14 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         top.lastSignificantChar = ".";
         continue;
       }
-      if (isJsxNameStart(ch)) {
+      if (isJsxNameStart(charAtCodePoint(content, i))) {
         const start = i;
         const identLine = line;
-        while (i < content.length && isJsxNamePart(content[i]!)) advanceChar();
+        while (i < content.length) {
+          const cp = charAtCodePoint(content, i);
+          if (!isJsxNamePart(cp)) break;
+          advanceCodePoint();
+        }
         pushToken("ident", content.slice(start, i), identLine);
         top.lastSignificantChar = content[i - 1] ?? ch;
         continue;
@@ -1639,7 +1670,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       (pendingStatementStart || !isCurrentAngleTypeContext())
     ) {
       const lookPos = skipContentWhitespace(i + 1);
-      const jsxNext = content[lookPos];
+      const jsxNext = charAtCodePoint(content, lookPos);
       if (
         (jsxNext === ">" || (jsxNext !== undefined && isJsxNameStart(jsxNext))) &&
         !isTsxGenericArrowStart(content, i)
@@ -1916,11 +1947,13 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     }
 
     // Private class fields (`#if`, `#of`, `#default`) must not behave like keywords.
-    if (ch === "#" && next !== undefined && isIdentStart(next)) {
+    if (ch === "#" && next !== undefined && isIdentStart(charAtCodePoint(content, i + 1))) {
       const fieldStart = i;
       advanceChar();
-      while (i < content.length && isIdentPart(content[i]!)) {
-        advanceChar();
+      while (i < content.length) {
+        const cp = charAtCodePoint(content, i);
+        if (!isIdentPart(cp)) break;
+        advanceCodePoint();
       }
       const field = content.slice(fieldStart, i);
       pushToken("ident", field, line);
@@ -1931,12 +1964,14 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     }
 
     // Identifier / keyword
-    if (isIdentStart(ch)) {
+    if (isIdentStart(charAtCodePoint(content, i))) {
       const wordStart = i;
       const wordLine = line;
       const prevToken = tokens[tokens.length - 1];
-      while (i < content.length && isIdentPart(content[i]!)) {
-        advanceChar();
+      while (i < content.length) {
+        const cp = charAtCodePoint(content, i);
+        if (!isIdentPart(cp)) break;
+        advanceCodePoint();
       }
       const word = content.slice(wordStart, i);
       pushToken("ident", word, wordLine);
@@ -3289,13 +3324,241 @@ const sourceImportsDefineConfigAlias = (source: string, localName: string): bool
   );
 };
 
+const escapeRegExpSource = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+const GLOBAL_REFERENCE_ROOTS = ["globalThis", "window", "global"] as const;
+const GLOBAL_REFERENCE_PATTERN = "(?:globalThis|window|global)";
+const GLOBAL_ASSIGNMENT_PATTERN = "(?:\\|\\|=|&&=|\\?\\?=|=(?!=))";
+
+const quotedPropertyPattern = (propertyName: string): string => {
+  const escaped = escapeRegExpSource(propertyName);
+  return `(?:"${escaped}"|'${escaped}'|\`${escaped}\`)`;
+};
+
+const collectReferenceAliases = (source: string, referencePattern: string): Array<string> => {
+  const pattern = new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:const|let|var)\\s+([\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*)\\s*(?::[^=;\\n]+)?=\\s*\\(?\\s*(?:${referencePattern})\\s*\\)?(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
+    "gu",
+  );
+  const aliases: Array<string> = [];
+  for (const match of source.matchAll(pattern)) {
+    const alias = match[1];
+    if (alias !== undefined) aliases.push(alias);
+  }
+  return aliases;
+};
+
+const collectDestructuredPropertyAliases = (
+  source: string,
+  propertyName: string,
+): Array<string> => {
+  const escaped = escapeRegExpSource(propertyName);
+  const pattern = new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:const|let|var)\\s*\\{([^}]*)\\}\\s*=\\s*${GLOBAL_REFERENCE_PATTERN}(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
+    "gu",
+  );
+  const aliases: Array<string> = [];
+  const shorthand = new RegExp(`^${escaped}(?:\\s*=.*)?$`, "u");
+  const renamed = new RegExp(
+    `^(?:${escaped}|["']${escaped}["']|\`${escaped}\`)\\s*:\\s*([\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*)(?:\\s*=.*)?$`,
+    "u",
+  );
+  for (const match of source.matchAll(pattern)) {
+    const body = match[1];
+    if (body === undefined) continue;
+    for (const rawEntry of body.split(",")) {
+      const entry = rawEntry.trim();
+      if (entry.length === 0) continue;
+      if (shorthand.test(entry)) {
+        aliases.push(propertyName);
+        continue;
+      }
+      const renamedMatch = renamed.exec(entry);
+      if (renamedMatch?.[1] !== undefined) aliases.push(renamedMatch[1]);
+    }
+  }
+  return aliases;
+};
+
+const sourceAssignsAliasedProperty = (
+  source: string,
+  propertyName: string,
+  aliases: ReadonlyArray<string>,
+): boolean => {
+  const escaped = escapeRegExpSource(propertyName);
+  const quoted = quotedPropertyPattern(propertyName);
+  for (const alias of aliases) {
+    const escapedAlias = escapeRegExpSource(alias);
+    if (
+      new RegExp(
+        `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${escapedAlias}\\s*\\.\\s*${escaped}\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
+        "u",
+      ).test(source) ||
+      new RegExp(
+        `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${escapedAlias}\\s*\\[\\s*${quoted}\\s*\\]\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
+        "u",
+      ).test(source)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const sourceAssignmentDestructuresBinding = (source: string, name: string): boolean => {
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = skipQuotedAt(source, i);
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      i += 2;
+      while (i < source.length && !isLineTerminator(source[i]!)) i += 1;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const close = source.indexOf("*/", i + 2);
+      i = close < 0 ? source.length : close + 2;
+      continue;
+    }
+    if (ch !== "=") {
+      i += 1;
+      continue;
+    }
+    const next = source[i + 1] ?? "";
+    if (next === "=" || next === ">") {
+      i += 1;
+      continue;
+    }
+    let p = i - 1;
+    while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
+    const closeCh = source[p];
+    if (closeCh !== "}" && closeCh !== "]") {
+      i += 1;
+      continue;
+    }
+    const openCh = closeCh === "}" ? "{" : "[";
+    let depth = 0;
+    let k = p;
+    for (; k >= 0; k -= 1) {
+      const c = source[k]!;
+      if (c === closeCh) depth += 1;
+      else if (c === openCh) {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    if (k >= 0 && destructuringPatternBindsName(source.slice(k, p + 1), name)) return true;
+    i += 1;
+  }
+  return false;
+};
+
+const sourceObjectLiteralContainsProperty = (text: string, propertyName: string): boolean => {
+  const escaped = escapeRegExpSource(propertyName);
+  return new RegExp(
+    `(?:^|[{,\\s])(?:${escaped}|"${escaped}"|'${escaped}'|\`${escaped}\`)\\s*(?::|,|\\})`,
+    "u",
+  ).test(text);
+};
+
+const staticPropertyKeyName = (raw: string): string | null => {
+  const match = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\$]|\\.)*)`)$/u.exec(
+    raw.trim(),
+  );
+  return match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
+};
+
+const sourceGlobalReferenceTargetNames = (source: string): Set<string> => {
+  const aliases = collectReferenceAliases(source, GLOBAL_REFERENCE_PATTERN);
+  return new Set<string>([...GLOBAL_REFERENCE_ROOTS, ...aliases]);
+};
+
+const sourceMutatesGlobalPropertyViaCall = (
+  source: string,
+  propertyName: string,
+  targetNames: ReadonlySet<string>,
+): boolean => {
+  const callPattern =
+    /(?<![.\p{ID_Continue}$\u200C\u200D])(?:Object|Reflect)\s*(?:\.\s*([A-Za-z_$][A-Za-z0-9_$]*)|\[\s*(?:"([A-Za-z_$][A-Za-z0-9_$]*)"|'([A-Za-z_$][A-Za-z0-9_$]*)'|`([A-Za-z_$][A-Za-z0-9_$]*)`)\s*\])\s*\(/gu;
+  for (const match of source.matchAll(callPattern)) {
+    const method = match[1] ?? match[2] ?? match[3] ?? match[4];
+    if (
+      method !== "assign" &&
+      method !== "defineProperty" &&
+      method !== "defineProperties" &&
+      method !== "set"
+    ) {
+      continue;
+    }
+    const openParen = match.index + match[0].length - 1;
+    const closeParen = findMatchingDelimiter(source, openParen, "(", ")");
+    if (closeParen < 0) continue;
+    const argsText = source.slice(openParen + 1, closeParen);
+    const args = splitTopLevelExpressions(argsText, 0, argsText.length);
+    if (args === null || args.length === 0) continue;
+    const target = args[0]!.trim();
+    if (!targetNames.has(target)) continue;
+    if (method === "assign") {
+      if (
+        args.slice(1).some((arg) => {
+          const trimmed = arg.trim();
+          return (
+            !trimmed.startsWith("{") ||
+            trimmed.includes("...") ||
+            sourceObjectLiteralContainsProperty(trimmed, propertyName)
+          );
+        })
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (method === "defineProperty" || method === "set") {
+      if (args.length < 2) continue;
+      const key = staticPropertyKeyName(args[1]!);
+      if (key === null || key === propertyName) return true;
+      continue;
+    }
+    if (method === "defineProperties") {
+      if (args.length < 2) continue;
+      const descriptors = args[1]!.trim();
+      if (
+        !descriptors.startsWith("{") ||
+        descriptors.includes("...") ||
+        sourceObjectLiteralContainsProperty(descriptors, propertyName)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const sourceMutatesDefineConfigGlobal = (source: string): boolean =>
-  /(?<![.\p{ID_Continue}$\u200C\u200D])defineConfig\s*=(?!=)/u.test(source) ||
-  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:globalThis|window)\s*\.\s*defineConfig\s*=(?!=)/u.test(
+  new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])defineConfig\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
+    "u",
+  ).test(source) ||
+  new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:globalThis|window|global)\\s*\\.\\s*defineConfig\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
+    "u",
+  ).test(source) ||
+  new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:globalThis|window|global)\\s*\\[\\s*(?:"defineConfig"|'defineConfig'|\`defineConfig\`)\\s*\\]\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
+    "u",
+  ).test(source) ||
+  sourceAssignsAliasedProperty(
     source,
+    "defineConfig",
+    collectReferenceAliases(source, GLOBAL_REFERENCE_PATTERN),
   ) ||
-  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:globalThis|window)\s*\[\s*(?:"defineConfig"|'defineConfig'|`defineConfig`)\s*\]\s*=(?!=)/u.test(
+  sourceMutatesGlobalPropertyViaCall(
     source,
+    "defineConfig",
+    sourceGlobalReferenceTargetNames(source),
   );
 
 const isUnboundOrImportedDefineConfig = (source: string, name: string): boolean => {
@@ -3310,21 +3573,22 @@ const isUnboundOrImportedDefineConfig = (source: string, name: string): boolean 
 };
 
 const sourceAssignsGlobalProperty = (source: string, name: string): boolean => {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const escaped = escapeRegExpSource(name);
+  const quoted = quotedPropertyPattern(name);
   return (
     new RegExp(
-      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:globalThis|window)\\s*\\.\\s*${escaped}\\s*=(?!=)`,
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:globalThis|window)\\s*\\.\\s*${escaped}\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
       "u",
     ).test(source) ||
     new RegExp(
-      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:globalThis|window)\\s*\\[\\s*(?:"${escaped}"|'${escaped}'|\`${escaped}\`)\\s*\\]\\s*=(?!=)`,
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:globalThis|window)\\s*\\[\\s*${quoted}\\s*\\]\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
       "u",
     ).test(source)
   );
 };
 
 const isSafeDefineConfigReceiver = (source: string, rootName: string): boolean => {
-  if (rootName === "globalThis" || rootName === "window") return false;
+  if (rootName === "globalThis" || rootName === "window" || rootName === "global") return false;
   if (sourceLocallyDeclaresBinding(source, rootName)) return false;
   if (sourceAssignsGlobalProperty(source, rootName)) return false;
   const binding = sourceImportBinding(source, rootName);
@@ -3814,14 +4078,16 @@ const sourceDestructuresBinding = (source: string, name: string): boolean => {
 };
 
 const sourceMutatesGlobalObjectAlias = (source: string): boolean => {
-  const aliasPattern =
-    /(?<![.\p{ID_Continue}$\u200C\u200D])(?:const|let|var)\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*(?::[^=;\n]+)?=\s*(?:globalThis\s*\.\s*)?Object(?![\p{ID_Continue}$\u200C\u200D.])/gu;
-  for (const match of source.matchAll(aliasPattern)) {
-    const alias = match[1]!;
+  const objectTarget = `(?:Object|${GLOBAL_REFERENCE_PATTERN}\\s*(?:\\.\\s*Object|\\[\\s*${quotedPropertyPattern("Object")}\\s*\\]))`;
+  const aliases = new Set<string>([
+    ...collectReferenceAliases(source, objectTarget),
+    ...collectDestructuredPropertyAliases(source, "Object"),
+  ]);
+  for (const alias of aliases) {
     if (alias === "Object") continue;
-    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const escaped = escapeRegExpSource(alias);
     const assignment = new RegExp(
-      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${escaped}\\s*(?:\\.\\s*[\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*|\\[[^\\]\\n]+\\])\\s*(?:\\|\\|=|&&=|\\?\\?=|=(?!=))`,
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${escaped}\\s*(?:\\.\\s*[\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*|\\[[^\\]\\n]+\\])\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
       "u",
     );
     const mutatingCall = new RegExp(
@@ -3829,7 +4095,7 @@ const sourceMutatesGlobalObjectAlias = (source: string): boolean => {
       "u",
     );
     const reflectCall = new RegExp(
-      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])Reflect\\s*\\.\\s*(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)\\s*\\(\\s*${escaped}(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])Reflect\\s*(?:\\.\\s*(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)|\\[\\s*(?:"(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)"|'(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)'|\`(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)\`)\\s*\\])\\s*\\(\\s*${escaped}(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
       "u",
     );
     if (assignment.test(source) || reflectCall.test(source) || mutatingCall.test(source)) {
@@ -3944,6 +4210,97 @@ const sourceFunctionParametersBindName = (source: string, name: string): boolean
   return false;
 };
 
+const sourceMethodOrCatchParametersBindName = (source: string, name: string): boolean => {
+  const excludedWords = new Set(["if", "while", "for", "with", "switch", "catch", "function"]);
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = skipQuotedAt(source, i);
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      i += 2;
+      while (i < source.length && !isLineTerminator(source[i]!)) i += 1;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const close = source.indexOf("*/", i + 2);
+      i = close < 0 ? source.length : close + 2;
+      continue;
+    }
+    if (ch === "(") {
+      const close = findMatchingDelimiter(source, i, "(", ")");
+      if (close < 0) {
+        i += 1;
+        continue;
+      }
+      let p = i - 1;
+      while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
+      let word = "";
+      if (p >= 0 && isIdentPart(source[p]!)) {
+        let w = p;
+        while (w > 0 && isIdentPart(source[w - 1]!)) w -= 1;
+        word = source.slice(w, p + 1);
+      }
+      if (word === "catch") {
+        if (sourceParameterListBindsName(source.slice(i + 1, close), name)) return true;
+        i += 1;
+        continue;
+      }
+      if (word.length > 0 && !excludedWords.has(word)) {
+        const after = skipJsTriviaAt(source, close + 1);
+        let isMethod = source[after] === "{";
+        if (!isMethod && source[after] === ":") {
+          const rest = source.slice(after + 1);
+          const stop = rest.search(/[;=]/u);
+          const brace = rest.indexOf("{");
+          if (brace >= 0 && (stop < 0 || brace < stop)) isMethod = true;
+        }
+        if (isMethod && sourceParameterListBindsName(source.slice(i + 1, close), name)) {
+          return true;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return false;
+};
+
+const sourceMutatesGlobalObjectReference = (source: string): boolean => {
+  const globalObject = `${GLOBAL_REFERENCE_PATTERN}\\s*(?:\\.\\s*Object|\\[\\s*${quotedPropertyPattern("Object")}\\s*\\])`;
+  const objectTarget = `(?:Object|${globalObject})`;
+  const assignment = new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${globalObject}\\s*(?:\\.\\s*[\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*|\\[[^\\]\\n]+\\])\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
+    "u",
+  );
+  const directAssignment = new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${globalObject}\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
+    "u",
+  );
+  const mutatingCall = new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${globalObject}\\s*(?:\\.\\s*(?:assign|definePropert(?:y|ies)|setPrototypeOf)\\s*\\(|\\[\\s*(?:"[^"]*"|'[^']*'|\\u0060[^\\u0060]*\\u0060|[^\\]\\n]+)\\s*\\]\\s*\\()`,
+    "u",
+  );
+  const objectAssignTarget = new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])Object\\s*(?:\\.\\s*assign|\\[\\s*(?:"assign"|'assign'|\\u0060assign\\u0060)\\s*\\])\\s*\\(\\s*${objectTarget}(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
+    "u",
+  );
+  const reflectTarget = new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])Reflect\\s*(?:\\.\\s*(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)|\\[\\s*(?:"(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)"|'(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)'|\\u0060(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)\\u0060)\\s*\\])\\s*\\(\\s*${objectTarget}(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
+    "u",
+  );
+  return (
+    assignment.test(source) ||
+    directAssignment.test(source) ||
+    mutatingCall.test(source) ||
+    objectAssignTarget.test(source) ||
+    reflectTarget.test(source)
+  );
+};
+
 const sourceShadowsGlobalObject = (source: string): boolean =>
   /(?<![.\p{ID_Continue}$\u200C\u200D])(?:const|let|var|function|class)\s+Object(?![.\p{ID_Continue}$\u200C\u200D])/u.test(
     source,
@@ -3955,14 +4312,20 @@ const sourceShadowsGlobalObject = (source: string): boolean =>
   /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)\s*(?:\|\|=|&&=|\?\?=|=(?!=))/u.test(
     source,
   ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:globalThis|window|global)\s*\.\s*Object\s*=(?!=)/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:globalThis|window|global)\s*\[\s*(?:"Object"|'Object'|`Object`)\s*\]\s*=(?!=)/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*=(?!=)/u.test(source) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\[\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\]\n]+)\s*\]\s*(?:\|\|=|&&=|\?\?=|=(?!=))/u.test(
+    source,
+  ) ||
   /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*assign\s*\(\s*(?:globalThis\s*\.\s*)?Object(?![\p{ID_Continue}$\u200C\u200D.])/u.test(
     source,
   ) ||
-  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:globalThis\s*\.\s*)?Object\s*=(?!=)/u.test(source) ||
   /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*(?:definePropert(?:y|ies)|setPrototypeOf)\s*\(/u.test(
-    source,
-  ) ||
-  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\[\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\]\n]+)\s*\]\s*(?:\|\|=|&&=|\?\?=|=(?!=))/u.test(
     source,
   ) ||
   /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\[\s*(?:"(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)"|'(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)'|`(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)`)\s*\]\s*\(/u.test(
@@ -3971,11 +4334,12 @@ const sourceShadowsGlobalObject = (source: string): boolean =>
   /(?<![.\p{ID_Continue}$\u200C\u200D])Reflect\s*\.\s*(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)\s*\(\s*(?:globalThis\s*\.\s*)?Object(?![\p{ID_Continue}$\u200C\u200D.])/u.test(
     source,
   ) ||
-  /(?<![.\p{ID_Continue}$\u200C\u200D])globalThis\s*\[\s*(?:"Object"|'Object'|`Object`)\s*\]\s*=(?!=)/u.test(
-    source,
-  ) ||
+  sourceAssignmentDestructuresBinding(source, "Object") ||
   sourceMutatesGlobalObjectAlias(source) ||
+  sourceMutatesGlobalObjectReference(source) ||
+  sourceMethodOrCatchParametersBindName(source, "Object") ||
   sourceFunctionParametersBindName(source, "Object");
+
 const isSafeObjectInspectCall = (
   source: string,
   occurrence: SourceIdentifierOccurrence,
