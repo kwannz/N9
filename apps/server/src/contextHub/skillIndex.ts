@@ -39,6 +39,15 @@ const isPathAtOrInsideDirectory = (filePath: string, directory: string): boolean
   );
 };
 
+const unvisitedPathForEntry = (canonicalFolder: string, entryName: string): string => {
+  const lexicalPath = NodePath.join(canonicalFolder, entryName);
+  const resolution = resolveLocalPathForScan(lexicalPath);
+  return resolution.kind === "denied" ? lexicalPath : resolution.path;
+};
+
+const resolvedFallbackPath = (value: string): string =>
+  value.length === 0 ? value : NodePath.resolve(value);
+
 export type ContextHubSkillLayer = "session" | "role" | "global" | "builtin";
 
 export interface ContextHubPrincipal {
@@ -264,6 +273,10 @@ function collectSkillFiles(
   scannedPaths.push(canonicalFolder);
   const hasSkillFile = entries.some((entry) => entry.name === "SKILL.md");
   if (hasSkillFile) {
+    for (const entry of entries) {
+      if (entry.name === "SKILL.md") continue;
+      unvisitedPaths.push(unvisitedPathForEntry(canonicalFolder, entry.name));
+    }
     const file = NodePath.join(canonicalFolder, "SKILL.md");
     const fileResolution = resolveLocalPathForScan(file);
     if (fileResolution.kind !== "found") {
@@ -303,17 +316,18 @@ function collectSkillFiles(
       failedPaths.push(canonicalFile);
       readFailed = true;
     }
-    for (const entry of entries) {
-      if (entry.name === "SKILL.md") continue;
-      unvisitedPaths.push(NodePath.join(canonicalFolder, entry.name));
-    }
     return { complete: !readFailed, rootUnreadable: false };
   }
-  if (depth <= 0) return { complete: true, rootUnreadable: false };
+  if (depth <= 0) {
+    for (const entry of entries) {
+      unvisitedPaths.push(unvisitedPathForEntry(canonicalFolder, entry.name));
+    }
+    return { complete: true, rootUnreadable: false };
+  }
   let complete = true;
   for (const entry of entries) {
     if (entry.name.startsWith(".")) {
-      unvisitedPaths.push(NodePath.join(canonicalFolder, entry.name));
+      unvisitedPaths.push(unvisitedPathForEntry(canonicalFolder, entry.name));
       continue;
     }
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
@@ -360,6 +374,8 @@ function collectSkillFiles(
   return { complete, rootUnreadable: false };
 }
 
+export type SkillScanSourceState = "scanned" | "missing" | "unreadable" | "escaped";
+
 export interface ScanSkillDirectoryResult {
   readonly skills: ReadonlyArray<ScannedSkill>;
   readonly warnings: ReadonlyArray<string>;
@@ -372,6 +388,8 @@ export interface ScanSkillDirectoryResult {
   readonly unvisitedPaths: ReadonlyArray<string>;
   /** Canonical source directory used to attribute indexed rows; null when the source itself could not be scanned. */
   readonly origin: string | null;
+  /** Why the source could not produce an origin; missing sources clean stale rows, unreadable/escaped sources preserve them. */
+  readonly sourceState: SkillScanSourceState;
 }
 
 export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDirectoryResult {
@@ -388,7 +406,7 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
         : `Skipping unavailable skill root: ${rootDir}`,
     );
     failedPaths.push(
-      rootResolution.kind === "denied" ? NodePath.resolve(rootDir) : rootResolution.path,
+      rootResolution.kind === "denied" ? resolvedFallbackPath(rootDir) : rootResolution.path,
     );
     return {
       skills: [],
@@ -399,6 +417,7 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
       scannedPaths,
       unvisitedPaths,
       origin: null,
+      sourceState: rootResolution.kind === "missing" ? "missing" : "unreadable",
     };
   }
   const canonicalRoot = rootResolution.path;
@@ -411,7 +430,7 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
     );
     failedPaths.push(
       directoryResolution.kind === "denied"
-        ? NodePath.resolve(input.directory)
+        ? resolvedFallbackPath(input.directory)
         : directoryResolution.path,
     );
     return {
@@ -423,6 +442,7 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
       scannedPaths,
       unvisitedPaths,
       origin: null,
+      sourceState: directoryResolution.kind === "missing" ? "missing" : "unreadable",
     };
   }
   const canonicalDirectory = directoryResolution.path;
@@ -438,6 +458,7 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
       scannedPaths,
       unvisitedPaths,
       origin: null,
+      sourceState: "escaped",
     };
   }
   const skills: Array<ScannedSkill> = [];
@@ -462,6 +483,7 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
     scannedPaths,
     unvisitedPaths,
     origin: collected.rootUnreadable ? null : canonicalDirectory,
+    sourceState: collected.rootUnreadable ? "unreadable" : "scanned",
   };
 }
 
@@ -658,13 +680,32 @@ interface SkillRefreshGroup {
   readonly origins: Map<string, SkillScanOriginState>;
 }
 
-const isProtectedRow = (state: SkillScanOriginState, sourcePath: string): boolean =>
+const isFailureProtected = (state: SkillScanOriginState, sourcePath: string): boolean =>
   [...state.failedPaths].some(
     (failed) =>
       [...state.allowedRoots].some((root) => isPathAtOrInsideDirectory(failed, root)) &&
       isPathAtOrInsideDirectory(sourcePath, failed),
-  ) ||
+  );
+
+const isUnvisitedProtected = (state: SkillScanOriginState, sourcePath: string): boolean =>
   [...state.unvisitedPaths].some((unvisited) => isPathAtOrInsideDirectory(sourcePath, unvisited));
+
+const isProtectedRow = (state: SkillScanOriginState, sourcePath: string): boolean =>
+  isFailureProtected(state, sourcePath) || isUnvisitedProtected(state, sourcePath);
+
+const sourceIdentityFor = (
+  source: SkillSourceRoot,
+  roomId: string,
+  ownerInstanceId: string,
+): string => {
+  const configuredRootDir = NodePath.resolve(source.rootDir ?? source.directory);
+  return JSON.stringify({
+    allowedRoot: configuredRootDir,
+    directory: NodePath.resolve(source.directory),
+    rootDir: configuredRootDir,
+    sourceKey: `${source.layer}\0${roomId}\0${ownerInstanceId}`,
+  });
+};
 
 export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(function* (
   sql: SqlClient.SqlClient,
@@ -717,9 +758,20 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
     }
     const scanned = scanSkillDirectory(source);
     warnings.push(...scanned.warnings);
-    const origin = scanned.origin;
-    if (origin === null) continue;
-    let originState = group.origins.get(origin);
+    const sourceId = sourceIdentityFor(source, roomId, ownerInstanceId);
+    if (scanned.origin === null) {
+      if (scanned.sourceState === "missing" && !group.origins.has(sourceId)) {
+        group.origins.set(sourceId, {
+          allowedRoots: new Set(),
+          skillsByPath: new Map(),
+          scannedPaths: new Set(),
+          failedPaths: new Set(),
+          unvisitedPaths: new Set(),
+        });
+      }
+      continue;
+    }
+    let originState = group.origins.get(sourceId);
     if (originState === undefined) {
       originState = {
         allowedRoots: new Set(),
@@ -728,7 +780,7 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
         failedPaths: new Set(),
         unvisitedPaths: new Set(),
       };
-      group.origins.set(origin, originState);
+      group.origins.set(sourceId, originState);
     }
     if (scanned.root !== null) originState.allowedRoots.add(scanned.root);
     for (const failedPath of scanned.failedPaths) originState.failedPaths.add(failedPath);
@@ -736,7 +788,7 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
     for (const unvisitedPath of scanned.unvisitedPaths)
       originState.unvisitedPaths.add(unvisitedPath);
     for (const skill of scanned.skills) {
-      upserts.push({ origin, source, roomId, ownerInstanceId, skill });
+      upserts.push({ origin: sourceId, source, roomId, ownerInstanceId, skill });
       const names = originState.skillsByPath.get(skill.sourcePath) ?? new Set<string>();
       names.add(skill.name);
       originState.skillsByPath.set(skill.sourcePath, names);
@@ -810,12 +862,13 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
               continue;
             }
-            const inScannedPath = activeStates.some((state) =>
+            const coveringStates = activeStates.filter((state) =>
               [...state.scannedPaths].some((scannedPath) =>
                 isPathAtOrInsideDirectory(sourcePath, scannedPath),
               ),
             );
-            if (!inScannedPath) continue;
+            if (coveringStates.length === 0) continue;
+            if (activeStates.some((state) => isFailureProtected(state, sourcePath))) continue;
             if (
               activeStates.some(
                 (state) => state.skillsByPath.get(sourcePath)?.has(skillName) === true,
@@ -823,7 +876,12 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
             ) {
               continue;
             }
-            if (activeStates.some((state) => isProtectedRow(state, sourcePath))) continue;
+            // Another origin's unvisited subtree must not keep a legacy row alive once a refreshed
+            // origin actually traversed its directory and did not find it or fail on it.
+            const actuallyTraversed = coveringStates.some(
+              (state) => !isUnvisitedProtected(state, sourcePath),
+            );
+            if (!actuallyTraversed) continue;
             yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
           }
         }
@@ -867,7 +925,7 @@ export const reconcileSessionSkillRows = Effect.fn(
     FROM context_hub_entries
     WHERE room_id = ${input.roomId}
       AND owner = ${input.ownerInstanceId}
-      AND scope LIKE 'skill:session:%'
+      AND scope GLOB 'skill:session:*'
     ORDER BY updated_at DESC, id DESC
   `;
   const chosen = new Map<string, SessionSkillCandidate>();

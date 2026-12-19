@@ -13,6 +13,7 @@ import {
   joinPhysical,
   normalizePhysicalRoot,
   resolveExistingLocalPath,
+  resolveLocalPathForScan,
 } from "./ThreadAccessPolicyPort.ts";
 
 describe("ThreadAccessPolicyPort isRealPathWithinRoot network guard", () => {
@@ -221,6 +222,46 @@ describe("ThreadAccessPolicyPort physical path resolution", () => {
         NodeFS.symlinkSync(`nope${NodePath.sep}..${NodePath.sep}page.html`, link, "file");
         expect(resolveExistingLocalPath(link)).toEqual({ kind: "missing" });
         expect(canonicalizeExistingLocalPath(link)).toBe(null);
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe("ThreadAccessPolicyPort symlink edges", () => {
+  it.skipIf(!symlinksSupported)(
+    "resolves repeated symlink components and trailing-slash symlink targets physically",
+    () => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-repeat-link-"));
+      try {
+        const root = NodePath.join(directory, "root");
+        const dir = NodePath.join(root, "dir");
+        NodeFS.mkdirSync(dir, { recursive: true });
+        const file = NodePath.join(dir, "SKILL.md");
+        NodeFS.writeFileSync(file, "x");
+        const realFile = NodeFS.realpathSync(file);
+        const link = NodePath.join(root, "link");
+        NodeFS.symlinkSync("dir", link);
+        expect(resolveLocalPathForScan(`${root}/link/../link/SKILL.md`)).toEqual({
+          kind: "found",
+          path: realFile,
+        });
+        expect(resolveExistingLocalPath(`${root}/link/../link/SKILL.md`)).toEqual({
+          kind: "found",
+          path: realFile,
+        });
+        const regular = NodePath.join(root, "regular");
+        NodeFS.writeFileSync(regular, "x");
+        const slashTarget = NodePath.join(root, "slash-target");
+        NodeFS.symlinkSync("regular/", slashTarget);
+        expect(resolveLocalPathForScan(slashTarget)).toEqual({
+          kind: "missing",
+          path: NodeFS.realpathSync(regular),
+        });
+        expect(resolveLocalPathForScan("")).toEqual({ kind: "denied" });
+        expect(resolveExistingLocalPath("")).toEqual({ kind: "denied" });
+        expect(canonicalizeExistingLocalPath("")).toBe(null);
       } finally {
         NodeFS.rmSync(directory, { recursive: true, force: true });
       }

@@ -114,7 +114,7 @@ export default Effect.gen(function* () {
   const entries = yield* sql<EntryRow>`
     SELECT id, room_id, owner, scope, key, summary, content, expires_at, updated_at
     FROM context_hub_entries
-    WHERE scope LIKE 'skill:session:%'
+    WHERE scope GLOB 'skill:session:*'
     ORDER BY updated_at DESC, id DESC
   `;
   const entriesById = new Map<number, EntryRow>();

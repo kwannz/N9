@@ -123,6 +123,19 @@ export const appendMissingSuffix = (base: string, suffix: string, sep = NodePath
   return joinPhysical(base, trimmed, sep);
 };
 
+const endsWithSeparator = (value: string): boolean =>
+  NodePath.sep === "\\" ? value.endsWith("/") || value.endsWith("\\") : value.endsWith("/");
+
+const TRAILING_SEPARATOR = Symbol("trailing-separator");
+type PhysicalComponent = string | typeof TRAILING_SEPARATOR;
+
+interface ResolutionFrame {
+  /** Remaining components for this frame, stored so `pop()` yields the next component. */
+  readonly components: Array<PhysicalComponent>;
+  /** Symlink path this frame is expanding; active while the frame stays on the stack. */
+  readonly symlinkPath: string | null;
+}
+
 export type LocalPathResolution =
   | { readonly kind: "found"; readonly path: string }
   | { readonly kind: "missing" }
@@ -144,27 +157,66 @@ type PhysicalPathResolution =
 const isUnreadableFsCode = (code: string | undefined): boolean =>
   code === "EACCES" || code === "EPERM" || code === "EIO";
 
-const appendPendingComponents = (
+/**
+ * Continues physical component-by-component resolution for a diagnostic failure path (for example
+ * after EACCES or ELOOP). Pending components must not be folded lexically across `..` because an
+ * intervening symlink can redirect parent traversal. Filesystem probes are best-effort here: an
+ * unreadable or looping component is appended as-is and traversal continues.
+ */
+const resolvePendingComponents = (
   base: string,
   pending: ReadonlyArray<string>,
-  root: string,
+  initialRoot: string,
 ): string => {
-  let next = base;
-  for (let index = pending.length - 1; index >= 0; index -= 1) {
-    const component = pending[index]!;
+  let root = initialRoot;
+  let resolved = base;
+  const remaining = pending.toReversed();
+  let hops = 0;
+  while (remaining.length > 0) {
+    const component = remaining.pop()!;
     if (component === "." || component === "") continue;
-    if (component === "..") next = parentPhysical(next, root);
-    else next = joinPhysical(next, component);
+    if (component === "..") {
+      resolved = parentPhysical(resolved, root);
+      continue;
+    }
+    const candidate = joinPhysical(resolved, component);
+    if (isUncOrNetworkPath(candidate)) return candidate;
+    let lstat: NodeFS.Stats | undefined;
+    try {
+      lstat = NodeFS.lstatSync(candidate);
+    } catch {
+      lstat = undefined;
+    }
+    if (lstat?.isSymbolicLink() === true && hops < MAX_SYMLINK_HOPS) {
+      try {
+        const linkTarget = NodeFS.readlinkSync(candidate);
+        if (isUncOrNetworkPath(linkTarget)) return candidate;
+        const targetParts = splitAbsolutePath(linkTarget);
+        if (NodePath.isAbsolute(linkTarget)) {
+          root = normalizePhysicalRoot(targetParts.root);
+          if (isUncOrNetworkPath(root)) return candidate;
+          resolved = root;
+        }
+        for (let index = targetParts.components.length - 1; index >= 0; index--) {
+          remaining.push(targetParts.components[index]!);
+        }
+        hops += 1;
+        continue;
+      } catch {
+        // Unreadable or dangling link: fall back to the literal component for the diagnostic path.
+      }
+    }
+    resolved = candidate;
   }
-  return next;
+  return resolved;
 };
 
 /**
  * Resolves symlinks and `..` in filesystem order (including dangling symlinks) up to
- * MAX_SYMLINK_HOPS. Never lexically resolves `..` before following a symlink, because a path
- * like `root/outside-link/../outside/secret.png` opens outside the root when the OS resolves it.
+ * MAX_SYMLINK_HOPS; loop detection tracks only symlinks active on the current resolution stack.
  */
 const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
+  if (targetPath.length === 0) return { kind: "denied" };
   if (isUncOrNetworkPath(targetPath)) return { kind: "denied" };
 
   // Resolve components left-to-right, following symlinks genuinely and applying `..` to the
@@ -172,23 +224,41 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
   const absolute = NodePath.isAbsolute(targetPath)
     ? targetPath
     : `${process.cwd()}${NodePath.sep}${targetPath}`;
-  const trailingSeparator =
-    NodePath.sep === "\\"
-      ? absolute.endsWith("/") || absolute.endsWith("\\")
-      : absolute.endsWith("/");
+  const trailingSeparator = endsWithSeparator(absolute);
   const initial = splitAbsolutePath(absolute);
   let root = normalizePhysicalRoot(initial.root);
   if (isUncOrNetworkPath(root)) return { kind: "denied" };
   let resolved = root;
   let existingPrefix = root;
-  const pending = initial.components.toReversed();
+  const frames: Array<ResolutionFrame> = [
+    { components: initial.components.toReversed(), symlinkPath: null },
+  ];
   let hops = 0;
   let sawMissing = false;
   let sawNonDir = false;
-  const seenSymlinks = new Set<string>();
 
-  while (pending.length > 0) {
-    const component = pending.pop()!;
+  const failurePathAt = (candidate: string): string => {
+    const pending: Array<string> = [];
+    for (let frameIndex = frames.length - 1; frameIndex >= 0; frameIndex--) {
+      const components = frames[frameIndex]!.components;
+      for (let index = components.length - 1; index >= 0; index--) {
+        const component = components[index]!;
+        if (typeof component === "string") pending.push(component);
+      }
+    }
+    return resolvePendingComponents(candidate, pending, root);
+  };
+
+  while (true) {
+    let next: PhysicalComponent | undefined;
+    while (frames.length > 0 && next === undefined) {
+      const top = frames[frames.length - 1]!;
+      next = top.components.pop();
+      if (next === undefined) frames.pop();
+    }
+    if (next === undefined) break;
+    if (next === TRAILING_SEPARATOR) continue;
+    const component = next;
     if (component === "." || component === "") continue;
     if (component === "..") {
       resolved = parentPhysical(resolved, root);
@@ -210,7 +280,7 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
         resolved = candidate;
         continue;
       }
-      const failurePath = appendPendingComponents(candidate, pending, root);
+      const failurePath = failurePathAt(candidate);
       if (lstatCode === "ELOOP") return { kind: "loop", path: failurePath };
       if (isUnreadableFsCode(lstatCode)) {
         return { kind: "unreadable", path: failurePath };
@@ -218,11 +288,10 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
       return { kind: "denied" };
     }
     if (lstat.isSymbolicLink()) {
-      const failurePath = appendPendingComponents(candidate, pending, root);
-      if (seenSymlinks.has(candidate) || hops >= MAX_SYMLINK_HOPS) {
+      const failurePath = failurePathAt(candidate);
+      if (frames.some((frame) => frame.symlinkPath === candidate) || hops >= MAX_SYMLINK_HOPS) {
         return { kind: "loop", path: failurePath };
       }
-      seenSymlinks.add(candidate);
       hops += 1;
       let linkTarget: string;
       try {
@@ -236,31 +305,33 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
         }
         return { kind: "denied" };
       }
+      if (isUncOrNetworkPath(linkTarget)) return { kind: "denied" };
       const resolvedTarget = NodePath.isAbsolute(linkTarget)
         ? linkTarget
         : joinPhysical(resolved, linkTarget);
-      if (isUncOrNetworkPath(linkTarget) || isUncOrNetworkPath(resolvedTarget)) {
-        return { kind: "denied" };
+      if (isUncOrNetworkPath(resolvedTarget)) return { kind: "denied" };
+      const targetParts = splitAbsolutePath(linkTarget);
+      const targetFrame: Array<PhysicalComponent> = [];
+      // A trailing slash in a symlink target requires the resolved target to be a directory even
+      // when the original path ends at the symlink. A synthetic marker keeps that requirement
+      // attached to the target's final component instead of leaking onto later `..` traversal.
+      if (endsWithSeparator(linkTarget)) targetFrame.push(TRAILING_SEPARATOR);
+      for (let index = targetParts.components.length - 1; index >= 0; index--) {
+        targetFrame.push(targetParts.components[index]!);
       }
       if (NodePath.isAbsolute(linkTarget)) {
-        const targetPathParts = splitAbsolutePath(linkTarget);
-        root = targetPathParts.root;
+        root = normalizePhysicalRoot(targetParts.root);
         if (isUncOrNetworkPath(root)) return { kind: "denied" };
         resolved = root;
         existingPrefix = root;
-        for (let index = targetPathParts.components.length - 1; index >= 0; index--) {
-          pending.push(targetPathParts.components[index]!);
-        }
-      } else {
-        // Relative targets resolve against the physical parent already held in `resolved`.
-        const targetComponents = splitAbsolutePath(linkTarget).components;
-        for (let index = targetComponents.length - 1; index >= 0; index--) {
-          pending.push(targetComponents[index]!);
-        }
       }
+      frames.push({ components: targetFrame, symlinkPath: candidate });
       continue;
     }
-    if (!lstat.isDirectory() && (pending.length > 0 || trailingSeparator)) {
+    if (
+      !lstat.isDirectory() &&
+      (trailingSeparator || frames.some((frame) => frame.components.length > 0))
+    ) {
       sawNonDir = true;
     }
     resolved = candidate;

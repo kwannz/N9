@@ -1088,358 +1088,360 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(ServerHttp.layerHttpCompression),
 );
 
-const layerMakeServer = Layer.unwrap(
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    // Before anything opens the database: one server per N9 home.
-    const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
-    const activation = yield* Deferred.make<void>();
-    const awaitActivation = Deferred.await(activation);
-    const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
-    const runtimeStateParked = yield* Deferred.make<void>();
-    const tailscaleParked = yield* Deferred.make<void>();
-    const tailscaleServePublished = yield* Deferred.make<boolean>();
-    const cloudLinkParked = yield* Deferred.make<void>();
-    const routesReady = yield* Deferred.make<void>();
-    const layerLauncher = ServiceLauncherClient.layer;
+export const buildServerLayer = Effect.fn("server.buildServerLayer")(function* (input: {
+  readonly config: ServerConfig.ServerConfig["Service"];
+  readonly ownership: Effect.Success<ReturnType<typeof ServerOwnership.acquireServerOwnership>>;
+  readonly invokedAs: string;
+  readonly applicationLayersOverride?: Layer.Layer<never, never, never>;
+}) {
+  const config = input.config;
+  const ownership = input.ownership;
+  const invokedAs = input.invokedAs;
+  const activation = yield* Deferred.make<void>();
+  const awaitActivation = Deferred.await(activation);
+  const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
+  const runtimeStateParked = yield* Deferred.make<void>();
+  const tailscaleParked = yield* Deferred.make<void>();
+  const tailscaleServePublished = yield* Deferred.make<boolean>();
+  const cloudLinkParked = yield* Deferred.make<void>();
+  const routesReady = yield* Deferred.make<void>();
+  const layerLauncher = ServiceLauncherClient.layer;
 
-    // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
-    const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
-    // Before fixPath: its login shell probe inherits PATH.
-    yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
-    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
+  const layerHttpListening = Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* HttpServer.HttpServer;
+      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      yield* startup.markHttpListening;
+    }),
+  );
+  const layerDesktopReadySignal = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+      yield* startup.awaitCommandReady.pipe(
+        Effect.andThen(receiver.announceServerReady),
+        Effect.ignore,
+        Effect.forkScoped,
+      );
+    }),
+  );
+  const layerRuntimeState = Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* Deferred.succeed(runtimeStateParked, undefined).pipe(Effect.orDie);
+      yield* awaitActivation;
+      const server = yield* HttpServer.HttpServer;
+      const address = server.address;
+      if (typeof address === "string" || !("port" in address)) {
+        return;
+      }
 
-    const layerHttpListening = Layer.effectDiscard(
-      Effect.gen(function* () {
-        yield* HttpServer.HttpServer;
-        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
-        yield* startup.markHttpListening;
-      }),
-    );
-    const layerDesktopReadySignal = Layer.effectDiscard(
-      Effect.gen(function* () {
-        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
-        const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
-        yield* startup.awaitCommandReady.pipe(
-          Effect.andThen(receiver.announceServerReady),
-          Effect.ignore,
-          Effect.forkScoped,
-        );
-      }),
-    );
-    const layerRuntimeState = Layer.effectDiscard(
-      Effect.gen(function* () {
-        yield* Deferred.succeed(runtimeStateParked, undefined).pipe(Effect.orDie);
-        yield* awaitActivation;
-        const server = yield* HttpServer.HttpServer;
-        const address = server.address;
-        if (typeof address === "string" || !("port" in address)) {
-          return;
-        }
-
-        const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
-        const state = yield* makePersistedServerRuntimeState({
-          config,
-          port: address.port,
-          serviceManaged: launcher.managed,
-          managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
-        });
-        yield* ownership
-          .publish(state)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to persist server runtime state", { cause }),
-            ),
-          );
-      }),
-    );
-    const layerTailscaleServe = config.tailscaleServeEnabled
-      ? Layer.effectDiscard(
-          Effect.gen(function* () {
-            yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
-            yield* awaitActivation;
-            yield* Effect.gen(function* () {
-              const server = yield* HttpServer.HttpServer;
-              const address = server.address;
-              if (typeof address === "string" || !("port" in address)) {
-                return false;
-              }
-              return yield* manageTailscaleServe({
-                localPort: address.port,
-                servePort: config.tailscaleServePort,
-                localHost: loopbackUrlHostForAddress(address),
-              });
-            }).pipe(
-              Effect.onExit((exit) =>
-                Deferred.succeed(tailscaleServePublished, Exit.isSuccess(exit) && exit.value),
-              ),
-            );
-          }),
-        ).pipe(Layer.provide(NetService.layer))
-      : Layer.empty;
-    const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
-      Effect.gen(function* () {
-        const cloudLink = yield* CloudLink.CloudLink;
-        // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
-        if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
-          yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
-          return;
-        }
-        const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
-          Effect.timeout("10 seconds"),
-          Effect.tap((released) =>
-            released ? Effect.logInfo("Released the managed tunnel on shutdown") : Effect.void,
-          ),
+      const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
+      const state = yield* makePersistedServerRuntimeState({
+        config,
+        port: address.port,
+        serviceManaged: launcher.managed,
+        managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
+      });
+      yield* ownership
+        .publish(state)
+        .pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "Failed to release the managed tunnel on shutdown; the next link reuses it",
-              { errors: Cause.prettyErrors(cause).map((error) => error.message) },
-            ),
+            Effect.logWarning("Failed to persist server runtime state", { cause }),
           ),
-          Effect.asVoid,
         );
-        // Trials own cleanup immediately after the old server exits, retaining tunnels for commit/rollback unless explicitly stopped.
-        // Other runtimes wait for activation so failed standbys cannot tear down active tunnels.
-        const cleanupBeforeActivation = yield* pendingServiceUpdateExists;
-        if (cleanupBeforeActivation) {
-          yield* Effect.addFinalizer(() => releaseManagedTunnel);
-        }
-        yield* ServerActivation.forkParked(
-          Effect.gen(function* () {
-            if (!cleanupBeforeActivation) {
-              yield* Effect.addFinalizer(() => releaseManagedTunnel);
-            }
+    }),
+  );
+  const layerTailscaleServe = config.tailscaleServeEnabled
+    ? Layer.effectDiscard(
+        Effect.gen(function* () {
+          yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
+          yield* awaitActivation;
+          yield* Effect.gen(function* () {
             const server = yield* HttpServer.HttpServer;
             const address = server.address;
-            if (typeof address === "string" || !("port" in address)) return;
-            const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
-            const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
-            const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
-              recover: (config: RelayManagedEndpointRuntimeConfig) =>
-                cloudLink.recoverManagedTunnel(localOrigin, config, {
-                  retryRuntimeFailures: true,
-                }),
-              isRetryable: (error) =>
-                CloudLink.shouldRetryCloudLink(error) &&
-                error._tag !== "CloudLinkEndpointUnavailableError",
+            if (typeof address === "string" || !("port" in address)) {
+              return false;
+            }
+            return yield* manageTailscaleServe({
+              localPort: address.port,
+              servePort: config.tailscaleServePort,
+              localHost: loopbackUrlHostForAddress(address),
             });
-            const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
-              runManagedTunnelRecovery(config).pipe(
-                Effect.tap((recovered) =>
-                  recovered ? Effect.logInfo("N9 Connect managed tunnel recovered") : Effect.void,
-                ),
-                Effect.catchCause((cause) =>
-                  Cause.hasInterrupts(cause)
-                    ? Effect.interrupt
-                    : Effect.logWarning("Failed to recover the N9 Connect managed tunnel", {
-                        cause,
-                      }),
-                ),
-              );
-            yield* endpointRuntime.recoveryRequests.pipe(
-              Stream.runForEach(recoverManagedTunnel),
-              Effect.forkScoped,
-            );
-            yield* watchManagedTunnelOrigin({
-              localOrigin,
-              readIngressOrigin: endpointRuntime.inspectConnector.pipe(
-                Effect.map((connector) => connector?.origin ?? null),
-              ),
-              // Like startup, a publish-only link never routes the tunnel to this host.
-              register: CloudCliState.readCliDesiredLinkMode.pipe(
-                Effect.flatMap((mode) =>
-                  mode === "publish_only"
-                    ? Effect.void
-                    : cloudLink
-                        .registerManagedTunnelRecovery(localOrigin)
-                        .pipe(
-                          Effect.flatMap((registration) =>
-                            registration.status === "recovery_required"
-                              ? endpointRuntime.requestRecovery(registration.config)
-                              : Effect.void,
-                          ),
-                        ),
-                ),
-              ),
-            }).pipe(Effect.forkScoped);
-            const wantsCliLink = hasCloudPublicConfig
-              ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Failed to read the desired N9 Connect link", { cause }).pipe(
-                      Effect.as(false),
-                    ),
-                  ),
-                )
-              : false;
-            // Recover reads so this fiber still registers and consumes recovery requests.
-            const desiredCliLinkMode = wantsCliLink
-              ? yield* CloudCliState.readCliDesiredLinkMode.pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Failed to read the desired N9 Connect link mode", {
-                      cause,
-                    }).pipe(Effect.as("managed" as const)),
-                  ),
-                )
-              : null;
-            const startConfirmedManagedTunnel = cloudLink
-              .startManagedTunnelIfOriginConfirmed(localOrigin)
-              .pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to start the confirmed N9 Connect tunnel", {
-                    cause,
-                  }).pipe(Effect.as(false)),
-                ),
-              );
-            // Publish-only links must not expose the host through old managed configs.
-            const startedConfirmed =
-              desiredCliLinkMode === "publish_only" ? false : yield* startConfirmedManagedTunnel;
-            const registerManagedTunnel = retryManagedTunnelRegistration(
-              cloudLink.registerManagedTunnelRecovery(localOrigin, {
+          }).pipe(
+            Effect.onExit((exit) =>
+              Deferred.succeed(tailscaleServePublished, Exit.isSuccess(exit) && exit.value),
+            ),
+          );
+        }),
+      ).pipe(Layer.provide(NetService.layer))
+    : Layer.empty;
+  const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const cloudLink = yield* CloudLink.CloudLink;
+      // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
+      if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
+        yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
+        return;
+      }
+      const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
+        Effect.timeout("10 seconds"),
+        Effect.tap((released) =>
+          released ? Effect.logInfo("Released the managed tunnel on shutdown") : Effect.void,
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            "Failed to release the managed tunnel on shutdown; the next link reuses it",
+            { errors: Cause.prettyErrors(cause).map((error) => error.message) },
+          ),
+        ),
+        Effect.asVoid,
+      );
+      // Trials own cleanup immediately after the old server exits, retaining tunnels for commit/rollback unless explicitly stopped.
+      // Other runtimes wait for activation so failed standbys cannot tear down active tunnels.
+      const cleanupBeforeActivation = yield* pendingServiceUpdateExists;
+      if (cleanupBeforeActivation) {
+        yield* Effect.addFinalizer(() => releaseManagedTunnel);
+      }
+      yield* ServerActivation.forkParked(
+        Effect.gen(function* () {
+          if (!cleanupBeforeActivation) {
+            yield* Effect.addFinalizer(() => releaseManagedTunnel);
+          }
+          const server = yield* HttpServer.HttpServer;
+          const address = server.address;
+          if (typeof address === "string" || !("port" in address)) return;
+          const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
+          const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
+          const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
+            recover: (config: RelayManagedEndpointRuntimeConfig) =>
+              cloudLink.recoverManagedTunnel(localOrigin, config, {
                 retryRuntimeFailures: true,
               }),
-              (error) =>
-                CloudLink.shouldRetryCloudLink(error) &&
-                error._tag !== "CloudLinkEndpointUnavailableError",
-              // Keeps retrying past the window; a connector starts meanwhile only for its confirmed
-              // origin, never for an unconfirmed one.
-              startedConfirmed ? Effect.void : Effect.asVoid(startConfirmedManagedTunnel),
-            ).pipe(
-              Effect.tap((result) =>
-                result.status === "ready"
-                  ? Effect.logInfo("N9 Connect managed tunnel recovery registered")
-                  : Effect.void,
+            isRetryable: (error) =>
+              CloudLink.shouldRetryCloudLink(error) &&
+              error._tag !== "CloudLinkEndpointUnavailableError",
+          });
+          const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
+            runManagedTunnelRecovery(config).pipe(
+              Effect.tap((recovered) =>
+                recovered ? Effect.logInfo("N9 Connect managed tunnel recovered") : Effect.void,
               ),
               Effect.catchCause((cause) =>
                 Cause.hasInterrupts(cause)
                   ? Effect.interrupt
-                  : Effect.logWarning("Failed to register N9 Connect managed tunnel recovery", {
+                  : Effect.logWarning("Failed to recover the N9 Connect managed tunnel", {
                       cause,
-                    }).pipe(Effect.as({ status: "unavailable" as const })),
+                    }),
               ),
             );
-            const registerAfterLink = registerManagedTunnel.pipe(
-              Effect.flatMap((registration) =>
-                registration.status === "recovery_required"
-                  ? endpointRuntime.requestRecovery(registration.config)
-                  : Effect.void,
-              ),
-            );
-            if (hasCloudPublicConfig) {
-              yield* HostEnrollment.runHostEnrollment((record, challenge) =>
-                cloudLink
-                  .linkFromHostRequest(localOrigin, {
-                    relayUrl: record.relayUrl,
-                    requestId: record.requestId,
-                    challenge,
-                  })
-                  .pipe(
-                    // A failed install can still leave a usable link; let registration recover it.
-                    Effect.tapError(() => registerAfterLink),
-                    Effect.tap((linked) =>
-                      linked
-                        ? Effect.logInfo("N9 Connect host request linked").pipe(
-                            Effect.andThen(registerAfterLink),
-                          )
-                        : Effect.void,
-                    ),
-                  ),
-              ).pipe(Effect.forkScoped);
-            }
-            // Jitter registrations so update waves do not hit the relay simultaneously.
-            if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
-              const jitter = yield* Random.nextIntBetween(
-                0,
-                Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
-              );
-              yield* Effect.sleep(Duration.millis(jitter));
-            }
-            const registration =
-              desiredCliLinkMode === "publish_only"
-                ? { status: "not_linked" as const }
-                : yield* registerManagedTunnel;
-            if (registration.status === "unavailable" && !startedConfirmed) {
-              yield* startConfirmedManagedTunnel;
-            }
-            const startupAction = managedTunnelStartupAction({ wantsCliLink, registration });
-            if (startupAction.action === "request_recovery") {
-              yield* endpointRuntime.requestRecovery(startupAction.config);
-            }
-            if (startupAction.action === "reconcile_link") {
-              const reconciledMode = yield* cloudLink
-                .reconcileDesiredLinkIfStillDesired(localOrigin)
-                .pipe(
-                  (reconcile) =>
-                    retryDesiredLinkReconcile(reconcile, CloudLink.shouldRetryCloudLink, (cause) =>
-                      Effect.logWarning(
-                        "N9 Connect relay is still unavailable; retrying the desired link in the background",
-                        { cause },
+          yield* endpointRuntime.recoveryRequests.pipe(
+            Stream.runForEach(recoverManagedTunnel),
+            Effect.forkScoped,
+          );
+          yield* watchManagedTunnelOrigin({
+            localOrigin,
+            readIngressOrigin: endpointRuntime.inspectConnector.pipe(
+              Effect.map((connector) => connector?.origin ?? null),
+            ),
+            // Like startup, a publish-only link never routes the tunnel to this host.
+            register: CloudCliState.readCliDesiredLinkMode.pipe(
+              Effect.flatMap((mode) =>
+                mode === "publish_only"
+                  ? Effect.void
+                  : cloudLink
+                      .registerManagedTunnelRecovery(localOrigin)
+                      .pipe(
+                        Effect.flatMap((registration) =>
+                          registration.status === "recovery_required"
+                            ? endpointRuntime.requestRecovery(registration.config)
+                            : Effect.void,
+                        ),
                       ),
+              ),
+            ),
+          }).pipe(Effect.forkScoped);
+          const wantsCliLink = hasCloudPublicConfig
+            ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to read the desired N9 Connect link", { cause }).pipe(
+                    Effect.as(false),
+                  ),
+                ),
+              )
+            : false;
+          // Recover reads so this fiber still registers and consumes recovery requests.
+          const desiredCliLinkMode = wantsCliLink
+            ? yield* CloudCliState.readCliDesiredLinkMode.pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to read the desired N9 Connect link mode", {
+                    cause,
+                  }).pipe(Effect.as("managed" as const)),
+                ),
+              )
+            : null;
+          const startConfirmedManagedTunnel = cloudLink
+            .startManagedTunnelIfOriginConfirmed(localOrigin)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to start the confirmed N9 Connect tunnel", {
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          // Publish-only links must not expose the host through old managed configs.
+          const startedConfirmed =
+            desiredCliLinkMode === "publish_only" ? false : yield* startConfirmedManagedTunnel;
+          const registerManagedTunnel = retryManagedTunnelRegistration(
+            cloudLink.registerManagedTunnelRecovery(localOrigin, {
+              retryRuntimeFailures: true,
+            }),
+            (error) =>
+              CloudLink.shouldRetryCloudLink(error) &&
+              error._tag !== "CloudLinkEndpointUnavailableError",
+            // Keeps retrying past the window; a connector starts meanwhile only for its confirmed
+            // origin, never for an unconfirmed one.
+            startedConfirmed ? Effect.void : Effect.asVoid(startConfirmedManagedTunnel),
+          ).pipe(
+            Effect.tap((result) =>
+              result.status === "ready"
+                ? Effect.logInfo("N9 Connect managed tunnel recovery registered")
+                : Effect.void,
+            ),
+            Effect.catchCause((cause) =>
+              Cause.hasInterrupts(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Failed to register N9 Connect managed tunnel recovery", {
+                    cause,
+                  }).pipe(Effect.as({ status: "unavailable" as const })),
+            ),
+          );
+          const registerAfterLink = registerManagedTunnel.pipe(
+            Effect.flatMap((registration) =>
+              registration.status === "recovery_required"
+                ? endpointRuntime.requestRecovery(registration.config)
+                : Effect.void,
+            ),
+          );
+          if (hasCloudPublicConfig) {
+            yield* HostEnrollment.runHostEnrollment((record, challenge) =>
+              cloudLink
+                .linkFromHostRequest(localOrigin, {
+                  relayUrl: record.relayUrl,
+                  requestId: record.requestId,
+                  challenge,
+                })
+                .pipe(
+                  // A failed install can still leave a usable link; let registration recover it.
+                  Effect.tapError(() => registerAfterLink),
+                  Effect.tap((linked) =>
+                    linked
+                      ? Effect.logInfo("N9 Connect host request linked").pipe(
+                          Effect.andThen(registerAfterLink),
+                        )
+                      : Effect.void,
+                  ),
+                ),
+            ).pipe(Effect.forkScoped);
+          }
+          // Jitter registrations so update waves do not hit the relay simultaneously.
+          if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
+            const jitter = yield* Random.nextIntBetween(
+              0,
+              Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
+            );
+            yield* Effect.sleep(Duration.millis(jitter));
+          }
+          const registration =
+            desiredCliLinkMode === "publish_only"
+              ? { status: "not_linked" as const }
+              : yield* registerManagedTunnel;
+          if (registration.status === "unavailable" && !startedConfirmed) {
+            yield* startConfirmedManagedTunnel;
+          }
+          const startupAction = managedTunnelStartupAction({ wantsCliLink, registration });
+          if (startupAction.action === "request_recovery") {
+            yield* endpointRuntime.requestRecovery(startupAction.config);
+          }
+          if (startupAction.action === "reconcile_link") {
+            const reconciledMode = yield* cloudLink
+              .reconcileDesiredLinkIfStillDesired(localOrigin)
+              .pipe(
+                (reconcile) =>
+                  retryDesiredLinkReconcile(reconcile, CloudLink.shouldRetryCloudLink, (cause) =>
+                    Effect.logWarning(
+                      "N9 Connect relay is still unavailable; retrying the desired link in the background",
+                      { cause },
                     ),
-                  Effect.tap((mode) =>
-                    mode === null
-                      ? Effect.void
-                      : Effect.logInfo("N9 Connect desired link reconciled on startup"),
                   ),
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Failed to reconcile N9 Connect desired link on startup", {
-                      cause,
-                    }).pipe(Effect.as(null)),
-                  ),
-                );
-              if (reconciledMode === "managed") {
-                yield* registerAfterLink;
-              }
+                Effect.tap((mode) =>
+                  mode === null
+                    ? Effect.void
+                    : Effect.logInfo("N9 Connect desired link reconciled on startup"),
+                ),
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to reconcile N9 Connect desired link on startup", {
+                    cause,
+                  }).pipe(Effect.as(null)),
+                ),
+              );
+            if (reconciledMode === "managed") {
+              yield* registerAfterLink;
             }
-          }),
-        );
-        yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
-      }),
-    );
+          }
+        }),
+      );
+      yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
+    }),
+  );
 
-    const layerRuntimeServices = ServerRuntimeStartup.layerWithOptions({
-      activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
-      abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
-      awaitTailscaleServePublished: Deferred.await(tailscaleServePublished),
-      awaitAuxiliaryParked: Effect.all(
-        [
-          Deferred.await(runtimeStateParked),
-          Deferred.await(cloudLinkParked),
-          Deferred.await(routesReady),
-          ...(config.tailscaleServeEnabled ? [Deferred.await(tailscaleParked)] : []),
-        ],
-        { concurrency: "unbounded" },
-      ).pipe(Effect.asVoid),
-    }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
+  const layerRuntimeServices = ServerRuntimeStartup.layerWithOptions({
+    activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
+    abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
+    awaitTailscaleServePublished: Deferred.await(tailscaleServePublished),
+    awaitAuxiliaryParked: Effect.all(
+      [
+        Deferred.await(runtimeStateParked),
+        Deferred.await(cloudLinkParked),
+        Deferred.await(routesReady),
+        ...(config.tailscaleServeEnabled ? [Deferred.await(tailscaleParked)] : []),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.asVoid),
+  }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
 
-    // One gateway for the sessions that route through it and the /mcp/up route that serves them.
-    const layerRuntimeServicesWithMcp = McpGatewayRuntime.layerRuntimeWithMcpGateway(
-      layerRuntimeServices,
-      layerPersistence,
-    );
+  // One gateway for the sessions that route through it and the /mcp/up route that serves them.
+  const layerRuntimeServicesWithMcp = McpGatewayRuntime.layerRuntimeWithMcpGateway(
+    layerRuntimeServices,
+    layerPersistence,
+  );
 
-    const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
-      disableLogger: !config.logWebSocketEvents,
-      routerConfig: HTTP_ROUTER_CONFIG,
-    }).pipe(
-      withUntracedRequests,
-      withRootRequestSpans,
-      Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
-    );
-    const layerServerApplication = makeServerApplicationLayer(
-      Layer.mergeAll(
-        // Discard unused forks before runtime shutdown closes the provider connections.
-        layerBackgroundCompactionWorker,
-        layerRoutes,
-        layerHttpListening,
-        layerDesktopReadySignal,
-        layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-        layerTailscaleServe,
-        layerCloudDesiredLinkReconcile,
-        HeapSnapshot.layer,
-      ),
-    );
-
-    return layerServerApplication.pipe(
+  const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
+    disableLogger: !config.logWebSocketEvents,
+    routerConfig: HTTP_ROUTER_CONFIG,
+  }).pipe(
+    withUntracedRequests,
+    withRootRequestSpans,
+    Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
+  );
+  const localApplicationLayers = Layer.mergeAll(
+    // Discard unused forks before runtime shutdown closes the provider connections.
+    layerBackgroundCompactionWorker,
+    layerRoutes,
+    layerHttpListening,
+    layerDesktopReadySignal,
+    layerRuntimeState.pipe(Layer.provide(layerLauncher)),
+    layerTailscaleServe,
+    layerCloudDesiredLinkReconcile,
+    HeapSnapshot.layer,
+  );
+  const applicationLayers =
+    input.applicationLayersOverride === undefined
+      ? localApplicationLayers
+      : (input.applicationLayersOverride as unknown as typeof localApplicationLayers);
+  const layerServerApplication = makeServerApplicationLayer(applicationLayers);
+  return {
+    applicationLayer: layerServerApplication,
+    layer: layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       Layer.provideMerge(layerRuntimeServicesWithMcp),
       Layer.provideMerge(AgentMcpServers.layer),
@@ -1458,7 +1460,21 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
-    );
+    ),
+  };
+});
+
+const layerMakeServer = Layer.unwrap(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    // Before anything opens the database: one server per N9 home.
+    const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
+    const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
+    // Before fixPath: its login shell probe inherits PATH.
+    yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
+    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
+    return (yield* buildServerLayer({ config, ownership, invokedAs })).layer;
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
 

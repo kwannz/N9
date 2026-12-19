@@ -1,5 +1,7 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -12,6 +14,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Server from "../server.ts";
+import * as ServerConfig from "../config.ts";
 import * as ContextHubService from "./ContextHubService.ts";
 import * as PruneWorker from "./pruneWorker.ts";
 
@@ -113,7 +116,7 @@ it.effect("propagates interruption instead of swallowing it", () => {
     assert.isFalse(logs.some((line) => line.includes("Expired entry prune failed")));
   }).pipe(Effect.provide(Logger.layer([captureLogger])));
 });
-it.effect("wires the real prune worker into the server application layer", () =>
+it.effect("wires the real prune worker through the production server layer builder", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make(0);
     const first = yield* Deferred.make<void>();
@@ -124,10 +127,24 @@ it.effect("wires the real prune worker into the server application layer", () =>
         return 0;
       });
     const scope = yield* Scope.make();
-    yield* Layer.buildWithScope(
-      Server.makeServerApplicationLayer(Layer.empty).pipe(Layer.provide(serviceLayer(prune))),
+    const configContext = yield* Layer.buildWithScope(
+      ServerConfig.layerTest(process.cwd(), { prefix: "n9-prune-server-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
       scope,
     );
+    const built = yield* Server.buildServerLayer({
+      applicationLayersOverride: Layer.empty,
+      config: Context.get(configContext, ServerConfig.ServerConfig),
+      invokedAs: "n9",
+      ownership: { publish: () => Effect.void },
+    });
+    const applicationLayer = built.applicationLayer as unknown as Layer.Layer<
+      never,
+      never,
+      ContextHubService.ContextHubService
+    >;
+    yield* Layer.buildWithScope(applicationLayer.pipe(Layer.provide(serviceLayer(prune))), scope);
     yield* Deferred.await(first);
     assert.strictEqual(yield* Ref.get(calls), 1);
     yield* Scope.close(scope, Exit.void);
