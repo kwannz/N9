@@ -4,6 +4,7 @@
 import {
   BotTemplateSpec,
   RoomId,
+  RoomMemberCapability,
   RoomMemberInstanceId,
   RoomMemberOverrides,
   RoomOrchestrationPolicy,
@@ -22,6 +23,7 @@ import { resolveEffectiveMemberConfig } from "../rooms/memberUpgrade.ts";
 import { storeLargeTextPointer, type LargeTextPointerSaved } from "./largeTextPointer.ts";
 import {
   getSkillRow,
+  InvalidSkillSourceError,
   isSkillLayer,
   parseSkillMetadata,
   refreshSkillIndex,
@@ -39,6 +41,7 @@ import {
   parseSections,
   readPage,
   resolveSection,
+  safeSnippetStart,
   truncateCodeUnits,
 } from "./sections.ts";
 import type { PageData, Section } from "./sections.ts";
@@ -57,7 +60,13 @@ const decodeSpec = Schema.decodeUnknownOption(BotTemplateSpec);
 const decodeOverrides = Schema.decodeUnknownOption(RoomMemberOverrides);
 const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeMode);
 const decodeOrchestration = Schema.decodeUnknownOption(RoomOrchestrationPolicy);
+const decodeCapabilities = Schema.decodeUnknownOption(Schema.Array(RoomMemberCapability));
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const ROOM_CONTEXT_WRITE_CAPABILITY: RoomMemberCapability = "room.context.write";
+const MAX_SSOT_PATCH_LIST_ITEMS = 50;
+const MAX_SSOT_LIST_ITEMS = 200;
+const MAX_SSOT_RECORD_BYTES = 64 * 1024;
 
 export interface ContextHubErrorShape {
   readonly code: ContextHubErrorCode;
@@ -113,7 +122,13 @@ function validateIdentifier(value: unknown, label: string, max: number): string 
     throw hubError("INVALID_PARAMS", `${label} must be a string.`);
   }
   const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > max || trimmed === "." || trimmed === "..") {
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > max ||
+    trimmed === "." ||
+    trimmed === ".." ||
+    !trimmed.isWellFormed()
+  ) {
     throw hubError("INVALID_PARAMS", `${label} is invalid.`);
   }
   if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("\0")) {
@@ -358,10 +373,10 @@ function scopeOwner(
   return principal.instanceId;
 }
 
-function parseStringList(raw: string): ReadonlyArray<string> {
+function parseCapabilities(raw: string): ReadonlyArray<RoomMemberCapability> {
   const parsed = decodeUnknownJson(raw);
-  if (Option.isNone(parsed) || !Array.isArray(parsed.value)) return [];
-  return parsed.value.filter((item): item is string => typeof item === "string");
+  if (Option.isNone(parsed)) return [];
+  return Option.getOrElse(decodeCapabilities(parsed.value), () => []);
 }
 
 function applyList(
@@ -378,6 +393,12 @@ function applyList(
 function validateList(value: unknown, label: string): ReadonlyArray<string> | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw hubError("INVALID_PARAMS", `${label} must be an array.`);
+  if (value.length > MAX_SSOT_PATCH_LIST_ITEMS) {
+    throw hubError(
+      "INVALID_PARAMS",
+      `${label} must have at most ${MAX_SSOT_PATCH_LIST_ITEMS} items.`,
+    );
+  }
   return value.map((item) => validateField(item, label, 1, 500));
 }
 
@@ -406,7 +427,13 @@ function validateContent(value: unknown): string {
 
 function validateGoal(value: unknown): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || value.length > 2000 || !value.isWellFormed()) {
+  if (
+    typeof value !== "string" ||
+    value.length > 2000 ||
+    !value.isWellFormed() ||
+    value.includes("\0") ||
+    /[\p{Cc}\p{Cs}]/u.test(value.replace(/[\t\n\r]/gu, ""))
+  ) {
     throw hubError("INVALID_PARAMS", "goal is invalid.");
   }
   return value;
@@ -562,7 +589,7 @@ const buildEntrySearchQuery = (
   let score = "NULL AS score";
   if (useFts) {
     matchesCte =
-      "matches AS MATERIALIZED (SELECT rowid, bm25(context_hub_entries_fts) AS score FROM context_hub_entries_fts WHERE context_hub_entries_fts MATCH ?),";
+      "matches AS MATERIALIZED (SELECT rowid, bm25(context_hub_entries_fts) AS score FROM context_hub_entries_fts WHERE context_hub_entries_fts MATCH ?)";
     params.push(escapeFtsQuery(raw));
     join = "LEFT JOIN matches m ON m.rowid = d.id";
     filter =
@@ -650,6 +677,7 @@ export class ContextHubService extends Context.Service<
 >()("n9/contextHub/ContextHubService") {}
 
 const isContextHubError = Schema.is(ContextHubError);
+const isInvalidSkillSourceError = Schema.is(InvalidSkillSourceError);
 
 export type SkillGetResult = {
   readonly skill_id: string;
@@ -804,12 +832,14 @@ const make = Effect.gen(function* () {
               yield* sql`
                 INSERT INTO context_hub_skills_index (
                   room_id, source_layer, owner_instance_id, skill_id, skill_name, description,
-                  content, sections_json, char_count, source_path, updated_at
+                  content, sections_json, char_count, source_path, expires_at, source_entry_id,
+                  updated_at
                 ) VALUES (
                   ${principal.roomId}, 'session', ${principal.instanceId},
                   ${prepared.sessionSkill.skillId}, ${prepared.sessionSkill.name},
                   ${prepared.sessionSkill.description}, ${prepared.content},
-                  ${encodeUnknownJson(prepared.sections)}, ${prepared.content.length}, NULL, ${now}
+                  ${encodeUnknownJson(prepared.sections)}, ${prepared.content.length}, NULL,
+                  ${prepared.expiresAt}, ${saved.id}, ${now}
                 )
                 ON CONFLICT (room_id, source_layer, owner_instance_id, skill_name) DO UPDATE SET
                   skill_id = excluded.skill_id,
@@ -818,7 +848,16 @@ const make = Effect.gen(function* () {
                   sections_json = excluded.sections_json,
                   char_count = excluded.char_count,
                   source_path = excluded.source_path,
+                  expires_at = excluded.expires_at,
+                  source_entry_id = excluded.source_entry_id,
                   updated_at = excluded.updated_at
+              `;
+              yield* sql`
+                DELETE FROM context_hub_skills_index
+                WHERE room_id = ${principal.roomId}
+                  AND source_layer = 'session'
+                  AND source_entry_id = ${saved.id}
+                  AND skill_name <> ${prepared.sessionSkill.name}
               `;
             }
             return saved;
@@ -1083,7 +1122,8 @@ const make = Effect.gen(function* () {
             index === -1
               ? undefined
               : sections.find((section) => section.start <= index && index < section.end);
-          const snippetStart = index === -1 ? 0 : Math.max(0, index - 100);
+          const snippetStart =
+            index === -1 ? 0 : safeSnippetStart(row.content, Math.max(0, index - 100));
           return {
             handle: `ctx://${row.scope}/${row.key}`,
             scope: row.scope,
@@ -1196,17 +1236,39 @@ const make = Effect.gen(function* () {
               input.expected_version ?? input.expectedVersion,
             );
             const goal = validateGoal(input.goal);
+            const addDecisions = validateList(input.add_decisions, "add_decisions") ?? [];
+            const removeDecisions = validateList(input.remove_decisions, "remove_decisions") ?? [];
+            const addConstraints = validateList(input.add_constraints, "add_constraints") ?? [];
+            const removeConstraints =
+              validateList(input.remove_constraints, "remove_constraints") ?? [];
+            const addOpenQuestions =
+              validateList(input.add_open_questions, "add_open_questions") ?? [];
+            const removeOpenQuestions =
+              validateList(input.remove_open_questions, "remove_open_questions") ?? [];
+            if (
+              goal === undefined &&
+              addDecisions.length === 0 &&
+              removeDecisions.length === 0 &&
+              addConstraints.length === 0 &&
+              removeConstraints.length === 0 &&
+              addOpenQuestions.length === 0 &&
+              removeOpenQuestions.length === 0
+            ) {
+              throw hubError(
+                "INVALID_PARAMS",
+                "SSOT patch must change the goal or at least one list.",
+              );
+            }
             return {
               scope,
               expectedVersion,
               goal,
-              addDecisions: validateList(input.add_decisions, "add_decisions") ?? [],
-              removeDecisions: validateList(input.remove_decisions, "remove_decisions") ?? [],
-              addConstraints: validateList(input.add_constraints, "add_constraints") ?? [],
-              removeConstraints: validateList(input.remove_constraints, "remove_constraints") ?? [],
-              addOpenQuestions: validateList(input.add_open_questions, "add_open_questions") ?? [],
-              removeOpenQuestions:
-                validateList(input.remove_open_questions, "remove_open_questions") ?? [],
+              addDecisions,
+              removeDecisions,
+              addConstraints,
+              removeConstraints,
+              addOpenQuestions,
+              removeOpenQuestions,
             };
           },
           catch: (error) =>
@@ -1255,21 +1317,21 @@ const make = Effect.gen(function* () {
                 "This room member is not allowed to use N9 MCP tools.",
               );
             }
-            const capabilities = parseStringList(auth.capabilities_json);
+            const capabilities = parseCapabilities(auth.capabilities_json);
             const orchestration = parseJsonOrDefault<RoomOrchestrationPolicy | undefined>(
               auth.orchestration_json,
               decodeOrchestration,
               undefined,
             );
-            const moderatorId =
-              orchestration?.mode === "group_engine" ? orchestration.moderatorInstanceId : null;
-            const isModerator = moderatorId !== null && moderatorId === principal.instanceId;
-            const explicitWriter =
-              capabilities.includes("ssot:write") || capabilities.includes("context:ssot:write");
+            const isModerator =
+              orchestration?.mode === "group_engine" &&
+              orchestration.engineMode === "moderated" &&
+              orchestration.moderatorInstanceId === principal.instanceId;
+            const explicitWriter = capabilities.includes(ROOM_CONTEXT_WRITE_CAPABILITY);
             if (!isModerator && !explicitWriter) {
               return yield* hubError(
                 "SSOT_WRITE_FORBIDDEN",
-                "Only the room moderator or a member with explicit ssot:write capability can update SSOT.",
+                "Only the room moderator in moderated mode or a member with explicit room.context.write capability can update SSOT.",
                 { reason: "capability_denied" },
               );
             }
@@ -1309,33 +1371,58 @@ const make = Effect.gen(function* () {
                     currentVersion,
                     existing.updated_at,
                   );
+            const nextDecisions = applyList(
+              oldRecord.decisions,
+              prepared.addDecisions,
+              prepared.removeDecisions,
+            );
+            const nextConstraints = applyList(
+              oldRecord.constraints,
+              prepared.addConstraints,
+              prepared.removeConstraints,
+            );
+            const nextOpenQuestions = applyList(
+              oldRecord.open_questions,
+              prepared.addOpenQuestions,
+              prepared.removeOpenQuestions,
+            );
+            if (nextDecisions.length > MAX_SSOT_LIST_ITEMS) {
+              return yield* hubError(
+                "INVALID_PARAMS",
+                `decisions must have at most ${MAX_SSOT_LIST_ITEMS} items.`,
+              );
+            }
+            if (nextConstraints.length > MAX_SSOT_LIST_ITEMS) {
+              return yield* hubError(
+                "INVALID_PARAMS",
+                `constraints must have at most ${MAX_SSOT_LIST_ITEMS} items.`,
+              );
+            }
+            if (nextOpenQuestions.length > MAX_SSOT_LIST_ITEMS) {
+              return yield* hubError(
+                "INVALID_PARAMS",
+                `open_questions must have at most ${MAX_SSOT_LIST_ITEMS} items.`,
+              );
+            }
             const nextRecord: SsotRecord = {
               scope: prepared.scope,
               goal: prepared.goal ?? oldRecord.goal,
-              decisions: applyList(
-                oldRecord.decisions,
-                prepared.addDecisions,
-                prepared.removeDecisions,
-              ),
-              constraints: applyList(
-                oldRecord.constraints,
-                prepared.addConstraints,
-                prepared.removeConstraints,
-              ),
-              open_questions: applyList(
-                oldRecord.open_questions,
-                prepared.addOpenQuestions,
-                prepared.removeOpenQuestions,
-              ),
+              decisions: nextDecisions,
+              constraints: nextConstraints,
+              open_questions: nextOpenQuestions,
               version: currentVersion + 1,
               updated_at: now,
             };
+            const recordJson = encodeUnknownJson(nextRecord);
+            if (jsonByteLength(nextRecord) > MAX_SSOT_RECORD_BYTES) {
+              return yield* hubError("INVALID_PARAMS", "SSOT record is too large.");
+            }
             yield* sql`
               INSERT INTO context_hub_ssot (
                 room_id, scope, version, record_json, updated_by_instance_id, updated_at
               ) VALUES (
                 ${principal.roomId}, ${prepared.scope}, ${nextRecord.version},
-                ${encodeUnknownJson(nextRecord)}, ${principal.instanceId}, ${now}
+                ${recordJson}, ${principal.instanceId}, ${now}
               )
               ON CONFLICT (room_id, scope) DO UPDATE SET
                 version = excluded.version,
@@ -1382,7 +1469,8 @@ const make = Effect.gen(function* () {
           catch: (error) =>
             isContextHubError(error) ? error : hubError("INVALID_PARAMS", "Invalid input."),
         });
-        return yield* searchSkillsIndex(sql, principal, prepared);
+        const now = yield* nowIso();
+        return yield* searchSkillsIndex(sql, principal, prepared, now);
       }),
     );
   });
@@ -1417,7 +1505,8 @@ const make = Effect.gen(function* () {
           catch: (error) =>
             isContextHubError(error) ? error : hubError("INVALID_PARAMS", "Invalid input."),
         });
-        const record = yield* getSkillRow(sql, principal, prepared.skillId);
+        const now = yield* nowIso();
+        const record = yield* getSkillRow(sql, principal, prepared.skillId, now);
         if (record === undefined) {
           return yield* hubError("NOT_FOUND", "Skill not found.");
         }
@@ -1469,23 +1558,40 @@ const make = Effect.gen(function* () {
                 catch: (error) =>
                   isContextHubError(error) ? error : hubError("INVALID_PARAMS", "now is invalid."),
               });
-        const deleted = yield* sql<{ readonly id: number }>`
-          DELETE FROM context_hub_entries
-          WHERE expires_at IS NOT NULL AND expires_at <= ${cutoff}
-          RETURNING id
-        `;
-        return deleted.length;
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const deletedEntries = yield* sql<{ readonly id: number }>`
+              DELETE FROM context_hub_entries
+              WHERE expires_at IS NOT NULL AND expires_at <= ${cutoff}
+              RETURNING id
+            `;
+            const deletedSkills = yield* sql<{ readonly id: number }>`
+              DELETE FROM context_hub_skills_index
+              WHERE expires_at IS NOT NULL AND expires_at <= ${cutoff}
+              RETURNING id
+            `;
+            return deletedEntries.length + deletedSkills.length;
+          }),
+        );
       }),
     );
   });
 
+  // Ready for Wave 3: exposed service methods for room reply tooling and skill refresh.
   const refreshSkills = Effect.fn("ContextHubService.refreshSkills")(function* (
     principal: ContextHubPrincipal,
     sources: ReadonlyArray<SkillSourceRoot>,
   ) {
-    return yield* mapErrors(refreshSkillIndex(sql, principal, sources));
+    return yield* mapErrors(
+      refreshSkillIndex(sql, principal, sources).pipe(
+        Effect.mapError((error) =>
+          isInvalidSkillSourceError(error) ? hubError("INVALID_PARAMS", error.message) : error,
+        ),
+      ),
+    );
   });
 
+  // Ready for Wave 3: room reply tooling reuses both putLargeTextPointer and refreshSkills.
   const putLargeTextPointer = Effect.fn("ContextHubService.putLargeTextPointer")(function* (
     principal: ContextHubPrincipal,
     input: LargeTextPointerInput,

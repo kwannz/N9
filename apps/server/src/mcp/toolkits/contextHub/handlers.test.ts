@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   RoomId,
+  RoomMemberCapability,
   RoomMemberInstanceId,
   ThreadId,
 } from "@n9tools/contracts";
@@ -14,6 +15,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ContextHubService from "../../../contextHub/ContextHubService.ts";
@@ -22,6 +24,7 @@ import {
   storeLargeTextPointer,
 } from "../../../contextHub/largeTextPointer.ts";
 import { scanSkillDirectory } from "../../../contextHub/skillIndex.ts";
+import { parseSections, resolveSection } from "../../../contextHub/sections.ts";
 import * as RoomAccessPolicy from "../../../rooms/access/RoomAccessPolicy.ts";
 import { ThreadAccessPolicyPort } from "../../../rooms/access/ThreadAccessPolicyPort.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
@@ -33,6 +36,7 @@ import * as ContextHubHandlers from "./handlers.ts";
 import { ContextHubToolkit } from "./tools.ts";
 
 const ts = "2026-01-01T00:00:00.000Z";
+const encodeCapabilities = Schema.encodeSync(Schema.Array(RoomMemberCapability));
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
   clientCapabilities: {},
@@ -101,11 +105,20 @@ const seedRoomWithMember = Effect.fn("contextHub.test.seed")(function* (
     readonly roomId: string;
     readonly instanceId: string;
     readonly threadId: string;
-    readonly capabilities?: ReadonlyArray<string> | undefined;
+    readonly capabilities?: ReadonlyArray<RoomMemberCapability> | undefined;
     readonly allowMcp?: boolean | undefined;
     readonly allowedTools?: ReadonlyArray<string> | null | undefined;
   },
 ) {
+  const capabilities = encodeCapabilities(
+    input.capabilities ?? [
+      "room.read_timeline",
+      "room.ask",
+      "room.tell",
+      "room.pin.write",
+      "room.note.write",
+    ],
+  );
   const baseline = {
     persona: "Test persona",
     defaultModel: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
@@ -151,7 +164,7 @@ const seedRoomWithMember = Effect.fn("contextHub.test.seed")(function* (
     ) VALUES (
       ${input.instanceId}, ${input.roomId}, NULL, ${"tpl:" + input.instanceId}, 1, 'active',
       ${input.instanceId}, ${baselineJson}, '{}', '{"kind":"none"}',
-      ${JSON.stringify(input.capabilities ?? ["room.read_timeline", "room.ask", "room.tell", "room.pin.write", "room.note.write"])},
+      ${JSON.stringify(capabilities)},
       ${input.threadId}, NULL, ${ts}, NULL, NULL, ${ts}, ${ts}
     )
   `;
@@ -173,7 +186,7 @@ it.effect("service ctxPut/ctxGet/ctxIndex/ctxSearch end-to-end", () =>
       roomId: roomA,
       instanceId: instanceA,
       threadId: threadA,
-      capabilities: ["ssot:write"],
+      capabilities: ["room.context.write"],
     });
     yield* seedRoomWithMember(sql, {
       roomId: roomB,
@@ -250,7 +263,7 @@ describe("ContextHubToolkit ACL", () => {
           roomId: roomA,
           instanceId: instanceA,
           threadId: threadA,
-          capabilities: ["ssot:write"],
+          capabilities: ["room.context.write"],
         });
         yield* seedRoomWithMember(sql, {
           roomId: roomB,
@@ -335,7 +348,7 @@ describe("ContextHubService SSOT CAS", () => {
           roomId: roomA,
           instanceId: instanceA,
           threadId: threadA,
-          capabilities: ["ssot:write"],
+          capabilities: ["room.context.write"],
         });
         yield* seedRoomWithMember(sql, {
           roomId: roomA,
@@ -351,7 +364,7 @@ describe("ContextHubService SSOT CAS", () => {
           roomId: roomB,
           instanceId: instanceB,
           threadId: threadB,
-          capabilities: ["context:ssot:write"],
+          capabilities: ["room.context.write"],
         });
         yield* sql`
         UPDATE rooms SET orchestration_json = '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}'
@@ -378,7 +391,7 @@ describe("ContextHubService SSOT CAS", () => {
         });
         assert.strictEqual(byModerator.version, 1);
 
-        // Explicit ssot:write capability can write.
+        // Explicit room.context.write capability can write.
         const byCapability = yield* service.ctxSsotPatch(principalA, {
           scope: "main",
           expected_version: 1,
@@ -406,7 +419,7 @@ describe("ContextHubService SSOT CAS", () => {
         assert.strictEqual(failures[0]!.failure.code, "VERSION_CONFLICT");
         assert.strictEqual(failures[0]!.failure.details?.current_version, 3);
 
-        // Non-group room requires explicit ssot:write capability; a member named 'lead' has no magic.
+        // Router room requires explicit room.context.write capability; a member named 'lead' has no magic.
         yield* seedRoomWithMember(sql, {
           roomId: roomB,
           instanceId: RoomMemberInstanceId.make("rmi:ctx-b-default"),
@@ -539,7 +552,7 @@ describe("ContextHubToolkit cross-room operations", () => {
         roomId: roomA,
         instanceId: instanceA,
         threadId: threadA,
-        capabilities: ["ssot:write"],
+        capabilities: ["room.context.write"],
       });
       yield* seedRoomWithMember(sql, {
         roomId: roomB,
@@ -553,7 +566,7 @@ describe("ContextHubToolkit cross-room operations", () => {
       const resolution = port === undefined ? undefined : yield* port.resolveThreadAccess(threadA);
       assert.strictEqual(resolution?.kind, "active_room_member");
       if (resolution?.kind === "active_room_member") {
-        assert.include(resolution.capabilities ?? [], "ssot:write");
+        assert.include(resolution.capabilities ?? [], "room.context.write");
         assert.strictEqual(
           resolution.orchestration?.mode === "group_engine"
             ? resolution.orchestration.moderatorInstanceId
@@ -835,7 +848,7 @@ describe("ContextHub layered skills", () => {
           roomId: roomA,
           instanceId: instanceA,
           threadId: threadA,
-          capabilities: ["ssot:write"],
+          capabilities: ["room.context.write"],
         });
         yield* seedRoomWithMember(sql, {
           roomId: roomB,
@@ -1021,6 +1034,23 @@ describe("ContextHub layered skills", () => {
             { query: "disk-role" },
           );
           assert.strictEqual(bSearch.skills.length, 0);
+
+          NodeFS.rmSync(NodePath.join(roleSkills, "disk-role"), { recursive: true, force: true });
+          const staleRefresh = yield* service.refreshSkills(
+            { roomId: roomA, instanceId: instanceA },
+            [
+              { layer: "role", rootDir: roleRoot, directory: roleSkills },
+              { layer: "global", rootDir: globalRoot, directory: globalSkills },
+            ],
+          );
+          assert.strictEqual(staleRefresh.indexed, 1);
+          assert.strictEqual(
+            (yield* service.skillSearch(
+              { roomId: roomA, instanceId: instanceA },
+              { query: "disk-role" },
+            )).skills.length,
+            0,
+          );
         } finally {
           NodeFS.rmSync(tempRoot, { recursive: true, force: true });
         }
@@ -1039,7 +1069,7 @@ describe("ContextHub FTS safety and cascade", () => {
         roomId: roomA,
         instanceId: instanceA,
         threadId: threadA,
-        capabilities: ["ssot:write"],
+        capabilities: ["room.context.write"],
       });
       yield* seedRoomWithMember(sql, {
         roomId: roomB,
@@ -1116,6 +1146,475 @@ describe("ContextHub FTS safety and cascade", () => {
       assert.strictEqual(remainingFtsSkills.length, 0);
       const roomBHits = yield* service.ctxSearch(principalB, { query: "room" });
       assert.isAtLeast(roomBHits.hits.length, 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub FTS5 search mode", () => {
+  it.effect("uses FTS5 BM25 and matches multi-word non-adjacent terms", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      yield* seedRoomWithMember(sql, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+      });
+      yield* service.ctxPut(
+        { roomId: roomA, instanceId: instanceA },
+        {
+          scope: "fts5",
+          key: "multi-word",
+          title: "Multi word",
+          summary: "multi word summary",
+          content: "alpha beta gamma",
+        },
+      );
+      const result = yield* service.ctxSearch(
+        { roomId: roomA, instanceId: instanceA },
+        { query: "alpha gamma" },
+      );
+      assert.strictEqual(result.mode, "fts5");
+      assert.strictEqual(result.count, 1);
+      assert.strictEqual(result.hits[0]?.key, "multi-word");
+
+      const viaTool = yield* callView("ctx_search", { query: "alpha gamma" }, threadA);
+      assert.strictEqual(viaTool.structuredContent?.mode, "fts5");
+      assert.strictEqual(viaTool.structuredContent?.count, 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub SSOT authorization and limits", () => {
+  it.effect(
+    "forbids stale group-engine moderators unless explicitly granted room.context.write",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: instanceMod,
+          threadId: ThreadId.make("thread:ctx-mod"),
+        });
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: instanceA,
+          threadId: threadA,
+          capabilities: ["room.context.write"],
+        });
+        for (const engineMode of ["free_form", "round_robin"] as const) {
+          yield* sql`
+          UPDATE rooms SET orchestration_json = ${JSON.stringify({
+            mode: "group_engine",
+            engineMode,
+            moderatorInstanceId: instanceMod,
+            maxTurnsPerRound: 3,
+          })}
+          WHERE room_id = ${roomA}
+        `;
+          const denied = yield* service
+            .ctxSsotPatch(
+              { roomId: roomA, instanceId: instanceMod },
+              { scope: "main", expected_version: 0, goal: engineMode },
+            )
+            .pipe(Effect.flip);
+          assert.strictEqual(denied.code, "SSOT_WRITE_FORBIDDEN");
+        }
+        yield* sql`
+        UPDATE rooms SET orchestration_json = ${JSON.stringify({
+          mode: "group_engine",
+          engineMode: "moderated",
+          moderatorInstanceId: instanceMod,
+          maxTurnsPerRound: 3,
+        })}
+        WHERE room_id = ${roomA}
+      `;
+        const moderated = yield* service.ctxSsotPatch(
+          { roomId: roomA, instanceId: instanceMod },
+          { scope: "main", expected_version: 0, add_decisions: ["ok"] },
+        );
+        assert.strictEqual(moderated.version, 1);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects invalid SSOT patches", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, {
+        ...principal,
+        threadId: threadA,
+        capabilities: ["room.context.write"],
+      });
+
+      const emptyPatch = yield* service
+        .ctxSsotPatch(principal, { scope: "main", expected_version: 0 })
+        .pipe(Effect.flip);
+      assert.strictEqual(emptyPatch.code, "INVALID_PARAMS");
+
+      const overPatchLimit = yield* service
+        .ctxSsotPatch(principal, {
+          scope: "main",
+          expected_version: 0,
+          add_decisions: Array.from({ length: 51 }, (_, index) => `d${index}`),
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(overPatchLimit.code, "INVALID_PARAMS");
+
+      const controlGoal = yield* service
+        .ctxSsotPatch(principal, { scope: "main", expected_version: 0, goal: "bad\u0000goal" })
+        .pipe(Effect.flip);
+      assert.strictEqual(controlGoal.code, "INVALID_PARAMS");
+
+      const invalidScope = yield* service
+        .ctxSsotPatch(principal, { scope: "main\uD800", expected_version: 0, goal: "ok" })
+        .pipe(Effect.flip);
+      assert.strictEqual(invalidScope.code, "INVALID_PARAMS");
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub section parsing and page bounds", () => {
+  it("parses closing fences at least as long as the opening fence", () => {
+    const content = "```\n# not-a-heading\n````\n# After\nbody";
+    const headings = parseSections(content).map((section) => section.heading);
+    assert.include(headings, "After");
+    assert.notInclude(headings, "not-a-heading");
+
+    const stillFenced = "````\n# still-code\n```\n# still-code-2\n`````\n# Real\n";
+    const stillFencedHeadings = parseSections(stillFenced).map((section) => section.heading);
+    assert.include(stillFencedHeadings, "Real");
+    assert.notInclude(stillFencedHeadings, "still-code");
+    assert.notInclude(stillFencedHeadings, "still-code-2");
+  });
+
+  it("ignores frontmatter when parsing skill sections", () => {
+    const content = "---\nname: demo\n# fake heading\n---\n# Real\nbody";
+    assert.deepStrictEqual(
+      parseSections(content, { frontmatter: true }).map((section) => section.heading),
+      ["Real"],
+    );
+  });
+
+  it("rejects invalid section selectors", () => {
+    const sections = parseSections("# One\nbody\n# Two\nbody");
+    assert.isUndefined(resolveSection(sections, ""));
+    assert.isUndefined(resolveSection(sections, "   "));
+    assert.isUndefined(resolveSection(sections, 0));
+    assert.isUndefined(resolveSection(sections, -1));
+    assert.isUndefined(resolveSection(sections, 1.5));
+    assert.isUndefined(resolveSection(sections, Number.NaN));
+    assert.isUndefined(resolveSection(sections, Number.POSITIVE_INFINITY));
+    assert.strictEqual(resolveSection(sections, 1)?.heading, "One");
+  });
+
+  it.effect("advances by code point when max_chars is 1 on a surrogate pair", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      yield* service.ctxPut(principal, {
+        scope: "surrogate-page",
+        key: "emoji",
+        title: "Emoji page",
+        summary: "s",
+        content: "😀😀 tail",
+      });
+      const page = yield* service.ctxGet(principal, {
+        handle: "ctx://surrogate-page/emoji",
+        max_chars: 1,
+        full: true,
+      });
+      assert.strictEqual(page.text, "😀");
+      assert.strictEqual(page.returned_chars, 2);
+      assert.strictEqual(page.next_offset, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub SSOT patch limits", () => {
+  it.effect("rejects oversized cumulative lists and records", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, {
+        ...principal,
+        threadId: threadA,
+        capabilities: ["room.context.write"],
+      });
+
+      const largeDecisions = Array.from(
+        { length: 150 },
+        (_, index) => `${"x".repeat(450)}-${index}`,
+      );
+      yield* sql`
+        INSERT INTO context_hub_ssot (
+          room_id, scope, version, record_json, updated_by_instance_id, updated_at
+        ) VALUES (
+          ${roomA}, 'large', 1, ${JSON.stringify({
+            scope: "large",
+            goal: "g",
+            decisions: largeDecisions,
+            constraints: [],
+            open_questions: [],
+            version: 1,
+            updated_at: ts,
+          })}, ${instanceA}, ${ts}
+        )
+      `;
+      const overRecord = yield* service
+        .ctxSsotPatch(principal, {
+          scope: "large",
+          expected_version: 1,
+          add_decisions: ["extra"],
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(overRecord.code, "INVALID_PARAMS");
+
+      const decisions = Array.from({ length: 200 }, (_, index) => `d${index}`);
+      yield* sql`
+        INSERT INTO context_hub_ssot (
+          room_id, scope, version, record_json, updated_by_instance_id, updated_at
+        ) VALUES (
+          ${roomA}, 'list-limit', 1, ${JSON.stringify({
+            scope: "list-limit",
+            goal: "g",
+            decisions,
+            constraints: [],
+            open_questions: [],
+            version: 1,
+            updated_at: ts,
+          })}, ${instanceA}, ${ts}
+        )
+      `;
+      const overList = yield* service
+        .ctxSsotPatch(principal, {
+          scope: "list-limit",
+          expected_version: 1,
+          add_decisions: ["overflow"],
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(overList.code, "INVALID_PARAMS");
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub skill shadowing", () => {
+  it.effect("applies the layer filter after shadow dedupe", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, updated_at
+        ) VALUES (
+          '', 'global', '', 'skill-global-deploy', 'deploy', 'Global deploy desc',
+          '# Global\nglobal deploy body', '[]', 37, NULL, ${ts}
+        )
+      `;
+      yield* service.ctxPut(principal, {
+        scope: `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`,
+        key: "deploy",
+        title: "Deploy",
+        summary: "session summary",
+        content: "---\nname: Deploy\ndescription: session deploy\n---\n# Session\nsession body",
+      });
+      const globalHits = yield* service.skillSearch(principal, {
+        query: "deploy",
+        layer: "global",
+      });
+      assert.strictEqual(globalHits.count, 0);
+      const viaTool = yield* callView(
+        "skill_search",
+        { query: "deploy", layer: "global" },
+        threadA,
+      );
+      assert.strictEqual(viaTool.structuredContent?.count, 0);
+      const sessionGet = yield* service.skillGet(principal, { skill_id: "deploy" });
+      assert.strictEqual(sessionGet.layer, "session");
+      const globalGet = yield* service
+        .skillGet(principal, { skill_id: "skill-global-deploy" })
+        .pipe(Effect.flip);
+      assert.strictEqual(globalGet.code, "NOT_FOUND");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("hides an expired session skill before and after prune", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      yield* service.ctxPut(principal, {
+        scope: `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`,
+        key: "expired-skill",
+        title: "Expired",
+        summary: "expired skill",
+        content:
+          "---\nname: expired-skill\ndescription: expired skill\n---\n# Expired\nexpired body",
+        expires_at: "2000-01-01T00:00:00.000Z",
+      });
+      yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, expires_at, updated_at
+        ) VALUES (
+          '', 'global', '', 'skill:global:stale', 'stale-expired', 'stale desc',
+          'stale expired body', '[]', 18, NULL, '2000-01-01T00:00:00.000Z', ${ts}
+        )
+      `;
+      const beforeRows = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM context_hub_skills_index WHERE expires_at IS NOT NULL
+      `;
+      assert.strictEqual(Number(beforeRows[0]!.count), 2);
+      assert.strictEqual(
+        (yield* service.skillSearch(principal, { query: "expired-skill" })).skills.length,
+        0,
+      );
+      assert.strictEqual(
+        (yield* service.skillGet(principal, { skill_id: "expired-skill" }).pipe(Effect.flip)).code,
+        "NOT_FOUND",
+      );
+      assert.strictEqual(yield* service.pruneExpiredEntries("2026-06-01T00:00:00.000Z"), 2);
+      const afterRows = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM context_hub_skills_index WHERE expires_at IS NOT NULL
+      `;
+      assert.strictEqual(Number(afterRows[0]!.count), 0);
+      const skillFts = yield* sql<{ readonly rowid: number }>`
+        SELECT rowid FROM context_hub_skills_fts WHERE context_hub_skills_fts MATCH 'expired'
+      `;
+      assert.strictEqual(skillFts.length, 0);
+      assert.strictEqual(
+        (yield* service.skillSearch(principal, { query: "expired-skill" })).skills.length,
+        0,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("drops a renamed session skill and uncovers the shadowed layer", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, updated_at
+        ) VALUES (
+          '', 'global', '', 'skill:global:shadowed', 'shadowed', 'global shadowed desc',
+          '# Global\nshadowed global body', '[]', 32, NULL, ${ts}
+        )
+      `;
+      const sessionScope = `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`;
+      yield* service.ctxPut(principal, {
+        scope: sessionScope,
+        key: "skill-key",
+        title: "Session skill",
+        summary: "session summary",
+        content:
+          "---\nname: shadowed\ndescription: session shadowed\n---\n# Session\nsession shadowed body",
+      });
+      const shadowedBefore = yield* service.skillSearch(principal, { query: "shadowed" });
+      assert.strictEqual(shadowedBefore.skills.length, 1);
+      assert.strictEqual(shadowedBefore.skills[0]!.layer, "session");
+      yield* service.ctxPut(principal, {
+        scope: sessionScope,
+        key: "skill-key",
+        title: "Renamed skill",
+        summary: "renamed summary",
+        content: "---\nname: renamed\ndescription: renamed skill\n---\n# Session\nrenamed body",
+      });
+      const shadowedAfter = yield* service.skillSearch(principal, { query: "shadowed" });
+      assert.strictEqual(shadowedAfter.skills.length, 1);
+      assert.strictEqual(shadowedAfter.skills[0]!.layer, "global");
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub skill search bounds", () => {
+  it.effect("caps per-hit section TOC and advances pagination", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      const headings = (label: string) =>
+        Array.from(
+          { length: 200 },
+          (_, index) => `# ${label} heading ${index}\nbody ${index}`,
+        ).join("\n");
+      for (const [key, name] of [
+        ["many-a", "huge-alpha"],
+        ["many-b", "huge-beta"],
+      ] as const) {
+        yield* service.ctxPut(principal, {
+          scope: `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`,
+          key,
+          title: name,
+          summary: "summary",
+          content: `---\nname: ${name}\ndescription: huge skill\n---\n${headings(name)}`,
+        });
+      }
+      const first = yield* service.skillSearch(principal, { query: "huge skill", limit: 1 });
+      assert.strictEqual(first.count, 1);
+      assert.strictEqual(first.next_offset, 1);
+      assert.isBelow(first.skills[0]!.sections.length, 200);
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(first), "utf8"), 24 * 1024);
+      const second = yield* service.skillSearch(principal, {
+        query: "huge skill",
+        limit: 1,
+        offset: 1,
+      });
+      assert.strictEqual(second.count, 1);
+      assert.strictEqual(second.next_offset, null);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects a session skill source without a roomId", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHubService.ContextHubService;
+      yield* seedRoomWithMember(yield* SqlClient.SqlClient, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+      });
+      const rejected = yield* service
+        .refreshSkills({ roomId: roomA, instanceId: instanceA }, [
+          { layer: "session", directory: "/nonexistent/skill-root" },
+        ])
+        .pipe(Effect.flip);
+      assert.strictEqual(rejected.code, "INVALID_PARAMS");
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub snippet bounds", () => {
+  it.effect("keeps snippets well-formed near surrogate pairs", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+      const content = "😀" + "a".repeat(99) + "needle tail";
+      yield* service.ctxPut(principal, {
+        scope: "snippet-bounds",
+        key: "s",
+        title: "S",
+        summary: "s",
+        content,
+      });
+      const result = yield* service.ctxSearch(principal, { query: "needle" });
+      assert.strictEqual(result.hits.length, 1);
+      assert.isTrue(result.hits[0]!.snippet.isWellFormed());
+      assert.isBelow(result.hits[0]!.snippet.length, 400);
     }).pipe(Effect.provide(layerTest)),
   );
 });

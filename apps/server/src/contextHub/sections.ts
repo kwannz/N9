@@ -111,7 +111,7 @@ export function parseSections(
       if (closing !== -1) frontmatterEnd = content.indexOf("\n", closing + 1) + 1 || content.length;
     }
   }
-  let lineStart = 0;
+  let lineStart = frontmatterEnd;
   let sawHeading = false;
   while (lineStart <= content.length) {
     const newline = content.indexOf("\n", lineStart);
@@ -123,7 +123,7 @@ export function parseSections(
       const marker = fenceMatch[1]![0] as "`" | "~";
       const length = fenceMatch[1]!.length;
       if (fence === undefined) fence = { marker, length };
-      else if (fence.marker === marker && fence.length >= length) fence = undefined;
+      else if (fence.marker === marker && length >= fence.length) fence = undefined;
     } else if (fence === undefined) {
       const heading = headingOfLine(line);
       if (heading !== undefined) {
@@ -168,10 +168,32 @@ export function resolveSection(
   sections: ReadonlyArray<Section>,
   selector: string | number,
 ): Section | undefined {
-  const text = typeof selector === "string" ? selector.trim() : String(selector);
-  if (/^\d+$/u.test(text)) return sections[Number(text) - 1];
+  if (typeof selector === "number") {
+    if (!Number.isSafeInteger(selector) || selector < 1) return undefined;
+    return sections[selector - 1];
+  }
+  const text = selector.trim();
+  if (text.length === 0) return undefined;
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+|Infinity|NaN)$/u.test(text)) {
+    const index = Number(text);
+    if (!Number.isSafeInteger(index) || index < 1) return undefined;
+    return sections[index - 1];
+  }
   const lower = text.toLowerCase();
   return sections.find((section) => section.heading.toLowerCase().includes(lower));
+}
+
+export function safeSnippetStart(text: string, index: number): number {
+  let start = Math.min(text.length, Math.max(0, Math.trunc(index)));
+  if (
+    start > 0 &&
+    start < text.length &&
+    isLowSurrogate(text.charCodeAt(start)) &&
+    isHighSurrogate(text.charCodeAt(start - 1))
+  ) {
+    start -= 1;
+  }
+  return start;
 }
 
 function safeOffset(text: string, offset: number): number {
@@ -228,9 +250,24 @@ export function readPage<T extends object>(
     ? Math.min(maxChars(params.max_chars, isFull), DEFAULT_MAX_CHARS)
     : maxChars(params.max_chars, isFull);
   const remaining = target.slice(startOffset);
-  let length = Math.min(fitsBytes(remaining, MAX_PAGE_UTF8_BYTES), capChars);
+  const alignSize = (size: number): number => {
+    const clamped = Math.max(0, Math.min(remaining.length, Math.trunc(size)));
+    if (
+      clamped > 0 &&
+      clamped < remaining.length &&
+      isHighSurrogate(remaining.charCodeAt(clamped - 1)) &&
+      isLowSurrogate(remaining.charCodeAt(clamped))
+    ) {
+      const aligned = clamped + 1;
+      return utf8Bytes(truncateCodeUnits(remaining, aligned)) <= MAX_PAGE_UTF8_BYTES
+        ? aligned
+        : clamped - 1;
+    }
+    return clamped;
+  };
+  let length = alignSize(Math.min(fitsBytes(remaining, MAX_PAGE_UTF8_BYTES), capChars));
   const result = (size: number) => {
-    const text = truncateCodeUnits(remaining, size);
+    const text = truncateCodeUnits(remaining, alignSize(size));
     return {
       ...metadata,
       ...directory(sections, PREVIEW_TOC_BYTES),

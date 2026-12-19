@@ -213,12 +213,23 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const persistence = SqlitePersistence.layerMemory;
-      const runtime = McpHttpServer.layerContextHubToolkit.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            McpHttpServer.layerInProcessMcpServer,
-            Layer.succeed(ThreadManagementService.ThreadManagementService, {} as never),
+      const observedService = yield* Ref.make<
+        ContextHubService.ContextHubService["Service"] | undefined
+      >(undefined);
+      const runtime = Layer.mergeAll(
+        McpHttpServer.layerContextHubToolkit.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              McpHttpServer.layerInProcessMcpServer,
+              Layer.succeed(ThreadManagementService.ThreadManagementService, {} as never),
+            ),
           ),
+        ),
+        Layer.effectDiscard(
+          Effect.gen(function* () {
+            const service = yield* ContextHubService.ContextHubService;
+            yield* Ref.set(observedService, service);
+          }),
         ),
       );
       const composed = McpGatewayRuntime.layerRuntimeWithMcpGateway(runtime, persistence).pipe(
@@ -231,6 +242,7 @@ it.effect(
       yield* Effect.gen(function* () {
         const service = yield* ContextHubService.ContextHubService;
         assert.isDefined(service);
+        assert.strictEqual(yield* Ref.get(observedService), service);
         const server = yield* McpServer.McpServer;
         assert.deepStrictEqual(server.tools.map(({ tool }) => tool.name).toSorted(), [
           "ctx_get",

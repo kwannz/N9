@@ -395,6 +395,7 @@ const mcpToolListJsonText = (mcp: McpServerInstance, includeDynamicWorkflow = fa
         return (
           enabledWhen !== McpInvocationContext.hiddenFromThreads &&
           enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+          enabledWhen !== McpInvocationContext.hiddenUnlessRoomMember &&
           (includeDynamicWorkflow || enabledWhen !== dynamicWorkflowToolVisible)
         );
       })

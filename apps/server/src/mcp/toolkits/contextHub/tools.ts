@@ -239,7 +239,7 @@ const CtxSsotGetTool = Tool.make("ctx_ssot_get", {
 const CtxSsotPatchTool = Tool.make("ctx_ssot_patch", {
   ...shared,
   description:
-    "Update this room's shared goal or lists at expected_version. Only the room moderator or a member with explicit ssot:write capability may write. Start at 0, reread on conflict.",
+    "Update this room's shared goal or lists at expected_version. Only the room moderator in moderated mode or a member with explicit room.context.write capability may write. Start at 0, reread on conflict.",
   parameters: Schema.Struct({
     scope: TrimmedNonEmptyString,
     expected_version: Schema.optional(Schema.Number),

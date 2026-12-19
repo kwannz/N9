@@ -7,6 +7,7 @@ import {
   ProjectId,
   RoomFolderAccessMode,
   RoomId,
+  RoomMemberCapability,
   RoomMemberInstanceId,
   RoomMemberOverrides,
   RoomOrchestrationPolicy,
@@ -34,6 +35,7 @@ const decodeFolderAccess = Schema.decodeUnknownOption(MemberFolderAccess);
 const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeMode);
 const decodeFolderMode = Schema.decodeUnknownOption(RoomFolderAccessMode);
 const decodeOrchestration = Schema.decodeUnknownOption(RoomOrchestrationPolicy);
+const decodeCapabilities = Schema.decodeUnknownOption(Schema.Array(RoomMemberCapability));
 
 interface ThreadBindingRow {
   readonly room_id: string;
@@ -73,10 +75,10 @@ const parseJsonOrDefault = <A>(
   return Option.isSome(decoded) ? decoded.value : fallback;
 };
 
-const parseStringList = (raw: string): ReadonlyArray<string> => {
+const parseCapabilities = (raw: string): ReadonlyArray<RoomMemberCapability> => {
   const parsed = decodeUnknownJson(raw);
-  if (Option.isNone(parsed) || !Array.isArray(parsed.value)) return [];
-  return parsed.value.filter((item): item is string => typeof item === "string");
+  if (Option.isNone(parsed)) return [];
+  return Option.getOrElse(decodeCapabilities(parsed.value), () => []);
 };
 
 const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
@@ -185,7 +187,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       allowedTools = effective.allowedTools;
     }
 
-    const capabilities = parseStringList(row.capabilities_json);
+    const capabilities = parseCapabilities(row.capabilities_json);
     const orchestration = Option.getOrUndefined(
       decodeUnknownJson(row.orchestration_json).pipe(Option.flatMap(decodeOrchestration)),
     );

@@ -1,5 +1,5 @@
 // 职责：定义 context-hub MCP 结果的共享 wire 预算常量、UTF-8 字节截断与 `<` 转义工具。
-// 边界：纯常量与纯函数，不依赖 SqlClient 或领域状态；供未来 gemini-tasks 接入复用。
+// 边界：纯常量与纯函数，不依赖 SqlClient 或领域状态；供 Context Hub 工具与后续接入复用。
 export const DEFAULT_LARGE_TEXT_THRESHOLD = 4000;
 export const PREVIEW_CHARS = 600;
 export const DEFAULT_MAX_CHARS = 4000;

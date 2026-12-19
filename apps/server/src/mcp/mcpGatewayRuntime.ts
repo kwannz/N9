@@ -13,10 +13,14 @@ const layerMcpGateway = <EP, RP>(persistence: Layer.Layer<SqlClient.SqlClient, E
   McpGateway.layer.pipe(
     Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
     Layer.provide(RoomAccessPolicy.layer.pipe(Layer.provide(persistence))),
-    Layer.provideMerge(ContextHubService.layer.pipe(Layer.provide(persistence))),
+    Layer.provideMerge(ContextHubService.layer),
   );
 
 export const layerRuntimeWithMcpGateway = <A, E, R, EP, RP>(
   runtimeServices: Layer.Layer<A, E, R>,
   persistence: Layer.Layer<SqlClient.SqlClient, EP, RP>,
-) => runtimeServices.pipe(Layer.provideMerge(layerMcpGateway(persistence)));
+) =>
+  runtimeServices.pipe(
+    Layer.provideMerge(layerMcpGateway(persistence)),
+    Layer.provideMerge(persistence),
+  );
