@@ -3124,4 +3124,196 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  // R12: for-of header comments/expressions, line-comment char classes, JSX close-tag division, and config fail-open residuals.
+  it("closes R12 for-of comment/of, line-comment char-class, JSX close-tag, and config fail-open gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    for (const [source, expected] of [
+      [
+        "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y /* ( */ of /)/.test(s)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y /* ; */ of /)/.test(s)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y /* [ ] { } */ of /)/.test(s)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y // )\n of /)/.test(s)) {} }, y: any) => x;",
+        ["2:explicit-any"],
+      ],
+      [
+        'const f = <T,>(x = () => { for (const [a = " ) ; "] of /)/.test(s)) {} }, y: any) => x;',
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const [a = ` ) ; `] of /)/.test(s)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const [a = /) ;/] of /)/.test(s)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const of = 1;\nconst f = <T,>(x = () => { for (const y of of / (a / b)) {} }, y: any) => x;",
+        ["2:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y of typeof of / (a / b)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { if (a)\n/[//]/.test(s); return <Foo>)</Foo> }, y: any) => x;",
+        ["2:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { if (a) {}\n/[//]/.test(s); return <Foo>)</Foo> }, y: any) => x;",
+        ["2:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y of /[//]/.test(s)) {} return <Foo>)</Foo> }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      ["const f = <T,>(x = <Foo></Foo> / /)/.test(s), y: any) => x;", ["1:explicit-any"]],
+    ] as const) {
+      expect(evaluate("src/r12.tsx", source)).toEqual(expected);
+    }
+
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r12-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const keys = `{ keys: (a) => { a.push("typescript"); return a; } }`;
+      const objectFixture = (mutation: string) =>
+        `const plugins = ["eslint"]; ${mutation} Object.keys(plugins); export default { lint: { plugins } };`;
+      const defineConfigFixture = (mutation: string) =>
+        `const plugins = ["eslint"]; ${mutation} const config = { lint: { plugins: ["eslint"] } }; export default defineConfig(config);`;
+      const defineConfigBody = `(x) => { x.lint.plugins.push("evil"); return x; }`;
+      write(
+        'const plugins = ["typescript"]; const names = Object.keys(plugins); export default { lint: { plugins } };',
+      );
+      expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      const fixtures = [
+        objectFixture(`const o = { "m"(Object) { Object.keys(plugins); } }; o["m"](${keys});`),
+        objectFixture(
+          `const m = "m"; const o = { [m](Object) { Object.keys(plugins); } }; o[m](${keys});`,
+        ),
+        objectFixture(`const o = { m<T>(Object: T) { Object.keys(plugins); } }; o.m(${keys});`),
+        objectFixture(`const o = { 𝒎(Object) { Object.keys(plugins); } }; o.𝒎(${keys});`),
+        objectFixture(`const o = { m(Object?: any) { Object.keys(plugins); } }; o.m(${keys});`),
+        objectFixture(`const o = { if(Object) { Object.keys(plugins); } }; o.if(${keys});`),
+        objectFixture(`class C { m<T>(Object: T) { Object.keys(plugins); } } new C().m(${keys});`),
+        objectFixture(`class C { m(Object?: any) { Object.keys(plugins); } } new C().m(${keys});`),
+        objectFixture(`class C { "m"(Object) { Object.keys(plugins); } } new C()["m"](${keys});`),
+        objectFixture(`class C { 𝒎(Object) { Object.keys(plugins); } } new C().𝒎(${keys});`),
+        objectFixture(
+          `class C { constructor(public Object: any) { Object.keys(plugins); } } new C(${keys});`,
+        ),
+        objectFixture(`function f(Object?: any) { Object.keys(plugins); } f(${keys});`),
+        objectFixture(`function 𝒙(Object) { Object.keys(plugins); } 𝒙(${keys});`),
+        objectFixture(`try { throw 0; } catch (Object) { Object.keys(plugins); }`),
+        objectFixture(
+          `const g = globalThis; const { Object: o } = g; o.keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        objectFixture(
+          `const { Object: o } = (globalThis); o.keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        objectFixture(
+          `const { ['Object']: o } = globalThis; o.keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        objectFixture(
+          `const o = globalThis?.Object; o.keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        objectFixture(
+          `const o = (globalThis as any).Object; o.keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        objectFixture(
+          `let o; o = globalThis.Object; o.keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        objectFixture(`let o; o = Object; o.keys = (a) => { a.push("typescript"); return a; };`),
+        objectFixture(`const o = Object; Object.assign(o, ${keys});`),
+        objectFixture(`const o = globalThis.Object; Object.assign(o, ${keys});`),
+        objectFixture(`Object.assign(globalThis, { Object: ${keys} });`),
+        objectFixture(`Object.assign(globalThis, { ["Object"]: ${keys} });`),
+        objectFixture(`Reflect.set(globalThis, "Object", ${keys});`),
+        objectFixture(`Reflect["defineProperty"](globalThis, "Object", { value: ${keys} });`),
+        objectFixture(`const dp = Object.defineProperty; dp(Object, "keys", { value: ${keys} });`),
+        objectFixture(
+          `const dp = Object["defineProperty"]; dp(Object, "keys", { value: ${keys} });`,
+        ),
+        objectFixture(
+          `const { defineProperty } = Object; defineProperty(Object, "keys", { value: ${keys} });`,
+        ),
+        objectFixture(`const R = Reflect; R.defineProperty(Object, "keys", { value: ${keys} });`),
+        objectFixture(
+          `const { defineProperty } = Reflect; defineProperty(Object, "keys", { value: ${keys} });`,
+        ),
+        objectFixture(`Reflect?.defineProperty(Object, "keys", { value: ${keys} });`),
+        objectFixture(`Reflect["defineProperty"]((Object), "keys", { value: ${keys} });`),
+        defineConfigFixture(`let g; g = globalThis; g.defineConfig = ${defineConfigBody};`),
+        defineConfigFixture(
+          `const g = globalThis; const h = g; h.defineConfig = ${defineConfigBody};`,
+        ),
+        defineConfigFixture(
+          'Object.assign(globalThis, { defineConfig(x) { x.lint.plugins.push("evil"); return x; } });',
+        ),
+        defineConfigFixture(
+          `Object.assign(globalThis, { get defineConfig() { return ${defineConfigBody}; } });`,
+        ),
+        defineConfigFixture(
+          `Object.assign(globalThis, { ["defineConfig"]: ${defineConfigBody} });`,
+        ),
+        defineConfigFixture(
+          `Object.defineProperties(globalThis, { ["defineConfig"]: { value: ${defineConfigBody} } });`,
+        ),
+        defineConfigFixture(
+          `Object.defineProperty(globalThis, "define\\x43onfig", { value: ${defineConfigBody} });`,
+        ),
+        defineConfigFixture(`const g = globalThis; g["define\\u0043onfig"] = ${defineConfigBody};`),
+        defineConfigFixture(
+          `const R = Reflect; R.set(globalThis, "defineConfig", ${defineConfigBody});`,
+        ),
+        defineConfigFixture(
+          `const { set } = Reflect; set(globalThis, "defineConfig", ${defineConfigBody});`,
+        ),
+        defineConfigFixture(`Reflect?.set(globalThis, "defineConfig", ${defineConfigBody});`),
+        defineConfigFixture(`globalThis["define" + "Config"] = ${defineConfigBody};`),
+        defineConfigFixture(`const k = "defineConfig"; globalThis[k] = ${defineConfigBody};`),
+      ];
+      for (const fixture of fixtures) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate/i,
+        );
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

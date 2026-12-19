@@ -92,6 +92,24 @@ const charAtCodePoint = (text: string, index: number): string => {
   const cp = text.codePointAt(index);
   return cp === undefined ? "" : String.fromCodePoint(cp);
 };
+const charBeforeCodePoint = (text: string, endIndex: number): string => {
+  if (endIndex < 0 || endIndex >= text.length) return "";
+  const low = text.charCodeAt(endIndex);
+  if (low >= 0xdc00 && low <= 0xdfff && endIndex > 0) {
+    const high = text.charCodeAt(endIndex - 1);
+    if (high >= 0xd800 && high <= 0xdbff) return text.slice(endIndex - 1, endIndex + 1);
+  }
+  return text[endIndex]!;
+};
+const identifierStartEndingAt = (text: string, endIndex: number): number => {
+  let start = endIndex + 1;
+  while (start > 0) {
+    const ch = charBeforeCodePoint(text, start - 1);
+    if (!isIdentPart(ch)) break;
+    start -= ch.length;
+  }
+  return start;
+};
 
 interface CommentLineSlice {
   readonly line: number;
@@ -177,6 +195,25 @@ const isLineTerminator = (ch: string): boolean =>
 const isForHeaderFrame = (frame: ParenFrame | undefined): boolean =>
   frame?.controlKeyword === "for" || frame?.controlKeyword === "for-await";
 
+const FOR_OF_NON_BINDING_PRECEDING_WORDS = new Set([
+  "const",
+  "let",
+  "var",
+  "in",
+  "instanceof",
+  "typeof",
+  "void",
+  "delete",
+  "new",
+  "await",
+  "yield",
+  "return",
+  "throw",
+  "case",
+  "else",
+  "do",
+]);
+
 const isForOfKeywordToken = (
   word: string,
   topParen: ParenFrame | undefined,
@@ -186,10 +223,7 @@ const isForOfKeywordToken = (
   if (topParen.forOfKeywordSeen) return false;
   if (beforeOf === undefined) return false;
   const bindingEnd =
-    (beforeOf.kind === "ident" &&
-      beforeOf.value !== "const" &&
-      beforeOf.value !== "let" &&
-      beforeOf.value !== "var") ||
+    (beforeOf.kind === "ident" && !FOR_OF_NON_BINDING_PRECEDING_WORDS.has(beforeOf.value)) ||
     beforeOf.value === "]" ||
     beforeOf.value === "}" ||
     beforeOf.value === ")";
@@ -2479,10 +2513,14 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       pushHistory("punct", "}");
       continue;
     }
-    if (ch === "#" && isIdentStart(source[i + 1] ?? "")) {
+    if (ch === "#" && isIdentStart(charAtCodePoint(source, i + 1))) {
       const start = i;
       i += 1;
-      while (i < source.length && isIdentPart(source[i]!)) i += 1;
+      while (i < source.length) {
+        const cp = charAtCodePoint(source, i);
+        if (!isIdentPart(cp)) break;
+        i += cp.length;
+      }
       const field = source.slice(start, i);
       out += field;
       canStartRegex = false;
@@ -2492,9 +2530,13 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       pushHistory("ident", field);
       continue;
     }
-    if (isIdentStart(ch)) {
+    if (isIdentStart(charAtCodePoint(source, i))) {
       const start = i;
-      while (i < source.length && isIdentPart(source[i]!)) i += 1;
+      while (i < source.length) {
+        const cp = charAtCodePoint(source, i);
+        if (!isIdentPart(cp)) break;
+        i += cp.length;
+      }
       const word = source.slice(start, i);
       const prev = tokenHistory[tokenHistory.length - 1];
       const wasAfterDot = afterDot;
@@ -2793,12 +2835,16 @@ const stripTrailingTypeAssertion = (input: string): string => {
         parenDepth === 0 &&
         bracketDepth === 0 &&
         braceDepth === 0 &&
-        isIdentStart(ch) &&
+        isIdentStart(charAtCodePoint(expr, i)) &&
         sawExpression &&
         previousNonWs !== "."
       ) {
         const wordStart = i;
-        while (i < expr.length && isIdentPart(expr[i]!)) i += 1;
+        while (i < expr.length) {
+          const cp = charAtCodePoint(expr, i);
+          if (!isIdentPart(cp)) break;
+          i += cp.length;
+        }
         const word = expr.slice(wordStart, i);
         if (word === "as" || word === "satisfies") {
           cut = wordStart;
@@ -2951,60 +2997,110 @@ const parseConfigObjectLiteral = (objectText: string): ObjectLiteralScan | null 
       i = valueEnd;
       continue;
     }
+    const start = i;
     let key: string | null = null;
-    let keyIsIdentifier = false;
-    const ch = objectText[i]!;
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const end = skipQuotedAt(objectText, i);
-      key = parseStaticStringLiteral(objectText.slice(i, end));
-      i = end;
-    } else if (/[0-9]/u.test(ch)) {
-      const end = skipTopLevelWord(objectText, i);
-      key = objectText.slice(i, end);
-      i = end;
-      keyIsIdentifier = false;
-    } else if (isIdentStart(ch) || ch === "#") {
-      const start = i;
-      let end = i + 1;
-      while (end < closeIdx && isIdentPart(objectText[end]!)) end += 1;
-      key = objectText.slice(start, end);
-      keyIsIdentifier = true;
-      i = end;
-    } else {
+    let keyIsComputed = false;
+    while (i < closeIdx && (objectText[i] === "*" || /\s/u.test(objectText[i]!))) {
+      i = skipWsAndComments(objectText, i + (objectText[i] === "*" ? 1 : 0));
+    }
+    while (i < closeIdx) {
+      const ch = objectText[i]!;
+      if (ch === "'" || ch === '"' || ch === "`") {
+        const end = skipQuotedAt(objectText, i);
+        key = parseStaticStringLiteral(objectText.slice(i, end));
+        i = end;
+        break;
+      }
+      if (ch === "[") {
+        const closeBracket = findMatchingDelimiter(objectText, i, "[", "]");
+        if (closeBracket < 0) return null;
+        key = staticPropertyKeyName(objectText.slice(i + 1, closeBracket));
+        keyIsComputed = true;
+        i = closeBracket + 1;
+        break;
+      }
+      if (/[0-9]/u.test(ch)) {
+        const end = skipTopLevelWord(objectText, i);
+        key = objectText.slice(i, end);
+        i = end;
+        break;
+      }
+      if (isIdentStart(charAtCodePoint(objectText, i)) || ch === "#") {
+        const keyStart = i;
+        i += ch === "#" ? 1 : charAtCodePoint(objectText, i).length;
+        while (i < closeIdx) {
+          const cp = charAtCodePoint(objectText, i);
+          if (!isIdentPart(cp)) break;
+          i += cp.length;
+        }
+        key = objectText.slice(keyStart, i);
+        break;
+      }
+      break;
+    }
+    if (key === null && !keyIsComputed) {
       entries.push({ kind: "invalid", key: null, value: "" });
-      i += 1;
+      i = Math.max(i, start + 1);
       continue;
     }
     const afterKey = skipWsAndComments(objectText, i);
-    if (keyIsIdentifier && (key === "get" || key === "set" || key === "async")) {
-      const nextChar = objectText[skipWsAndComments(objectText, i)] ?? "";
-      if (nextChar !== ":" && nextChar !== "," && nextChar !== "}" && nextChar !== "") {
-        entries.push({ kind: "method", key, value: "" });
-        i = findTopLevelValueEnd(objectText, i, closeIdx);
-        continue;
-      }
-    }
     if (afterKey < closeIdx && objectText[afterKey] === ":") {
       const valueStart = skipWsAndComments(objectText, afterKey + 1);
       const valueEnd = findTopLevelValueEnd(objectText, valueStart, closeIdx);
-      entries.push({ kind: "property", key, value: objectText.slice(valueStart, valueEnd).trim() });
+      if (keyIsComputed) {
+        entries.push({
+          kind: "computed",
+          key,
+          value: objectText.slice(valueStart, valueEnd).trim(),
+        });
+      } else {
+        entries.push({
+          kind: "property",
+          key,
+          value: objectText.slice(valueStart, valueEnd).trim(),
+        });
+      }
       i = valueEnd;
       continue;
     }
-    if (afterKey < closeIdx && objectText[afterKey] === "(") {
+    let methodPos = afterKey;
+    if (methodPos < closeIdx && objectText[methodPos] === "<") {
+      let depth = 0;
+      let k = methodPos;
+      while (k < closeIdx) {
+        const c = objectText[k]!;
+        if (c === "'" || c === '"' || c === "`") {
+          k = skipQuotedAt(objectText, k);
+          continue;
+        }
+        if (c === "=" && objectText[k + 1] === ">") {
+          k += 2;
+          continue;
+        }
+        if (c === "<") depth += 1;
+        else if (c === ">") depth -= 1;
+        k += 1;
+      }
+      if (depth === 0) methodPos = skipWsAndComments(objectText, k);
+    }
+    if (methodPos < closeIdx && objectText[methodPos] === "(") {
       entries.push({ kind: "method", key, value: "" });
-      i = findTopLevelValueEnd(objectText, afterKey, closeIdx);
+      i = findTopLevelValueEnd(objectText, methodPos, closeIdx);
       continue;
     }
     entries.push({ kind: "property", key, value: key ?? "" });
-    i = afterKey;
+    i = afterKey > i ? afterKey : i + 1;
   }
   return { closeIdx, entries };
 };
 
 const skipTopLevelWord = (text: string, start: number): number => {
   let i = start;
-  while (i < text.length && isIdentPart(text[i]!)) i += 1;
+  while (i < text.length) {
+    const cp = charAtCodePoint(text, i);
+    if (!isIdentPart(cp)) break;
+    i += cp.length;
+  }
   return i;
 };
 
@@ -3071,10 +3167,14 @@ const collectSourceIdentifiersRange = (
         continue;
       }
     }
-    if (isIdentStart(ch)) {
+    if (isIdentStart(charAtCodePoint(source, i))) {
       const identStart = i;
-      i += 1;
-      while (i < end && isIdentPart(source[i]!)) i += 1;
+      i += charAtCodePoint(source, i).length;
+      while (i < end) {
+        const cp = charAtCodePoint(source, i);
+        if (!isIdentPart(cp)) break;
+        i += cp.length;
+      }
       occurrences.push({ index: identStart, end: i, value: source.slice(identStart, i) });
       continue;
     }
@@ -3092,14 +3192,18 @@ const previousSourceWord = (source: string, index: number): string => {
   let p = index - 1;
   while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
   const end = p + 1;
-  while (p >= 0 && isIdentPart(source[p]!)) p -= 1;
+  while (p >= 0) {
+    const ch = charBeforeCodePoint(source, p);
+    if (!isIdentPart(ch)) break;
+    p -= ch.length;
+  }
   return source.slice(p + 1, end);
 };
 
 const previousSourceChar = (source: string, index: number): string => {
   let p = index - 1;
   while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
-  return p >= 0 ? source[p]! : "";
+  return p >= 0 ? charBeforeCodePoint(source, p) : "";
 };
 
 const isTopLevelSourceOffset = (source: string, target: number): boolean => {
@@ -3163,23 +3267,21 @@ const isCallExpressionParen = (source: string, openParenIdx: number): boolean =>
   let q = openParenIdx - 1;
   while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
   if (q < 0) return false;
-  const ch = source[q]!;
+  const ch = charBeforeCodePoint(source, q);
   if (ch === ")" || ch === "]" || ch === ">") return true;
   if (!isIdentPart(ch)) return false;
-  let start = q;
-  while (start >= 0 && isIdentPart(source[start]!)) start -= 1;
-  const word = source.slice(start + 1, q + 1);
+  const start = identifierStartEndingAt(source, q);
+  const word = source.slice(start, q + 1);
   if (["if", "while", "for", "with", "switch", "catch", "function"].includes(word)) return false;
-  let p = start;
+  let p = start - 1;
   while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
   if (p >= 0 && source[p] === "*") {
     p -= 1;
     while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
   }
-  if (p >= 0 && isIdentPart(source[p]!)) {
-    let s = p;
-    while (s >= 0 && isIdentPart(source[s]!)) s -= 1;
-    const prevWord = source.slice(s + 1, p + 1);
+  if (p >= 0 && isIdentPart(charBeforeCodePoint(source, p))) {
+    const s = identifierStartEndingAt(source, p);
+    const prevWord = source.slice(s, p + 1);
     if (prevWord === "function") return false;
   }
   return true;
@@ -3234,7 +3336,11 @@ const sourceLocallyDeclaresBinding = (source: string, name: string): boolean => 
       let q = starIdx - 1;
       while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
       const end = q + 1;
-      while (q >= 0 && isIdentPart(source[q]!)) q -= 1;
+      while (q >= 0) {
+        const ch = charBeforeCodePoint(source, q);
+        if (!isIdentPart(ch)) break;
+        q -= ch.length;
+      }
       if (source.slice(q + 1, end) === "function") return true;
     }
     if (isDestructuringDeclarationName(source, occurrence)) return true;
@@ -3249,9 +3355,14 @@ const readSourceWordAt = (
   source: string,
   start: number,
 ): { readonly start: number; readonly end: number; readonly word: string } | null => {
-  if (!isIdentStart(source[start] ?? "")) return null;
-  let q = start + 1;
-  while (q < source.length && isIdentPart(source[q]!)) q += 1;
+  const first = charAtCodePoint(source, start);
+  if (!isIdentStart(first)) return null;
+  let q = start + first.length;
+  while (q < source.length) {
+    const cp = charAtCodePoint(source, q);
+    if (!isIdentPart(cp)) break;
+    q += cp.length;
+  }
   return { start, end: q, word: source.slice(start, q) };
 };
 
@@ -3266,7 +3377,7 @@ const sourceImportBinding = (
     if (source[q] === "(" || source[q] === ".") continue;
     if (source.startsWith("type", q) && !isIdentPart(source[q + 4] ?? "")) continue;
     const bindings: Array<{ readonly imported: string; readonly local: string }> = [];
-    if (isIdentStart(source[q] ?? "")) {
+    if (isIdentStart(charAtCodePoint(source, q))) {
       const defaultBinding = readSourceWordAt(source, q);
       if (defaultBinding === null) continue;
       bindings.push({ imported: "default", local: defaultBinding.word });
@@ -3336,37 +3447,52 @@ const quotedPropertyPattern = (propertyName: string): string => {
 };
 
 const collectReferenceAliases = (source: string, referencePattern: string): Array<string> => {
-  const pattern = new RegExp(
-    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:const|let|var)\\s+([\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*)\\s*(?::[^=;\\n]+)?=\\s*\\(?\\s*(?:${referencePattern})\\s*\\)?(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
-    "gu",
-  );
-  const aliases: Array<string> = [];
-  for (const match of source.matchAll(pattern)) {
-    const alias = match[1];
-    if (alias !== undefined) aliases.push(alias);
+  const aliases = new Set<string>();
+  for (let pass = 0; pass < 64; pass += 1) {
+    const aliasAlternatives = [...aliases].map(escapeRegExpSource);
+    const rhsPattern =
+      aliasAlternatives.length > 0
+        ? `(?:${referencePattern}|${aliasAlternatives.join("|")})`
+        : `(?:${referencePattern})`;
+    const pattern = new RegExp(
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])([\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*)\\s*(?::[^=;\\n]+)?=(?![=>])\\s*\\(?\\s*(?:${rhsPattern})\\s*\\)?(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
+      "gu",
+    );
+    let changed = false;
+    for (const match of source.matchAll(pattern)) {
+      const alias = match[1];
+      if (alias !== undefined && !aliases.has(alias)) {
+        aliases.add(alias);
+        changed = true;
+      }
+    }
+    if (!changed) break;
   }
-  return aliases;
+  return [...aliases];
 };
 
 const collectDestructuredPropertyAliases = (
   source: string,
   propertyName: string,
+  referencePatterns: ReadonlyArray<string> = [GLOBAL_REFERENCE_PATTERN],
 ): Array<string> => {
   const escaped = escapeRegExpSource(propertyName);
+  const rhsAlternatives = referencePatterns.map((pattern) => `(?:${pattern})`).join("|");
   const pattern = new RegExp(
-    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:const|let|var)\\s*\\{([^}]*)\\}\\s*=\\s*${GLOBAL_REFERENCE_PATTERN}(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:const|let|var)\\s*\\{([^}]*)\\}\\s*=\\s*\\(?\\s*(?:${rhsAlternatives})\\s*\\)?(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
     "gu",
   );
   const aliases: Array<string> = [];
   const shorthand = new RegExp(`^${escaped}(?:\\s*=.*)?$`, "u");
   const renamed = new RegExp(
-    `^(?:${escaped}|["']${escaped}["']|\`${escaped}\`)\\s*:\\s*([\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*)(?:\\s*=.*)?$`,
+    `^(?:${escaped}|["']${escaped}["']|\`${escaped}\`|\\[\\s*(?:${escaped}|["']${escaped}["']|\`${escaped}\`)\\s*\\])\\s*:\\s*([\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*)(?:\\s*=.*)?$`,
     "u",
   );
   for (const match of source.matchAll(pattern)) {
     const body = match[1];
     if (body === undefined) continue;
-    for (const rawEntry of body.split(",")) {
+    const entries = splitTopLevelExpressions(body, 0, body.length) ?? body.split(",");
+    for (const rawEntry of entries) {
       const entry = rawEntry.trim();
       if (entry.length === 0) continue;
       if (shorthand.test(entry)) {
@@ -3457,19 +3583,17 @@ const sourceAssignmentDestructuresBinding = (source: string, name: string): bool
 };
 
 const sourceObjectLiteralContainsProperty = (text: string, propertyName: string): boolean => {
-  const escaped = escapeRegExpSource(propertyName);
-  return new RegExp(
-    `(?:^|[{,\\s])(?:${escaped}|"${escaped}"|'${escaped}'|\`${escaped}\`)\\s*(?::|,|\\})`,
-    "u",
-  ).test(text);
+  const scan = parseConfigObjectLiteral(text);
+  if (scan === null) return true;
+  for (const entry of scan.entries) {
+    if (entry.kind === "spread" || entry.kind === "invalid") return true;
+    if (entry.key === null) return true;
+    if (entry.key === propertyName) return true;
+  }
+  return false;
 };
 
-const staticPropertyKeyName = (raw: string): string | null => {
-  const match = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\$]|\\.)*)`)$/u.exec(
-    raw.trim(),
-  );
-  return match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
-};
+const staticPropertyKeyName = (raw: string): string | null => parseStaticStringLiteral(raw.trim());
 
 const sourceGlobalReferenceTargetNames = (source: string): Set<string> => {
   const aliases = collectReferenceAliases(source, GLOBAL_REFERENCE_PATTERN);
@@ -3537,7 +3661,23 @@ const sourceMutatesGlobalPropertyViaCall = (
   return false;
 };
 
+const sourceMentionsGlobalMutationIdentifier = (source: string): boolean => {
+  for (const occurrence of collectSourceIdentifiers(source)) {
+    if (
+      (occurrence.value === "globalThis" ||
+        occurrence.value === "window" ||
+        occurrence.value === "global" ||
+        occurrence.value === "Reflect") &&
+      previousSourceChar(source, occurrence.index) !== "."
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const sourceMutatesDefineConfigGlobal = (source: string): boolean =>
+  sourceMentionsGlobalMutationIdentifier(source) ||
   new RegExp(
     `(?<![.\\p{ID_Continue}$\\u200C\\u200D])defineConfig\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
     "u",
@@ -3601,9 +3741,8 @@ const extractDefineConfigReceiverRoot = (source: string, dotIdx: number): string
   let root: string | null = null;
   while (p >= 0) {
     while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
-    if (p < 0 || !isIdentPart(source[p]!)) return null;
-    let start = p;
-    while (start > 0 && isIdentPart(source[start - 1]!)) start -= 1;
+    if (p < 0 || !isIdentPart(charBeforeCodePoint(source, p))) return null;
+    const start = identifierStartEndingAt(source, p);
     root = source.slice(start, p + 1);
     let before = start - 1;
     while (before >= 0 && /\s/u.test(source[before]!)) before -= 1;
@@ -3642,11 +3781,10 @@ const isDefineConfigCallee = (source: string, openParenIdx: number): boolean => 
     q = k;
     while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
   }
-  if (q < 0 || !isIdentPart(source[q]!)) return false;
-  let startName = q;
-  while (startName >= 0 && isIdentPart(source[startName]!)) startName -= 1;
-  const word = source.slice(startName + 1, q + 1);
-  let beforeWord = startName;
+  if (q < 0 || !isIdentPart(charBeforeCodePoint(source, q))) return false;
+  const startName = identifierStartEndingAt(source, q);
+  const word = source.slice(startName, q + 1);
+  let beforeWord = startName - 1;
   while (beforeWord >= 0 && /\s/u.test(source[beforeWord]!)) beforeWord -= 1;
   const isMemberCallee = beforeWord >= 0 && source[beforeWord] === ".";
   if (word === "defineConfig") {
@@ -4079,9 +4217,17 @@ const sourceDestructuresBinding = (source: string, name: string): boolean => {
 
 const sourceMutatesGlobalObjectAlias = (source: string): boolean => {
   const objectTarget = `(?:Object|${GLOBAL_REFERENCE_PATTERN}\\s*(?:\\.\\s*Object|\\[\\s*${quotedPropertyPattern("Object")}\\s*\\]))`;
+  const globalAliases = collectReferenceAliases(source, GLOBAL_REFERENCE_PATTERN);
+  const objectAliases = collectReferenceAliases(source, objectTarget);
+  const aliasPatterns = [
+    GLOBAL_REFERENCE_PATTERN,
+    objectTarget,
+    ...globalAliases.map(escapeRegExpSource),
+    ...objectAliases.map(escapeRegExpSource),
+  ];
   const aliases = new Set<string>([
-    ...collectReferenceAliases(source, objectTarget),
-    ...collectDestructuredPropertyAliases(source, "Object"),
+    ...objectAliases,
+    ...collectDestructuredPropertyAliases(source, "Object", aliasPatterns),
   ]);
   for (const alias of aliases) {
     if (alias === "Object") continue;
@@ -4111,6 +4257,11 @@ const sourceParameterListBindsName = (paramsText: string, name: string): boolean
   for (const rawParam of params) {
     let param = rawParam.trim();
     if (param.length === 0) continue;
+    for (;;) {
+      const modifier = /^(?:public|private|protected|readonly|override|accessor)\s+/u.exec(param);
+      if (modifier === null) break;
+      param = param.slice(modifier[0].length).trim();
+    }
     if (param.startsWith("...")) param = param.slice(3).trim();
     if (param.startsWith("{") || param.startsWith("[")) {
       if (destructuringPatternBindsName(param, name)) return true;
@@ -4119,7 +4270,8 @@ const sourceParameterListBindsName = (paramsText: string, name: string): boolean
     const colonIdx = findTopLevelPatternChar(param, ":");
     const head = colonIdx >= 0 ? param.slice(0, colonIdx).trim() : param;
     const eqIdx = findTopLevelPatternChar(head, "=");
-    const parsed = (eqIdx >= 0 ? head.slice(0, eqIdx) : head).trim();
+    let parsed = (eqIdx >= 0 ? head.slice(0, eqIdx) : head).trim();
+    if (parsed.endsWith("?")) parsed = parsed.slice(0, -1).trim();
     if (parsed === name) return true;
   }
   return false;
@@ -4131,9 +4283,13 @@ const sourceFunctionParametersBindName = (source: string, name: string): boolean
     if (previousSourceChar(source, occurrence.index) === ".") continue;
     let q = skipSourceWhitespace(source, occurrence.end);
     if (source[q] === "*") q = skipSourceWhitespace(source, q + 1);
-    if (isIdentStart(source[q] ?? "")) {
-      q += 1;
-      while (q < source.length && isIdentPart(source[q]!)) q += 1;
+    if (isIdentStart(charAtCodePoint(source, q))) {
+      q += charAtCodePoint(source, q).length;
+      while (q < source.length) {
+        const cp = charAtCodePoint(source, q);
+        if (!isIdentPart(cp)) break;
+        q += cp.length;
+      }
     }
     q = skipSourceWhitespace(source, q);
     if (source[q] === "<") {
@@ -4197,9 +4353,8 @@ const sourceFunctionParametersBindName = (source: string, name: string): boolean
         if (open >= 0 && sourceParameterListBindsName(source.slice(open + 1, prev), name)) {
           return true;
         }
-      } else if (prev >= 0 && isIdentPart(source[prev]!)) {
-        let s = prev;
-        while (s > 0 && isIdentPart(source[s - 1]!)) s -= 1;
+      } else if (prev >= 0 && isIdentPart(charBeforeCodePoint(source, prev))) {
+        const s = identifierStartEndingAt(source, prev);
         if (source.slice(s, prev + 1) === name) return true;
       }
       i += 2;
@@ -4238,17 +4393,42 @@ const sourceMethodOrCatchParametersBindName = (source: string, name: string): bo
       let p = i - 1;
       while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
       let word = "";
-      if (p >= 0 && isIdentPart(source[p]!)) {
-        let w = p;
-        while (w > 0 && isIdentPart(source[w - 1]!)) w -= 1;
-        word = source.slice(w, p + 1);
+      let isMethodSyntax = false;
+      if (p >= 0 && source[p] === "]") {
+        isMethodSyntax = true;
+      } else if (p >= 0 && (source[p] === '"' || source[p] === "'" || source[p] === "`")) {
+        isMethodSyntax = true;
+      } else {
+        if (p >= 0 && source[p] === ">") {
+          let depth = 0;
+          let k = p;
+          while (k >= 0) {
+            if (source[k] === ">" && source[k - 1] !== "=") depth += 1;
+            else if (source[k] === "<") {
+              depth -= 1;
+              if (depth === 0) {
+                k -= 1;
+                break;
+              }
+            }
+            k -= 1;
+          }
+          if (depth === 0) {
+            p = k;
+            while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
+          }
+        }
+        if (p >= 0 && isIdentPart(charBeforeCodePoint(source, p))) {
+          const w = identifierStartEndingAt(source, p);
+          word = source.slice(w, p + 1);
+        }
       }
       if (word === "catch") {
         if (sourceParameterListBindsName(source.slice(i + 1, close), name)) return true;
         i += 1;
         continue;
       }
-      if (word.length > 0 && !excludedWords.has(word)) {
+      if (isMethodSyntax || (word.length > 0 && !excludedWords.has(word))) {
         const after = skipJsTriviaAt(source, close + 1);
         let isMethod = source[after] === "{";
         if (!isMethod && source[after] === ":") {
@@ -4271,7 +4451,11 @@ const sourceMethodOrCatchParametersBindName = (source: string, name: string): bo
 
 const sourceMutatesGlobalObjectReference = (source: string): boolean => {
   const globalObject = `${GLOBAL_REFERENCE_PATTERN}\\s*(?:\\.\\s*Object|\\[\\s*${quotedPropertyPattern("Object")}\\s*\\])`;
-  const objectTarget = `(?:Object|${globalObject})`;
+  const objectTarget = `(?:Object|${globalObject}|${GLOBAL_REFERENCE_PATTERN})`;
+  const bareGlobalAssignment = new RegExp(
+    `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${GLOBAL_REFERENCE_PATTERN}\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
+    "u",
+  );
   const assignment = new RegExp(
     `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${globalObject}\\s*(?:\\.\\s*[\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*|\\[[^\\]\\n]+\\])\\s*${GLOBAL_ASSIGNMENT_PATTERN}`,
     "u",
@@ -4293,6 +4477,7 @@ const sourceMutatesGlobalObjectReference = (source: string): boolean => {
     "u",
   );
   return (
+    bareGlobalAssignment.test(source) ||
     assignment.test(source) ||
     directAssignment.test(source) ||
     mutatingCall.test(source) ||
@@ -4301,10 +4486,50 @@ const sourceMutatesGlobalObjectReference = (source: string): boolean => {
   );
 };
 
+const sourceHasUnsafeGlobalReference = (source: string): boolean => {
+  for (const occurrence of collectSourceIdentifiers(source)) {
+    if (
+      previousSourceChar(source, occurrence.index) !== "." &&
+      (occurrence.value === "globalThis" ||
+        occurrence.value === "window" ||
+        occurrence.value === "global" ||
+        occurrence.value === "Reflect")
+    ) {
+      return true;
+    }
+    if (occurrence.value !== "Object") continue;
+    if (previousSourceChar(source, occurrence.index) === ".") continue;
+    const nextIdx = skipSourceWhitespace(source, occurrence.end);
+    const nextChar = source[nextIdx] ?? "";
+    if (nextChar === ".") {
+      const member = readSourceWordAt(source, skipSourceWhitespace(source, nextIdx + 1));
+      if (
+        member === null ||
+        ["assign", "defineProperty", "defineProperties", "setPrototypeOf"].includes(member.word)
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (nextChar === "[") {
+      const close = findMatchingDelimiter(source, nextIdx, "[", "]");
+      if (close < 0) return true;
+      const key = staticPropertyKeyName(source.slice(nextIdx + 1, close));
+      if (
+        key === null ||
+        ["assign", "defineProperty", "defineProperties", "setPrototypeOf"].includes(key)
+      ) {
+        return true;
+      }
+      continue;
+    }
+    return true;
+  }
+  return false;
+};
+
 const sourceShadowsGlobalObject = (source: string): boolean =>
-  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:const|let|var|function|class)\s+Object(?![.\p{ID_Continue}$\u200C\u200D])/u.test(
-    source,
-  ) ||
+  sourceHasUnsafeGlobalReference(source) ||
   /(?<![.\p{ID_Continue}$\u200C\u200D])import(?![.\p{ID_Continue}$\u200C\u200D])[^;\n]*?(?<![.\p{ID_Continue}$\u200C\u200D])Object(?![.\p{ID_Continue}$\u200C\u200D])/u.test(
     source,
   ) ||
@@ -4630,10 +4855,14 @@ const extractJsPluginMetaName = (sourceText: string): string | null => {
         continue;
       }
     }
-    if (isIdentStart(ch)) {
+    if (isIdentStart(charAtCodePoint(sourceText, i))) {
       const start = i;
-      i += 1;
-      while (i < sourceText.length && isIdentPart(sourceText[i]!)) i += 1;
+      i += charAtCodePoint(sourceText, i).length;
+      while (i < sourceText.length) {
+        const cp = charAtCodePoint(sourceText, i);
+        if (!isIdentPart(cp)) break;
+        i += cp.length;
+      }
       const word = sourceText.slice(start, i);
       if (word === "meta") {
         let p = skipWsAndComments(sourceText, i);
@@ -4702,7 +4931,9 @@ const extractExportDefaultExpression = (cleaned: string): string => {
     const after = skipWsAndComments(cleaned, occurrence.end);
     if (!cleaned.startsWith("default", after)) continue;
     const afterDefault = after + 7;
-    if (afterDefault < cleaned.length && isIdentPart(cleaned[afterDefault]!)) continue;
+    if (afterDefault < cleaned.length && isIdentPart(charAtCodePoint(cleaned, afterDefault))) {
+      continue;
+    }
     matches.push(afterDefault);
   }
   if (matches.length === 0) {
@@ -4778,10 +5009,14 @@ const parseDefineConfigCall = (expr: string, source: string): { readonly inner: 
   let lastWord = "";
   let parsedCallee = false;
   let memberCallee = false;
-  while (q < expr.length && isIdentStart(expr[q]!)) {
+  while (q < expr.length && isIdentStart(charAtCodePoint(expr, q))) {
     const wordStart = q;
-    q += 1;
-    while (q < expr.length && isIdentPart(expr[q]!)) q += 1;
+    q += charAtCodePoint(expr, q).length;
+    while (q < expr.length) {
+      const cp = charAtCodePoint(expr, q);
+      if (!isIdentPart(cp)) break;
+      q += cp.length;
+    }
     const word = expr.slice(wordStart, q);
     if (!parsedCallee) firstWord = word;
     lastWord = word;
@@ -4881,7 +5116,7 @@ const extractConfigBlockReturn = (blockText: string): string | null => {
   }
   if (!inner.startsWith("return", i)) return null;
   const afterReturn = i + 6;
-  if (afterReturn < inner.length && isIdentPart(inner[afterReturn]!)) return null;
+  if (afterReturn < inner.length && isIdentPart(charAtCodePoint(inner, afterReturn))) return null;
   i = afterReturn;
   skipTrivia();
   if (i >= inner.length) return null;
@@ -4947,17 +5182,21 @@ const parseFunctionConfigWrapper = (expr: string): string | null => {
     while (q < expr.length && /\s/u.test(expr[q]!)) q += 1;
   };
   skipWs();
-  if (expr.startsWith("async", q) && !isIdentPart(expr[q + 5] ?? "")) {
+  if (expr.startsWith("async", q) && !isIdentPart(charAtCodePoint(expr, q + 5))) {
     q += 5;
     skipWs();
   }
-  if (!expr.startsWith("function", q) || isIdentPart(expr[q + 8] ?? "")) return null;
+  if (!expr.startsWith("function", q) || isIdentPart(charAtCodePoint(expr, q + 8))) return null;
   q += 8;
   q = skipWsAndComments(expr, q);
   if (expr[q] === "*") return null;
-  if (isIdentStart(expr[q] ?? "")) {
-    q += 1;
-    while (q < expr.length && isIdentPart(expr[q]!)) q += 1;
+  if (isIdentStart(charAtCodePoint(expr, q))) {
+    q += charAtCodePoint(expr, q).length;
+    while (q < expr.length) {
+      const cp = charAtCodePoint(expr, q);
+      if (!isIdentPart(cp)) break;
+      q += cp.length;
+    }
     q = skipWsAndComments(expr, q);
   }
   if (expr[q] !== "(") return null;
@@ -4977,7 +5216,7 @@ const parseArrowConfigWrapper = (expr: string): string | null => {
     while (q < expr.length && /\s/u.test(expr[q]!)) q += 1;
   };
   skipWs();
-  if (expr.startsWith("async", q) && !isIdentPart(expr[q + 5] ?? "")) {
+  if (expr.startsWith("async", q) && !isIdentPart(charAtCodePoint(expr, q + 5))) {
     q += 5;
     skipWs();
   }
@@ -4985,9 +5224,13 @@ const parseArrowConfigWrapper = (expr: string): string | null => {
     const closeIdx = findMatchingDelimiter(expr, q, "(", ")");
     if (closeIdx < 0) return null;
     q = closeIdx + 1;
-  } else if (isIdentStart(expr[q] ?? "")) {
-    q += 1;
-    while (q < expr.length && isIdentPart(expr[q]!)) q += 1;
+  } else if (isIdentStart(charAtCodePoint(expr, q))) {
+    q += charAtCodePoint(expr, q).length;
+    while (q < expr.length) {
+      const cp = charAtCodePoint(expr, q);
+      if (!isIdentPart(cp)) break;
+      q += cp.length;
+    }
   } else {
     return null;
   }

@@ -1741,3 +1741,81 @@ it("closes R11 keyword sentinel, of, char-class slash, and astral identifier gap
     ),
   ).toEqual(["./real"]);
 });
+
+// R12: for-of header comments and expressions, line-comment char classes, and JSX close-tag division.
+it("closes R12 for-of comment/of, line-comment char-class, and JSX close-tag gaps", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  for (const [source, isTsx] of [
+    [
+      "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { for (const y /* ( */ of /)/.test(s)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { for (const y /* ; */ of /)/.test(s)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { for (const y /* [ ] { } */ of /)/.test(s)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { for (const y // )\n of /)/.test(s)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      'const f = <T,>(x = () => { for (const [a = " ) ; "] of /)/.test(s)) {} }, y: T) => x;' +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { for (const [a = ` ) ; `] of /)/.test(s)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { for (const [a = /) ;/] of /)/.test(s)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const of = 1;\nconst f = <T,>(x = () => { for (const y of of / (a / b)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { for (const y of typeof of / (a / b)) {} }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { if (a)\n/[//]/.test(s); return <Foo>)</Foo> }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { if (a) {}\n/[//]/.test(s); return <Foo>)</Foo> }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    [
+      "const f = <T,>(x = () => { for (const y of /[//]/.test(s)) {} return <Foo>)</Foo> }, y: T) => x;" +
+        importTail,
+      true,
+    ],
+    ["const f = <T,>(x = <Foo></Foo> / /)/.test(s), y: T) => x;" + importTail, true],
+  ] as const) {
+    expect(extractModuleSpecifiers(source, isTsx)).toEqual(["./real"]);
+  }
+  expect(
+    extractModuleSpecifiers("for (const y /* ) */ of /)/.test(s)) {}" + importTail, false),
+  ).toEqual(["./real"]);
+});
