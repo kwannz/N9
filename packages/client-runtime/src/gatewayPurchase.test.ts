@@ -40,6 +40,53 @@ describe("gatewayPurchaseUrlFor", () => {
     );
   });
 
+  it("opens the purchase page on the address the failing instance signed in with", () => {
+    const custom = "https://custom-berserk.test:20898";
+    const error = "402 账户存在欠款，请先充值";
+    // Witness: how each instance kind stores its gateway address (`gatewayInstances.ts`).
+    const instances = {
+      "berserk-n9-1": { config: { baseUrl: `${custom}/v1`, protocol: "openai-chat" } },
+      "berserk-claude-1": {
+        environment: [{ name: "ANTHROPIC_BASE_URL", value: custom }],
+        config: {},
+      },
+      "berserk-codex-1": { environment: [{ name: "OPENAI_BASE_URL", value: `${custom}/v1` }] },
+    };
+    for (const id of Object.keys(instances)) {
+      expect(gatewayPurchaseUrlFor(id, error, instances)).toBe(`${custom}/purchase`);
+    }
+    expect(
+      threadGatewayPurchaseUrl(
+        { providerInstanceId: "berserk-n9-1", lastError: error, status: "failed" },
+        instances,
+      ),
+    ).toBe(`${custom}/purchase`);
+    // An instance without a readable address falls back to the default gateway.
+    expect(gatewayPurchaseUrlFor("berserk-n9-2", error, instances)).toBe(PURCHASE);
+    fc.assert(
+      fc.property(
+        fc.constantFrom("http", "https"),
+        fc.stringMatching(/^[a-z][a-z0-9-]{0,20}(?:\.[a-z]{2,6}){1,2}$/u),
+        fc.option(fc.integer({ min: 1, max: 65535 }), { nil: undefined }),
+        fc.constantFrom("", "/v1", "/v1/"),
+        (scheme, host, port, path) => {
+          const origin = new URL(`${scheme}://${host}${port === undefined ? "" : `:${port}`}`)
+            .origin;
+          const url = gatewayPurchaseUrlFor("berserk-n9-1", error, {
+            "berserk-n9-1": { config: { baseUrl: `${origin}${path}` } },
+          });
+          expect(url).toBe(`${origin}/purchase`);
+        },
+      ),
+    );
+    // A stored address that is not http(s) never becomes the page that opens.
+    for (const baseUrl of ["javascript:alert(1)", "file:///etc/passwd", "not a url", 42]) {
+      expect(
+        gatewayPurchaseUrlFor("berserk-n9-1", error, { "berserk-n9-1": { config: { baseUrl } } }),
+      ).toBe(PURCHASE);
+    }
+  });
+
   it("reads only failed runs", () => {
     const runtime = {
       providerInstanceId: "berserk-n9-1",

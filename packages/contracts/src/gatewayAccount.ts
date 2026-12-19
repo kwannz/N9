@@ -84,6 +84,49 @@ export const gatewayTopUpUrl = (gateway: GatewayAccountId, origin?: string): str
   return `${base}${topUpPath}`;
 };
 
+/** The subset of a provider instance that says where a `<gateway>-*` instance sends its requests. */
+export interface GatewayInstanceAddress {
+  readonly config?: unknown;
+  readonly environment?:
+    | ReadonlyArray<{ readonly name: string; readonly value: unknown }>
+    | undefined;
+}
+
+const GATEWAY_BASE_URL_VARIABLES: ReadonlySet<string> = new Set([
+  "ANTHROPIC_BASE_URL",
+  "OPENAI_BASE_URL",
+]);
+
+/**
+ * The gateway origin a signed-in instance uses: the N9 Harness `config.baseUrl`, else the CLI's
+ * base-URL variable. Undefined when neither parses, so callers fall back to the default origin.
+ */
+export const gatewayOriginOfInstance = (
+  instance: GatewayInstanceAddress | undefined,
+): string | undefined => {
+  const config = instance?.config;
+  const baseUrl =
+    typeof config === "object" && config !== null && "baseUrl" in config
+      ? config.baseUrl
+      : undefined;
+  const candidates = [
+    baseUrl,
+    ...(instance?.environment ?? [])
+      .filter((variable) => GATEWAY_BASE_URL_VARIABLES.has(variable.name))
+      .map((variable) => variable.value),
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    try {
+      const url = new URL(candidate.trim());
+      if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
+    } catch {
+      // Not a URL: try the next source.
+    }
+  }
+  return undefined;
+};
+
 /** 余额只显示一个数字：两位小数、无币种符号、无千分位；非有限值显示为 "-"。 */
 export const formatGatewayBalance = (balance: number): string => {
   if (!Number.isFinite(balance)) return "-";
@@ -102,7 +145,9 @@ export const formatGatewayBalance = (balance: number): string => {
 export const isGatewayPaymentRequired = (message: string | null | undefined): boolean =>
   message != null &&
   /(?:^|[^0-9A-Za-z.])402(?![0-9A-Za-z.])/u.test(message) &&
-  /(?:status|http|error|code|payment|balance|insufficient|余额|402\s*payment)/iu.test(message);
+  /(?:status|http|error|code|payment|balance|insufficient|余额|欠款|充值|402\s*payment)/iu.test(
+    message,
+  );
 
 /** 登录与登出、状态共用的网关选择；缺省为 NOEXP，兼容不带 `gateway` 的老客户端。 */
 const gatewayFields = {

@@ -111,6 +111,9 @@ describe("isGatewayPaymentRequired", () => {
       "402 status code (no body)",
       "HTTP 402 Payment Required",
       "Error: 402 Insufficient balance, pass max_tokens",
+      // rust/dataplane proxy.rs 402 messages as the OpenAI SDK prints them (`<status> <message>`).
+      "402 余额不足：本次需预留 ¥0.0400000000（当前可用 ¥0.0100000000）",
+      "402 账户存在欠款，请先充值",
     ]) {
       expect(isGatewayPaymentRequired(message)).toBe(true);
     }

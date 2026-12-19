@@ -99,6 +99,7 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   GATEWAY_ACCOUNTS,
   gatewayOfInstanceId,
+  gatewayOriginOfInstance,
   gatewayTopUpUrl,
   type AssistantCitation,
   type ResponseContextRecord,
@@ -1668,9 +1669,14 @@ export default function ChatView(props: ChatViewProps) {
   const activeGateway =
     activeProviderInstanceId === null ? undefined : gatewayOfInstanceId(activeProviderInstanceId);
   const threadErrorPurchaseUrl =
-    activeGateway === undefined || !GATEWAY_ACCOUNTS[activeGateway].topUpOnPaymentRequired
+    activeProviderInstanceId === null ||
+    activeGateway === undefined ||
+    !GATEWAY_ACCOUNTS[activeGateway].topUpOnPaymentRequired
       ? null
-      : gatewayTopUpUrl(activeGateway);
+      : gatewayTopUpUrl(
+          activeGateway,
+          gatewayOriginOfInstance(settings.providerInstances?.[activeProviderInstanceId]),
+        );
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const activeUsageModel =
     [
