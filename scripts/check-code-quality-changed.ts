@@ -145,6 +145,7 @@ interface LexedFile {
   readonly comments: ReadonlyArray<CommentToken>;
   readonly commentsByLogicalLine: ReadonlyMap<number, ReadonlyArray<CommentToken>>;
   readonly ownLineCommentsByLogicalEndLine: ReadonlyMap<number, CommentToken>;
+  readonly regexLiteralSpans: ReadonlyArray<{ readonly start: number; readonly end: number }>;
 }
 
 interface ParenFrame {
@@ -1056,6 +1057,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   const comments: Array<CommentToken> = [];
   const commentsByLogicalLine = new Map<number, Array<CommentToken>>();
   const ownLineCommentsByLogicalEndLine = new Map<number, CommentToken>();
+  const regexLiteralSpans: Array<{ readonly start: number; readonly end: number }> = [];
 
   let i = 0;
   let line = 1;
@@ -1215,7 +1217,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     }
     if (typeAliasState !== null) {
       if (tok.value === "<") typeAliasState.angleDepth += 1;
-      else if (tok.value === ">" && typeAliasState.angleDepth > 0) {
+      else if ((tok.value === ">" || tok.value === ">=") && typeAliasState.angleDepth > 0) {
         typeAliasState.angleDepth -= 1;
       }
     }
@@ -1848,6 +1850,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     if (ch === "/" && canStartRegex) {
       const regexEnd = tryScanRegexLiteral(content, i, isTsx);
       if (regexEnd > 0) {
+        regexLiteralSpans.push({ start: i, end: regexEnd });
         const startLine = line;
         while (i < regexEnd) advanceChar();
         pushToken("regex", "//", startLine);
@@ -2360,6 +2363,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     comments,
     commentsByLogicalLine,
     ownLineCommentsByLogicalEndLine,
+    regexLiteralSpans,
   };
 };
 
@@ -2402,7 +2406,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       else if (value === "]") bracketDepth = Math.max(0, bracketDepth - 1);
       if (typeAliasState !== null) {
         if (value === "<") typeAliasState.angleDepth += 1;
-        else if (value === ">" && typeAliasState.angleDepth > 0) {
+        else if ((value === ">" || value === ">=") && typeAliasState.angleDepth > 0) {
           typeAliasState.angleDepth -= 1;
         }
       }
@@ -3430,252 +3434,22 @@ interface SourceIdentifierOccurrence {
   readonly value: string;
 }
 
-const isSourceOffsetEscaped = (source: string, index: number): boolean => {
-  let backslashes = 0;
-  for (let p = index - 1; p >= 0 && source[p] === "\\"; p -= 1) {
-    backslashes += 1;
-  }
-  return backslashes % 2 === 1;
-};
-
-const findQuotedLiteralStartBackward = (source: string, closingQuoteIdx: number): number => {
-  const quote = source[closingQuoteIdx]!;
-  for (let p = closingQuoteIdx - 1; p >= 0; p -= 1) {
-    if (source[p] === quote && !isSourceOffsetEscaped(source, p)) return p;
+const regexLiteralEndAtByLexing = (source: string, slashIdx: number): number => {
+  const { regexLiteralSpans } = lexJsTsFile(source, false);
+  let lo = 0;
+  let hi = regexLiteralSpans.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const span = regexLiteralSpans[mid]!;
+    if (span.start === slashIdx) return span.end;
+    if (span.start < slashIdx) lo = mid + 1;
+    else hi = mid - 1;
   }
   return -1;
 };
 
-const findTemplateLiteralStartBackward = (source: string, closingBacktickIdx: number): number => {
-  const findInterpolationStart = (closingBraceIdx: number): number => {
-    let braceDepth = 1;
-    let p = closingBraceIdx - 1;
-    while (p >= 0) {
-      const ch = source[p]!;
-      if (ch === '"' || ch === "'") {
-        const start = findQuotedLiteralStartBackward(source, p);
-        if (start >= 0) {
-          p = start - 1;
-          continue;
-        }
-      } else if (ch === "`") {
-        const start = findTemplateLiteralStartBackward(source, p);
-        if (start < 0) return -1;
-        p = start - 1;
-        continue;
-      } else if (ch === "}") {
-        braceDepth += 1;
-      } else if (ch === "{") {
-        braceDepth -= 1;
-        if (braceDepth === 0) {
-          return source[p - 1] === "$" && !isSourceOffsetEscaped(source, p - 1) ? p - 1 : -1;
-        }
-      }
-      p -= 1;
-    }
-    return -1;
-  };
-  let p = closingBacktickIdx - 1;
-  while (p >= 0) {
-    const ch = source[p]!;
-    if (ch === "`" && !isSourceOffsetEscaped(source, p)) return p;
-    if (ch === "}" && !isSourceOffsetEscaped(source, p)) {
-      const start = findInterpolationStart(p);
-      if (start >= 0) {
-        p = start - 1;
-        continue;
-      }
-    }
-    p -= 1;
-  }
-  return -1;
-};
-
-const previousStatementIsTypeAlias = (source: string, slashIdx: number): boolean => {
-  const leftNonSpace = (idx: number): string => {
-    let p = idx - 1;
-    while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
-    return p >= 0 ? charBeforeCodePoint(source, p) : "";
-  };
-  const rightNonSpace = (idx: number): string => {
-    let p = idx;
-    while (p < source.length && /\s/u.test(source[p]!)) p += 1;
-    return p < source.length ? source[p]! : "";
-  };
-  const readWord = (start: number): { readonly word: string; readonly end: number } => {
-    let p = start;
-    while (p < source.length && /\s/u.test(source[p]!)) p += 1;
-    if (p >= source.length || !isIdentStart(charAtCodePoint(source, p))) {
-      return { word: "", end: p };
-    }
-    let end = p + charAtCodePoint(source, p).length;
-    while (end < source.length) {
-      const cp = charAtCodePoint(source, end);
-      if (!isIdentPart(cp)) break;
-      end += cp.length;
-    }
-    return { word: source.slice(p, end), end };
-  };
-  const readBackwardWord = (idx: number): { readonly word: string; readonly start: number } => {
-    let p = idx;
-    while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
-    if (p < 0 || !isIdentPart(charBeforeCodePoint(source, p))) {
-      return { word: "", start: -1 };
-    }
-    const start = identifierStartEndingAt(source, p);
-    return { word: source.slice(start, p + 1), start };
-  };
-  const isTypePredicateLineBreak = (newlineIdx: number): boolean => {
-    const rightWord = readWord(newlineIdx + 1);
-    if (rightWord.word === "is" && typePredicateIsFollowedByTypeInText(source, rightWord.end)) {
-      const leftCh = leftNonSpace(newlineIdx);
-      if (isIdentPart(leftCh) || [")", "]", "}", ">"].includes(leftCh)) return true;
-    }
-    const leftWord = readBackwardWord(newlineIdx);
-    if (leftWord.word !== "is") return false;
-    let p = leftWord.start - 1;
-    while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
-    const beforeIsCh = p >= 0 ? charBeforeCodePoint(source, p) : "";
-    return (
-      (isIdentPart(beforeIsCh) || [")", "]", "}", ">"].includes(beforeIsCh)) &&
-      typePredicateIsFollowedByTypeInText(source, leftWord.start + leftWord.word.length)
-    );
-  };
-  let lineStart = slashIdx;
-  while (lineStart > 0 && (source[lineStart - 1] === " " || source[lineStart - 1] === "\t")) {
-    lineStart -= 1;
-  }
-  if (lineStart === 0) return false;
-  if (lineStart > 0 && !isLineTerminator(source[lineStart - 1]!)) return false;
-  let paren = 0;
-  let bracket = 0;
-  let brace = 0;
-  let rightKind: "ident" | "punct" | "other" | null = null;
-  let sawEquals = false;
-  let k = lineStart - 1;
-  while (k >= 0 && /\s/u.test(source[k]!)) k -= 1;
-  if (k < 0) return false;
-  while (k >= 0) {
-    const ch = charBeforeCodePoint(source, k);
-    if (ch === '"' || ch === "'") {
-      const start = findQuotedLiteralStartBackward(source, k);
-      if (start >= 0) {
-        rightKind = "other";
-        k = start - 1;
-        continue;
-      }
-      return false;
-    }
-    if (ch === "`") {
-      const start = findTemplateLiteralStartBackward(source, k);
-      if (start >= 0) {
-        rightKind = "other";
-        k = start - 1;
-        continue;
-      }
-      return false;
-    }
-    if (paren === 0 && bracket === 0 && brace === 0) {
-      if (isLineTerminator(ch)) {
-        const continuation = (c: string): boolean => "|&?:.=,(".includes(c);
-        if (
-          !continuation(leftNonSpace(k)) &&
-          !continuation(rightNonSpace(k + 1)) &&
-          !isTypePredicateLineBreak(k)
-        ) {
-          return false;
-        }
-      }
-      if (/\s/u.test(ch)) {
-        k -= 1;
-        continue;
-      }
-    }
-    if (ch === ")") {
-      paren += 1;
-      rightKind = "punct";
-      k -= 1;
-      continue;
-    }
-    if (ch === "]") {
-      bracket += 1;
-      rightKind = "punct";
-      k -= 1;
-      continue;
-    }
-    if (ch === "}") {
-      brace += 1;
-      rightKind = "punct";
-      k -= 1;
-      continue;
-    }
-    if (ch === "(" && paren > 0) {
-      paren -= 1;
-      rightKind = "punct";
-      k -= 1;
-      continue;
-    }
-    if (ch === "[" && bracket > 0) {
-      bracket -= 1;
-      rightKind = "punct";
-      k -= 1;
-      continue;
-    }
-    if (ch === "{" && brace > 0) {
-      brace -= 1;
-      rightKind = "punct";
-      k -= 1;
-      continue;
-    }
-    if (ch === "{" || ch === "[" || ch === "(") return false;
-    if (paren > 0 || bracket > 0 || brace > 0) {
-      k -= 1;
-      continue;
-    }
-    if (isIdentStart(charAtCodePoint(source, k))) {
-      const start = identifierStartEndingAt(source, k);
-      const word = source.slice(start, k + 1);
-      let beforeWord = start - 1;
-      while (beforeWord >= 0 && /\s/u.test(source[beforeWord]!)) beforeWord -= 1;
-      const isPropertyName = beforeWord >= 0 && source[beforeWord] === ".";
-      if (!isPropertyName) {
-        if (word === "type") {
-          if (sawEquals && rightKind === "ident") return true;
-        } else if (word === "import") {
-          const afterWord = skipJsTriviaAt(source, k + 1);
-          if (source[afterWord] !== "(") return false;
-        } else if (
-          [
-            "const",
-            "var",
-            "function",
-            "class",
-            "return",
-            "throw",
-            "if",
-            "while",
-            "for",
-            "switch",
-            "try",
-            "catch",
-            "do",
-            "enum",
-          ].includes(word)
-        ) {
-          return false;
-        }
-      }
-      rightKind = "ident";
-      k = start - 1;
-      continue;
-    }
-    if (ch === ";") return false;
-    if (ch === "=") sawEquals = true;
-    rightKind = "punct";
-    k -= 1;
-  }
-  return false;
-};
+const previousStatementIsTypeAlias = (source: string, slashIdx: number): boolean =>
+  regexLiteralEndAtByLexing(source, slashIdx) > slashIdx;
 
 const collectSourceIdentifiersRange = (
   source: string,
@@ -7230,7 +7004,6 @@ const isMemberTokenInTypeContext = (
       "keyof",
       "readonly",
       "infer",
-      "new",
       "abstract",
       "asserts",
     ].includes(prev.value);

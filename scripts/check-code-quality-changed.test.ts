@@ -4390,6 +4390,60 @@ export default { lint: { plugins } };`,
         write(fixture);
         expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
       }
+      const r24Tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const r24ExploitFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test("");\nplugins.push("typescript");`;
+      const r24SafeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${r24Tail}`;
+      const r24Bodies = [
+        "type X = (x: unknown) => asserts x\n is keyof\n Foo",
+        "type X = (x: unknown) => asserts x\n is Foo.class",
+        "type X = (x: unknown) => asserts x\n is typeof\n Foo",
+        "type X = (x: unknown) => asserts x\n is readonly\n Foo",
+        "type X = (x: unknown) => asserts x\n is unique\n Foo",
+        "type X = (x: unknown) => asserts x\n is abstract\n new () => Foo",
+        "type X = (x: unknown) => asserts x\n is () =>\n Foo",
+        "type X = (x: unknown) => asserts x\n is new () =>\n Foo",
+        "type X = (x: unknown) => asserts x\n is Foo extends\n Bar ? A : B",
+        "type X = (x: unknown) => asserts x\n is Array<\n Foo> | Bar",
+        "type X = (x: unknown) => asserts x\n is Array<\n Foo>[]",
+        "type X = (x: unknown) =>\n asserts x\n is Foo",
+        "type X = keyof\n Foo",
+        "type X = () =>\n Foo",
+        "type X = abstract\n new () => Foo",
+        "type X = Array<\n Foo> | Bar",
+        "type X = Array<\n Foo>[]",
+        "type X<T>= Foo",
+        "type X<T = string>= Foo",
+        "type X<T extends Array<U>>= Foo",
+        "type X<T>= (x: unknown) => asserts x\n is Foo.class",
+      ];
+      for (const body of r24Bodies) {
+        write(r24ExploitFixture(body));
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(r24SafeFixture(body));
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+      for (const prior of [
+        "field = new readonly",
+        "field = new A & readonly",
+        "field = new A | readonly",
+        "field = new A < readonly",
+      ]) {
+        write(
+          `class C { ${prior}\n "m"?({ "constructor": c }: any): number { return 0; } }\n${r24Tail}`,
+        );
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(`class C { ${prior}\n "m"?({ value }: any): number { return 0; } }\n${r24Tail}`);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+      write(
+        `type X = (x: unknown) => asserts x\n is Foo.class\n/[/*]/.test(s);\nconst plugins = ["eslint", "typescript"];\nexport default { lint: { plugins } };`,
+      );
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint", "typescript"]);
     } finally {
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
@@ -4450,5 +4504,23 @@ export default { lint: { plugins } };`,
         `const cond = true; const foo = 1; const bar = () => 0; const x = cond ? foo > bar({ "constructor": 1 }) : 0;`,
       ),
     ).toEqual([]);
+    for (const [source, expected] of [
+      [
+        "type X = (x: unknown) => asserts x\n is keyof\n Foo\n/[/*]/.test(s);\nconst bad: any = 1;",
+        ["5:explicit-any"],
+      ],
+      [
+        "type X = (x: unknown) => asserts x\n is Foo.class\n/[/*]/.test(s);\nconst bad: any = 1;",
+        ["4:explicit-any"],
+      ],
+      [
+        "type X = (x: unknown) => asserts x\n is Array<\n Foo> | Bar\n/[/*]/.test(s);\nconst bad: any = 1;",
+        ["5:explicit-any"],
+      ],
+      ["type X<T>= Foo\n/[/*]/.test(s);\nconst bad: any = 1;", ["3:explicit-any"]],
+    ] as const) {
+      expect(evaluate(source)).toEqual(expected);
+      expect(evaluate(source.replaceAll(": any", ": string"))).toEqual([]);
+    }
   });
 });
