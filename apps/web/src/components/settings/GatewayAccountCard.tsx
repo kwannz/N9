@@ -336,6 +336,7 @@ export function GatewayAccountCard({
           ? { ok: true, value: result.value }
           : { ok: false, failure: failureReason(result.cause) };
       },
+      retryable: (failure) => failure === "network_error",
     });
     if (outcome._tag === "cancelled") return;
     setDevice(null);

@@ -201,6 +201,7 @@ export function GatewayAccountSection(props: {
           ? { ok: true, value: result.value }
           : { ok: false, failure: squashAtomCommandFailure(result) };
       },
+      retryable: (failure) => isNoexpLoginError(failure) && failure.reason === "network_error",
     });
     if (outcome._tag === "cancelled") return;
     setDevice(null);

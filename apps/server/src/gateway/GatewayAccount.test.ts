@@ -275,6 +275,10 @@ const fakeBerserk = (
     readonly device?: "approve" | "deny" | "foreign-page";
     /** `auth.rs` login refusals ahead of the password check (`turnstile.rs`, frozen account). */
     readonly loginRefusal?: { readonly status: number; readonly reason: string };
+    /** The first device-token poll answers this HTTP status (an outage at the edge or controlplane). */
+    readonly deviceTokenOutage?: number;
+    /** `/api/v1/keys` cannot be reached (the connection drops). */
+    readonly keysOffline?: boolean;
     readonly usage?: (apiKey: string) => Response;
   } = {},
 ) => {
@@ -290,6 +294,7 @@ const fakeBerserk = (
   let models = [FLASH];
   let devicePolls = 0;
   let deviceRedeemed = false;
+  let deviceOutage = options.deviceTokenOutage;
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.toString());
     const headers = new Headers(init?.headers);
@@ -314,6 +319,9 @@ const fakeBerserk = (
         : json({ user: { id: 1, email: "u@x.com", role: "user" }, session_mode: "cookie" });
     const bearer = headers.get("authorization")?.replace(/^Bearer /u, "") ?? "";
     const route = `${method} ${url.pathname}`;
+    if (options.keysOffline && url.pathname.startsWith("/api/v1/keys")) {
+      throw new TypeError("fetch failed");
+    }
     if (route.startsWith("DELETE /api/v1/keys/")) {
       if (bearer !== JWT) return unauthorized();
       if (options.failDelete) return apiError(500, "INTERNAL", "服务器内部错误");
@@ -374,6 +382,14 @@ const fakeBerserk = (
       }
       case "POST /api/v1/auth/device/token": {
         if (!options.device) break;
+        if (deviceOutage !== undefined) {
+          const status = deviceOutage;
+          deviceOutage = undefined;
+          // Caddy's 502 has no envelope; the controlplane's own errors do (`api.rs`).
+          return status === 502
+            ? new Response("bad gateway", { status })
+            : apiError(status, status === 429 ? "RATE_LIMITED" : "INTERNAL", "服务暂时不可用");
+        }
         if (body.device_code !== "dev-1" || deviceRedeemed) return json({ status: "expired" });
         devicePolls += 1;
         if (devicePolls === 1) return json({ status: "slow_down", interval: 7 });
@@ -896,6 +912,48 @@ describe("GatewayAccount", () => {
       assert.equal(harnessKey(settings), "sk-bsk-new-1");
       const persisted = JSON.stringify(settings);
       for (const leaked of [JWT, "dev-1"]) assert.notInclude(persisted, leaked);
+    }),
+  );
+
+  it.effect("browser sign-in: an outage before approval is retryable, one after it is not", () =>
+    Effect.gen(function* () {
+      // Outages leave the code pending, so clients poll again; a 4xx is a real refusal.
+      const table = [
+        [500, "network_error"],
+        [502, "network_error"],
+        [503, "network_error"],
+        [429, "network_error"],
+        [400, "gateway_error"],
+      ] as const;
+      assert.isAbove(table.length, 0);
+      for (const [deviceTokenOutage, expected] of table) {
+        const { result } = yield* run(
+          fakeBerserk({ device: "approve", deviceTokenOutage }),
+          (account) =>
+            Effect.gen(function* () {
+              const started = yield* account.deviceStart(BERSERK);
+              const poll = () => account.devicePoll({ ...BERSERK, deviceCode: started.deviceCode });
+              const outage = yield* Effect.flip(poll());
+              // Witness: the code survived the outage and the sign-in still finishes.
+              assert.deepEqual(yield* poll(), { _tag: "pending", intervalSeconds: 7 });
+              const done = yield* poll();
+              assert.equal(done._tag, "done");
+              return outage;
+            }),
+        );
+        assert.equal(result._tag === "NoexpLoginError" && result.reason, expected);
+      }
+      // Approved, the code is spent: a dropped connection while configuring is final.
+      const spent = yield* run(fakeBerserk({ device: "approve", keysOffline: true }), (account) =>
+        Effect.gen(function* () {
+          const started = yield* account.deviceStart(BERSERK);
+          const poll = () => account.devicePoll({ ...BERSERK, deviceCode: started.deviceCode });
+          yield* poll();
+          return yield* Effect.flip(poll());
+        }),
+      );
+      assert.equal(spent.result._tag === "NoexpLoginError" && spent.result.reason, "gateway_error");
+      assert.deepEqual(enabledIds(spent.settings.providerInstances), []);
     }),
   );
 

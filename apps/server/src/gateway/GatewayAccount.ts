@@ -371,6 +371,8 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         readonly reasons?: Readonly<Record<string, GatewayLoginFailureReason>>;
         /** Returned instead of failing when the controlplane answers with this `data.reason`. */
         readonly recover?: Readonly<Record<string, B>>;
+        /** HTTP 5xx/429 is a passing outage worth retrying: fail as `network_error`. */
+        readonly transient?: boolean;
       },
       rejected?: GatewayLoginFailureReason,
     ) {
@@ -421,6 +423,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
           Object.hasOwn(init.recover, reason)
         ) {
           return init.recover[reason]!;
+        }
+        if (init.transient && (response.status >= 500 || response.status === 429)) {
+          return yield* fail("network_error", message);
         }
         const mapped = reason === undefined ? undefined : init.reasons?.[reason];
         // sub2api: only a wrong code keeps the 2FA step; an expired 2FA session restarts from the password.
@@ -847,9 +852,11 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     input: GatewayDevicePollInput,
   ) {
     const target = targetOf(input);
+    // Before approval a code survives outages, so clients keep polling on `network_error`.
     const token = yield* call(target, DeviceToken, "/api/v1/auth/device/token", {
       method: "POST",
       body: { device_code: input.deviceCode },
+      transient: true,
     });
     if (token.status === "pending" || token.status === "slow_down") {
       return { _tag: "pending", intervalSeconds: deviceIntervalOf(token.interval) } as const;
@@ -866,6 +873,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         `${target.label} approved the sign-in without a session.`,
       );
     }
+    // The code is spent once approved, so a later outage must not read as "poll again".
     return yield* signedIn(
       target,
       {
@@ -874,6 +882,11 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         ...(token.user?.email === undefined ? {} : { email: token.user.email }),
       },
       "",
+    ).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "NoexpLoginError" && error.reason === "network_error",
+        (error) => Effect.fail(fail("gateway_error", error.message)),
+      ),
     );
   });
 
