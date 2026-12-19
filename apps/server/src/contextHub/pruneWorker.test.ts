@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Reads production server wiring and creates temp fixtures.
+import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -148,5 +150,36 @@ it.effect("wires the real prune worker through the production server layer build
     yield* Deferred.await(first);
     assert.strictEqual(yield* Ref.get(calls), 1);
     yield* Scope.close(scope, Exit.void);
+  }),
+);
+
+it.effect("covers production default application layers and entry layer selection", () =>
+  Effect.gen(function* () {
+    const localLayers = serviceLayer(() => Effect.succeed(0));
+    const overrideLayers = serviceLayer(() => Effect.succeed(0));
+    const entryLayer = serviceLayer(() => Effect.succeed(0));
+    assert.notStrictEqual(localLayers, overrideLayers);
+    assert.notStrictEqual(localLayers, entryLayer);
+
+    assert.strictEqual(Server.resolveApplicationLayers(undefined, localLayers), localLayers);
+    assert.strictEqual(
+      Server.resolveApplicationLayers(overrideLayers, localLayers),
+      overrideLayers,
+    );
+    assert.strictEqual(
+      Server.selectServerEntryLayer({ applicationLayer: localLayers, layer: entryLayer }),
+      entryLayer,
+    );
+
+    const source = NodeFS.readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+    assert.match(
+      source,
+      /selectServerEntryLayer\(\s*yield\* buildServerLayer\(\{ config, ownership, invokedAs \}\)\s*\)/u,
+    );
+    assert.match(
+      source,
+      /resolveApplicationLayers\(\s*input\.applicationLayersOverride[\s\S]*?localApplicationLayers,?\s*\)/u,
+    );
+    yield* Effect.void;
   }),
 );

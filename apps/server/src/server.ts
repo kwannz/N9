@@ -740,6 +740,17 @@ const layerThreadPullRequestWorker = Layer.effectDiscard(
 
 const layerContextHubPruneWorker = ContextHubPruneWorker.layer;
 
+export const resolveApplicationLayers = <A, E, R>(
+  applicationLayersOverride: Layer.Layer<A, E, R> | undefined,
+  localApplicationLayers: Layer.Layer<A, E, R>,
+): Layer.Layer<A, E, R> =>
+  applicationLayersOverride === undefined ? localApplicationLayers : applicationLayersOverride;
+
+export const selectServerEntryLayer = <A, E, R, B, F, S>(built: {
+  readonly applicationLayer: Layer.Layer<A, E, R>;
+  readonly layer: Layer.Layer<B, F, S>;
+}): Layer.Layer<B, F, S> => built.layer;
+
 export const makeServerApplicationLayer = <A, E, R>(applicationLayers: Layer.Layer<A, E, R>) =>
   Layer.mergeAll(applicationLayers, layerContextHubPruneWorker);
 
@@ -1434,10 +1445,10 @@ export const buildServerLayer = Effect.fn("server.buildServerLayer")(function* (
     layerCloudDesiredLinkReconcile,
     HeapSnapshot.layer,
   );
-  const applicationLayers =
-    input.applicationLayersOverride === undefined
-      ? localApplicationLayers
-      : (input.applicationLayersOverride as unknown as typeof localApplicationLayers);
+  const applicationLayers = resolveApplicationLayers(
+    input.applicationLayersOverride as unknown as typeof localApplicationLayers | undefined,
+    localApplicationLayers,
+  );
   const layerServerApplication = makeServerApplicationLayer(applicationLayers);
   return {
     applicationLayer: layerServerApplication,
@@ -1474,7 +1485,7 @@ const layerMakeServer = Layer.unwrap(
     // Before fixPath: its login shell probe inherits PATH.
     yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
     yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
-    return (yield* buildServerLayer({ config, ownership, invokedAs })).layer;
+    return selectServerEntryLayer(yield* buildServerLayer({ config, ownership, invokedAs }));
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
 

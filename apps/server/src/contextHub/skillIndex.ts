@@ -39,10 +39,20 @@ const isPathAtOrInsideDirectory = (filePath: string, directory: string): boolean
   );
 };
 
-const unvisitedPathForEntry = (canonicalFolder: string, entryName: string): string => {
+const unvisitedPathForEntry = (canonicalFolder: string, entryName: string): string | null => {
   const lexicalPath = NodePath.join(canonicalFolder, entryName);
   const resolution = resolveLocalPathForScan(lexicalPath);
+  if (resolution.kind === "missing") return null;
   return resolution.kind === "denied" ? lexicalPath : resolution.path;
+};
+
+const recordUnvisitedPath = (
+  unvisitedPaths: Array<string>,
+  canonicalFolder: string,
+  entryName: string,
+): void => {
+  const path = unvisitedPathForEntry(canonicalFolder, entryName);
+  if (path !== null) unvisitedPaths.push(path);
 };
 
 const resolvedFallbackPath = (value: string): string =>
@@ -275,7 +285,7 @@ function collectSkillFiles(
   if (hasSkillFile) {
     for (const entry of entries) {
       if (entry.name === "SKILL.md") continue;
-      unvisitedPaths.push(unvisitedPathForEntry(canonicalFolder, entry.name));
+      recordUnvisitedPath(unvisitedPaths, canonicalFolder, entry.name);
     }
     const file = NodePath.join(canonicalFolder, "SKILL.md");
     const fileResolution = resolveLocalPathForScan(file);
@@ -320,14 +330,14 @@ function collectSkillFiles(
   }
   if (depth <= 0) {
     for (const entry of entries) {
-      unvisitedPaths.push(unvisitedPathForEntry(canonicalFolder, entry.name));
+      recordUnvisitedPath(unvisitedPaths, canonicalFolder, entry.name);
     }
     return { complete: true, rootUnreadable: false };
   }
   let complete = true;
   for (const entry of entries) {
     if (entry.name.startsWith(".")) {
-      unvisitedPaths.push(unvisitedPathForEntry(canonicalFolder, entry.name));
+      recordUnvisitedPath(unvisitedPaths, canonicalFolder, entry.name);
       continue;
     }
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
@@ -678,6 +688,36 @@ interface SkillRefreshGroup {
   readonly roomId: string;
   readonly ownerInstanceId: string;
   readonly origins: Map<string, SkillScanOriginState>;
+  readonly sources: Array<SkillRefreshSource>;
+}
+
+interface SkillSourceIdentity {
+  readonly version: 2;
+  readonly sourceKey: string;
+  readonly configuredRootDir: string;
+  readonly configuredDirectory: string;
+  readonly allowedRoot: string;
+  readonly directory: string;
+  readonly rootDir: string;
+}
+
+interface ParsedSkillSourceIdentity {
+  readonly kind: "current" | "legacy_json";
+  readonly sourceKey: string;
+  readonly configuredRootDir: string | null;
+  readonly configuredDirectory: string | null;
+  readonly allowedRoot: string;
+  readonly directory: string;
+}
+
+interface SkillRefreshSource {
+  readonly identity: string;
+  readonly payload: SkillSourceIdentity;
+  readonly sourceState: SkillScanSourceState;
+  readonly canonicalDirectory: string | null;
+  readonly allowedRoot: string | null;
+  readonly physicalRootDir: string;
+  readonly physicalDirectory: string;
 }
 
 const isFailureProtected = (state: SkillScanOriginState, sourcePath: string): boolean =>
@@ -688,23 +728,108 @@ const isFailureProtected = (state: SkillScanOriginState, sourcePath: string): bo
   );
 
 const isUnvisitedProtected = (state: SkillScanOriginState, sourcePath: string): boolean =>
-  [...state.unvisitedPaths].some((unvisited) => isPathAtOrInsideDirectory(sourcePath, unvisited));
+  [...state.unvisitedPaths].some(
+    (unvisited) =>
+      isPathAtOrInsideDirectory(sourcePath, unvisited) &&
+      ![...state.scannedPaths].some((scannedPath) =>
+        isPathAtOrInsideDirectory(scannedPath, unvisited),
+      ),
+  );
 
 const isProtectedRow = (state: SkillScanOriginState, sourcePath: string): boolean =>
   isFailureProtected(state, sourcePath) || isUnvisitedProtected(state, sourcePath);
 
-const sourceIdentityFor = (
+const physicalSourcePath = (value: string): string => {
+  const resolution = resolveLocalPathForScan(value);
+  return resolution.kind === "denied" ? `denied:${value}` : resolution.path;
+};
+
+const makeSourceIdentity = (
   source: SkillSourceRoot,
   roomId: string,
   ownerInstanceId: string,
-): string => {
-  const configuredRootDir = NodePath.resolve(source.rootDir ?? source.directory);
-  return JSON.stringify({
-    allowedRoot: configuredRootDir,
-    directory: NodePath.resolve(source.directory),
-    rootDir: configuredRootDir,
+): SkillSourceIdentity => {
+  const configuredRootDir = source.rootDir ?? source.directory;
+  const physicalRootDir = physicalSourcePath(configuredRootDir);
+  return {
+    version: 2,
     sourceKey: `${source.layer}\0${roomId}\0${ownerInstanceId}`,
-  });
+    configuredRootDir,
+    configuredDirectory: source.directory,
+    allowedRoot: physicalRootDir,
+    directory: physicalSourcePath(source.directory),
+    rootDir: physicalRootDir,
+  };
+};
+
+const parseSourceIdentity = (raw: string): ParsedSkillSourceIdentity | null => {
+  if (!raw.startsWith("{")) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  if (
+    typeof record.sourceKey !== "string" ||
+    typeof record.directory !== "string" ||
+    typeof record.allowedRoot !== "string" ||
+    typeof record.rootDir !== "string"
+  ) {
+    return null;
+  }
+  const configuredDirectory =
+    typeof record.configuredDirectory === "string" ? record.configuredDirectory : null;
+  const configuredRootDir =
+    typeof record.configuredRootDir === "string" ? record.configuredRootDir : null;
+  return {
+    kind: configuredDirectory !== null && configuredRootDir !== null ? "current" : "legacy_json",
+    sourceKey: record.sourceKey,
+    configuredRootDir,
+    configuredDirectory,
+    allowedRoot: record.allowedRoot,
+    directory: record.directory,
+  };
+};
+
+const sourceMatchesParsedIdentity = (
+  source: SkillRefreshSource,
+  parsed: ParsedSkillSourceIdentity,
+): boolean => {
+  if (source.payload.sourceKey !== parsed.sourceKey) return false;
+  if (parsed.kind === "current" && parsed.configuredDirectory !== null) {
+    return (
+      source.payload.configuredDirectory === parsed.configuredDirectory &&
+      source.payload.configuredRootDir === parsed.configuredRootDir
+    );
+  }
+  return (
+    source.payload.directory === parsed.directory ||
+    source.payload.allowedRoot === parsed.allowedRoot ||
+    source.payload.configuredDirectory === parsed.directory ||
+    source.payload.configuredRootDir === parsed.allowedRoot
+  );
+};
+
+const stateDecision = (
+  state: SkillScanOriginState,
+  sourcePath: string,
+  skillName: string,
+): "keep" | "delete" => {
+  if (state.skillsByPath.get(sourcePath)?.has(skillName) === true) return "keep";
+  if (isProtectedRow(state, sourcePath)) return "keep";
+  return "delete";
+};
+
+const sourceCoversLegacyRow = (source: SkillRefreshSource, sourcePath: string): boolean => {
+  if (source.sourceState !== "scanned" && source.sourceState !== "missing") return false;
+  const root = source.allowedRoot ?? source.physicalRootDir;
+  return (
+    isPathAtOrInsideDirectory(sourcePath, root) ||
+    isPathAtOrInsideDirectory(sourcePath, source.physicalDirectory)
+  );
 };
 
 export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(function* (
@@ -753,12 +878,23 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
         roomId,
         ownerInstanceId,
         origins: new Map(),
+        sources: [],
       };
       groups.set(groupKey, group);
     }
     const scanned = scanSkillDirectory(source);
     warnings.push(...scanned.warnings);
-    const sourceId = sourceIdentityFor(source, roomId, ownerInstanceId);
+    const identity = makeSourceIdentity(source, roomId, ownerInstanceId);
+    const sourceId = encodeUnknownJson(identity);
+    group.sources.push({
+      identity: sourceId,
+      payload: identity,
+      sourceState: scanned.sourceState,
+      canonicalDirectory: scanned.origin,
+      allowedRoot: scanned.root,
+      physicalRootDir: identity.allowedRoot,
+      physicalDirectory: identity.directory,
+    });
     if (scanned.origin === null) {
       if (scanned.sourceState === "missing" && !group.origins.has(sourceId)) {
         group.origins.set(sourceId, {
@@ -782,6 +918,7 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
       };
       group.origins.set(sourceId, originState);
     }
+
     if (scanned.root !== null) originState.allowedRoots.add(scanned.root);
     for (const failedPath of scanned.failedPaths) originState.failedPaths.add(failedPath);
     for (const scannedPath of scanned.scannedPaths) originState.scannedPaths.add(scannedPath);
@@ -853,35 +990,87 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
             const sourcePath = row.source_path;
             if (sourcePath === null) continue;
             const skillName = String(row.skill_name);
-            const rowOrigin = row.source_origin === null ? null : String(row.source_origin);
-            if (rowOrigin !== null) {
-              const state = group.origins.get(rowOrigin);
-              if (state === undefined) continue;
-              if (state.skillsByPath.get(sourcePath)?.has(skillName) === true) continue;
-              if (isProtectedRow(state, sourcePath)) continue;
-              yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
+            const rawOrigin = row.source_origin === null ? null : String(row.source_origin);
+            const parsedOrigin = rawOrigin === null ? null : parseSourceIdentity(rawOrigin);
+
+            if (parsedOrigin !== null) {
+              const exactState = group.origins.get(rawOrigin!);
+              if (exactState !== undefined) {
+                if (stateDecision(exactState, sourcePath, skillName) === "delete") {
+                  yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
+                }
+                continue;
+              }
+              const matchingSources = group.sources.filter((sourceInfo) =>
+                sourceMatchesParsedIdentity(sourceInfo, parsedOrigin),
+              );
+              if (matchingSources.length === 0) continue;
+              if (
+                matchingSources.some(
+                  (sourceInfo) =>
+                    sourceInfo.sourceState === "scanned" || sourceInfo.sourceState === "missing",
+                )
+              ) {
+                yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
+              }
               continue;
             }
+
+            if (rawOrigin !== null) {
+              const matchedSources = group.sources.filter(
+                (sourceInfo) =>
+                  sourceInfo.canonicalDirectory === rawOrigin ||
+                  sourceInfo.physicalDirectory === rawOrigin,
+              );
+              if (matchedSources.length > 0) {
+                let hasDecision = false;
+                let keep = false;
+                for (const sourceInfo of matchedSources) {
+                  const state = group.origins.get(sourceInfo.identity);
+                  if (state !== undefined) {
+                    hasDecision = true;
+                    if (stateDecision(state, sourcePath, skillName) === "keep") keep = true;
+                  } else if (sourceInfo.sourceState !== "missing") {
+                    hasDecision = true;
+                    keep = true;
+                  }
+                }
+                if (hasDecision) {
+                  if (!keep) yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
+                  continue;
+                }
+              }
+            }
+
             const coveringStates = activeStates.filter((state) =>
               [...state.scannedPaths].some((scannedPath) =>
                 isPathAtOrInsideDirectory(sourcePath, scannedPath),
               ),
             );
-            if (coveringStates.length === 0) continue;
-            if (activeStates.some((state) => isFailureProtected(state, sourcePath))) continue;
-            if (
-              activeStates.some(
-                (state) => state.skillsByPath.get(sourcePath)?.has(skillName) === true,
-              )
-            ) {
-              continue;
+            if (coveringStates.length === 0) {
+              if (
+                !group.sources.some((sourceInfo) => sourceCoversLegacyRow(sourceInfo, sourcePath))
+              ) {
+                continue;
+              }
+              if (activeStates.some((state) => isFailureProtected(state, sourcePath))) continue;
+              if (activeStates.some((state) => isUnvisitedProtected(state, sourcePath))) continue;
+            } else {
+              if (activeStates.some((state) => isFailureProtected(state, sourcePath))) continue;
+              if (
+                activeStates.some(
+                  (state) => state.skillsByPath.get(sourcePath)?.has(skillName) === true,
+                )
+              ) {
+                continue;
+              }
+              // Another origin's unvisited subtree must not keep a legacy row alive once a refreshed
+              // origin actually traversed its directory and did not find it or fail on it.
+              const actuallyTraversed = coveringStates.some(
+                (state) => !isUnvisitedProtected(state, sourcePath),
+              );
+              if (!actuallyTraversed) continue;
             }
-            // Another origin's unvisited subtree must not keep a legacy row alive once a refreshed
-            // origin actually traversed its directory and did not find it or fail on it.
-            const actuallyTraversed = coveringStates.some(
-              (state) => !isUnvisitedProtected(state, sourcePath),
-            );
-            if (!actuallyTraversed) continue;
             yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
           }
         }

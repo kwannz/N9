@@ -1382,4 +1382,134 @@ describe("fork migrations", () => {
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect("F020 normalizes legacy R5 path-style source_origin rows to NULL", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* F019_ContextHub;
+      yield* sql`ALTER TABLE context_hub_skills_index ADD COLUMN source_origin TEXT`;
+      const identity = `{"sourceKey":"role\\u0000room\\u0000rmi","directory":"/tmp/y","allowedRoot":"/tmp","rootDir":"/tmp"}`;
+      yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path, source_origin,
+            updated_at
+          ) VALUES
+            ('room-f020-origin', 'global', '', 'id-a', 'legacy-path', 'd', 'body', '[]', 4, '/tmp/x/SKILL.md', '/tmp/x', '2026-01-01T00:00:00.000Z'),
+            ('room-f020-origin', 'global', '', 'id-b', 'json-origin', 'd', 'body', '[]', 4, '/tmp/y/SKILL.md', ${identity}, '2026-01-01T00:00:00.000Z')
+        `;
+      yield* F020_ContextHubSkillExpiry;
+      const rows = yield* sql<{
+        readonly skill_name: string;
+        readonly source_origin: string | null;
+      }>`
+          SELECT skill_name, source_origin
+          FROM context_hub_skills_index
+          WHERE room_id = 'room-f020-origin'
+          ORDER BY skill_name
+        `;
+      assert.deepStrictEqual(
+        rows.map((row) => ({
+          skill_name: String(row.skill_name),
+          source_origin: row.source_origin === null ? null : String(row.source_origin),
+        })),
+        [
+          { skill_name: "json-origin", source_origin: identity },
+          { skill_name: "legacy-path", source_origin: null },
+        ],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("F020 backfill matches skill:session scopes case-sensitively", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* F019_ContextHub;
+      const now = "2026-03-01T00:00:00.000Z";
+      const future = "2999-01-01T00:00:00.000Z";
+      yield* sql`
+          INSERT INTO rooms (
+            room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+            runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+            metadata_version, paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-f020-case', 'Context Room', 'User', NULL, 'mentions', 8,
+            'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+            0, 0, 0, 0, NULL, ${now}, ${now}
+          )
+        `;
+      const upperContent = "---\nname: upper-skill\ndescription: d\n---\nupper body";
+      const lowerContent = "---\nname: lower-skill\ndescription: d\n---\nlower body";
+      const upperEntryId = Number(
+        (yield* sql<{ readonly id: number }>`
+              INSERT INTO context_hub_entries (
+                room_id, owner, scope, key, title, summary, content, sections_json,
+                char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+              ) VALUES (
+                'room-f020-case', 'rmi:case', 'SKILL:SESSION:rmi:case', 'upper-key', 'T', 'S',
+                ${upperContent}, '[]', ${upperContent.length}, 'rmi:case', NULL, ${future}, ${now}, ${now}
+              )
+              RETURNING id
+            `)[0]!.id,
+      );
+      const lowerEntryId = Number(
+        (yield* sql<{ readonly id: number }>`
+              INSERT INTO context_hub_entries (
+                room_id, owner, scope, key, title, summary, content, sections_json,
+                char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+              ) VALUES (
+                'room-f020-case', 'rmi:case', 'skill:session:rmi:case', 'lower-key', 'T', 'S',
+                ${lowerContent}, '[]', ${lowerContent.length}, 'rmi:case', NULL, ${future}, ${now}, ${now}
+              )
+              RETURNING id
+            `)[0]!.id,
+      );
+      yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path,
+            updated_at
+          ) VALUES
+            ('room-f020-case', 'session', 'rmi:case', 'id-upper', 'upper-skill',
+             'd', ${upperContent}, '[]', ${upperContent.length}, NULL, ${now}),
+            ('room-f020-case', 'session', 'rmi:case', 'id-lower', 'lower-skill',
+             'd', ${lowerContent}, '[]', ${lowerContent.length}, NULL, ${now})
+        `;
+      yield* F020_ContextHubSkillExpiry;
+      const rows = yield* sql<{
+        readonly skill_name: string;
+        readonly source_entry_id: number | null;
+      }>`
+          SELECT skill_name, source_entry_id
+          FROM context_hub_skills_index
+          WHERE room_id = 'room-f020-case'
+          ORDER BY skill_name
+        `;
+      assert.isAbove(upperEntryId, 0);
+      assert.deepStrictEqual(
+        rows.map((row) => ({
+          skill_name: String(row.skill_name),
+          source_entry_id: row.source_entry_id === null ? null : Number(row.source_entry_id),
+        })),
+        [
+          { skill_name: "lower-skill", source_entry_id: lowerEntryId },
+          { skill_name: "upper-skill", source_entry_id: null },
+        ],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });

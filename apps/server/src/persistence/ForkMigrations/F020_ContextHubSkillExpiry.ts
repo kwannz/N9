@@ -31,6 +31,20 @@ interface EntryRow {
 
 const SKILL_NAME_MAX_CHARS = 256;
 
+// R5 wrote the canonical directory path into source_origin; normalize that legacy format to NULL
+// so it follows the legacy cleanup path.
+const isSourceIdentityJson = (value: string): boolean => {
+  if (!value.startsWith("{")) return false;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed !== "object" || parsed === null) return false;
+    const record = parsed as Record<string, unknown>;
+    return typeof record.sourceKey === "string" && typeof record.directory === "string";
+  } catch {
+    return false;
+  }
+};
+
 const candidateKey = (roomId: string, owner: string, name: string): string =>
   `${roomId}\0${owner}\0${name}`;
 
@@ -106,6 +120,21 @@ export default Effect.gen(function* () {
     ON context_hub_skills_index (expires_at)
     WHERE expires_at IS NOT NULL
   `;
+
+  const legacyOriginRows = yield* sql<{ readonly id: number; readonly source_origin: string }>`
+    SELECT id, source_origin
+    FROM context_hub_skills_index
+    WHERE source_origin IS NOT NULL
+  `;
+  for (const legacyRow of legacyOriginRows) {
+    if (!isSourceIdentityJson(String(legacyRow.source_origin))) {
+      yield* sql`
+        UPDATE context_hub_skills_index
+        SET source_origin = NULL
+        WHERE id = ${legacyRow.id}
+      `;
+    }
+  }
 
   const nowRows = yield* sql<{ readonly now: string }>`
     SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AS now

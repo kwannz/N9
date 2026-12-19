@@ -148,6 +148,7 @@ type PhysicalPathResolution =
       readonly existed: boolean;
       readonly sawMissing: boolean;
       readonly sawNonDir: boolean;
+      readonly ascendedAfterMissing: boolean;
     }
   | { readonly kind: "missing"; readonly path: string }
   | { readonly kind: "loop"; readonly path: string }
@@ -156,6 +157,45 @@ type PhysicalPathResolution =
 
 const isUnreadableFsCode = (code: string | undefined): boolean =>
   code === "EACCES" || code === "EPERM" || code === "EIO";
+
+const isPathAtOrInside = (childPath: string, parentPath: string): boolean => {
+  const rel = NodePath.relative(parentPath, childPath);
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(rel))
+  );
+};
+
+const pendingComponents = (frames: ReadonlyArray<ResolutionFrame>): Array<string> => {
+  const pending: Array<string> = [];
+  for (let frameIndex = frames.length - 1; frameIndex >= 0; frameIndex--) {
+    const components = frames[frameIndex]!.components;
+    for (let index = components.length - 1; index >= 0; index--) {
+      const component = components[index]!;
+      if (typeof component === "string") pending.push(component);
+    }
+  }
+  return pending;
+};
+
+const lexicalFailurePath = (
+  base: string,
+  pending: ReadonlyArray<string>,
+  initialRoot: string,
+): string => {
+  let root = initialRoot;
+  let resolved = base;
+  for (const component of pending) {
+    if (component === "." || component === "") continue;
+    if (component === "..") {
+      resolved = parentPhysical(resolved, root);
+      continue;
+    }
+    const candidate = joinPhysical(resolved, component);
+    resolved = isUncOrNetworkPath(candidate) ? base : candidate;
+  }
+  return resolved;
+};
 
 /**
  * Continues physical component-by-component resolution for a diagnostic failure path (for example
@@ -167,6 +207,7 @@ const resolvePendingComponents = (
   base: string,
   pending: ReadonlyArray<string>,
   initialRoot: string,
+  clampFailedAncestor: boolean,
 ): string => {
   let root = initialRoot;
   let resolved = base;
@@ -208,6 +249,7 @@ const resolvePendingComponents = (
     }
     resolved = candidate;
   }
+  if (clampFailedAncestor && isPathAtOrInside(base, resolved)) return base;
   return resolved;
 };
 
@@ -236,18 +278,10 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
   let hops = 0;
   let sawMissing = false;
   let sawNonDir = false;
+  let ascendedAfterMissing = false;
 
-  const failurePathAt = (candidate: string): string => {
-    const pending: Array<string> = [];
-    for (let frameIndex = frames.length - 1; frameIndex >= 0; frameIndex--) {
-      const components = frames[frameIndex]!.components;
-      for (let index = components.length - 1; index >= 0; index--) {
-        const component = components[index]!;
-        if (typeof component === "string") pending.push(component);
-      }
-    }
-    return resolvePendingComponents(candidate, pending, root);
-  };
+  const failurePathAt = (candidate: string, clampFailedAncestor: boolean): string =>
+    resolvePendingComponents(candidate, pendingComponents(frames), root, clampFailedAncestor);
 
   while (true) {
     let next: PhysicalComponent | undefined;
@@ -261,6 +295,7 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
     const component = next;
     if (component === "." || component === "") continue;
     if (component === "..") {
+      if (sawMissing) ascendedAfterMissing = true;
       resolved = parentPhysical(resolved, root);
       if (isPathWithinRoot(existingPrefix, resolved)) {
         existingPrefix = resolved;
@@ -280,7 +315,7 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
         resolved = candidate;
         continue;
       }
-      const failurePath = failurePathAt(candidate);
+      const failurePath = failurePathAt(candidate, isUnreadableFsCode(lstatCode));
       if (lstatCode === "ELOOP") return { kind: "loop", path: failurePath };
       if (isUnreadableFsCode(lstatCode)) {
         return { kind: "unreadable", path: failurePath };
@@ -288,16 +323,12 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
       return { kind: "denied" };
     }
     if (lstat.isSymbolicLink()) {
-      const failurePath = failurePathAt(candidate);
-      if (frames.some((frame) => frame.symlinkPath === candidate) || hops >= MAX_SYMLINK_HOPS) {
-        return { kind: "loop", path: failurePath };
-      }
-      hops += 1;
       let linkTarget: string;
       try {
         linkTarget = NodeFS.readlinkSync(candidate);
       } catch (readlinkErr) {
         const readlinkCode = getErrnoCode(readlinkErr);
+        const failurePath = lexicalFailurePath(candidate, pendingComponents(frames), root);
         if (readlinkCode === "ENOENT") return { kind: "missing", path: failurePath };
         if (readlinkCode === "ELOOP") return { kind: "loop", path: failurePath };
         if (isUnreadableFsCode(readlinkCode)) {
@@ -310,6 +341,10 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
         ? linkTarget
         : joinPhysical(resolved, linkTarget);
       if (isUncOrNetworkPath(resolvedTarget)) return { kind: "denied" };
+      if (frames.some((frame) => frame.symlinkPath === candidate) || hops >= MAX_SYMLINK_HOPS) {
+        return { kind: "loop", path: failurePathAt(candidate, false) };
+      }
+      hops += 1;
       const targetParts = splitAbsolutePath(linkTarget);
       const targetFrame: Array<PhysicalComponent> = [];
       // A trailing slash in a symlink target requires the resolved target to be a directory even
@@ -346,12 +381,11 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
       canonical = appendMissingSuffix(canonicalPrefix, resolved.slice(existingPrefix.length));
     } catch (nativeErr) {
       const nativeCode = getErrnoCode(nativeErr);
-      if (nativeCode !== "ENOENT") {
-        if (isUnreadableFsCode(nativeCode)) {
-          return { kind: "unreadable", path: resolved };
-        }
-        return { kind: "denied" };
+      if (nativeCode === "ENOENT" || nativeCode === "ENOTDIR") {
+        return { kind: "missing", path: resolved };
       }
+      if (isUnreadableFsCode(nativeCode)) return { kind: "unreadable", path: resolved };
+      return { kind: "denied" };
     }
   }
   if (isUncOrNetworkPath(canonical)) return { kind: "denied" };
@@ -361,12 +395,18 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
     existed: existingPrefix === resolved,
     sawMissing,
     sawNonDir,
+    ascendedAfterMissing,
   };
 };
 
 const canonicalizeWithExistingAncestor = (targetPath: string): string | null => {
   const resolved = resolvePhysicalPath(targetPath);
-  return resolved.kind === "resolved" && !isUncOrNetworkPath(resolved.path) ? resolved.path : null;
+  return resolved.kind === "resolved" &&
+    !resolved.sawNonDir &&
+    !(resolved.sawMissing && resolved.ascendedAfterMissing) &&
+    !isUncOrNetworkPath(resolved.path)
+    ? resolved.path
+    : null;
 };
 
 /** Host-FS canonical containment check (symlinks and `..` resolved in filesystem order). */

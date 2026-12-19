@@ -80,6 +80,23 @@ describe("ThreadAccessPolicyPort isRealPathWithinRoot network guard", () => {
     },
   );
 
+  it.skipIf(!symlinksSupported)(
+    "rejects a symlink to a UNC path with appended components without probing children",
+    () => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-network-order-"));
+      try {
+        const allowed = NodePath.join(directory, "allowed");
+        NodeFS.mkdirSync(allowed);
+        const rootLink = NodePath.join(allowed, "root-link");
+        NodeFS.symlinkSync("//attacker/share/root", rootLink, "file");
+        expect(isRealPathWithinRoot(NodePath.join(rootLink, "leak.png"), allowed)).toBe(false);
+        expect(canonicalizeExistingLocalPath(NodePath.join(rootLink, "leak.png"))).toBe(null);
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("canonicalizes existing local paths and fails closed on missing or UNC symlink paths", () => {
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-canonical-"));
     try {
@@ -267,4 +284,81 @@ describe("ThreadAccessPolicyPort symlink edges", () => {
       }
     },
   );
+
+  it.skipIf(!symlinksSupported)(
+    "rejects containment for paths that traverse a non-directory",
+    () => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-containment-"));
+      try {
+        const root = NodePath.join(directory, "root");
+        const sub = NodePath.join(root, "sub");
+        const outside = NodePath.join(root, "outside");
+        NodeFS.mkdirSync(sub, { recursive: true });
+        NodeFS.mkdirSync(outside, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(sub, "file.txt"), "");
+        NodeFS.writeFileSync(NodePath.join(outside, "page.html"), "<p></p>");
+        const linkFile = NodePath.join(root, "linkFile");
+        NodeFS.symlinkSync("sub/file.txt", linkFile, "file");
+        const candidate = `${root}/linkFile/../../outside/page.html`;
+        expect(isRealPathWithinRoot(candidate, root)).toBe(false);
+        expect(canonicalizeExistingLocalPath(candidate)).toBe(null);
+        expect(resolveExistingLocalPath(candidate)).toEqual({ kind: "missing" });
+        expect(resolveLocalPathForScan(linkFile).kind).toBe("found");
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe("ThreadAccessPolicyPort EACCES pending resolution", () => {
+  it.skipIf(!symlinksSupported || (process.getuid?.() ?? 1) === 0)(
+    "does not ascend above the failed component",
+    () => {
+      const directory = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-eacces-pending-")),
+      );
+      try {
+        const skills = NodePath.join(directory, "skills");
+        const priv = NodePath.join(skills, "private");
+        const sub = NodePath.join(priv, "sub");
+        const victim = NodePath.join(skills, "victim");
+        NodeFS.mkdirSync(sub, { recursive: true });
+        NodeFS.mkdirSync(victim, { recursive: true });
+        NodeFS.symlinkSync("private/sub/../..", NodePath.join(skills, "bad"));
+        NodeFS.chmodSync(priv, 0o000);
+        try {
+          const result = resolveLocalPathForScan(NodePath.join(skills, "bad"));
+          expect(result).toEqual({ kind: "unreadable", path: sub });
+        } finally {
+          NodeFS.chmodSync(priv, 0o755);
+        }
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("does not treat a TOCTOU ENOENT during canonicalization as resolved", () => {
+    const directory = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-toctou-")),
+    );
+    try {
+      const file = NodePath.join(directory, "file.txt");
+      NodeFS.writeFileSync(file, "");
+      const realpathNative = vi.spyOn(NodeFS.realpathSync, "native").mockImplementation(() => {
+        throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      });
+      try {
+        expect(isRealPathWithinRoot(file, directory)).toBe(false);
+        expect(canonicalizeExistingLocalPath(file)).toBe(null);
+        expect(resolveExistingLocalPath(file)).toEqual({ kind: "missing" });
+        expect(resolveLocalPathForScan(file)).toEqual({ kind: "missing", path: file });
+      } finally {
+        realpathNative.mockRestore();
+      }
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });
