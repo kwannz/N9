@@ -239,6 +239,10 @@ export function GatewayAccountCard({
         return gt`Couldn't reach ${{ label }}. Check the network and the gateway address, then try again.`;
       case "unsupported":
         return gt`${{ label }} doesn't offer browser sign-in yet. Sign in with your password instead.`;
+      case "captcha_required":
+        return gt`${{ label }} needs a human check for password sign-in. Use browser sign-in instead.`;
+      case "account_disabled":
+        return gt`${{ label }} has frozen or disabled this account.`;
       default:
         return gt`${{ label }} sign-in failed. Try again later.`;
     }
@@ -274,6 +278,8 @@ export function GatewayAccountCard({
       const reason = failureReason(result.cause);
       // A stale temp token cannot be retried; start over from the password step.
       if (reason !== "invalid_totp") setTempToken(null);
+      // The gateway's own page passes the human check, so the browser sign-in comes back.
+      if (reason === "captcha_required") setPasswordForm(false);
       setTotpCode("");
       setError(errorText(reason));
       return;

@@ -156,6 +156,10 @@ export function GatewayAccountSection({
           return gt`${{ label }} couldn’t finish signing in. Try again.`;
         case "unsupported":
           return gt`${{ label }} doesn't offer browser sign-in yet. Sign in with your password instead.`;
+        case "captcha_required":
+          return gt`${{ label }} needs a human check for password sign-in. Use browser sign-in instead.`;
+        case "account_disabled":
+          return gt`${{ label }} has frozen or disabled this account.`;
       }
     }
     return failure instanceof Error
@@ -200,6 +204,9 @@ export function GatewayAccountSection({
         setTempToken(null);
         setTotpCode("");
       }
+      // The gateway's own page passes the human check, so the browser sign-in comes back.
+      if (isNoexpLoginError(failure) && failure.reason === "captcha_required")
+        setPasswordForm(false);
       setMessage({ text: failureText(failure, false), error: true });
     }
   }

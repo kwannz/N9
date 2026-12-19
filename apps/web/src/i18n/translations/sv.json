@@ -24198,5 +24198,10 @@
     "Ditt ",
     ["label"],
     "-saldo är lågt. Fyll på för att fortsätta använda dess modeller."
-  ]
+  ],
+  "dc384c0bc9d6f0c6": [
+    ["label"],
+    " kräver en mänsklig kontroll för inloggning med lösenord. Logga in i webbläsaren i stället."
+  ],
+  "c8fc16dc1208da7e": [["label"], " har fryst eller inaktiverat det här kontot."]
 }

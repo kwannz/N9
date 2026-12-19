@@ -129,8 +129,18 @@ const fromSub2api = (session: typeof Sub2apiSession.Type): GatewaySession => ({
   ...(session.refresh_token === undefined ? {} : { refreshToken: session.refresh_token }),
   ...(session.user?.email === undefined ? {} : { email: session.user.email }),
 });
-/** 控制面开了 TOTP 时缺码/错码的 `data.reason`；没有临时令牌，第二步带同一组口令加 `totp_code` 重登。 */
-const TOTP_REASONS = { TOTP_REQUIRED: "invalid_totp", TOTP_INVALID: "invalid_totp" } as const;
+/**
+ * 控制面登录的 `data.reason` 归类：TOTP 缺码/错码走第二步（没有临时令牌，带同一组口令加 `totp_code` 重登）；
+ * 人机校验失败（`TURNSTILE_REQUIRED=true` 时 N9 交不出令牌）与账号冻结都不是口令错误。
+ */
+const LOGIN_REASONS = {
+  TOTP_REQUIRED: "invalid_totp",
+  TOTP_INVALID: "invalid_totp",
+  TURNSTILE_FAILED: "captcha_required",
+  ACCOUNT_DISABLED: "account_disabled",
+} as const satisfies Readonly<Record<string, GatewayLoginFailureReason>>;
+/** 公开设置读到后才开了人机校验：注册同样交给网关自己的页面。 */
+const CAPTCHA_SIGN_UP_REASONS = { TURNSTILE_FAILED: "register_unavailable" } as const;
 /** Device authorization (`/api/v1/auth/device/*`); both gateways answer 404 until it ships. */
 const DeviceCode = Schema.Struct({
   device_code: Schema.String,
@@ -745,7 +755,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
           session_mode: "bearer",
           ...(totpCode === undefined ? {} : { totp_code: totpCode }),
         },
-        reasons: TOTP_REASONS,
+        reasons: LOGIN_REASONS,
       },
       "invalid_credentials",
     ).pipe(Effect.result);
@@ -921,6 +931,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     const sent = yield* call(targetOf(input), SentVerifyCode, "/api/v1/auth/send-verify-code", {
       method: "POST",
       body: { email: input.email },
+      reasons: CAPTCHA_SIGN_UP_REASONS,
     });
     return { countdownSeconds: Math.max(0, Math.round(sent.countdown ?? 60)) };
   });
@@ -939,6 +950,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
           yield* call(target, BearerSession, "/api/v1/auth/register", {
             method: "POST",
             body: { ...body, session_mode: "bearer" },
+            reasons: CAPTCHA_SIGN_UP_REASONS,
           }),
         )
       : fromSub2api(

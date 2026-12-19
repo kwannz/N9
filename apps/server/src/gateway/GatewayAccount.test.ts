@@ -273,6 +273,8 @@ const fakeBerserk = (
     readonly failCreate?: boolean;
     readonly failDelete?: boolean;
     readonly device?: "approve" | "deny" | "foreign-page";
+    /** `auth.rs` login refusals ahead of the password check (`turnstile.rs`, frozen account). */
+    readonly loginRefusal?: { readonly status: number; readonly reason: string };
     readonly usage?: (apiKey: string) => Response;
   } = {},
 ) => {
@@ -343,6 +345,10 @@ const fakeBerserk = (
         userExists = true;
         return session();
       case "POST /api/v1/auth/login": {
+        if (options.loginRefusal) {
+          const { status, reason } = options.loginRefusal;
+          return apiError(status, reason, "人机校验失败，请重试");
+        }
         if (!userExists || body.password !== PASSWORD) {
           return apiError(401, "INVALID_CREDENTIALS", "邮箱或密码错误");
         }
@@ -840,6 +846,30 @@ describe("GatewayAccount", () => {
       assert.deepEqual(enabledIds(settings.providerInstances), []);
       assert.equal(gateway.created(), 0);
     }),
+  );
+
+  it.effect(
+    "only a wrong password reads as one: captcha and frozen accounts say what they are",
+    () =>
+      Effect.gen(function* () {
+        // `turnstile.rs` 400 TURNSTILE_FAILED (N9 sends no token), `auth.rs` 403 ACCOUNT_DISABLED / 401 INVALID_CREDENTIALS.
+        const table = [
+          [{ status: 400, reason: "TURNSTILE_FAILED" }, "captcha_required"],
+          [{ status: 403, reason: "ACCOUNT_DISABLED" }, "account_disabled"],
+          [{ status: 401, reason: "INVALID_CREDENTIALS" }, "invalid_credentials"],
+          [{ status: 400, reason: "BAD_SESSION_MODE" }, "invalid_credentials"],
+        ] as const;
+        assert.isAbove(table.length, 0);
+        for (const [loginRefusal, expected] of table) {
+          const gateway = fakeBerserk({ loginRefusal });
+          const { result, settings } = yield* run(gateway, (account) =>
+            Effect.flip(account.login(input())),
+          );
+          assert.equal(result._tag === "NoexpLoginError" && result.reason, expected);
+          assert.deepEqual(enabledIds(settings.providerInstances), []);
+          assert.equal(gateway.created(), 0);
+        }
+      }),
   );
 
   it.effect("a browser sign-in polls until approved, configures the account, then is spent", () =>

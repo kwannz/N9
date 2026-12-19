@@ -24359,5 +24359,10 @@
     "Seu saldo no ",
     ["label"],
     " está baixo. Recarregue para continuar usando os modelos."
-  ]
+  ],
+  "dc384c0bc9d6f0c6": [
+    ["label"],
+    " exige uma verificação humana para entrar com senha. Entre pelo navegador."
+  ],
+  "c8fc16dc1208da7e": [["label"], " congelou ou desativou esta conta."]
 }

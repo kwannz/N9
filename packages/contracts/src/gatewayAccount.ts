@@ -249,6 +249,10 @@ export const GatewayLoginFailureReason = Schema.Literals([
   "unsupported",
   /** Sign-up needs a captcha or is closed; clients send the user to the gateway's own page. */
   "register_unavailable",
+  /** Password sign-in failed a human check (e.g. Turnstile) N9 cannot pass; clients point to browser sign-in. */
+  "captcha_required",
+  /** The gateway froze or disabled the account; the password was right. */
+  "account_disabled",
 ]);
 export type GatewayLoginFailureReason = typeof GatewayLoginFailureReason.Type;
 

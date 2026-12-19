@@ -15486,5 +15486,10 @@
     " jest niskie. Doładuj je, aby dalej korzystać z modeli ",
     ["label"],
     "."
-  ]
+  ],
+  "dc384c0bc9d6f0c6": [
+    ["label"],
+    " wymaga weryfikacji, że jesteś człowiekiem, przy logowaniu hasłem. Zaloguj się w przeglądarce."
+  ],
+  "c8fc16dc1208da7e": [["label"], " zablokował lub wyłączył to konto."]
 }

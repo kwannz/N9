@@ -104,6 +104,12 @@ export function GatewayAccountSection(props: {
         return m(
           msg`${{ label }} doesn't offer browser sign-in yet. Sign in with your password instead.`,
         );
+      if (failure.reason === "captcha_required")
+        return m(
+          msg`${{ label }} needs a human check for password sign-in. Use browser sign-in instead.`,
+        );
+      if (failure.reason === "account_disabled")
+        return m(msg`${{ label }} has frozen or disabled this account.`);
       return m(msg`${{ label }} couldn’t finish signing in. Try again.`);
     }
     return failure instanceof Error

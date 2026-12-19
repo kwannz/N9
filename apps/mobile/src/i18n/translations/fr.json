@@ -14425,5 +14425,10 @@
     " est faible. Rechargez-le pour continuer à utiliser les modèles ",
     ["label"],
     "."
-  ]
+  ],
+  "dc384c0bc9d6f0c6": [
+    ["label"],
+    " exige une vérification humaine pour la connexion par mot de passe. Connectez-vous plutôt dans le navigateur."
+  ],
+  "c8fc16dc1208da7e": [["label"], " a gelé ou désactivé ce compte."]
 }

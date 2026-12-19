@@ -14418,5 +14418,10 @@
     "-Guthaben ist niedrig. Lade es auf, um die ",
     ["label"],
     "-Modelle weiter zu nutzen."
-  ]
+  ],
+  "dc384c0bc9d6f0c6": [
+    ["label"],
+    " verlangt bei der Anmeldung mit Passwort eine Prüfung, ob du ein Mensch bist. Melde dich stattdessen im Browser an."
+  ],
+  "c8fc16dc1208da7e": [["label"], " hat dieses Konto gesperrt oder deaktiviert."]
 }
