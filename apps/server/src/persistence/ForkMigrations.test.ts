@@ -16,6 +16,7 @@ import F011_RoomFoldersAdminBots from "./ForkMigrations/F011_RoomFoldersAdminBot
 import F016_BotTemplates from "./ForkMigrations/F016_BotTemplates.ts";
 import F019_ContextHub from "./ForkMigrations/F019_ContextHub.ts";
 import F020_ContextHubSkillExpiry from "./ForkMigrations/F020_ContextHubSkillExpiry.ts";
+import F021_ContextHubSkillSources from "./ForkMigrations/F021_ContextHubSkillSources.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -99,6 +100,7 @@ describe("fork migrations", () => {
         [18, "F018_RoomRoundsWave1"],
         [19, "F019_ContextHub"],
         [20, "F020_ContextHubSkillExpiry"],
+        [21, "F021_ContextHubSkillSources"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -260,6 +262,7 @@ describe("fork migrations", () => {
         [18, "F018_RoomRoundsWave1"],
         [19, "F019_ContextHub"],
         [20, "F020_ContextHubSkillExpiry"],
+        [21, "F021_ContextHubSkillSources"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -350,6 +353,7 @@ describe("fork migrations", () => {
         [18, "F018_RoomRoundsWave1"],
         [19, "F019_ContextHub"],
         [20, "F020_ContextHubSkillExpiry"],
+        [21, "F021_ContextHubSkillSources"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -1511,5 +1515,118 @@ describe("fork migrations", () => {
         ],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+  it.effect(
+    "F021 upgrades an existing R7 ledger missing skill source tables and cascades room deletion",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 21`;
+        yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_sources_room_delete`;
+        yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_source_paths_room_delete`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skill_source_paths`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skill_sources`;
+        assert.isTrue(yield* hasPendingForkMigrations());
+        yield* runMigrations();
+        assert.isFalse(yield* hasPendingForkMigrations());
+
+        const tables = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'table' AND name LIKE 'context_hub_skill_source%'
+          ORDER BY name
+        `;
+        assert.deepStrictEqual(
+          tables.map((table) => String(table.name)),
+          ["context_hub_skill_source_paths", "context_hub_skill_sources"],
+        );
+        const triggers = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'trigger' AND name IN (
+            'context_hub_skill_sources_room_delete',
+            'context_hub_skill_source_paths_room_delete'
+          )
+          ORDER BY name
+        `;
+        assert.deepStrictEqual(
+          triggers.map((trigger) => String(trigger.name)),
+          ["context_hub_skill_source_paths_room_delete", "context_hub_skill_sources_room_delete"],
+        );
+
+        const now = "2026-03-01T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO rooms (
+            room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+            runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+            metadata_version, paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-f021', 'Context Room', 'User', NULL, 'mentions', 8,
+            'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+            0, 0, 0, 0, NULL, ${now}, ${now}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_skill_sources (
+            source_layer, room_id, owner_instance_id,
+            configured_root_dir, configured_directory,
+            physical_root_dir, physical_directory
+          ) VALUES (
+            'role', 'room-f021', 'rmi:f021', '/tmp/root', '/tmp/root/skills', '/tmp/root', '/tmp/root/skills'
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_skill_source_paths (
+            source_layer, room_id, owner_instance_id,
+            configured_root_dir, configured_directory, source_path
+          ) VALUES (
+            'role', 'room-f021', 'rmi:f021', '/tmp/root', '/tmp/root/skills', '/tmp/root/skills/SKILL.md'
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_skill_sources (
+            source_layer, room_id, owner_instance_id,
+            configured_root_dir, configured_directory,
+            physical_root_dir, physical_directory
+          ) VALUES (
+            'global', '', '', '/tmp/global', '/tmp/global/skills', '/tmp/global', '/tmp/global/skills'
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_skill_source_paths (
+            source_layer, room_id, owner_instance_id,
+            configured_root_dir, configured_directory, source_path
+          ) VALUES (
+            'global', '', '', '/tmp/global', '/tmp/global/skills', '/tmp/global/skills/SKILL.md'
+          )
+        `;
+        yield* F021_ContextHubSkillSources;
+        yield* F021_ContextHubSkillSources;
+        const remaining = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_skill_sources
+          WHERE source_layer = 'role' AND room_id = 'room-f021' AND owner_instance_id = 'rmi:f021'
+          AND physical_root_dir = '/tmp/root' AND physical_directory = '/tmp/root/skills'
+        `;
+        assert.strictEqual(Number(remaining[0]?.count), 1);
+        yield* sql`DELETE FROM rooms WHERE room_id = 'room-f021'`;
+        const roomSources = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_skill_sources
+          WHERE source_layer = 'role' AND room_id = 'room-f021' AND owner_instance_id = 'rmi:f021'
+          AND physical_root_dir = '/tmp/root' AND physical_directory = '/tmp/root/skills'
+        `;
+        const roomPaths = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_skill_source_paths
+          WHERE source_layer = 'role' AND room_id = 'room-f021' AND owner_instance_id = 'rmi:f021'
+          AND source_path = '/tmp/root/skills/SKILL.md'
+        `;
+        const globalSources = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_skill_sources
+          WHERE source_layer = 'global' AND room_id = '' AND owner_instance_id = ''
+          AND physical_root_dir = '/tmp/global' AND physical_directory = '/tmp/global/skills'
+        `;
+        assert.strictEqual(Number(roomSources[0]?.count), 0);
+        assert.strictEqual(Number(roomPaths[0]?.count), 0);
+        assert.strictEqual(Number(globalSources[0]?.count), 1);
+        assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

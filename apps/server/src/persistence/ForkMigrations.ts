@@ -24,6 +24,7 @@ import F017_RoomMemberInstancesAndZeroFolder from "./ForkMigrations/F017_RoomMem
 import F018_RoomRoundsWave1 from "./ForkMigrations/F018_RoomRoundsWave1.ts";
 import F019_ContextHub from "./ForkMigrations/F019_ContextHub.ts";
 import F020_ContextHubSkillExpiry from "./ForkMigrations/F020_ContextHubSkillExpiry.ts";
+import F021_ContextHubSkillSources from "./ForkMigrations/F021_ContextHubSkillSources.ts";
 
 import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
 
@@ -58,6 +59,7 @@ const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F018_RoomRoundsWave1", F018_RoomRoundsWave1],
   ["F019_ContextHub", F019_ContextHub],
   ["F020_ContextHubSkillExpiry", F020_ContextHubSkillExpiry],
+  ["F021_ContextHubSkillSources", F021_ContextHubSkillSources],
 ];
 
 const forkMigrationId = (name: string): number => {

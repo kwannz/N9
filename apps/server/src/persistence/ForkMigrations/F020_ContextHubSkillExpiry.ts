@@ -1,5 +1,5 @@
 // 职责：为 R1 的 F019 skill 索引表补充 TTL、来源条目与扫描来源列、部分索引，记录配置源物理根历史，并回填/清理既有行。
-// 边界：只升级 context_hub_skills_index 与 context_hub_skill_sources；不修改 F001–F019 的建表定义，重复执行保持幂等。
+// 边界：只升级 context_hub_skills_index 与 context_hub_skill_source*；不修改 F001–F019 的建表定义，重复执行保持幂等。
 // 不变量：仅 source_path 为空的 session skill 行按 room/owner/content 与新旧解析名称绑定到 live entry；悬空或错配引用被清空。
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -137,6 +137,24 @@ export default Effect.gen(function* () {
         configured_directory,
         physical_root_dir,
         physical_directory
+      )
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS context_hub_skill_source_paths (
+      source_layer TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      owner_instance_id TEXT NOT NULL,
+      configured_root_dir TEXT NOT NULL,
+      configured_directory TEXT NOT NULL,
+      source_path TEXT NOT NULL,
+      PRIMARY KEY (
+        source_layer,
+        room_id,
+        owner_instance_id,
+        configured_root_dir,
+        configured_directory,
+        source_path
       )
     )
   `;
