@@ -394,3 +394,15 @@ export function staleGatewayKeyIds(
     ),
   ];
 }
+
+/**
+ * `KEY_LIMIT` 时腾位置删的那把：本机同名旧钥里 id 最小（最早建）的；没有同名钥就不删任何钥。
+ * 与 `staleGatewayKeyIds` 同一判定（只认本机名字），用户在别处建的密钥一律不碰。
+ */
+export function oldestGatewayKeyId(
+  keys: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+  name: string,
+): number | undefined {
+  const ids = staleGatewayKeyIds(keys, name, Number.NaN);
+  return ids.length === 0 ? undefined : Math.min(...ids);
+}

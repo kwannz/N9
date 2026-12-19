@@ -27,7 +27,7 @@ Once you are signed in, the bottom-left corner of the sidebar shows your Berserk
 
 ## Out of balance
 
-When Berserk answers a turn with HTTP 402 (not enough balance, including the reservation for a request without `max_tokens`), N9 opens the purchase page once and the error banner keeps a **Top up** button. Top up, then retry the turn.
+When Berserk answers a turn with HTTP 402 (not enough balance, including the reservation for a request without `max_tokens`), N9 opens the purchase page once and the error banner keeps a **Top up** button. In the mobile app, a card above the composer does the same. Top up, then retry the turn.
 
 ## Custom models
 
@@ -39,9 +39,10 @@ The **Berserk account** card lists the model ids of each group. If Berserk offer
 
 ## Good to know
 
+- **Update every app together**: The Berserk sign-in, status, and sign-out calls between N9 apps and the N9 server were renamed with this version (`server.noexp*` to `server.gateway*`). A mobile app or server from before the rename can't manage the Berserk account on the other side; update both.
 - **Per environment**: Sign-in configures the environment you are looking at. Sign in again on each host you want to use Berserk from.
 - **Your password isn't stored**: N9 uses it once to sign in, then signs the session out. With two-step verification on, N9 asks for the 6-digit code and signs in once more with it.
-- **One key per device, rotated on every sign-in**: Berserk stores only a hash of each key and never shows it again, so each sign-in creates a fresh key named `N9 · <this computer's name>` and then deletes the older keys with that name. Keys you created yourself are never touched. The new key is kept only in N9's secret store, never in plain settings.
+- **One key per device, rotated on every sign-in**: Berserk stores only a hash of each key and never shows it again, so each sign-in creates a fresh key named `N9 · <this computer's name>`, saves it, and only then deletes the older keys with that name. If your account is at Berserk's 50-key limit, N9 first deletes the oldest key with that name to make room. Keys you created yourself are never touched, so with 50 of your own keys sign-in fails until you delete one. The new key is kept only in N9's secret store, never in plain settings: if the secret store can't save it, sign-in fails, nothing is written, and the new key is revoked.
 - **Gateway address**: The card is filled in with Berserk's usual address. If Berserk gives you another one, edit it before signing in.
 - **Other tools**: Berserk speaks the OpenAI Chat Completions format, so you can also point OpenAI-compatible clients at `https://api.berserkapi.com:20898/v1` with your key. It has no Anthropic Messages or OpenAI Responses endpoint.
 - **Your prompts go through Berserk**: Requests from Berserk instances are sent to Berserk's gateway, which forwards them to the model provider.

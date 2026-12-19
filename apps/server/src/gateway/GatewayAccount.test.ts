@@ -10,19 +10,26 @@ import {
 } from "@n9tools/contracts";
 import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 import * as NodeOS from "node:os";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GatewayAccount from "./GatewayAccount.ts";
 import {
   buildGatewayInstances,
   gatewayKeyName,
   keyPlatformOf,
+  oldestGatewayKeyId,
   staleGatewayKeyIds,
   mergeGatewayCustomModels,
   mergeGatewayInstance,
@@ -179,6 +186,32 @@ describe("key rotation rules", () => {
     assert.deepEqual(staleGatewayKeyIds([{ id: 3, name: KEY_NAME }], KEY_NAME, 4), [3]);
   });
 
+  it("frees at the key limit only this device's oldest key", () => {
+    fc.assert(
+      fc.property(fc.uniqueArray(keyArb, { selector: (key) => key.id, maxLength: 50 }), (keys) => {
+        const oldest = oldestGatewayKeyId(keys, KEY_NAME);
+        const mine = keys.filter((key) => key.name === KEY_NAME).map((key) => key.id);
+        if (mine.length === 0) return assert.isUndefined(oldest);
+        assert.equal(oldest, Math.min(...mine));
+        assert.isTrue(keys.some((key) => key.id === oldest && key.name === KEY_NAME));
+      }),
+      { numRuns: 300 },
+    );
+    // Witnesses: the oldest of two own keys, and none when every key is the user's own.
+    assert.equal(
+      oldestGatewayKeyId(
+        [
+          { id: 9, name: KEY_NAME },
+          { id: 4, name: KEY_NAME },
+          { id: 2, name: "mine" },
+        ],
+        KEY_NAME,
+      ),
+      4,
+    );
+    assert.isUndefined(oldestGatewayKeyId([{ id: 2, name: "mine" }], KEY_NAME));
+  });
+
   it("names keys per device, within the column limit and without control characters", () => {
     fc.assert(
       fc.property(fc.string({ maxLength: 300 }), (host) => {
@@ -292,9 +325,9 @@ const fakeBerserk = (
         if (extension === undefined) break;
         return json({
           registration_enabled: true,
-          email_verify_enabled: extension.emailVerify ?? false,
-          invitation_code_enabled: false,
-          turnstile_enabled: extension.captcha ?? false,
+          email_verification_required: extension.emailVerify ?? false,
+          turnstile_site_key: extension.captcha ? "0x4AAAA-site-key" : null,
+          turnstile_required: extension.captcha ?? false,
         });
       }
       case "POST /api/v1/auth/send-verify-code":
@@ -675,19 +708,124 @@ describe("GatewayAccount", () => {
     }),
   );
 
-  it.effect("at the 50-key limit the old key stays and nothing is written", () =>
+  it.effect("at the 50-key limit frees this device's oldest key, never the user's own", () =>
     Effect.gen(function* () {
-      const gateway = fakeBerserk({
-        existingKeys: [{ name: KEY_NAME }, ...Array.from({ length: 49 }, () => ({ name: "mine" }))],
-      });
-      const { result, settings } = yield* run(gateway, (account) =>
-        Effect.flip(account.login(input())),
+      // Sampled (seeded) rather than fc.assert: each case runs as an Effect under it.effect.
+      const cases = fc.sample(
+        fc.array(fc.constantFrom(KEY_NAME, "mine", "N9 · other-host"), {
+          minLength: 45,
+          maxLength: 50,
+        }),
+        { numRuns: 80, seed: 20261219 },
       );
-      assert.equal(result._tag === "GatewayLoginError" && result.reason, "gateway_error");
-      assert.equal(gateway.keys().length, 50);
-      assert.isTrue(gateway.keys().some((key) => key.name === KEY_NAME));
-      assert.deepEqual(enabledIds(settings.providerInstances), []);
+      let freedAtLimit = 0;
+      let refused = 0;
+      for (const names of [
+        ...cases,
+        [KEY_NAME, ...Array.from({ length: 49 }, () => "mine")],
+        Array.from({ length: 50 }, () => "mine"),
+      ]) {
+        const gateway = fakeBerserk({ existingKeys: names.map((name) => ({ name })) });
+        const before = gateway.keys().map((key) => ({ ...key }));
+        const { result, settings } = yield* run(gateway, (account) =>
+          Effect.result(account.login(input())),
+        );
+        const after = new Set(gateway.keys().map((key) => key.id));
+        const deleted = before.filter((key) => !after.has(key.id));
+        // Never a key this device did not create.
+        for (const key of deleted) assert.equal(key.name, KEY_NAME);
+        const mine = before.filter((key) => key.name === KEY_NAME);
+        const atLimit = before.length >= 50;
+        if (atLimit && mine.length === 0) {
+          assert.equal(result._tag, "Failure");
+          assert.deepEqual(deleted, []);
+          assert.deepEqual(enabledIds(settings.providerInstances), []);
+          refused += 1;
+          continue;
+        }
+        assert.equal(result._tag, "Success");
+        // Converges to one N9 key for this device, the new one, which settings hold.
+        assert.deepEqual(
+          gateway
+            .keys()
+            .filter((key) => key.name === KEY_NAME)
+            .map((key) => key.plaintext),
+          ["sk-bsk-new-1"],
+        );
+        assert.equal(harnessKey(settings), "sk-bsk-new-1");
+        assert.equal(deleted.length, mine.length);
+        if (atLimit) {
+          // The retry ran after deleting exactly the oldest own key.
+          const posts = gateway.recorded.filter(
+            (request) => request.method === "POST" && request.path === "/api/v1/keys",
+          );
+          assert.equal(posts.length, 2);
+          const firstDelete = gateway.recorded.find((request) => request.method === "DELETE");
+          assert.equal(firstDelete?.path, `/api/v1/keys/${Math.min(...mine.map((key) => key.id))}`);
+          freedAtLimit += 1;
+        }
+      }
+      // Non-vacuous: both the freeing and the refusing branch ran.
+      assert.isAbove(freedAtLimit, 0);
+      assert.isAbove(refused, 0);
     }),
+  );
+
+  it.effect(
+    "a secret store that refuses the key fails closed: no plaintext, new key revoked",
+    () => {
+      // The real settings service over a secret store whose writes fail.
+      const refusingStore = Layer.effect(
+        ServerSecretStore.ServerSecretStore,
+        Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+          ...store,
+          set: (name: string) =>
+            Effect.fail(
+              new ServerSecretStore.SecretStorePersistError({ resource: name, cause: "disk full" }),
+            ),
+        })),
+      ).pipe(Layer.provide(ServerSecretStore.layer));
+      const settingsLayer = ServerSettings.layer.pipe(
+        Layer.provide(refusingStore),
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+        Layer.provideMerge(
+          Layer.fresh(
+            ServerConfig.layerTest(process.cwd(), { prefix: "n9code-gateway-secret-test-" }),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const gateway = fakeBerserk({ existingKeys: [{ name: KEY_NAME }] });
+        const oldKey = gateway.keys()[0]!;
+        const account = yield* GatewayAccount.make({ origin: ORIGIN, fetch: gateway.fetch });
+        const error = yield* Effect.flip(account.login(input()));
+        assert.equal(error._tag, "ServerSettingsError");
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const file = (yield* fs.exists(config.settingsPath))
+          ? yield* fs.readFileString(config.settingsPath)
+          : "";
+        assert.notInclude(file, "sk-bsk-");
+        const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+        assert.notInclude(JSON.stringify(settings), "sk-bsk-new-1");
+        assert.deepEqual(enabledIds(settings.providerInstances), []);
+        // The unsaved key is revoked again and the saved one is left alone.
+        assert.deepEqual(
+          gateway.keys().map((key) => key.id),
+          [oldKey.id],
+        );
+        assert.isTrue(gateway.recorded.some((request) => request.path === "/api/v1/auth/logout"));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(settingsLayer, resolverLayer).pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NodeCrypto.layerSecureRandom),
+            ),
+          ),
+        ),
+      );
+    },
   );
 
   it.effect("rejects a wrong password without writing anything", () =>
@@ -831,7 +969,59 @@ describe("GatewayAccount", () => {
   );
 });
 
+describe("parseUsageBalance", () => {
+  it("reads a JSON number or a decimal string as the same balance, anything else as none", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 10_000_000 }),
+        fc.integer({ min: 0, max: 9_999_999_999 }),
+        (yuan, fraction) => {
+          const text = `${yuan}.${String(fraction).padStart(10, "0")}`;
+          const fromString = GatewayAccount.parseUsageBalance(text);
+          assert.equal(fromString, Number(text));
+          assert.equal(GatewayAccount.parseUsageBalance(Number(text)), fromString);
+          assert.equal(GatewayAccount.parseUsageBalance(` ${text} `), fromString);
+        },
+      ),
+      { numRuns: 300 },
+    );
+    fc.assert(
+      fc.property(fc.string(), (text) => {
+        const parsed = GatewayAccount.parseUsageBalance(text);
+        if (parsed !== undefined) {
+          assert.isTrue(Number.isFinite(parsed));
+          assert.match(text.trim(), /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u);
+        }
+      }),
+    );
+    for (const junk of ["", "12,5", "¥12.50", "1e3", "Infinity", "NaN", "0x10", null, true, {}]) {
+      assert.isUndefined(GatewayAccount.parseUsageBalance(junk));
+    }
+    assert.isUndefined(GatewayAccount.parseUsageBalance(Number.POSITIVE_INFINITY));
+    assert.equal(GatewayAccount.parseUsageBalance("12.5000000000"), 12.5);
+  });
+});
+
 describe("GatewayAccount.status", () => {
+  it.effect("shows a decimal-string balance as its number", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({
+        usage: () => usageJson({ isValid: true, balance: "0.1234567890", unit: "CNY" }),
+      });
+      const { result } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          return yield* account.status();
+        }),
+      );
+      assert.equal(result.account?.balance, 0.123456789);
+      assert.deepEqual(
+        result.account?.groups.map((group) => group.state),
+        ["active"],
+      );
+    }),
+  );
+
   it.effect("reports only the balance number, caches for a minute, never returns keys", () =>
     Effect.gen(function* () {
       const gateway = fakeBerserk({

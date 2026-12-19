@@ -1,6 +1,6 @@
 // 职责：Berserk 网关账号密码登录、邮箱注册、浏览器设备授权或粘贴密钥配置 `berserk-*` 实例、退出停用、读余额、重列模型。
 // 边界：网关 HTTP 只在这里，路由与载荷以 rust/controlplane/src/routes 为准；映射与合并规则在 gatewayInstances.ts。
-// 不变量：密码/会话令牌只活在本次调用内存、结束必注销；登录总是先建新钥再删同名旧钥；
+// 不变量：密码/会话令牌只活在本次调用内存、结束必注销；登录先建新钥、落盘成功后才删同名旧钥（落盘失败撤销新钥）；
 // 新钥只进设置的密钥字段（落 secret store），返回值与日志里从不出现 API 密钥；余额状态只有一个数字。
 import {
   CustomModelSetting,
@@ -72,6 +72,7 @@ import {
   gatewayGroupsOf,
   gatewayKeyName,
   staleGatewayKeyIds,
+  oldestGatewayKeyId,
   sameCustomModels,
   withCustomModels,
   type GatewayGroupInstances,
@@ -128,33 +129,47 @@ const CreatedApiKey = Schema.Struct({ id: Schema.Number, key: Schema.String });
 /** berserkserver 没有分组：唯一隐式 OpenAI 兼容分组，只提供 deepseek-v4.1-flash。 */
 const IMPLICIT_GROUP = { id: 1, name: "DeepSeek", platform: "deepseek" } as const;
 /**
- * `GET /api/v1/settings/public` fields the sign-up form depends on; absent means off. The
- * controlplane has no such route (404): sign-up is then open with nothing extra to fill in.
+ * `GET /api/v1/settings/public` (controlplane envelope) fields the sign-up form depends on;
+ * absent means off; `turnstile_site_key` is not read, since N9 cannot show a Turnstile widget. A controlplane without the route (404) means open sign-up, nothing extra.
  */
 const PublicSettings = Schema.Struct({
   registration_enabled: Schema.optionalKey(Schema.Boolean),
-  email_verify_enabled: Schema.optionalKey(Schema.Boolean),
-  invitation_code_enabled: Schema.optionalKey(Schema.Boolean),
-  turnstile_enabled: Schema.optionalKey(Schema.Boolean),
-  tencent_captcha_enabled: Schema.optionalKey(Schema.Boolean),
-  aliyun_captcha_enabled: Schema.optionalKey(Schema.Boolean),
+  email_verification_required: Schema.optionalKey(Schema.Boolean),
+  turnstile_required: Schema.optionalKey(Schema.Boolean),
 });
 const SentVerifyCode = Schema.Struct({ countdown: Schema.optionalKey(Schema.Number) });
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Envelope));
 
 /**
- * `GET /v1/usage`（CC Switch 兼容，非信封格式）里本模块用到的字段。数据面目前没有这条按密钥读余额的
- * 路由（404 → `unavailable`、余额为空）；补上之前界面只能显示空余额。
+ * `GET /v1/usage`（CC Switch 兼容，非信封格式）里本模块用到的字段；数据面没有这条路由时（404）
+ * 视为 `unavailable`、余额为空。
  */
 const UsageBody = Schema.Struct({
   isValid: Schema.optionalKey(Schema.Boolean),
-  /** 人民币余额（元）。 */
-  balance: Schema.optionalKey(Schema.Number),
+  /** 人民币余额（元）：JSON 数字或十进制字符串，读法见 `parseUsageBalance`。 */
+  balance: Schema.optionalKey(Schema.Unknown),
 });
 const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(UsageBody));
 
 const STATUS_TTL_MS = 60_000;
+
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u;
+
+/** `/v1/usage` 的余额：有限的 JSON 数字或纯十进制字符串（如 "12.5000000000"）；其他一律视为没有。 */
+export const parseUsageBalance = (value: unknown): number | undefined => {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && DECIMAL.test(value.trim())
+        ? Number(value.trim())
+        : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+/** `call` 的 `recover` 用：控制面 `KEY_LIMIT`（每人至多 50 把密钥）。 */
+const KEY_LIMIT = { _tag: "key_limit" } as const;
+const isKeyLimit = (value: unknown): value is typeof KEY_LIMIT => value === KEY_LIMIT;
 
 interface KeyReading {
   readonly state: GatewayKeyState;
@@ -266,7 +281,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
 
   /** 4xx（429 除外）在登录步骤里是用户输错，用 `rejected` 归类；其余都是网关故障。 */
   const call = Effect.fn("GatewayAccount.call")(
-    function* <A>(
+    function* <A, B = never>(
       target: Target,
       schema: Schema.Decoder<A>,
       path: string,
@@ -278,6 +293,8 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         readonly missing?: A;
         /** Failure reason per controlplane `data.reason`, ahead of `rejected`. */
         readonly reasons?: Readonly<Record<string, GatewayLoginFailureReason>>;
+        /** Returned instead of failing when the controlplane answers with this `data.reason`. */
+        readonly recover?: Readonly<Record<string, B>>;
       },
       rejected?: GatewayLoginFailureReason,
     ) {
@@ -320,6 +337,13 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
           response.status >= 400 && response.status < 500 && response.status !== 429;
         const data = envelope._tag === "Some" ? decodeErrorData(envelope.value.data) : undefined;
         const reason = data?._tag === "Some" ? data.value.reason : undefined;
+        if (
+          reason !== undefined &&
+          init.recover !== undefined &&
+          Object.hasOwn(init.recover, reason)
+        ) {
+          return init.recover[reason]!;
+        }
         const mapped = reason === undefined ? undefined : init.reasons?.[reason];
         return yield* fail(mapped ?? (userError && rejected ? rejected : "gateway_error"), message);
       }
@@ -341,30 +365,48 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     }),
   );
 
+  const deleteKey = (target: Target, token: string, id: number) =>
+    call(target, Schema.Unknown, `/api/v1/keys/${id}`, { method: "DELETE", token });
+
   /**
-   * 轮换本机密钥：控制面不回显已存密钥，所以先建一把新的，成功后再删掉同名旧钥。
-   * 建钥失败时旧钥原样保留，删除失败只留下一把多余的旧钥（下次登录再删）。
+   * 轮换本机密钥：控制面不回显已存密钥，所以先建一把新的；同名旧钥由调用方在新钥落盘后再删。
+   * 碰到 `KEY_LIMIT` 只删本机同名旧钥里最老的一把再重试一次，别的名字（用户自建）的密钥从不碰。
    */
   const rotateKey = Effect.fn("GatewayAccount.rotateKey")(function* (
     target: Target,
     token: string,
   ) {
     const name = gatewayKeyName(NodeOS.hostname());
-    const page = yield* call(target, ApiKeyPage, "/api/v1/keys", { token });
-    const created = yield* call(target, CreatedApiKey, "/api/v1/keys", {
+    const items = (yield* call(target, ApiKeyPage, "/api/v1/keys", { token })).items ?? [];
+    const create = call(target, CreatedApiKey, "/api/v1/keys", {
       method: "POST",
       token,
       body: { name },
+      recover: { KEY_LIMIT },
     });
+    const full = () =>
+      fail(
+        "gateway_error",
+        `${target.label} allows no more API keys. Delete one you no longer use, then sign in again.`,
+      );
+    let created = yield* create;
+    let freed: number | undefined;
+    if (isKeyLimit(created)) {
+      freed = oldestGatewayKeyId(items, name);
+      if (freed === undefined) return yield* full();
+      yield* deleteKey(target, token, freed);
+      created = yield* create;
+      if (isKeyLimit(created)) return yield* full();
+    }
     if (created.key.trim() === "") {
+      yield* deleteKey(target, token, created.id).pipe(Effect.ignore);
       return yield* fail("gateway_error", `${target.label} created a key without echoing it.`);
     }
-    for (const id of staleGatewayKeyIds(page.items ?? [], name, created.id)) {
-      yield* call(target, Schema.Unknown, `/api/v1/keys/${id}`, { method: "DELETE", token }).pipe(
-        Effect.ignore,
-      );
-    }
-    return created.key;
+    return {
+      key: created.key,
+      id: created.id,
+      stale: staleGatewayKeyIds(items, name, created.id).filter((id) => id !== freed),
+    };
   });
 
   const disable = Effect.fn("GatewayAccount.disable")(function* (
@@ -484,8 +526,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     const group = IMPLICIT_GROUP;
     const plan = gatewayPlatformPlan(group.platform);
     const skipped: GatewaySkippedGroup[] = [];
-    if (plan === undefined) return { accesses: [], skipped };
-    const apiKey = yield* rotateKey(target, token);
+    if (plan === undefined) return { accesses: [], skipped, rotated: undefined };
+    const rotated = yield* rotateKey(target, token);
+    const apiKey = rotated.key;
     const discovered = yield* discoverProviderModels(
       { protocol: plan.protocol, baseUrl: gatewayBaseUrl(target.origin, plan.protocol), apiKey },
       discoveryOptions,
@@ -496,7 +539,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         platform: group.platform,
         reason: discovered._tag === "None" ? "model_discovery_failed" : "no_models",
       });
-      return { accesses: [], skipped };
+      return { accesses: [], skipped, rotated };
     }
     const access: GatewayGroupAccess = {
       groupId: group.id,
@@ -505,7 +548,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
       apiKey,
       models: discovered.value.models,
     };
-    return { accesses: [access], skipped };
+    return { accesses: [access], skipped, rotated };
   });
 
   /**
@@ -552,11 +595,23 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
       method: "POST",
       token: session.token,
     }).pipe(Effect.ignore);
-    const { accesses, skipped } = yield* configure(target, session.token).pipe(
-      Effect.ensuring(revoke),
-    );
     const email = session.user?.email ?? fallbackEmail;
-    const configured = yield* persist(target, accesses, "account", email);
+    const { configured, skipped } = yield* Effect.gen(function* () {
+      const { accesses, skipped, rotated } = yield* configure(target, session.token);
+      // Fail closed: a key that never reached settings (secret store refused it) is revoked
+      // again, and the old keys stay until a new one is saved.
+      const configured = yield* persist(target, accesses, "account", email).pipe(
+        Effect.tapError(() =>
+          rotated === undefined
+            ? Effect.void
+            : deleteKey(target, session.token, rotated.id).pipe(Effect.ignore),
+        ),
+      );
+      for (const id of rotated?.stale ?? []) {
+        yield* deleteKey(target, session.token, id).pipe(Effect.ignore);
+      }
+      return { configured, skipped };
+    }).pipe(Effect.ensuring(revoke));
     return {
       _tag: "done",
       email,
@@ -624,12 +679,10 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     });
     return {
       registrationEnabled: settings.registration_enabled === true,
-      emailVerifyRequired: settings.email_verify_enabled === true,
-      invitationCodeRequired: settings.invitation_code_enabled === true,
-      captchaRequired:
-        settings.turnstile_enabled === true ||
-        settings.tencent_captcha_enabled === true ||
-        settings.aliyun_captcha_enabled === true,
+      emailVerifyRequired: settings.email_verification_required === true,
+      // The controlplane has no invitation codes.
+      invitationCodeRequired: false,
+      captchaRequired: settings.turnstile_required === true,
       registerUrl: `${target.origin}/register`,
     } satisfies GatewayRegisterOptions;
   });
@@ -784,11 +837,10 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         const body = response.ok ? decodeUsage(response.text) : undefined;
         if (body === undefined || body._tag === "None") return { state: "unavailable" };
         const usage = body.value;
+        const balance = parseUsageBalance(usage.balance);
         return {
           state: usage.isValid === false ? "invalid" : "active",
-          ...(usage.balance === undefined || !Number.isFinite(usage.balance)
-            ? {}
-            : { balance: usage.balance }),
+          ...(balance === undefined ? {} : { balance }),
         };
       }),
       Effect.orElseSucceed((): KeyReading => ({ state: "unavailable" })),
