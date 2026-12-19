@@ -158,6 +158,20 @@ type PhysicalPathResolution =
 const isUnreadableFsCode = (code: string | undefined): boolean =>
   code === "EACCES" || code === "EPERM" || code === "EIO";
 
+const probeDirectorySearch = (
+  directoryPath: string,
+): "ok" | "missing" | "unreadable" | "denied" => {
+  try {
+    NodeFS.accessSync(directoryPath, NodeFS.constants.X_OK);
+    return "ok";
+  } catch (error) {
+    const code = getErrnoCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+    if (isUnreadableFsCode(code)) return "unreadable";
+    return "denied";
+  }
+};
+
 const isPathAtOrInside = (childPath: string, parentPath: string): boolean => {
   const rel = NodePath.relative(parentPath, childPath);
   return (
@@ -218,10 +232,12 @@ const resolvePendingComponents = (
     if (component === "." || component === "") continue;
     if (component === "..") {
       resolved = parentPhysical(resolved, root);
+      if (clampFailedAncestor && !isPathAtOrInside(resolved, base)) return base;
       continue;
     }
     const candidate = joinPhysical(resolved, component);
     if (isUncOrNetworkPath(candidate)) return candidate;
+    if (clampFailedAncestor && !isPathAtOrInside(candidate, base)) return base;
     let lstat: NodeFS.Stats | undefined;
     try {
       lstat = NodeFS.lstatSync(candidate);
@@ -293,8 +309,26 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
     if (next === undefined) break;
     if (next === TRAILING_SEPARATOR) continue;
     const component = next;
-    if (component === "." || component === "") continue;
+    if (component === "." || component === "") {
+      if (component === "." && !sawMissing && !sawNonDir) {
+        const probe = probeDirectorySearch(resolved);
+        if (probe === "unreadable") {
+          return { kind: "unreadable", path: resolved };
+        }
+        if (probe === "denied") return { kind: "denied" };
+        if (probe === "missing") sawMissing = true;
+      }
+      continue;
+    }
     if (component === "..") {
+      if (!sawMissing && !sawNonDir) {
+        const probe = probeDirectorySearch(resolved);
+        if (probe === "unreadable") {
+          return { kind: "unreadable", path: resolved };
+        }
+        if (probe === "denied") return { kind: "denied" };
+        if (probe === "missing") sawMissing = true;
+      }
       if (sawMissing) ascendedAfterMissing = true;
       resolved = parentPhysical(resolved, root);
       if (isPathWithinRoot(existingPrefix, resolved)) {
@@ -316,6 +350,7 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
         continue;
       }
       const failurePath = failurePathAt(candidate, isUnreadableFsCode(lstatCode));
+      if (sawMissing || sawNonDir) return { kind: "missing", path: failurePath };
       if (lstatCode === "ELOOP") return { kind: "loop", path: failurePath };
       if (isUnreadableFsCode(lstatCode)) {
         return { kind: "unreadable", path: failurePath };
@@ -329,6 +364,7 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
       } catch (readlinkErr) {
         const readlinkCode = getErrnoCode(readlinkErr);
         const failurePath = lexicalFailurePath(candidate, pendingComponents(frames), root);
+        if (sawMissing || sawNonDir) return { kind: "missing", path: failurePath };
         if (readlinkCode === "ENOENT") return { kind: "missing", path: failurePath };
         if (readlinkCode === "ELOOP") return { kind: "loop", path: failurePath };
         if (isUnreadableFsCode(readlinkCode)) {
@@ -342,6 +378,9 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
         : joinPhysical(resolved, linkTarget);
       if (isUncOrNetworkPath(resolvedTarget)) return { kind: "denied" };
       if (frames.some((frame) => frame.symlinkPath === candidate) || hops >= MAX_SYMLINK_HOPS) {
+        if (sawMissing || sawNonDir) {
+          return { kind: "missing", path: failurePathAt(candidate, false) };
+        }
         return { kind: "loop", path: failurePathAt(candidate, false) };
       }
       hops += 1;

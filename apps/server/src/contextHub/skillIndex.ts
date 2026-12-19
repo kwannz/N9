@@ -39,8 +39,7 @@ const isPathAtOrInsideDirectory = (filePath: string, directory: string): boolean
   );
 };
 
-const unvisitedPathForEntry = (canonicalFolder: string, entryName: string): string | null => {
-  const lexicalPath = NodePath.join(canonicalFolder, entryName);
+const unvisitedCandidatePath = (lexicalPath: string): string | null => {
   const resolution = resolveLocalPathForScan(lexicalPath);
   if (resolution.kind === "missing") return null;
   return resolution.kind === "denied" ? lexicalPath : resolution.path;
@@ -48,11 +47,23 @@ const unvisitedPathForEntry = (canonicalFolder: string, entryName: string): stri
 
 const recordUnvisitedPath = (
   unvisitedPaths: Array<string>,
+  unvisitedTargets: Array<string>,
   canonicalFolder: string,
-  entryName: string,
+  entry: NodeFS.Dirent,
 ): void => {
-  const path = unvisitedPathForEntry(canonicalFolder, entryName);
-  if (path !== null) unvisitedPaths.push(path);
+  const entryPath = NodePath.join(canonicalFolder, entry.name);
+  const entryUnvisited = unvisitedCandidatePath(entryPath);
+  if (entryUnvisited !== null) unvisitedPaths.push(entryUnvisited);
+  if (!entry.isDirectory() && !entry.isSymbolicLink()) return;
+  // A skipped directory can still own a live row through a SKILL.md symlink whose physical
+  // target lives outside the skipped subtree.
+  const skillTarget = unvisitedCandidatePath(NodePath.join(entryPath, "SKILL.md"));
+  if (
+    skillTarget !== null &&
+    (entryUnvisited === null || !isPathAtOrInsideDirectory(skillTarget, entryUnvisited))
+  ) {
+    unvisitedTargets.push(skillTarget);
+  }
 };
 
 const resolvedFallbackPath = (value: string): string =>
@@ -255,6 +266,7 @@ function collectSkillFiles(
   failedPaths: Array<string>,
   scannedPaths: Array<string>,
   unvisitedPaths: Array<string>,
+  unvisitedTargets: Array<string>,
   isRoot: boolean,
 ): CollectSkillFilesResult {
   const folderResolution = resolveLocalPathForScan(folder);
@@ -285,7 +297,7 @@ function collectSkillFiles(
   if (hasSkillFile) {
     for (const entry of entries) {
       if (entry.name === "SKILL.md") continue;
-      recordUnvisitedPath(unvisitedPaths, canonicalFolder, entry.name);
+      recordUnvisitedPath(unvisitedPaths, unvisitedTargets, canonicalFolder, entry);
     }
     const file = NodePath.join(canonicalFolder, "SKILL.md");
     const fileResolution = resolveLocalPathForScan(file);
@@ -330,14 +342,14 @@ function collectSkillFiles(
   }
   if (depth <= 0) {
     for (const entry of entries) {
-      recordUnvisitedPath(unvisitedPaths, canonicalFolder, entry.name);
+      recordUnvisitedPath(unvisitedPaths, unvisitedTargets, canonicalFolder, entry);
     }
     return { complete: true, rootUnreadable: false };
   }
   let complete = true;
   for (const entry of entries) {
     if (entry.name.startsWith(".")) {
-      recordUnvisitedPath(unvisitedPaths, canonicalFolder, entry.name);
+      recordUnvisitedPath(unvisitedPaths, unvisitedTargets, canonicalFolder, entry);
       continue;
     }
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
@@ -377,6 +389,7 @@ function collectSkillFiles(
       failedPaths,
       scannedPaths,
       unvisitedPaths,
+      unvisitedTargets,
       false,
     );
     if (!childResult.complete) complete = false;
@@ -407,6 +420,7 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
   const failedPaths: Array<string> = [];
   const scannedPaths: Array<string> = [];
   const unvisitedPaths: Array<string> = [];
+  const unvisitedTargets: Array<string> = [];
   const rootDir = input.rootDir ?? input.directory;
   const rootResolution = resolveLocalPathForScan(rootDir);
   if (rootResolution.kind !== "found") {
@@ -482,8 +496,18 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
     failedPaths,
     scannedPaths,
     unvisitedPaths,
+    unvisitedTargets,
     true,
   );
+  for (const target of unvisitedTargets) {
+    if (
+      unvisitedPaths.includes(target) ||
+      scannedPaths.some((scannedPath) => isPathAtOrInsideDirectory(target, scannedPath))
+    ) {
+      continue;
+    }
+    unvisitedPaths.push(target);
+  }
   return {
     skills,
     warnings,
@@ -720,6 +744,13 @@ interface SkillRefreshSource {
   readonly physicalDirectory: string;
 }
 
+interface SkillSourceHistory {
+  readonly physicalRootDirs: Set<string>;
+  readonly physicalDirectories: Set<string>;
+}
+
+type SkillSourceHistoryMap = ReadonlyMap<string, SkillSourceHistory>;
+
 const isFailureProtected = (state: SkillScanOriginState, sourcePath: string): boolean =>
   [...state.failedPaths].some(
     (failed) =>
@@ -744,18 +775,76 @@ const physicalSourcePath = (value: string): string => {
   return resolution.kind === "denied" ? `denied:${value}` : resolution.path;
 };
 
+const pathSeparatorPattern = NodePath.sep === "\\" ? /[\\/]+/u : /\/+/u;
+
+const splitConfiguredPath = (value: string, root: string): Array<string> =>
+  value
+    .slice(root.length)
+    .split(pathSeparatorPattern)
+    .filter((component) => component.length > 0 && component !== ".");
+
+const joinConfiguredPath = (root: string, components: ReadonlyArray<string>): string => {
+  if (components.length === 0) return root;
+  const prefix =
+    root.endsWith(NodePath.sep) || (NodePath.sep === "\\" && root.endsWith("/"))
+      ? root
+      : `${root}${NodePath.sep}`;
+  return `${prefix}${components.join(NodePath.sep)}`;
+};
+
+const normalizeConfiguredPath = (value: string): string => {
+  if (value.length === 0) return value;
+  if (NodePath.isAbsolute(value)) {
+    const { root } = NodePath.parse(value);
+    return joinConfiguredPath(root, splitConfiguredPath(value, root));
+  }
+  const cwd = process.cwd();
+  const cwdRoot = NodePath.parse(cwd).root;
+  const components = splitConfiguredPath(cwd, cwdRoot);
+  let prefixOnly = true;
+  for (const component of splitConfiguredPath(value, "")) {
+    if (component === "..") {
+      if (prefixOnly) {
+        if (components.length > 0) components.pop();
+      } else {
+        components.push(component);
+      }
+      continue;
+    }
+    prefixOnly = false;
+    components.push(component);
+  }
+  return joinConfiguredPath(cwdRoot, components);
+};
+
+const normalizedPathForComparison = (value: string | null): string | null =>
+  value === null || value.length === 0 || value.startsWith("denied:")
+    ? null
+    : normalizeConfiguredPath(value);
+
+const sourceConfigKey = (configuredRootDir: string, configuredDirectory: string): string =>
+  `${normalizeConfiguredPath(configuredRootDir)}\0${normalizeConfiguredPath(configuredDirectory)}`;
+
+const historyForSource = (
+  history: SkillSourceHistoryMap,
+  source: SkillRefreshSource,
+): SkillSourceHistory | undefined =>
+  history.get(
+    sourceConfigKey(source.payload.configuredRootDir, source.payload.configuredDirectory),
+  );
+
 const makeSourceIdentity = (
   source: SkillSourceRoot,
   roomId: string,
   ownerInstanceId: string,
 ): SkillSourceIdentity => {
-  const configuredRootDir = source.rootDir ?? source.directory;
-  const physicalRootDir = physicalSourcePath(configuredRootDir);
+  const rawRootDir = source.rootDir ?? source.directory;
+  const physicalRootDir = physicalSourcePath(rawRootDir);
   return {
     version: 2,
     sourceKey: `${source.layer}\0${roomId}\0${ownerInstanceId}`,
-    configuredRootDir,
-    configuredDirectory: source.directory,
+    configuredRootDir: normalizeConfiguredPath(rawRootDir),
+    configuredDirectory: normalizeConfiguredPath(source.directory),
     allowedRoot: physicalRootDir,
     directory: physicalSourcePath(source.directory),
     rootDir: physicalRootDir,
@@ -781,9 +870,13 @@ const parseSourceIdentity = (raw: string): ParsedSkillSourceIdentity | null => {
     return null;
   }
   const configuredDirectory =
-    typeof record.configuredDirectory === "string" ? record.configuredDirectory : null;
+    typeof record.configuredDirectory === "string"
+      ? normalizeConfiguredPath(record.configuredDirectory)
+      : null;
   const configuredRootDir =
-    typeof record.configuredRootDir === "string" ? record.configuredRootDir : null;
+    typeof record.configuredRootDir === "string"
+      ? normalizeConfiguredPath(record.configuredRootDir)
+      : null;
   return {
     kind: configuredDirectory !== null && configuredRootDir !== null ? "current" : "legacy_json",
     sourceKey: record.sourceKey,
@@ -797,20 +890,41 @@ const parseSourceIdentity = (raw: string): ParsedSkillSourceIdentity | null => {
 const sourceMatchesParsedIdentity = (
   source: SkillRefreshSource,
   parsed: ParsedSkillSourceIdentity,
+  history: SkillSourceHistory | undefined,
 ): boolean => {
   if (source.payload.sourceKey !== parsed.sourceKey) return false;
-  if (parsed.kind === "current" && parsed.configuredDirectory !== null) {
+  if (
+    parsed.kind === "current" &&
+    parsed.configuredDirectory !== null &&
+    parsed.configuredRootDir !== null
+  ) {
     return (
       source.payload.configuredDirectory === parsed.configuredDirectory &&
       source.payload.configuredRootDir === parsed.configuredRootDir
     );
   }
-  return (
-    source.payload.directory === parsed.directory ||
-    source.payload.allowedRoot === parsed.allowedRoot ||
-    source.payload.configuredDirectory === parsed.directory ||
-    source.payload.configuredRootDir === parsed.allowedRoot
-  );
+  const parsedDirectory = normalizeConfiguredPath(parsed.directory);
+  const parsedRoot = normalizeConfiguredPath(parsed.allowedRoot);
+  const sourceDirectories = new Set<string>();
+  for (const candidate of [
+    source.payload.directory,
+    source.payload.configuredDirectory,
+    ...(history?.physicalDirectories ?? []),
+  ]) {
+    const normalized = normalizedPathForComparison(candidate);
+    if (normalized !== null) sourceDirectories.add(normalized);
+  }
+  if (!sourceDirectories.has(parsedDirectory)) return false;
+  const sourceRoots = new Set<string>();
+  for (const candidate of [
+    source.payload.allowedRoot,
+    source.payload.configuredRootDir,
+    ...(history?.physicalRootDirs ?? []),
+  ]) {
+    const normalized = normalizedPathForComparison(candidate);
+    if (normalized !== null) sourceRoots.add(normalized);
+  }
+  return sourceRoots.has(parsedRoot);
 };
 
 const stateDecision = (
@@ -823,13 +937,22 @@ const stateDecision = (
   return "delete";
 };
 
-const sourceCoversLegacyRow = (source: SkillRefreshSource, sourcePath: string): boolean => {
+const sourceCoversLegacyRow = (
+  source: SkillRefreshSource,
+  sourcePath: string,
+  history: SkillSourceHistory | undefined,
+): boolean => {
   if (source.sourceState !== "scanned" && source.sourceState !== "missing") return false;
-  const root = source.allowedRoot ?? source.physicalRootDir;
-  return (
-    isPathAtOrInsideDirectory(sourcePath, root) ||
-    isPathAtOrInsideDirectory(sourcePath, source.physicalDirectory)
-  );
+  const directories = new Set<string>();
+  for (const candidate of [
+    source.physicalDirectory,
+    source.canonicalDirectory,
+    ...(history?.physicalDirectories ?? []),
+  ]) {
+    const normalized = normalizedPathForComparison(candidate);
+    if (normalized !== null) directories.add(normalized);
+  }
+  return [...directories].some((directory) => isPathAtOrInsideDirectory(sourcePath, directory));
 };
 
 export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(function* (
@@ -972,6 +1095,29 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
           `;
         }
         for (const group of groups.values()) {
+          for (const sourceInfo of group.sources) {
+            if (sourceInfo.sourceState !== "scanned") continue;
+            if (
+              sourceInfo.payload.allowedRoot.startsWith("denied:") ||
+              sourceInfo.payload.directory.startsWith("denied:")
+            ) {
+              continue;
+            }
+            yield* sql`
+              INSERT INTO context_hub_skill_sources (
+                source_layer, room_id, owner_instance_id,
+                configured_root_dir, configured_directory,
+                physical_root_dir, physical_directory
+              ) VALUES (
+                ${group.layer}, ${group.roomId}, ${group.ownerInstanceId},
+                ${sourceInfo.payload.configuredRootDir},
+                ${sourceInfo.payload.configuredDirectory},
+                ${sourceInfo.payload.allowedRoot},
+                ${sourceInfo.payload.directory}
+              )
+              ON CONFLICT DO NOTHING
+            `;
+          }
           const existingRows = yield* sql<{
             readonly id: number;
             readonly source_path: string | null;
@@ -985,6 +1131,36 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               AND owner_instance_id = ${group.ownerInstanceId}
               AND source_path IS NOT NULL
           `;
+          const historyByConfig = new Map<
+            string,
+            { readonly physicalRootDirs: Set<string>; readonly physicalDirectories: Set<string> }
+          >();
+          for (const historyRow of yield* sql<{
+            readonly configured_root_dir: string;
+            readonly configured_directory: string;
+            readonly physical_root_dir: string;
+            readonly physical_directory: string;
+          }>`
+            SELECT configured_root_dir, configured_directory, physical_root_dir, physical_directory
+            FROM context_hub_skill_sources
+            WHERE source_layer = ${group.layer}
+              AND room_id = ${group.roomId}
+              AND owner_instance_id = ${group.ownerInstanceId}
+          `) {
+            const key = sourceConfigKey(
+              String(historyRow.configured_root_dir),
+              String(historyRow.configured_directory),
+            );
+            const existing = historyByConfig.get(key) ?? {
+              physicalRootDirs: new Set<string>(),
+              physicalDirectories: new Set<string>(),
+            };
+            const root = normalizedPathForComparison(String(historyRow.physical_root_dir));
+            const dir = normalizedPathForComparison(String(historyRow.physical_directory));
+            if (root !== null) existing.physicalRootDirs.add(root);
+            if (dir !== null) existing.physicalDirectories.add(dir);
+            historyByConfig.set(key, existing);
+          }
           const activeStates = [...group.origins.values()];
           for (const row of existingRows) {
             const sourcePath = row.source_path;
@@ -1002,7 +1178,11 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
                 continue;
               }
               const matchingSources = group.sources.filter((sourceInfo) =>
-                sourceMatchesParsedIdentity(sourceInfo, parsedOrigin),
+                sourceMatchesParsedIdentity(
+                  sourceInfo,
+                  parsedOrigin,
+                  historyForSource(historyByConfig, sourceInfo),
+                ),
               );
               if (matchingSources.length === 0) continue;
               if (
@@ -1017,11 +1197,15 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
             }
 
             if (rawOrigin !== null) {
-              const matchedSources = group.sources.filter(
-                (sourceInfo) =>
-                  sourceInfo.canonicalDirectory === rawOrigin ||
-                  sourceInfo.physicalDirectory === rawOrigin,
-              );
+              const candidateOrigin = normalizeConfiguredPath(rawOrigin);
+              const matchedSources = group.sources.filter((sourceInfo) => {
+                const history = historyForSource(historyByConfig, sourceInfo);
+                return (
+                  sourceInfo.canonicalDirectory === candidateOrigin ||
+                  sourceInfo.physicalDirectory === candidateOrigin ||
+                  history?.physicalDirectories.has(candidateOrigin) === true
+                );
+              });
               if (matchedSources.length > 0) {
                 let hasDecision = false;
                 let keep = false;
@@ -1049,7 +1233,13 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
             );
             if (coveringStates.length === 0) {
               if (
-                !group.sources.some((sourceInfo) => sourceCoversLegacyRow(sourceInfo, sourcePath))
+                !group.sources.some((sourceInfo) =>
+                  sourceCoversLegacyRow(
+                    sourceInfo,
+                    sourcePath,
+                    historyForSource(historyByConfig, sourceInfo),
+                  ),
+                )
               ) {
                 continue;
               }

@@ -323,13 +323,20 @@ describe("ThreadAccessPolicyPort EACCES pending resolution", () => {
         const priv = NodePath.join(skills, "private");
         const sub = NodePath.join(priv, "sub");
         const victim = NodePath.join(skills, "victim");
+        const outsideVictim = NodePath.join(directory, "victim");
         NodeFS.mkdirSync(sub, { recursive: true });
         NodeFS.mkdirSync(victim, { recursive: true });
+        NodeFS.mkdirSync(outsideVictim, { recursive: true });
         NodeFS.symlinkSync("private/sub/../..", NodePath.join(skills, "bad"));
+        NodeFS.symlinkSync("private/sub/../../../victim", NodePath.join(skills, "bad-sibling"));
         NodeFS.chmodSync(priv, 0o000);
         try {
           const result = resolveLocalPathForScan(NodePath.join(skills, "bad"));
           expect(result).toEqual({ kind: "unreadable", path: sub });
+          expect(resolveLocalPathForScan(NodePath.join(skills, "bad-sibling"))).toEqual({
+            kind: "unreadable",
+            path: sub,
+          });
         } finally {
           NodeFS.chmodSync(priv, 0o755);
         }
@@ -339,6 +346,31 @@ describe("ThreadAccessPolicyPort EACCES pending resolution", () => {
     },
   );
 
+  it.skipIf(!symlinksSupported)(
+    "does not treat a TOCTOU ENOTDIR during canonicalization as resolved",
+    () => {
+      const directory = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-toctou-enotdir-")),
+      );
+      try {
+        const file = NodePath.join(directory, "file.txt");
+        NodeFS.writeFileSync(file, "");
+        const realpathNative = vi.spyOn(NodeFS.realpathSync, "native").mockImplementation(() => {
+          throw Object.assign(new Error("notdir"), { code: "ENOTDIR" });
+        });
+        try {
+          expect(isRealPathWithinRoot(file, directory)).toBe(false);
+          expect(canonicalizeExistingLocalPath(file)).toBe(null);
+          expect(resolveExistingLocalPath(file)).toEqual({ kind: "missing" });
+          expect(resolveLocalPathForScan(file)).toEqual({ kind: "missing", path: file });
+        } finally {
+          realpathNative.mockRestore();
+        }
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
   it("does not treat a TOCTOU ENOENT during canonicalization as resolved", () => {
     const directory = NodeFS.realpathSync(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-toctou-")),
@@ -361,4 +393,64 @@ describe("ThreadAccessPolicyPort EACCES pending resolution", () => {
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }
   });
+});
+
+describe("ThreadAccessPolicyPort directory search permission edges", () => {
+  it.skipIf(!symlinksSupported || (process.getuid?.() ?? 1) === 0)(
+    "classifies dot and dot-dot traversal under an unsearchable directory as unreadable",
+    () => {
+      const directory = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-search-perm-")),
+      );
+      try {
+        const root = NodePath.join(directory, "root");
+        const secret = NodePath.join(root, "secret");
+        const ok = NodePath.join(root, "ok.txt");
+        NodeFS.mkdirSync(secret, { recursive: true });
+        NodeFS.writeFileSync(ok, "ok");
+        NodeFS.chmodSync(secret, 0o000);
+        try {
+          const sep = NodePath.sep;
+          expect(resolveLocalPathForScan(`${root}${sep}secret${sep}..${sep}ok.txt`)).toEqual({
+            kind: "unreadable",
+            path: secret,
+          });
+          expect(resolveLocalPathForScan(`${root}${sep}secret${sep}.${sep}ok.txt`)).toEqual({
+            kind: "unreadable",
+            path: secret,
+          });
+          expect(resolveExistingLocalPath(`${root}${sep}secret${sep}..${sep}ok.txt`)).toEqual({
+            kind: "denied",
+          });
+        } finally {
+          NodeFS.chmodSync(secret, 0o755);
+        }
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(!symlinksSupported)(
+    "reports missing when a missing ancestor precedes a looping symlink",
+    () => {
+      const directory = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-search-missing-")),
+      );
+      try {
+        const root = NodePath.join(directory, "root");
+        NodeFS.mkdirSync(root, { recursive: true });
+        NodeFS.symlinkSync("loop", NodePath.join(root, "loop"));
+        const candidate = `${root}${NodePath.sep}missing${NodePath.sep}..${NodePath.sep}loop`;
+        expect(resolveLocalPathForScan(candidate)).toEqual({
+          kind: "missing",
+          path: NodePath.join(root, "loop"),
+        });
+        expect(resolveExistingLocalPath(candidate)).toEqual({ kind: "missing" });
+        expect(canonicalizeExistingLocalPath(candidate)).toBe(null);
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 });
