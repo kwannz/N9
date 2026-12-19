@@ -4261,6 +4261,53 @@ export default { lint: { plugins } };`,
         "`a${string}`",
         "`a\\`b`",
       ];
+      const residualPredicates = [
+        "Foo.class",
+        "Foo.import",
+        "Foo.const",
+        "Foo.if",
+        "Foo.type",
+        "Foo.new",
+        'import("foo)")',
+        '(")")',
+        '(string | "a)")',
+        '[string, ")"]',
+        "`a${`b)`}`",
+        "`a\\`b)`",
+      ];
+      const asiPriorMembers = [
+        "field = obj.typeof",
+        "field = readonly",
+        "field = x.new",
+        "field = x.delete",
+        "field = x.keyof",
+        "field = obj.readonly",
+        "field = static",
+        "field = obj.static",
+        "field = keyof",
+        "field = get",
+        "field = infer",
+        "field = await",
+        "field = yield",
+        "field = { a: readonly }",
+        "field?",
+      ];
+      const asiMethodShapes = [
+        `"m"?({ "constructor": c }: any): number { return 0; }`,
+        `123?({ "constructor": c }: any): number { return 0; }`,
+        `m?<T>({ "constructor": c }: any): number { return 0; }`,
+        `["m"]?({ "constructor": c }: any): number { return 0; }`,
+        `static ["m"]?({ "constructor": c }: any): number { return 0; }`,
+        '[`m`]?({ "constructor": c }: any): number { return 0; }',
+        `@dec m?({ "constructor": c }: any): number { return 0; }`,
+        `"m"({ "constructor": c }: any);`,
+        `123({ "constructor": c }: any): number { return 0; }`,
+        `m<T>({ "constructor": c }: any): number { return 0; }`,
+        `["m"]({ "constructor": c }: any): number { return 0; }`,
+        `static ["m"]({ "constructor": c }: any): number { return 0; }`,
+        '[`m`]({ "constructor": c }: any): number { return 0; }',
+        `@dec m({ "constructor": c }: any): number { return 0; }`,
+      ];
       const throwingFixtures = [
         `const as: any = Array;\nfor (const x: any in of["prototype"]) {}\n${tail}`,
         `for (const x: "constructor" of arr["constructor"]) {}\n${tail}`,
@@ -4301,6 +4348,16 @@ export default { lint: { plugins } };`,
         `class C { field = 1\n @dec m?({ "constructor": c }: any): number { return 0; } }\n${tail}`,
         `class C { field = fn()\n "m"?({ "constructor": c }: any): number { return 0; } }\n${tail}`,
         `class C { field = arr[0]\n "m"?({ "constructor": c }: any): number { return 0; } }\n${tail}`,
+        ...asiPriorMembers.flatMap((prior) =>
+          asiMethodShapes.map((shape) => `class C { ${prior}\n ${shape} }\n${tail}`),
+        ),
+        `declare class C { field: Foo.new\n m({ "constructor": c }: any); }\n${tail}`,
+        `class C { return\n "m"?({ "constructor": c }: any): number { return 0; } }\n${tail}`,
+        `declare class C { field?\n "m"({ "constructor": c }: any); }\n${tail}`,
+        ...residualPredicates.map(
+          (predicate) =>
+            `const plugins = ["eslint"];\nexport default { lint: { plugins } };\ntype X = (x: unknown) => asserts x\n is ${predicate}\n/[/*]/.test("");\nplugins.push("typescript");`,
+        ),
       ];
       for (const fixture of throwingFixtures) {
         write(fixture);
@@ -4322,6 +4379,12 @@ export default { lint: { plugins } };`,
         `type X = (x: unknown) => asserts x\n is declare\n/[/*]/.test(s);\n${tail}`,
         `type X = new <T>(x: T) => T;\n${tail}`,
         `type X = T extends <U>(u: U) => R ? A : B;\n${tail}`,
+        ...residualPredicates.map(
+          (predicate) =>
+            `type X = (x: unknown) => asserts x\n is ${predicate}\n/[/*]/.test(s);\n${tail}`,
+        ),
+        `for (const x: "constructor" of ["constructor"]) {}\n${tail}`,
+        `for (const x: "prototype" of []) {}\n${tail}`,
       ];
       for (const fixture of safeFixtures) {
         write(fixture);

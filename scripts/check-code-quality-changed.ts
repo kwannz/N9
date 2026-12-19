@@ -3430,6 +3430,67 @@ interface SourceIdentifierOccurrence {
   readonly value: string;
 }
 
+const isSourceOffsetEscaped = (source: string, index: number): boolean => {
+  let backslashes = 0;
+  for (let p = index - 1; p >= 0 && source[p] === "\\"; p -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+};
+
+const findQuotedLiteralStartBackward = (source: string, closingQuoteIdx: number): number => {
+  const quote = source[closingQuoteIdx]!;
+  for (let p = closingQuoteIdx - 1; p >= 0; p -= 1) {
+    if (source[p] === quote && !isSourceOffsetEscaped(source, p)) return p;
+  }
+  return -1;
+};
+
+const findTemplateLiteralStartBackward = (source: string, closingBacktickIdx: number): number => {
+  const findInterpolationStart = (closingBraceIdx: number): number => {
+    let braceDepth = 1;
+    let p = closingBraceIdx - 1;
+    while (p >= 0) {
+      const ch = source[p]!;
+      if (ch === '"' || ch === "'") {
+        const start = findQuotedLiteralStartBackward(source, p);
+        if (start >= 0) {
+          p = start - 1;
+          continue;
+        }
+      } else if (ch === "`") {
+        const start = findTemplateLiteralStartBackward(source, p);
+        if (start < 0) return -1;
+        p = start - 1;
+        continue;
+      } else if (ch === "}") {
+        braceDepth += 1;
+      } else if (ch === "{") {
+        braceDepth -= 1;
+        if (braceDepth === 0) {
+          return source[p - 1] === "$" && !isSourceOffsetEscaped(source, p - 1) ? p - 1 : -1;
+        }
+      }
+      p -= 1;
+    }
+    return -1;
+  };
+  let p = closingBacktickIdx - 1;
+  while (p >= 0) {
+    const ch = source[p]!;
+    if (ch === "`" && !isSourceOffsetEscaped(source, p)) return p;
+    if (ch === "}" && !isSourceOffsetEscaped(source, p)) {
+      const start = findInterpolationStart(p);
+      if (start >= 0) {
+        p = start - 1;
+        continue;
+      }
+    }
+    p -= 1;
+  }
+  return -1;
+};
+
 const previousStatementIsTypeAlias = (source: string, slashIdx: number): boolean => {
   const leftNonSpace = (idx: number): string => {
     let p = idx - 1;
@@ -3496,6 +3557,24 @@ const previousStatementIsTypeAlias = (source: string, slashIdx: number): boolean
   if (k < 0) return false;
   while (k >= 0) {
     const ch = charBeforeCodePoint(source, k);
+    if (ch === '"' || ch === "'") {
+      const start = findQuotedLiteralStartBackward(source, k);
+      if (start >= 0) {
+        rightKind = "other";
+        k = start - 1;
+        continue;
+      }
+      return false;
+    }
+    if (ch === "`") {
+      const start = findTemplateLiteralStartBackward(source, k);
+      if (start >= 0) {
+        rightKind = "other";
+        k = start - 1;
+        continue;
+      }
+      return false;
+    }
     if (paren === 0 && bracket === 0 && brace === 0) {
       if (isLineTerminator(ch)) {
         const continuation = (c: string): boolean => "|&?:.=,(".includes(c);
@@ -3553,57 +3632,38 @@ const previousStatementIsTypeAlias = (source: string, slashIdx: number): boolean
       k -= 1;
       continue;
     }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch;
-      k -= 1;
-      while (k >= 0) {
-        const c = source[k]!;
-        if (c === quote && source[k - 1] !== "\\") {
-          k -= 1;
-          break;
-        }
-        k -= 1;
-      }
-      rightKind = "other";
-      continue;
-    }
     if (isIdentStart(charAtCodePoint(source, k))) {
       const start = identifierStartEndingAt(source, k);
       const word = source.slice(start, k + 1);
-      if (word === "type") {
-        if (sawEquals && rightKind === "ident") return true;
-        rightKind = "ident";
-        k = start - 1;
-        continue;
-      }
-      if (word === "import") {
-        const afterWord = skipJsTriviaAt(source, k + 1);
-        if (source[afterWord] === "(") {
-          rightKind = "ident";
-          k = start - 1;
-          continue;
+      let beforeWord = start - 1;
+      while (beforeWord >= 0 && /\s/u.test(source[beforeWord]!)) beforeWord -= 1;
+      const isPropertyName = beforeWord >= 0 && source[beforeWord] === ".";
+      if (!isPropertyName) {
+        if (word === "type") {
+          if (sawEquals && rightKind === "ident") return true;
+        } else if (word === "import") {
+          const afterWord = skipJsTriviaAt(source, k + 1);
+          if (source[afterWord] !== "(") return false;
+        } else if (
+          [
+            "const",
+            "var",
+            "function",
+            "class",
+            "return",
+            "throw",
+            "if",
+            "while",
+            "for",
+            "switch",
+            "try",
+            "catch",
+            "do",
+            "enum",
+          ].includes(word)
+        ) {
+          return false;
         }
-        return false;
-      }
-      if (
-        [
-          "const",
-          "var",
-          "function",
-          "class",
-          "return",
-          "throw",
-          "if",
-          "while",
-          "for",
-          "switch",
-          "try",
-          "catch",
-          "do",
-          "enum",
-        ].includes(word)
-      ) {
-        return false;
       }
       rightKind = "ident";
       k = start - 1;
@@ -6301,6 +6361,8 @@ const typeAliasTokenCanEndAt = (
   const token = tokens[idx];
   if (token === undefined) return false;
   if (token.kind === "ident") {
+    const prev = tokens[idx - 1];
+    if (prev?.kind === "punct" && (prev.value === "." || prev.value === "?.")) return true;
     if (TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS.has(token.value)) return false;
     if (token.value === "abstract") return nextWord !== "new";
     if (token.value === "extends") return !typeAliasTokenEndsTypeBase(tokens[idx - 1]);
@@ -6918,14 +6980,38 @@ const skipDecoratorBackward = (
   return -1;
 };
 
+const MEMBER_MODIFIER_BOUNDARY_PUNCT = new Set(["{", ";", "}", ","]);
+
+const isMemberModifierContext = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  modifierIdx: number,
+): boolean => {
+  const prevIdx = modifierIdx - 1;
+  if (prevIdx < 0) return true;
+  const prev = tokens[prevIdx]!;
+  if (prev.kind === "punct" && MEMBER_MODIFIER_BOUNDARY_PUNCT.has(prev.value)) return true;
+  if (
+    prev.kind === "ident" &&
+    MEMBER_DECLARATION_PREFIX_KEYWORDS.has(prev.value) &&
+    prev.logicalLine === tokens[modifierIdx]?.logicalLine
+  ) {
+    return isMemberModifierContext(tokens, prevIdx);
+  }
+  return isMemberDeclarationBoundaryBefore(tokens, prevIdx, modifierIdx);
+};
+
 const skipMemberModifiersBackward = (
-  tokens: ReadonlyArray<{ readonly kind: string; readonly value: string }>,
+  tokens: ReadonlyArray<ClassifiableToken>,
   p: number,
 ): number => {
   let cursor = p;
   while (cursor >= 0) {
     const t = tokens[cursor]!;
-    if (t.kind === "ident" && MEMBER_DECLARATION_PREFIX_KEYWORDS.has(t.value)) {
+    if (
+      t.kind === "ident" &&
+      MEMBER_DECLARATION_PREFIX_KEYWORDS.has(t.value) &&
+      isMemberModifierContext(tokens, cursor)
+    ) {
       cursor -= 1;
       continue;
     }
@@ -6986,18 +7072,22 @@ const MEMBER_PREVIOUS_LINE_CONTINUATION_KEYWORDS = new Set([
   "yield",
 ]);
 
+const MEMBER_CONTEXTUAL_IDENTIFIER_KEYWORDS = new Set([
+  "keyof",
+  "readonly",
+  "infer",
+  "await",
+  "yield",
+]);
+
 const isMemberDeclarationBoundaryBefore = (
-  tokens: ReadonlyArray<{
-    readonly kind: string;
-    readonly value: string;
-    readonly logicalLine?: number;
-  }>,
+  tokens: ReadonlyArray<ClassifiableToken>,
   boundaryIdx: number,
   nameStartIdx: number,
 ): boolean => {
   const before = boundaryIdx >= 0 ? tokens[boundaryIdx] : undefined;
   if (before === undefined) return false;
-  if (before.kind === "punct" && ["{", ";", "}", ","].includes(before.value)) return true;
+  if (before.kind === "punct" && MEMBER_MODIFIER_BOUNDARY_PUNCT.has(before.value)) return true;
   const nameTok = tokens[nameStartIdx];
   if (
     before.logicalLine === undefined ||
@@ -7007,15 +7097,145 @@ const isMemberDeclarationBoundaryBefore = (
     return false;
   }
   if (before.kind === "punct") {
-    return [")", "]", ">", "++", "--", "!"].includes(before.value);
+    return [")", "]", ">", "++", "--", "!", "?"].includes(before.value);
   }
+  if (before.kind === "ident") return isMemberIdentifierEndingToken(tokens, boundaryIdx);
   return (
     before.kind === "number" ||
     before.kind === "string" ||
     before.kind === "template" ||
-    before.kind === "regex" ||
-    (before.kind === "ident" && !MEMBER_PREVIOUS_LINE_CONTINUATION_KEYWORDS.has(before.value))
+    before.kind === "regex"
   );
+};
+
+const isMemberNamePositionAt = (tokens: ReadonlyArray<ClassifiableToken>, idx: number): boolean => {
+  const prevIdx = idx - 1;
+  if (prevIdx < 0) return true;
+  const prev = tokens[prevIdx]!;
+  if (prev.kind === "punct" && MEMBER_MODIFIER_BOUNDARY_PUNCT.has(prev.value)) return true;
+  if (prev.kind === "punct" && prev.value === "@") return true;
+  const tok = tokens[idx];
+  if (
+    prev.logicalLine !== undefined &&
+    tok?.logicalLine !== undefined &&
+    prev.logicalLine < tok.logicalLine
+  ) {
+    return isMemberDeclarationBoundaryBefore(tokens, prevIdx, idx);
+  }
+  if (prev.kind === "ident" && MEMBER_DECLARATION_PREFIX_KEYWORDS.has(prev.value)) {
+    return isMemberModifierContext(tokens, prevIdx);
+  }
+  return skipDecoratorBackward(tokens, prevIdx) >= 0;
+};
+
+const isMemberIdentifierEndingToken = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  idx: number,
+): boolean => {
+  const token = tokens[idx];
+  if (token?.kind !== "ident") return false;
+  if (!MEMBER_PREVIOUS_LINE_CONTINUATION_KEYWORDS.has(token.value)) return true;
+  const prev = tokens[idx - 1];
+  if (prev?.kind === "punct" && (prev.value === "." || prev.value === "?.")) return true;
+  if (isMemberNamePositionAt(tokens, idx)) return true;
+  if (!MEMBER_CONTEXTUAL_IDENTIFIER_KEYWORDS.has(token.value)) return false;
+  if (token.value === "await" || token.value === "yield") return true;
+  return !isMemberTokenInTypeContext(tokens, idx);
+};
+
+const isMemberColonInTypeContext = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  colonIdx: number,
+  depth = 0,
+): boolean => {
+  if (depth > 16) return false;
+  const ternaryQ = findTernaryQuestionForColon(tokens, colonIdx);
+  if (ternaryQ >= 0) return hasExtendsBeforeQuestionMark(tokens, ternaryQ);
+  if (isCaseLabelColon(tokens, colonIdx) || isLabelColonTokens(tokens, colonIdx)) return false;
+  const enclosing = findEnclosingGroupOpen(tokens, colonIdx);
+  if (enclosing < 0) return false;
+  const openTok = tokens[enclosing];
+  if (openTok?.kind !== "punct") return false;
+  if (openTok.value === "{") {
+    if (openTok.braceKind === "expression") return false;
+    if (openTok.braceKind === "type") return true;
+    if (isInterfaceOrClassBodyBrace(tokens, enclosing)) return true;
+    if (openTok.braceKind === "block") return true;
+    const beforeBrace = tokens[enclosing - 1];
+    if (beforeBrace?.kind === "punct" && beforeBrace.value === ":") {
+      return isMemberColonInTypeContext(tokens, enclosing - 1, depth + 1);
+    }
+    return false;
+  }
+  return openTok.value === "(" || openTok.value === "[";
+};
+
+const isMemberArrowReturnTypeContext = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  arrowIdx: number,
+  depth = 0,
+): boolean => {
+  if (depth > 16) return false;
+  const closeParenIdx = arrowIdx - 1;
+  if (tokens[closeParenIdx]?.kind !== "punct" || tokens[closeParenIdx]!.value !== ")") {
+    return false;
+  }
+  const openParen = findMatchingOpenToken(tokens, closeParenIdx);
+  if (openParen < 0) return false;
+  let start = openParen;
+  if (start > 0 && tokens[start - 1]?.kind === "punct" && tokens[start - 1]!.value === ">") {
+    const openAngle = findMatchingOpenToken(tokens, start - 1);
+    if (openAngle >= 0) start = openAngle;
+  }
+  if (start > 0 && tokens[start - 1]?.kind === "ident" && tokens[start - 1]!.value === "new") {
+    start -= 1;
+    if (
+      start > 0 &&
+      tokens[start - 1]?.kind === "ident" &&
+      tokens[start - 1]!.value === "abstract"
+    ) {
+      start -= 1;
+    }
+  }
+  return isMemberTokenInTypeContext(tokens, start, depth + 1);
+};
+
+const isMemberTokenInTypeContext = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  idx: number,
+  depth = 0,
+): boolean => {
+  if (depth > 16 || idx <= 0) return false;
+  const prev = tokens[idx - 1]!;
+  if (prev.kind === "punct") {
+    if (prev.value === ":") return isMemberColonInTypeContext(tokens, idx - 1, depth + 1);
+    if (prev.value === "=>") return isMemberArrowReturnTypeContext(tokens, idx - 1, depth + 1);
+    if (prev.value === "?") return hasExtendsBeforeQuestionMark(tokens, idx - 1);
+    if (prev.value === "|" || prev.value === "&" || prev.value === "," || prev.value === "<") {
+      const atomStart = stepBackOverTypeAtom(tokens, idx - 2);
+      return (
+        atomStart >= 0 &&
+        atomStart < idx - 1 &&
+        isMemberTokenInTypeContext(tokens, atomStart, depth + 1)
+      );
+    }
+    return false;
+  }
+  if (prev.kind === "ident") {
+    return [
+      "extends",
+      "is",
+      "as",
+      "satisfies",
+      "keyof",
+      "readonly",
+      "infer",
+      "new",
+      "abstract",
+      "asserts",
+    ].includes(prev.value);
+  }
+  return false;
 };
 
 const isMethodDeclarationParamsHeader = (
@@ -8111,7 +8331,7 @@ const findMatchingCloseToken = (tokens: ReadonlyArray<CodeToken>, openIdx: numbe
   return -1;
 };
 
-const findEnclosingGroupOpen = (tokens: ReadonlyArray<CodeToken>, idx: number): number => {
+const findEnclosingGroupOpen = (tokens: ReadonlyArray<ClassifiableToken>, idx: number): number => {
   let parenDepth = 0;
   let bracketDepth = 0;
   let braceDepth = 0;
@@ -8253,7 +8473,10 @@ const findEnclosingAngleOpen = (
   return -1;
 };
 
-const hasExtendsBeforeQuestionMark = (tokens: ReadonlyArray<CodeToken>, qIdx: number): boolean => {
+const hasExtendsBeforeQuestionMark = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  qIdx: number,
+): boolean => {
   let parenDepth = 0;
   let bracketDepth = 0;
   let braceDepth = 0;
@@ -8315,7 +8538,15 @@ const isOptionalMemberQuestionMark = (
   const q = tokens[qIdx];
   if (q?.kind !== "punct" || q.value !== "?") return false;
   const next = tokens[qIdx + 1];
-  if (next?.kind !== "punct" || (next.value !== "<" && next.value !== "(")) return false;
+  const isOptionalCallOrGeneric =
+    next?.kind === "punct" && (next.value === "<" || next.value === "(");
+  const isOptionalPropertyMarker =
+    next === undefined ||
+    (q.logicalLine !== undefined &&
+      next.logicalLine !== undefined &&
+      next.logicalLine > q.logicalLine) ||
+    (next.kind === "punct" && [":", ";", "=", ",", "}"].includes(next.value));
+  if (!isOptionalCallOrGeneric && !isOptionalPropertyMarker) return false;
   const nameStart = memberPropertyNameStartIndex(tokens, qIdx - 1);
   if (nameStart < 0) return false;
   const p = skipMemberModifiersBackward(tokens, nameStart - 1);
@@ -8580,7 +8811,7 @@ const isInterfaceOrClassBodyBrace = (
   return false;
 };
 
-const stepBackOverTypeAtom = (tokens: ReadonlyArray<CodeToken>, endIdx: number): number => {
+const stepBackOverTypeAtom = (tokens: ReadonlyArray<ClassifiableToken>, endIdx: number): number => {
   let idx = endIdx;
   while (idx >= 0) {
     const tok = tokens[idx]!;
