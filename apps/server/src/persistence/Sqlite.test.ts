@@ -21,6 +21,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import f017Migration from "./ForkMigrations/F017_RoomMemberInstancesAndZeroFolder.ts";
+import f018Migration from "./ForkMigrations/F018_RoomRoundsWave1.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -233,6 +234,8 @@ it.effect(
         yield* sql`PRAGMA journal_mode = WAL;`;
         yield* runMigrations();
         yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+        yield* sql`DROP TABLE IF EXISTS room_round_turns`;
+        yield* sql`DROP TABLE IF EXISTS room_rounds`;
         yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
         yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
         yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
@@ -325,6 +328,8 @@ it.effect(
         yield* sql`PRAGMA journal_mode = WAL;`;
         yield* runMigrations();
         yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+        yield* sql`DROP TABLE IF EXISTS room_round_turns`;
+        yield* sql`DROP TABLE IF EXISTS room_rounds`;
         yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
         yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
         yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
@@ -619,6 +624,8 @@ it.effect(
         yield* sql`PRAGMA journal_mode = WAL;`;
         yield* runMigrations();
         yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+        yield* sql`DROP TABLE IF EXISTS room_round_turns`;
+        yield* sql`DROP TABLE IF EXISTS room_rounds`;
         yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
         yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
         yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
@@ -782,6 +789,210 @@ it.effect(
         yield* sql`PRAGMA foreign_keys = ON`;
         const fkExit = yield* Effect.exit(f017Migration);
         assert.isTrue(Exit.isFailure(fkExit));
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  },
+);
+
+it.effect(
+  "automatically executes F018 on a DB at BUILD_MIGRATION_HEAD + F017 and enforces room_rounds active/needs_user exclusivity, CHECKs, attempt_key uniqueness, and idempotency",
+  () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-sqlite-fork-f018-"));
+    const dbPath = NodePath.join(tempDir, "state.sqlite");
+    const ts = "2026-03-01T00:00:00.000Z";
+    const leaseExp = "2026-03-01T00:05:00.000Z";
+
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        yield* runMigrations();
+        yield* sql`DROP TABLE IF EXISTS room_round_turns`;
+        yield* sql`DROP TABLE IF EXISTS room_rounds`;
+        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 18`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const forkRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+          SELECT migration_id, name FROM ${sql(FORK_MIGRATIONS_TABLE)} ORDER BY migration_id
+        `;
+        assert.deepStrictEqual(
+          forkRows.map((row) => [row.migration_id, row.name] as const),
+          forkMigrationManifest,
+        );
+
+        yield* sql`
+          INSERT INTO rooms (
+            room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+            runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+            paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-f018', 'Round Room', 'User', NULL, 'mentions', 8,
+            'approval-required', '{"mode":"group_engine","engineMode":"moderated","moderatorInstanceId":"rmi:mod","maxTurnsPerRound":3}',
+            0, 0, 0, 0, NULL, ${ts}, ${ts}
+          )
+        `;
+
+        // 1. Insert active round.
+        yield* sql`
+          INSERT INTO room_rounds (
+            round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+            max_turns, turns_used, status, budget_state, route_generation, epoch,
+            lease_owner, lease_expires_at, heartbeat_at, created_at, updated_at
+          ) VALUES (
+            'rnd-1', 'room-f018', 1, 'moderated', 'rmi:mod',
+            3, 0, 'active', 'active', 0, 0,
+            'server-a', ${leaseExp}, ${ts}, ${ts}, ${ts}
+          )
+        `;
+
+        // 2. Mutual exclusion: second active round fails idx_room_rounds_one_active.
+        const dupActive = yield* Effect.exit(
+          sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+              max_turns, turns_used, status, budget_state, route_generation, epoch,
+              created_at, updated_at
+            ) VALUES (
+              'rnd-2', 'room-f018', 2, 'moderated', 'rmi:mod',
+              3, 0, 'active', 'active', 0, 0, ${ts}, ${ts}
+            )
+          `,
+        );
+        assert.isTrue(Exit.isFailure(dupActive));
+
+        // 3. Mutual exclusion: needs_user round while active round exists fails idx_room_rounds_one_active.
+        const needsUserWhileActive = yield* Effect.exit(
+          sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+              max_turns, turns_used, status, budget_state, pending_question, route_generation, epoch,
+              created_at, updated_at
+            ) VALUES (
+              'rnd-3', 'room-f018', 3, 'moderated', 'rmi:mod',
+              3, 0, 'needs_user', 'active', 'Which branch?', 0, 0, ${ts}, ${ts}
+            )
+          `,
+        );
+        assert.isTrue(Exit.isFailure(needsUserWhileActive));
+
+        // 4. Transition rnd-1 to needs_user; another active round must still be blocked.
+        yield* sql`
+          UPDATE room_rounds
+          SET status = 'needs_user', pending_question = 'Need confirmation',
+              lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL, updated_at = ${ts}
+          WHERE round_id = 'rnd-1'
+        `;
+        const activeWhileNeedsUser = yield* Effect.exit(
+          sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+              max_turns, turns_used, status, budget_state, route_generation, epoch,
+              created_at, updated_at
+            ) VALUES (
+              'rnd-4', 'room-f018', 4, 'free_form', NULL,
+              2, 0, 'active', 'active', 0, 0, ${ts}, ${ts}
+            )
+          `,
+        );
+        assert.isTrue(Exit.isFailure(activeWhileNeedsUser));
+
+        // 5. Complete rnd-1 -> new active round succeeds.
+        yield* sql`
+          UPDATE room_rounds
+          SET status = 'completed', ended_at = ${ts}, updated_at = ${ts}
+          WHERE round_id = 'rnd-1'
+        `;
+        yield* sql`
+          INSERT INTO room_rounds (
+            round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+            max_turns, turns_used, status, budget_state, route_generation, epoch,
+            created_at, updated_at
+          ) VALUES (
+            'rnd-5', 'room-f018', 2, 'moderated', 'rmi:mod',
+            2, 2, 'active', 'moderator_final_decision', 1, 0, ${ts}, ${ts}
+          )
+        `;
+
+        // 6. CHECK constraints: budget_state='moderator_final_decision' forbidden for non-moderated;
+        //    unpaired lease_owner/lease_expires_at and heartbeat without lease_owner rejected.
+        const badBudget = yield* Effect.exit(
+          sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode,
+              max_turns, turns_used, status, budget_state, route_generation, epoch,
+              created_at, updated_at
+            ) VALUES (
+              'rnd-bad-budget', 'room-f018', 99, 'free_form',
+              2, 2, 'completed', 'moderator_final_decision', 0, 0, ${ts}, ${ts}
+            )
+          `,
+        );
+        assert.isTrue(Exit.isFailure(badBudget));
+
+        const badLease = yield* Effect.exit(
+          sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode,
+              max_turns, turns_used, status, budget_state, lease_owner, route_generation, epoch,
+              created_at, updated_at
+            ) VALUES (
+              'rnd-bad-lease', 'room-f018', 100, 'free_form',
+              2, 0, 'completed', 'active', 'owner-without-expiry', 0, 0, ${ts}, ${ts}
+            )
+          `,
+        );
+        assert.isTrue(Exit.isFailure(badLease));
+
+        const badHeartbeat = yield* Effect.exit(
+          sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode,
+              max_turns, turns_used, status, budget_state, heartbeat_at, route_generation, epoch,
+              created_at, updated_at
+            ) VALUES (
+              'rnd-bad-hb', 'room-f018', 101, 'free_form',
+              2, 0, 'completed', 'active', ${ts}, 0, 0, ${ts}, ${ts}
+            )
+          `,
+        );
+        assert.isTrue(Exit.isFailure(badHeartbeat));
+
+        // 7. room_round_turns attempt_key uniqueness.
+        const attemptKey = "rr:rnd-5:2:moderator_final_decision:rmi:mod:1";
+        yield* sql`
+          INSERT INTO room_round_turns (
+            turn_id, round_id, room_id, ordinal, role, instance_id, isolation_mode,
+            attempt, attempt_key, fencing_token, status, created_at, updated_at
+          ) VALUES (
+            'turn-1', 'rnd-5', 'room-f018', 2, 'moderator_final_decision', 'rmi:mod', 'reply_only',
+            1, ${attemptKey}, 1, 'dispatching', ${ts}, ${ts}
+          )
+        `;
+        const dupAttemptKey = yield* Effect.exit(
+          sql`
+            INSERT INTO room_round_turns (
+              turn_id, round_id, room_id, ordinal, role, instance_id, isolation_mode,
+              attempt, attempt_key, fencing_token, status, created_at, updated_at
+            ) VALUES (
+              'turn-2', 'rnd-5', 'room-f018', 2, 'moderator_final_decision', 'rmi:mod', 'reply_only',
+              2, ${attemptKey}, 1, 'dispatching', ${ts}, ${ts}
+            )
+          `,
+        );
+        assert.isTrue(Exit.isFailure(dupAttemptKey));
+
+        // 8. Idempotent re-apply of F018.
+        yield* f018Migration;
+        const fkViolations = yield* sql`PRAGMA foreign_key_check`;
+        assert.strictEqual(fkViolations.length, 0);
       }).pipe(
         Effect.provide(
           SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),

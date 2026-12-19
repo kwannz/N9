@@ -50,6 +50,7 @@ import {
   type RoomSummonResult,
   ModelSelection,
   ProjectId,
+  ProviderDriverKind,
   ROOM_DEFAULT_HANDOFF_LIMIT,
   RoomMemberThread,
   RuntimeMode,
@@ -95,6 +96,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
@@ -160,6 +162,19 @@ import {
 import { appendBotNote, deleteBotNote, readBotNotes, readInstanceNotes } from "./botNotes.ts";
 import { minRuntimeMode, resolveEffectiveMemberConfig } from "./memberUpgrade.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
+import {
+  IsolatedSessionUnsupportedDriverError,
+  IsolatedTurnSessionPort,
+  type IsolatedTurnSessionPortShape,
+  makeIsolatedTurnSessionPort,
+} from "./round/IsolatedTurnSessionPort.ts";
+import {
+  type RoundActiveMember,
+  type RoundContextMessage,
+  RoomRoundError,
+  makeRoomRoundEngine,
+} from "./round/RoomRoundEngine.ts";
+import { type RoomRoundSnapshot, cancelRoomRoundsInTransaction } from "./round/roomRoundStore.ts";
 import { normalizeN9BotNoteText } from "./n9BotFiles.ts";
 import {
   readMemberSessionCounters,
@@ -518,6 +533,7 @@ export interface RoomRunTerminalObservation {
   readonly type: "run_terminal";
   readonly threadId: ThreadId;
   readonly runId?: string | null;
+  readonly status?: string;
 }
 
 export interface RoomServiceShape {
@@ -624,6 +640,13 @@ export interface RoomServiceShape {
     readonly text: string;
     readonly threadId: ThreadId;
   }) => Effect.Effect<{ readonly roomId: RoomId; readonly messageId: MessageId }, RoomError>;
+  /** Read-only Wave 1 group-engine active/needs_user round snapshot for this room. */
+  readonly getActiveRound: (roomId: RoomId) => Effect.Effect<RoomRoundSnapshot | null, RoomError>;
+  /** Read-only Wave 1 group-engine round history for this room. */
+  readonly listRounds: (
+    roomId: RoomId,
+    limit?: number,
+  ) => Effect.Effect<ReadonlyArray<RoomRoundSnapshot>, RoomError>;
   /** Due heartbeats and ask deadlines in running rooms; a shared scheduler calls it every tick. */
   readonly runDueWork: () => Effect.Effect<void, RoomError>;
   readonly start: () => Effect.Effect<void, RoomError, Scope.Scope>;
@@ -672,6 +695,26 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   );
   const maybeMcpRegistry = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
   const maybeMcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+  const maybeIsolatedSessions = yield* Effect.serviceOption(IsolatedTurnSessionPort);
+  const maybeAdapterRegistry = yield* Effect.serviceOption(
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+  );
+  const isolatedSessions: IsolatedTurnSessionPortShape = Option.isSome(maybeIsolatedSessions)
+    ? maybeIsolatedSessions.value
+    : Option.isSome(maybeAdapterRegistry)
+      ? yield* makeIsolatedTurnSessionPort(maybeAdapterRegistry.value)
+      : {
+          runIsolatedTurn: (request) =>
+            Effect.fail(
+              new IsolatedSessionUnsupportedDriverError({
+                driver: ProviderDriverKind.make(request.modelSelection.instanceId),
+                instanceId: request.modelSelection.instanceId,
+                detail:
+                  "IsolatedTurnSessionPort is not configured with a certified provider adapter.",
+              }),
+            ),
+          stopSessionsForRoom: () => Effect.succeed([]),
+        };
   const roomWriteLock = Option.getOrElse(yield* Effect.serviceOption(RoomWriteLock), () =>
     makeRoomWriteLock(),
   );
@@ -742,6 +785,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     roomId: RoomId,
     fences: ReadonlyArray<ThreadStopFence>,
     reason: string | undefined,
+    optionsOverride?: { readonly stopIsolatedSessions?: boolean },
   ) {
     const providerSessions = Option.getOrUndefined(
       Option.isSome(maybeProviderSessions)
@@ -758,6 +802,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ? maybeMcpGateway
         : yield* Effect.serviceOption(McpGateway.McpGateway),
     );
+    const confirmedIsolatedSessions =
+      optionsOverride?.stopIsolatedSessions === true
+        ? yield* isolatedSessions.stopSessionsForRoom(roomId).pipe(Effect.orElseSucceed(() => []))
+        : [];
     const confirmedThreads: Array<ThreadId> = [];
     const unconfirmed: Array<ThreadId> = [];
     for (const fence of fences) {
@@ -789,7 +837,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return {
       roomId,
       confirmedThreads,
-      confirmedIsolatedSessions: [],
+      confirmedIsolatedSessions,
       unconfirmed,
     } satisfies RoomStopReceipt;
   });
@@ -3864,7 +3912,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const loweringCeiling =
           input.runtimeModeCeiling !== undefined &&
           isRuntimeModeAbove(previousCeiling, nextCeiling);
+        const orchestrationChanged = json(loaded.room.orchestration) !== json(input.orchestration);
         let fences: ReadonlyArray<ThreadStopFence> = [];
+        let cancelledRoundIds: ReadonlyArray<string> = [];
         const { replayed, postCommit: persistedPostCommit } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -3890,6 +3940,20 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     updated_at = ${now}
                   WHERE room_id = ${input.roomId}
                 `.pipe(Effect.mapError(toRoomError("update room orchestration")));
+                const affectedThreadSet = new Set<string>();
+                if (orchestrationChanged) {
+                  const cancelled = yield* cancelRoomRoundsInTransaction(sql, {
+                    roomId: input.roomId,
+                    stopReason: "orchestration_updated",
+                    nowIso: now,
+                  }).pipe(
+                    Effect.mapError(toRoomError("cancel room rounds on orchestration update")),
+                  );
+                  cancelledRoundIds = cancelled.cancelledRoundIds;
+                  for (const tid of cancelled.affectedThreadIds) {
+                    if (!isPendingSyntheticThreadId(tid)) affectedThreadSet.add(tid);
+                  }
+                }
                 if (loweringCeiling) {
                   const activeThreadRows = yield* sql<{ readonly thread_id: string }>`
                     SELECT DISTINCT thread_id
@@ -3897,7 +3961,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     WHERE room_id = ${input.roomId}
                       AND binding_status IN ('active', 'detached')
                   `.pipe(Effect.orElseSucceed(() => []));
-                  const affectedThreadIds: Array<string> = [];
                   for (const row of activeThreadRows) {
                     if (isPendingSyntheticThreadId(row.thread_id)) continue;
                     const records = yield* threads
@@ -3913,26 +3976,33 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                       mode === undefined ||
                       isRuntimeModeAbove(mode, nextCeiling)
                     ) {
-                      affectedThreadIds.push(row.thread_id);
+                      affectedThreadSet.add(row.thread_id);
                     }
                   }
-                  if (affectedThreadIds.length > 0) {
-                    const roomStateRows = yield* sql<{
-                      readonly epoch: number;
-                      readonly route_generation: number;
-                    }>`
-                      SELECT epoch, route_generation FROM rooms
-                      WHERE room_id = ${input.roomId}
-                      LIMIT 1
-                    `.pipe(Effect.mapError(toRoomError("read room state after orchestrating")));
-                    fences = yield* captureRoomThreadFences(
-                      input.roomId,
-                      roomStateRows[0]?.epoch ?? loaded.state.epoch,
-                      roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
-                      affectedThreadIds,
-                    );
-                    yield* persistRoomStopFences(fences, now, "Room runtime mode ceiling lowered");
-                  }
+                }
+                const affectedThreadIds = [...affectedThreadSet];
+                if (affectedThreadIds.length > 0) {
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.mapError(toRoomError("read room state after orchestrating")));
+                  fences = yield* captureRoomThreadFences(
+                    input.roomId,
+                    roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
+                    affectedThreadIds,
+                  );
+                  yield* persistRoomStopFences(
+                    fences,
+                    now,
+                    loweringCeiling
+                      ? "Room runtime mode ceiling lowered"
+                      : "Room orchestration updated",
+                  );
                 }
                 return { ok: true };
               }),
@@ -3956,11 +4026,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         );
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
         const replayCeilingUpgraded = replayed && isRuntimeModeAbove(currentCeiling, nextCeiling);
-        if (fencesToExecute.length > 0 && !replayCeilingUpgraded) {
+        if (
+          (fencesToExecute.length > 0 && !replayCeilingUpgraded) ||
+          cancelledRoundIds.length > 0
+        ) {
           yield* executeRoomStopFences(
             input.roomId,
-            fencesToExecute,
-            "Room runtime mode ceiling lowered",
+            replayCeilingUpgraded ? [] : fencesToExecute,
+            loweringCeiling ? "Room runtime mode ceiling lowered" : "Room orchestration updated",
+            { stopIsolatedSessions: cancelledRoundIds.length > 0 },
           );
         }
         if (input.runtimeModeCeiling !== undefined) {
@@ -4730,6 +4804,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           ),
         };
         // Tombstone, thread detach, run-owner cleanup, and route-state update in ONE atomic transaction.
+        let cancelledRoundIds: ReadonlyArray<string> = [];
         yield* sql
           .withTransaction(
             Effect.gen(function* () {
@@ -4782,6 +4857,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 SET route_generation = route_generation + 1, updated_at = ${now}
                 WHERE room_id = ${input.roomId}
               `;
+              const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                roomId: input.roomId,
+                stopReason: "member_removed",
+                nowIso: now,
+                onlyInvolvingInstanceId: input.memberId,
+              });
+              cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+              const threadsForStopFences = [
+                ...new Set([...allThreadsToTombstone, ...cancelledRounds.affectedThreadIds]),
+              ].filter((tid) => !isPendingSyntheticThreadId(tid));
               yield* saveRouteState(nextState, now);
               const roomStateRows = yield* sql<{
                 readonly epoch: number;
@@ -4793,7 +4878,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 input.roomId,
                 roomStateRows[0]?.epoch ?? loaded.state.epoch,
                 roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
-                allThreadsToTombstone,
+                threadsForStopFences,
               );
               yield* persistRoomStopFences(fences, now, "Room member removed");
             }),
@@ -4803,7 +4888,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               isRoomError(e) ? e : toRoomError("tombstone a room member")(e),
             ),
           );
-        const receipt = yield* executeRoomStopFences(input.roomId, fences, "Room member removed");
+        const receipt = yield* executeRoomStopFences(input.roomId, fences, "Room member removed", {
+          stopIsolatedSessions: cancelledRoundIds.length > 0,
+        });
         // The member's thread left the timeline; rebuild so stored pointers and counts cannot
         // outlive it (I40/I41).
         const after = yield* loadRoom(input.roomId);
@@ -4818,8 +4905,239 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
-  const postHumanMessage = (input: RoomPostMessageInput) =>
-    lockRoom(
+  const mapRoundError = (err: RoomRoundError): RoomError =>
+    new RoomError({
+      code:
+        err.code === "not_found"
+          ? "not_found"
+          : err.code === "conflict"
+            ? "conflict"
+            : err.code === "invalid_request" ||
+                err.code === "invalid_moderator_decision" ||
+                err.code === "unsupported_moderator_driver"
+              ? "invalid_request"
+              : "internal",
+      message: err.message,
+    });
+
+  const roundEngine = yield* makeRoomRoundEngine({
+    sql,
+    writeLock: roomWriteLock,
+    isolatedSessions,
+    callbacks: {
+      loadRoomContext: Effect.fn("RoomService.roundLoadRoomContext")(function* (roomId) {
+        const loadedOpt = yield* loadRoom(roomId).pipe(Effect.option);
+        if (Option.isNone(loadedOpt)) return null;
+        const loaded = loadedOpt.value;
+        const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        const mountedFolders = loaded.room.mountedFolders ?? [];
+        const projectRows = yield* readProjects(mountedFolders.map((f) => f.projectId)).pipe(
+          Effect.orElseSucceed(() => []),
+        );
+        const mountedReadRoots = projectRows
+          .map((project) => project.workspace_root)
+          .filter((root) => root.trim().length > 0);
+        const activeMembers: Array<RoundActiveMember> = [];
+        for (const member of loaded.members) {
+          if (member.kind !== "bot") continue;
+          if (member.status !== undefined && member.status !== "active") continue;
+          const effectiveCfg = yield* loadInstanceEffectiveConfig(
+            roomId,
+            member.memberId,
+            roomCeiling,
+          ).pipe(Effect.orElseSucceed(() => null));
+          const modelSelection = effectiveCfg?.effective.defaultModel;
+          if (modelSelection === undefined) continue;
+          const folderAccess = effectiveCfg?.folderAccess ??
+            member.folderAccess ?? { kind: "all_mounted" };
+          const effectiveFolders = effectiveInstanceFolders(mountedFolders, folderAccess);
+          activeMembers.push({
+            instanceId: RoomMemberInstanceId.make(member.memberId),
+            displayName: member.name,
+            specialty: effectiveCfg?.effective.specialty ?? null,
+            modelSelection,
+            joinedAt: member.joinedAt,
+            hasReadFolderAccess: effectiveFolders.length > 0,
+          });
+        }
+        return {
+          roomName: loaded.room.name,
+          archived: loaded.room.archivedAt !== null,
+          paused: loaded.state.paused,
+          epoch: loaded.state.epoch,
+          routeGeneration: loaded.room.routeGeneration ?? 0,
+          orchestration: loaded.room.orchestration ?? {
+            mode: "router",
+            replyPolicy: loaded.room.replyPolicy,
+            handoffLimit: loaded.room.handoffLimit,
+          },
+          activeMembers,
+          mountedReadRoots,
+        };
+      }),
+      readRoundMessages: Effect.fn("RoomService.roundReadMessages")(function* ({
+        roomId,
+        triggerUtteranceNumber,
+        sinceIso,
+      }) {
+        const messages: Array<RoundContextMessage> = [];
+        const utterances = yield* sql<{
+          readonly utterance_number: number;
+          readonly message_id: string;
+          readonly author_name: string;
+          readonly text: string;
+        }>`
+          SELECT utterance_number, message_id, author_name, text
+          FROM room_human_utterances
+          WHERE room_id = ${roomId} AND utterance_number >= ${triggerUtteranceNumber}
+          ORDER BY utterance_number ASC
+        `.pipe(Effect.orElseSucceed(() => []));
+        for (const u of utterances) {
+          messages.push({
+            messageId: u.message_id,
+            utteranceNumber: u.utterance_number,
+            authorName: u.author_name,
+            text: u.text,
+          });
+        }
+        const assistantRows = yield* sql<{
+          readonly message_id: string;
+          readonly payload_json: string;
+          readonly author_json: string | null;
+        }>`
+          SELECT rtm.message_id, m.payload_json, rtm.author_json
+          FROM room_timeline_messages rtm
+          JOIN orchestration_v2_projection_messages m ON m.message_id = rtm.message_id
+          WHERE rtm.room_id = ${roomId}
+            AND rtm.role = 'assistant'
+            AND m.streaming = 0
+            AND rtm.created_at >= ${sinceIso}
+          ORDER BY rtm.event_sequence ASC, rtm.created_at ASC
+        `.pipe(Effect.orElseSucceed(() => []));
+        for (const row of assistantRows) {
+          const decoded = decodeProjectionMessage(row.payload_json);
+          if (decoded === null || decoded.text.trim().length === 0) continue;
+          let authorName = "Member";
+          if (row.author_json !== null) {
+            const parsed = parseJson(row.author_json) as { readonly name?: unknown } | undefined;
+            if (typeof parsed?.name === "string" && parsed.name.trim().length > 0) {
+              authorName = parsed.name;
+            }
+          }
+          messages.push({
+            messageId: row.message_id,
+            authorName,
+            text: decoded.text,
+          });
+        }
+        return messages;
+      }),
+      dispatchSpeakerTurn: Effect.fn("RoomService.roundDispatchSpeakerTurn")(function* (turnInput) {
+        const loaded = yield* loadRoom(turnInput.roomId).pipe(
+          Effect.mapError((err) => new RoomRoundError({ code: "internal", message: err.message })),
+        );
+        const publicMember = loaded.members.find(
+          (candidate) =>
+            candidate.kind === "bot" && candidate.memberId === (turnInput.instanceId as string),
+        );
+        if (publicMember === undefined) {
+          return yield* new RoomRoundError({
+            code: "invalid_request",
+            message: `Active room member '${turnInput.instanceId}' was not found.`,
+          });
+        }
+        const now = yield* nowIso;
+        const humanName = loaded.members.find((m) => m.kind === "human")?.name ?? "User";
+        const entry: RoomPendingDelivery = {
+          deliveryId: MessageId.make(turnInput.attemptKey),
+          sequence: loaded.state.lastSequence + 1,
+          sourceKey: `round:${turnInput.roundId}`,
+          sourceMessageId: MessageId.make(turnInput.attemptKey),
+          targetMemberId: publicMember.memberId,
+          kind: "human",
+          text:
+            turnInput.promptText.trim().length > 0
+              ? turnInput.promptText
+              : (turnInput.instruction ?? "Respond to the room discussion."),
+          author: { kind: "human", name: humanName },
+          runtimeModeCeiling: loaded.room.runtimeModeCeiling ?? null,
+          status: "pending",
+          epoch: loaded.state.epoch,
+          createdAt: now,
+        };
+        const placement = yield* placeDelivery(loaded, publicMember, entry).pipe(
+          Effect.mapError((err) => new RoomRoundError({ code: "internal", message: err.message })),
+        );
+        if (placement.kind !== "thread") {
+          return yield* new RoomRoundError({
+            code: "invalid_request",
+            message: `Could not place speaker turn for member '${turnInput.instanceId}'.`,
+          });
+        }
+        yield* dispatchEntry(loaded, publicMember, entry, placement).pipe(
+          Effect.mapError((err) => new RoomRoundError({ code: "internal", message: err.message })),
+        );
+        const runRows = yield* sql<{ readonly run_id: string | null }>`
+          SELECT run_id FROM room_timeline_messages
+          WHERE room_id = ${turnInput.roomId} AND message_id = ${entry.deliveryId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        return {
+          threadId: placement.threadId,
+          runId: runRows[0]?.run_id ?? null,
+        };
+      }),
+      readRunStatus: ({ threadId, runId }) =>
+        threads.getThreadRecords(threadId, ["runs"]).pipe(
+          Effect.map((records) => {
+            const runs = (
+              records as {
+                readonly runs?: ReadonlyArray<{ readonly id: string; readonly status: string }>;
+              }
+            ).runs;
+            const match = runs?.find((run) => run.id === runId);
+            return match?.status ?? null;
+          }),
+          Effect.orElseSucceed(() => null),
+        ),
+      onModeratorOutcome: Effect.fn("RoomService.roundOnModeratorOutcome")(function* ({
+        roomId,
+        moderatorInstanceId,
+        kind,
+        text,
+      }) {
+        const loadedOpt = yield* loadRoom(roomId).pipe(Effect.option);
+        if (Option.isNone(loadedOpt)) return;
+        const modMember = loadedOpt.value.members.find(
+          (m) => m.kind === "bot" && m.memberId === (moderatorInstanceId as string),
+        );
+        const now = yield* nowIso;
+        const seqRows = yield* sql<{ readonly seq: number }>`
+          SELECT COALESCE(MAX(sequence), 0) AS seq FROM orchestration_events
+        `.pipe(Effect.orElseSucceed(() => [{ seq: 0 }]));
+        const postMessageId = MessageId.make(`room-round-${kind}:${yield* random.uuidV4()}`);
+        const author = {
+          kind: "bot" as const,
+          instanceId: moderatorInstanceId,
+          templateId: BotTemplateId.make(modMember?.templateId ?? (moderatorInstanceId as string)),
+          name: modMember?.name ?? "Moderator",
+        };
+        yield* sql`
+          INSERT INTO room_posts (
+            room_id, message_id, member_id, instance_id, author_json, text, event_sequence, created_at
+          ) VALUES (
+            ${roomId}, ${postMessageId}, ${moderatorInstanceId}, ${moderatorInstanceId},
+            ${json(author)}, ${text}, ${seqRows[0]?.seq ?? 0}, ${now}
+          )
+        `.pipe(Effect.ignore);
+      }),
+    },
+  });
+
+  const postHumanMessage = Effect.fn("RoomService.postHumanMessage")(function* (
+    input: RoomPostMessageInput,
+  ) {
+    const prepared = yield* lockRoom(
       input.roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
@@ -4835,11 +5153,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             : undefined;
         if (receipt !== undefined) {
           return {
-            utteranceNumber: receipt,
-            recipients: [],
-            queued: [],
-            paused: loaded.state.paused,
-          } satisfies RoomPostMessageResult;
+            kind: "done" as const,
+            result: {
+              utteranceNumber: receipt,
+              recipients: [],
+              queued: [],
+              paused: loaded.state.paused,
+            } satisfies RoomPostMessageResult,
+          };
         }
         // A person's post resumes a stopped room; an automated one must not.
         if (input.ifRunning === true && loaded.state.paused) {
@@ -4856,6 +5177,53 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           input.text,
           loaded.routeMembers.filter((member) => member.kind === "bot"),
         );
+        const authorName = loaded.members.find((member) => member.kind === "human")?.name ?? "User";
+        const messageId = MessageId.make(`room:${yield* random.uuidV4()}`);
+        const eventSequence = yield* currentEventSequence;
+
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          const activeRound = yield* roundEngine
+            .getActiveRound(input.roomId)
+            .pipe(Effect.mapError(mapRoundError));
+          if (activeRound !== null && activeRound.status === "active") {
+            return yield* fail(
+              "conflict",
+              `Room '${input.roomId}' already has an active round (${activeRound.roundId}). Stop the room or wait for it to finish.`,
+            );
+          }
+          const routed = applyHumanUtterance(loaded.state, {
+            roomName: loaded.room.name,
+            text: input.text,
+            authorName,
+            messageId,
+            recipients: [],
+            eventSequence,
+            createdAt,
+            ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+          });
+          if (routed.refusal === "duplicate") {
+            return {
+              kind: "done" as const,
+              result: {
+                utteranceNumber: routed.state.humanUtteranceCount,
+                recipients: [],
+                queued: [],
+                paused: routed.state.paused,
+              } satisfies RoomPostMessageResult,
+            };
+          }
+          yield* saveRouteState(routed.state, createdAt);
+          const mentionedRecipientIds = humanRecipients("mentions", mentioned, loaded.routeMembers);
+          return {
+            kind: "group_engine" as const,
+            utteranceNumber: routed.state.humanUtteranceCount,
+            messageId,
+            authorName,
+            mentionedInstanceIds: mentionedRecipientIds.map((id) => RoomMemberInstanceId.make(id)),
+          };
+        }
+
+        // Router mode: 100% unchanged behavior.
         const recipientIds = humanRecipients(
           loaded.room.replyPolicy,
           mentioned,
@@ -4864,12 +5232,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const recipients = loaded.routeMembers.filter((member) =>
           recipientIds.includes(member.memberId),
         );
-        const messageId = MessageId.make(`room:${yield* random.uuidV4()}`);
-        const eventSequence = yield* currentEventSequence;
         const routed = applyHumanUtterance(loaded.state, {
           roomName: loaded.room.name,
           text: input.text,
-          authorName: loaded.members.find((member) => member.kind === "human")?.name ?? "User",
+          authorName,
           messageId,
           recipients,
           eventSequence,
@@ -4878,11 +5244,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         });
         if (routed.refusal === "duplicate") {
           return {
-            utteranceNumber: routed.state.humanUtteranceCount,
-            recipients: [],
-            queued: [],
-            paused: routed.state.paused,
-          } satisfies RoomPostMessageResult;
+            kind: "done" as const,
+            result: {
+              utteranceNumber: routed.state.humanUtteranceCount,
+              recipients: [],
+              queued: [],
+              paused: routed.state.paused,
+            } satisfies RoomPostMessageResult,
+          };
         }
         if (routed.refusal === "limit") {
           return yield* fail(
@@ -4896,13 +5265,46 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           .filter((entry) => entry.kind === "human" && entry.epoch === drained.epoch)
           .map((entry) => entry.targetMemberId);
         return {
-          utteranceNumber: drained.humanUtteranceCount,
-          recipients: recipientIds,
-          queued,
-          paused: drained.paused,
-        } satisfies RoomPostMessageResult;
+          kind: "done" as const,
+          result: {
+            utteranceNumber: drained.humanUtteranceCount,
+            recipients: recipientIds,
+            queued,
+            paused: drained.paused,
+          } satisfies RoomPostMessageResult,
+        };
       }),
     );
+
+    if (prepared.kind === "done") {
+      return prepared.result;
+    }
+
+    const started = yield* roundEngine
+      .startRound({
+        roomId: input.roomId,
+        triggerUtteranceNumber: prepared.utteranceNumber,
+        triggerMessageId: prepared.messageId,
+        triggerAuthorName: prepared.authorName,
+        triggerText: input.text,
+        mentionedInstanceIds: prepared.mentionedInstanceIds,
+      })
+      .pipe(Effect.mapError(mapRoundError));
+
+    const speakerRecipients = [
+      ...new Set(
+        started.turns
+          .filter((t) => t.role === "speaker")
+          .map((t) => RoomMemberId.make(t.instanceId)),
+      ),
+    ];
+    return {
+      utteranceNumber: prepared.utteranceNumber,
+      recipients: speakerRecipients,
+      queued: [],
+      paused: false,
+    } satisfies RoomPostMessageResult;
+  });
 
   const stopRoomCore = Effect.fn("RoomService.stopRoomCore")(function* (
     roomId: RoomId,
@@ -4912,6 +5314,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const now = yield* nowIso;
     const next = stopRoom(loaded.state);
     const reason = options.archive ? "Room archived" : "Room stopped";
+    const roundStopReason = options.archive ? "room_archived" : "room_stopped";
     let fences: ReadonlyArray<ThreadStopFence> = [];
     yield* sql
       .withTransaction(
@@ -4922,6 +5325,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               UPDATE rooms SET archived_at = ${now} WHERE room_id = ${roomId}
             `.pipe(Effect.mapError(toRoomError("archive a room")));
           }
+          const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+            roomId,
+            stopReason: roundStopReason,
+            nowIso: now,
+          }).pipe(Effect.mapError(toRoomError("cancel room rounds")));
           // Include detached bindings: a prior stop may have failed while the run stayed live.
           const roomRows = yield* sql<{ readonly thread_id: string }>`
             SELECT thread_id FROM room_instance_threads WHERE room_id = ${roomId}
@@ -4935,12 +5343,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const epoch = roomStateRows[0]?.epoch ?? next.epoch;
           const routeGeneration =
             roomStateRows[0]?.route_generation ?? loaded.room.routeGeneration ?? 0;
-          fences = yield* captureRoomThreadFences(
-            roomId,
-            epoch,
-            routeGeneration,
-            roomRows.map((row) => row.thread_id),
-          );
+          fences = yield* captureRoomThreadFences(roomId, epoch, routeGeneration, [
+            ...roomRows.map((row) => row.thread_id),
+            ...cancelledRounds.affectedThreadIds,
+          ]);
           yield* persistRoomStopFences(fences, now, reason);
         }),
       )
@@ -4953,7 +5359,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     yield* refreshSummaryForRoom({ ...loaded, state: next }, pins, deriveWorkLedger(next), {
       force: true,
     }).pipe(Effect.ignore);
-    const receipt = yield* executeRoomStopFences(roomId, fences, reason);
+    const receipt = yield* executeRoomStopFences(roomId, fences, reason, {
+      stopIsolatedSessions: true,
+    });
     return { summary: yield* getRoom(roomId), receipt };
   });
 
@@ -5020,8 +5428,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   ) VALUES (${row.thread_id}, ${roomId}, ${row.instance_id}, ${now})
                 `;
               }
+              yield* cancelRoomRoundsInTransaction(sql, {
+                roomId,
+                stopReason: "room_deleted",
+                nowIso: now,
+              });
               yield* persistRoomStopFences(fences, now, "Room deleted");
               for (const table of [
+                "room_round_turns",
+                "room_rounds",
                 "room_timeline_run_owners",
                 "room_timeline_messages",
                 "room_posts",
@@ -5041,7 +5456,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             }),
           )
           .pipe(Effect.mapError(toRoomError("delete a room")));
-        const receipt = yield* executeRoomStopFences(roomId, fences, "Room deleted");
+        const receipt = yield* executeRoomStopFences(roomId, fences, "Room deleted", {
+          stopIsolatedSessions: true,
+        });
         return withStopReceipt({ roomId }, receipt);
       }),
     );
@@ -5988,7 +6405,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }),
       );
     for (const row of observedMembership) {
-      yield* observeInRoom(RoomId.make(row.room_id), RoomMemberId.make(row.member_id));
+      const targetRoomId = RoomId.make(row.room_id);
+      if (input.type === "run_terminal") {
+        const roundResult = yield* roundEngine
+          .onRunTerminal({
+            roomId: targetRoomId,
+            threadId: input.threadId,
+            runId,
+            ...(input.status === undefined ? {} : { status: input.status }),
+          })
+          .pipe(Effect.mapError(mapRoundError));
+        if (roundResult.handled) continue;
+      }
+      yield* observeInRoom(targetRoomId, RoomMemberId.make(row.member_id));
     }
   });
 
@@ -6056,6 +6485,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   });
 
   const start = Effect.fn("RoomService.start")(function* () {
+    // GE-01 & r2-w1-01: recover pending group-engine rounds before draining rooms.
+    yield* roundEngine.recoverPendingRounds().pipe(Effect.ignore);
     const roomRows = yield* sql<{ readonly room_id: string }>`SELECT room_id FROM rooms`.pipe(
       Effect.mapError(toRoomError("list rooms for recovery")),
     );
@@ -6091,6 +6522,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             type: "run_terminal",
             threadId,
             runId: event.payload.id,
+            status: event.payload.status,
           });
         }
         return Effect.void;
@@ -6101,6 +6533,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.forkScoped,
     );
   });
+
+  const getActiveRound = (roomId: RoomId) =>
+    roundEngine.getActiveRound(roomId).pipe(Effect.mapError(mapRoundError));
+
+  const listRounds = (roomId: RoomId, limit?: number) =>
+    roundEngine.listRounds(roomId, limit).pipe(Effect.mapError(mapRoundError));
 
   return RoomService.of({
     listBots,
@@ -6143,6 +6581,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     updateMemberHeartbeat,
     runHeartbeatNow,
     post,
+    getActiveRound,
+    listRounds,
     runDueWork,
     start,
   });

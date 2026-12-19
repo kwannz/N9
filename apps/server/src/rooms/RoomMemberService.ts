@@ -65,6 +65,8 @@ import {
 } from "./RoomStop.ts";
 import { authorizeRoomAction } from "./access/RoomManagementGuard.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
+import { IsolatedTurnSessionPort } from "./round/IsolatedTurnSessionPort.ts";
+import { cancelRoomRoundsInTransaction } from "./round/roomRoundStore.ts";
 import {
   applyUpgradeResolutions,
   diffTemplateUpgrade,
@@ -465,6 +467,7 @@ const makeRoomMemberService = Effect.gen(function* () {
       ),
     };
   });
+  const maybeIsolatedSessions = yield* Effect.serviceOption(IsolatedTurnSessionPort);
   const writeLock = Option.getOrElse(yield* Effect.serviceOption(RoomWriteLock), () =>
     makeRoomWriteLock(),
   );
@@ -1730,6 +1733,7 @@ const makeRoomMemberService = Effect.gen(function* () {
       Effect.gen(function* () {
         let threadsToStop: Array<string> = [];
         let stopFences: Array<ThreadStopFence> = [];
+        let cancelledRoundIds: ReadonlyArray<string> = [];
         const {
           value: result,
           replayed,
@@ -1850,6 +1854,18 @@ const makeRoomMemberService = Effect.gen(function* () {
                   SET route_generation = route_generation + 1, updated_at = ${now}
                   WHERE room_id = ${input.roomId}
                 `.pipe(Effect.mapError(mapSqlError));
+                const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                  roomId: input.roomId,
+                  stopReason: "member_removed",
+                  nowIso: now,
+                  onlyInvolvingInstanceId: input.instanceId,
+                }).pipe(Effect.mapError(mapSqlError));
+                cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+                if (cancelledRounds.affectedThreadIds.length > 0) {
+                  threadsToStop = [
+                    ...new Set([...threadsToStop, ...cancelledRounds.affectedThreadIds]),
+                  ];
+                }
                 const roomStateRows = yield* sql<{
                   readonly epoch: number;
                   readonly route_generation: number;
@@ -1875,7 +1891,13 @@ const makeRoomMemberService = Effect.gen(function* () {
         const persistedFences = replayed
           ? decodePersistedStopFences(persistedPostCommit)
           : stopFences;
-        const receipt =
+        const confirmedIsolatedSessions =
+          cancelledRoundIds.length > 0 && Option.isSome(maybeIsolatedSessions)
+            ? yield* maybeIsolatedSessions.value
+                .stopSessionsForRoom(input.roomId)
+                .pipe(Effect.orElseSucceed(() => []))
+            : [];
+        const baseReceipt =
           persistedFences.length > 0
             ? yield* executeMemberStopFences(input.roomId, persistedFences, "Room member removed")
             : {
@@ -1884,6 +1906,13 @@ const makeRoomMemberService = Effect.gen(function* () {
                 confirmedIsolatedSessions: [],
                 unconfirmed: [],
               };
+        const receipt: RoomStopReceipt = {
+          ...baseReceipt,
+          confirmedIsolatedSessions: [
+            ...baseReceipt.confirmedIsolatedSessions,
+            ...confirmedIsolatedSessions,
+          ],
+        };
         yield* revokeInstanceMcp(input.roomId, input.instanceId);
         return withStopReceipt(result, receipt);
       }),

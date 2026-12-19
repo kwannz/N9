@@ -89,6 +89,7 @@ describe("fork migrations", () => {
         [15, "F015_RoomPosts"],
         [16, "F016_BotTemplates"],
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
+        [18, "F018_RoomRoundsWave1"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -247,6 +248,7 @@ describe("fork migrations", () => {
         [15, "F015_RoomPosts"],
         [16, "F016_BotTemplates"],
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
+        [18, "F018_RoomRoundsWave1"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -334,6 +336,7 @@ describe("fork migrations", () => {
         [15, "F015_RoomPosts"],
         [16, "F016_BotTemplates"],
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
+        [18, "F018_RoomRoundsWave1"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

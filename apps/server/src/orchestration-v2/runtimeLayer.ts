@@ -65,6 +65,7 @@ import * as RoomMemberService from "../rooms/RoomMemberService.ts";
 import { reconcileRoomRuntimeModes } from "../rooms/RoomRuntimeModeReconciler.ts";
 import * as RoomService from "../rooms/RoomService.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
+import * as IsolatedTurnSessionPort from "../rooms/round/IsolatedTurnSessionPort.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -470,6 +471,7 @@ const layerRoomRouter = Layer.effectDiscard(
   Layer.provideMerge(RoomService.layer),
   Layer.provideMerge(RoomMemberService.layer),
   Layer.provideMerge(RoomWriteLock.layer),
+  Layer.provide(IsolatedTurnSessionPort.layerFromAdapterRegistry),
   Layer.provide(layerManagedProjectFoldersProvided),
   Layer.provideMerge(RoomAccessPolicy.layer),
   // The room service reads threads; provide its dependency here so the server layer's own
