@@ -1902,3 +1902,45 @@ it("closes R14 multiline template block-comment poisoning gaps", () => {
     ).toEqual(["./real"]);
   }
 });
+
+// R15: JSX text must not be lexed as JS comments; statement blocks after colons and
+// generic headers with arrows/strings must stay synchronized for TSX sources.
+it("closes R15 JSX text, colon block, and generic header gaps", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  const core =
+    "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;";
+  for (const source of [
+    "const f = <T,>(x = { a: <div>// )</div>, b: 1 } / (c / d), y: any) => x;",
+    "const el = <div>a /* b</div>;\n" + core,
+    "const el = <div>it's</div>;\n" + core,
+    'const el = <div>"</div>;\n' + core,
+    "const el = <div>`</div>;\n" + core,
+    "lbl: { } /[/*]/.test(s);\n" + core,
+    "switch (x) { case 1: {} /[/*]/.test(s); }\n" + core,
+    "switch (x) { case 1: function g() {} /[/*]/.test(s); }\n" + core,
+    "switch (x) { case 1: class C {} /[/*]/.test(s); }\n" + core,
+    "switch (x) { case 1: async function f() {} /[/*]/.test(s); }\n" + core,
+  ]) {
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+  for (const header of [
+    "function f<T extends () => void>() {}",
+    'function f<T extends ">">() {}',
+    'function f<T = ">">() {}',
+    "function f<T /* > */>() {}",
+    "function f<T extends `>`>() {}",
+    'function f<T extends { a: ">" }>() {}',
+    "function* f<T extends () => void>() {}",
+    "async function f<T extends () => void>() {}",
+    "class C<T = () => void> extends Base {}",
+    "function f<T /* => */>() {}",
+  ]) {
+    expect(
+      extractModuleSpecifiers(
+        `const f = <T,>(x = () => { for (const y of ${header} / (a / b)) {} }, y: any) => x;` +
+          importTail,
+        true,
+      ),
+    ).toEqual(["./real"]);
+  }
+});

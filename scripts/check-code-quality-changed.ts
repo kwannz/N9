@@ -188,6 +188,8 @@ type BraceKind = "block" | "expression" | "type" | "jsxExpr" | "jsxTagExpr";
 interface ClassifiableToken {
   readonly kind: string;
   readonly value: string;
+  readonly logicalLine?: number;
+  readonly braceKind?: string;
 }
 
 const isLineTerminator = (ch: string): boolean =>
@@ -251,6 +253,24 @@ const NON_CONTINUATION_IDENTS = new Set([
   "extends",
 ]);
 
+const topBraceKindBeforeTokens = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  idx: number,
+): string | undefined => {
+  let depth = 0;
+  for (let k = idx - 1; k >= 0; k -= 1) {
+    const tok = tokens[k]!;
+    if (tok.kind !== "punct") continue;
+    if (tok.value === "}") {
+      depth += 1;
+    } else if (tok.value === "{") {
+      if (depth === 0) return tok.braceKind;
+      depth -= 1;
+    }
+  }
+  return undefined;
+};
+
 const isDeclarationContextAt = (
   tokens: ReadonlyArray<ClassifiableToken>,
   endIdx: number,
@@ -267,6 +287,11 @@ const isDeclarationContextAt = (
       continue;
     }
     if (tok.kind === "punct") {
+      if (tok.value === ":") {
+        const topKind = topBraceKindBeforeTokens(tokens, idx);
+        if (topKind !== undefined && topKind !== "block") return false;
+        return isCaseLabelColon(tokens, idx) || isLabelColonTokens(tokens, idx);
+      }
       if (tok.value === ";" || tok.value === "{" || tok.value === "}" || tok.value === ")") {
         return true;
       }
@@ -491,8 +516,8 @@ const REGEX_PRECEDING_WORDS = new Set([
   "do",
 ]);
 
-const trySkipRegexLiteral = (text: string, start: number): number =>
-  trySkipRegexLiteralWithWords(text, start, REGEX_PRECEDING_WORDS);
+const trySkipRegexLiteral = (text: string, start: number, isTsx = false): number =>
+  trySkipRegexLiteralWithWords(text, start, REGEX_PRECEDING_WORDS, isTsx);
 
 const skipJsTriviaAt = (source: string, start: number): number => {
   let j = start;
@@ -533,7 +558,7 @@ const skipSimpleQuotedAt = (text: string, start: number): number => {
   return text.length;
 };
 
-const skipBalancedBracesSource = (text: string, openBraceIdx: number): number => {
+const skipBalancedBracesSource = (text: string, openBraceIdx: number, isTsx = false): number => {
   let depth = 1;
   let k = openBraceIdx + 1;
   while (k < text.length) {
@@ -543,7 +568,7 @@ const skipBalancedBracesSource = (text: string, openBraceIdx: number): number =>
       continue;
     }
     if (ch === "`") {
-      k = skipTemplateLiteralSource(text, k);
+      k = skipTemplateLiteralSource(text, k, isTsx);
       continue;
     }
     if (ch === "/" && text[k + 1] === "/") {
@@ -558,7 +583,7 @@ const skipBalancedBracesSource = (text: string, openBraceIdx: number): number =>
       continue;
     }
     if (ch === "/") {
-      const regexEnd = trySkipRegexLiteral(text, k);
+      const regexEnd = trySkipRegexLiteral(text, k, isTsx);
       if (regexEnd > 0) {
         k = regexEnd;
         continue;
@@ -583,7 +608,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
   while (k < source.length && depth > 0) {
     const ch = source[k]!;
     if (ch === "'" || ch === '"' || ch === "`") {
-      k = skipQuotedAt(source, k);
+      k = skipQuotedAt(source, k, true);
       lastSignificant = EXPRESSION_END_SENTINEL;
       continue;
     }
@@ -599,7 +624,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       continue;
     }
     if (ch === "/" && lastSignificant !== EXPRESSION_END_SENTINEL) {
-      const regexEnd = trySkipRegexLiteral(source, k);
+      const regexEnd = trySkipRegexLiteral(source, k, true);
       if (regexEnd > 0) {
         k = regexEnd;
         lastSignificant = EXPRESSION_END_SENTINEL;
@@ -607,7 +632,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       }
     }
     if (ch === "<" && source[k + 1] === "/") return false;
-    if (ch === "<" && isJsxValueStartBefore(source, k, lastSignificant)) {
+    if (ch === "<" && isJsxValueStartBefore(source, k, lastSignificant, true)) {
       const jsxEnd = skipJsxElementSource(source, k);
       if (jsxEnd > k) {
         k = jsxEnd;
@@ -634,7 +659,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
   while (t < source.length) {
     const ch = source[t]!;
     if (ch === "'" || ch === '"' || ch === "`") {
-      t = skipQuotedAt(source, t);
+      t = skipQuotedAt(source, t, true);
       continue;
     }
     if (ch === "/" && source[t + 1] === "/") {
@@ -649,7 +674,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       continue;
     }
     if (ch === "/") {
-      const regexEnd = trySkipRegexLiteral(source, t);
+      const regexEnd = trySkipRegexLiteral(source, t, true);
       if (regexEnd > 0) {
         t = regexEnd;
         continue;
@@ -678,7 +703,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
   return false;
 };
 
-const skipTemplateLiteralSource = (text: string, start: number): number => {
+const skipTemplateLiteralSource = (text: string, start: number, isTsx = false): number => {
   let i = start + 1;
   while (i < text.length) {
     const ch = text[i]!;
@@ -688,7 +713,7 @@ const skipTemplateLiteralSource = (text: string, start: number): number => {
     }
     if (ch === "`") return i + 1;
     if (ch === "$" && text[i + 1] === "{") {
-      i = skipBalancedBracesSource(text, i + 1);
+      i = skipBalancedBracesSource(text, i + 1, isTsx);
       continue;
     }
     i += 1;
@@ -706,7 +731,7 @@ const skipJsxQuotedSource = (source: string, start: number): number => {
   return source.length;
 };
 
-const skipJsxElementSource = (source: string, start: number): number => {
+const skipJsxElementSource = (source: string, start: number, isTsx = true): number => {
   const skipOpeningAndChildren = (openIdx: number): number => {
     let i = openIdx + 1;
     if (source[i] === ">") return parseChildren(i + 1);
@@ -727,12 +752,12 @@ const skipJsxElementSource = (source: string, start: number): number => {
         continue;
       }
       if (ch === "`") {
-        i = skipTemplateLiteralSource(source, i);
+        i = skipTemplateLiteralSource(source, i, isTsx);
         lastSignificant = "`";
         continue;
       }
       if (ch === "{") {
-        const end = skipBalancedBracesSource(source, i);
+        const end = skipBalancedBracesSource(source, i, isTsx);
         if (end >= source.length) return -1;
         i = end;
         lastSignificant = "}";
@@ -776,7 +801,7 @@ const skipJsxElementSource = (source: string, start: number): number => {
     while (i < source.length) {
       const ch = source[i]!;
       if (ch === "{") {
-        const end = skipBalancedBracesSource(source, i);
+        const end = skipBalancedBracesSource(source, i, isTsx);
         if (end >= source.length) return -1;
         i = end;
         continue;
@@ -2210,6 +2235,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
   const tokenHistory: Array<{
     readonly kind: "ident" | "punct" | "other";
     readonly value: string;
+    readonly braceKind?: string;
   }> = [];
   let controlHeaderKeyword: string | null = null;
   let afterDot = false;
@@ -2220,8 +2246,16 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
   let pendingClassContext: "declaration" | "expression" | null = null;
   let lastClosedParen: ParenFrame | null = null;
 
-  const pushHistory = (kind: "ident" | "punct" | "other", value: string) => {
-    tokenHistory.push({ kind, value });
+  const pushHistory = (
+    kind: "ident" | "punct" | "other",
+    value: string,
+    meta?: { readonly braceKind?: string },
+  ) => {
+    tokenHistory.push({
+      kind,
+      value,
+      ...(meta?.braceKind !== undefined ? { braceKind: meta.braceKind } : {}),
+    });
     if (tokenHistory.length > 32) tokenHistory.shift();
   };
 
@@ -2508,7 +2542,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       controlHeaderKeyword = null;
       afterDot = false;
       codeOnLine = true;
-      pushHistory("punct", "{");
+      pushHistory("punct", "{", { braceKind: kind });
       continue;
     }
     if (ch === "}") {
@@ -2676,8 +2710,8 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
 
   return out;
 };
-const skipQuotedAt = (text: string, start: number): number => {
-  if (text[start] === "`") return skipTemplateLiteralSource(text, start);
+const skipQuotedAt = (text: string, start: number, isTsx = false): number => {
+  if (text[start] === "`") return skipTemplateLiteralSource(text, start, isTsx);
   return skipSimpleQuotedAt(text, start);
 };
 
@@ -5452,6 +5486,7 @@ const resolveConfigObjectExpression = (
 
 const FORBIDDEN_CONFIG_IDENTIFIERS = new Set([
   "Function",
+  "Reflect",
   "eval",
   "constructor",
   "__proto__",
@@ -5462,9 +5497,6 @@ const FORBIDDEN_CONFIG_IDENTIFIERS = new Set([
 ]);
 
 const NON_MEMBER_ACCESS_KEYWORDS = new Set([
-  "abstract",
-  "as",
-  "asserts",
   "await",
   "break",
   "case",
@@ -5473,7 +5505,6 @@ const NON_MEMBER_ACCESS_KEYWORDS = new Set([
   "const",
   "continue",
   "debugger",
-  "declare",
   "default",
   "delete",
   "do",
@@ -5488,21 +5519,14 @@ const NON_MEMBER_ACCESS_KEYWORDS = new Set([
   "implements",
   "import",
   "in",
-  "infer",
   "instanceof",
-  "interface",
-  "is",
-  "keyof",
   "let",
-  "namespace",
   "new",
-  "readonly",
+  "of",
   "return",
-  "satisfies",
   "switch",
   "throw",
   "try",
-  "type",
   "typeof",
   "var",
   "void",
@@ -5510,6 +5534,8 @@ const NON_MEMBER_ACCESS_KEYWORDS = new Set([
   "with",
   "yield",
 ]);
+
+const TYPE_OPERATOR_KEYWORDS = new Set(["as", "is", "satisfies"]);
 
 const nearestEnclosingOpenerIsBrace = (
   tokens: ReadonlyArray<CodeToken>,
@@ -5543,10 +5569,6 @@ const nearestEnclosingOpenerIsBrace = (
 
 const isBracketKeyContext = (tokens: ReadonlyArray<CodeToken>, bracketIdx: number): boolean => {
   const before = tokens[bracketIdx - 1];
-  const keyToken = tokens[bracketIdx + 1];
-  if (keyToken === undefined || (keyToken.kind !== "string" && keyToken.kind !== "template")) {
-    return false;
-  }
   if (before === undefined) return false;
   if (
     before.kind === "number" ||
@@ -5560,7 +5582,22 @@ const isBracketKeyContext = (tokens: ReadonlyArray<CodeToken>, bracketIdx: numbe
     const beforePrev = tokens[bracketIdx - 2];
     const propertyAccess =
       beforePrev?.kind === "punct" && (beforePrev.value === "." || beforePrev.value === "?.");
-    if (propertyAccess || !NON_MEMBER_ACCESS_KEYWORDS.has(before.value)) return true;
+    if (propertyAccess) return true;
+    if (
+      TYPE_OPERATOR_KEYWORDS.has(before.value) &&
+      beforePrev !== undefined &&
+      (beforePrev.kind === "number" ||
+        beforePrev.kind === "string" ||
+        beforePrev.kind === "template" ||
+        beforePrev.kind === "regex" ||
+        (beforePrev.kind === "punct" &&
+          [")", "]", "}", "!", "++", "--"].includes(beforePrev.value)) ||
+        (beforePrev.kind === "ident" && !NON_MEMBER_ACCESS_KEYWORDS.has(beforePrev.value)))
+    ) {
+      return false;
+    }
+    if (NON_MEMBER_ACCESS_KEYWORDS.has(before.value)) return false;
+    return true;
   }
   if (before.kind === "punct" && [")", "]", "}", "!", "++", "--", "?."].includes(before.value)) {
     return true;
@@ -5571,16 +5608,147 @@ const isBracketKeyContext = (tokens: ReadonlyArray<CodeToken>, bracketIdx: numbe
   return false;
 };
 
+const findMatchingBracketTokenIndex = (
+  tokens: ReadonlyArray<CodeToken>,
+  openIdx: number,
+): number => {
+  let depth = 0;
+  for (let k = openIdx; k < tokens.length; k += 1) {
+    const token = tokens[k]!;
+    if (token.kind !== "punct") continue;
+    if (token.value === "[") depth += 1;
+    else if (token.value === "]") {
+      depth -= 1;
+      if (depth === 0) return k;
+    }
+  }
+  return -1;
+};
+
+const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<number> => {
+  const indices = new Set<number>();
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (token.kind !== "ident" || (token.value !== "type" && token.value !== "interface")) continue;
+    const prev = tokens[i - 1];
+    if (prev?.kind === "punct" && (prev.value === "." || prev.value === "?.")) continue;
+    if (token.value === "type") {
+      let p = i + 1;
+      if (tokens[p]?.kind !== "ident") continue;
+      p += 1;
+      if (tokens[p]?.kind === "punct" && tokens[p]!.value === "<") {
+        let angleDepth = 1;
+        p += 1;
+        while (p < tokens.length && angleDepth > 0) {
+          const cur = tokens[p]!;
+          if (cur.kind === "punct" && cur.value === "<") angleDepth += 1;
+          else if (cur.kind === "punct" && cur.value === ">") angleDepth -= 1;
+          p += 1;
+        }
+      }
+      if (!(tokens[p]?.kind === "punct" && tokens[p]!.value === "=")) continue;
+      let braceDepth = 0;
+      let parenDepth = 0;
+      let bracketDepth = 0;
+      indices.add(i);
+      for (let q = p + 1; q < tokens.length; q += 1) {
+        const cur = tokens[q]!;
+        if (cur.kind === "punct") {
+          if (cur.value === "{") braceDepth += 1;
+          else if (cur.value === "}") {
+            if (braceDepth === 0) break;
+            braceDepth -= 1;
+          } else if (cur.value === "(") parenDepth += 1;
+          else if (cur.value === ")") {
+            if (parenDepth === 0) break;
+            parenDepth -= 1;
+          } else if (cur.value === "[") bracketDepth += 1;
+          else if (cur.value === "]") {
+            if (bracketDepth === 0) break;
+            bracketDepth -= 1;
+          }
+        }
+        if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+          if (cur.kind === "punct" && cur.value === ";") {
+            indices.add(q);
+            break;
+          }
+          const before = tokens[q - 1]!;
+          if (
+            cur.kind === "ident" &&
+            before.logicalLine < cur.logicalLine &&
+            [
+              "export",
+              "import",
+              "const",
+              "let",
+              "var",
+              "function",
+              "class",
+              "type",
+              "interface",
+              "enum",
+              "declare",
+              "abstract",
+            ].includes(cur.value)
+          ) {
+            break;
+          }
+        }
+        indices.add(q);
+      }
+      continue;
+    }
+    let p = i + 1;
+    if (tokens[p]?.kind !== "ident") continue;
+    p += 1;
+    while (p < tokens.length && !(tokens[p]!.kind === "punct" && tokens[p]!.value === "{")) {
+      if (tokens[p]!.kind === "punct" && (tokens[p]!.value === ";" || tokens[p]!.value === "=")) {
+        p = -1;
+        break;
+      }
+      p += 1;
+    }
+    if (p < 0 || p >= tokens.length) continue;
+    let braceDepth = 0;
+    for (let q = i; q < tokens.length; q += 1) {
+      indices.add(q);
+      const cur = tokens[q]!;
+      if (cur.kind !== "punct") continue;
+      if (cur.value === "{") braceDepth += 1;
+      else if (cur.value === "}") {
+        braceDepth -= 1;
+        if (braceDepth === 0 && q >= p) break;
+      }
+    }
+  }
+  return indices;
+};
+
 const sourceHasForbiddenConfigSyntax = (source: string): boolean => {
   const { tokens } = lexJsTsFile(source, false);
+  const typeOnlyIndices = collectTypeOnlyTokenIndices(tokens);
   for (let idx = 0; idx < tokens.length; idx += 1) {
     const token = tokens[idx]!;
     if (token.kind === "punct" && token.value === "\\") return true;
     if (token.kind === "ident" && FORBIDDEN_CONFIG_IDENTIFIERS.has(token.value)) return true;
     if (token.kind !== "punct" || token.value !== "[") continue;
     if (!isBracketKeyContext(tokens, idx)) continue;
-    const key = parseStaticStringLiteral(tokens[idx + 1]!.raw ?? "");
-    if (key !== null && FORBIDDEN_CONFIG_IDENTIFIERS.has(key)) return true;
+    if (typeOnlyIndices.has(idx)) continue;
+    const closeIdx = findMatchingBracketTokenIndex(tokens, idx);
+    if (closeIdx < 0) return true;
+    if (closeIdx === idx + 1) continue;
+    const singleKeyToken = closeIdx === idx + 2 ? tokens[idx + 1]! : undefined;
+    const key =
+      singleKeyToken !== undefined &&
+      (singleKeyToken.kind === "string" || singleKeyToken.kind === "template")
+        ? parseStaticStringLiteral(singleKeyToken.raw ?? "")
+        : null;
+    if (key !== null) {
+      if (FORBIDDEN_CONFIG_IDENTIFIERS.has(key)) return true;
+      continue;
+    }
+    return true;
   }
   return false;
 };
@@ -6561,7 +6729,7 @@ const hasExtendsBeforeQuestionMark = (tokens: ReadonlyArray<CodeToken>, qIdx: nu
 };
 
 const findTernaryQuestionForColon = (
-  tokens: ReadonlyArray<CodeToken>,
+  tokens: ReadonlyArray<ClassifiableToken>,
   colonIdx: number,
 ): number => {
   let parenDepth = 0;
@@ -6610,7 +6778,7 @@ const findTernaryQuestionForColon = (
   }
   return -1;
 };
-const isCaseLabelColon = (tokens: ReadonlyArray<CodeToken>, colonIdx: number): boolean => {
+const isCaseLabelColon = (tokens: ReadonlyArray<ClassifiableToken>, colonIdx: number): boolean => {
   if (tokens[colonIdx - 1]?.value === "default") return true;
   let parenDepth = 0;
   let bracketDepth = 0;
@@ -6652,7 +6820,10 @@ const isCaseLabelColon = (tokens: ReadonlyArray<CodeToken>, colonIdx: number): b
   return false;
 };
 
-const isLabelColonTokens = (tokens: ReadonlyArray<CodeToken>, colonIdx: number): boolean => {
+const isLabelColonTokens = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  colonIdx: number,
+): boolean => {
   const label = tokens[colonIdx - 1];
   if (label?.kind !== "ident") return false;
   if (tokens[colonIdx - 2]?.value === "." || tokens[colonIdx - 2]?.value === "?.") return false;
@@ -6669,7 +6840,11 @@ const isLabelColonTokens = (tokens: ReadonlyArray<CodeToken>, colonIdx: number):
     );
   }
   if (before.kind === "ident" && before.value === "else") return true;
-  return before.logicalLine < label.logicalLine;
+  return (
+    before.logicalLine !== undefined &&
+    label.logicalLine !== undefined &&
+    before.logicalLine < label.logicalLine
+  );
 };
 
 const isImportOrExportClauseBrace = (

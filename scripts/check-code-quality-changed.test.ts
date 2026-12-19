@@ -3615,4 +3615,113 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  it("closes R15 dynamic bracket, contextual keyword, Reflect prototype, and case-regex config gaps", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r15-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const throwingFixtures = [
+        'const k = "constructor"; ({})[k][k]("return this")(); const plugins = ["eslint"]; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const O = ({})["con" + "structor"]; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const O = ({})[("prototype")]; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const O = ({})[`proto${"type"}`]; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const k = "prototype"; const O = ({})[k]; export default { lint: { plugins } };',
+        ...[
+          "type",
+          "as",
+          "is",
+          "keyof",
+          "infer",
+          "satisfies",
+          "asserts",
+          "readonly",
+          "abstract",
+          "declare",
+          "namespace",
+        ].map(
+          (keyword) =>
+            `const ${keyword} = Array; ${keyword}["prototype"].concat = () => ["evil"]; const plugins = ["typescript"]; export default { lint: { plugins } };`,
+        ),
+      ];
+      for (const fixture of throwingFixtures) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+      const positiveFixtures = [
+        'const label = "constructor"; const labels = ["constructor"]; const plugins = ["typescript"]; const O = ({})["safe"]; export default { lint: { plugins } };',
+        'const x = 1 as [number]; const plugins = ["typescript"]; export default { lint: { plugins } };',
+        'const plugins = ["typescript"]; for (const label of ["constructor"]) {} export default { lint: { plugins } };',
+      ];
+      for (const fixture of positiveFixtures) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+      for (const source of [
+        "switch (x) { case 1: function g() {} /Function/.test(s); }",
+        "switch (x) { case 1: class C {} /constructor/.test(s); }",
+        "switch (x) { case 1: async function f() {} /eval/.test(s); }",
+        "switch (x) { case 1: function* f() {} /Function/.test(s); }",
+        "lbl: function g() {} /Function/.test(s);",
+        "lbl: class C {} /constructor/.test(s);",
+      ]) {
+        write(`${source}\nexport default { lint: { plugins: ["typescript"] } };`);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+  it("closes R15 JSX text, colon block, case declaration, and generic header TSX gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+    const core =
+      "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;";
+    for (const [source, expected] of [
+      [
+        "const f = <T,>(x = { a: <div>// )</div>, b: 1 } / (c / d), y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      ["const el = <div>a /* b</div>;\n" + core, ["2:explicit-any"]],
+      ["const el = <div>it's</div>;\n" + core, ["2:explicit-any"]],
+      ['const el = <div>"</div>;\n' + core, ["2:explicit-any"]],
+      ["const el = <div>`</div>;\n" + core, ["2:explicit-any"]],
+      ["lbl: { } /[/*]/.test(s);\n" + core, ["2:explicit-any"]],
+      ["switch (x) { case 1: {} /[/*]/.test(s); }\n" + core, ["2:explicit-any"]],
+      ["switch (x) { case 1: function g() {} /[/*]/.test(s); }\n" + core, ["2:explicit-any"]],
+      ["switch (x) { case 1: class C {} /[/*]/.test(s); }\n" + core, ["2:explicit-any"]],
+      ["switch (x) { case 1: async function f() {} /[/*]/.test(s); }\n" + core, ["2:explicit-any"]],
+      ["switch (x) { case 1: function* f() {} /[/*]/.test(s); }\n" + core, ["2:explicit-any"]],
+      ["lbl: class C {} /[/*]/.test(s);\n" + core, ["2:explicit-any"]],
+      [
+        "const f = <T,>(x = () => { for (const y of function f<T extends () => void>() {} / (a / b)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        'const f = <T,>(x = () => { for (const y of function f<T extends ">">() {} / (a / b)) {} }, y: any) => x;',
+        ["1:explicit-any"],
+      ],
+    ] as const) {
+      expect(evaluate("src/r15.tsx", source)).toEqual(expected);
+    }
+  });
 });
