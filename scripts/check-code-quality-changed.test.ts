@@ -4444,6 +4444,72 @@ export default { lint: { plugins } };`,
         `type X = (x: unknown) => asserts x\n is Foo.class\n/[/*]/.test(s);\nconst plugins = ["eslint", "typescript"];\nexport default { lint: { plugins } };`,
       );
       expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint", "typescript"]);
+      const r25Tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const r25Bodies = [
+        "let x: Foo",
+        "const x: Foo",
+        "var x: Foo",
+        "declare const x: Foo",
+        "declare function f(): Foo",
+        "let x",
+        "let x: number",
+        "var x: number",
+        'let x: "a"',
+        "let x: `a`",
+        "let x: []",
+        "let x: { a: number }",
+        "let x: (a: number) => string",
+        "declare let x: number",
+        "declare var x: number",
+        "export declare const x: number",
+        "declare function f(x: number): string",
+        "debugger",
+        'import A = require("x")',
+        'import type A = require("x")',
+        "import A = B.C",
+        'declare module "x"',
+        "export as namespace Foo",
+        "let x, y",
+        "export let x: Foo",
+        "let x: Foo.Bar",
+        "declare function f<T extends () => void>(): Foo",
+        "type X = (p0: string, p1: string, p2: string, p3: string, p4: string, p5: string, p6: string, p7: string, p8: string, p9: string, p10: string, p11: string, x: unknown) => asserts x\n is Foo",
+        "type X = (p0: string, p1: string, p2: string, p3: string, p4: string, p5: string, p6: string, p7: string, p8: string, p9: string, p10: string, p11: string, x: unknown) => asserts x\n is keyof\n Foo",
+        "type X = (p0: string, p1: string, p2: string, p3: string, p4: string, p5: string, p6: string, p7: string, p8: string, p9: string, p10: string, p11: string, x: unknown) => asserts x\n is abstract\n new () => Foo",
+      ];
+      for (const body of r25Bodies) {
+        write(
+          `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test("");\nplugins.push("typescript");`,
+        );
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(`${body}\n/[/*]/.test(s);\n${r25Tail}`);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+      for (const fixture of [
+        `${r25Tail}\nlet x: Foo = 1\n/ 2 /* comment */;`,
+        `${r25Tail}\nlet\n/ 2 / 3;`,
+      ]) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      for (const fixture of [
+        'type X<T>= { constructor: string };\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type X<T extends Array<U>>= { constructor: string };\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type X<T extends Array<U>>= { prototype: string };\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type X<T>= Function;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+      ]) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint", "typescript"]);
+      }
+      write(
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${Array.from(
+          { length: 1000 },
+          (_, idx) => `const d${idx} = a / b;`,
+        ).join("\n")}`,
+      );
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint"]);
     } finally {
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }

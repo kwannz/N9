@@ -166,6 +166,7 @@ interface VarDeclState {
   readonly baseBrace: number;
   readonly baseParen: number;
   readonly baseBracket: number;
+  hasBinding: boolean;
   hasType: boolean;
   hasInit: boolean;
 }
@@ -183,6 +184,13 @@ interface PendingClassContextState {
   readonly baseBrace: number;
   readonly baseParen: number;
   readonly baseBracket: number;
+}
+
+interface ImportEqualsState {
+  readonly baseBrace: number;
+  readonly baseParen: number;
+  readonly baseBracket: number;
+  phase: "header" | "value";
 }
 
 type BraceKind = "block" | "expression" | "type" | "jsxExpr" | "jsxTagExpr";
@@ -1089,6 +1097,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   let typeAliasState: TypeAliasState | null = null;
   let varDeclState: VarDeclState | null = null;
   let pendingFunctionBody: PendingFunctionBodyState | null = null;
+  let importEqualsState: ImportEqualsState | null = null;
 
   const readWordAt = (pos: number): string => {
     if (!isIdentStart(charAtCodePoint(content, pos))) return "";
@@ -1154,16 +1163,32 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     if (
       varDeclState !== null &&
       isAtBase(varDeclState) &&
-      varDeclState.hasType &&
+      (varDeclState.hasType || varDeclState.hasBinding) &&
       !varDeclState.hasInit &&
       lastCanEndType &&
       nextChar !== "|" &&
       nextChar !== "&" &&
       nextChar !== "." &&
       nextChar !== "?" &&
-      nextChar !== ":"
+      nextChar !== ":" &&
+      nextChar !== ","
     ) {
       varDeclState = null;
+      boundary = true;
+    }
+    if (
+      importEqualsState !== null &&
+      importEqualsState.phase === "value" &&
+      isAtBase(importEqualsState) &&
+      lastCanEndType &&
+      nextChar !== "|" &&
+      nextChar !== "&" &&
+      nextChar !== "." &&
+      nextChar !== "?" &&
+      nextChar !== ":" &&
+      nextChar !== "("
+    ) {
+      importEqualsState = null;
       boundary = true;
     }
     if (keywordStmtActive) {
@@ -1176,7 +1201,27 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         const pos = skipJsTriviaAt(content, i);
         const word = readWordAt(pos);
         if (word !== "with" && word !== "assert") boundary = true;
+      } else if (
+        prev?.kind === "ident" &&
+        prev.value === "module" &&
+        tokens[tokens.length - 3]?.kind === "ident" &&
+        tokens[tokens.length - 3]?.value === "declare"
+      ) {
+        boundary = true;
       }
+    }
+    if (
+      !boundary &&
+      last.kind === "ident" &&
+      tokens.length >= 4 &&
+      tokens[tokens.length - 4]?.kind === "ident" &&
+      tokens[tokens.length - 4]?.value === "export" &&
+      tokens[tokens.length - 3]?.kind === "ident" &&
+      tokens[tokens.length - 3]?.value === "as" &&
+      tokens[tokens.length - 2]?.kind === "ident" &&
+      tokens[tokens.length - 2]?.value === "namespace"
+    ) {
+      boundary = true;
     }
     if (boundary) {
       pendingStatementStart = true;
@@ -1219,6 +1264,46 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       if (tok.value === "<") typeAliasState.angleDepth += 1;
       else if ((tok.value === ">" || tok.value === ">=") && typeAliasState.angleDepth > 0) {
         typeAliasState.angleDepth -= 1;
+      }
+    }
+    if (varDeclState !== null && isAtBase(varDeclState)) {
+      if (tok.kind === "ident" && !varDeclState.hasType) {
+        varDeclState.hasBinding = true;
+      } else if (
+        tok.kind === "punct" &&
+        !varDeclState.hasBinding &&
+        !varDeclState.hasType &&
+        !varDeclState.hasInit &&
+        !["[", "{", "]", "}", ";"].includes(tok.value)
+      ) {
+        varDeclState = null;
+      }
+    }
+    const previousToken = tokens[tokens.length - 2];
+    if (
+      tok.kind === "ident" &&
+      tok.value === "import" &&
+      (isStatementKeywordPosition(tok) ||
+        (previousToken?.kind === "ident" && previousToken.value === "export"))
+    ) {
+      importEqualsState = {
+        baseBrace: braceKindStack.length,
+        baseParen: parenStack.length,
+        baseBracket: bracketDepth,
+        phase: "header",
+      };
+    }
+    if (importEqualsState !== null) {
+      if (tok.kind === "punct" && tok.value === ";") {
+        importEqualsState = null;
+      } else if (importEqualsState.phase === "header") {
+        if (tok.kind !== "ident") {
+          if (tok.kind === "punct" && tok.value === "=" && isAtBase(importEqualsState)) {
+            importEqualsState.phase = "value";
+          } else {
+            importEqualsState = null;
+          }
+        }
       }
     }
     if (tok.kind === "punct" && tok.value === ":") {
@@ -2264,6 +2349,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
           baseBrace: braceKindStack.length,
           baseParen: parenStack.length,
           baseBracket: bracketDepth,
+          hasBinding: false,
           hasType: false,
           hasInit: false,
         };
@@ -2367,6 +2453,24 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   };
 };
 
+const LEXED_FILE_CACHE_LIMIT = 8;
+const lexedFileCacheTs = new Map<string, LexedFile>();
+const lexedFileCacheTsx = new Map<string, LexedFile>();
+const lexJsTsFileCached = (content: string, isTsx = false): LexedFile => {
+  const cache = isTsx ? lexedFileCacheTsx : lexedFileCacheTs;
+  const cached = cache.get(content);
+  if (cached !== undefined) return cached;
+  const lexed = lexJsTsFile(content, isTsx);
+  cache.set(content, lexed);
+  if (cache.size > LEXED_FILE_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  return lexed;
+};
+const getRegexLiteralSpans = (source: string): LexedFile["regexLiteralSpans"] =>
+  lexJsTsFileCached(source, false).regexLiteralSpans;
+
 const stripJsCommentsPreservingStrings = (source: string): string => {
   let out = "";
   let i = 0;
@@ -2395,6 +2499,10 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
   let pendingFunctionExportDefault = false;
   let pendingClassContext: "declaration" | "expression" | null = null;
   let lastClosedParen: ParenFrame | null = null;
+  const regexSpanEnds = new Map<number, number>();
+  for (const span of getRegexLiteralSpans(source)) {
+    regexSpanEnds.set(span.start, span.end);
+  }
 
   const pushHistory = (
     kind: "ident" | "punct" | "other",
@@ -2661,8 +2769,9 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       pushHistory("other", "template-start");
       continue;
     }
-    if (ch === "/" && canStartRegex) {
-      const regexEnd = tryScanRegexLiteral(source, i);
+    if (ch === "/") {
+      const regexEnd =
+        regexSpanEnds.get(i) ?? (canStartRegex ? tryScanRegexLiteral(source, i) : -1);
       if (regexEnd > 0) {
         out += source.slice(i, regexEnd);
         i = regexEnd;
@@ -3434,13 +3543,15 @@ interface SourceIdentifierOccurrence {
   readonly value: string;
 }
 
-const regexLiteralEndAtByLexing = (source: string, slashIdx: number): number => {
-  const { regexLiteralSpans } = lexJsTsFile(source, false);
+const regexLiteralSpanEndAt = (
+  spans: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+  slashIdx: number,
+): number => {
   let lo = 0;
-  let hi = regexLiteralSpans.length - 1;
+  let hi = spans.length - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    const span = regexLiteralSpans[mid]!;
+    const span = spans[mid]!;
     if (span.start === slashIdx) return span.end;
     if (span.start < slashIdx) lo = mid + 1;
     else hi = mid - 1;
@@ -3448,14 +3559,12 @@ const regexLiteralEndAtByLexing = (source: string, slashIdx: number): number => 
   return -1;
 };
 
-const previousStatementIsTypeAlias = (source: string, slashIdx: number): boolean =>
-  regexLiteralEndAtByLexing(source, slashIdx) > slashIdx;
-
 const collectSourceIdentifiersRange = (
   source: string,
   start: number,
   end: number,
   occurrences: Array<SourceIdentifierOccurrence>,
+  regexSpans: LexedFile["regexLiteralSpans"],
 ): void => {
   let i = start;
   while (i < end) {
@@ -3481,7 +3590,7 @@ const collectSourceIdentifiersRange = (
           const afterClose = skipBalancedBracesSource(source, i + 1);
           const closeIdx = Math.min(afterClose - 1, end);
           if (closeIdx > i + 1) {
-            collectSourceIdentifiersRange(source, i + 2, closeIdx, occurrences);
+            collectSourceIdentifiersRange(source, i + 2, closeIdx, occurrences, regexSpans);
           }
           i = Math.min(afterClose, end);
           continue;
@@ -3507,12 +3616,10 @@ const collectSourceIdentifiersRange = (
         i = regexEnd;
         continue;
       }
-      if (previousStatementIsTypeAlias(source, i)) {
-        const fallbackEnd = tryScanRegexLiteral(source, i);
-        if (fallbackEnd > 0) {
-          i = Math.min(fallbackEnd, end);
-          continue;
-        }
+      const spanEnd = regexLiteralSpanEndAt(regexSpans, i);
+      if (spanEnd > i) {
+        i = Math.min(spanEnd, end);
+        continue;
       }
     }
     if (isIdentStart(charAtCodePoint(source, i))) {
@@ -3532,7 +3639,13 @@ const collectSourceIdentifiersRange = (
 
 const collectSourceIdentifiers = (source: string): Array<SourceIdentifierOccurrence> => {
   const occurrences: Array<SourceIdentifierOccurrence> = [];
-  collectSourceIdentifiersRange(source, 0, source.length, occurrences);
+  collectSourceIdentifiersRange(
+    source,
+    0,
+    source.length,
+    occurrences,
+    getRegexLiteralSpans(source),
+  );
   return occurrences;
 };
 
@@ -3555,6 +3668,7 @@ const previousSourceChar = (source: string, index: number): string => {
 };
 
 const isTopLevelSourceOffset = (source: string, target: number): boolean => {
+  const regexSpans = getRegexLiteralSpans(source);
   let parenDepth = 0;
   let bracketDepth = 0;
   let braceDepth = 0;
@@ -3585,12 +3699,11 @@ const isTopLevelSourceOffset = (source: string, target: number): boolean => {
         i = regexEnd;
         continue;
       }
-      if (previousStatementIsTypeAlias(source, i)) {
-        const fallbackEnd = tryScanRegexLiteral(source, i);
-        if (fallbackEnd > 0) {
-          i = Math.min(fallbackEnd, target);
-          continue;
-        }
+      const spanEnd = regexLiteralSpanEndAt(regexSpans, i);
+      if (spanEnd > i) {
+        if (spanEnd > target) return false;
+        i = spanEnd;
+        continue;
       }
     }
     if (ch === "(") parenDepth += 1;
@@ -7152,6 +7265,7 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
       let p = i + 1;
       if (tokens[p]?.kind !== "ident") continue;
       p += 1;
+      let closedWithEquals = false;
       if (tokens[p]?.kind === "punct" && tokens[p]!.value === "<") {
         let angleDepth = 1;
         p += 1;
@@ -7159,10 +7273,17 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
           const cur = tokens[p]!;
           if (cur.kind === "punct" && cur.value === "<") angleDepth += 1;
           else if (cur.kind === "punct" && cur.value === ">") angleDepth -= 1;
+          else if (cur.kind === "punct" && cur.value === ">=") {
+            angleDepth -= 1;
+            if (angleDepth === 0) closedWithEquals = true;
+          }
           p += 1;
         }
       }
-      if (!(tokens[p]?.kind === "punct" && tokens[p]!.value === "=")) continue;
+      if (!closedWithEquals && !(tokens[p]?.kind === "punct" && tokens[p]!.value === "=")) {
+        continue;
+      }
+      const bodyStart = closedWithEquals ? p : p + 1;
       let braceDepth = 0;
       let parenDepth = 0;
       let bracketDepth = 0;
@@ -7170,7 +7291,7 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
       const templateBraceDepths: Array<number> = [];
       let justClosedTemplateInterpolation = false;
       indices.add(i);
-      for (let q = p + 1; q < tokens.length; q += 1) {
+      for (let q = bodyStart; q < tokens.length; q += 1) {
         const cur = tokens[q]!;
         const before = tokens[q - 1]!;
         const templateContinuation =
@@ -7250,7 +7371,7 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
             if (bracketDepth === 0) break;
             bracketDepth -= 1;
           } else if (cur.value === "<") angleDepth += 1;
-          else if (cur.value === ">" && angleDepth > 0) angleDepth -= 1;
+          else if ((cur.value === ">" || cur.value === ">=") && angleDepth > 0) angleDepth -= 1;
         }
         indices.add(q);
       }
@@ -7274,7 +7395,7 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
 };
 
 const sourceHasForbiddenConfigSyntax = (source: string): boolean => {
-  const { tokens } = lexJsTsFile(source, false);
+  const { tokens } = lexJsTsFileCached(source, false);
   const typeOnlyIndices = collectTypeOnlyTokenIndices(tokens);
   for (let idx = 0; idx < tokens.length; idx += 1) {
     const token = tokens[idx]!;
