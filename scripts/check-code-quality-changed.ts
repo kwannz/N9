@@ -1267,7 +1267,12 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       }
     }
     if (varDeclState !== null && isAtBase(varDeclState)) {
-      if (tok.kind === "ident" && !varDeclState.hasType) {
+      const closesBindingPattern = tok.kind === "punct" && (tok.value === "}" || tok.value === "]");
+      if (
+        (tok.kind === "ident" || closesBindingPattern) &&
+        !varDeclState.hasType &&
+        !varDeclState.hasInit
+      ) {
         varDeclState.hasBinding = true;
       } else if (
         tok.kind === "punct" &&
@@ -2770,8 +2775,13 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       continue;
     }
     if (ch === "/") {
-      const regexEnd =
-        regexSpanEnds.get(i) ?? (canStartRegex ? tryScanRegexLiteral(source, i) : -1);
+      const spanEnd = regexSpanEnds.get(i);
+      const regexEnd = spanEnd ?? (canStartRegex ? tryScanRegexLiteral(source, i) : -1);
+      if (spanEnd === undefined && regexEnd > 0) {
+        throw new Error(
+          "check:code-quality:changed: lexer omitted a regex literal span; refusing to fail open.",
+        );
+      }
       if (regexEnd > 0) {
         out += source.slice(i, regexEnd);
         i = regexEnd;
