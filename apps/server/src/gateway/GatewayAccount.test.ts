@@ -1,5 +1,5 @@
 // 职责：守住 Berserk 网关账号：分组到实例映射与密钥轮换规则的全称性质，以及对假控制面的登录/注册/设备授权/粘贴密钥、退出、余额与模型刷新。
-// 边界：不触网络；注入 fetch 与测试设置层；假控制面列密钥不含明文、建钥必带 Idempotency-Key、支持 DELETE。
+// 边界：不触网络；注入 fetch 与测试设置层；假控制面照 rust/controlplane/src/routes（auth.rs、keys.rs、api.rs）的路由、载荷与错误信封。
 // 不变量：反复登录收敛到恰好一把本机密钥且为最新建的；建钥失败不删旧钥；密钥只出现在设置的密钥字段；余额只有一个数字。
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -32,8 +32,8 @@ import {
 
 const ORIGIN = "https://berserk.test";
 const PASSWORD = "hunter2-password";
-const JWT = "jwt-access-token-value";
-const REFRESH = "jwt-refresh-token-value";
+const JWT = "bearer-session-token-value";
+const TOTP = "123456";
 const REJECTED_KEY = "sk-revoked";
 const FLASH = "deepseek-v4.1-flash";
 const KEY_NAME = gatewayKeyName(NodeOS.hostname());
@@ -199,14 +199,20 @@ interface Recorded {
   readonly path: string;
   readonly body: unknown;
   readonly authorization: string | null;
-  readonly idempotencyKey: string | null;
 }
 
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(status === 200 ? { code: 0, message: "success", data } : data), {
+/** `api.rs`: success `{code:0,message:"ok",data}`; error `{code:<status>,message,data:{reason}}`. */
+const json = (data: unknown) =>
+  new Response(JSON.stringify({ code: 0, message: "ok", data }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+const apiError = (status: number, reason: string, message: string) =>
+  new Response(JSON.stringify({ code: status, message, data: { reason } }), {
     status,
     headers: { "content-type": "application/json" },
   });
+const unauthorized = () => apiError(401, "UNAUTHORIZED", "未登录或会话已过期");
 
 const usageJson = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -218,16 +224,16 @@ interface StoredKey {
 }
 
 /**
- * berserkserver controlplane as specified: `{code,message,data}` envelope, keys stored as hashes
- * (list never returns plaintext), creation echoes the key once and needs an Idempotency-Key,
- * `DELETE /api/v1/keys/:id`, no groups route; the dataplane serves `/v1/models` and `/v1/usage`.
+ * The controlplane as `rust/controlplane/src/routes` serves it: Bearer sessions, TOTP as
+ * `totp_code` on the same login, hash-only keys (unpaged list, `key` echoed once), 50 per user.
+ * Public settings, verify codes, device sign-in and `/v1/usage` are opt-in; otherwise 404.
  */
 const fakeBerserk = (
   options: {
     readonly totp?: boolean;
     readonly userExists?: boolean;
-    readonly emailVerify?: boolean;
-    readonly captcha?: boolean;
+    /** Opt-in `GET /api/v1/settings/public`; absent, the route is 404 like the controlplane. */
+    readonly publicSettings?: { readonly emailVerify?: boolean; readonly captcha?: boolean };
     readonly existingKeys?: ReadonlyArray<{ readonly name: string }>;
     readonly failCreate?: boolean;
     readonly failDelete?: boolean;
@@ -258,52 +264,61 @@ const fakeBerserk = (
       path: `${url.pathname}${url.search}`,
       body,
       authorization: headers.get("authorization"),
-      idempotencyKey: headers.get("idempotency-key"),
     });
-    const session = { access_token: JWT, refresh_token: REFRESH, user: { email: "u@x.com" } };
+    // `auth.rs` issue_session, bearer mode: the token only ever appears in this body.
+    const session = () =>
+      body?.session_mode === "bearer"
+        ? json({
+            user: { id: 1, email: "u@x.com", role: "user" },
+            session_mode: "bearer",
+            token: JWT,
+            expires_in: 604800,
+          })
+        : json({ user: { id: 1, email: "u@x.com", role: "user" }, session_mode: "cookie" });
     const bearer = headers.get("authorization")?.replace(/^Bearer /u, "") ?? "";
     const route = `${method} ${url.pathname}`;
     if (route.startsWith("DELETE /api/v1/keys/")) {
-      if (bearer !== JWT) return json({ code: 401, message: "unauthorized" }, 401);
-      if (options.failDelete) return json({ code: 500, message: "boom" }, 500);
+      if (bearer !== JWT) return unauthorized();
+      if (options.failDelete) return apiError(500, "INTERNAL", "服务器内部错误");
       const id = Number(url.pathname.split("/").at(-1));
       const index = keys.findIndex((key) => key.id === id);
-      if (index < 0) return json({ code: 404, message: "not found" }, 404);
+      if (index < 0) return apiError(404, "NOT_FOUND", "资源不存在");
       keys.splice(index, 1);
       return json({ deleted: true });
     }
     switch (route) {
-      case "GET /api/v1/settings/public":
+      case "GET /api/v1/settings/public": {
+        const extension = options.publicSettings;
+        if (extension === undefined) break;
         return json({
           registration_enabled: true,
-          email_verify_enabled: options.emailVerify ?? false,
+          email_verify_enabled: extension.emailVerify ?? false,
           invitation_code_enabled: false,
-          turnstile_enabled: options.captcha ?? false,
+          turnstile_enabled: extension.captcha ?? false,
         });
+      }
       case "POST /api/v1/auth/send-verify-code":
+        if (options.publicSettings?.emailVerify !== true) break;
         return json({ countdown: 60 });
       case "POST /api/v1/auth/register":
-        if (userExists) return json({ code: 409, message: "email already exists" }, 409);
-        if (options.emailVerify && body.verify_code !== "246810") {
-          return json({ code: 400, message: "invalid verify code" }, 400);
+        if (userExists) return apiError(409, "EMAIL_TAKEN", "该邮箱已注册");
+        if (options.publicSettings?.emailVerify && body.verify_code !== "246810") {
+          return apiError(400, "BAD_VERIFY_CODE", "invalid verify code");
         }
         userExists = true;
-        return json(session);
-      case "POST /api/v1/auth/login":
+        return session();
+      case "POST /api/v1/auth/login": {
         if (!userExists || body.password !== PASSWORD) {
-          return json({ code: 401, message: "invalid email or password" }, 401);
+          return apiError(401, "INVALID_CREDENTIALS", "邮箱或密码错误");
         }
-        return options.totp
-          ? json({ requires_2fa: true, temp_token: "temp-1", user_email_masked: "u***@x.com" })
-          : json(session);
-      case "POST /api/v1/auth/login/2fa":
-        return body.totp_code === "123456" && body.temp_token === "temp-1"
-          ? json(session)
-          : body.temp_token === "temp-1"
-            ? json({ code: 400, message: "invalid totp code", reason: "TOTP_INVALID_CODE" }, 400)
-            : json({ code: 400, message: "Invalid or expired 2FA session" }, 400);
+        const code = typeof body.totp_code === "string" ? body.totp_code : "";
+        if (options.totp && code === "") return apiError(401, "TOTP_REQUIRED", "请输入两步验证码");
+        if (options.totp && code !== TOTP) return apiError(401, "TOTP_INVALID", "两步验证码错误");
+        return session();
+      }
       case "POST /api/v1/auth/logout":
-        return json({ message: "ok" });
+        if (bearer !== JWT) return unauthorized();
+        return json({ logged_out: true });
       case "POST /api/v1/auth/device/code": {
         if (!options.device) break;
         const page = options.device === "foreign-page" ? "https://elsewhere.test" : url.origin;
@@ -323,30 +338,34 @@ const fakeBerserk = (
         if (devicePolls === 1) return json({ status: "slow_down", interval: 7 });
         if (options.device === "deny") return json({ status: "denied" });
         deviceRedeemed = true;
-        return json({ status: "approved", ...session });
+        return json({ status: "approved", token: JWT, user: { email: "u@x.com" } });
       }
       case "GET /api/v1/keys": {
-        if (bearer !== JWT) return json({ code: 401, message: "unauthorized" }, 401);
-        const search = url.searchParams.get("search") ?? "";
-        // Hash-only storage: the listing carries metadata, never the key itself.
+        if (bearer !== JWT) return unauthorized();
+        // `keys.rs` list: unpaged, newest first, metadata only (the database holds SHA-256).
         return json({
-          items: keys
-            .filter((key) => key.name.includes(search))
-            .map((key) => ({ id: key.id, name: key.name, key_prefix: key.plaintext.slice(0, 10) })),
-          total: keys.length,
+          items: [...keys]
+            .reverse()
+            .map((key) => ({ id: key.id, name: key.name, key_prefix: key.plaintext.slice(0, 12) })),
         });
       }
       case "POST /api/v1/keys": {
-        if (bearer !== JWT) return json({ code: 401, message: "unauthorized" }, 401);
-        if ("group_id" in body) return json({ code: 400, message: "unknown field group_id" }, 400);
-        if (headers.get("idempotency-key") === null) {
-          return json({ code: 400, message: "idempotency key is required" }, 400);
-        }
-        if (options.failCreate) return json({ code: 500, message: "create failed" }, 500);
+        if (bearer !== JWT) return unauthorized();
+        if (options.failCreate) return apiError(500, "INTERNAL", "服务器内部错误");
+        if (keys.length >= 50) return apiError(409, "KEY_LIMIT", "API Key 数量已达上限");
         created += 1;
-        const key = { id: nextId++, name: body.name, plaintext: `sk-bsk-new-${created}` };
+        const key = {
+          id: nextId++,
+          name: String(body.name ?? "").trim(),
+          plaintext: `sk-bsk-new-${created}`,
+        };
         keys.push(key);
-        return json({ id: key.id, name: key.name, key: key.plaintext });
+        return json({
+          id: key.id,
+          name: key.name,
+          key_prefix: key.plaintext.slice(0, 12),
+          key: key.plaintext,
+        });
       }
       case "GET /v1/models": {
         const key = headers.get("x-api-key") ?? bearer;
@@ -494,8 +513,19 @@ describe("GatewayAccount", () => {
       const create = gateway.recorded.find(
         (request) => request.path === "/api/v1/keys" && request.method === "POST",
       );
-      assert.isNotNull(create?.idempotencyKey);
       assert.deepEqual(create?.body, { name: KEY_NAME });
+      const signIn = gateway.recorded.find((request) => request.path === "/api/v1/auth/login");
+      assert.deepEqual(signIn?.body, {
+        email: "u@x.com",
+        password: PASSWORD,
+        session_mode: "bearer",
+      });
+      // The real list route is unpaged: the rotation filters by name itself.
+      assert.isTrue(
+        gateway.recorded.some(
+          (request) => request.method === "GET" && request.path === "/api/v1/keys",
+        ),
+      );
       // Create strictly before delete: there is never a moment without a usable key.
       const order = gateway.recorded
         .filter((request) => request.path.startsWith("/api/v1/keys") && request.method !== "GET")
@@ -503,7 +533,7 @@ describe("GatewayAccount", () => {
       assert.deepEqual(order, ["POST", "DELETE"]);
       const logout = gateway.recorded.find((request) => request.path === "/api/v1/auth/logout");
       assert.equal(logout?.authorization, `Bearer ${JWT}`);
-      assert.deepEqual(logout?.body, { refresh_token: REFRESH });
+
       // Every place the key is written is a secret field: the client view (and the file, whose
       // secret fields move to the secret store) never holds it.
       const redacted = JSON.stringify(
@@ -511,7 +541,7 @@ describe("GatewayAccount", () => {
       );
       assert.notInclude(redacted, "sk-bsk-new-1");
       const persisted = JSON.stringify(settings);
-      for (const leaked of [PASSWORD, JWT, REFRESH]) assert.notInclude(persisted, leaked);
+      for (const leaked of [PASSWORD, JWT]) assert.notInclude(persisted, leaked);
       assert.notInclude(JSON.stringify(result), "sk-bsk-");
       assert.equal(settings.defaultModelSelection?.model, FLASH);
       assert.deepEqual(settings.textGenerationModelSelection, {
@@ -586,31 +616,77 @@ describe("GatewayAccount", () => {
     }),
   );
 
-  it.effect("asks for a 2FA code, then finishes with it", () =>
+  it.effect("asks for a 2FA code, then signs in again with the same credentials and the code", () =>
     Effect.gen(function* () {
       const gateway = fakeBerserk({ totp: true });
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           const first = yield* account.login(input());
-          assert.deepEqual(first, {
-            _tag: "needs_2fa",
-            tempToken: "temp-1",
-            emailMasked: "u***@x.com",
-          });
+          assert.equal(first._tag, "needs_2fa");
+          if (first._tag !== "needs_2fa") return first;
+          assert.equal(first.emailMasked, "u***@x.com");
+          // The marker is opaque: never the password or a session.
+          for (const secret of [PASSWORD, JWT]) assert.notInclude(first.tempToken, secret);
           const wrong = yield* Effect.flip(
-            account.login(input({ tempToken: "temp-1", totpCode: "000000" })),
+            account.login(input({ tempToken: first.tempToken, totpCode: "000000" })),
           );
           assert.equal(wrong._tag === "GatewayLoginError" && wrong.reason, "invalid_totp");
-          const expired = yield* Effect.flip(
-            account.login(input({ tempToken: "temp-gone", totpCode: "123456" })),
-          );
-          assert.equal(expired._tag === "GatewayLoginError" && expired.reason, "gateway_error");
-          return yield* account.login(input({ tempToken: "temp-1", totpCode: "123456" }));
+          // A code without the marker is ignored, so the gateway asks for it again.
+          const unmarked = yield* account.login(input({ totpCode: TOTP }));
+          assert.equal(unmarked._tag, "needs_2fa");
+          return yield* account.login(input({ tempToken: first.tempToken, totpCode: TOTP }));
         }),
       );
       assert.equal(result._tag, "done");
       assert.deepEqual(enabledIds(settings.providerInstances), ["berserk-n9-1"]);
       assert.notInclude(JSON.stringify(settings), PASSWORD);
+      const signIns = gateway.recorded.filter((request) => request.path === "/api/v1/auth/login");
+      assert.deepEqual(
+        signIns.map((request) => (request.body as { totp_code?: string }).totp_code),
+        [undefined, "000000", undefined, TOTP],
+      );
+      assert.equal(gateway.created(), 1);
+    }),
+  );
+
+  it.effect("signs up on the controlplane, which has no public settings route", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ userExists: false });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          assert.deepEqual(yield* account.registerOptions({}), {
+            registrationEnabled: true,
+            emailVerifyRequired: false,
+            invitationCodeRequired: false,
+            captchaRequired: false,
+            registerUrl: `${ORIGIN}/register`,
+          });
+          return yield* account.register(input());
+        }),
+      );
+      assert.equal(result._tag, "done");
+      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+      const register = gateway.recorded.find((request) => request.path === "/api/v1/auth/register");
+      assert.deepEqual(register?.body, {
+        email: "u@x.com",
+        password: PASSWORD,
+        session_mode: "bearer",
+      });
+    }),
+  );
+
+  it.effect("at the 50-key limit the old key stays and nothing is written", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({
+        existingKeys: [{ name: KEY_NAME }, ...Array.from({ length: 49 }, () => ({ name: "mine" }))],
+      });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.flip(account.login(input())),
+      );
+      assert.equal(result._tag === "GatewayLoginError" && result.reason, "gateway_error");
+      assert.equal(gateway.keys().length, 50);
+      assert.isTrue(gateway.keys().some((key) => key.name === KEY_NAME));
+      assert.deepEqual(enabledIds(settings.providerInstances), []);
     }),
   );
 
@@ -649,7 +725,7 @@ describe("GatewayAccount", () => {
       assert.equal(result._tag === "done" && result.email, "u@x.com");
       assert.equal(harnessKey(settings), "sk-bsk-new-1");
       const persisted = JSON.stringify(settings);
-      for (const leaked of [JWT, REFRESH, "dev-1"]) assert.notInclude(persisted, leaked);
+      for (const leaked of [JWT, "dev-1"]) assert.notInclude(persisted, leaked);
     }),
   );
 
@@ -675,7 +751,7 @@ describe("GatewayAccount", () => {
 
   it.effect("registers with an email code, then configures exactly as a sign-in", () =>
     Effect.gen(function* () {
-      const gateway = fakeBerserk({ userExists: false, emailVerify: true });
+      const gateway = fakeBerserk({ userExists: false, publicSettings: { emailVerify: true } });
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           assert.deepEqual(yield* account.registerOptions({}), {
@@ -700,7 +776,7 @@ describe("GatewayAccount", () => {
 
   it.effect("a captcha-guarded sign-up is refused before anything reaches the gateway", () =>
     Effect.gen(function* () {
-      const gateway = fakeBerserk({ userExists: false, captcha: true });
+      const gateway = fakeBerserk({ userExists: false, publicSettings: { captcha: true } });
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.flip(account.register(input())),
       );

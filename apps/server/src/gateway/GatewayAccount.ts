@@ -1,6 +1,6 @@
 // 职责：Berserk 网关账号密码登录、邮箱注册、浏览器设备授权或粘贴密钥配置 `berserk-*` 实例、退出停用、读余额、重列模型。
-// 边界：网关 HTTP 只在这里（控制面 `/api/v1/*` 信封 + 数据面 `/v1/*`）；映射与合并规则在 gatewayInstances.ts。
-// 不变量：密码/JWT 只活在本次调用内存、结束必注销；控制面不回显已存密钥，登录总是先建新钥再删同名旧钥；
+// 边界：网关 HTTP 只在这里，路由与载荷以 rust/controlplane/src/routes 为准；映射与合并规则在 gatewayInstances.ts。
+// 不变量：密码/会话令牌只活在本次调用内存、结束必注销；登录总是先建新钥再删同名旧钥；
 // 新钥只进设置的密钥字段（落 secret store），返回值与日志里从不出现 API 密钥；余额状态只有一个数字。
 import {
   CustomModelSetting,
@@ -88,23 +88,19 @@ const API_KEY_GROUP_NAME = "API key";
 const Envelope = Schema.Struct({
   code: Schema.optionalKey(Schema.Number),
   message: Schema.optionalKey(Schema.String),
-  reason: Schema.optionalKey(Schema.String),
   data: Schema.optionalKey(Schema.Unknown),
 });
+/** 控制面错误信封把机器可读原因放在 `data.reason`。 */
+const ErrorData = Schema.Struct({ reason: Schema.optionalKey(Schema.String) });
+const decodeErrorData = Schema.decodeUnknownOption(ErrorData);
+/** `session_mode: "bearer"` 的登录/注册响应：令牌只在响应体出现一次。 */
 const Session = Schema.Struct({
-  access_token: Schema.String,
-  refresh_token: Schema.optionalKey(Schema.String),
+  token: Schema.String,
   user: Schema.optionalKey(Schema.Struct({ email: Schema.optionalKey(Schema.String) })),
 });
-const AuthData = Schema.Union([
-  Schema.Struct({
-    requires_2fa: Schema.Literal(true),
-    temp_token: Schema.String,
-    user_email_masked: Schema.optionalKey(Schema.String),
-  }),
-  Session,
-]);
-/** Device authorization, specified alongside the Berserk gateway (`/api/v1/auth/device/*`). */
+/** 控制面开了 TOTP 时缺码/错码的 `data.reason`；没有临时令牌，第二步带同一组口令加 `totp_code` 重登。 */
+const TOTP_REASONS = { TOTP_REQUIRED: "invalid_totp", TOTP_INVALID: "invalid_totp" } as const;
+/** Device authorization (`/api/v1/auth/device/*`); the controlplane answers 404 until it ships. */
 const DeviceCode = Schema.Struct({
   device_code: Schema.String,
   user_code: Schema.String,
@@ -124,14 +120,17 @@ const DeviceToken = Schema.Union([
 const DEFAULT_DEVICE_INTERVAL_SECONDS = 5;
 const deviceIntervalOf = (interval: number | undefined) =>
   Math.max(1, Math.round(interval ?? DEFAULT_DEVICE_INTERVAL_SECONDS));
-/** 控制面密钥列表项：只有元数据，没有明文（库里只存 SHA-256）。 */
+/** 控制面密钥列表项（`GET /api/v1/keys`，不分页、每人至多 50 把）：只有元数据，没有明文（库里只存 SHA-256）。 */
 const ApiKeySummary = Schema.Struct({ id: Schema.Number, name: Schema.String });
 const ApiKeyPage = Schema.Struct({ items: Schema.NullOr(Schema.Array(ApiKeySummary)) });
 /** 创建时唯一一次回显的明文密钥。 */
 const CreatedApiKey = Schema.Struct({ id: Schema.Number, key: Schema.String });
 /** berserkserver 没有分组：唯一隐式 OpenAI 兼容分组，只提供 deepseek-v4.1-flash。 */
 const IMPLICIT_GROUP = { id: 1, name: "DeepSeek", platform: "deepseek" } as const;
-/** `GET /api/v1/settings/public` fields the sign-up form depends on; absent means off. */
+/**
+ * `GET /api/v1/settings/public` fields the sign-up form depends on; absent means off. The
+ * controlplane has no such route (404): sign-up is then open with nothing extra to fill in.
+ */
 const PublicSettings = Schema.Struct({
   registration_enabled: Schema.optionalKey(Schema.Boolean),
   email_verify_enabled: Schema.optionalKey(Schema.Boolean),
@@ -144,7 +143,10 @@ const SentVerifyCode = Schema.Struct({ countdown: Schema.optionalKey(Schema.Numb
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Envelope));
 
-/** `GET /v1/usage`（CC Switch 兼容，非信封格式）里本模块用到的字段。 */
+/**
+ * `GET /v1/usage`（CC Switch 兼容，非信封格式）里本模块用到的字段。数据面目前没有这条按密钥读余额的
+ * 路由（404 → `unavailable`、余额为空）；补上之前界面只能显示空余额。
+ */
 const UsageBody = Schema.Struct({
   isValid: Schema.optionalKey(Schema.Boolean),
   /** 人民币余额（元）。 */
@@ -272,9 +274,10 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         readonly method?: string;
         readonly token?: string;
         readonly body?: unknown;
-        readonly idempotencyKey?: string;
         /** Returned as is when the gateway has no such route (HTTP 404/405). */
         readonly missing?: A;
+        /** Failure reason per controlplane `data.reason`, ahead of `rejected`. */
+        readonly reasons?: Readonly<Record<string, GatewayLoginFailureReason>>;
       },
       rejected?: GatewayLoginFailureReason,
     ) {
@@ -290,9 +293,6 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
               accept: "application/json",
               ...(init.body === undefined ? {} : { "content-type": "application/json" }),
               ...(init.token === undefined ? {} : { authorization: `Bearer ${init.token}` }),
-              ...(init.idempotencyKey === undefined
-                ? {}
-                : { "idempotency-key": init.idempotencyKey }),
             },
             ...(body === undefined ? {} : { body }),
           }),
@@ -318,14 +318,10 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
       if (!response.ok || (envelope._tag === "Some" && (envelope.value.code ?? 0) !== 0)) {
         const userError =
           response.status >= 400 && response.status < 500 && response.status !== 429;
-        // Only a wrong code keeps the 2FA step; an expired 2FA session must restart from the password.
-        const expired2fa =
-          rejected === "invalid_totp" &&
-          !(envelope._tag === "Some" && envelope.value.reason === "TOTP_INVALID_CODE");
-        return yield* fail(
-          userError && rejected && !expired2fa ? rejected : "gateway_error",
-          message,
-        );
+        const data = envelope._tag === "Some" ? decodeErrorData(envelope.value.data) : undefined;
+        const reason = data?._tag === "Some" ? data.value.reason : undefined;
+        const mapped = reason === undefined ? undefined : init.reasons?.[reason];
+        return yield* fail(mapped ?? (userError && rejected ? rejected : "gateway_error"), message);
       }
       if (envelope._tag === "None") {
         return yield* fail(
@@ -346,24 +342,18 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
   );
 
   /**
-   * 轮换本机密钥：控制面不回显已存密钥，所以先建一把新的（带 Idempotency-Key），
-   * 成功后再删掉同名旧钥。建钥失败时旧钥原样保留，删除失败只留下一把多余的旧钥（下次登录再删）。
+   * 轮换本机密钥：控制面不回显已存密钥，所以先建一把新的，成功后再删掉同名旧钥。
+   * 建钥失败时旧钥原样保留，删除失败只留下一把多余的旧钥（下次登录再删）。
    */
   const rotateKey = Effect.fn("GatewayAccount.rotateKey")(function* (
     target: Target,
     token: string,
   ) {
     const name = gatewayKeyName(NodeOS.hostname());
-    const page = yield* call(
-      target,
-      ApiKeyPage,
-      `/api/v1/keys?page=1&page_size=100&search=${encodeURIComponent(name)}`,
-      { token },
-    );
+    const page = yield* call(target, ApiKeyPage, "/api/v1/keys", { token });
     const created = yield* call(target, CreatedApiKey, "/api/v1/keys", {
       method: "POST",
       token,
-      idempotencyKey: yield* random.uuidV4(),
       body: { name },
     });
     if (created.key.trim() === "") {
@@ -518,35 +508,38 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     return { accesses: [access], skipped };
   });
 
+  /**
+   * 控制面登录不发临时令牌：缺码时答 401 `TOTP_REQUIRED`，第二步带同一组口令加 `totp_code` 重登。
+   * 返回给客户端的 `tempToken` 只是一次性标记，不含任何凭据。
+   */
   const login = Effect.fn("GatewayAccount.login")(function* (input: GatewayLoginInput) {
     const target = targetOf(input);
-    const auth =
-      input.tempToken !== undefined && input.totpCode !== undefined
-        ? yield* call(
-            target,
-            AuthData,
-            "/api/v1/auth/login/2fa",
-            { method: "POST", body: { temp_token: input.tempToken, totp_code: input.totpCode } },
-            "invalid_totp",
-          )
-        : yield* call(
-            target,
-            AuthData,
-            "/api/v1/auth/login",
-            {
-              method: "POST",
-              body: { email: input.email, password: Redacted.value(input.password) },
-            },
-            "invalid_credentials",
-          );
-    if ("requires_2fa" in auth) {
+    const totpCode = input.tempToken === undefined ? undefined : input.totpCode;
+    const session = yield* call(
+      target,
+      Session,
+      "/api/v1/auth/login",
+      {
+        method: "POST",
+        body: {
+          email: input.email,
+          password: Redacted.value(input.password),
+          session_mode: "bearer",
+          ...(totpCode === undefined ? {} : { totp_code: totpCode }),
+        },
+        reasons: TOTP_REASONS,
+      },
+      "invalid_credentials",
+    ).pipe(Effect.result);
+    if (session._tag === "Success") return yield* signedIn(target, session.success, input.email);
+    if (totpCode === undefined && session.failure.reason === "invalid_totp") {
       return {
         _tag: "needs_2fa",
-        tempToken: auth.temp_token,
-        emailMasked: auth.user_email_masked ?? "",
+        tempToken: yield* random.uuidV4(),
+        emailMasked: maskEmail(input.email),
       } as const;
     }
-    return yield* signedIn(target, auth, input.email);
+    return yield* session.failure;
   });
 
   /** A gateway session from any sign-in: configure the groups, then always end the session. */
@@ -557,10 +550,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
   ) {
     const revoke = call(target, Schema.Unknown, "/api/v1/auth/logout", {
       method: "POST",
-      token: session.access_token,
-      body: session.refresh_token === undefined ? {} : { refresh_token: session.refresh_token },
+      token: session.token,
     }).pipe(Effect.ignore);
-    const { accesses, skipped } = yield* configure(target, session.access_token).pipe(
+    const { accesses, skipped } = yield* configure(target, session.token).pipe(
       Effect.ensuring(revoke),
     );
     const email = session.user?.email ?? fallbackEmail;
@@ -627,7 +619,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     input: GatewayRegisterOptionsInput,
   ) {
     const target = targetOf(input);
-    const settings = yield* call(target, PublicSettings, "/api/v1/settings/public", {});
+    const settings = yield* call(target, PublicSettings, "/api/v1/settings/public", {
+      missing: { registration_enabled: true },
+    });
     return {
       registrationEnabled: settings.registration_enabled === true,
       emailVerifyRequired: settings.email_verify_enabled === true,
@@ -675,6 +669,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
       body: {
         email: input.email,
         password: Redacted.value(input.password),
+        session_mode: "bearer",
         ...(input.verifyCode === undefined ? {} : { verify_code: input.verifyCode }),
         ...(input.invitationCode === undefined ? {} : { invitation_code: input.invitationCode }),
       },

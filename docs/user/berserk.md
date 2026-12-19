@@ -40,9 +40,9 @@ The **Berserk account** card lists the model ids of each group. If Berserk offer
 ## Good to know
 
 - **Per environment**: Sign-in configures the environment you are looking at. Sign in again on each host you want to use Berserk from.
-- **Your password isn't stored**: N9 uses it once to sign in, then signs the session out.
+- **Your password isn't stored**: N9 uses it once to sign in, then signs the session out. With two-step verification on, N9 asks for the 6-digit code and signs in once more with it.
 - **One key per device, rotated on every sign-in**: Berserk stores only a hash of each key and never shows it again, so each sign-in creates a fresh key named `N9 · <this computer's name>` and then deletes the older keys with that name. Keys you created yourself are never touched. The new key is kept only in N9's secret store, never in plain settings.
 - **Gateway address**: The card is filled in with Berserk's usual address. If Berserk gives you another one, edit it before signing in.
-- **Other tools**: Berserk speaks the usual API formats, so you can also point other tools at it with your key: `https://api.berserkapi.com:20898` for Claude Code and other Anthropic-compatible clients, and `https://api.berserkapi.com:20898/v1` for Codex and OpenAI-compatible clients.
+- **Other tools**: Berserk speaks the OpenAI Chat Completions format, so you can also point OpenAI-compatible clients at `https://api.berserkapi.com:20898/v1` with your key. It has no Anthropic Messages or OpenAI Responses endpoint.
 - **Your prompts go through Berserk**: Requests from Berserk instances are sent to Berserk's gateway, which forwards them to the model provider.
 - **Billing**: Top-ups, usage charges, and refunds are handled by Berserk, not by N9.
