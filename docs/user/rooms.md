@@ -70,15 +70,15 @@ Group engine runs bounded multi-turn discussion rounds whenever you post a messa
 
 - **Free form.** Active room members respond within the round's turn budget.
 - **Round robin.** Active room members take turns in sequence up to the turn budget.
-- **Moderated.** Pick an active room member as **Moderator**. The moderator member must currently use a certified **Claude** provider and model; other providers are rejected fail-closed. On each step, the moderator runs in an isolated reply-only session with all tools and MCP disabled, returning one of three decisions: select the next speaker (with an optional instruction), pause to ask you a question (**needs user**), or end the round with a conclusion summary. When the turn budget reaches zero, the moderator makes a final decision to either conclude with a summary or ask you for input rather than dispatching another speaker.
+- **Moderated.** Pick an active room member as **Moderator**. The moderator member must currently use a certified **Claude** provider (`claudeAgent`); other providers are rejected fail-closed. On each step, the moderator runs in an isolated reply-only session with all tools and MCP disabled, returning one of three decisions: select the next speaker (with an optional instruction), pause to ask you a question (**needs user**), or end the round with a conclusion summary. When the turn budget reaches zero, the moderator makes a final decision to either conclude with a summary or ask you for input rather than dispatching another speaker.
 
 Changing orchestration, stopping the room, archiving, or deleting cancels any active round cleanly. Removing a member cancels an active round only when that member is the current moderator or the current speaker.
 
-Heartbeats, router proposals (bot-proposed pins and member notes), and questions with a deadline (`room.ask`/`room.tell`) are available only in **Router** mode and are unavailable or rejected while a room uses **Group engine** mode.
+Heartbeats, router proposals (bot-proposed pins), and questions with a deadline (`room.ask`/`room.tell`) are available only in **Router** mode and are unavailable or rejected while a room uses **Group engine** mode.
 
 ## Archive and delete
 
-**Archive** stops the room, moves it into the collapsed **Archived** section at the bottom of the room list, and makes it read-only. You can still read the timeline and open member threads, but nobody can post, change folders or members, or accept proposals until you restore it.
+**Archive** marks the room as archived, stops the room and any active rounds, and moves it into the collapsed **Archived** section at the bottom of the room list. You can still read the timeline and open member threads, while posting new messages and running turns stay blocked until you restore it.
 
 - **Restore** returns an archived room to the active list in a stopped state until you choose **Resume** or reply.
 - Summoning a bot with `@` from a host-bound room's thread restores and resumes the room automatically.
@@ -117,7 +117,7 @@ Choose **Context** in the room header to inspect and manage room state beside th
 - **Source.** Expand a conclusion or open question to inspect its excerpt and jump to **Open source message** in the timeline or member thread.
 - **Pinned notes.** A shared room-level board visible to all members. People add and remove pins; in **Router** mode, bots can propose pins from handoffs (router proposals are not available in **Group engine** mode). Count and byte limits appear above the list.
 - **Unfinished work.** Per-member ledger of owed answers, pending questions, and unanswered handoffs derived from routing state.
-- **Member notes.** Server-managed notes isolated to each member instance inside this room (not shared across other rooms). People can add, edit, or delete notes; in **Router** mode, bots can propose notes (router proposals are not available in **Group engine** mode). Duplicate notes (by trimmed text) are rejected, and each note is limited to 2,000 characters.
+- **Member notes.** Server-managed notes isolated to each member instance inside this room (not shared across other rooms). People add, edit, and delete notes directly in the UI rather than having bots propose them through MCP tools. Adding a duplicate note (matching trimmed text) is idempotent and returns the existing note, and the web editor enforces a 2,000-character limit per note.
 - **Session rotation.** Use **Rotate session** on a member to start a fresh provider session while keeping the member's pinned template, overrides, unfinished work, pins, and instance notes.
 
 ## Permissions and MCP isolation

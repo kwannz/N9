@@ -789,9 +789,14 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
   "of",
   "else",
   "do",
+  "default",
 ]);
 
-const REGEX_PRECEDING_PUNCT_RE = /[=(:,[!&|?{};+\-*/%^~<>]/u;
+const CONTROL_HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
+
+// `!` is handled explicitly in `stripJsComments` so unary `!` keeps regex start while
+// TS postfix non-null assertions (`expr! / 2`) keep division mode.
+const REGEX_PRECEDING_PUNCT_RE = /[=(:,[&|?{};+\-*/%^~<>]/u;
 
 const tryScanRegexLiteral = (source: string, start: number): number => {
   if (start > 0 && source[start - 1] === "<") return -1;
@@ -824,6 +829,9 @@ const stripJsComments = (source: string): string => {
   let i = 0;
   let mode: "code" | "template" = "code";
   const templateBraceDepths: Array<number> = [];
+  const parenIsControlHeaderStack: Array<boolean> = [];
+  let controlHeaderKeyword: string | null = null;
+  let afterDot = false;
   let canStartRegex = true;
 
   while (i < source.length) {
@@ -840,6 +848,8 @@ const stripJsComments = (source: string): string => {
         i += 1;
         mode = "code";
         canStartRegex = false;
+        controlHeaderKeyword = null;
+        afterDot = false;
         continue;
       }
       if (ch === "$" && next === "{") {
@@ -848,6 +858,8 @@ const stripJsComments = (source: string): string => {
         templateBraceDepths.push(0);
         mode = "code";
         canStartRegex = true;
+        controlHeaderKeyword = null;
+        afterDot = false;
         continue;
       }
       out += ch;
@@ -889,12 +901,16 @@ const stripJsComments = (source: string): string => {
         if (cur === quote || cur === "\n") break;
       }
       canStartRegex = false;
+      controlHeaderKeyword = null;
+      afterDot = false;
       continue;
     }
     if (ch === "`") {
       out += ch;
       i += 1;
       mode = "template";
+      controlHeaderKeyword = null;
+      afterDot = false;
       continue;
     }
     // Skip regex literals so quotes inside `/["]/g` never desynchronize comment stripping.
@@ -904,8 +920,28 @@ const stripJsComments = (source: string): string => {
         out += " /_/ ";
         i = regexEnd;
         canStartRegex = false;
+        controlHeaderKeyword = null;
+        afterDot = false;
         continue;
       }
+    }
+    if (ch === "(") {
+      parenIsControlHeaderStack.push(controlHeaderKeyword !== null);
+      controlHeaderKeyword = null;
+      afterDot = false;
+      out += ch;
+      i += 1;
+      canStartRegex = true;
+      continue;
+    }
+    if (ch === ")") {
+      const isControlHeader = parenIsControlHeaderStack.pop() ?? false;
+      controlHeaderKeyword = null;
+      afterDot = false;
+      out += ch;
+      i += 1;
+      canStartRegex = isControlHeader;
+      continue;
     }
     if (ch === "{") {
       if (templateBraceDepths.length > 0) {
@@ -915,9 +951,13 @@ const stripJsComments = (source: string): string => {
       out += ch;
       i += 1;
       canStartRegex = true;
+      controlHeaderKeyword = null;
+      afterDot = false;
       continue;
     }
     if (ch === "}") {
+      controlHeaderKeyword = null;
+      afterDot = false;
       if (templateBraceDepths.length > 0) {
         const top = templateBraceDepths[templateBraceDepths.length - 1]!;
         if (top === 0) {
@@ -939,16 +979,49 @@ const stripJsComments = (source: string): string => {
       while (i < source.length && /[A-Za-z0-9_$]/u.test(source[i]!)) i += 1;
       const word = source.slice(start, i);
       out += word;
-      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+      if (afterDot) {
+        canStartRegex = false;
+        controlHeaderKeyword = null;
+      } else {
+        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+        if (CONTROL_HEADER_KEYWORDS.has(word)) {
+          controlHeaderKeyword = word;
+        } else if (word === "await" && controlHeaderKeyword === "for") {
+          controlHeaderKeyword = "for-await";
+        } else {
+          controlHeaderKeyword = null;
+        }
+      }
+      afterDot = false;
       continue;
     }
     if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
       out += ch + next;
       i += 2;
       canStartRegex = false;
+      controlHeaderKeyword = null;
+      afterDot = false;
+      continue;
+    }
+    if (ch === "!" && next === "=") {
+      const len = source[i + 2] === "=" ? 3 : 2;
+      out += source.slice(i, i + len);
+      i += len;
+      canStartRegex = true;
+      controlHeaderKeyword = null;
+      afterDot = false;
+      continue;
+    }
+    if (ch === "!") {
+      out += ch;
+      i += 1;
+      controlHeaderKeyword = null;
+      afterDot = false;
       continue;
     }
     if (!/\s/u.test(ch)) {
+      controlHeaderKeyword = null;
+      afterDot = ch === ".";
       canStartRegex = REGEX_PRECEDING_PUNCT_RE.test(ch);
     }
     out += ch;
@@ -1040,11 +1113,19 @@ export function extractModuleSpecifiers(sourceText: string): Array<string> {
 const TS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".astro"];
 
 const expandExtensionCandidates = (repoBasePath: string): Array<string> => {
-  const normalized = normalizeRepoPath(repoBasePath).replace(/^\.\//, "");
+  const raw = normalizeRepoPath(repoBasePath);
+  const trailingSlash = raw.endsWith("/");
+  const normalized = raw.replace(/^\.\//, "").replace(/\/+$/, "");
   const candidates = new Set<string>();
-  if (normalized === ".") {
+  if (normalized === "" || normalized === ".") {
     for (const suffix of TS_EXTENSIONS) {
       candidates.add(`index${suffix}`);
+    }
+    return [...candidates];
+  }
+  if (trailingSlash) {
+    for (const suffix of TS_EXTENSIONS) {
+      candidates.add(`${normalized}/index${suffix}`);
     }
     return [...candidates];
   }

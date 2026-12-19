@@ -1278,3 +1278,72 @@ it("scopes vp check to apps/marketing when only apps/marketing files change", ()
     ),
   ).toBe(true);
 });
+
+// R3-2 + R3-6: stripJsComments handles postfix `!`, control-flow `)`, and `default`, and trailing-slash relative paths resolve to index.* barrels.
+it("handles postfix !, control-flow ), default regexes in extractModuleSpecifiers and trailing-slash barrel paths", () => {
+  const sample = [
+    'const ratio = a! / 2; // import "./commented-after-non-null";',
+    "if (cond) /`/.test(s);",
+    'import "./after-if-regex";',
+    "export default /`/; ",
+    'import "./after-default-regex";',
+  ].join("\n");
+  const specs = extractModuleSpecifiers(sample);
+  expect(specs).toContain("./after-if-regex");
+  expect(specs).toContain("./after-default-regex");
+  expect(specs).not.toContain("./commented-after-non-null");
+
+  expect(resolveSpecifierCandidates("./", "packages/core/src/foo.test.ts", [])).toContain(
+    "packages/core/src/index.ts",
+  );
+  expect(resolveSpecifierCandidates("./", "packages/core/src/foo.test.ts", [])).not.toContain(
+    "packages/core/src//index.ts",
+  );
+  expect(resolveSpecifierCandidates("./dir/", "packages/core/src/foo.test.ts", [])).toContain(
+    "packages/core/src/dir/index.ts",
+  );
+  expect(resolveSpecifierCandidates("./dir/", "packages/core/src/foo.test.ts", [])).not.toContain(
+    "packages/core/src/dir//index.ts",
+  );
+  expect(resolveSpecifierCandidates("./", "root.test.ts", [])).toContain("index.ts");
+  expect(resolveSpecifierCandidates("../", "packages/core/src/sub/foo.test.ts", [])).toContain(
+    "packages/core/src/index.ts",
+  );
+});
+
+// R3-4: `--base=--octopus` (and any `-`-prefixed or unresolvable `--base`) fails closed with exit 1.
+it("rejects option-injected --base values such as --base=--octopus fail-closed", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+
+  const injected = NodeChildProcess.spawnSync(
+    process.execPath,
+    ["scripts/check-changed.ts", "--base=--octopus", "--no-cache"],
+    {
+      cwd: project.root,
+      encoding: "utf8",
+      env: {
+        ...env,
+        TEMP: NodeOS.tmpdir(),
+        RECORDS: NodePath.join(project.root, "records"),
+      },
+    },
+  );
+  expect(injected.status, injected.stdout + injected.stderr).toBe(1);
+  expect(injected.stderr).toContain("must not be empty or start with '-'");
+
+  const nonexistent = NodeChildProcess.spawnSync(
+    process.execPath,
+    ["scripts/check-changed.ts", "--base", "refs/heads/nonexistent-branch", "--no-cache"],
+    {
+      cwd: project.root,
+      encoding: "utf8",
+      env: {
+        ...env,
+        TEMP: NodeOS.tmpdir(),
+        RECORDS: NodePath.join(project.root, "records"),
+      },
+    },
+  );
+  expect(nonexistent.status, nonexistent.stdout + nonexistent.stderr).toBe(1);
+});

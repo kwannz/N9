@@ -332,23 +332,66 @@ export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(f
     .sort();
 });
 
+const COMMIT_SHA_RE = /^[0-9a-f]{40,64}$/iu;
+
+const resolveCommitSha = Effect.fn("checkChanged.resolveCommitSha")(function* (
+  root: string,
+  rev: string,
+) {
+  const trimmed = rev.trim();
+  if (trimmed.length === 0 || trimmed.startsWith("-")) {
+    return yield* Effect.fail(
+      `check:changed: invalid base ref '${rev}': ref must not be empty or start with '-'.`,
+    );
+  }
+  const sha = (yield* git(root, [
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${trimmed}^{commit}`,
+  ]))
+    .toString("utf8")
+    .trim();
+  if (!COMMIT_SHA_RE.test(sha)) {
+    return yield* Effect.fail(`check:changed: failed to resolve '${rev}' to a commit SHA.`);
+  }
+  return sha;
+});
+
 export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function* (
   root: string,
   explicitRef: Option.Option<string>,
 ) {
-  const candidates = Option.isSome(explicitRef)
-    ? [{ ref: explicitRef.value, rev: explicitRef.value }]
-    : (yield* gitLines(root, ["remote"])).map((name) => ({
-        ref: name + "/main",
-        rev: "refs/remotes/" + name + "/main",
-      }));
+  if (Option.isSome(explicitRef)) {
+    const ref = explicitRef.value;
+    const resolvedCommit = yield* resolveCommitSha(root, ref);
+    const base = (yield* git(root, ["merge-base", "HEAD", resolvedCommit])).toString("utf8").trim();
+    if (!COMMIT_SHA_RE.test(base)) {
+      return yield* Effect.fail(
+        `check:changed: no merge base with ${ref}. Run git fetch or pass a ref.`,
+      );
+    }
+    const ahead = Number(
+      (yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString("utf8"),
+    );
+    return { ref, base, ahead };
+  }
+
+  const candidates = (yield* gitLines(root, ["remote"])).map((name) => ({
+    ref: name + "/main",
+    rev: "refs/remotes/" + name + "/main",
+  }));
   let closest: { ref: string; base: string; ahead: number } | undefined;
   for (const { ref, rev } of candidates) {
-    const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(
+    const resolvedCommit = yield* resolveCommitSha(root, rev).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (!resolvedCommit) continue;
+    const base = yield* git(root, ["merge-base", "HEAD", resolvedCommit]).pipe(
       Effect.map((stdout) => stdout.toString("utf8").trim()),
       Effect.orElseSucceed(() => undefined),
     );
-    if (!base) continue;
+    if (!base || !COMMIT_SHA_RE.test(base)) continue;
     const ahead = Number(
       (yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString("utf8"),
     );

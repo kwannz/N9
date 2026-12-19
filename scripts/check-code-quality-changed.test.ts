@@ -786,4 +786,309 @@ describe("check:code-quality:changed", () => {
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  // R3-1 + R3-2: triple-slash/multi-star directives, postfix `!`, control-flow `)`, and `export default /.../`.
+  it("catches /// and /*** directives and keeps regex/division in sync for postfix !, control-flow ), and default", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const lines = [
+      "/// @ts-ignore",
+      "//// @ts-ignore",
+      "/// @ts-nocheck",
+      "/// @ts-expect-error",
+      "/*** @ts-ignore */",
+      "export const div = a! / 2; // @ts-ignore",
+      "if (cond) /`/.test(s);",
+      "// @ts-ignore",
+      "if (cond) /as any/.test(x);",
+      "while (ok) /as any/.test(x);",
+      "export default /as any/;",
+      "export const after = 1;",
+    ];
+
+    const result = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r3-lexer.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/r3-lexer.ts", lines.join("\n")]]),
+      config,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:banned-suppression-directive",
+      "2:banned-suppression-directive",
+      "3:banned-suppression-directive",
+      "4:unreasoned-suppression-directive",
+      "5:banned-suppression-directive",
+      "6:banned-suppression-directive",
+      "8:banned-suppression-directive",
+    ]);
+  });
+
+  // R3-3: cross-line and full token-level explicit-any detection with zero false positives on value positions.
+  it("detects cross-line and full-form explicit-any tokens while ignoring value-position any identifiers", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const badLines = [
+      "export const a: any = 1;",
+      "export const b:",
+      "  any = 1;",
+      "export const c = foo as any;",
+      "export const d = foo as",
+      "  any;",
+      "export const e = foo satisfies any;",
+      "export const f = foo satisfies",
+      "  any;",
+      "export type Fn = () => any;",
+      "export type PromFn = Promise<() => any>;",
+      "export type Alias = any;",
+      "export type Gen<T = any> = T;",
+      "export type Key = keyof any;",
+      "export function guard(x: unknown): x is any { return Boolean(x); }",
+      "export type Constrained<T extends any> = T;",
+      "export type Rec1 = Record<string, any>;",
+      "export type Rec2 = Record<",
+      "  string,",
+      "  any",
+      ">;",
+      "export type Union = Promise<any | null>;",
+      "export type Arr = any[];",
+      "export type Tup = [any];",
+      "export type Par = (any);",
+      "export const tpl = `${foo as any}`;",
+    ];
+
+    const badResult = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r3-any-bad.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: badLines.map((text, idx) => ({ line: idx + 1, text })),
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/r3-any-bad.ts", badLines.join("\n")]]),
+      config,
+    });
+
+    expect(badResult.ok).toBe(false);
+    expect(badResult.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:explicit-any",
+      "3:explicit-any",
+      "4:explicit-any",
+      "6:explicit-any",
+      "7:explicit-any",
+      "9:explicit-any",
+      "10:explicit-any",
+      "11:explicit-any",
+      "12:explicit-any",
+      "13:explicit-any",
+      "14:explicit-any",
+      "15:explicit-any",
+      "16:explicit-any",
+      "17:explicit-any",
+      "20:explicit-any",
+      "22:explicit-any",
+      "23:explicit-any",
+      "24:explicit-any",
+      "25:explicit-any",
+      "26:explicit-any",
+    ]);
+
+    // When only the leading keyword line (`foo as` / `const x:`) is in addedLines, still report.
+    const partialMultiline = ["export const x = foo as", "  any;", "export const y:", "  any = 1;"];
+    const partialResult = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r3-any-partial.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: [
+                { line: 1, text: partialMultiline[0]! },
+                { line: 3, text: partialMultiline[2]! },
+              ],
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/r3-any-partial.ts", partialMultiline.join("\n")]]),
+      config,
+    });
+    expect(partialResult.ok).toBe(false);
+    expect(partialResult.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:explicit-any",
+      "3:explicit-any",
+    ]);
+
+    // Value-position identifiers, property names, and import aliases must never false-positive.
+    const safeLines = [
+      "import { something as any } from './dep';",
+      "const any = 1;",
+      "const obj = { any: 1, nested: any };",
+      "const v1 = obj.any;",
+      "const v2 = any();",
+      "const v3 = any.foo;",
+      "const v4 = foo?.any;",
+      "const v5 = [any];",
+      "const v6 = (any);",
+      "const v7 = () => any;",
+      "function any() { return 1; }",
+      "export { v1, v2, v3, v4, v5, v6, v7, any };",
+    ];
+    const safeResult = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/r3-any-safe.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: safeLines.map((text, idx) => ({ line: idx + 1, text })),
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/r3-any-safe.ts", safeLines.join("\n")]]),
+      config,
+    });
+    expect(safeResult.ok).toBe(true);
+    expect(safeResult.violations).toEqual([]);
+  });
+
+  // R3-3: verify 0 false positives on real production files in the repository that contain `any` in prose/code.
+  it("produces zero explicit-any false positives across real repository production files", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const repoSampleFiles = [
+      "apps/desktop/src/preview/FaviconCapture.ts",
+      "apps/web/src/components/chat/ProviderModelPicker.tsx",
+      "apps/web/src/components/clerk/N9ConnectUserProfilePage.tsx",
+      "apps/web/src/components/settings/CaptureShortcutConfig.tsx",
+      "apps/web/src/components/settings/StorageSettings.tsx",
+      "apps/web/src/components/sidebar/SidebarThreadGroup.tsx",
+      "scripts/check-changed.ts",
+      "scripts/check-changed-helpers.ts",
+      "scripts/check-code-quality-changed.ts",
+    ];
+    const fileHunks = new Map<string, Array<DiffHunk>>();
+    const fileContents = new Map<string, string>();
+    for (const file of repoSampleFiles) {
+      const abs = NodePath.join(REPO_ROOT, file);
+      expect(NodeFS.existsSync(abs), `missing sample file ${file}`).toBe(true);
+      const content = NodeFS.readFileSync(abs, "utf8");
+      fileContents.set(file, content);
+      fileHunks.set(file, [
+        {
+          deletedLines: [],
+          addedLines: content.split("\n").map((text, idx) => ({ line: idx + 1, text })),
+        },
+      ]);
+    }
+    const result = evaluateChangedCodeQuality({ fileHunks, fileContents, config });
+    const explicitAnyViolations = result.violations.filter((v) => v.rule === "explicit-any");
+    expect(explicitAnyViolations).toEqual([]);
+  });
+
+  // R3-4: `--base` ref option injection (`--base=--octopus`, leading `-`, invalid ref) fails closed with exit 1.
+  it("fails closed when --base starts with - (such as --base=--octopus) or does not resolve to a commit", () => {
+    const temp = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r3-base-")),
+    );
+    try {
+      const write = (rel: string, content: string) => {
+        const abs = NodePath.join(temp, rel);
+        NodeFS.mkdirSync(NodePath.dirname(abs), { recursive: true });
+        NodeFS.writeFileSync(abs, content);
+      };
+      for (const file of [
+        "scripts/check-code-quality-changed.ts",
+        "scripts/check-changed-helpers.ts",
+      ]) {
+        write(file, NodeFS.readFileSync(NodePath.join(REPO_ROOT, file), "utf8"));
+      }
+      write(
+        "vite.config.ts",
+        `export default { lint: { ignorePatterns: [], plugins: ["eslint", "typescript"], rules: { "n9code/require-suppression-reason": "error" }, options: { typeCheck: true } } };`,
+      );
+      write("package.json", JSON.stringify({ type: "module" }));
+      write("src/index.ts", "export const ok = 1;\n");
+      for (const dep of ["effect", "@effect/platform-node"]) {
+        const dest = NodePath.join(temp, "node_modules", dep);
+        NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
+        NodeFS.symlinkSync(
+          NodeFS.realpathSync(NodePath.join(import.meta.dirname, "node_modules", dep)),
+          dest,
+          "junction",
+        );
+      }
+
+      const git = (...args: Array<string>) =>
+        NodeChildProcess.execFileSync("git", args, { cwd: temp, stdio: "pipe", env: gitEnv });
+      git("init");
+      git("add", ".");
+      git("-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "commit", "-m", "base");
+
+      const injected = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-code-quality-changed.ts", "--base=--octopus"],
+        { cwd: temp, encoding: "utf8", env: gitEnv },
+      );
+      expect(injected.status, injected.stdout + injected.stderr).toBe(1);
+      expect(injected.stderr).toContain("must not be empty or start with '-'");
+
+      const missingRef = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-code-quality-changed.ts", "--base", "refs/heads/does-not-exist"],
+        { cwd: temp, encoding: "utf8", env: gitEnv },
+      );
+      expect(missingRef.status, missingRef.stdout + missingRef.stderr).toBe(1);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  // R3-5: deleted blocks in test files must NEVER exempt non-test production files (neither directives nor explicit-any).
+  it("forbids test-file deleted blocks from exempting directives or explicit-any in non-test production files", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const block = ["// @ts-ignore", "// oxlint-disable", "export const leaked: any = 1;"];
+
+    const hunks = new Map<string, Array<DiffHunk>>([
+      ["src/helper.test.ts", [{ deletedLines: block, addedLines: [] }]],
+      [
+        "src/prod.ts",
+        [
+          {
+            deletedLines: [],
+            addedLines: block.map((text, idx) => ({ line: idx + 1, text })),
+          },
+        ],
+      ],
+    ]);
+
+    const exemptions = extractExactMovedBlockExemptions(hunks);
+    expect(exemptions.exactMovedBlockCount).toBe(0);
+    expect(exemptions.exemptLinesByFile.has("src/prod.ts")).toBe(false);
+
+    const result = evaluateChangedCodeQuality({
+      fileHunks: hunks,
+      fileContents: new Map([["src/prod.ts", block.join("\n")]]),
+      config,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:banned-suppression-directive",
+      "2:blanket-suppression-directive",
+      "2:unreasoned-suppression-directive",
+      "3:explicit-any",
+    ]);
+  });
 });
