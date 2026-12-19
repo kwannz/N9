@@ -14430,5 +14430,14 @@
     ["label"],
     " exige une vérification humaine pour la connexion par mot de passe. Connectez-vous plutôt dans le navigateur."
   ],
-  "c8fc16dc1208da7e": [["label"], " a gelé ou désactivé ce compte."]
+  "c8fc16dc1208da7e": [["label"], " a gelé ou désactivé ce compte."],
+  "d1f6758ac2c4a8a9": "Trop de tentatives. Patientez un instant, puis réessayez.",
+  "e73cdab45ac438a2": ["Trop de tentatives. Réessayez dans ", ["seconds"], " s."],
+  "bf06ba1052f8f3b2": [
+    "Déconnecté. La clé API créée par N9 sur ",
+    ["label"],
+    " reste valide jusqu'à ce que vous la supprimiez dans la console."
+  ],
+  "4ee1cceb9fb99425": "Ouvrir les clés API",
+  "44ba0914e9a875ae": "Cette clé API a épuisé son quota. Recharger ne le lève pas : augmentez le quota de la clé dans la console Berserk, puis relancez le tour."
 }

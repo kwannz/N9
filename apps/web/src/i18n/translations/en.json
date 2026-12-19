@@ -24049,5 +24049,20 @@
     ["label"],
     " needs a human check for password sign-in. Use browser sign-in instead."
   ],
-  "c8fc16dc1208da7e": [["label"], " has frozen or disabled this account."]
+  "c8fc16dc1208da7e": [["label"], " has frozen or disabled this account."],
+  "44ba0914e9a875ae": "This API key has used up its quota. Topping up does not lift it: raise the key's quota in the Berserk console, then retry the turn.",
+  "f9cf29db3e72141a": "Open API keys",
+  "d1f6758ac2c4a8a9": "Too many attempts. Wait a moment, then try again.",
+  "e73cdab45ac438a2": ["Too many attempts. Try again in ", ["seconds"], " s."],
+  "bf06ba1052f8f3b2": [
+    "Signed out. The API key N9 created on ",
+    ["label"],
+    " still works until you delete it in the console."
+  ],
+  "4ee1cceb9fb99425": "Open API keys",
+  "733a085121127b4a": "Forgot password?",
+  "030c630c89513272": "This email already has an account. Sign in instead.",
+  "719a49d0712765f7": "Wrong verification code.",
+  "4c97c33732a3a577": "The verification code expired or was already used. Send a new one.",
+  "38bf53c99182d1fc": "Enter the verification code sent to your email."
 }

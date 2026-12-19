@@ -1,3 +1,4 @@
+import { BERSERK_HOST } from "../lib/site";
 import type { Messages } from "./en";
 
 export const zh: Messages = {
@@ -137,7 +138,7 @@ export const zh: Messages = {
           },
           {
             q: "N9 收费吗？",
-            a: "N9 本身免费。你可以继续向自己的智能体或模型服务商付费，也可以在 api.berserkapi.com 给预付费的 Berserk 账号充值。",
+            a: `N9 本身免费。你可以继续向自己的智能体或模型服务商付费，也可以在 ${BERSERK_HOST} 给预付费的 Berserk 账号充值。`,
           },
           {
             q: "为什么不直接用智能体自带的应用？",
@@ -150,7 +151,7 @@ export const zh: Messages = {
         items: [
           {
             q: "Berserk 是什么？",
-            a: "N9 推荐的模型获取方式：位于 api.berserkapi.com 的预付费模型网关。在 Settings → Providers 里登录后，N9 会为账号下的每个分组配好 Claude Code、Codex 和 N9 Harness，并在新线程中默认使用 Berserk。充值和计费由 Berserk 负责。",
+            a: `N9 推荐的模型获取方式：位于 ${BERSERK_HOST} 的预付费模型网关。在 Settings → Providers 里登录后，N9 会为账号下的每个分组配好 Claude Code、Codex 和 N9 Harness，并在新线程中默认使用 Berserk。充值和计费由 Berserk 负责。`,
           },
           {
             q: "能用我的 Claude Code 或 Codex 订阅吗？",

@@ -14423,5 +14423,14 @@
     ["label"],
     " verlangt bei der Anmeldung mit Passwort eine Prüfung, ob du ein Mensch bist. Melde dich stattdessen im Browser an."
   ],
-  "c8fc16dc1208da7e": [["label"], " hat dieses Konto gesperrt oder deaktiviert."]
+  "c8fc16dc1208da7e": [["label"], " hat dieses Konto gesperrt oder deaktiviert."],
+  "d1f6758ac2c4a8a9": "Zu viele Versuche. Warte einen Moment und versuche es dann erneut.",
+  "e73cdab45ac438a2": ["Zu viele Versuche. Versuche es in ", ["seconds"], " s erneut."],
+  "bf06ba1052f8f3b2": [
+    "Abgemeldet. Der API-Schlüssel, den N9 bei ",
+    ["label"],
+    " erstellt hat, bleibt gültig, bis du ihn in der Konsole löschst."
+  ],
+  "4ee1cceb9fb99425": "API-Schlüssel öffnen",
+  "44ba0914e9a875ae": "Dieser API-Schlüssel hat sein Kontingent aufgebraucht. Aufladen hebt es nicht auf: Erhöhe das Kontingent des Schlüssels in der Berserk-Konsole und wiederhole dann den Turn."
 }

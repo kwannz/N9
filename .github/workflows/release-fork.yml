@@ -213,6 +213,7 @@ jobs:
           sparse-checkout: |
             /apps/server/src/persistence/Migrations
             /package.json
+            /docs/releases
           sparse-checkout-cone-mode: false
 
       - name: Download desktop artifacts
@@ -294,6 +295,12 @@ jobs:
           notes="Windows 10/11 x64: N9-${VERSION}-x64.exe
           macOS (Apple silicon): N9-${VERSION}-arm64.dmg
           Linux x64: N9-x86_64.AppImage"
+          # Hand-written notes for this version, when committed, go above the download list.
+          if [ -f "docs/releases/${VERSION}.md" ]; then
+            notes="$(cat "docs/releases/${VERSION}.md")
+
+          ${notes}"
+          fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else

@@ -11,6 +11,8 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   GATEWAY_ACCOUNTS,
+  GATEWAY_SECOND_FACTOR_PATTERN,
+  gatewayKeysUrl,
   gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
@@ -109,10 +111,13 @@ export function GatewayAccountSection({
   // Untouched, the address follows the one the account last signed in with.
   const [originDraft, setOriginDraft] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");
+  const recoveryCodes = GATEWAY_ACCOUNTS[gateway].protocol === "controlplane";
   const [tempToken, setTempToken] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [reauthenticating, setReauthenticating] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  /** The key page to clean up on after signing out of an account N9 created a key for. */
+  const [keyLeftBehind, setKeyLeftBehind] = useState<string | null>(null);
   const locale = useLocale();
   const canManage = useAtomValue(serverEnvironment.gatewayLogin.permissionAtom(environmentId));
   const instances = environment.serverConfig.settings.providerInstances;
@@ -160,6 +165,10 @@ export function GatewayAccountSection({
           return gt`${{ label }} needs a human check for password sign-in. Use browser sign-in instead.`;
         case "account_disabled":
           return gt`${{ label }} has frozen or disabled this account.`;
+        case "rate_limited":
+          return failure.retryAfterSeconds === undefined
+            ? gt`Too many attempts. Wait a moment, then try again.`
+            : gt`Too many attempts. Try again in ${{ seconds: failure.retryAfterSeconds }} s.`;
       }
     }
     return failure instanceof Error
@@ -298,6 +307,9 @@ export function GatewayAccountSection({
   async function signOut() {
     setPending(true);
     setMessage(null);
+    // N9 ends its gateway session right after sign-in and the controlplane deletes keys only for a
+    // signed-in session, so the key N9 created stays valid until the user deletes it there.
+    const keysUrl = account?.email === undefined ? null : gatewayKeysUrl(gateway, account.origin);
     const result = await logout({ environmentId, input: { gateway } });
     setPending(false);
     setPassword("");
@@ -306,7 +318,14 @@ export function GatewayAccountSection({
     setTempToken(null);
     setReauthenticating(false);
     if (result._tag === "Success") {
-      setMessage({ text: gt`${{ label }} providers turned off.`, error: false });
+      setKeyLeftBehind(keysUrl);
+      setMessage({
+        text:
+          keysUrl === null
+            ? gt`${{ label }} providers turned off.`
+            : gt`Signed out. The API key N9 created on ${{ label }} still works until you delete it in the console.`,
+        error: false,
+      });
     } else if (!isAtomCommandInterrupted(result)) {
       setMessage({ text: failureText(squashAtomCommandFailure(result), false), error: true });
     }
@@ -330,7 +349,7 @@ export function GatewayAccountSection({
     originValid &&
     email.trim().length > 0 &&
     password.length > 0 &&
-    (!tempToken || /^\d{6}$/u.test(totpCode));
+    (!tempToken || GATEWAY_SECOND_FACTOR_PATTERN.test(totpCode));
   const canSubmitKey = !pending && originValid && apiKey.trim().length > 0;
 
   return (
@@ -465,14 +484,19 @@ export function GatewayAccountSection({
                   placeholder={gt`Two-factor code`}
                   placeholderTextColorClassName="accent-foreground-muted"
                   className={INPUT_CLASS}
-                  keyboardType="number-pad"
+                  // The controlplane also takes a one-time recovery code (`abcde-fghjk`).
+                  keyboardType={recoveryCodes ? "default" : "number-pad"}
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   autoComplete="one-time-code"
                   textContentType="oneTimeCode"
                   autoFocus
                   editable={!pending}
-                  maxLength={6}
+                  maxLength={recoveryCodes ? 11 : 6}
                   value={totpCode}
-                  onChangeText={(value) => setTotpCode(value.replace(/\D/gu, ""))}
+                  onChangeText={(value) =>
+                    setTotpCode(value.replace(recoveryCodes ? /[^A-Za-z0-9-]/gu : /\D/gu, ""))
+                  }
                 />
               ) : null}
               <Button
@@ -545,6 +569,13 @@ export function GatewayAccountSection({
         >
           {message.text}
         </Text>
+      ) : null}
+      {keyLeftBehind !== null && !signedIn ? (
+        <Button
+          label={gt`Open API keys`}
+          size="compact"
+          onPress={() => void tryOpenExternalUrl(keyLeftBehind)}
+        />
       ) : null}
     </View>
   );

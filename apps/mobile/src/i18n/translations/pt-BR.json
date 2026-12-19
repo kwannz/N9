@@ -14370,5 +14370,14 @@
     ["label"],
     " exige uma verificação humana para entrar com senha. Entre pelo navegador."
   ],
-  "c8fc16dc1208da7e": [["label"], " congelou ou desativou esta conta."]
+  "c8fc16dc1208da7e": [["label"], " congelou ou desativou esta conta."],
+  "d1f6758ac2c4a8a9": "Tentativas demais. Aguarde um momento e tente de novo.",
+  "e73cdab45ac438a2": ["Tentativas demais. Tente de novo em ", ["seconds"], " s."],
+  "bf06ba1052f8f3b2": [
+    "Sessão encerrada. A chave de API que o N9 criou no ",
+    ["label"],
+    " continua válida até você excluí-la no console."
+  ],
+  "4ee1cceb9fb99425": "Abrir chaves de API",
+  "44ba0914e9a875ae": "Esta chave de API esgotou a cota. Recarregar não a libera: aumente a cota da chave no console do Berserk e tente o turno de novo."
 }

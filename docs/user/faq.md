@@ -55,7 +55,7 @@ N9 intentionally does not include an automatic multi-account switcher to avoid r
 
 ## What if I don't have a subscription?
 
-[Sign in to Berserk](./berserk.md) in **Settings → Providers** and top up on [Berserk's purchase page](https://api.berserkapi.com/purchase). N9 sets up a Berserk N9 Harness provider and uses Berserk for new threads. [NOEXP](./noexp.md) is an alternative you can sign in to next to it.
+[Sign in to Berserk](./berserk.md) in **Settings → Providers** and top up on [Berserk's purchase page](https://35-220-233-163.sslip.io/purchase). N9 sets up a Berserk N9 Harness provider and uses Berserk for new threads. [NOEXP](./noexp.md) is an alternative you can sign in to next to it.
 
 ## Can I use an API key or OpenRouter instead of a subscription?
 

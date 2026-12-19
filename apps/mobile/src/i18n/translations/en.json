@@ -14165,5 +14165,14 @@
     ["label"],
     " needs a human check for password sign-in. Use browser sign-in instead."
   ],
-  "c8fc16dc1208da7e": [["label"], " has frozen or disabled this account."]
+  "c8fc16dc1208da7e": [["label"], " has frozen or disabled this account."],
+  "d1f6758ac2c4a8a9": "Too many attempts. Wait a moment, then try again.",
+  "e73cdab45ac438a2": ["Too many attempts. Try again in ", ["seconds"], " s."],
+  "bf06ba1052f8f3b2": [
+    "Signed out. The API key N9 created on ",
+    ["label"],
+    " still works until you delete it in the console."
+  ],
+  "4ee1cceb9fb99425": "Open API keys",
+  "44ba0914e9a875ae": "This API key has used up its quota. Topping up does not lift it: raise the key's quota in the Berserk console, then retry the turn."
 }

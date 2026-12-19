@@ -6,14 +6,19 @@ import * as fc from "fast-check";
 
 import * as Schema from "effect/Schema";
 
+import { BERSERK_GATEWAY_ORIGIN } from "./berserkOrigin.ts";
 import {
   formatGatewayBalance,
+  GATEWAY_SECOND_FACTOR_PATTERN,
   GATEWAY_ACCOUNT_IDS,
   GATEWAY_ACCOUNTS,
   GatewayLoginError,
   gatewayOfInstanceId,
   gatewayQuotaFraction,
+  gatewayKeysUrl,
   gatewayTopUpUrl,
+  GatewayLoginInput,
+  isGatewayKeyQuotaExceeded,
   isGatewayPaymentRequired,
   NoexpLoginError,
   NoexpStatusResult,
@@ -33,10 +38,11 @@ const defaultUrl = (gateway: (typeof GATEWAY_ACCOUNT_IDS)[number]) =>
 
 describe("gatewayTopUpUrl", () => {
   it("witness: follows the origin the user signed in with", () => {
-    expect(gatewayTopUpUrl("berserk", "https://api.berserkapi.com")).toBe(
-      "https://api.berserkapi.com/purchase",
+    expect(BERSERK_GATEWAY_ORIGIN).toBe("https://35-220-233-163.sslip.io");
+    expect(gatewayTopUpUrl("berserk", "https://custom-berserk.test")).toBe(
+      "https://custom-berserk.test/purchase",
     );
-    expect(gatewayTopUpUrl("berserk")).toBe("https://api.berserkapi.com/purchase");
+    expect(gatewayTopUpUrl("berserk")).toBe(`${BERSERK_GATEWAY_ORIGIN}/purchase`);
     expect(gatewayTopUpUrl("noexp")).toBe("https://ai.noexp.net/");
     expect(gatewayTopUpUrl("noexp", "https://mirror.noexp.test")).toBe(
       "https://mirror.noexp.test/",
@@ -76,6 +82,30 @@ describe("gatewayTopUpUrl", () => {
         const url = gatewayTopUpUrl(gateway, origin);
         expect(url).toBe(defaultUrl(gateway));
         expect(/^https?:\/\//u.test(url)).toBe(true);
+      }),
+    );
+  });
+});
+
+describe("gatewayKeysUrl", () => {
+  it("witness: Berserk's console key page on the signed-in address; NOEXP has none", () => {
+    expect(gatewayKeysUrl("berserk")).toBe(`${BERSERK_GATEWAY_ORIGIN}/console/keys`);
+    expect(gatewayKeysUrl("berserk", "https://custom-berserk.test:8443/")).toBe(
+      "https://custom-berserk.test:8443/console/keys",
+    );
+    expect(gatewayKeysUrl("berserk", "javascript:alert(1)")).toBe(
+      `${BERSERK_GATEWAY_ORIGIN}/console/keys`,
+    );
+    expect(gatewayKeysUrl("noexp")).toBeNull();
+  });
+
+  it("∀ origin: shares the top-up page's address, only the path differs", () => {
+    fc.assert(
+      fc.property(fc.oneof(validOriginArb, fc.string()), (origin) => {
+        const topUp = gatewayTopUpUrl("berserk", origin);
+        expect(gatewayKeysUrl("berserk", origin)).toBe(
+          `${topUp.slice(0, -"/purchase".length)}/console/keys`,
+        );
       }),
     );
   });
@@ -152,6 +182,84 @@ describe("isGatewayPaymentRequired", () => {
   });
 });
 
+describe("isGatewayKeyQuotaExceeded", () => {
+  // rust/dataplane proxy.rs `payment_required` bodies, as each provider surfaces them.
+  const QUOTA_MESSAGE = "API Key 配额不足（充值无法解除，请在控制台调整该 Key 配额或换用其他 Key）";
+  const quotaErrors = [
+    `402 ${QUOTA_MESSAGE}`,
+    `API Error: 402 {"error":{"message":"${QUOTA_MESSAGE}","type":"insufficient_quota","code":"api_key_quota_exceeded","quota":"1","quota_used":"1","required":"0.04","unit":"CNY"}}`,
+    'unexpected status 402 Payment Required: {"error":{"code":"api_key_quota_exceeded"}}',
+  ];
+  const topUpErrors = [
+    "402 余额不足：本次需预留 ¥0.04（当前可用 ¥0.01）",
+    "402 账户存在欠款 ¥1.5，请先充值",
+    'API Error: 402 {"error":{"message":"账户存在欠款 ¥1.5，请先充值","type":"insufficient_quota","code":"account_in_debt","debt":"1.5","unit":"CNY"}}',
+    'API Error: 402 {"error":{"type":"insufficient_quota","code":"insufficient_balance","balance":"0","required":"0.04","unit":"CNY"}}',
+  ];
+
+  it("witness: a key quota 402 is still a 402, but not one a top-up fixes", () => {
+    for (const error of quotaErrors) {
+      expect(isGatewayPaymentRequired(error)).toBe(true);
+      expect(isGatewayKeyQuotaExceeded(error)).toBe(true);
+    }
+    for (const error of topUpErrors) {
+      expect(isGatewayPaymentRequired(error)).toBe(true);
+      expect(isGatewayKeyQuotaExceeded(error)).toBe(false);
+    }
+    // Without the 402 the quota words alone are not a payment error.
+    expect(isGatewayKeyQuotaExceeded("500 api_key_quota_exceeded")).toBe(false);
+    expect(isGatewayKeyQuotaExceeded(null)).toBe(false);
+  });
+
+  it("∀ error: a key quota error is always a payment error", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.constantFrom(...quotaErrors, ...topUpErrors), fc.string()),
+        fc.string(),
+        (error, suffix) => {
+          const message = `${error}${suffix}`;
+          if (isGatewayKeyQuotaExceeded(message)) {
+            expect(isGatewayPaymentRequired(message)).toBe(true);
+          }
+        },
+      ),
+    );
+  });
+});
+
+describe("GATEWAY_SECOND_FACTOR_PATTERN", () => {
+  const decode = Schema.decodeUnknownOption(GatewayLoginInput);
+  const login = (totpCode: string) =>
+    decode({ gateway: "berserk", email: "a@b.test", password: "pw", tempToken: "t", totpCode });
+
+  it("witness: TOTP and controlplane recovery codes pass, anything else is refused", () => {
+    for (const code of ["123456", "abcde-fghjk", "ABCDEFGHJK", "a2c4e-6g8j9"]) {
+      expect(GATEWAY_SECOND_FACTOR_PATTERN.test(code)).toBe(true);
+      expect(login(code)._tag).toBe("Some");
+    }
+    for (const code of ["12345", "1234567", "abcde-fghj", "abcde--fghjk", " 123456", ""]) {
+      expect(GATEWAY_SECOND_FACTOR_PATTERN.test(code)).toBe(false);
+      expect(login(code)._tag).toBe("None");
+    }
+  });
+
+  it("∀ generated recovery code (rust/controlplane recovery.rs alphabet): accepted with or without the dash", () => {
+    const alphabet = [..."abcdefghjkmnpqrstuvwxyz23456789"];
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom(...alphabet), { minLength: 10, maxLength: 10 }),
+        fc.boolean(),
+        fc.boolean(),
+        (chars, dash, upper) => {
+          const raw = chars.join("");
+          const code = dash ? `${raw.slice(0, 5)}-${raw.slice(5)}` : raw;
+          expect(GATEWAY_SECOND_FACTOR_PATTERN.test(upper ? code.toUpperCase() : code)).toBe(true);
+        },
+      ),
+    );
+  });
+});
+
 describe("dual gateways", () => {
   it("keeps NOEXP and Berserk side by side with their own money rules", () => {
     expect([...GATEWAY_ACCOUNT_IDS].sort()).toEqual(["berserk", "noexp"]);
@@ -163,7 +271,7 @@ describe("dual gateways", () => {
       topUpOnPaymentRequired: false,
     });
     expect(GATEWAY_ACCOUNTS.berserk).toMatchObject({
-      origin: "https://api.berserkapi.com",
+      origin: BERSERK_GATEWAY_ORIGIN,
       currency: "CNY",
       lowBalance: null,
       balanceOnly: true,

@@ -260,11 +260,18 @@ const json = (data: unknown) =>
     status: 200,
     headers: { "content-type": "application/json" },
   });
-const apiError = (status: number, reason: string, message: string) =>
-  new Response(JSON.stringify({ code: status, message, data: { reason } }), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+const apiError = (status: number, reason: string, message: string, countdown?: number) =>
+  new Response(
+    JSON.stringify({
+      code: status,
+      message,
+      data: countdown === undefined ? { reason } : { reason, countdown },
+    }),
+    {
+      status,
+      headers: { "content-type": "application/json" },
+    },
+  );
 const unauthorized = () => apiError(401, "UNAUTHORIZED", "未登录或会话已过期");
 
 const usageJson = (body: unknown, status = 200) =>
@@ -292,7 +299,17 @@ const fakeBerserk = (
     readonly failDelete?: boolean;
     readonly device?: "approve" | "deny" | "foreign-page";
     /** `auth.rs` login refusals ahead of the password check (`turnstile.rs`, frozen account). */
-    readonly loginRefusal?: { readonly status: number; readonly reason: string };
+    readonly loginRefusal?: {
+      readonly status: number;
+      readonly reason: string;
+      readonly countdown?: number;
+    };
+    /** `auth.rs` register refusals (and `ratelimit.rs` / `password.rs` 429 / 503). */
+    readonly registerRefusal?: {
+      readonly status: number;
+      readonly reason: string;
+      readonly countdown?: number;
+    };
     /** The first device-token poll answers this HTTP status (an outage at the edge or controlplane). */
     readonly deviceTokenOutage?: number;
     /** `/api/v1/keys` cannot be reached (the connection drops). */
@@ -364,16 +381,20 @@ const fakeBerserk = (
         if (options.publicSettings?.emailVerify !== true) break;
         return json({ countdown: 60 });
       case "POST /api/v1/auth/register":
+        if (options.registerRefusal) {
+          const { status, reason, countdown } = options.registerRefusal;
+          return apiError(status, reason, "注册失败", countdown);
+        }
         if (userExists) return apiError(409, "EMAIL_TAKEN", "该邮箱已注册");
         if (options.publicSettings?.emailVerify && body.verify_code !== "246810") {
-          return apiError(400, "BAD_VERIFY_CODE", "invalid verify code");
+          return apiError(400, "VERIFY_CODE_INVALID", "验证码错误");
         }
         userExists = true;
         return session();
       case "POST /api/v1/auth/login": {
         if (options.loginRefusal) {
-          const { status, reason } = options.loginRefusal;
-          return apiError(status, reason, "人机校验失败，请重试");
+          const { status, reason, countdown } = options.loginRefusal;
+          return apiError(status, reason, "人机校验失败，请重试", countdown);
         }
         if (!userExists || body.password !== PASSWORD) {
           return apiError(401, "INVALID_CREDENTIALS", "邮箱或密码错误");
@@ -899,14 +920,22 @@ describe("GatewayAccount", () => {
           [{ status: 403, reason: "ACCOUNT_DISABLED" }, "account_disabled"],
           [{ status: 401, reason: "INVALID_CREDENTIALS" }, "invalid_credentials"],
           [{ status: 400, reason: "BAD_SESSION_MODE" }, "invalid_credentials"],
+          // `ratelimit.rs` 429 RATE_LIMITED and `password.rs` 503 AUTH_BUSY carry `data.countdown`.
+          [{ status: 429, reason: "RATE_LIMITED", countdown: 42 }, "rate_limited", 42],
+          [{ status: 503, reason: "AUTH_BUSY", countdown: 1 }, "rate_limited", 1],
+          [{ status: 429, reason: "RATE_LIMITED" }, "rate_limited"],
         ] as const;
         assert.isAbove(table.length, 0);
-        for (const [loginRefusal, expected] of table) {
+        for (const [loginRefusal, expected, retryAfter] of table) {
           const gateway = fakeBerserk({ loginRefusal });
           const { result, settings } = yield* run(gateway, (account) =>
             Effect.flip(account.login(input())),
           );
           assert.equal(result._tag === "NoexpLoginError" && result.reason, expected);
+          assert.equal(
+            result._tag === "NoexpLoginError" ? result.retryAfterSeconds : undefined,
+            retryAfter,
+          );
           assert.deepEqual(enabledIds(settings.providerInstances), []);
           assert.equal(gateway.created(), 0);
         }
@@ -1020,12 +1049,42 @@ describe("GatewayAccount", () => {
             countdownSeconds: 60,
           });
           const wrong = yield* Effect.flip(account.register({ ...input(), verifyCode: "000000" }));
-          assert.equal(wrong._tag === "NoexpLoginError" && wrong.message, "invalid verify code");
+          assert.equal(wrong._tag === "NoexpLoginError" && wrong.reason, "verify_code_invalid");
+          assert.equal(wrong._tag === "NoexpLoginError" && wrong.message, "验证码错误");
           return yield* account.register({ ...input(), verifyCode: "246810" });
         }),
       );
       assert.equal(result._tag, "done");
       assert.equal(harnessKey(settings), "sk-bsk-new-1");
+    }),
+  );
+
+  it.effect("each sign-up refusal keeps its own reason; rate limits carry the countdown", () =>
+    Effect.gen(function* () {
+      // `auth.rs` register / send-verify-code, `ratelimit.rs`, `password.rs`.
+      const table = [
+        [{ status: 409, reason: "EMAIL_TAKEN" }, "email_taken", undefined],
+        [{ status: 400, reason: "VERIFY_CODE_INVALID" }, "verify_code_invalid", undefined],
+        [{ status: 400, reason: "VERIFY_CODE_EXPIRED" }, "verify_code_expired", undefined],
+        [{ status: 400, reason: "VERIFY_CODE_REQUIRED" }, "verify_code_required", undefined],
+        [{ status: 429, reason: "VERIFY_CODE_RATE_LIMITED", countdown: 37 }, "rate_limited", 37],
+        [{ status: 429, reason: "RATE_LIMITED", countdown: 0.2 }, "rate_limited", 1],
+        [{ status: 503, reason: "AUTH_BUSY", countdown: 1 }, "rate_limited", 1],
+        [{ status: 400, reason: "WEAK_PASSWORD" }, "gateway_error", undefined],
+      ] as const;
+      assert.isAbove(table.length, 0);
+      for (const [registerRefusal, expected, retryAfter] of table) {
+        const gateway = fakeBerserk({ userExists: false, registerRefusal });
+        const { result, settings } = yield* run(gateway, (account) =>
+          Effect.flip(account.register(input())),
+        );
+        assert.equal(result._tag === "NoexpLoginError" && result.reason, expected);
+        assert.equal(
+          result._tag === "NoexpLoginError" ? result.retryAfterSeconds : undefined,
+          retryAfter,
+        );
+        assert.deepEqual(enabledIds(settings.providerInstances), []);
+      }
     }),
   );
 
@@ -1119,7 +1178,64 @@ describe("parseUsageBalance", () => {
   });
 });
 
+describe("netUsageBalance", () => {
+  it("shows balance − debt; no debt field reads the balance as before", () => {
+    // Witnesses from the v11 `/v1/usage` shape (contracts/README.md "GET /v1/usage 追加字段").
+    assert.equal(GatewayAccount.netUsageBalance(0, 1.5), -1.5);
+    assert.equal(GatewayAccount.netUsageBalance("12.5000000000", "0.0000000000"), 12.5);
+    assert.equal(GatewayAccount.netUsageBalance(0.3, 0.1), 0.2);
+    assert.equal(GatewayAccount.netUsageBalance(12.5, undefined), 12.5);
+    assert.equal(GatewayAccount.netUsageBalance(12.5, null), 12.5);
+    // An unreadable debt hides the balance rather than showing a debtor as solvent.
+    assert.isUndefined(GatewayAccount.netUsageBalance(12.5, "lots"));
+    assert.isUndefined(GatewayAccount.netUsageBalance(undefined, 1));
+  });
+
+  it("∀ balance, debt in 1e-10 yuan units: the difference is exact at contract precision", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 10_000_000_000_000 }),
+        fc.integer({ min: 0, max: 10_000_000_000_000 }),
+        fc.boolean(),
+        (balanceUnits, debtUnits, asString) => {
+          const yuan = (units: number) =>
+            asString ? (units / 1e10).toFixed(10) : Number((units / 1e10).toFixed(10));
+          const net = GatewayAccount.netUsageBalance(yuan(balanceUnits), yuan(debtUnits));
+          assert.isDefined(net);
+          assert.closeTo(net!, (balanceUnits - debtUnits) / 1e10, 1e-9);
+          if (debtUnits === 0) assert.equal(net, balanceUnits / 1e10);
+          if (debtUnits > balanceUnits) assert.isBelow(net!, 0);
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+});
+
 describe("GatewayAccount.status", () => {
+  it.effect("shows a debtor's balance as balance − debt", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({
+        usage: () =>
+          usageJson({
+            isValid: true,
+            balance: 0,
+            debt: 1.25,
+            unit: "CNY",
+            key_quota: null,
+            key_quota_remaining: null,
+          }),
+      });
+      const { result } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          return yield* account.status("berserk");
+        }),
+      );
+      assert.equal(result.account?.balance, -1.25);
+    }),
+  );
+
   it.effect("shows a decimal-string balance as its number", () =>
     Effect.gen(function* () {
       const gateway = fakeBerserk({

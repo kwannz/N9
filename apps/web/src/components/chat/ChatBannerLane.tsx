@@ -30,6 +30,8 @@ export function ChatBannerLane(props: {
   threadErrorBannerKey: string | null;
   /** Purchase page to open when the error is the gateway's HTTP 402; null off a gateway instance. */
   threadErrorPurchaseUrl: string | null;
+  /** API key page for the gateway's key quota HTTP 402, which a top-up cannot lift. */
+  threadErrorKeysUrl: string | null;
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   setThreadErrorBannerDismissTick: Dispatch<SetStateAction<number>>;
 }) {
@@ -60,6 +62,7 @@ export function ChatBannerLane(props: {
         errorClass={threadErrorClass}
         errorCode={threadErrorCode}
         purchaseUrl={props.threadErrorPurchaseUrl}
+        keysUrl={props.threadErrorKeysUrl}
         onDismiss={() => {
           setThreadError(threadId, null);
           dismissThreadErrorBannerForSession(threadErrorBannerKey);

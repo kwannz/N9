@@ -1,3 +1,4 @@
+import { BERSERK_HOST } from "../lib/site";
 import type { Messages } from "./en";
 
 export const ko: Messages = {
@@ -140,7 +141,7 @@ export const ko: Messages = {
           },
           {
             q: "N9는 얼마인가요?",
-            a: "N9 자체는 무료입니다. 지금처럼 에이전트나 모델 프로바이더에 비용을 내거나, api.berserkapi.com에서 선불 Berserk 계정을 충전하세요.",
+            a: `N9 자체는 무료입니다. 지금처럼 에이전트나 모델 프로바이더에 비용을 내거나, ${BERSERK_HOST}에서 선불 Berserk 계정을 충전하세요.`,
           },
           {
             q: "에이전트 자체 앱 대신 N9를 쓰는 이유는?",
@@ -153,7 +154,7 @@ export const ko: Messages = {
         items: [
           {
             q: "Berserk가 무엇인가요?",
-            a: "N9에서 모델을 쓰는 권장 방법으로, api.berserkapi.com의 선불 모델 게이트웨이입니다. Settings → Providers에서 로그인하면 N9가 계정의 그룹마다 Claude Code, Codex, N9 Harness를 설정하고 새 스레드에 Berserk를 사용합니다. 충전과 결제는 Berserk가 처리합니다.",
+            a: `N9에서 모델을 쓰는 권장 방법으로, ${BERSERK_HOST}의 선불 모델 게이트웨이입니다. Settings → Providers에서 로그인하면 N9가 계정의 그룹마다 Claude Code, Codex, N9 Harness를 설정하고 새 스레드에 Berserk를 사용합니다. 충전과 결제는 Berserk가 처리합니다.`,
           },
           {
             q: "Claude Code나 Codex 구독을 쓸 수 있나요?",

@@ -1,4 +1,5 @@
 import {
+  isGatewayKeyQuotaExceeded,
   isGatewayPaymentRequired,
   type OrchestrationV2ProviderFailureClass,
 } from "@n9tools/contracts";
@@ -119,17 +120,27 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   errorClass,
   errorCode,
   purchaseUrl = null,
+  keysUrl = null,
 }: {
   error: string | null;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
   errorCode?: string | null;
   /** Gateway purchase page for an HTTP 402 from a gateway instance. */
   purchaseUrl?: string | null;
+  /** Gateway API key page for an HTTP 402 that only a higher key quota lifts. */
+  keysUrl?: string | null;
   onDismiss?: () => void;
 }) {
   const gt = useGT();
+  const keyQuotaUrl =
+    error !== null && keysUrl !== null && isGatewayKeyQuotaExceeded(error) ? keysUrl : null;
   const paymentUrl =
-    error !== null && purchaseUrl !== null && isGatewayPaymentRequired(error) ? purchaseUrl : null;
+    keyQuotaUrl === null &&
+    error !== null &&
+    purchaseUrl !== null &&
+    isGatewayPaymentRequired(error)
+      ? purchaseUrl
+      : null;
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- opens the gateway purchase page in the system browser once per HTTP 402 error
   useEffect(() => {
     if (!claimPurchaseNavigation(error, purchaseUrl) || purchaseUrl === null) return;
@@ -141,21 +152,29 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant =
-    errorClass === "usage_limit" || chatGptLimit || paymentUrl !== null ? "warning" : "error";
+    errorClass === "usage_limit" || chatGptLimit || paymentUrl !== null || keyQuotaUrl !== null
+      ? "warning"
+      : "error";
   const diagnosisCode = threadErrorDiagnosisCode(errorClass, errorCode);
   const recoveryAction =
-    paymentUrl !== null ? "open_purchase" : threadErrorRecoveryAction(errorClass, errorCode);
+    keyQuotaUrl !== null
+      ? "open_key_quota"
+      : paymentUrl !== null
+        ? "open_purchase"
+        : threadErrorRecoveryAction(errorClass, errorCode);
   const recoveryHint = chatGptLimit
     ? null
-    : paymentUrl !== null
-      ? gt`Your balance is not enough for this request. Top up, then retry the turn.`
-      : errorClass === "permission_error"
-        ? gt`Check this provider's permissions on the environment, then retry.`
-        : errorClass === "transport_error"
-          ? gt`Check the connection, then retry from the composer.`
-          : errorClass === "usage_limit"
-            ? gt`Wait for the limit to reset, then retry the turn.`
-            : gt`Review the error below, then retry from the composer.`;
+    : keyQuotaUrl !== null
+      ? gt`This API key has used up its quota. Topping up does not lift it: raise the key's quota in the Berserk console, then retry the turn.`
+      : paymentUrl !== null
+        ? gt`Your balance is not enough for this request. Top up, then retry the turn.`
+        : errorClass === "permission_error"
+          ? gt`Check this provider's permissions on the environment, then retry.`
+          : errorClass === "transport_error"
+            ? gt`Check the connection, then retry from the composer.`
+            : errorClass === "usage_limit"
+              ? gt`Wait for the limit to reset, then retry the turn.`
+              : gt`Review the error below, then retry from the composer.`;
   const copyError = () => {
     void writeTextToClipboard(error, {
       target: "error details",
@@ -213,6 +232,15 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
             </Button>
           ) : chatGptLimit ? (
             <ChatGptUsageButton variant="default" size="sm" />
+          ) : keyQuotaUrl !== null ? (
+            <Button
+              variant="default"
+              size="sm"
+              render={<a href={keyQuotaUrl} target="_blank" rel="noopener noreferrer" />}
+            >
+              <T>Open API keys</T>
+              <ExternalLinkIcon />
+            </Button>
           ) : paymentUrl !== null ? (
             <Button
               variant="default"

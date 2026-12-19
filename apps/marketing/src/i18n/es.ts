@@ -1,3 +1,4 @@
+import { BERSERK_HOST } from "../lib/site";
 import type { Messages } from "./en";
 
 export const es: Messages = {
@@ -140,7 +141,7 @@ export const es: Messages = {
           },
           {
             q: "¿Cuánto cuesta N9?",
-            a: "N9 es gratis. Sigue pagando a tu propio proveedor de agentes o modelos, o recarga una cuenta prepago de Berserk en api.berserkapi.com.",
+            a: `N9 es gratis. Sigue pagando a tu propio proveedor de agentes o modelos, o recarga una cuenta prepago de Berserk en ${BERSERK_HOST}.`,
           },
           {
             q: "¿Por qué usar N9 en lugar de la app del propio agente?",
@@ -153,7 +154,7 @@ export const es: Messages = {
         items: [
           {
             q: "¿Qué es Berserk?",
-            a: "La forma recomendada de obtener modelos en N9: una pasarela de modelos prepago en api.berserkapi.com. Inicia sesión en Settings → Providers y N9 configura Claude Code, Codex y N9 Harness para cada grupo de tu cuenta y usa Berserk en los hilos nuevos. Las recargas y la facturación las gestiona Berserk.",
+            a: `La forma recomendada de obtener modelos en N9: una pasarela de modelos prepago en ${BERSERK_HOST}. Inicia sesión en Settings → Providers y N9 configura Claude Code, Codex y N9 Harness para cada grupo de tu cuenta y usa Berserk en los hilos nuevos. Las recargas y la facturación las gestiona Berserk.`,
           },
           {
             q: "¿Puedo usar mi suscripción de Claude Code o Codex?",

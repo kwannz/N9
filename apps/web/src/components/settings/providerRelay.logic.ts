@@ -3,6 +3,7 @@
 // 不变量：apply 保留全部非中转环境变量及其顺序与属性，输出按 name 唯一且幂等；
 // read(apply(...)) 还原草稿意图，keepExistingSecret 为真时绝不丢弃已配置凭据。
 import {
+  BERSERK_GATEWAY_ORIGIN,
   ProviderDriverKind,
   type CustomModelSetting,
   type DiscoveredRelayModel,
@@ -62,12 +63,12 @@ export const RELAY_STATION_PRESETS = [
     id: "berserk",
     displayName: "Berserk",
     protocol: "openai-chat",
-    baseUrlPlaceholder: "https://api.berserkapi.com/v1",
-    defaultBaseUrl: "https://api.berserkapi.com/v1",
+    baseUrlPlaceholder: `${BERSERK_GATEWAY_ORIGIN}/v1`,
+    defaultBaseUrl: `${BERSERK_GATEWAY_ORIGIN}/v1`,
     binaryPath: "pi",
     supportsClaudeCode: false,
     claudeBaseUrl: null,
-    claudeBaseUrlPlaceholder: "https://api.berserkapi.com",
+    claudeBaseUrlPlaceholder: BERSERK_GATEWAY_ORIGIN,
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,

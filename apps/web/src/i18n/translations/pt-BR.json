@@ -24364,5 +24364,20 @@
     ["label"],
     " exige uma verificação humana para entrar com senha. Entre pelo navegador."
   ],
-  "c8fc16dc1208da7e": [["label"], " congelou ou desativou esta conta."]
+  "c8fc16dc1208da7e": [["label"], " congelou ou desativou esta conta."],
+  "44ba0914e9a875ae": "Esta chave de API esgotou a cota. Recarregar não a libera: aumente a cota da chave no console do Berserk e tente o turno de novo.",
+  "f9cf29db3e72141a": "Abrir chaves de API",
+  "d1f6758ac2c4a8a9": "Tentativas demais. Aguarde um momento e tente de novo.",
+  "e73cdab45ac438a2": ["Tentativas demais. Tente de novo em ", ["seconds"], " s."],
+  "bf06ba1052f8f3b2": [
+    "Sessão encerrada. A chave de API que o N9 criou no ",
+    ["label"],
+    " continua válida até você excluí-la no console."
+  ],
+  "4ee1cceb9fb99425": "Abrir chaves de API",
+  "733a085121127b4a": "Esqueceu a senha?",
+  "030c630c89513272": "Este e-mail já tem uma conta. Entre com ela.",
+  "719a49d0712765f7": "Código de verificação incorreto.",
+  "4c97c33732a3a577": "O código de verificação expirou ou já foi usado. Envie um novo.",
+  "38bf53c99182d1fc": "Digite o código de verificação enviado ao seu e-mail."
 }

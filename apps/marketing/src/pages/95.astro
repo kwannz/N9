@@ -1,7 +1,7 @@
 ---
 import RetroIcon from "../components/RetroIcon.astro";
 import RetroBox from "../components/RetroBox.astro";
-import { GITHUB_REPOSITORY_URL, SITE } from "../lib/site";
+import { BERSERK_HOST, GITHUB_REPOSITORY_URL, SITE } from "../lib/site";
 import "../styles/retro.css";
 
 const agents = [
@@ -127,7 +127,7 @@ const agents = [
                 </figure>
               ))}
             </div>
-            <p class="agents-note">Use the providers and subscriptions you already have, or sign in to Berserk and top up at api.berserkapi.com. Provider charges still apply.</p>
+            <p class="agents-note">Use the providers and subscriptions you already have, or sign in to Berserk and top up at {BERSERK_HOST}. Provider charges still apply.</p>
             <p class="agents-note">Parody packaging. No actual boxes for sale.</p>
           </section>
 

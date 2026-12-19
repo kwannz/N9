@@ -99,6 +99,7 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   GATEWAY_ACCOUNTS,
   gatewayOfInstanceId,
+  gatewayKeysUrl,
   gatewayOriginOfInstance,
   gatewayTopUpUrl,
   type AssistantCitation,
@@ -1665,18 +1666,24 @@ export default function ChatView(props: ChatViewProps) {
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
-  // A Berserk instance's HTTP 402 sends the user to the gateway's purchase page; NOEXP does not.
+  // A Berserk instance's HTTP 402 sends the user to the gateway's purchase page (or, for a key
+  // quota, its API key page); NOEXP does neither.
   const activeGateway =
     activeProviderInstanceId === null ? undefined : gatewayOfInstanceId(activeProviderInstanceId);
-  const threadErrorPurchaseUrl =
+  const activeGatewayOrigin =
     activeProviderInstanceId === null ||
     activeGateway === undefined ||
     !GATEWAY_ACCOUNTS[activeGateway].topUpOnPaymentRequired
       ? null
-      : gatewayTopUpUrl(
-          activeGateway,
-          gatewayOriginOfInstance(settings.providerInstances?.[activeProviderInstanceId]),
-        );
+      : gatewayOriginOfInstance(settings.providerInstances?.[activeProviderInstanceId]);
+  const threadErrorPurchaseUrl =
+    activeGateway === undefined || activeGatewayOrigin === null
+      ? null
+      : gatewayTopUpUrl(activeGateway, activeGatewayOrigin);
+  const threadErrorKeysUrl =
+    activeGateway === undefined || activeGatewayOrigin === null
+      ? null
+      : gatewayKeysUrl(activeGateway, activeGatewayOrigin);
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const activeUsageModel =
     [
@@ -4153,6 +4160,7 @@ export default function ChatView(props: ChatViewProps) {
               }
               threadErrorBannerKey={threadErrorBannerKey}
               threadErrorPurchaseUrl={threadErrorPurchaseUrl}
+              threadErrorKeysUrl={threadErrorKeysUrl}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />

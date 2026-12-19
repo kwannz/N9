@@ -24416,5 +24416,20 @@
     ["label"],
     " verlangt bei der Anmeldung mit Passwort eine Prüfung, ob du ein Mensch bist. Melde dich stattdessen im Browser an."
   ],
-  "c8fc16dc1208da7e": [["label"], " hat dieses Konto gesperrt oder deaktiviert."]
+  "c8fc16dc1208da7e": [["label"], " hat dieses Konto gesperrt oder deaktiviert."],
+  "44ba0914e9a875ae": "Dieser API-Schlüssel hat sein Kontingent aufgebraucht. Aufladen hebt es nicht auf: Erhöhe das Kontingent des Schlüssels in der Berserk-Konsole und wiederhole dann den Turn.",
+  "f9cf29db3e72141a": "API-Schlüssel öffnen",
+  "d1f6758ac2c4a8a9": "Zu viele Versuche. Warte einen Moment und versuche es dann erneut.",
+  "e73cdab45ac438a2": ["Zu viele Versuche. Versuche es in ", ["seconds"], " s erneut."],
+  "bf06ba1052f8f3b2": [
+    "Abgemeldet. Der API-Schlüssel, den N9 bei ",
+    ["label"],
+    " erstellt hat, bleibt gültig, bis du ihn in der Konsole löschst."
+  ],
+  "4ee1cceb9fb99425": "API-Schlüssel öffnen",
+  "733a085121127b4a": "Passwort vergessen?",
+  "030c630c89513272": "Für diese E-Mail gibt es bereits ein Konto. Melde dich stattdessen an.",
+  "719a49d0712765f7": "Falscher Bestätigungscode.",
+  "4c97c33732a3a577": "Der Bestätigungscode ist abgelaufen oder wurde schon verwendet. Fordere einen neuen an.",
+  "38bf53c99182d1fc": "Gib den Bestätigungscode ein, der an deine E-Mail gesendet wurde."
 }

@@ -12,6 +12,7 @@ import {
 import {
   AuthProvidersManageScope,
   GATEWAY_ACCOUNTS,
+  gatewayKeysUrl,
   gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
@@ -73,6 +74,7 @@ export function GatewayAccountSection(props: {
   const { environmentId } = props.target;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyLeftBehind, setKeyLeftBehind] = useState<string | null>(null);
   const [originDraft, setOriginDraft] = useState<string | null>(null);
   const [device, setDevice] = useState<GatewayDeviceStartResult | null>(null);
   const deviceAbort = useRef<AbortController | null>(null);
@@ -110,6 +112,10 @@ export function GatewayAccountSection(props: {
         );
       if (failure.reason === "account_disabled")
         return m(msg`${{ label }} has frozen or disabled this account.`);
+      if (failure.reason === "rate_limited")
+        return failure.retryAfterSeconds === undefined
+          ? m(msg("Too many attempts. Wait a moment, then try again."))
+          : m(msg`Too many attempts. Try again in ${{ seconds: failure.retryAfterSeconds }} s.`);
       return m(msg`${{ label }} couldn’t finish signing in. Try again.`);
     }
     return failure instanceof Error
@@ -258,6 +264,9 @@ export function GatewayAccountSection(props: {
   const signOut = async () => {
     setPending(true);
     setError(null);
+    // The controlplane deletes keys only for a signed-in session, which N9 ends right after
+    // sign-in, so the key N9 created stays valid until the user deletes it there.
+    const keysUrl = account?.email === undefined ? null : gatewayKeysUrl(gateway, account.origin);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.gatewayLogout,
@@ -265,6 +274,7 @@ export function GatewayAccountSection(props: {
       COMMAND_OPTIONS,
     );
     setPending(false);
+    if (result._tag === "Success") setKeyLeftBehind(keysUrl);
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
       setError(failureText(squashAtomCommandFailure(result), false));
   };
@@ -367,6 +377,23 @@ export function GatewayAccountSection(props: {
           disabled={pending}
           onPress={() => void signOut()}
         />
+      ) : null}
+      {keyLeftBehind !== null && !signedIn ? (
+        <>
+          <TextBlock
+            lines={[
+              m(
+                msg`Signed out. The API key N9 created on ${{ label }} still works until you delete it in the console.`,
+              ),
+            ]}
+          />
+          <GroupedRow
+            icon="key"
+            title={m(msg("Open API keys"))}
+            chevron
+            onPress={() => openUrl(keyLeftBehind)}
+          />
+        </>
       ) : null}
       {error === null ? null : <TextBlock lines={[error]} tone="danger" />}
     </GroupedSection>

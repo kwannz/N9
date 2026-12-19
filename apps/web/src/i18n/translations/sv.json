@@ -24203,5 +24203,20 @@
     ["label"],
     " kräver en mänsklig kontroll för inloggning med lösenord. Logga in i webbläsaren i stället."
   ],
-  "c8fc16dc1208da7e": [["label"], " har fryst eller inaktiverat det här kontot."]
+  "c8fc16dc1208da7e": [["label"], " har fryst eller inaktiverat det här kontot."],
+  "44ba0914e9a875ae": "Den här API-nyckeln har förbrukat sin kvot. Påfyllning häver den inte: höj nyckelns kvot i Berserk-konsolen och försök sedan igen.",
+  "f9cf29db3e72141a": "Öppna API-nycklar",
+  "d1f6758ac2c4a8a9": "För många försök. Vänta en stund och försök sedan igen.",
+  "e73cdab45ac438a2": ["För många försök. Försök igen om ", ["seconds"], " s."],
+  "bf06ba1052f8f3b2": [
+    "Utloggad. API-nyckeln som N9 skapade hos ",
+    ["label"],
+    " fungerar tills du tar bort den i konsolen."
+  ],
+  "4ee1cceb9fb99425": "Öppna API-nycklar",
+  "733a085121127b4a": "Glömt lösenordet?",
+  "030c630c89513272": "Den här e-postadressen har redan ett konto. Logga in i stället.",
+  "719a49d0712765f7": "Fel verifieringskod.",
+  "4c97c33732a3a577": "Verifieringskoden har gått ut eller redan använts. Skicka en ny.",
+  "38bf53c99182d1fc": "Ange verifieringskoden som skickades till din e-post."
 }

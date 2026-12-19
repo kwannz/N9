@@ -20,6 +20,7 @@ export * from "./n9HarnessConformance.ts";
 export * from "./provider.ts";
 export * from "./providerInstance.ts";
 export * from "./providerRelayDiscovery.ts";
+export * from "./berserkOrigin.ts";
 export * from "./gatewayAccount.ts";
 export * from "./globalInstructions.ts";
 export * from "./providerSetup.ts";

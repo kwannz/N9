@@ -4,6 +4,7 @@
 // 老客户端照常解码；Berserk 的余额只显示一个两位小数数字，HTTP 402 指向它的 `/purchase`；NOEXP 保留币种、花费与低余额提醒。
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { BERSERK_GATEWAY_ORIGIN } from "./berserkOrigin.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /**
@@ -20,6 +21,8 @@ export interface GatewayAccountInfo {
   readonly origin: string;
   /** 充值页路径；`gatewayTopUpUrl` 把它拼到实际使用的地址上。 */
   readonly topUpPath: `/${string}`;
+  /** API key management page; a key-quota 402 points here, since topping up cannot lift it. */
+  readonly keysPath?: `/${string}`;
   /** 服务端说的协议：`sub2api`（NOEXP）或 `controlplane`（berserkserver）。 */
   readonly protocol: "sub2api" | "controlplane";
   /** ISO currency the gateway shows its balance in; the amount is used as reported, not converted. */
@@ -49,8 +52,9 @@ export const GATEWAY_ACCOUNTS: Readonly<Record<GatewayAccountId, GatewayAccountI
   berserk: {
     id: "berserk",
     label: "Berserk",
-    origin: "https://api.berserkapi.com",
+    origin: BERSERK_GATEWAY_ORIGIN,
     topUpPath: "/purchase",
+    keysPath: "/console/keys",
     protocol: "controlplane",
     currency: "CNY",
     lowBalance: null,
@@ -73,15 +77,24 @@ const GATEWAY_ORIGIN_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/u;
 /** 只收 scheme + host[:port]，不带路径、查询或凭据。 */
 export const GatewayOrigin = Schema.String.check(Schema.isPattern(GATEWAY_ORIGIN_PATTERN));
 
+const gatewayBase = (gateway: GatewayAccountId, origin: string | undefined): string => {
+  const candidate = origin?.trim().replace(/\/+$/u, "");
+  return candidate && GATEWAY_ORIGIN_PATTERN.test(candidate)
+    ? candidate
+    : GATEWAY_ACCOUNTS[gateway].origin;
+};
+
 /**
  * Top-up link on the gateway the user actually uses: `origin` (signed-in or typed address)
  * when it is a bare http(s) scheme+host[:port], else the gateway's default origin.
  */
-export const gatewayTopUpUrl = (gateway: GatewayAccountId, origin?: string): string => {
-  const { origin: fallback, topUpPath } = GATEWAY_ACCOUNTS[gateway];
-  const candidate = origin?.trim().replace(/\/+$/u, "");
-  const base = candidate && GATEWAY_ORIGIN_PATTERN.test(candidate) ? candidate : fallback;
-  return `${base}${topUpPath}`;
+export const gatewayTopUpUrl = (gateway: GatewayAccountId, origin?: string): string =>
+  `${gatewayBase(gateway, origin)}${GATEWAY_ACCOUNTS[gateway].topUpPath}`;
+
+/** The gateway's API key page on the address the user actually uses; null when it has none. */
+export const gatewayKeysUrl = (gateway: GatewayAccountId, origin?: string): string | null => {
+  const { keysPath } = GATEWAY_ACCOUNTS[gateway];
+  return keysPath === undefined ? null : `${gatewayBase(gateway, origin)}${keysPath}`;
 };
 
 /** The subset of a provider instance that says where a `<gateway>-*` instance sends its requests. */
@@ -149,6 +162,21 @@ export const isGatewayPaymentRequired = (message: string | null | undefined): bo
     message,
   );
 
+/**
+ * Berserk dataplane 402 `api_key_quota_exceeded`: the key's own quota, which topping up cannot
+ * lift. Matched on the wire code (Claude Code/Codex echo the body) or the dataplane's message
+ * (OpenAI SDKs keep only `error.message`).
+ */
+export const isGatewayKeyQuotaExceeded = (message: string | null | undefined): boolean =>
+  isGatewayPaymentRequired(message) &&
+  /api_key_quota_exceeded|API\s*Key\s*配额不足/iu.test(message ?? "");
+
+/**
+ * A second factor N9 forwards: a 6-digit TOTP, or a controlplane recovery code (`abcde-fghjk`,
+ * case and dash insensitive). sub2api (NOEXP) only knows TOTP and rejects the rest itself.
+ */
+export const GATEWAY_SECOND_FACTOR_PATTERN = /^(?:\d{6}|[A-Za-z0-9]{5}-?[A-Za-z0-9]{5})$/u;
+
 /** 登录与登出、状态共用的网关选择；缺省为 NOEXP，兼容不带 `gateway` 的老客户端。 */
 const gatewayFields = {
   gateway: Schema.optionalKey(GatewayAccountId),
@@ -172,8 +200,10 @@ export const GatewayLoginInput = Schema.Struct({
   /** 邮箱或用户名：网关登录接口两者都接受。 */
   email: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
   password: Schema.RedactedFromValue(Schema.String.check(Schema.isNonEmpty())),
-  /** 仅在上一次返回 `needs_2fa` 后与 `tempToken` 一起提交。 */
-  totpCode: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{6}$/u))),
+  /** 仅在上一次返回 `needs_2fa` 后与 `tempToken` 一起提交：6 位 TOTP，或 Berserk 的一次性恢复码。 */
+  totpCode: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(GATEWAY_SECOND_FACTOR_PATTERN)),
+  ),
   tempToken: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type GatewayLoginInput = typeof GatewayLoginInput.Type;
@@ -298,6 +328,14 @@ export const GatewayLoginFailureReason = Schema.Literals([
   "captcha_required",
   /** The gateway froze or disabled the account; the password was right. */
   "account_disabled",
+  /** Too many attempts or the gateway is busy (429 / 503 `AUTH_BUSY`); see `retryAfterSeconds`. */
+  "rate_limited",
+  /** Sign-up: the address already has an account; clients point to sign-in. */
+  "email_taken",
+  /** Sign-up: the emailed code is wrong (retry), spent or expired (send a new one), or missing. */
+  "verify_code_invalid",
+  "verify_code_expired",
+  "verify_code_required",
 ]);
 export type GatewayLoginFailureReason = typeof GatewayLoginFailureReason.Type;
 
@@ -306,6 +344,8 @@ export class GatewayLoginError extends Schema.TaggedError<GatewayLoginError>()("
   reason: GatewayLoginFailureReason,
   /** 网关原话（已脱敏），供界面直接展示。 */
   message: Schema.String,
+  /** `rate_limited`: seconds until the gateway accepts another try (`data.countdown`), when it said. */
+  retryAfterSeconds: Schema.optionalKey(NonNegativeInt),
 }) {}
 
 /** Replaces a group's user-added model ids; they survive re-sign-in and model refreshes. */

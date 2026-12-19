@@ -1,3 +1,4 @@
+import { BERSERK_HOST } from "../lib/site";
 import type { Messages } from "./en";
 
 export const ru: Messages = {
@@ -140,7 +141,7 @@ export const ru: Messages = {
           },
           {
             q: "Сколько стоит N9?",
-            a: "Сам N9 бесплатен. Вы по-прежнему платите своему провайдеру агента или модели либо пополняете предоплаченный аккаунт Berserk на api.berserkapi.com.",
+            a: `Сам N9 бесплатен. Вы по-прежнему платите своему провайдеру агента или модели либо пополняете предоплаченный аккаунт Berserk на ${BERSERK_HOST}.`,
           },
           {
             q: "Зачем N9, если у агента есть своё приложение?",
@@ -153,7 +154,7 @@ export const ru: Messages = {
         items: [
           {
             q: "Что такое Berserk?",
-            a: "Рекомендуемый способ получить модели в N9: предоплаченный шлюз моделей на api.berserkapi.com. Войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы вашего аккаунта и будет использовать Berserk в новых тредах. Пополнения и оплату обслуживает Berserk.",
+            a: `Рекомендуемый способ получить модели в N9: предоплаченный шлюз моделей на ${BERSERK_HOST}. Войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы вашего аккаунта и будет использовать Berserk в новых тредах. Пополнения и оплату обслуживает Berserk.`,
           },
           {
             q: "Можно использовать подписку Claude Code или Codex?",

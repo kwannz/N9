@@ -7,6 +7,8 @@ import { gatewayAccountIcons } from "@n9tools/client-runtime/provider-clients";
 import {
   resolveProviderInstanceEnabled,
   GATEWAY_ACCOUNTS,
+  GATEWAY_SECOND_FACTOR_PATTERN,
+  gatewayKeysUrl,
   gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
@@ -54,6 +56,17 @@ const loginError = (cause: Cause.Cause<unknown>) => {
     typeof error.message === "string"
     ? error.message
     : null;
+};
+
+/** `rate_limited`: seconds the gateway asked to wait, when it said. */
+const failureRetryAfter = (cause: Cause.Cause<unknown>): number | undefined => {
+  const error = Cause.squash(cause);
+  return typeof error === "object" &&
+    error !== null &&
+    "retryAfterSeconds" in error &&
+    typeof error.retryAfterSeconds === "number"
+    ? error.retryAfterSeconds
+    : undefined;
 };
 
 const failureReason = (cause: Cause.Cause<unknown>): NoexpLoginFailureReason | null => {
@@ -215,6 +228,9 @@ export function GatewayAccountCard({
   const [originDraft, setOriginDraft] = useState<string | null>(null);
   const origin = originDraft ?? account?.origin ?? defaultOrigin;
   const [totpCode, setTotpCode] = useState("");
+  const recoveryCodes = GATEWAY_ACCOUNTS[gateway].protocol === "controlplane";
+  /** The key page to clean up on, kept from sign-out since the account's address goes with it. */
+  const [keyLeftBehind, setKeyLeftBehind] = useState<string | null>(null);
   const [tempToken, setTempToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -226,9 +242,15 @@ export function GatewayAccountCard({
   const normalizedOrigin = origin.trim().replace(/\/+$/u, "");
   const originValid = isGatewayOrigin(normalizedOrigin);
   const originInput = normalizedOrigin === defaultOrigin ? {} : { origin: normalizedOrigin };
+  const pageOrigin = account?.origin ?? (originValid ? normalizedOrigin : defaultOrigin);
+  const keysUrl = gatewayKeysUrl(gateway, pageOrigin);
 
-  const errorText = (reason: NoexpLoginFailureReason | null) => {
+  const errorText = (reason: NoexpLoginFailureReason | null, retryAfter?: number) => {
     switch (reason) {
+      case "rate_limited":
+        return retryAfter === undefined
+          ? gt`Too many attempts. Wait a moment, then try again.`
+          : gt`Too many attempts. Try again in ${{ seconds: retryAfter }} s.`;
       case "invalid_credentials":
         return mode === "key"
           ? gt`The gateway rejected this API key.`
@@ -281,7 +303,7 @@ export function GatewayAccountCard({
       // The gateway's own page passes the human check, so the browser sign-in comes back.
       if (reason === "captcha_required") setPasswordForm(false);
       setTotpCode("");
-      setError(errorText(reason));
+      setError(errorText(reason, failureRetryAfter(result.cause)));
       return;
     }
     if (result.value._tag === "needs_2fa") {
@@ -300,7 +322,7 @@ export function GatewayAccountCard({
     });
     setBusy(false);
     if (result._tag !== "Success") {
-      setError(errorText(failureReason(result.cause)));
+      setError(errorText(failureReason(result.cause), failureRetryAfter(result.cause)));
       return;
     }
     if (result.value._tag === "done") finish(result.value.configured);
@@ -316,7 +338,7 @@ export function GatewayAccountCard({
       const reason = failureReason(started.cause);
       if (reason === "unsupported") setPasswordForm(true);
       setBusy(false);
-      setError(errorText(reason));
+      setError(errorText(reason, failureRetryAfter(started.cause)));
       return;
     }
     setDevice(started.value);
@@ -364,10 +386,14 @@ export function GatewayAccountCard({
 
   const signOut = async () => {
     setBusy(true);
-    await logout({ environmentId, input: { gateway } });
+    const result = await logout({ environmentId, input: { gateway } });
     setBusy(false);
     setConfigured(null);
     setReopened(false);
+    // N9 ends its gateway session right after sign-in, and the controlplane only deletes keys for
+    // a signed-in session, so the key it created stays valid until the user deletes it there.
+    // A pasted key is the user's own; only an account sign-in created one.
+    if (result._tag === "Success" && account?.email !== undefined) setKeyLeftBehind(keysUrl);
   };
 
   const canSubmit =
@@ -377,7 +403,7 @@ export function GatewayAccountCard({
       ? apiKey.trim() !== ""
       : email.trim() !== "" &&
         password !== "" &&
-        (tempToken === null || /^\d{6}$/u.test(totpCode)));
+        (tempToken === null || GATEWAY_SECOND_FACTOR_PATTERN.test(totpCode)));
 
   return (
     <SettingsGroup divided={false} className="space-y-3 p-3 sm:p-4">
@@ -408,6 +434,21 @@ export function GatewayAccountCard({
           </div>
         ) : null}
       </div>
+      {keyLeftBehind !== null && !active ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>
+            {gt`Signed out. The API key N9 created on ${{ label }} still works until you delete it in the console.`}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => void ensureLocalApi().shell.openExternal(keyLeftBehind)}
+          >
+            <ExternalLinkIcon aria-hidden />
+            {gt`Open API keys`}
+          </Button>
+        </div>
+      ) : null}
       {account ? <GatewayBalanceSummary gateway={gateway} account={account} /> : null}
       {account ? (
         <GatewayGroupModels
@@ -574,11 +615,19 @@ export function GatewayAccountCard({
                       placeholder={gt`Two-factor code`}
                       aria-label={gt`Two-factor code`}
                       autoComplete="one-time-code"
-                      inputMode="numeric"
-                      maxLength={6}
+                      // The controlplane also takes a one-time recovery code (`abcde-fghjk`).
+                      inputMode={recoveryCodes ? "text" : "numeric"}
+                      maxLength={recoveryCodes ? 11 : 6}
                       autoFocus
                       value={totpCode}
-                      onChange={(event) => setTotpCode(event.target.value.replace(/\D/gu, ""))}
+                      onChange={(event) =>
+                        setTotpCode(
+                          event.target.value.replace(
+                            recoveryCodes ? /[^A-Za-z0-9-]/gu : /\D/gu,
+                            "",
+                          ),
+                        )
+                      }
                       disabled={busy}
                     />
                   ) : null}
@@ -587,6 +636,18 @@ export function GatewayAccountCard({
               <Button type="submit" size="sm" disabled={!canSubmit}>
                 {busy ? gt`Signing in…` : gt`Sign in`}
               </Button>
+              {mode === "account" && recoveryCodes ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() =>
+                    void ensureLocalApi().shell.openExternal(`${pageOrigin}/forgot-password`)
+                  }
+                >
+                  {gt`Forgot password?`}
+                </Button>
+              ) : null}
             </form>
           )}
           {error ? <div className="text-xs text-destructive">{error}</div> : null}
@@ -662,11 +723,25 @@ function GatewayRegisterForm({
   const unavailable =
     settings !== null && (!settings.registrationEnabled || settings.captchaRequired);
   const failed = (cause: Cause.Cause<unknown>) => {
-    if (failureReason(cause) === "register_unavailable") options.refresh();
+    const reason = failureReason(cause);
+    const retryAfter = failureRetryAfter(cause);
+    if (reason === "register_unavailable") options.refresh();
     setError(
-      failureReason(cause) === "network_error"
+      reason === "network_error"
         ? gt`Couldn't reach ${{ label }}. Check the network and the gateway address, then try again.`
-        : (loginError(cause) ?? gt`${{ label }} sign-up failed. Try again later.`),
+        : reason === "email_taken"
+          ? gt`This email already has an account. Sign in instead.`
+          : reason === "verify_code_invalid"
+            ? gt`Wrong verification code.`
+            : reason === "verify_code_expired"
+              ? gt`The verification code expired or was already used. Send a new one.`
+              : reason === "verify_code_required"
+                ? gt`Enter the verification code sent to your email.`
+                : reason === "rate_limited"
+                  ? retryAfter === undefined
+                    ? gt`Too many attempts. Wait a moment, then try again.`
+                    : gt`Too many attempts. Try again in ${{ seconds: retryAfter }} s.`
+                  : (loginError(cause) ?? gt`${{ label }} sign-up failed. Try again later.`),
     );
   };
 

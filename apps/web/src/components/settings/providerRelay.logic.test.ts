@@ -2,6 +2,7 @@
 // 边界：只测纯函数，不触网、不依赖 React、Provider 进程或 Provider 实例配置。
 // 不变量：合并不丢非中转变量且幂等，read 与 apply 回环一致，模型操作去重保序。
 import {
+  BERSERK_GATEWAY_ORIGIN,
   ProviderDriverKind,
   SecretReference,
   type DiscoveredRelayModel,
@@ -562,7 +563,7 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
       supportsClaudeCode: false,
       claudeBaseUrl: null,
       protocol: "openai-chat",
-      defaultBaseUrl: "https://api.berserkapi.com/v1",
+      defaultBaseUrl: `${BERSERK_GATEWAY_ORIGIN}/v1`,
       codexBaseUrl: null,
       n9DefaultModels: ["deepseek-v4.1-flash"],
     });

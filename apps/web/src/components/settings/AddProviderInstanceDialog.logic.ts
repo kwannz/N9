@@ -2,6 +2,7 @@
 // 边界：只依赖 @n9tools/contracts 与 providerRelay.logic，禁止引入 React、DOM、RPC 或读写实例配置。
 // 不变量：预设切换幂等且不泄露旧官方端点；claudeAgent 预设不改写 autoCompactWindow；空输入不污染实例结构。
 import {
+  BERSERK_GATEWAY_ORIGIN,
   GATEWAY_ACCOUNTS,
   isManagedDriverAllowed,
   ProviderDriverKind,
@@ -283,7 +284,11 @@ export function relayLabelFromBaseUrl(baseUrl: string): string | null {
   if (hostname === "siliconflow.cn" || hostname.endsWith(".siliconflow.cn")) return "SiliconFlow";
   if (hostname === "anthropic.com" || hostname.endsWith(".anthropic.com")) return "Anthropic";
   if (hostname === "noexp.net" || hostname.endsWith(".noexp.net")) return "NOEXP";
-  if (hostname === "berserkapi.com" || hostname.endsWith(".berserkapi.com"))
+  if (
+    hostname === new URL(BERSERK_GATEWAY_ORIGIN).hostname ||
+    hostname === "berserkapi.com" ||
+    hostname.endsWith(".berserkapi.com")
+  )
     return GATEWAY_ACCOUNTS.berserk.label;
   const withoutApiPrefix = hostname.replace(/^api\./u, "");
   return withoutApiPrefix.length > 0 ? withoutApiPrefix : hostname;

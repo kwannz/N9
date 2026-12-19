@@ -25997,5 +25997,20 @@
     ["label"],
     " wymaga weryfikacji, że jesteś człowiekiem, przy logowaniu hasłem. Zaloguj się w przeglądarce."
   ],
-  "c8fc16dc1208da7e": [["label"], " zablokował lub wyłączył to konto."]
+  "c8fc16dc1208da7e": [["label"], " zablokował lub wyłączył to konto."],
+  "44ba0914e9a875ae": "Ten klucz API wyczerpał swój limit. Doładowanie go nie zniesie: zwiększ limit klucza w konsoli Berserk, a potem ponów turę.",
+  "f9cf29db3e72141a": "Otwórz klucze API",
+  "d1f6758ac2c4a8a9": "Zbyt wiele prób. Poczekaj chwilę i spróbuj ponownie.",
+  "e73cdab45ac438a2": ["Zbyt wiele prób. Spróbuj ponownie za ", ["seconds"], " s."],
+  "bf06ba1052f8f3b2": [
+    "Wylogowano. Klucz API utworzony przez N9 w ",
+    ["label"],
+    " działa, dopóki nie usuniesz go w konsoli."
+  ],
+  "4ee1cceb9fb99425": "Otwórz klucze API",
+  "733a085121127b4a": "Nie pamiętasz hasła?",
+  "030c630c89513272": "Ten adres e-mail ma już konto. Zaloguj się.",
+  "719a49d0712765f7": "Nieprawidłowy kod weryfikacyjny.",
+  "4c97c33732a3a577": "Kod weryfikacyjny wygasł lub został już użyty. Wyślij nowy.",
+  "38bf53c99182d1fc": "Wpisz kod weryfikacyjny wysłany na Twój e-mail."
 }

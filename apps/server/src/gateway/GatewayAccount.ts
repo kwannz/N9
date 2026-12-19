@@ -95,7 +95,11 @@ const Envelope = Schema.Struct({
   data: Schema.optionalKey(Schema.Unknown),
 });
 /** 控制面（Berserk）错误信封把机器可读原因放在 `data.reason`。 */
-const ErrorData = Schema.Struct({ reason: Schema.optionalKey(Schema.String) });
+const ErrorData = Schema.Struct({
+  reason: Schema.optionalKey(Schema.String),
+  /** 429 `RATE_LIMITED` / `VERIFY_CODE_RATE_LIMITED`、503 `AUTH_BUSY` 的剩余秒数。 */
+  countdown: Schema.optionalKey(Schema.Number),
+});
 const decodeErrorData = Schema.decodeUnknownOption(ErrorData);
 const SessionUser = Schema.optionalKey(Schema.Struct({ email: Schema.optionalKey(Schema.String) }));
 /** 控制面 `session_mode: "bearer"` 的登录/注册响应：令牌只在响应体出现一次。 */
@@ -138,6 +142,20 @@ const LOGIN_REASONS = {
   TOTP_INVALID: "invalid_totp",
   TURNSTILE_FAILED: "captcha_required",
   ACCOUNT_DISABLED: "account_disabled",
+} as const satisfies Readonly<Record<string, GatewayLoginFailureReason>>;
+/** 控制面在任何认证步骤都可能回的限流 / 繁忙原因：重试前要等 `data.countdown` 秒。 */
+const RATE_LIMIT_REASONS: ReadonlySet<string> = new Set([
+  "RATE_LIMITED",
+  "VERIFY_CODE_RATE_LIMITED",
+  "AUTH_BUSY",
+]);
+/** 控制面注册（`auth.rs register`）的用户可纠正错误。 */
+const REGISTER_REASONS = {
+  TURNSTILE_FAILED: "register_unavailable",
+  EMAIL_TAKEN: "email_taken",
+  VERIFY_CODE_INVALID: "verify_code_invalid",
+  VERIFY_CODE_EXPIRED: "verify_code_expired",
+  VERIFY_CODE_REQUIRED: "verify_code_required",
 } as const satisfies Readonly<Record<string, GatewayLoginFailureReason>>;
 /** 公开设置读到后才开了人机校验：注册同样交给网关自己的页面。 */
 const CAPTCHA_SIGN_UP_REASONS = { TURNSTILE_FAILED: "register_unavailable" } as const;
@@ -215,6 +233,8 @@ const UsageBody = Schema.Struct({
   isValid: Schema.optionalKey(Schema.Boolean),
   /** JSON 数字或十进制字符串，读法见 `parseUsageBalance`。 */
   balance: Schema.optionalKey(Schema.Unknown),
+  /** Berserk v11: the account's debt (`users.debt_balance`), same number forms as `balance`. */
+  debt: Schema.optionalKey(Schema.Unknown),
   daily_usage: Schema.optionalKey(
     Schema.NullOr(Schema.Array(Schema.Struct({ date: Schema.String, actual_cost: Schema.Number }))),
   ),
@@ -234,6 +254,18 @@ export const parseUsageBalance = (value: unknown): number | undefined => {
         ? Number(value.trim())
         : Number.NaN;
   return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+/**
+ * 显示用余额 = `balance − debt`：欠款账户读成负数；没有 `debt`（NOEXP、v11 之前的 Berserk）照旧只读 `balance`。
+ * 读不出的 `debt` 不当作 0：宁可不显示余额，也不把欠款账户显示成有钱。差值截到 10 位小数（契约精度）。
+ */
+export const netUsageBalance = (balance: unknown, debt: unknown): number | undefined => {
+  const gross = parseUsageBalance(balance);
+  if (gross === undefined || debt === undefined || debt === null) return gross;
+  const owed = parseUsageBalance(debt);
+  if (owed === undefined) return undefined;
+  return owed === 0 ? gross : Number((gross - owed).toFixed(10));
 };
 
 /** `call` 的 `recover` 用：控制面 `KEY_LIMIT`（每人至多 50 把密钥）。 */
@@ -324,8 +356,12 @@ const DEFAULT_GATEWAY: GatewayAccountId = "noexp";
 const isControlplane = (gateway: GatewayAccountId) =>
   GATEWAY_ACCOUNTS[gateway].protocol === "controlplane";
 
-const fail = (reason: GatewayLoginFailureReason, message: string) =>
-  new GatewayLoginError({ reason, message: redactRelayCredentials(message) });
+const fail = (reason: GatewayLoginFailureReason, message: string, retryAfterSeconds?: number) =>
+  new GatewayLoginError({
+    reason,
+    message: redactRelayCredentials(message),
+    ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+  });
 
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -417,6 +453,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         const reason =
           (data?._tag === "Some" ? data.value.reason : undefined) ??
           (envelope._tag === "Some" ? envelope.value.reason : undefined);
+        const countdown = data?._tag === "Some" ? data.value.countdown : undefined;
         if (
           reason !== undefined &&
           init.recover !== undefined &&
@@ -426,6 +463,15 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         }
         if (init.transient && (response.status >= 500 || response.status === 429)) {
           return yield* fail("network_error", message);
+        }
+        if (reason !== undefined && RATE_LIMIT_REASONS.has(reason)) {
+          return yield* fail(
+            "rate_limited",
+            message,
+            countdown !== undefined && Number.isFinite(countdown) && countdown > 0
+              ? Math.ceil(countdown)
+              : undefined,
+          );
         }
         const mapped = reason === undefined ? undefined : init.reasons?.[reason];
         // sub2api: only a wrong code keeps the 2FA step; an expired 2FA session restarts from the password.
@@ -963,7 +1009,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
           yield* call(target, BearerSession, "/api/v1/auth/register", {
             method: "POST",
             body: { ...body, session_mode: "bearer" },
-            reasons: CAPTCHA_SIGN_UP_REASONS,
+            reasons: REGISTER_REASONS,
           }),
         )
       : fromSub2api(
@@ -1101,7 +1147,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
           return { state: "unavailable", monthSpend: null };
         }
         const usage = body.value;
-        const balance = parseUsageBalance(usage.balance);
+        const balance = netUsageBalance(usage.balance, usage.debt);
         const daily = spends ? (usage.daily_usage ?? undefined) : undefined;
         return {
           state: usage.isValid === false ? "invalid" : "active",
