@@ -634,4 +634,219 @@ describe("IsolatedTurnSessionPort fail-closed admission (GE-05 / GE-07)", () => 
         assert.strictEqual(openSessionCalls, 1);
       }),
   );
+
+  it.effect(
+    "blocks POSIX Windows-style paths, glob brace/comma/character-class escapes, indirect in-root symlink escapes, and fail-closed directory scan limits",
+    () =>
+      Effect.sync(() => {
+        const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-iso-r3-gate-"));
+        const rootDir = NodePath.join(tempDir, "root");
+        const cleanDir = NodePath.join(rootDir, "clean");
+        const targetDir = NodePath.join(rootDir, "target");
+        const outsideDir = NodePath.join(tempDir, "outside");
+        const indirectRoot = NodePath.join(rootDir, "indirect");
+        const deepRoot = NodePath.join(rootDir, "deep");
+        const wideRoot = NodePath.join(rootDir, "wide");
+
+        NodeFS.mkdirSync(cleanDir, { recursive: true });
+        NodeFS.mkdirSync(targetDir, { recursive: true });
+        NodeFS.mkdirSync(outsideDir, { recursive: true });
+        NodeFS.mkdirSync(indirectRoot, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(cleanDir, "ok.md"), "ok");
+        NodeFS.writeFileSync(NodePath.join(outsideDir, "secret.txt"), "top-secret");
+
+        // Indirect symlink chain: root/indirect/link -> root/target, and root/target/escape -> outside
+        NodeFS.symlinkSync(outsideDir, NodePath.join(targetDir, "escape"));
+        NodeFS.symlinkSync(targetDir, NodePath.join(indirectRoot, "link"));
+
+        // Depth > 8 directory tree (fail-closed)
+        let nested = deepRoot;
+        for (let depth = 0; depth <= 9; depth += 1) {
+          nested = NodePath.join(nested, `d${depth}`);
+        }
+        NodeFS.mkdirSync(nested, { recursive: true });
+
+        // Entries > 4096 directory (fail-closed)
+        NodeFS.mkdirSync(wideRoot, { recursive: true });
+        for (let index = 0; index < 4097; index += 1) {
+          NodeFS.writeFileSync(NodePath.join(wideRoot, `f${index}`), "");
+        }
+
+        try {
+          const canonicalRoot = NodeFS.realpathSync(rootDir);
+          const canonicalClean = NodeFS.realpathSync(cleanDir);
+          const policy: IsolatedReadOnlyPolicy = {
+            mode: "read_only_scoped",
+            mcpAllowed: false,
+            allowedReadRoots: [canonicalRoot],
+          };
+
+          // 1. On POSIX, reject Windows-style paths (leading backslash / drive prefix) for Read, Glob, Grep.
+          if (NodePath.sep !== "\\") {
+            const windowsPaths = ["\\escape", "C:/secret.txt"] as const;
+            for (const badPath of windowsPaths) {
+              assert.isFalse(
+                evaluateIsolatedReadOnlyToolUse({
+                  policy,
+                  toolName: "Read",
+                  toolInput: { file_path: badPath },
+                  cwd: canonicalClean,
+                }).allowed,
+                `Read must deny POSIX Windows-style path ${badPath}`,
+              );
+              assert.isFalse(
+                evaluateIsolatedReadOnlyToolUse({
+                  policy,
+                  toolName: "Glob",
+                  toolInput: { path: badPath, pattern: "*.md" },
+                  cwd: canonicalClean,
+                }).allowed,
+                `Glob must deny POSIX Windows-style path ${badPath}`,
+              );
+              assert.isFalse(
+                evaluateIsolatedReadOnlyToolUse({
+                  policy,
+                  toolName: "Grep",
+                  toolInput: { path: badPath, pattern: "ok" },
+                  cwd: canonicalClean,
+                }).allowed,
+                `Grep must deny POSIX Windows-style path ${badPath}`,
+              );
+            }
+          }
+
+          // 2. Reject brace expansion, multi-pattern comma lists, and character-class dot traversal in Glob.pattern and Grep.glob.
+          const unsafeGlobs = [
+            "{../outside/*,a}",
+            "{a,../outside/*}",
+            "{/etc/passwd,a}",
+            "{~/.ssh/*,a}",
+            "{C:/Windows/*,a}",
+            ".[.]/secret.txt",
+            "*.md,../secret",
+          ] as const;
+          for (const expr of unsafeGlobs) {
+            assert.isFalse(
+              evaluateIsolatedReadOnlyToolUse({
+                policy,
+                toolName: "Glob",
+                toolInput: { path: cleanDir, pattern: expr },
+                cwd: canonicalClean,
+              }).allowed,
+              `Glob.pattern must deny ${expr}`,
+            );
+            assert.isFalse(
+              evaluateIsolatedReadOnlyToolUse({
+                policy,
+                toolName: "Grep",
+                toolInput: { path: cleanDir, pattern: "secret", glob: expr },
+                cwd: canonicalClean,
+              }).allowed,
+              `Grep.glob must deny ${expr}`,
+            );
+          }
+
+          // 3. Indirect in-root symlink (indirect/link -> root/target -> escape -> outside) MUST be blocked.
+          assert.isFalse(
+            evaluateIsolatedReadOnlyToolUse({
+              policy,
+              toolName: "Glob",
+              toolInput: { path: indirectRoot, pattern: "**/*" },
+              cwd: canonicalClean,
+            }).allowed,
+            "Glob must block indirect in-root symlink leading to escaping symlink",
+          );
+          assert.isFalse(
+            evaluateIsolatedReadOnlyToolUse({
+              policy,
+              toolName: "Grep",
+              toolInput: { path: indirectRoot, pattern: "secret" },
+              cwd: canonicalClean,
+            }).allowed,
+            "Grep must block indirect in-root symlink leading to escaping symlink",
+          );
+
+          // 4. Directory scan exceeding depth (>8) or entry count (>4096) MUST fail closed.
+          assert.isFalse(
+            evaluateIsolatedReadOnlyToolUse({
+              policy,
+              toolName: "Glob",
+              toolInput: { path: deepRoot, pattern: "**/*" },
+              cwd: canonicalClean,
+            }).allowed,
+            "Glob must fail closed when directory depth exceeds MAX_SYMLINK_SCAN_DEPTH",
+          );
+          assert.isFalse(
+            evaluateIsolatedReadOnlyToolUse({
+              policy,
+              toolName: "Grep",
+              toolInput: { path: wideRoot, pattern: "x" },
+              cwd: canonicalClean,
+            }).allowed,
+            "Grep must fail closed when directory entries exceed MAX_SYMLINK_SCAN_ENTRIES",
+          );
+        } finally {
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "stopSessionsForRoom batch-interrupts multiple concurrent in-flight sessions in the same room without stranding handles",
+    () =>
+      Effect.gen(function* () {
+        const started1 = yield* Deferred.make<void>();
+        const started2 = yield* Deferred.make<void>();
+        const started3 = yield* Deferred.make<void>();
+        let startedCount = 0;
+
+        const adapter = makeStubAdapter({
+          driver: "claudeAgent",
+          supportsIsolatedReadOnly: true,
+          hangUntilInterrupted: true,
+          onStartTurn: () =>
+            Effect.gen(function* () {
+              startedCount += 1;
+              if (startedCount === 1) yield* Deferred.succeed(started1, undefined);
+              if (startedCount === 2) yield* Deferred.succeed(started2, undefined);
+              if (startedCount === 3) yield* Deferred.succeed(started3, undefined);
+            }),
+        });
+        const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2.pipe(
+          Effect.provide(ProviderAdapterRegistry.layerFromAdapters([adapter])),
+        );
+        const port = yield* makeIsolatedTurnSessionPort(registry);
+        const roomId = RoomId.make("room-iso-batch-stop");
+
+        const keys = [
+          "rr:rnd-batch:0:moderator_decision:rmi:mod:1",
+          "rr:rnd-batch:1:moderator_decision:rmi:mod:1",
+          "rr:rnd-batch:2:moderator_decision:rmi:mod:1",
+        ] as const;
+        const fibers = yield* Effect.forEach(keys, (attemptKey) =>
+          Effect.forkChild(port.runIsolatedTurn(makeRequest({ roomId, attemptKey }))),
+        );
+
+        yield* Deferred.await(started1);
+        yield* Deferred.await(started2);
+        yield* Deferred.await(started3);
+
+        const stopped = yield* port.stopSessionsForRoom(roomId);
+        assert.strictEqual(stopped.length, 3);
+        for (const attemptKey of keys) {
+          assert.include(stopped, ProviderSessionId.make(`isolated:${attemptKey}`));
+        }
+
+        for (const fiber of fibers) {
+          const exit = yield* Fiber.await(fiber);
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail") {
+            assert.instanceOf(exit.cause.reasons[0].error, IsolatedSessionInterruptedError);
+          }
+        }
+
+        // Subsequent stop finds zero remaining handles.
+        assert.deepStrictEqual(yield* port.stopSessionsForRoom(roomId), []);
+      }),
+  );
 });

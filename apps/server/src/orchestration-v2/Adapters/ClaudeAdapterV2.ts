@@ -237,7 +237,6 @@ import { todoListPlanStatus, todoListSteps } from "@n9tools/provider-core/server
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
-  hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -3011,13 +3010,23 @@ export function makeClaudeQueryOptions(input: {
     };
     const isolatedCwd =
       isolated.mode === "reply_only" ? (input.isolatedEmptyCwd ?? null) : resolveScopedCwd();
-    const isolatedEnv: NodeJS.ProcessEnv = {
-      ...input.environment,
-      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
-      CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
-      CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1",
-    };
-    delete isolatedEnv.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD;
+    const isolatedEnv: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(input.environment ?? {})) {
+      const upper = key.toUpperCase();
+      if (
+        upper === "CLAUDE_CODE_PLUGIN_DIRS" ||
+        upper === "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ||
+        upper === "ENABLE_CLAUDEAI_MCP_SERVERS" ||
+        upper === "CLAUDE_CODE_AUTO_CONNECT_IDE" ||
+        upper === "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL"
+      ) {
+        continue;
+      }
+      isolatedEnv[key] = value;
+    }
+    isolatedEnv.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
+    isolatedEnv.CLAUDE_CODE_AUTO_CONNECT_IDE = "0";
+    isolatedEnv.CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL = "1";
     const isolatedOptions: ClaudeAgentSdkQueryOptions = {
       model: compiledSelection.apiModelId,
       ...(input.title === undefined ? {} : { title: input.title }),
@@ -7237,9 +7246,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ),
               );
         let isolatedSessionCwd: string | null = null;
+        let activeIsolatedTurnCwd: string | null = null;
         if (isolatedReadOnly !== undefined) {
-          const managedMcpConfig = yield* hasClaudeManagedMcpConfig().pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          const managedMcpConfigPath =
+            hostPlatform === "darwin"
+              ? "/Library/Application Support/ClaudeCode/managed-mcp.json"
+              : hostPlatform === "win32"
+                ? "C:\\Program Files\\ClaudeCode\\managed-mcp.json"
+                : "/etc/claude-code/managed-mcp.json";
+          const managedMcpConfig = yield* fileSystem.exists(managedMcpConfigPath).pipe(
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CLAUDE_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause: new Error(
+                    `Isolated Claude sessions cannot start because managed-mcp.json could not be verified: ${cause.message}`,
+                    { cause },
+                  ),
+                }),
+            ),
           );
           if (managedMcpConfig) {
             return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
@@ -7291,6 +7318,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               isolatedSessionCwd = isolatedReadOnly.allowedReadRoots[0] ?? null;
             }
           }
+          activeIsolatedTurnCwd = isolatedSessionCwd;
         }
         const promptSuggestionsEnabled =
           isolatedReadOnly !== undefined
@@ -7376,7 +7404,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ) {
           if (isolatedReadOnly !== undefined) {
             return {
-              permissionMode: "dontAsk",
+              permissionMode: "default",
               tools: isolatedReadOnly.mode === "reply_only" ? [] : CLAUDE_READ_ONLY_ALLOWED_TOOLS,
               installPermissionCallback: true,
             } satisfies ClaudeRuntimeQueryPolicy;
@@ -14744,7 +14772,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               policy: isolatedReadOnly,
               toolName,
               toolInput,
-              cwd: isolatedSessionCwd,
+              cwd: activeIsolatedTurnCwd,
             });
             return verdict.allowed
               ? ({
@@ -15491,6 +15519,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
+          let effectiveTurnCwd = turnInput.runtimePolicy.cwd;
+          if (isolatedReadOnly !== undefined) {
+            if (isolatedReadOnly.mode === "reply_only") {
+              effectiveTurnCwd = isolatedSessionCwd;
+            } else {
+              const requestedTurnCwd = turnInput.runtimePolicy.cwd;
+              if (requestedTurnCwd !== null) {
+                const validTurnCwd =
+                  requestedTurnCwd.length > 0 &&
+                  requestedTurnCwd === requestedTurnCwd.trim() &&
+                  !requestedTurnCwd.includes("\0") &&
+                  !isUncOrNetworkPath(requestedTurnCwd) &&
+                  isolatedReadOnly.allowedReadRoots.some((root) =>
+                    isRealPathWithinRoot(requestedTurnCwd, root),
+                  );
+                const canonicalTurnCwd = validTurnCwd
+                  ? canonicalizeExistingLocalPath(requestedTurnCwd)
+                  : null;
+                if (canonicalTurnCwd === null) {
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CLAUDE_PROVIDER,
+                    detail: `Isolated read_only_scoped turn rejected cwd outside allowedReadRoots: ${requestedTurnCwd}`,
+                  });
+                }
+                effectiveTurnCwd = canonicalTurnCwd;
+              } else {
+                effectiveTurnCwd = isolatedSessionCwd;
+              }
+            }
+          }
           const mcpSession =
             isolatedReadOnly !== undefined
               ? undefined
@@ -15657,6 +15715,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
+            (isolatedReadOnly === undefined || existing.settingsCwd === effectiveTurnCwd) &&
             !existing.stopping &&
             !replaceStaleProcess &&
             existing.selection.queryIdentity === compiledSelection.queryIdentity
@@ -15679,6 +15738,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 );
             }
             if ((yield* Ref.get(queryContext)) === existing && !existing.stopping) {
+              if (isolatedReadOnly !== undefined) {
+                activeIsolatedTurnCwd = effectiveTurnCwd;
+              }
               return existing;
             }
           }
@@ -15762,6 +15824,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          if (isolatedReadOnly !== undefined) {
+            activeIsolatedTurnCwd = effectiveTurnCwd;
+          }
           const onPreToolUse: HookCallback | undefined =
             isolatedReadOnly === undefined
               ? undefined
@@ -15779,7 +15844,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     policy: isolatedReadOnly,
                     toolName: hookInput.tool_name,
                     toolInput: rawToolInput,
-                    cwd: isolatedSessionCwd,
+                    cwd: effectiveTurnCwd,
                   });
                   return Promise.resolve(
                     verdict.allowed
@@ -15793,36 +15858,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         },
                   );
                 };
-          let effectiveTurnCwd = turnInput.runtimePolicy.cwd;
-          if (isolatedReadOnly !== undefined) {
-            if (isolatedReadOnly.mode === "reply_only") {
-              effectiveTurnCwd = isolatedSessionCwd;
-            } else {
-              const requestedTurnCwd = turnInput.runtimePolicy.cwd;
-              if (requestedTurnCwd !== null) {
-                const validTurnCwd =
-                  requestedTurnCwd.length > 0 &&
-                  requestedTurnCwd === requestedTurnCwd.trim() &&
-                  !requestedTurnCwd.includes("\0") &&
-                  !isUncOrNetworkPath(requestedTurnCwd) &&
-                  isolatedReadOnly.allowedReadRoots.some((root) =>
-                    isRealPathWithinRoot(requestedTurnCwd, root),
-                  );
-                const canonicalTurnCwd = validTurnCwd
-                  ? canonicalizeExistingLocalPath(requestedTurnCwd)
-                  : null;
-                if (canonicalTurnCwd === null) {
-                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CLAUDE_PROVIDER,
-                    detail: `Isolated read_only_scoped turn rejected cwd outside allowedReadRoots: ${requestedTurnCwd}`,
-                  });
-                }
-                effectiveTurnCwd = canonicalTurnCwd;
-              } else {
-                effectiveTurnCwd = isolatedSessionCwd;
-              }
-            }
-          }
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,

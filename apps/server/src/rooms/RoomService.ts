@@ -76,6 +76,7 @@ import {
   roomMarkerRecord,
   type RoomWorkLedger,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -114,9 +115,9 @@ import {
 import {
   DEFAULT_MEMBER_CAPABILITIES,
   decodePersistedStopFences,
-  decodePersistedStopIsolatedSessions,
   executeWithRoomReceipt,
   executeWithRoomReceiptDetailed,
+  shouldReplayStopIsolatedSessions,
 } from "./RoomMemberService.ts";
 import { authorizeRoomAction } from "./access/RoomManagementGuard.ts";
 import {
@@ -3704,6 +3705,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const now = yield* nowIso;
         let fences: ReadonlyArray<ThreadStopFence> = [];
         let cancelledRoundIds: ReadonlyArray<string> = [];
+        let committedRouteGeneration: number | null = null;
         const { replayed, postCommit: persistedPostCommit } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -3719,6 +3721,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 stopFences: fences,
                 stopIsolatedSessions: cancelledRoundIds.length > 0,
                 cancelledRoundIds,
+                routeGeneration: committedRouteGeneration,
               }),
               run: Effect.gen(function* () {
                 // Stopping bumps the epoch, so only current-epoch entries can still be delivered there.
@@ -3801,10 +3804,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 }>`
                   SELECT epoch, route_generation FROM rooms WHERE room_id = ${input.roomId} LIMIT 1
                 `.pipe(Effect.mapError(toRoomError("read room state after folder removal")));
+                committedRouteGeneration =
+                  roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1;
                 fences = yield* captureRoomThreadFences(
                   input.roomId,
                   roomStateRows[0]?.epoch ?? loaded.state.epoch,
-                  roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
+                  committedRouteGeneration,
                   fenceThreadIds,
                 );
                 yield* persistRoomStopFences(fences, now, "Room folder unmounted");
@@ -3817,7 +3822,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           );
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
         const shouldStopIsolated = replayed
-          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
           : cancelledRoundIds.length > 0;
         if (fencesToExecute.length > 0 || shouldStopIsolated) {
           yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder unmounted", {
@@ -3844,6 +3849,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const now = yield* nowIso;
         let fences: ReadonlyArray<ThreadStopFence> = [];
         let cancelledRoundIds: ReadonlyArray<string> = [];
+        let committedRouteGeneration: number | null = null;
         const { replayed, postCommit: persistedPostCommit } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -3860,6 +3866,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 stopFences: fences,
                 stopIsolatedSessions: cancelledRoundIds.length > 0,
                 cancelledRoundIds,
+                routeGeneration: committedRouteGeneration,
               }),
               run: Effect.gen(function* () {
                 if (!loaded.room.folders.includes(input.projectId)) return { ok: true };
@@ -3888,6 +3895,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     WHERE room_id = ${input.roomId}
                     LIMIT 1
                   `.pipe(Effect.orElseSucceed(() => []));
+                  committedRouteGeneration =
+                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1;
                   const activeThreads = yield* sql<{ readonly thread_id: string }>`
                     SELECT thread_id FROM room_instance_threads
                     WHERE room_id = ${input.roomId}
@@ -3903,7 +3912,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   fences = yield* captureRoomThreadFences(
                     input.roomId,
                     roomStateRows[0]?.epoch ?? loaded.state.epoch,
-                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
+                    committedRouteGeneration,
                     allThreadIds,
                   );
                   yield* persistRoomStopFences(fences, now, "Room folder downgraded");
@@ -3925,7 +3934,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const currentAccess = currentFolderRows[0]?.access;
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
         const shouldStopIsolated = replayed
-          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
           : cancelledRoundIds.length > 0;
         if (
           (fencesToExecute.length > 0 || shouldStopIsolated) &&
@@ -3966,6 +3975,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const orchestrationChanged = json(loaded.room.orchestration) !== json(input.orchestration);
         let fences: ReadonlyArray<ThreadStopFence> = [];
         let cancelledRoundIds: ReadonlyArray<string> = [];
+        let committedRouteGeneration: number | null = null;
         const { replayed, postCommit: persistedPostCommit } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -3982,6 +3992,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 stopFences: fences,
                 stopIsolatedSessions: cancelledRoundIds.length > 0,
                 cancelledRoundIds,
+                routeGeneration: committedRouteGeneration,
               }),
               run: Effect.gen(function* () {
                 yield* sql`
@@ -4036,7 +4047,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   }
                 }
                 const affectedThreadIds = [...affectedThreadSet];
-                if (affectedThreadIds.length > 0) {
+                if (affectedThreadIds.length > 0 || cancelledRoundIds.length > 0) {
                   const roomStateRows = yield* sql<{
                     readonly epoch: number;
                     readonly route_generation: number;
@@ -4045,19 +4056,23 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     WHERE room_id = ${input.roomId}
                     LIMIT 1
                   `.pipe(Effect.mapError(toRoomError("read room state after orchestrating")));
-                  fences = yield* captureRoomThreadFences(
-                    input.roomId,
-                    roomStateRows[0]?.epoch ?? loaded.state.epoch,
-                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
-                    affectedThreadIds,
-                  );
-                  yield* persistRoomStopFences(
-                    fences,
-                    now,
-                    loweringCeiling
-                      ? "Room runtime mode ceiling lowered"
-                      : "Room orchestration updated",
-                  );
+                  committedRouteGeneration =
+                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1;
+                  if (affectedThreadIds.length > 0) {
+                    fences = yield* captureRoomThreadFences(
+                      input.roomId,
+                      roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                      committedRouteGeneration,
+                      affectedThreadIds,
+                    );
+                    yield* persistRoomStopFences(
+                      fences,
+                      now,
+                      loweringCeiling
+                        ? "Room runtime mode ceiling lowered"
+                        : "Room orchestration updated",
+                    );
+                  }
                 }
                 return { ok: true };
               }),
@@ -4081,7 +4096,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         );
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
         const shouldStopIsolated = replayed
-          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
           : cancelledRoundIds.length > 0;
         const replayCeilingUpgraded = replayed && isRuntimeModeAbove(currentCeiling, nextCeiling);
         if ((fencesToExecute.length > 0 && !replayCeilingUpgraded) || shouldStopIsolated) {
@@ -6679,25 +6694,38 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     yield* threads.streamDomainEventsFrom(afterSequence).pipe(
       Stream.runForEach((event) => {
         const threadId = event.threadId;
-        if (event.type === "message.updated") {
-          const message = event.payload;
-          if (message.role !== "assistant" || message.streaming) return Effect.void;
-          return observeMemberMessage({
-            type: "assistant_message",
-            threadId,
-            runId: message.runId,
-            text: message.text,
-          });
-        }
-        if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
-          return observeMemberMessage({
-            type: "run_terminal",
-            threadId,
-            runId: event.payload.id,
-            status: event.payload.status,
-          });
-        }
-        return Effect.void;
+        const handleEvent = (() => {
+          if (event.type === "message.updated") {
+            const message = event.payload;
+            if (message.role !== "assistant" || message.streaming) return Effect.void;
+            return observeMemberMessage({
+              type: "assistant_message",
+              threadId,
+              runId: message.runId,
+              text: message.text,
+            });
+          }
+          if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
+            return observeMemberMessage({
+              type: "run_terminal",
+              threadId,
+              runId: event.payload.id,
+              status: event.payload.status,
+            });
+          }
+          return Effect.void;
+        })();
+        return handleEvent.pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Room event stream handler failed; continuing", {
+                eventType: event.type,
+                threadId,
+                cause: String(cause),
+              }),
+          ),
+        );
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("Room event stream stopped", { cause: String(cause) }),

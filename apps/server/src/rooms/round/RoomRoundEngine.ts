@@ -938,7 +938,7 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
               ) {
                 return false;
               }
-              yield* sql`
+              const updatedTurns = yield* sql<{ readonly turn_id: string }>`
                 UPDATE room_round_turns
                 SET
                   status = 'failed',
@@ -948,7 +948,11 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                 WHERE turn_id = ${action.turnId}
                   AND status = 'dispatching'
                   AND fencing_token = ${action.fencingToken}
+                RETURNING turn_id
               `;
+              if (updatedTurns.length === 0) {
+                return false;
+              }
               const updatedRounds = yield* sql<{ readonly round_id: string }>`
                 UPDATE room_rounds
                 SET
@@ -1001,6 +1005,19 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
               SELECT status FROM room_round_turns WHERE turn_id = ${action.turnId} LIMIT 1
             `;
             const currentStatus = currentTurnRows[0]?.status;
+            // Record run_id on already-settled turns so late run_terminal callbacks are attributed
+            // to this turn and never fall back to hijack a subsequent turn or round.
+            if (currentStatus !== undefined && dispatched.success.runId !== null) {
+              yield* sql`
+                UPDATE room_round_turns
+                SET
+                  thread_id = COALESCE(thread_id, ${dispatched.success.threadId}),
+                  run_id = COALESCE(run_id, ${dispatched.success.runId}),
+                  updated_at = ${nowIso}
+                WHERE turn_id = ${action.turnId}
+                  AND run_id IS NULL
+              `;
+            }
             if (currentStatus === "completed") {
               return { kind: "already_completed" as const };
             }
@@ -1856,15 +1873,24 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
 
               let turn: RoomRoundTurnRow | undefined;
               if (input.runId !== null) {
-                const byRun = yield* sql<RoomRoundTurnRow>`
+                // Check global ownership of run_id first (across all statuses) so stale or duplicate
+                // run_terminal callbacks for an already-settled run never fall back to hijack a new turn.
+                const anyTurnForRun = yield* sql<RoomRoundTurnRow>`
                   SELECT * FROM room_round_turns
                   WHERE room_id = ${input.roomId}
                     AND run_id = ${input.runId}
-                    AND role = 'speaker'
-                    AND status IN ('dispatching', 'running')
                   LIMIT 1
                 `;
-                turn = byRun[0];
+                const existingForRun = anyTurnForRun[0];
+                if (existingForRun !== undefined) {
+                  if (
+                    existingForRun.role !== "speaker" ||
+                    (existingForRun.status !== "dispatching" && existingForRun.status !== "running")
+                  ) {
+                    return;
+                  }
+                  turn = existingForRun;
+                }
               }
               if (turn === undefined) {
                 const byThreadNullRun = yield* sql<RoomRoundTurnRow>`

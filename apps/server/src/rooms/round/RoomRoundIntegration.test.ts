@@ -81,6 +81,7 @@ const makeIntegrationLayer = (input: {
   readonly isolatedPort: IsolatedTurnSessionPortShape;
   readonly mcpRevoked?: Array<string>;
   readonly onStreamDomainEventsSubscribed?: () => void;
+  readonly domainEventStream?: Stream.Stream<unknown>;
 }) => {
   const sqliteLayer = SqlitePersistence.layerMemory;
   const scratchProjectId = ProjectId.make("proj-round-scratch");
@@ -161,7 +162,7 @@ const makeIntegrationLayer = (input: {
     streamDomainEventsFrom: () =>
       Stream.suspend(() => {
         input.onStreamDomainEventsSubscribed?.();
-        return Stream.never;
+        return input.domainEventStream ?? Stream.never;
       }),
     dispatch: (command: unknown) =>
       Effect.flatMap(Orchestrator.OrchestratorV2, (orch) => orch.dispatch(command as never)),
@@ -1119,6 +1120,200 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
             },
           }),
         ),
+        Effect.ensuring(
+          Effect.sync(() => NodeFS.rmSync(stateDir, { recursive: true, force: true })),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "stale updateOrchestration replay does not kill a newly launched group_engine moderator, and RoomService.start() isolates per-event stream errors",
+    () => {
+      const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-round-r3-replay-"));
+      const stoppedIsolatedRooms: Array<string> = [];
+      let round2ModEntered: Deferred.Deferred<void> | null = null;
+      let round2ModRelease: Deferred.Deferred<void> | null = null;
+      let round2ModActive = false;
+
+      const isolatedPort: IsolatedTurnSessionPortShape = {
+        runIsolatedTurn: (req) =>
+          Effect.gen(function* () {
+            if (round2ModEntered !== null && round2ModRelease !== null) {
+              round2ModActive = true;
+              yield* Deferred.succeed(round2ModEntered, undefined);
+              yield* Deferred.await(round2ModRelease);
+              round2ModActive = false;
+              return {
+                text: JSON.stringify({
+                  kind: "conclude",
+                  summary: "Round 2 survived stale replay.",
+                }),
+                providerSessionId: ProviderSessionId.make(`iso:${req.attemptKey}`),
+                providerTurnId: null,
+              };
+            }
+            return {
+              text: JSON.stringify({
+                kind: "needs_user",
+                question: "Initial round question",
+              }),
+              providerSessionId: ProviderSessionId.make(`iso:${req.attemptKey}`),
+              providerTurnId: null,
+            };
+          }),
+        stopSessionsForRoom: (roomId) =>
+          Effect.sync(() => {
+            stoppedIsolatedRooms.push(roomId);
+            return [ProviderSessionId.make(`iso:stopped:${roomId}`)];
+          }),
+      };
+
+      return Effect.gen(function* () {
+        const eventQueue = yield* Queue.unbounded<unknown>();
+        yield* Effect.gen(function* () {
+          const rooms = yield* RoomService.RoomService;
+          const sql = yield* SqlClient.SqlClient;
+          const random = yield* SecureRandom.SecureRandom;
+
+          // 1. Stale updateOrchestration replay after switching back to group_engine MUST NOT kill Round 2's moderator!
+          const { roomId, modId } = yield* setupGroupRoom(stateDir, (mId) => ({
+            mode: "group_engine",
+            engineMode: "moderated",
+            moderatorInstanceId: mId,
+            maxTurnsPerRound: 2,
+          }));
+
+          // Start Round 1 (enters needs_user).
+          yield* rooms.postHumanMessage({ roomId, text: "Start Round 1" });
+          const round1 = yield* rooms.getActiveRound(roomId);
+          assert.strictEqual(round1?.status, "needs_user");
+
+          // Command 1: switch to router -> cancels Round 1, bumps route_generation, stops isolated sessions.
+          const staleCmdId = CommandId.make(`cmd-stale-to-router-${yield* random.uuidV4()}`);
+          stoppedIsolatedRooms.length = 0;
+          yield* rooms.updateOrchestration({
+            commandId: staleCmdId,
+            roomId,
+            orchestration: { mode: "router", replyPolicy: "mentions", handoffLimit: 8 },
+          });
+          assert.strictEqual(stoppedIsolatedRooms.filter((id) => id === roomId).length, 1);
+
+          // Command 2: switch back to group_engine (moderated) -> bumps route_generation past staleCmdId!
+          yield* rooms.updateOrchestration({
+            commandId: CommandId.make(`cmd-back-to-ge-${yield* random.uuidV4()}`),
+            roomId,
+            orchestration: {
+              mode: "group_engine",
+              engineMode: "moderated",
+              moderatorInstanceId: modId,
+              maxTurnsPerRound: 2,
+            },
+          });
+
+          // Launch Round 2 with a live in-flight isolated moderator.
+          round2ModEntered = yield* Deferred.make<void>();
+          round2ModRelease = yield* Deferred.make<void>();
+          const round2Fiber = yield* Effect.forkChild(
+            rooms.postHumanMessage({ roomId, text: "Start Round 2" }),
+          );
+          yield* Deferred.await(round2ModEntered);
+          assert.isTrue(round2ModActive);
+
+          // Replay stale Command 1 -> MUST NOT invoke stopSessionsForRoom or kill Round 2's live moderator!
+          stoppedIsolatedRooms.length = 0;
+          yield* rooms.updateOrchestration({
+            commandId: staleCmdId,
+            roomId,
+            orchestration: { mode: "router", replyPolicy: "mentions", handoffLimit: 8 },
+          });
+          assert.strictEqual(
+            stoppedIsolatedRooms.filter((id) => id === roomId).length,
+            0,
+            "stale updateOrchestration replay must not call stopSessionsForRoom after newer route_generation",
+          );
+          assert.isTrue(round2ModActive, "Round 2 live moderator must remain running");
+
+          // Release Round 2's moderator and verify clean completion.
+          yield* Deferred.succeed(round2ModRelease, undefined);
+          yield* Fiber.join(round2Fiber);
+          const roundsAfter = yield* rooms.listRounds(roomId);
+          assert.strictEqual(roundsAfter[0]?.status, "completed");
+          assert.strictEqual(roundsAfter[0]?.summary, "Round 2 survived stale replay.");
+
+          // 2. RoomService.start() isolates per-event errors in Stream.runForEach and keeps consuming later events!
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* rooms.start();
+
+              const rBroken = yield* setupGroupRoom(stateDir, () => ({
+                mode: "group_engine",
+                engineMode: "round_robin",
+                moderatorInstanceId: null,
+                maxTurnsPerRound: 1,
+              }));
+              yield* rooms.postHumanMessage({ roomId: rBroken.roomId, text: "Trigger RoomError" });
+              const brokenRound = yield* rooms.getActiveRound(rBroken.roomId);
+              assert.isNotNull(brokenRound);
+              const brokenTurn = brokenRound!.turns[0]!;
+
+              const rStream = yield* setupGroupRoom(stateDir, () => ({
+                mode: "group_engine",
+                engineMode: "round_robin",
+                moderatorInstanceId: null,
+                maxTurnsPerRound: 1,
+              }));
+              yield* rooms.postHumanMessage({
+                roomId: rStream.roomId,
+                text: "Run stream resilience",
+              });
+              const activeStreamRound = yield* rooms.getActiveRound(rStream.roomId);
+              assert.isNotNull(activeStreamRound);
+              const spkTurn = activeStreamRound!.turns[0]!;
+
+              // Force Event 1's UPDATE in rBroken to fail with a SQLite error -> RoomRoundError -> RoomError.
+              yield* sql.unsafe(
+                `CREATE TRIGGER fail_broken_round_turn BEFORE UPDATE ON room_round_turns
+                 WHEN NEW.room_id = '${rBroken.roomId}'
+                 BEGIN SELECT RAISE(ABORT, 'simulated room stream error'); END`,
+              );
+
+              // Event 1: fails inside observeMemberMessage with RoomError.
+              yield* Queue.offer(eventQueue, {
+                type: "run.updated",
+                threadId: brokenTurn.threadId!,
+                payload: { id: brokenTurn.runId, status: "completed" },
+              });
+              // Event 2: valid run_terminal for rStream's speaker turn -> MUST still be processed!
+              yield* Queue.offer(eventQueue, {
+                type: "run.updated",
+                threadId: spkTurn.threadId!,
+                payload: { id: spkTurn.runId, status: "completed" },
+              });
+
+              const completed = yield* Effect.yieldNow.pipe(
+                Effect.andThen(readRoomRoundById(sql, activeStreamRound!.roundId)),
+                Effect.filterOrFail(
+                  (snap): snap is NonNullable<typeof snap> => snap?.status === "completed",
+                  () => "waiting_for_stream_event_after_error" as const,
+                ),
+                Effect.retry({ times: 200 }),
+              );
+              assert.strictEqual(completed.status, "completed");
+              assert.strictEqual(completed.turnsUsed, 1);
+            }),
+          );
+        }).pipe(
+          Effect.provideService(CurrentCaller, OWNER_CALLER),
+          Effect.provide(
+            makeIntegrationLayer({
+              stateDir,
+              isolatedPort,
+              domainEventStream: Stream.fromQueue(eventQueue),
+            }),
+          ),
+        );
+      }).pipe(
         Effect.ensuring(
           Effect.sync(() => NodeFS.rmSync(stateDir, { recursive: true, force: true })),
         ),

@@ -28,6 +28,7 @@ import {
   type RoundActiveMember,
   type RoundContextMessage,
   type RoundDispatchSpeakerInput,
+  RoomRoundError,
   buildRoundContextDelta,
   makeRoomRoundEngine,
   parseModeratorDecision,
@@ -1224,6 +1225,301 @@ describe("RoomRoundEngine stateful orchestration, r2-w1-01, GE-01, and fencing",
           mcpAllowed: false,
           allowedReadRoots: ["/repo/a"],
         });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "ignores stale run_terminal from cancelled Round 1 while Round 2 is dispatching on the same thread, and blocks duplicate run_terminal on single-member round_robin",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const writeLock = makeRoomWriteLock();
+        const alpha = makeMember("rmi:alpha", "Alpha", "2026-03-01T00:00:00.000Z");
+
+        // Case 1: Round 1 cancelled with run-1 -> Round 2 enters dispatching (same thread_id, run_id=NULL) ->
+        // late onRunTerminal(run-1, completed | interrupted) MUST return handled=false and leave Round 2 intact.
+        const roomStale = RoomId.make("room-r3-stale-terminal");
+        const orchStale: RoomOrchestrationPolicy = {
+          mode: "group_engine",
+          engineMode: "round_robin",
+          moderatorInstanceId: null,
+          maxTurnsPerRound: 2,
+        };
+        yield* insertTestRoom(sql, roomStale, orchStale);
+
+        const round2DispatchEntered = yield* Deferred.make<void>();
+        const round2DispatchRelease = yield* Deferred.make<void>();
+        let staleDispatchCount = 0;
+
+        const staleEngine = yield* makeRoomRoundEngine({
+          sql,
+          writeLock,
+          isolatedSessions: {
+            runIsolatedTurn: () => Effect.die("unused"),
+            stopSessionsForRoom: () => Effect.succeed([]),
+          },
+          callbacks: {
+            loadRoomContext: () =>
+              Effect.succeed({
+                roomName: "Stale Terminal Room",
+                archived: false,
+                paused: false,
+                epoch: 0,
+                routeGeneration: 0,
+                orchestration: orchStale,
+                activeMembers: [alpha],
+                mountedReadRoots: [],
+              }),
+            readRoundMessages: () => Effect.succeed([]),
+            dispatchSpeakerTurn: () =>
+              Effect.gen(function* () {
+                staleDispatchCount += 1;
+                if (staleDispatchCount === 1) {
+                  return { threadId: ThreadId.make("thread:alpha"), runId: "run-1" };
+                }
+                yield* Deferred.succeed(round2DispatchEntered, undefined);
+                yield* Deferred.await(round2DispatchRelease);
+                return { threadId: ThreadId.make("thread:alpha"), runId: "run-2" };
+              }),
+          },
+        });
+
+        const round1 = yield* staleEngine.startRound({
+          roomId: roomStale,
+          triggerUtteranceNumber: 1,
+          triggerMessageId: "hu-stale-1",
+          triggerAuthorName: "Alice",
+          triggerText: "Round 1",
+        });
+        assert.strictEqual(round1.status, "active");
+        yield* cancelRoomRoundsInTransaction(sql, {
+          roomId: roomStale,
+          stopReason: "room_stopped",
+          nowIso: "2026-03-01T00:01:00.000Z",
+        });
+
+        // Start Round 2 and hold it in status='dispatching' (run_id = NULL) while setting thread_id
+        // to simulate both byThreadNullRun and byDispatchingInstance fallback exposure.
+        const round2Fiber = yield* Effect.forkChild(
+          staleEngine.startRound({
+            roomId: roomStale,
+            triggerUtteranceNumber: 2,
+            triggerMessageId: "hu-stale-2",
+            triggerAuthorName: "Alice",
+            triggerText: "Round 2",
+          }),
+        );
+        yield* Deferred.await(round2DispatchEntered);
+
+        const activeRound2 = yield* staleEngine.getActiveRound(roomStale);
+        assert.isNotNull(activeRound2);
+        const round2TurnId = activeRound2!.turns[0]!.turnId;
+        yield* sql`
+          UPDATE room_round_turns SET thread_id = 'thread:alpha' WHERE turn_id = ${round2TurnId}
+        `;
+
+        // Late completed & interrupted run_terminal for run-1 MUST both return handled=false!
+        for (const staleStatus of ["completed", "interrupted"] as const) {
+          const staleRes = yield* staleEngine.onRunTerminal({
+            roomId: roomStale,
+            threadId: ThreadId.make("thread:alpha"),
+            runId: "run-1",
+            instanceId: alpha.instanceId,
+            status: staleStatus,
+          });
+          assert.isFalse(staleRes.handled, `stale run-1 (${staleStatus}) must be ignored`);
+          assert.isNull(staleRes.round);
+        }
+
+        const stillActiveRound2 = yield* readRoomRoundById(sql, activeRound2!.roundId);
+        assert.strictEqual(stillActiveRound2?.status, "active");
+        assert.strictEqual(stillActiveRound2?.turnsUsed, 0);
+        assert.strictEqual(stillActiveRound2?.turns[0]?.status, "dispatching");
+
+        yield* Deferred.succeed(round2DispatchRelease, undefined);
+        yield* Fiber.join(round2Fiber);
+
+        // Case 2: single-member round_robin (maxTurns=3): duplicate onRunTerminal(run-1) must NOT advance turn 2.
+        const roomDup = RoomId.make("room-r3-dup-terminal");
+        const orchDup: RoomOrchestrationPolicy = {
+          mode: "group_engine",
+          engineMode: "round_robin",
+          moderatorInstanceId: null,
+          maxTurnsPerRound: 3,
+        };
+        yield* insertTestRoom(sql, roomDup, orchDup);
+
+        const turn2DispatchEntered = yield* Deferred.make<void>();
+        const turn2DispatchRelease = yield* Deferred.make<void>();
+        let dupDispatchCount = 0;
+
+        const dupEngine = yield* makeRoomRoundEngine({
+          sql,
+          writeLock,
+          isolatedSessions: {
+            runIsolatedTurn: () => Effect.die("unused"),
+            stopSessionsForRoom: () => Effect.succeed([]),
+          },
+          callbacks: {
+            loadRoomContext: () =>
+              Effect.succeed({
+                roomName: "Dup Terminal Room",
+                archived: false,
+                paused: false,
+                epoch: 0,
+                routeGeneration: 0,
+                orchestration: orchDup,
+                activeMembers: [alpha],
+                mountedReadRoots: [],
+              }),
+            readRoundMessages: () => Effect.succeed([]),
+            dispatchSpeakerTurn: () =>
+              Effect.gen(function* () {
+                dupDispatchCount += 1;
+                if (dupDispatchCount === 1) {
+                  return { threadId: ThreadId.make("thread:alpha-dup"), runId: "run-dup-1" };
+                }
+                if (dupDispatchCount === 2) {
+                  yield* Deferred.succeed(turn2DispatchEntered, undefined);
+                  yield* Deferred.await(turn2DispatchRelease);
+                  return { threadId: ThreadId.make("thread:alpha-dup"), runId: "run-dup-2" };
+                }
+                return { threadId: ThreadId.make("thread:alpha-dup"), runId: "run-dup-3" };
+              }),
+          },
+        });
+
+        const dupRound = yield* dupEngine.startRound({
+          roomId: roomDup,
+          triggerUtteranceNumber: 1,
+          triggerMessageId: "hu-dup-1",
+          triggerAuthorName: "Alice",
+          triggerText: "Single member round robin",
+        });
+
+        // First completion of run-dup-1 advances to turn 2 (held in dispatching with run_id=NULL).
+        const firstTerminalFiber = yield* Effect.forkChild(
+          dupEngine.onRunTerminal({
+            roomId: roomDup,
+            threadId: ThreadId.make("thread:alpha-dup"),
+            runId: "run-dup-1",
+            instanceId: alpha.instanceId,
+            status: "completed",
+          }),
+        );
+        yield* Deferred.await(turn2DispatchEntered);
+
+        // Duplicate delivery of onRunTerminal(run-dup-1) while turn 2 is dispatching MUST NOT advance turn 2!
+        const dupRes = yield* dupEngine.onRunTerminal({
+          roomId: roomDup,
+          threadId: ThreadId.make("thread:alpha-dup"),
+          runId: "run-dup-1",
+          instanceId: alpha.instanceId,
+          status: "completed",
+        });
+        assert.isFalse(dupRes.handled);
+        assert.isNull(dupRes.round);
+
+        yield* Deferred.succeed(turn2DispatchRelease, undefined);
+        yield* Fiber.join(firstTerminalFiber);
+
+        const snapAfterDup = yield* readRoomRoundById(sql, dupRound.roundId);
+        assert.strictEqual(snapAfterDup?.status, "active");
+        assert.strictEqual(snapAfterDup?.turnsUsed, 1);
+        assert.strictEqual(dupDispatchCount, 2, "turn 3 must not be dispatched by duplicate run-1");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "late executeSpeakerAction failure does not fail an active round whose turn was already advanced by early onRunTerminal",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const writeLock = makeRoomWriteLock();
+        const alpha = makeMember("rmi:alpha", "Alpha", "2026-03-01T00:00:00.000Z");
+        const beta = makeMember("rmi:beta", "Beta", "2026-03-01T00:00:01.000Z");
+        const roomId = RoomId.make("room-r3-late-dispatch-fail");
+        const orch: RoomOrchestrationPolicy = {
+          mode: "group_engine",
+          engineMode: "round_robin",
+          moderatorInstanceId: null,
+          maxTurnsPerRound: 2,
+        };
+        yield* insertTestRoom(sql, roomId, orch);
+
+        const turn1DispatchEntered = yield* Deferred.make<void>();
+        const releaseTurn1Fail = yield* Deferred.make<void>();
+        let dispatchCount = 0;
+
+        const engine = yield* makeRoomRoundEngine({
+          sql,
+          writeLock,
+          isolatedSessions: {
+            runIsolatedTurn: () => Effect.die("unused"),
+            stopSessionsForRoom: () => Effect.succeed([]),
+          },
+          callbacks: {
+            loadRoomContext: () =>
+              Effect.succeed({
+                roomName: "Late Failure Room",
+                archived: false,
+                paused: false,
+                epoch: 0,
+                routeGeneration: 0,
+                orchestration: orch,
+                activeMembers: [alpha, beta],
+                mountedReadRoots: [],
+              }),
+            readRoundMessages: () => Effect.succeed([]),
+            dispatchSpeakerTurn: (input) =>
+              Effect.gen(function* () {
+                dispatchCount += 1;
+                if (dispatchCount === 1) {
+                  yield* Deferred.succeed(turn1DispatchEntered, undefined);
+                  yield* Deferred.await(releaseTurn1Fail);
+                  return yield* new RoomRoundError({
+                    code: "internal",
+                    message: "late dispatch transport error after run already completed",
+                  });
+                }
+                return { threadId: ThreadId.make(`thread:${input.instanceId}`), runId: "run-beta" };
+              }),
+          },
+        });
+
+        const startFiber = yield* Effect.forkChild(
+          engine.startRound({
+            roomId,
+            triggerUtteranceNumber: 1,
+            triggerMessageId: "hu-late-fail-1",
+            triggerAuthorName: "Alice",
+            triggerText: "Start",
+          }),
+        );
+        yield* Deferred.await(turn1DispatchEntered);
+
+        // Early onRunTerminal completes turn 1 and dispatches turn 2 (beta).
+        const earlyTerminal = yield* engine.onRunTerminal({
+          roomId,
+          threadId: ThreadId.make("thread:alpha"),
+          runId: "run-alpha-early",
+          instanceId: alpha.instanceId,
+          status: "completed",
+        });
+        assert.isTrue(earlyTerminal.handled);
+        assert.strictEqual(earlyTerminal.round?.status, "active");
+        assert.strictEqual(earlyTerminal.round?.turnsUsed, 1);
+
+        // Now turn 1's dispatch returns a late Failure -> MUST NOT mark the active round failed!
+        yield* Deferred.succeed(releaseTurn1Fail, undefined);
+        yield* Fiber.join(startFiber);
+
+        const activeRound = yield* engine.getActiveRound(roomId);
+        assert.isNotNull(activeRound);
+        assert.strictEqual(activeRound!.status, "active");
+        assert.strictEqual(activeRound!.turnsUsed, 1);
+        assert.strictEqual(activeRound!.turns[0]?.status, "completed");
+        assert.strictEqual(activeRound!.turns[1]?.status, "running");
       }).pipe(Effect.provide(testLayer)),
   );
 });

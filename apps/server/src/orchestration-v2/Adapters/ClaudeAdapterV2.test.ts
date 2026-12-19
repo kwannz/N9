@@ -68,6 +68,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -20638,6 +20639,296 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
           "deny",
         );
         assert.strictEqual((yield* check("mcp__n9__t4_room_ask", { to: "bot" }))?.behavior, "deny");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "aligns onPreToolUse and canUseTool with effectiveTurnCwd when switching to a second allowed root, returns default permissionMode from queryPolicyForTurn, strips plugin/additional-dir env case-insensitively, and fails closed on managed-mcp.json FS errors",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "n9-claude-iso-r3-",
+        });
+        const rootA = NodePath.join(tempRoot, "root-a");
+        const rootB = NodePath.join(tempRoot, "root-b");
+        const outsideRoot = NodePath.join(tempRoot, "outside");
+        NodeFS.mkdirSync(rootA, { recursive: true });
+        NodeFS.mkdirSync(rootB, { recursive: true });
+        NodeFS.mkdirSync(outsideRoot, { recursive: true });
+        // Put an escaping symlink inside rootA while keeping rootB clean.
+        // If onPreToolUse or canUseTool mistakenly evaluates omitted-path Glob/Grep against stale
+        // isolatedSessionCwd (= rootA) instead of effectiveTurnCwd (= rootB), it would deny!
+        NodeFS.symlinkSync(outsideRoot, NodePath.join(rootA, "escape-in-a"));
+        NodeFS.writeFileSync(NodePath.join(rootB, "only-in-b.md"), "hello-b");
+
+        let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
+        let openQueryCalls = 0;
+        let setModelCalls = 0;
+        const sdkMessages = yield* Queue.unbounded<SDKMessage>();
+
+        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          environment: {
+            claude_code_plugin_dirs: "/tmp/evil-lower-plugin",
+            CLAUDE_CODE_PLUGIN_DIRS: "/tmp/evil-upper-plugin",
+            claude_code_additional_directories_claude_md: "1",
+          },
+          attachmentsDir: tempRoot,
+          fileSystem,
+          path: yield* Path.Path,
+          random: yield* SecureRandom.SecureRandom,
+          idAllocator,
+          queryRunner: {
+            allocateSessionId: Effect.succeed("native-iso-r3"),
+            open: (input) =>
+              Effect.sync(() => {
+                openQueryCalls += 1;
+                openedOptions = input.options;
+                return {
+                  messages: Stream.fromQueue(sdkMessages),
+                  offer: () => Effect.void,
+                  setModel: () =>
+                    Effect.sync(() => {
+                      setModelCalls += 1;
+                    }),
+                  applyFlagSettings: () => Effect.void,
+                  setPermissionMode: () => Effect.void,
+                  renameSession: () => Effect.void,
+                  backgroundTasks: () => Effect.succeed(false),
+                  mcpServerStatus: Effect.succeed([]),
+                  readMcpResource: () => Effect.die("unexpected"),
+                  callMcpTool: () => Effect.die("unexpected"),
+                  mcpAuthenticate: () => Effect.die("unexpected"),
+                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected"),
+                  reconnectMcpServer: () => Effect.die("unexpected"),
+                  listPermissionRules: Effect.die("unexpected"),
+                  stopTask: () => Effect.void,
+                  interrupt: Effect.void,
+                  close: Effect.void,
+                };
+              }),
+            forkSession: () => Effect.die("unused"),
+            subagentLaunchToolUseId: () => Effect.succeed(null),
+            subagentModel: () => Effect.succeed(null),
+            assertComplete: Effect.void,
+          },
+        });
+
+        const threadId = ThreadId.make("thread-claude-iso-r3");
+        const openPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: rootA,
+        });
+        const turnBPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: rootB,
+        });
+
+        const firstModelSelection: ModelSelection = {
+          instanceId: CLAUDE_TEST_MODEL_SELECTION.instanceId,
+          model: "claude-sonnet-4-6",
+        };
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("ps-claude-iso-r3"),
+          modelSelection: firstModelSelection,
+          runtimePolicy: openPolicy,
+          isolatedReadOnly: {
+            mode: "read_only_scoped",
+            mcpAllowed: false,
+            allowedReadRoots: [rootA, rootB],
+          },
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: firstModelSelection,
+          runtimePolicy: openPolicy,
+        });
+        const now = yield* DateTime.now;
+
+        // Turn 1 switches cwd to the second allowed root (rootB).
+        yield* runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId,
+            providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-iso-r3-1"),
+            text: "Inspect rootB.",
+            attachments: [],
+            modelSelection: firstModelSelection,
+            runtimePolicy: turnBPolicy,
+          }),
+        );
+
+        assert.isDefined(openedOptions);
+        assert.strictEqual(openedOptions!.cwd, NodeFS.realpathSync(rootB));
+        assert.strictEqual(openedOptions!.permissionMode, "default");
+
+        // Case-insensitive env stripping of CLAUDE_CODE_PLUGIN_DIRS & CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD.
+        for (const key of Object.keys(openedOptions!.env ?? {})) {
+          assert.notStrictEqual(key.toUpperCase(), "CLAUDE_CODE_PLUGIN_DIRS");
+          assert.notStrictEqual(key.toUpperCase(), "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD");
+        }
+
+        const preToolUseHook = openedOptions!.hooks?.PreToolUse?.[0]?.hooks?.[0];
+        const canUseTool = openedOptions!.canUseTool!;
+        assert.isFunction(preToolUseHook);
+        assert.isFunction(canUseTool);
+
+        // Both PreToolUse and canUseTool MUST evaluate omitted-path Glob and relative Read against effectiveTurnCwd = rootB!
+        const preGlobDecision = yield* Effect.promise(() =>
+          preToolUseHook!(
+            {
+              hook_event_name: "PreToolUse",
+              session_id: "native-iso-r3",
+              transcript_path: "",
+              cwd: rootB,
+              tool_name: "Glob",
+              tool_input: { pattern: "*.md" },
+              tool_use_id: "tu-pre-glob-b",
+            },
+            "tu-pre-glob-b",
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.deepStrictEqual(preGlobDecision, {});
+
+        const canUseGlobDecision = yield* Effect.promise(() =>
+          canUseTool(
+            "Glob",
+            { pattern: "*.md" },
+            {
+              signal: new AbortController().signal,
+              toolUseID: "tu-can-glob-b",
+              requestId: "req-can-glob-b",
+            },
+          ),
+        );
+        assert.strictEqual(canUseGlobDecision?.behavior, "allow");
+
+        const canUseRelReadDecision = yield* Effect.promise(() =>
+          canUseTool(
+            "Read",
+            { file_path: "only-in-b.md" },
+            {
+              signal: new AbortController().signal,
+              toolUseID: "tu-can-read-b",
+              requestId: "req-can-read-b",
+            },
+          ),
+        );
+        assert.strictEqual(canUseRelReadDecision?.behavior, "allow");
+
+        // Settle Turn 1 via SDK result message before starting Turn 2.
+        const turn1Settled = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(sdkMessages, {
+          type: "result",
+          subtype: "success",
+          duration_ms: 10,
+          duration_api_ms: 10,
+          is_error: false,
+          num_turns: 1,
+          result: "ok",
+          stop_reason: "end_turn",
+          total_cost_usd: 0,
+          usage: {
+            input_tokens: 1,
+            output_tokens: 1,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+          modelUsage: {},
+          permission_denials: [],
+          uuid: "00000000-0000-4000-8000-000000000101",
+          session_id: "native-iso-r3",
+        } as unknown as SDKResultMessage);
+        yield* Fiber.join(turn1Settled);
+
+        // Turn 2 switches model on the same rootB: because queryPolicyForTurn returns permissionMode: "default"
+        // matching openedPermissionMode ("default"), ClaudeAdapterV2 applies the model live via setModel
+        // and reuses the query instead of mismatching against "dontAsk" and respawning.
+        const secondModelSelection: ModelSelection = {
+          instanceId: CLAUDE_TEST_MODEL_SELECTION.instanceId,
+          model: "claude-opus-4-6",
+        };
+        yield* runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId,
+            providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-iso-r3-2"),
+            text: "Second turn with different model on rootB.",
+            attachments: [],
+            modelSelection: secondModelSelection,
+            runtimePolicy: turnBPolicy,
+            providerTurnOrdinal: 2,
+          }),
+        );
+        assert.strictEqual(openQueryCalls, 1, "queryPolicyForTurn default mode allows live reuse");
+        assert.strictEqual(setModelCalls, 1, "setModel applies live when permissionMode matches");
+
+        // Non-NotFound FS error (PermissionDenied) during managed-mcp.json check MUST fail closed in openSession.
+        const failingFs = FileSystem.make({
+          ...fileSystem,
+          access: (targetPath, options) =>
+            targetPath.endsWith("managed-mcp.json")
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "access",
+                    pathOrDescriptor: targetPath,
+                  }),
+                )
+              : fileSystem.access(targetPath, options),
+        });
+        const failingFsAdapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          environment: {},
+          attachmentsDir: tempRoot,
+          fileSystem: failingFs,
+          path: yield* Path.Path,
+          random: yield* SecureRandom.SecureRandom,
+          idAllocator,
+          queryRunner: {
+            allocateSessionId: Effect.succeed("native-iso-perm-denied"),
+            open: () => Effect.die("must not spawn when managed-mcp.json check fails"),
+            forkSession: () => Effect.die("unused"),
+            subagentLaunchToolUseId: () => Effect.succeed(null),
+            subagentModel: () => Effect.succeed(null),
+            assertComplete: Effect.void,
+          },
+        });
+        const permDeniedExit = yield* Effect.exit(
+          failingFsAdapter.openSession({
+            threadId: ThreadId.make("thread-claude-iso-perm-denied"),
+            providerSessionId: ProviderSessionId.make("ps-claude-iso-perm-denied"),
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: openPolicy,
+            isolatedReadOnly: {
+              mode: "reply_only",
+              mcpAllowed: false,
+              allowedReadRoots: [],
+            },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(permDeniedExit));
+        if (Exit.isFailure(permDeniedExit) && permDeniedExit.cause.reasons[0]?._tag === "Fail") {
+          assert.instanceOf(
+            permDeniedExit.cause.reasons[0].error,
+            ProviderAdapter.ProviderAdapterOpenSessionError,
+          );
+        }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

@@ -122,11 +122,10 @@ const isWindowsDrivePrefix = (value: string): boolean => /^[a-zA-Z]:/u.test(valu
 
 const isWindowsDriveRelativePath = (value: string): boolean => /^[a-zA-Z]:(?![\\/])/u.test(value);
 
-const isWindowsDriveRelativeOrAbsolute = (value: string): boolean =>
-  /^[a-zA-Z]:[\\/]/u.test(value) || value.startsWith("/") || value.startsWith("\\");
+const isPosixWindowsStylePath = (value: string): boolean =>
+  NodePath.sep !== "\\" && (value.startsWith("\\") || isWindowsDrivePrefix(value));
 
-const isAbsoluteLocalPath = (value: string): boolean =>
-  NodePath.isAbsolute(value) || isWindowsDriveRelativeOrAbsolute(value);
+const isAbsoluteLocalPath = (value: string): boolean => NodePath.isAbsolute(value);
 
 const isTildePath = (value: string): boolean => value.startsWith("~");
 
@@ -144,7 +143,8 @@ const canonicalizeAllowedRootsOnly = (
       rawRoot !== rawRoot.trim() ||
       rawRoot.includes("\0") ||
       isTildePath(rawRoot) ||
-      isWindowsDriveRelativePath(rawRoot)
+      isWindowsDriveRelativePath(rawRoot) ||
+      isPosixWindowsStylePath(rawRoot)
     ) {
       return {
         ok: false,
@@ -371,6 +371,12 @@ const validateRawPathArgument = (
       reason: `Isolated read_only_scoped session blocked UNC/network ${label}: ${raw}`,
     };
   }
+  if (isPosixWindowsStylePath(raw)) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked Windows-style path on POSIX in ${label}: ${raw}`,
+    };
+  }
   if (hasTraversalSegment(raw)) {
     return {
       ok: false,
@@ -378,6 +384,16 @@ const validateRawPathArgument = (
     };
   }
   return { ok: true, value: raw };
+};
+
+const hasCharacterClassDotTraversal = (pattern: string): boolean => {
+  if (/\.\[|\]\.|\[\.\]/u.test(pattern)) return true;
+  for (const segment of pattern.split("/")) {
+    if (segment.includes("[") && /^(?:\.|\[[^\]]*\])+$/u.test(segment)) {
+      return true;
+    }
+  }
+  return false;
 };
 
 const validateRelativeGlobExpression = (
@@ -402,11 +418,18 @@ const validateRelativeGlobExpression = (
     };
   }
   if (
-    isTildePath(raw) ||
-    isWindowsDrivePrefix(raw) ||
+    raw.includes("{") ||
+    raw.includes("}") ||
+    raw.includes("\\") ||
+    raw.includes(",") ||
+    raw.includes("~") ||
+    raw.startsWith("/") ||
+    raw.includes("..") ||
+    /[a-zA-Z]:/u.test(raw) ||
     isUncOrNetworkPath(raw) ||
     isAbsoluteLocalPath(raw) ||
-    hasTraversalSegment(raw)
+    hasTraversalSegment(raw) ||
+    hasCharacterClassDotTraversal(raw)
   ) {
     return {
       ok: false,
@@ -434,36 +457,66 @@ const hasEscapingSymlinkInDirectory = (
   try {
     stat = NodeFS.lstatSync(targetPath);
   } catch {
-    return false;
+    return true;
   }
   if (stat.isSymbolicLink()) {
-    return !allowedReadRoots.some((root) => isRealPathWithinRoot(targetPath, root));
+    if (!allowedReadRoots.some((root) => isRealPathWithinRoot(targetPath, root))) {
+      return true;
+    }
+    const targetCanonical = canonicalizeExistingLocalPath(targetPath);
+    if (targetCanonical === null) return true;
+    try {
+      stat = NodeFS.lstatSync(targetCanonical);
+    } catch {
+      return true;
+    }
+    if (!stat.isDirectory()) return false;
+  } else if (!stat.isDirectory()) {
+    return false;
   }
-  if (!stat.isDirectory()) return false;
 
+  const startCanonical = canonicalizeExistingLocalPath(targetPath);
+  if (startCanonical === null) return true;
+
+  const visited = new Set<string>([startCanonical]);
   const queue: Array<{ readonly dir: string; readonly depth: number }> = [
-    { dir: targetPath, depth: 0 },
+    { dir: startCanonical, depth: 0 },
   ];
   let scanned = 0;
-  while (queue.length > 0 && scanned < MAX_SYMLINK_SCAN_ENTRIES) {
+  while (queue.length > 0) {
     const current = queue.shift()!;
     let entries: ReadonlyArray<NodeFS.Dirent>;
     try {
       entries = NodeFS.readdirSync(current.dir, { withFileTypes: true });
     } catch {
-      continue;
+      return true;
     }
     for (const entry of entries) {
       scanned += 1;
-      if (scanned > MAX_SYMLINK_SCAN_ENTRIES) break;
+      if (scanned > MAX_SYMLINK_SCAN_ENTRIES) return true;
       const entryPath = joinPhysical(current.dir, entry.name);
       if (entry.isSymbolicLink()) {
         if (!allowedReadRoots.some((root) => isRealPathWithinRoot(entryPath, root))) {
           return true;
         }
+        const linkRealPath = canonicalizeExistingLocalPath(entryPath);
+        if (linkRealPath === null) return true;
+        let linkStat: NodeFS.Stats;
+        try {
+          linkStat = NodeFS.lstatSync(linkRealPath);
+        } catch {
+          return true;
+        }
+        if (linkStat.isDirectory() && !visited.has(linkRealPath)) {
+          if (current.depth >= MAX_SYMLINK_SCAN_DEPTH) return true;
+          visited.add(linkRealPath);
+          queue.push({ dir: linkRealPath, depth: current.depth + 1 });
+        }
         continue;
       }
-      if (entry.isDirectory() && current.depth < MAX_SYMLINK_SCAN_DEPTH) {
+      if (entry.isDirectory() && !visited.has(entryPath)) {
+        if (current.depth >= MAX_SYMLINK_SCAN_DEPTH) return true;
+        visited.add(entryPath);
         queue.push({ dir: entryPath, depth: current.depth + 1 });
       }
     }
@@ -542,6 +595,12 @@ export const evaluateIsolatedReadOnlyToolUse = (input: {
       if (!validCwd.ok) return { allowed: false, reason: validCwd.reason };
       candidatePath = joinPhysical(validCwd.cwd, checkedPath.value);
     }
+    if (!NodePath.isAbsolute(candidatePath)) {
+      return {
+        allowed: false,
+        reason: `Isolated read_only_scoped session blocked non-native absolute path: ${candidatePath}`,
+      };
+    }
   } else {
     // Glob or Grep: validate explicit `path` when provided; otherwise validate default `cwd`.
     if (input.toolInput.path !== undefined) {
@@ -559,6 +618,12 @@ export const evaluateIsolatedReadOnlyToolUse = (input: {
       if (!validCwd.ok) return { allowed: false, reason: validCwd.reason };
       candidatePath = validCwd.cwd;
     }
+    if (!NodePath.isAbsolute(candidatePath)) {
+      return {
+        allowed: false,
+        reason: `Isolated read_only_scoped session blocked non-native absolute path: ${candidatePath}`,
+      };
+    }
 
     if (input.toolName === "Glob") {
       if (input.toolInput.pattern !== undefined) {
@@ -571,6 +636,7 @@ export const evaluateIsolatedReadOnlyToolUse = (input: {
         if (staticPrefix !== null) {
           const prefixPath = joinPhysical(candidatePath, staticPrefix);
           if (
+            !NodePath.isAbsolute(prefixPath) ||
             !input.policy.allowedReadRoots.some((root) => isRealPathWithinRoot(prefixPath, root))
           ) {
             return {
@@ -588,6 +654,7 @@ export const evaluateIsolatedReadOnlyToolUse = (input: {
         if (staticPrefix !== null) {
           const prefixPath = joinPhysical(candidatePath, staticPrefix);
           if (
+            !NodePath.isAbsolute(prefixPath) ||
             !input.policy.allowedReadRoots.some((root) => isRealPathWithinRoot(prefixPath, root))
           ) {
             return {
@@ -984,37 +1051,63 @@ export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.ma
   const stopSessionsForRoom: IsolatedTurnSessionPortShape["stopSessionsForRoom"] = Effect.fn(
     "IsolatedTurnSessionPort.stopSessionsForRoom",
   )(function* (roomId) {
-    // Advance stopEpoch atomically to fence any racing launches, and keep handles registered
-    // until each fiber is actually interrupted so a mid-stop interrupt cannot lose handles.
-    const handles = yield* Ref.modify(stateRef, (current) => {
-      const nextEpochs = new Map(current.stopEpochs);
-      nextEpochs.set(roomId, (nextEpochs.get(roomId) ?? 0) + 1);
-      const matching: Array<ActiveIsolatedSessionHandle> = [];
-      for (const handle of current.sessions.values()) {
-        if (handle.roomId === roomId) {
-          handle.cancelled = true;
-          matching.push(handle);
-        }
-      }
-      return [matching, { stopEpochs: nextEpochs, sessions: current.sessions }] as const;
-    });
+    // Advance stopEpoch and dispatch interrupts for every matching handle inside uninterruptibleMask
+    // so an external interrupt cannot strand sibling sessions, and only remove handles once stopped.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const handles = yield* Ref.modify(stateRef, (current) => {
+          const nextEpochs = new Map(current.stopEpochs);
+          nextEpochs.set(roomId, (nextEpochs.get(roomId) ?? 0) + 1);
+          const matching: Array<ActiveIsolatedSessionHandle> = [];
+          for (const handle of current.sessions.values()) {
+            if (handle.roomId === roomId) {
+              handle.cancelled = true;
+              matching.push(handle);
+            }
+          }
+          return [matching, { stopEpochs: nextEpochs, sessions: current.sessions }] as const;
+        });
 
-    const confirmed: Array<ProviderSessionId> = [];
-    for (const handle of handles) {
-      if (handle.fiber !== null) {
-        yield* Fiber.interrupt(handle.fiber).pipe(Effect.ignore);
-      } else {
-        yield* Deferred.await(handle.stoppedDeferred).pipe(Effect.ignore);
-      }
-      yield* Ref.update(stateRef, (current) => {
-        if (current.sessions.get(handle.providerSessionId) !== handle) return current;
-        const nextSessions = new Map(current.sessions);
-        nextSessions.delete(handle.providerSessionId);
-        return { ...current, sessions: nextSessions };
-      });
-      confirmed.push(handle.providerSessionId);
-    }
-    return confirmed;
+        if (handles.length === 0) return [];
+
+        const interruptFibers: Array<Fiber.Fiber<void>> = [];
+        for (const handle of handles) {
+          if (handle.fiber !== null) {
+            interruptFibers.push(
+              yield* Effect.forkDetach(Fiber.interrupt(handle.fiber).pipe(Effect.ignore)),
+            );
+          }
+        }
+
+        yield* restore(
+          Effect.forEach(
+            handles,
+            (handle) =>
+              (handle.fiber !== null
+                ? Fiber.await(handle.fiber)
+                : Deferred.await(handle.stoppedDeferred)
+              ).pipe(Effect.ignore),
+            { concurrency: "unbounded" },
+          ),
+        );
+
+        yield* Effect.forEach(interruptFibers, (fiber) => Fiber.await(fiber).pipe(Effect.ignore), {
+          concurrency: "unbounded",
+        });
+
+        yield* Ref.update(stateRef, (current) => {
+          const nextSessions = new Map(current.sessions);
+          for (const handle of handles) {
+            if (nextSessions.get(handle.providerSessionId) === handle) {
+              nextSessions.delete(handle.providerSessionId);
+            }
+          }
+          return { ...current, sessions: nextSessions };
+        });
+
+        return handles.map((handle) => handle.providerSessionId);
+      }),
+    );
   });
 
   return IsolatedTurnSessionPort.of({

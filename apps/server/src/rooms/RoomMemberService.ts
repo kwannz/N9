@@ -164,7 +164,7 @@ export const decodePersistedStopFences = (raw: unknown): ReadonlyArray<ThreadSto
   );
 };
 
-export const decodePersistedStopIsolatedSessions = (raw: unknown): boolean => {
+const decodePersistedStopIsolatedSessions = (raw: unknown): boolean => {
   if (typeof raw !== "object" || raw === null) return false;
   const rec = raw as {
     readonly stopIsolatedSessions?: unknown;
@@ -173,6 +173,53 @@ export const decodePersistedStopIsolatedSessions = (raw: unknown): boolean => {
   if (rec.stopIsolatedSessions === true) return true;
   return Array.isArray(rec.cancelledRoundIds) && rec.cancelledRoundIds.length > 0;
 };
+
+const decodePersistedRouteGeneration = (raw: unknown): number | null => {
+  if (typeof raw !== "object" || raw === null) return null;
+  const value = (raw as { readonly routeGeneration?: unknown }).routeGeneration;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+};
+
+const decodePersistedCancelledRoundIds = (raw: unknown): ReadonlyArray<string> => {
+  if (typeof raw !== "object" || raw === null) return [];
+  const ids = (raw as { readonly cancelledRoundIds?: unknown }).cancelledRoundIds;
+  if (!Array.isArray(ids)) return [];
+  return ids.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+};
+
+export const shouldReplayStopIsolatedSessions = Effect.fn(
+  "RoomMemberService.shouldReplayStopIsolatedSessions",
+)(function* (
+  sql: SqlClient.SqlClient,
+  roomId: RoomId,
+  persistedPostCommit: unknown,
+): Effect.fn.Return<boolean> {
+  if (!decodePersistedStopIsolatedSessions(persistedPostCommit)) return false;
+  const recordedGeneration = decodePersistedRouteGeneration(persistedPostCommit);
+  if (recordedGeneration !== null) {
+    const roomRows = yield* sql<{ readonly route_generation: number }>`
+      SELECT route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => []));
+    const currentGeneration = roomRows[0]?.route_generation;
+    if (currentGeneration !== undefined && currentGeneration <= recordedGeneration) {
+      return true;
+    }
+  }
+  const cancelledRoundIds = decodePersistedCancelledRoundIds(persistedPostCommit);
+  if (cancelledRoundIds.length > 0) {
+    const openTargetRounds = yield* sql<{ readonly round_id: string }>`
+      SELECT round_id FROM room_rounds
+      WHERE room_id = ${roomId}
+        AND round_id IN ${sql.in(cancelledRoundIds)}
+        AND status IN ('active', 'needs_user')
+      LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => []));
+    if (openTargetRounds.length > 0) {
+      return true;
+    }
+  }
+  return recordedGeneration === null && cancelledRoundIds.length === 0;
+});
 
 const encodePersistedClampSpec = (
   spec: {
@@ -1059,10 +1106,14 @@ const makeRoomMemberService = Effect.gen(function* () {
           } | null;
           stopFences: Array<ThreadStopFence>;
           stopIsolatedSessions: boolean;
+          cancelledRoundIds: Array<string>;
+          routeGeneration: number | null;
         } = {
           clampSpec: null,
           stopFences: [],
           stopIsolatedSessions: false,
+          cancelledRoundIds: [],
+          routeGeneration: null,
         };
         const {
           value: instance,
@@ -1087,6 +1138,8 @@ const makeRoomMemberService = Effect.gen(function* () {
                 stopFences: postCommit.stopFences,
                 clampSpec: encodePersistedClampSpec(postCommit.clampSpec),
                 stopIsolatedSessions: postCommit.stopIsolatedSessions,
+                cancelledRoundIds: postCommit.cancelledRoundIds,
+                routeGeneration: postCommit.routeGeneration,
               }),
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
@@ -1178,6 +1231,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                       }).pipe(Effect.mapError(mapSqlError));
                       if (cancelledRounds.cancelledRoundIds.length > 0) {
                         postCommit.stopIsolatedSessions = true;
+                        postCommit.cancelledRoundIds.push(...cancelledRounds.cancelledRoundIds);
                       }
                       for (const tid of cancelledRounds.affectedThreadIds) {
                         if (!tid.startsWith("pending:")) narrowedThreadIds.add(tid);
@@ -1268,6 +1322,16 @@ const makeRoomMemberService = Effect.gen(function* () {
                     WHERE room_id = ${input.roomId}
                   `.pipe(Effect.mapError(mapSqlError));
 
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  postCommit.routeGeneration = roomStateRows[0]?.route_generation ?? null;
+
                   const effective = resolveEffectiveMemberConfig(
                     current.baseline,
                     nextOverrides,
@@ -1324,14 +1388,6 @@ const makeRoomMemberService = Effect.gen(function* () {
                     }
                   }
                   if (narrowedThreadIds.size > 0) {
-                    const roomStateRows = yield* sql<{
-                      readonly epoch: number;
-                      readonly route_generation: number;
-                    }>`
-                      SELECT epoch, route_generation FROM rooms
-                      WHERE room_id = ${input.roomId}
-                      LIMIT 1
-                    `.pipe(Effect.orElseSucceed(() => []));
                     const fences = yield* captureMemberThreadFences(
                       input.roomId,
                       roomStateRows[0]?.epoch ?? 0,
@@ -1366,7 +1422,7 @@ const makeRoomMemberService = Effect.gen(function* () {
           ? decodePersistedClampSpec(persistedPostCommit)
           : postCommit.clampSpec;
         const shouldStopIsolatedSessions = replayed
-          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
           : postCommit.stopIsolatedSessions;
         let currentInstance = instance;
         let effectiveNow: ReturnType<typeof resolveEffectiveMemberConfig>;
@@ -1785,6 +1841,7 @@ const makeRoomMemberService = Effect.gen(function* () {
         let threadsToStop: Array<string> = [];
         let stopFences: Array<ThreadStopFence> = [];
         let cancelledRoundIds: ReadonlyArray<string> = [];
+        let committedRouteGeneration: number | null = null;
         const {
           value: result,
           replayed,
@@ -1804,6 +1861,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 stopFences,
                 stopIsolatedSessions: cancelledRoundIds.length > 0,
                 cancelledRoundIds,
+                routeGeneration: committedRouteGeneration,
               }),
               run: Effect.gen(function* () {
                 const current = yield* loadInstance(input.roomId, input.instanceId);
@@ -1929,6 +1987,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   WHERE room_id = ${input.roomId}
                   LIMIT 1
                 `.pipe(Effect.orElseSucceed(() => []));
+                committedRouteGeneration = roomStateRows[0]?.route_generation ?? null;
                 stopFences = yield* captureMemberThreadFences(
                   input.roomId,
                   roomStateRows[0]?.epoch ?? 0,
@@ -1947,7 +2006,7 @@ const makeRoomMemberService = Effect.gen(function* () {
           ? decodePersistedStopFences(persistedPostCommit)
           : stopFences;
         const shouldStopIsolatedSessions = replayed
-          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
           : cancelledRoundIds.length > 0;
         const confirmedIsolatedSessions =
           shouldStopIsolatedSessions && Option.isSome(maybeIsolatedSessions)
