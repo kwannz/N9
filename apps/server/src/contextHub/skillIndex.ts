@@ -939,11 +939,6 @@ const normalizedPathForComparison = (value: string | null): string | null =>
     ? null
     : normalizeConfiguredPath(value);
 
-const rawPathMatchesConfig = (rawRoot: string, rawDir: string, candidate: string): boolean =>
-  [rawRoot, rawDir, resolveConfiguredLexically(rawRoot), resolveConfiguredLexically(rawDir)].some(
-    (value) => normalizedPathForComparison(value) === candidate,
-  );
-
 const sourceConfigKey = (configuredRootDir: string, configuredDirectory: string): string =>
   `${normalizeConfiguredPath(configuredRootDir)}\0${normalizeConfiguredPath(configuredDirectory)}`;
 
@@ -954,6 +949,107 @@ const physicalSourcePath = (value: string): string => {
   if (isDriveRelativeConfiguredPath(value)) return `denied:${value}`;
   const resolution = resolveLocalPathForScan(value);
   return resolution.kind === "denied" ? `denied:${value}` : resolution.path;
+};
+
+const rawDirIdentityMatches = (
+  rawDir: string,
+  candidate: string,
+  sourceDirectories: ReadonlyArray<string | null> = [],
+): boolean => {
+  const target = normalizedPathForComparison(candidate);
+  if (target === null) return false;
+  for (const directory of [
+    rawDir,
+    resolveConfiguredLexically(rawDir),
+    physicalSourcePath(rawDir),
+    ...sourceDirectories,
+  ]) {
+    if (normalizedPathForComparison(directory) === target) return true;
+  }
+  return false;
+};
+
+const sourceDirectoriesForRawOrigin = (
+  source: SkillRefreshSource,
+): ReadonlyArray<string | null> => [
+  source.payload.directory,
+  source.canonicalDirectory,
+  source.physicalDirectory,
+];
+
+const rawOriginMatchesSource = (source: SkillRefreshSource, rawOrigin: string): boolean =>
+  rawDirIdentityMatches(
+    source.payload.configuredDirectory,
+    rawOrigin,
+    sourceDirectoriesForRawOrigin(source),
+  );
+
+const configDirectoryIdentities = (
+  configuredDirectory: string,
+  physicalDirectories: Iterable<string>,
+  extraDirectories: ReadonlyArray<string | null> = [],
+): Set<string> => {
+  const identities = new Set<string>();
+  const add = (value: string | null): void => {
+    const normalized = normalizedPathForComparison(value);
+    if (normalized !== null) identities.add(normalized);
+  };
+  if (normalizedPathForComparison(configuredDirectory) !== null) {
+    add(configuredDirectory);
+    add(resolveConfiguredLexically(configuredDirectory));
+    add(physicalSourcePath(configuredDirectory));
+  }
+  for (const directory of physicalDirectories) add(directory);
+  for (const directory of extraDirectories) add(directory);
+  return identities;
+};
+
+const rawConfigIdentitiesCache = new WeakMap<SkillRefreshGroup, Map<string, Set<string>>>();
+
+const rawConfigIdentitiesFor = (
+  group: SkillRefreshGroup,
+  historyByConfig: SkillSourceHistoryMap,
+): Map<string, Set<string>> => {
+  const cached = rawConfigIdentitiesCache.get(group);
+  if (cached !== undefined) return cached;
+  const identitiesByConfig = new Map<string, Set<string>>();
+  const add = (configKey: string, identities: Set<string>): void => {
+    const existing = identitiesByConfig.get(configKey);
+    if (existing === undefined) {
+      identitiesByConfig.set(configKey, identities);
+      return;
+    }
+    for (const identity of identities) existing.add(identity);
+  };
+  for (const [configKey, entry] of historyByConfig) {
+    add(configKey, configDirectoryIdentities(entry.configuredDirectory, entry.physicalDirectories));
+  }
+  for (const sourceInfo of group.sources) {
+    add(
+      sourceConfigKeyForSource(sourceInfo),
+      configDirectoryIdentities(
+        sourceInfo.payload.configuredDirectory,
+        [],
+        sourceDirectoriesForRawOrigin(sourceInfo),
+      ),
+    );
+  }
+  rawConfigIdentitiesCache.set(group, identitiesByConfig);
+  return identitiesByConfig;
+};
+
+const rawOriginOwnerKeys = (
+  group: SkillRefreshGroup,
+  historyByConfig: SkillSourceHistoryMap,
+  rawOrigin: string,
+): Set<string> => {
+  const owners = new Set<string>();
+  const target = normalizedPathForComparison(rawOrigin);
+  if (target === null) return owners;
+  for (const [configKey, identities] of rawConfigIdentitiesFor(group, historyByConfig)) {
+    if (identities.has(target)) owners.add(configKey);
+  }
+  return owners;
 };
 
 const isFailureProtected = (state: SkillScanOriginState, sourcePath: string): boolean =>
@@ -1168,6 +1264,66 @@ const sourceCoversLegacyRow = (
   return [...directories].some((directory) => isPathAtOrInsideDirectory(sourcePath, directory));
 };
 
+const nullOriginOwnerKeys = (
+  group: SkillRefreshGroup,
+  historyByConfig: SkillSourceHistoryMap,
+  sourcePath: string,
+): Set<string> => {
+  const owners = new Set<string>();
+  const matches = (
+    configuredDirectory: string,
+    physicalRootDirs: Iterable<string | null>,
+    physicalDirectories: Iterable<string | null>,
+    extraDirectories: ReadonlyArray<string | null>,
+  ): boolean =>
+    [configuredDirectory, ...physicalRootDirs, ...physicalDirectories, ...extraDirectories].some(
+      (directory) => {
+        const normalized = normalizedPathForComparison(directory);
+        return normalized !== null && isPathAtOrInsideDirectory(sourcePath, normalized);
+      },
+    );
+  for (const [configKey, entry] of historyByConfig) {
+    if (
+      matches(entry.configuredDirectory, entry.physicalRootDirs, entry.physicalDirectories, [
+        entry.configuredRootDir,
+      ])
+    ) {
+      owners.add(configKey);
+    }
+  }
+  for (const sourceInfo of group.sources) {
+    if (
+      matches(
+        sourceInfo.payload.configuredDirectory,
+        [sourceInfo.payload.allowedRoot, sourceInfo.payload.rootDir],
+        [sourceInfo.payload.directory, sourceInfo.canonicalDirectory, sourceInfo.physicalDirectory],
+        [sourceInfo.payload.configuredRootDir],
+      )
+    ) {
+      owners.add(sourceConfigKeyForSource(sourceInfo));
+    }
+  }
+  return owners;
+};
+
+const rawOriginBelongsToObservedSource = (
+  group: SkillRefreshGroup,
+  historyByConfig: SkillSourceHistoryMap,
+  source: SkillRefreshSource,
+  rawOrigin: string,
+  sourcePath: string,
+): boolean => {
+  const ownConfigKey = sourceConfigKeyForSource(source);
+  const owners = rawOriginOwnerKeys(group, historyByConfig, rawOrigin);
+  if (owners.size !== 1 || !owners.has(ownConfigKey)) return false;
+  if (rawOriginMatchesSource(source, rawOrigin)) return true;
+  const candidate = normalizedPathForComparison(rawOrigin);
+  if (candidate === null || !isPathAtOrInsideDirectory(sourcePath, candidate)) return false;
+  const historyContext = historyContextForRow(historyByConfig, source, sourcePath);
+  if (historyContext.ambiguous) return false;
+  return historyContext.history?.physicalDirectories.has(candidate) === true;
+};
+
 const observedSourceOwnsRow = (
   group: SkillRefreshGroup,
   observedByConfig: SkillSourceObservedMap,
@@ -1189,19 +1345,10 @@ const observedSourceOwnsRow = (
     );
   }
   if (rawOrigin !== null) {
-    const candidate = normalizedPathForComparison(rawOrigin);
-    if (candidate === null) return false;
-    return rawPathMatchesConfig(
-      source.payload.configuredRootDir,
-      source.payload.configuredDirectory,
-      candidate,
-    );
+    return rawOriginBelongsToObservedSource(group, historyByConfig, source, rawOrigin, sourcePath);
   }
-  const ownConfigKey = sourceConfigKeyForSource(source);
-  for (const [configKey, observedPaths] of observedByConfig) {
-    if (configKey !== ownConfigKey && observedPaths.has(sourcePath)) return false;
-  }
-  return true;
+  const owners = nullOriginOwnerKeys(group, historyByConfig, sourcePath);
+  return owners.size === 1 && owners.has(sourceConfigKeyForSource(source));
 };
 
 const evaluateObservedRow = (
@@ -1248,12 +1395,12 @@ const sourceRowOriginBelongsToConfig = (
   rawRoot: string,
   rawDir: string,
   rawOrigin: string | null,
+  sourceDirectories: ReadonlyArray<string | null> = [],
 ): boolean => {
   if (rawOrigin === null) return false;
   const parsed = parseSourceIdentity(rawOrigin);
   if (parsed === null) {
-    const candidate = normalizedPathForComparison(rawOrigin);
-    return candidate !== null && rawPathMatchesConfig(rawRoot, rawDir, candidate);
+    return rawDirIdentityMatches(rawDir, rawOrigin, sourceDirectories);
   }
   if (parsed.kind === "current") {
     return (
@@ -1569,20 +1716,20 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               if (candidateOrigin === null) {
                 // Invalid configured spelling; fall through to generic cleanup.
               } else {
-                const matchedSources = group.sources.filter((sourceInfo) => {
-                  const canonical = normalizedPathForComparison(sourceInfo.canonicalDirectory);
-                  const physical = normalizedPathForComparison(sourceInfo.physicalDirectory);
-                  if (canonical === candidateOrigin || physical === candidateOrigin) return true;
-                  const historyContext = historyContextForRow(
-                    historyByConfig,
-                    sourceInfo,
-                    sourcePath,
-                  );
-                  return (
-                    !historyContext.ambiguous &&
-                    historyContext.history?.physicalDirectories.has(candidateOrigin) === true
-                  );
-                });
+                const ownerKeys = rawOriginOwnerKeys(group, historyByConfig, rawOrigin);
+                const matchedSources =
+                  ownerKeys.size === 1
+                    ? group.sources.filter(
+                        (sourceInfo) =>
+                          ownerKeys.has(sourceConfigKeyForSource(sourceInfo)) &&
+                          sourceRowOriginBelongsToConfig(
+                            sourceInfo.payload.configuredRootDir,
+                            sourceInfo.payload.configuredDirectory,
+                            rawOrigin,
+                            [...sourceDirectoriesForRawOrigin(sourceInfo)],
+                          ),
+                      )
+                    : [];
                 if (matchedSources.length > 0) {
                   let hasDecision = false;
                   let keep = false;
@@ -1707,13 +1854,23 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
             const observedPath = String(observedRow.source_path);
             const rawRoot = String(observedRow.configured_root_dir);
             const rawDir = String(observedRow.configured_directory);
+            const observedConfigKey = sourceConfigKey(rawRoot, rawDir);
+            const currentlyObserved = group.sources.some((sourceInfo) => {
+              if (sourceConfigKeyForSource(sourceInfo) !== observedConfigKey) return false;
+              return (
+                group.origins.get(sourceInfo.identity)?.skillsByPath.has(observedPath) === true
+              );
+            });
+            if (currentlyObserved) continue;
             const stillReferenced = remainingRows.some((remainingRow) => {
               if (String(remainingRow.source_path) !== observedPath) return false;
               const rowOrigin =
                 remainingRow.source_origin === null ? null : String(remainingRow.source_origin);
-              return (
-                rowOrigin === null || sourceRowOriginBelongsToConfig(rawRoot, rawDir, rowOrigin)
-              );
+              if (rowOrigin === null) return true;
+              if (sourceRowOriginBelongsToConfig(rawRoot, rawDir, rowOrigin)) return true;
+              if (parseSourceIdentity(rowOrigin) !== null) return false;
+              const ownerKeys = rawOriginOwnerKeys(group, historyByConfig, rowOrigin);
+              return ownerKeys.size !== 1 || ownerKeys.has(observedConfigKey);
             });
             if (stillReferenced) continue;
             yield* sql`
@@ -1755,26 +1912,9 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
                 normalizedPathForComparison(sourceInfo.payload.directory) === physicalDir
               );
             });
-            const isReferenced = remainingRows.some((remainingRow) => {
-              if (physicalDir === null) return false;
-              const rowOrigin =
-                remainingRow.source_origin === null ? null : String(remainingRow.source_origin);
-              if (
-                rowOrigin === null ||
-                !sourceRowOriginBelongsToConfig(rawRoot, rawDir, rowOrigin)
-              ) {
-                return false;
-              }
-              const parsed = parseSourceIdentity(rowOrigin);
-              if (parsed?.kind === "current") {
-                return (
-                  normalizedPathForComparison(parsed.directory) === physicalDir &&
-                  normalizedPathForComparison(parsed.allowedRoot) === physicalRoot
-                );
-              }
-              return isPathAtOrInsideDirectory(String(remainingRow.source_path), physicalDir);
-            });
-            if (isCurrent || isReferenced) continue;
+            // Only the refreshed source's exact current physical root/directory may keep history rows;
+            // protected rows retaining an old origin must not pin ancestor history.
+            if (isCurrent) continue;
             yield* sql`
               DELETE FROM context_hub_skill_sources
               WHERE source_layer = ${group.layer}
