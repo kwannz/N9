@@ -2051,3 +2051,33 @@ it("closes R17 type-alias ASI, block-comment, JSX tag, template, and regex gaps"
   }
   expect(extractModuleSpecifiers(core + importTail, true)).toEqual(["./real"]);
 });
+
+// R19: literal-type for-of bindings, spread generic arrows, bang-prefixed multiline
+// ternaries, and type-alias ASI boundaries must stay synchronized.
+it("closes R19 literal for-of, spread generic arrow, bang ternary, and type-alias ASI gaps", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  for (const type of [
+    '"a"',
+    "'a'",
+    "`a`",
+    "`a${string}`",
+    '"a" | "b"',
+    "1",
+    "-1",
+    "1n",
+    "0x10",
+    "1.5",
+  ]) {
+    const source = `const f = <T,>(x = () => { for (const y: ${type} of /)/.test(s)) {} }, y: any) => x;`;
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+  for (const source of [
+    'const f = <T,>(x = [...<T,>(y: any) => "</T>"]) => x;',
+    "const v = cond ?\n  !!\n  x: { a: 1 } / /[a/*]/.test(s);\nconst bad: any = 1;",
+    "const v = cond ?\n  ! !\n  x: { a: 1 } / /[a/*]/.test(s);\nconst bad: any = 1;",
+    "type X\n= number\n/[/*]/.test(s);\nconst f = <T,>(x = () => { for (const y: Array<string> of /[/*]/.test(s)) {} }, y: any) => x;",
+    "type X = (x: unknown) => asserts x\n  is [string]\n/[/*]/.test(s);\nconst f = <T,>(x = () => { for (const y: Array<string> of /[/*]/.test(s)) {} }, y: any) => x;",
+  ]) {
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+});

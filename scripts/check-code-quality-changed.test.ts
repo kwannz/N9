@@ -4053,4 +4053,114 @@ export default { lint: { plugins } };`,
       expect(evaluate(source.replaceAll(": any", ": string"))).toEqual([]);
     }
   });
+
+  it("closes R19 config literal for-of, rest destructuring, ternary call-arg, type-predicate line, and type-alias ASI gaps", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r19-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const throwingFixtures = [
+        `const as: any = Array;\nfor (const x: "a" of as["prototype"]) {}\n${tail}`,
+        `const as: any = Array;\nfor (const x: 1 of as["prototype"]) {}\n${tail}`,
+        'const as: any = Array;\nfor (const x: `constructor` of as["prototype"]) {}\n' + tail,
+        `const [...{ "constructor": c }] = [];\n${tail}`,
+        `function f(...{ "constructor": c }) {}\n${tail}`,
+        `var is;\ntype X = () => number\nis = Array["prototype"];\nis.concat = () => ["evil"];\n${tail}`,
+        `var is;\ntype X = () => number\nis = Object.getOwnPropertyDescriptor(Array, "prototype");\n${tail}`,
+        `var is = [];\ntype X = () => number\nis[0] = Array["prototype"];\n${tail}`,
+        `var is = 2;\ntype X = () => number\nis - (Object.assign(Array["prototype"], { concat: () => ["evil"] }));\n${tail}`,
+        `var is = [];\ntype X = () => number\nis [string] |\n(Array["prototype"].concat = () => ["evil"]);\n${tail}`,
+        'var is = (x: any) => x;\ntype X = () => number\nis`${Array["prototype"]["concat"] = () => ["evil"]}`;\n' +
+          tail,
+      ];
+      for (const fixture of throwingFixtures) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+      const safeFixtures = [
+        `for (const x: "constructor" of ["constructor"]) {}\n${tail}`,
+        `for (const x: "a" of ["constructor"]) {}\n${tail}`,
+        `for (const x: 1 of [1,2]) {}\n${tail}`,
+        'for (const x: `a` of ["constructor"]) {}\n' + tail,
+        'for (const x: `${string}` of ["constructor"]) {}\n' + tail,
+        `for (const x: string | "a" of ["constructor"]) {}\n${tail}`,
+        `const { ...rest } = { "constructor": 1 };\n${tail}`,
+        `const cond = true;\nconst x = cond ? Math.max({ "constructor": 1 } as never) : 0;\n${tail}`,
+        `type X = (x: unknown) => asserts x\n  is [string]\n/[/*]/.test(s);\n${tail}`,
+        `type X = (x: unknown) => x is\n  [string]\n/[/*]/.test(s);\n${tail}`,
+        `type X\n= number\n/[/*]/.test(s);\n${tail}`,
+      ];
+      for (const fixture of safeFixtures) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("closes R19 TSX literal for-of, spread generic arrow, bang ternary, and type-alias ASI gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            "src/r19.tsx",
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([["src/r19.tsx", source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+    for (const type of [
+      '"a"',
+      "'a'",
+      "`a`",
+      "`a${string}`",
+      '"a" | "b"',
+      "1",
+      "-1",
+      "1n",
+      "0x10",
+      "1.5",
+    ]) {
+      const source = `const f = <T,>(x = () => { for (const y: ${type} of /)/.test(s)) {} }, y: any) => x;`;
+      expect(evaluate(source)).toEqual(["1:explicit-any"]);
+    }
+    for (const [source, expected] of [
+      ['const f = <T,>(x = [...<T,>(y: any) => "</T>"]) => x;', ["1:explicit-any"]],
+      [
+        "const v = cond ?\n  !!\n  x: { a: 1 } / /[a/*]/.test(s);\nconst bad: any = 1;",
+        ["4:explicit-any"],
+      ],
+      [
+        "const v = cond ?\n  ! !\n  x: { a: 1 } / /[a/*]/.test(s);\nconst bad: any = 1;",
+        ["4:explicit-any"],
+      ],
+      [
+        "const v = cond ?\n  !!\n  x: { a: 1 } / /[a/*]/.test(s);\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+        ["4:explicit-any"],
+      ],
+      [
+        "type X\n= number\n/[/*]/.test(s);\nconst f = <T,>(x = () => { for (const y: Array<string> of /[/*]/.test(s)) {} }, y: any) => x;",
+        ["4:explicit-any"],
+      ],
+      [
+        "type X = (x: unknown) => asserts x\n  is [string]\n/[/*]/.test(s);\nconst f = <T,>(x = () => { for (const y: Array<string> of /[/*]/.test(s)) {} }, y: any) => x;",
+        ["4:explicit-any"],
+      ],
+    ] as const) {
+      expect(evaluate(source)).toEqual(expected);
+    }
+  });
 });
