@@ -1432,3 +1432,61 @@ it("keeps export declarations and statement-closing braces synchronized in extra
     expect(extractModuleSpecifiers(sample, true)).toEqual(["./real"]);
   }
 });
+
+// R6: extractModuleSpecifiers mirrors declaration/ASI and JSX tag boundaries.
+it("keeps R6 TSX generic function types and ASI boundaries synchronized", () => {
+  expect(
+    extractModuleSpecifiers(
+      'type Fn = <T>(x: T) => T;\nvi.mock("./target");\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real", "./target"]);
+  expect(
+    extractModuleSpecifiers(
+      'type T = string\n/["]/.test(s); // import "./fake";\nimport "./real";',
+      false,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const C = () => <extendsFoo>(x)\n// import "./fake-comment"\ntext\n</extendsFoo>;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const C = () => <Foo<`a>import "./fake"`> x={1} />;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'type FilePostRender = <LAnnotation>(\n  fileContainer: HTMLElement,\n) => void;\nvi.mock("./target");\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real", "./target"]);
+  expect(
+    extractModuleSpecifiers(
+      'function f(): void {}\n/["]/.test(s); // import "./fake";\nimport "./real";',
+      false,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'declare const x: { a: string }\n/["]/.test(s); // import "./fake";\nimport "./real";',
+      false,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const C = () => <extendsFoo>(x)\n  // import "./fake"\n  text\n</extendsFoo>;',
+      true,
+    ),
+  ).toEqual([]);
+  expect(
+    extractModuleSpecifiers('const C = () => < div>import "./fake"</div>;\nimport "./real";', true),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers('const C = () => <É>import "./fake"</É>;\nimport "./real";', true),
+  ).toEqual(["./real"]);
+});

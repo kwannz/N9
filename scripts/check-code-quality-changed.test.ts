@@ -1880,4 +1880,455 @@ describe("check:code-quality:changed", () => {
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  // R6 P1: comments inside JSX opening tags are recorded; JSX text comments stay ignored.
+  it("records comments inside JSX opening tags and ignores JSX text comments", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluateLines = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(
+      evaluateLines("src/r6-jsx-tag.tsx", ["const C = () => <Foo /* @ts-ignore */ x={1} />;"]),
+    ).toEqual(["1:banned-suppression-directive"]);
+    expect(
+      evaluateLines("src/r6-jsx-tag.tsx", [
+        "const C = () => <Foo",
+        "  /* @ts-expect-error */",
+        "  x={1}",
+        "/>;",
+      ]),
+    ).toEqual(["2:unreasoned-suppression-directive"]);
+    expect(
+      evaluateLines("src/r6-jsx-tag.tsx", ["const C = () => <Foo // @ts-ignore", "  x={1}", "/>;"]),
+    ).toEqual(["1:banned-suppression-directive"]);
+    expect(
+      evaluateLines("src/r6-jsx-text.tsx", [
+        "const C = () => <p>",
+        "// @ts-ignore",
+        "text",
+        "</p>;",
+      ]),
+    ).toEqual([]);
+  });
+
+  // R6 P1: TSX generic function types parse as angle tokens, not JSX opening tags.
+  it("parses TSX generic function types without entering JSX mode", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluateLines = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(
+      evaluateLines("src/r6-generic-fn.tsx", [
+        "type Fn = <T>(x: T) => T;",
+        "// @ts-ignore",
+        "const x: any = 1;",
+      ]),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    expect(
+      evaluateLines("src/r6-generic-fn.tsx", [
+        "type Fn = <T extends any>(x: T) => T;",
+        "interface I { m: <T = any>(x: T): T; }",
+        "type Obj = { <T = any>(x: T): T };",
+        "type Nested = Array<<T = any>(x: T) => T>;",
+      ]),
+    ).toEqual(["1:explicit-any", "2:explicit-any", "3:explicit-any", "4:explicit-any"]);
+
+    const filePreview = NodeFS.readFileSync(
+      NodePath.join(REPO_ROOT, "apps/web/src/components/files/FilePreviewPanel.tsx"),
+      "utf8",
+    );
+    const lines = [
+      ...filePreview.split("\n").slice(0, 214),
+      "// @ts-ignore",
+      "const probe: any = 1;",
+    ];
+    expect(evaluateLines("src/file-preview-panel.tsx", lines)).toEqual([
+      "215:banned-suppression-directive",
+      "216:explicit-any",
+    ]);
+  });
+
+  // R6 P2: angle-bracket assertions and declaration ASI statement boundaries.
+  it("stays synchronized across R6 angle contexts, ASI boundaries, and labeled blocks", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(
+      evaluate("src/r6-instantiation.ts", [
+        'type K = Foo<any>["x"];',
+        "type K = Array<any>[number];",
+        'type K = Map<string, any>["get"];',
+        'interface I { x: Foo<any>["x"] }',
+        "const x = f<any> * 2;",
+        "f<any> / 2;",
+        "f<any> % 2;",
+        "declare const f: (s: TemplateStringsArray) => void; const x = f<any>`x`;",
+        "class C extends Foo<any> {}",
+      ]),
+    ).toEqual([
+      "1:explicit-any",
+      "2:explicit-any",
+      "3:explicit-any",
+      "4:explicit-any",
+      "5:explicit-any",
+      "6:explicit-any",
+      "7:explicit-any",
+      "8:explicit-any",
+      "9:explicit-any",
+    ]);
+
+    const safe = evaluate("src/r6-safe.ts", [
+      "export const cmpA = a < any > [];",
+      "export const cmpB = a < any > {};",
+      "export const cmpC = a < any > ++b;",
+      "export const cmpD = a < any > --b;",
+      "export const cmpE = a < any > [1];",
+      "export const cmpF = a < any > b;",
+      "const x = f<any>[0];",
+      "const x = f<any> + 1;",
+    ]);
+    expect(safe).toEqual([]);
+  });
+
+  // R6 P2: U+2028/U+2029 and CR logical line handling for comments and directives.
+  it("aligns U+2028/U+2029 and CR logical lines for comments and directives", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluateRaw = (file: string, content: string) => {
+      const physical = content.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: physical.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(evaluateRaw("src/r6-u2028.ts", "/* first\u2028@ts-ignore */")).toEqual([
+      "1:banned-suppression-directive",
+    ]);
+    expect(evaluateRaw("src/r6-u2028.ts", "/* first\r@ts-ignore */")).toEqual([
+      "1:banned-suppression-directive",
+    ]);
+    expect(
+      evaluateRaw(
+        "src/r6-u2028.ts",
+        "const a = 1; // oxlint-disable-line no-explicit-any -- ok\u2028const x: any = 1;",
+      ),
+    ).toEqual(["1:explicit-any"]);
+    expect(
+      evaluateRaw(
+        "src/r6-u2028.ts",
+        "// oxlint-disable-next-line no-explicit-any -- ok\u2028const x: any = 1;",
+      ),
+    ).toEqual([]);
+    expect(evaluateRaw("src/r6-u2028.ts", "// explanation\u2028// @ts-expect-error")).toEqual([]);
+    expect(evaluateRaw("src/r6-u2028.ts", "// explanation\n\n// @ts-expect-error")).toEqual([
+      "3:unreasoned-suppression-directive",
+    ]);
+    expect(evaluateRaw("src/r6-u2028.ts", "const a = 1;\u2028// @ts-ignore\nconst b = 2;")).toEqual(
+      ["1:banned-suppression-directive"],
+    );
+  });
+
+  // R6 config: broader fail-closed shapes and identifier mutations.
+  it("fails closed on residual deriveQualityConfig fail-open shapes", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r6-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const throwingFixtures = [
+        'export default { lint: { plugins: ["evil"] }, lint: { plugins: ["typescript"] } };',
+        'export default { lint: { plugins: ["eslint"], rules: { ["n9code/require-suppression-reason"]: "error" } } };',
+        'const r = { "n9code/require-suppression-reason": "error" }; export default { lint: { plugins: ["eslint"], rules: { ...r } } };',
+        'const rules = { "n9code/require-suppression-reason": "error" }; export default { lint: { plugins: ["eslint"], rules: { ...rules } } };',
+        'export default { lint: { plugins: ["eslint"], rules: { "n9code/require-suppression-reason": "off", "n9code/require-suppression-reason": "error" } } };',
+        'const base = { typeCheck: true }; export default { lint: { plugins: ["eslint"], options: { typeCheck: false, ...base }, rules: { "n9code/require-suppression-reason": "error" } } };',
+        'export default { lint: { plugins: ["eslint"], rules: { "n9code/require-suppression-reason": process.env.CI ? "error" : "off" } } };',
+        'const sev = "error"; export default { lint: { plugins: ["eslint"], rules: { "n9code/require-suppression-reason": sev } } };',
+        'const tc = true; export default { lint: { plugins: ["eslint"], options: { typeCheck: tc } } };',
+        'const plugins = ["eslint"]; plugins["push"]("typescript"); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; plugins["splice"](0, 1, "typescript"); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; Object.assign(plugins, ["typescript"]); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const alias = plugins; alias.push("typescript"); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const { push } = plugins; push.call(plugins, "typescript"); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; delete plugins[0]; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; Object.defineProperty(plugins, 0, {}); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; f(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const alias = plugins; alias.push("typescript"); export default { lint: { plugins: alias } };',
+        "export default { lint: { plugins: [`${name}`] } };",
+        'export default { lint: { plugins: [""] } };',
+        'export default { lint: { plugins: ["   "] } };',
+        'export default { lint: { plugins() { return ["evil"]; } } };',
+        'export default { lint: { plugins: ["eslint"], options: { typeCheck: true, typeCheck: false } } };',
+        'export default { lint: { plugins: ["eslint"], rules: { "n9code/require-suppression-reason": "fatal" } } };',
+        'export default { lint: { plugins: ["eslint"], rules: { ...getRules() } } };',
+      ];
+      for (const fixture of throwingFixtures) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+      }
+      write('export default { lint: { plugins: ["typescript"] }, rules: {} };');
+      const valid = deriveQualityConfig(temp);
+      expect(valid.activePlugins).toEqual(["typescript"]);
+      expect(valid.requireSuppressionReason).toBe(false);
+
+      write(`const baseRules = { "typescript/no-explicit-any": "error" };
+export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/require-suppression-reason": "error" } } };`);
+      const spreadRules = deriveQualityConfig(temp);
+      expect(spreadRules.requireSuppressionReason).toBe(true);
+      expect(spreadRules.activePlugins).toContain("n9code");
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  // R6 config: valid static spreads and alias chains remain resolvable, while writes that could hide plugins fail closed.
+  it("rejects rules spread overriding the suppression rule and alias/destructuring mutations", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r6-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      write('export default { lint: { get plugins() { return ["evil"]; } } };');
+      expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+
+      write(
+        'type LintConfig = { lint: { plugins: ["evil"], ignorePatterns: ["**"] } };\nexport default { lint: { plugins: ["typescript"] } };',
+      );
+      const decoy = deriveQualityConfig(temp);
+      expect(decoy.activePlugins).toEqual(["typescript"]);
+      expect(decoy.lintIgnorePatterns).toEqual([]);
+
+      write(
+        'export default { lint: { plugins: ["eslint"], jsPlugins: ["./missing-plugin.ts"] } };',
+      );
+      expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+
+      write('export default { lint: { plugins: ["eslint"], jsPlugins: [""] } };');
+      expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+
+      write(
+        'export default { lint: { plugins: ["eslint"], rules: { "n9code/require-suppression-reason": "off" } } };',
+      );
+      expect(deriveQualityConfig(temp).requireSuppressionReason).toBe(false);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("handles R6 declaration ASI, brace, and JSX tag edge cases", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, lines: Array<string>) => {
+      const content = lines.join("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, content]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(
+      evaluate("src/r6-asi.ts", [
+        "declare const s: string;",
+        "type T = string",
+        '/["]/.test(s); // @ts-ignore',
+      ]),
+    ).toEqual(["3:banned-suppression-directive"]);
+    expect(
+      evaluate("src/r6-asi.ts", [
+        "declare const x: unknown;",
+        "type T = string",
+        "/as any/.test(x);",
+      ]),
+    ).toEqual([]);
+    expect(
+      evaluate("src/r6-asi.ts", [
+        "declare const s: string;",
+        "type T = string",
+        "/`/.test(s);",
+        "// @ts-ignore",
+        "const y: any = x;",
+      ]),
+    ).toEqual(["4:banned-suppression-directive", "5:explicit-any"]);
+    expect(
+      evaluate("src/r6-asi.ts", [
+        "if (c) {} else",
+        "function f() {}",
+        '/["]/.test(s); // @ts-ignore',
+      ]),
+    ).toEqual(["3:banned-suppression-directive"]);
+    expect(
+      evaluate("src/r6-asi.ts", [
+        "while (true) {",
+        "  break",
+        '  /["]/.test(s); // @ts-ignore',
+        "}",
+      ]),
+    ).toEqual(["3:banned-suppression-directive"]);
+    expect(evaluate("src/r6-asi.ts", ["debugger", '/["]/.test(s); // @ts-ignore'])).toEqual([
+      "2:banned-suppression-directive",
+    ]);
+    expect(
+      evaluate("src/r6-asi.ts", ["function f(): void {}", '/["]/.test(s); // @ts-ignore']),
+    ).toEqual(["2:banned-suppression-directive"]);
+    expect(evaluate("src/r6-asi.ts", ["function f(): void {}", "/as any/.test(x);"])).toEqual([]);
+    expect(
+      evaluate("src/r6-asi.ts", ["declare const x: { a: string }", "/as any/.test(x);"]),
+    ).toEqual([]);
+    expect(evaluate("src/r6-asi.ts", ["let x: { a: string }", "/as any/.test(x);"])).toEqual([]);
+    expect(evaluate("src/r6-asi.ts", ["type T = string", "<any>foo;"])).toEqual(["2:explicit-any"]);
+    expect(evaluate("src/r6-asi.ts", ["type T = { a: string }[]", "<any>foo;"])).toEqual([
+      "2:explicit-any",
+    ]);
+    expect(evaluate("src/r6-asi.ts", ["declare function f(): void", "<any>foo;"])).toEqual([
+      "2:explicit-any",
+    ]);
+    expect(evaluate("src/r6-asi.ts", ['import x from "y"', "/as any/.test(x);"])).toEqual([]);
+    expect(evaluate("src/r6-asi.ts", ['import x from "y"', "<any>foo;"])).toEqual([
+      "2:explicit-any",
+    ]);
+    expect(
+      evaluate("src/r6-asi.ts", ["const f=function(): number { return 1; } <any>foo;"]),
+    ).toEqual([]);
+    expect(evaluate("src/r6-asi.ts", ["const C=class A extends B {} <any>foo;"])).toEqual([]);
+    expect(evaluate("src/r6-asi.ts", ["lbl: {}", "<any>foo;"])).toEqual(["2:explicit-any"]);
+    expect(evaluate("src/r6-asi.ts", ["switch (x) {", "  case 1: {}", "  <any>foo;", "}"])).toEqual(
+      ["3:explicit-any"],
+    );
+    expect(
+      evaluate("src/r6-asi.ts", ["switch (x) {", "  default: {}", "  <any>foo;", "}"]),
+    ).toEqual(["3:explicit-any"]);
+    expect(evaluate("src/r6-asi.tsx", ["lbl: {}", "<Foo>any[]</Foo>;"])).toEqual([]);
+    expect(
+      evaluate("src/r6-asi.tsx", ["lbl: {}", "<Foo>", "// @ts-ignore", "text", "</Foo>;"]),
+    ).toEqual([]);
+    expect(
+      evaluate("src/r6-asi.tsx", [
+        "const C = () => <extendsFoo>(x)",
+        "  // @ts-ignore",
+        "  text",
+        "</extendsFoo>;",
+      ]),
+    ).toEqual([]);
+    expect(
+      evaluate("src/r6-asi.tsx", ["const C = () => < div>", "// @ts-ignore", "text", "</ div>;"]),
+    ).toEqual([]);
+    expect(
+      evaluate("src/r6-asi.tsx", ["const C = () => <É>", "// @ts-ignore", "text", "</É>;"]),
+    ).toEqual([]);
+    expect(
+      evaluate("src/r6-asi.tsx", [
+        "const C = () => <日本語>",
+        "// @ts-ignore",
+        "text",
+        "</日本語>;",
+      ]),
+    ).toEqual([]);
+    expect(
+      evaluate("src/r6-asi.tsx", ["const C = () => <Comp<string, string>>(any[])</Comp>;"]),
+    ).toEqual([]);
+    expect(evaluate("src/r6-asi.tsx", ["const C = () => <Comp<any>>(any[])</Comp>;"])).toEqual([
+      "1:explicit-any",
+    ]);
+    expect(evaluate("src/r6-asi.tsx", ["const C = () => <Foo<`${any}`> a={1} />;"])).toEqual([
+      "1:explicit-any",
+    ]);
+    expect(
+      evaluate("src/r6-asi.tsx", ["const C = () => <Foo<`a${any}`> />;", "const y: any = 1;"]),
+    ).toEqual(["1:explicit-any", "2:explicit-any"]);
+    expect(evaluate("src/r6-asi.tsx", ["const C = () => <Foo<[...any[]]> a={1} />;"])).toEqual([
+      "1:explicit-any",
+    ]);
+  });
+
+  // R6 config: local jsPlugins metadata ignores decoys and rejects ambiguous meta blocks.
+  it("resolves local jsPlugins metadata while ignoring string and regex decoys", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r6-plugin-"));
+    try {
+      NodeFS.writeFileSync(
+        NodePath.join(temp, "vite.config.ts"),
+        'export default { lint: { plugins: ["eslint"], jsPlugins: ["./plugin.ts"] } };',
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(temp, "plugin.ts"),
+        'const a = \'meta: { name: "evil" }\'; const b = /meta: { name: "evil2" }/; export default definePlugin({ meta: { name: "good" }, rules: {} });',
+      );
+      expect(deriveQualityConfig(temp).activePlugins).toContain("good");
+
+      NodeFS.writeFileSync(
+        NodePath.join(temp, "plugin.ts"),
+        'const x = { meta: { name: "evil" } }; export default definePlugin({ meta: { name: "good" }, rules: {} });',
+      );
+      expect(() => deriveQualityConfig(temp)).toThrow(/statically resolve|fail open/i);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });
