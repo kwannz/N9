@@ -24,7 +24,6 @@ export type RelayStationPresetId =
   | "openrouter"
   | "deepseek"
   | "siliconflow"
-  | "noexp"
   | "berserk";
 
 export interface RelayStationPreset {
@@ -87,22 +86,6 @@ export const RELAY_STATION_PRESETS = [
     claudeAutoCompactWindow: DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW,
     n9DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
     codexBaseUrl: null,
-  },
-  {
-    id: "noexp",
-    displayName: "NOEXP",
-    protocol: "openai-responses",
-    baseUrlPlaceholder: "https://ai.noexp.net/v1",
-    defaultBaseUrl: "https://ai.noexp.net/v1",
-    binaryPath: "pi",
-    supportsClaudeCode: true,
-    claudeBaseUrl: "https://ai.noexp.net",
-    claudeBaseUrlPlaceholder: "https://ai.noexp.net",
-    claudeDefaultModels: [],
-    claudeEffortLevel: null,
-    claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
-    codexBaseUrl: "https://ai.noexp.net/v1",
   },
   {
     id: "newapi-openai",

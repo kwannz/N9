@@ -6,10 +6,10 @@ import "@fontsource-variable/inter";
 import "../../../../assets/prod/n9-eyes.css";
 import {
   ANDROID_PLAY_STORE_URL,
+  BERSERK_URL,
   DISCORD_URL,
   GITHUB_REPOSITORY_URL,
   IOS_APP_STORE_URL,
-  NOEXP_URL,
   SITE,
 } from "../lib/site";
 import { MARKETING_STATS } from "../lib/stats";
@@ -225,7 +225,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
             {ANDROID_PLAY_STORE_URL && (
               <a href={ANDROID_PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">{t.androidApp}</a>
             )}
-            <a href={NOEXP_URL} target="_blank" rel="noopener noreferrer">NOEXP</a>
+            <a href={BERSERK_URL} target="_blank" rel="noopener noreferrer">Berserk</a>
             <a href="/terms-of-service">{t.terms}</a>
             <a href="/privacy-policy">{t.privacy}</a>
             <a href="/security-policy">{t.security}</a>

@@ -41,10 +41,9 @@ export const fr: Messages = {
     harnessTitle: "Votre abonnement, ou Berserk",
     harnessBody:
       "Branchez Claude Code, Codex, Antigravity, OpenCode, Grok Build ou Muse Code avec les identifiants que vous avez déjà. Pas d'abonnement ? Connectez-vous à Berserk dans N9, qui configure Claude Code, Codex et N9 Harness pour vous.",
-    noexpCta: "Rechargez NOEXP sur ai.noexp.net",
     googleSignIn: "Connexion Google",
     harnessPoints: [
-      "Votre abonnement, ou du crédit Berserk ou NOEXP prépayé.",
+      "Votre abonnement, ou du crédit Berserk prépayé.",
       "Changez de modèle en cours de fil.",
       "De nouveaux agents chaque semaine.",
     ],
@@ -144,7 +143,7 @@ export const fr: Messages = {
           },
           {
             q: "Combien coûte N9 ?",
-            a: "N9 est gratuit. Continuez à payer votre propre fournisseur d'agent ou de modèle, ou rechargez un compte Berserk prépayé sur api.berserkapi.com:20898 (ou NOEXP sur ai.noexp.net).",
+            a: "N9 est gratuit. Continuez à payer votre propre fournisseur d'agent ou de modèle, ou rechargez un compte Berserk prépayé sur api.berserkapi.com:20898.",
           },
           {
             q: "Pourquoi utiliser N9 plutôt que l'app de l'agent ?",
@@ -158,10 +157,6 @@ export const fr: Messages = {
           {
             q: "Qu'est-ce que Berserk ?",
             a: "La façon recommandée d'accéder aux modèles dans N9 : une passerelle de modèles prépayée sur api.berserkapi.com:20898. Connectez-vous dans Settings → Providers et N9 configure Claude Code, Codex et N9 Harness pour chaque groupe de votre compte, puis utilise Berserk pour les nouveaux fils. Les recharges et la facturation sont gérées par Berserk.",
-          },
-          {
-            q: "Qu'est-ce que NOEXP ?",
-            a: "Une autre passerelle de modèles prépayée, sur ai.noexp.net, qui fonctionne comme Berserk : connectez-vous dans Settings → Providers et N9 configure Claude Code, Codex et N9 Harness pour chaque groupe. Recharges, remboursements et confidentialité suivent les conditions de NOEXP sur ai.noexp.net/legal.",
           },
           {
             q: "Puis-je utiliser mon abonnement Claude Code ou Codex ?",

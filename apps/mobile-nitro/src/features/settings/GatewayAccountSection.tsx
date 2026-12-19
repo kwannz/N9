@@ -1,5 +1,5 @@
-// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
-// 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / noexpLogin / noexpKeyLogin / noexpLogout / noexpSetCustomModels / noexpStatus；网关调用与实例写入都在服务端。
+// 职责：Nitro 设置「智能体提供方」里的Berserk 网关账号卡片：浏览器登录/注册、账号密码（含两步验证）或 API 密钥登录、可改网关地址、余额数字、各分组模型 ID 与自定义模型、退出。
+// 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewaySetCustomModels / gatewayStatus；网关调用与实例写入都在服务端。
 // 不变量：账号、密码与 API 密钥只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态；只有网关地址留在状态里。
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
@@ -11,6 +11,7 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  formatGatewayBalance,
   GATEWAY_ACCOUNTS,
   gatewayTopUpUrl,
   GatewayOrigin,
@@ -18,20 +19,19 @@ import {
   hasGatewayAccount,
   type GatewayAccountId,
   type GatewayDeviceStartResult,
-  type NoexpAccountStatus,
-  type NoexpGroupStatus,
-  NoexpLoginError,
-  type NoexpLoginInput,
-  type NoexpStatusResult,
+  type GatewayAccountStatus,
+  type GatewayGroupStatus,
+  GatewayLoginError,
+  type GatewayLoginInput,
+  type GatewayStatusResult,
 } from "@n9tools/contracts";
-import { formatCurrency } from "@n9tools/shared/usageFormat";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -42,10 +42,10 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ActionRow, ConfirmRow, TextBlock } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
-const isNoexpLoginError = Schema.is(NoexpLoginError);
+const isGatewayLoginError = Schema.is(GatewayLoginError);
 const isGatewayOrigin = Schema.is(GatewayOrigin);
 const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
-const NO_STATUS = Atom.make(AsyncResult.initial<NoexpStatusResult>());
+const NO_STATUS = Atom.make(AsyncResult.initial<GatewayStatusResult>());
 
 /** Signed in with an account or a pasted key: some enabled instance came from this gateway. */
 export function gatewaySignedIn(
@@ -56,11 +56,6 @@ export function gatewaySignedIn(
   return Object.entries(instances).some(
     ([id, instance]) => id.startsWith(prefix) && instance.enabled !== false,
   );
-}
-
-/** Share of the bar a balance fills: full from five times the low-balance threshold up. */
-export function gatewayQuotaFraction(balance: number): number {
-  return Math.min(1, Math.max(0, balance / (GATEWAY_ACCOUNTS.berserk.lowBalance * 5)));
 }
 
 export function GatewayAccountSection(props: {
@@ -90,7 +85,7 @@ export function GatewayAccountSection(props: {
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const status = useAtomValue(
     signedIn && canManage
-      ? serverEnvironment.noexpStatus({ environmentId, input: { gateway } })
+      ? serverEnvironment.gatewayStatus({ environmentId, input: { gateway } })
       : NO_STATUS,
   );
   const account = signedIn ? (AsyncResult.getOrElse(status, () => null)?.account ?? null) : null;
@@ -99,7 +94,7 @@ export function GatewayAccountSection(props: {
   const originInput = origin === info.origin ? {} : { origin };
 
   const failureText = (failure: unknown, withKey: boolean) => {
-    if (isNoexpLoginError(failure)) {
+    if (isGatewayLoginError(failure)) {
       if (failure.reason === "invalid_credentials")
         return withKey ? m(msg("Wrong API key.")) : m(msg("Wrong email, username or password."));
       if (failure.reason === "invalid_totp") return m(msg("Wrong two-factor code."));
@@ -116,10 +111,10 @@ export function GatewayAccountSection(props: {
       : m(msg("The settings update failed."));
   };
 
-  const login = (input: NoexpLoginInput) =>
+  const login = (input: GatewayLoginInput) =>
     runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpLogin,
+      serverEnvironment.gatewayLogin,
       { environmentId, input },
       COMMAND_OPTIONS,
     );
@@ -228,7 +223,7 @@ export function GatewayAccountSection(props: {
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpKeyLogin,
+      serverEnvironment.gatewayKeyLogin,
       { environmentId, input: { gateway, ...originInput, apiKey: Redacted.make(apiKey) } },
       COMMAND_OPTIONS,
     );
@@ -258,7 +253,7 @@ export function GatewayAccountSection(props: {
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpLogout,
+      serverEnvironment.gatewayLogout,
       { environmentId, input: { gateway } },
       COMMAND_OPTIONS,
     );
@@ -272,13 +267,15 @@ export function GatewayAccountSection(props: {
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpSetCustomModels,
+      serverEnvironment.gatewaySetCustomModels,
       { environmentId, input: { gateway, groupId, models } },
       COMMAND_OPTIONS,
     );
     setPending(false);
     if (result._tag === "Success") {
-      appAtomRegistry.refresh(serverEnvironment.noexpStatus({ environmentId, input: { gateway } }));
+      appAtomRegistry.refresh(
+        serverEnvironment.gatewayStatus({ environmentId, input: { gateway } }),
+      );
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -372,7 +369,7 @@ export function GatewayAccountSection(props: {
 const COLLAPSED_MODEL_COUNT = 8;
 
 function GatewayGroupModelRows(props: {
-  readonly group: NoexpGroupStatus;
+  readonly group: GatewayGroupStatus;
   readonly canManage: boolean;
   readonly pending: boolean;
   readonly onSave: (models: ReadonlyArray<string>) => void;
@@ -436,47 +433,20 @@ function GatewayGroupModelRows(props: {
 }
 
 function GatewayBalanceRows(props: {
-  readonly account: NoexpAccountStatus;
+  readonly account: GatewayAccountStatus;
   readonly gateway: GatewayAccountId;
 }) {
   const m = useMessages();
-  const locale = useFormattingLocale();
-  const theme = useTheme();
   const { account } = props;
-  const info = GATEWAY_ACCOUNTS[props.gateway];
-  const label = info.label;
-  const detail = [
-    account.balance === null
-      ? null
-      : m(
-          msg`Balance ${{ amount: formatCurrency(account.balance, GATEWAY_ACCOUNTS[props.gateway].currency, locale) }}`,
-        ),
-    account.monthSpend === null
-      ? null
-      : m(
-          msg`This month ${{ amount: formatCurrency(account.monthSpend, GATEWAY_ACCOUNTS[props.gateway].currency, locale) }}`,
-        ),
-  ]
-    .filter((part) => part !== null)
-    .join(" · ");
   return (
-    <>
-      <GroupedRow
-        icon="creditcard"
-        title={m(msg("Top up"))}
-        {...(detail === "" ? {} : { subtitle: detail })}
-        {...(account.lowBalance ? { tint: theme.danger } : {})}
-        chevron
-        onPress={() => openUrl(gatewayTopUpUrl(props.gateway, account.origin))}
-      />
-      {account.lowBalance ? (
-        <TextBlock
-          lines={[
-            m(msg`Your ${{ label }} balance is low. Top up to keep using ${{ label }} models.`),
-          ]}
-          tone="danger"
-        />
-      ) : null}
-    </>
+    <GroupedRow
+      icon="creditcard"
+      title={m(msg("Top up"))}
+      {...(account.balance === null
+        ? {}
+        : { subtitle: m(msg`Balance ${{ amount: formatGatewayBalance(account.balance) }}`) })}
+      chevron
+      onPress={() => openUrl(gatewayTopUpUrl(props.gateway, account.origin))}
+    />
   );
 }

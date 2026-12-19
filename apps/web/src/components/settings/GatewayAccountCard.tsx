@@ -1,11 +1,12 @@
-// 职责：智能体提供方设置顶部的网关账号卡片（Berserk、NOEXP）：浏览器登录/注册（设备授权，网关不支持时退回账号密码与按需两步验证）、邮箱注册（验证码冷却，网关要人机验证时改开它自己的注册页）或粘贴 API 密钥、可改网关地址、余额与当月花费、各分组模型 id 与自定义模型、配置结果、退出。
-// 边界：只调用 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayRegisterOptions / gatewaySendVerifyCode / gatewayRegister / noexpLogin / noexpKeyLogin / noexpLogout / noexpStatus / noexpSetCustomModels；网关、密钥与实例写入全在服务端。
+// 职责：智能体提供方设置顶部的Berserk 网关账号卡片：浏览器登录/注册（设备授权，网关不支持时退回账号密码与按需两步验证）、邮箱注册（验证码冷却，网关要人机验证时改开它自己的注册页）或粘贴 API 密钥、可改网关地址、余额数字、各分组模型 id 与自定义模型、配置结果、退出。
+// 边界：只调用 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayRegisterOptions / gatewaySendVerifyCode / gatewayRegister / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewayStatus / gatewaySetCustomModels；网关、密钥与实例写入全在服务端。
 // 不变量：密码与 API 密钥只在内存表单中、以 Redacted 提交，成功或退出后立即清空，从不落盘。
 import { useAtomValue } from "@effect/atom-react";
 import { pollGatewayDeviceLogin } from "@n9tools/client-runtime/gateway-device-login";
 import { gatewayAccountIcons } from "@n9tools/client-runtime/provider-clients";
 import {
   resolveProviderInstanceEnabled,
+  formatGatewayBalance,
   GATEWAY_ACCOUNTS,
   gatewayTopUpUrl,
   GatewayOrigin,
@@ -14,17 +15,16 @@ import {
   type GatewayAccountId,
   type GatewayDeviceStartResult,
   type GatewayDeviceStartInput,
-  type NoexpAccountStatus,
-  type NoexpConfiguredGroup,
-  type NoexpLoginFailureReason,
+  type GatewayAccountStatus,
+  type GatewayConfiguredGroup,
+  type GatewayLoginFailureReason,
   type ProviderInstanceId,
   type UnifiedSettings,
 } from "@n9tools/contracts";
-import { formatCurrency } from "@n9tools/shared/usageFormat";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { plural, useGT, useLocale } from "gt-react";
+import { plural, useGT } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -49,21 +49,21 @@ const loginError = (cause: Cause.Cause<unknown>) => {
   return typeof error === "object" &&
     error !== null &&
     "_tag" in error &&
-    error._tag === "NoexpLoginError" &&
+    error._tag === "GatewayLoginError" &&
     "message" in error &&
     typeof error.message === "string"
     ? error.message
     : null;
 };
 
-const failureReason = (cause: Cause.Cause<unknown>): NoexpLoginFailureReason | null => {
+const failureReason = (cause: Cause.Cause<unknown>): GatewayLoginFailureReason | null => {
   const error = Cause.squash(cause);
   return typeof error === "object" &&
     error !== null &&
     "_tag" in error &&
-    error._tag === "NoexpLoginError" &&
+    error._tag === "GatewayLoginError" &&
     "reason" in error
-    ? (error.reason as NoexpLoginFailureReason)
+    ? (error.reason as GatewayLoginFailureReason)
     : null;
 };
 
@@ -96,11 +96,11 @@ export const isGatewaySignedIn = (
 /** Balance of the gateway account signed in on this environment; reading it needs providers:manage. */
 export function useGatewayAccount(environmentId: EnvironmentId, gateway: GatewayAccountId) {
   const settings = useEnvironmentSettings(environmentId);
-  const canManage = useAtomValue(serverEnvironment.noexpLogin.permissionAtom(environmentId));
+  const canManage = useAtomValue(serverEnvironment.gatewayLogin.permissionAtom(environmentId));
   const active = isGatewaySignedIn(settings.providerInstances, gateway);
   const status = useEnvironmentQuery(
     active && canManage
-      ? serverEnvironment.noexpStatus({ environmentId, input: { gateway } })
+      ? serverEnvironment.gatewayStatus({ environmentId, input: { gateway } })
       : null,
   );
   return { canManage, active, account: active ? (status.data?.account ?? null) : null, status };
@@ -136,22 +136,18 @@ export function GatewayBalanceSummary({
   account,
 }: {
   readonly gateway: GatewayAccountId;
-  readonly account: NoexpAccountStatus;
+  readonly account: GatewayAccountStatus;
 }) {
   const gt = useGT();
-  const locale = useLocale();
   const { label } = GATEWAY_ACCOUNTS[gateway];
   const rejected = account.groups.filter((group) => group.state === "invalid");
   return (
     <div className="space-y-1 text-xs">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
         {account.balance !== null ? (
-          <span className={account.lowBalance ? "text-warning" : "text-foreground"}>
-            {gt`Balance ${{ amount: formatCurrency(account.balance, GATEWAY_ACCOUNTS[gateway].currency, locale) }}`}
+          <span className="text-foreground tabular-nums">
+            {gt`Balance ${{ amount: formatGatewayBalance(account.balance) }}`}
           </span>
-        ) : null}
-        {account.monthSpend !== null ? (
-          <span>{gt`This month ${{ amount: formatCurrency(account.monthSpend, GATEWAY_ACCOUNTS[gateway].currency, locale) }}`}</span>
         ) : null}
         <a
           className="text-primary hover:underline"
@@ -162,11 +158,6 @@ export function GatewayBalanceSummary({
           {gt`Top up`}
         </a>
       </div>
-      {account.lowBalance ? (
-        <div className="text-warning">
-          {gt`Your ${{ label }} balance is low. Top up to keep using its models.`}
-        </div>
-      ) : null}
       {rejected.length > 0 ? (
         <div className="text-destructive">
           {gt`${{ label }} rejected the key for ${{ groups: rejected.map((group) => group.label).join(", ") }}. Sign in again to replace it.`}
@@ -193,8 +184,8 @@ export function GatewayAccountCard({
   const gt = useGT();
   const { label, origin: defaultOrigin } = GATEWAY_ACCOUNTS[gateway];
   const { active, account, status } = useGatewayAccount(environmentId, gateway);
-  const login = useAtomCommand(serverEnvironment.noexpLogin, { reportFailure: false });
-  const keyLogin = useAtomCommand(serverEnvironment.noexpKeyLogin, { reportFailure: false });
+  const login = useAtomCommand(serverEnvironment.gatewayLogin, { reportFailure: false });
+  const keyLogin = useAtomCommand(serverEnvironment.gatewayKeyLogin, { reportFailure: false });
   const deviceStart = useAtomCommand(serverEnvironment.gatewayDeviceStart, {
     reportFailure: false,
   });
@@ -205,7 +196,7 @@ export function GatewayAccountCard({
   const deviceAbort = useRef<AbortController | null>(null);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- stops polling the gateway when the card unmounts
   useEffect(() => () => deviceAbort.current?.abort(), []);
-  const logout = useAtomCommand(serverEnvironment.noexpLogout, { reportFailure: false });
+  const logout = useAtomCommand(serverEnvironment.gatewayLogout, { reportFailure: false });
   const [modeChoice, setMode] = useState<SignInMode>("account");
   const mode = accountOnly && modeChoice === "key" ? "account" : modeChoice;
   const [email, setEmail] = useState("");
@@ -218,7 +209,7 @@ export function GatewayAccountCard({
   const [tempToken, setTempToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [configured, setConfigured] = useState<ReadonlyArray<NoexpConfiguredGroup> | null>(null);
+  const [configured, setConfigured] = useState<ReadonlyArray<GatewayConfiguredGroup> | null>(null);
   // Signed in, the forms stay hidden until the user asks to sign in again.
   const [reopened, setReopened] = useState(false);
   const showForms = accountOnly || !active || reopened;
@@ -227,7 +218,7 @@ export function GatewayAccountCard({
   const originValid = isGatewayOrigin(normalizedOrigin);
   const originInput = normalizedOrigin === defaultOrigin ? {} : { origin: normalizedOrigin };
 
-  const errorText = (reason: NoexpLoginFailureReason | null) => {
+  const errorText = (reason: GatewayLoginFailureReason | null) => {
     switch (reason) {
       case "invalid_credentials":
         return mode === "key"
@@ -244,7 +235,7 @@ export function GatewayAccountCard({
     }
   };
 
-  const finish = (groups: ReadonlyArray<NoexpConfiguredGroup>) => {
+  const finish = (groups: ReadonlyArray<GatewayConfiguredGroup>) => {
     setPassword("");
     setApiKey("");
     setTotpCode("");
@@ -625,7 +616,7 @@ function GatewayRegisterForm({
   /** Null while the gateway address is invalid. */
   readonly target: GatewayDeviceStartInput | null;
   readonly registerUrl: string;
-  readonly onDone: (groups: ReadonlyArray<NoexpConfiguredGroup>) => void;
+  readonly onDone: (groups: ReadonlyArray<GatewayConfiguredGroup>) => void;
   readonly onSignIn: () => void;
 }) {
   const gt = useGT();

@@ -550,13 +550,6 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
       protocol: "openai-responses",
       baseUrlPlaceholder: "https://your-relay.example.com/v1",
     });
-    expect(presetById("noexp")).toMatchObject({
-      supportsClaudeCode: true,
-      claudeBaseUrl: "https://ai.noexp.net",
-      protocol: "openai-responses",
-      defaultBaseUrl: "https://ai.noexp.net/v1",
-      codexBaseUrl: "https://ai.noexp.net/v1",
-    });
     expect(presetById("berserk")).toMatchObject({
       supportsClaudeCode: true,
       claudeBaseUrl: "https://api.berserkapi.com:20898",
@@ -568,7 +561,7 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
   });
 
   it("offers Codex only presets with a fixed Responses endpoint", () => {
-    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["berserk", "noexp"]);
+    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["berserk"]);
     fc.assert(
       fc.property(fc.constantFrom(...RELAY_STATION_PRESETS), (preset) => {
         const offered = codexRelayPresets().includes(preset);

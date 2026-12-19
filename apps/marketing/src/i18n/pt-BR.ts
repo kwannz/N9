@@ -41,10 +41,9 @@ export const ptBR: Messages = {
     harnessTitle: "Sua assinatura, ou Berserk",
     harnessBody:
       "Conecte Claude Code, Codex, Antigravity, OpenCode, Grok Build ou Muse Code com as credenciais que você já tem. Sem assinatura? Entre no Berserk dentro do N9 e ele configura Claude Code, Codex e N9 Harness para você.",
-    noexpCta: "Recarregue o NOEXP em ai.noexp.net",
     googleSignIn: "Login com Google",
     harnessPoints: [
-      "Seu plano, ou crédito pré-pago do Berserk ou do NOEXP.",
+      "Seu plano, ou crédito pré-pago do Berserk.",
       "Troque de modelo no meio da thread.",
       "Novos agentes toda semana.",
     ],
@@ -144,7 +143,7 @@ export const ptBR: Messages = {
           },
           {
             q: "Quanto custa o N9?",
-            a: "O N9 é gratuito. Continue pagando o seu próprio provedor de agente ou de modelo, ou recarregue uma conta pré-paga do Berserk em api.berserkapi.com:20898 (ou do NOEXP em ai.noexp.net).",
+            a: "O N9 é gratuito. Continue pagando o seu próprio provedor de agente ou de modelo, ou recarregue uma conta pré-paga do Berserk em api.berserkapi.com:20898.",
           },
           {
             q: "Por que usar o N9 em vez do app do próprio agente?",
@@ -158,10 +157,6 @@ export const ptBR: Messages = {
           {
             q: "O que é o Berserk?",
             a: "A forma recomendada de obter modelos no N9: um gateway de modelos pré-pago em api.berserkapi.com:20898. Entre em Settings → Providers e o N9 configura Claude Code, Codex e N9 Harness para cada grupo da sua conta e usa o Berserk nas novas threads. Recargas e cobrança ficam por conta do Berserk.",
-          },
-          {
-            q: "O que é o NOEXP?",
-            a: "Um gateway de modelos pré-pago alternativo em ai.noexp.net, que funciona do mesmo jeito que o Berserk: entre em Settings → Providers e o N9 configura Claude Code, Codex e N9 Harness para cada grupo. Recargas, reembolsos e privacidade seguem os termos do NOEXP em ai.noexp.net/legal.",
           },
           {
             q: "Posso usar minha assinatura do Claude Code ou do Codex?",

@@ -83,26 +83,6 @@ export function usageSourceMessages(
   return [...messages];
 }
 
-const currencyFormatters = new Map<string, Intl.NumberFormat>();
-
-/** Narrow symbol, so yuan reads ¥12.30 in every locale rather than CN¥12.30. */
-export function formatCurrency(value: number, currency: string, locale?: string): string {
-  const resolved = formatLocale(locale);
-  const key = `${resolved}:${currency}`;
-  let formatter = currencyFormatters.get(key);
-  if (formatter === undefined) {
-    formatter = new Intl.NumberFormat(resolved, {
-      style: "currency",
-      currency,
-      currencyDisplay: "narrowSymbol",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    currencyFormatters.set(key, formatter);
-  }
-  return formatter.format(value);
-}
-
 export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
 }

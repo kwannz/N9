@@ -23,8 +23,8 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 
 ## Prerequisites and expectations
 
-- **Bring your own subscription, or use Berserk**: You need at least **one installed, authenticated provider** on the host machine before starting a thread (Codex via ChatGPT and Google Antigravity can install and sign in directly from N9). No subscription? [Sign in to Berserk](./berserk.md), a prepaid model gateway, and N9 sets the providers up for you. [NOEXP](./noexp.md) works the same way.
-- **Code stays on your machine**: Your code and prompts go directly from your host machine to your chosen provider (Berserk's or NOEXP's gateway, if you use one)—never through N9 servers.
+- **Bring your own subscription, or use Berserk**: You need at least **one installed, authenticated provider** on the host machine before starting a thread (Codex via ChatGPT and Google Antigravity can install and sign in directly from N9). No subscription? [Sign in to Berserk](./berserk.md), a prepaid model gateway, and N9 sets the providers up for you.
+- **Code stays on your machine**: Your code and prompts go directly from your host machine to your chosen provider (Berserk's gateway, if you use it)—never through N9 servers.
 - **Your host must stay awake**: Your phone and `app.n9.codes` are remote controls. If the host machine sleeps or shuts down, agents pause until it wakes. Use the [background service](./background-service.md) for always-on hosts.
 - **Git is optional but unlocks the best features**: Branching, isolated worktrees, turn diffs, and one-click PRs require a Git repository (and a signed-in host CLI or token for PRs/issues).
 - **No local-model focus**: N9 is designed for frontier coding agents (though OpenAI-compatible local endpoints like Ollama can be used for lightweight [text generation](./text-generation.md) like thread titles).
@@ -88,7 +88,6 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 ### Providers
 
 - [Berserk](./berserk.md) — Recommended prepaid models: sign in once and N9 sets up Claude Code, Codex, and N9 Harness per group.
-- [NOEXP](./noexp.md) — An alternative prepaid gateway that works the same way.
 - [Codex](./providers-codex.md) — ChatGPT sign-in, CLI/shadow-home multi-account, image generation, async questions, Daybreak.
 - [Claude](./providers-claude.md) — Multi-account `CLAUDE_CONFIG_DIR`, idle compaction, skills, MCP OAuth, Claude in Chrome, OpenRouter.
 - [Grok Build](./providers-grok.md) — SDK sign-in, existing threads, MCP/plugins, and permissions.

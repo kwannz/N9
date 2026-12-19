@@ -41,10 +41,9 @@ export const ko: Messages = {
     harnessTitle: "쓰던 구독, 또는 Berserk",
     harnessBody:
       "이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 연결하세요. 구독이 없다면 N9 안에서 Berserk에 로그인하세요. Claude Code, Codex, N9 Harness를 알아서 설정합니다.",
-    noexpCta: "ai.noexp.net에서 NOEXP 충전",
     googleSignIn: "Google 로그인",
     harnessPoints: [
-      "쓰던 요금제, 또는 선불 Berserk·NOEXP 크레딧.",
+      "쓰던 요금제, 또는 선불 Berserk 크레딧.",
       "스레드 도중 모델 전환.",
       "매주 새 에이전트 추가.",
     ],
@@ -141,7 +140,7 @@ export const ko: Messages = {
           },
           {
             q: "N9는 얼마인가요?",
-            a: "N9 자체는 무료입니다. 지금처럼 에이전트나 모델 프로바이더에 비용을 내거나, api.berserkapi.com:20898에서 선불 Berserk 계정을 충전하세요(ai.noexp.net의 NOEXP도 사용할 수 있습니다).",
+            a: "N9 자체는 무료입니다. 지금처럼 에이전트나 모델 프로바이더에 비용을 내거나, api.berserkapi.com:20898에서 선불 Berserk 계정을 충전하세요.",
           },
           {
             q: "에이전트 자체 앱 대신 N9를 쓰는 이유는?",
@@ -155,10 +154,6 @@ export const ko: Messages = {
           {
             q: "Berserk가 무엇인가요?",
             a: "N9에서 모델을 쓰는 권장 방법으로, api.berserkapi.com:20898의 선불 모델 게이트웨이입니다. Settings → Providers에서 로그인하면 N9가 계정의 그룹마다 Claude Code, Codex, N9 Harness를 설정하고 새 스레드에 Berserk를 사용합니다. 충전과 결제는 Berserk가 처리합니다.",
-          },
-          {
-            q: "NOEXP가 무엇인가요?",
-            a: "Berserk와 같은 방식으로 쓰는 또 다른 선불 모델 게이트웨이로, ai.noexp.net에 있습니다. Settings → Providers에서 로그인하면 N9가 그룹마다 Claude Code, Codex, N9 Harness를 설정합니다. 충전, 환불, 개인정보는 ai.noexp.net/legal의 NOEXP 약관을 따릅니다.",
           },
           {
             q: "Claude Code나 Codex 구독을 쓸 수 있나요?",

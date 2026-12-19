@@ -18011,9 +18011,7 @@
   "3a6db4ed8fb7bb53": "Search fonts…",
   "ea08337bcadd35b4": "No fonts found.",
   "742ddc8f5989d429": ["Balance ", ["amount"]],
-  "e4a933cf0afa2043": ["This month ", ["amount"]],
   "2b05de6a7b89fd43": "Top up",
-  "1cce06ad8191b7e9": ["Your ", ["label"], " balance is low. Top up to keep using its models."],
   "cdcffdaaab142fbe": [
     ["label"],
     " rejected the key for ",
@@ -22434,9 +22432,7 @@
   "b1334089f58d4000": "Drop files on a thread to attach them.",
   "ba96aa0a018ba351": "Drop folders to add projects",
   "861e05d883ae2d04": ["Sign in to ", ["label"]],
-  "413b95903bb0ede2": "Low balance",
   "6696f97c0217a883": "Refresh balance",
-  "eb1aed9bef14a41e": ["Today ", ["amount"]],
   "dc096214c9acd5c7": "Account settings",
   "8d1b5f1831672ff4": [
     "Updated",
@@ -24044,5 +24040,7 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "20063ecb121ef8b8": "Your balance is not enough for this request. Top up, then retry the turn.",
+  "6a99cc9f64fcd4e8": "Top up"
 }

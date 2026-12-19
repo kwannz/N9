@@ -97,6 +97,8 @@ import {
   AuthTerminalOperateScope,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
+  gatewayOfInstanceId,
+  gatewayTopUpUrl,
   type AssistantCitation,
   type ResponseContextRecord,
   type ChatFileAttachment,
@@ -1661,6 +1663,11 @@ export default function ChatView(props: ChatViewProps) {
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
+  // A Berserk instance's HTTP 402 sends the user to the gateway's purchase page.
+  const activeGateway =
+    activeProviderInstanceId === null ? undefined : gatewayOfInstanceId(activeProviderInstanceId);
+  const threadErrorPurchaseUrl =
+    activeGateway === undefined ? null : gatewayTopUpUrl(activeGateway);
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const activeUsageModel =
     [
@@ -4136,6 +4143,7 @@ export default function ChatView(props: ChatViewProps) {
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
               threadErrorBannerKey={threadErrorBannerKey}
+              threadErrorPurchaseUrl={threadErrorPurchaseUrl}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />

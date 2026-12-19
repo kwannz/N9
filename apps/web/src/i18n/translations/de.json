@@ -18305,13 +18305,7 @@
   "3a6db4ed8fb7bb53": "Schriften suchen…",
   "ea08337bcadd35b4": "Keine Schriften gefunden.",
   "742ddc8f5989d429": ["Guthaben ", ["amount"]],
-  "e4a933cf0afa2043": ["Diesen Monat ", ["amount"]],
   "2b05de6a7b89fd43": "Aufladen",
-  "1cce06ad8191b7e9": [
-    "Dein ",
-    ["label"],
-    "-Guthaben ist niedrig. Lade es auf, um die Modelle weiter zu nutzen."
-  ],
   "cdcffdaaab142fbe": [
     ["label"],
     " hat den Schlüssel für ",
@@ -22776,9 +22770,7 @@
   "b1334089f58d4000": "Lege Dateien auf einem Thread ab, um sie anzuhängen.",
   "ba96aa0a018ba351": "Ordner ablegen, um Projekte hinzuzufügen",
   "861e05d883ae2d04": ["Bei ", ["label"], " anmelden"],
-  "413b95903bb0ede2": "Niedriges Guthaben",
   "6696f97c0217a883": "Guthaben aktualisieren",
-  "eb1aed9bef14a41e": ["Heute ", ["amount"]],
   "dc096214c9acd5c7": "Kontoeinstellungen",
   "8d1b5f1831672ff4": [
     "Aktualisiert",
@@ -24411,5 +24403,7 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "20063ecb121ef8b8": "Dein Guthaben reicht für diese Anfrage nicht aus. Lade auf und wiederhole dann den Turn.",
+  "6a99cc9f64fcd4e8": "Aufladen"
 }

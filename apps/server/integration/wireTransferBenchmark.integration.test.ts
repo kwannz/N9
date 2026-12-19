@@ -122,7 +122,7 @@ import * as RoomService from "../src/rooms/RoomService.ts";
 import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
 import * as GlobalInstructions from "../src/globalInstructions/GlobalInstructions.ts";
 import * as Keybindings from "../src/keybindings.ts";
-import * as NoexpAccount from "../src/noexp/NoexpAccount.ts";
+import * as GatewayAccount from "../src/gateway/GatewayAccount.ts";
 import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
@@ -1535,7 +1535,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               scopes: [...AuthEnvironmentScope.literals],
             }),
         }),
-        Layer.mock(NoexpAccount.NoexpAccount)({}),
+        Layer.mock(GatewayAccount.GatewayAccount)({}),
         Layer.mock(GlobalInstructions.GlobalInstructions)({}),
         Layer.mock(SessionStore.SessionStore)({
           cookieName: "wire-bench-session",

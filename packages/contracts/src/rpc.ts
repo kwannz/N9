@@ -257,14 +257,14 @@ import {
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
   GatewaySelector,
-  NoexpKeyLoginInput,
-  NoexpSetCustomModelsInput,
-  NoexpSetCustomModelsResult,
-  NoexpLoginError,
-  NoexpLoginInput,
-  NoexpLoginResult,
-  NoexpLogoutResult,
-  NoexpStatusResult,
+  GatewayKeyLoginInput,
+  GatewaySetCustomModelsInput,
+  GatewaySetCustomModelsResult,
+  GatewayLoginError,
+  GatewayLoginInput,
+  GatewayLoginResult,
+  GatewayLogoutResult,
+  GatewayStatusResult,
   GatewayDevicePollInput,
   GatewayDevicePollResult,
   GatewayDeviceStartInput,
@@ -274,7 +274,7 @@ import {
   GatewayRegisterOptionsInput,
   GatewaySendVerifyCodeInput,
   GatewaySendVerifyCodeResult,
-} from "./noexp.ts";
+} from "./gatewayAccount.ts";
 import {
   GlobalInstructionsError,
   GlobalInstructionsFile,
@@ -762,11 +762,11 @@ export const WS_METHODS = {
   serverSetAcpRegistryProvider: "server.setAcpRegistryProvider",
   serverDisableAcpRegistryProvider: "server.disableAcpRegistryProvider",
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
-  serverNoexpLogin: "server.noexpLogin",
-  serverNoexpKeyLogin: "server.noexpKeyLogin",
-  serverNoexpSetCustomModels: "server.noexpSetCustomModels",
-  serverNoexpLogout: "server.noexpLogout",
-  serverNoexpStatus: "server.noexpStatus",
+  serverGatewayLogin: "server.gatewayLogin",
+  serverGatewayKeyLogin: "server.gatewayKeyLogin",
+  serverGatewaySetCustomModels: "server.gatewaySetCustomModels",
+  serverGatewayLogout: "server.gatewayLogout",
+  serverGatewayStatus: "server.gatewayStatus",
   serverGatewayDeviceStart: "server.gatewayDeviceStart",
   serverGatewayDevicePoll: "server.gatewayDevicePoll",
   serverGatewayRegisterOptions: "server.gatewayRegisterOptions",
@@ -1424,63 +1424,63 @@ const WsServerLogoutAcpRegistryRpc = Rpc.make(WS_METHODS.serverLogoutAcpRegistry
   error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
 });
 
-const WsServerNoexpLoginRpc = Rpc.make(WS_METHODS.serverNoexpLogin, {
-  payload: NoexpLoginInput,
-  success: NoexpLoginResult,
-  error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+const WsServerGatewayLoginRpc = Rpc.make(WS_METHODS.serverGatewayLogin, {
+  payload: GatewayLoginInput,
+  success: GatewayLoginResult,
+  error: Schema.Union([GatewayLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
-const WsServerNoexpSetCustomModelsRpc = Rpc.make(WS_METHODS.serverNoexpSetCustomModels, {
-  payload: NoexpSetCustomModelsInput,
-  success: NoexpSetCustomModelsResult,
+const WsServerGatewaySetCustomModelsRpc = Rpc.make(WS_METHODS.serverGatewaySetCustomModels, {
+  payload: GatewaySetCustomModelsInput,
+  success: GatewaySetCustomModelsResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
-const WsServerNoexpKeyLoginRpc = Rpc.make(WS_METHODS.serverNoexpKeyLogin, {
-  payload: NoexpKeyLoginInput,
-  success: NoexpLoginResult,
-  error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+const WsServerGatewayKeyLoginRpc = Rpc.make(WS_METHODS.serverGatewayKeyLogin, {
+  payload: GatewayKeyLoginInput,
+  success: GatewayLoginResult,
+  error: Schema.Union([GatewayLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
-const WsServerNoexpLogoutRpc = Rpc.make(WS_METHODS.serverNoexpLogout, {
+const WsServerGatewayLogoutRpc = Rpc.make(WS_METHODS.serverGatewayLogout, {
   payload: GatewaySelector,
-  success: NoexpLogoutResult,
+  success: GatewayLogoutResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGatewayDeviceStartRpc = Rpc.make(WS_METHODS.serverGatewayDeviceStart, {
   payload: GatewayDeviceStartInput,
   success: GatewayDeviceStartResult,
-  error: Schema.Union([NoexpLoginError, EnvironmentAuthorizationError]),
+  error: Schema.Union([GatewayLoginError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGatewayDevicePollRpc = Rpc.make(WS_METHODS.serverGatewayDevicePoll, {
   payload: GatewayDevicePollInput,
   success: GatewayDevicePollResult,
-  error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+  error: Schema.Union([GatewayLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGatewayRegisterOptionsRpc = Rpc.make(WS_METHODS.serverGatewayRegisterOptions, {
   payload: GatewayRegisterOptionsInput,
   success: GatewayRegisterOptions,
-  error: Schema.Union([NoexpLoginError, EnvironmentAuthorizationError]),
+  error: Schema.Union([GatewayLoginError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGatewaySendVerifyCodeRpc = Rpc.make(WS_METHODS.serverGatewaySendVerifyCode, {
   payload: GatewaySendVerifyCodeInput,
   success: GatewaySendVerifyCodeResult,
-  error: Schema.Union([NoexpLoginError, EnvironmentAuthorizationError]),
+  error: Schema.Union([GatewayLoginError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGatewayRegisterRpc = Rpc.make(WS_METHODS.serverGatewayRegister, {
   payload: GatewayRegisterInput,
-  success: NoexpLoginResult,
-  error: Schema.Union([NoexpLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+  success: GatewayLoginResult,
+  error: Schema.Union([GatewayLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
-const WsServerNoexpStatusRpc = Rpc.make(WS_METHODS.serverNoexpStatus, {
+const WsServerGatewayStatusRpc = Rpc.make(WS_METHODS.serverGatewayStatus, {
   payload: GatewaySelector,
-  success: NoexpStatusResult,
+  success: GatewayStatusResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -3456,11 +3456,11 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
-  WsServerNoexpLoginRpc,
-  WsServerNoexpKeyLoginRpc,
-  WsServerNoexpSetCustomModelsRpc,
-  WsServerNoexpLogoutRpc,
-  WsServerNoexpStatusRpc,
+  WsServerGatewayLoginRpc,
+  WsServerGatewayKeyLoginRpc,
+  WsServerGatewaySetCustomModelsRpc,
+  WsServerGatewayLogoutRpc,
+  WsServerGatewayStatusRpc,
   WsServerGatewayDeviceStartRpc,
   WsServerGatewayDevicePollRpc,
   WsServerGatewayRegisterOptionsRpc,

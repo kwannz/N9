@@ -1,17 +1,21 @@
-import type { OrchestrationV2ProviderFailureClass } from "@n9tools/contracts";
+import {
+  isGatewayPaymentRequired,
+  type OrchestrationV2ProviderFailureClass,
+} from "@n9tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@n9tools/shared/usageLimits";
 import { msg, T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useEffect } from "react";
 import { m } from "../../i18n/messages";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { CircleAlertIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, ExternalLinkIcon, XIcon } from "lucide-react";
+import { readLocalApi } from "../../localApi";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { ExpandableText } from "../settings/ExpandableText";
@@ -108,33 +112,63 @@ export function isThreadErrorBannerDismissedForSession(bannerKey: string | null)
   return bannerKey !== null && sessionDismissedThreadErrorBannerKeys.has(bannerKey);
 }
 
+const openedPurchaseErrors = new Set<string>();
+
+/**
+ * The first sighting of a given HTTP 402 error this session claims the automatic jump to the
+ * purchase page; later renders and repeats of the same error only show the button.
+ */
+export function claimPurchaseNavigation(error: string | null, purchaseUrl: string | null): boolean {
+  if (error === null || purchaseUrl === null || !isGatewayPaymentRequired(error)) return false;
+  const key = `${purchaseUrl}\u0000${error}`;
+  if (openedPurchaseErrors.has(key)) return false;
+  openedPurchaseErrors.add(key);
+  return true;
+}
+
 export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   error,
   onDismiss,
   errorClass,
   errorCode,
+  purchaseUrl = null,
 }: {
   error: string | null;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
   errorCode?: string | null;
+  /** Gateway purchase page for an HTTP 402 from a gateway instance. */
+  purchaseUrl?: string | null;
   onDismiss?: () => void;
 }) {
   const gt = useGT();
+  const paymentUrl =
+    error !== null && purchaseUrl !== null && isGatewayPaymentRequired(error) ? purchaseUrl : null;
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- opens the gateway purchase page in the system browser once per HTTP 402 error
+  useEffect(() => {
+    if (!claimPurchaseNavigation(error, purchaseUrl) || purchaseUrl === null) return;
+    void readLocalApi()
+      ?.shell.openExternal(purchaseUrl)
+      .catch(() => undefined);
+  }, [error, purchaseUrl]);
   if (!error) return null;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
-  const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
+  const variant =
+    errorClass === "usage_limit" || chatGptLimit || paymentUrl !== null ? "warning" : "error";
   const diagnosisCode = threadErrorDiagnosisCode(errorClass, errorCode);
-  const recoveryAction = threadErrorRecoveryAction(errorClass, errorCode);
+  const recoveryAction =
+    paymentUrl !== null ? "open_purchase" : threadErrorRecoveryAction(errorClass, errorCode);
   const recoveryHint = chatGptLimit
     ? null
-    : errorClass === "permission_error"
-      ? gt`Check this provider's permissions on the environment, then retry.`
-      : errorClass === "transport_error"
-        ? gt`Check the connection, then retry from the composer.`
-        : errorClass === "usage_limit"
-          ? gt`Wait for the limit to reset, then retry the turn.`
-          : gt`Review the error below, then retry from the composer.`;
+    : paymentUrl !== null
+      ? gt`Your balance is not enough for this request. Top up, then retry the turn.`
+      : errorClass === "permission_error"
+        ? gt`Check this provider's permissions on the environment, then retry.`
+        : errorClass === "transport_error"
+          ? gt`Check the connection, then retry from the composer.`
+          : errorClass === "usage_limit"
+            ? gt`Wait for the limit to reset, then retry the turn.`
+            : gt`Review the error below, then retry from the composer.`;
   const copyError = () => {
     void writeTextToClipboard(error, {
       target: "error details",
@@ -192,6 +226,15 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
             </Button>
           ) : chatGptLimit ? (
             <ChatGptUsageButton variant="default" size="sm" />
+          ) : paymentUrl !== null ? (
+            <Button
+              variant="default"
+              size="sm"
+              render={<a href={paymentUrl} target="_blank" rel="noopener noreferrer" />}
+            >
+              <T>Top up</T>
+              <ExternalLinkIcon />
+            </Button>
           ) : (
             <Button variant="outline" size="sm" onClick={copyError}>
               <T>Copy error details</T>

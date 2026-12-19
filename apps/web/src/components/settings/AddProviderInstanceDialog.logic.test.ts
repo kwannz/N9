@@ -470,7 +470,6 @@ describe("quick third-party preset switching across claudeAgent and n9", () => {
     expect(relayLabelFromBaseUrl("https://api.deepseek.com/anthropic")).toBe("DeepSeek");
     expect(relayLabelFromBaseUrl("https://openrouter.ai/api")).toBe("OpenRouter");
     expect(relayLabelFromBaseUrl("https://api.siliconflow.cn/anthropic")).toBe("SiliconFlow");
-    expect(relayLabelFromBaseUrl("https://ai.noexp.net/v1")).toBe("NOEXP");
     expect(relayLabelFromBaseUrl("https://api.berserkapi.com:20898/v1")).toBe("Berserk");
     expect(relayLabelFromBaseUrl("https://my-relay.example.com")).toBe("my-relay.example.com");
     expect(relayLabelFromBaseUrl("not a url")).toBeNull();

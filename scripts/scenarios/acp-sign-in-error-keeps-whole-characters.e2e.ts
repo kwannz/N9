@@ -61,7 +61,7 @@ test(
 
     try {
       await n9.open(`/settings/providers?instanceId=${instanceId}`);
-      // The NOEXP account card above the provider list has its own "Sign in".
+      // The Berserk account card above the provider list has its own "Sign in".
       await browser
         .locator("[data-provider-detail]")
         .getByRole("button", "Sign in", { exact: true })

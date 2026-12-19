@@ -19,7 +19,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { GatewayAccountIcon, GatewayAccountSection } from "../settings/NoexpAccountSection";
+import { GatewayAccountIcon, GatewayAccountSection } from "../settings/GatewayAccountSection";
 import type { SettingsTarget } from "../settings/settings-environment-filter";
 
 /**
@@ -95,7 +95,7 @@ function GateEnvironment(props: {
   const gt = useGT();
   const { environment } = props;
   const canManage = useAtomValue(
-    serverEnvironment.noexpLogin.permissionAtom(environment.environmentId),
+    serverEnvironment.gatewayLogin.permissionAtom(environment.environmentId),
   );
   const label = GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT].label;
   return (

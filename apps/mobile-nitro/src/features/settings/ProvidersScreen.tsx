@@ -41,7 +41,7 @@ import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
-import { GatewayAccountSection } from "./NoexpAccountSection.tsx";
+import { GatewayAccountSection } from "./GatewayAccountSection.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();

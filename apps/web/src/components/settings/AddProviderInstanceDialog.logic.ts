@@ -282,7 +282,6 @@ export function relayLabelFromBaseUrl(baseUrl: string): string | null {
   if (hostname === "openrouter.ai" || hostname.endsWith(".openrouter.ai")) return "OpenRouter";
   if (hostname === "siliconflow.cn" || hostname.endsWith(".siliconflow.cn")) return "SiliconFlow";
   if (hostname === "anthropic.com" || hostname.endsWith(".anthropic.com")) return "Anthropic";
-  if (hostname === "noexp.net" || hostname.endsWith(".noexp.net")) return "NOEXP";
   if (hostname === "berserkapi.com" || hostname.endsWith(".berserkapi.com"))
     return GATEWAY_ACCOUNTS.berserk.label;
   const withoutApiPrefix = hostname.replace(/^api\./u, "");

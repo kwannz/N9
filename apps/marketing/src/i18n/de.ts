@@ -41,10 +41,9 @@ export const de: Messages = {
     harnessTitle: "Dein Abo oder Berserk",
     harnessBody:
       "Verbinde Claude Code, Codex, Antigravity, OpenCode, Grok Build oder Muse Code mit den Zugangsdaten, die du schon hast. Kein Abo? Melde dich in N9 bei Berserk an, und N9 richtet Claude Code, Codex und N9 Harness für dich ein.",
-    noexpCta: "NOEXP auf ai.noexp.net aufladen",
     googleSignIn: "Google-Anmeldung",
     harnessPoints: [
-      "Dein Abo oder Prepaid-Guthaben bei Berserk oder NOEXP.",
+      "Dein Abo oder Prepaid-Guthaben bei Berserk.",
       "Modell mitten im Thread wechseln.",
       "Jede Woche neue Agenten.",
     ],
@@ -144,7 +143,7 @@ export const de: Messages = {
           },
           {
             q: "Was kostet N9?",
-            a: "N9 selbst ist kostenlos. Du zahlst weiter deinen eigenen Agenten- oder Modellanbieter oder lädst ein Prepaid-Konto bei Berserk auf api.berserkapi.com:20898 auf (oder bei NOEXP auf ai.noexp.net).",
+            a: "N9 selbst ist kostenlos. Du zahlst weiter deinen eigenen Agenten- oder Modellanbieter oder lädst ein Prepaid-Konto bei Berserk auf api.berserkapi.com:20898 auf.",
           },
           {
             q: "Warum N9 statt der eigenen App des Agenten?",
@@ -158,10 +157,6 @@ export const de: Messages = {
           {
             q: "Was ist Berserk?",
             a: "Der empfohlene Weg zu Modellen in N9: ein Prepaid-Modell-Gateway auf api.berserkapi.com:20898. Melde dich in Settings → Providers an, und N9 richtet für jede Gruppe deines Kontos Claude Code, Codex und N9 Harness ein und nutzt Berserk für neue Threads. Aufladungen und Abrechnung laufen über Berserk.",
-          },
-          {
-            q: "Was ist NOEXP?",
-            a: "Ein alternatives Prepaid-Modell-Gateway auf ai.noexp.net, das genauso funktioniert wie Berserk: Melde dich in Settings → Providers an, und N9 richtet für jede Gruppe Claude Code, Codex und N9 Harness ein. Aufladungen, Erstattungen und Datenschutz richten sich nach den Bedingungen von NOEXP auf ai.noexp.net/legal.",
           },
           {
             q: "Kann ich mein Claude-Code- oder Codex-Abo nutzen?",

@@ -2595,7 +2595,6 @@
   "e15dec65e9af7991": "Keine archivierten Threads",
   "51be347f869ce7c8": "Versuch eine andere Suche oder Umgebung.",
   "4763a31cc2958f08": "Threads, die du archivierst, erscheinen hier.",
-  "413b95903bb0ede2": "Niedriges Guthaben",
   "96b36dd3b9dc01fc": ["Du bist nicht bei ", ["label"], " angemeldet."],
   "dc096214c9acd5c7": "Kontoeinstellungen",
   "4cf99ce6de7f1656": ["Abmelden von ", ["label"], " fehlgeschlagen. Versuche es erneut."],
@@ -2608,19 +2607,9 @@
   ],
   "fc5268105c1ac64c": "Das Konto konnte nicht geladen werden.",
   "2b05de6a7b89fd43": "Aufladen",
-  "1a4cd73abd0e4f51": "Dieser Monat nach Gruppe",
   "883cb1fd1467ce6f": "Nutzung",
   "91d4bb5c268624f3": "Aktualisieren",
   "e82efa0115ba10ed": ["Von ", ["label"], " abmelden"],
-  "eb1aed9bef14a41e": ["Heute ", ["amount"]],
-  "e4a933cf0afa2043": ["Diesen Monat ", ["amount"]],
-  "99f293492aa4dc4c": [
-    "Dein ",
-    ["label"],
-    "-Guthaben ist niedrig. Lade es auf, um die ",
-    ["label"],
-    "-Modelle weiter zu nutzen."
-  ],
   "1fb72ef67210fc7b": "Gib einen Namen für dieses Konto ein.",
   "a51bc05af73b61af": [
     "Gib den ",

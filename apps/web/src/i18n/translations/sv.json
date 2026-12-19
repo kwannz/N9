@@ -18137,13 +18137,7 @@
   "3a6db4ed8fb7bb53": "Sök teckensnitt…",
   "ea08337bcadd35b4": "Inga teckensnitt hittades.",
   "742ddc8f5989d429": ["Saldo ", ["amount"]],
-  "e4a933cf0afa2043": ["Den här månaden ", ["amount"]],
   "2b05de6a7b89fd43": "Fyll på",
-  "1cce06ad8191b7e9": [
-    "Ditt ",
-    ["label"],
-    "-saldo är lågt. Fyll på för att fortsätta använda dess modeller."
-  ],
   "cdcffdaaab142fbe": [
     ["label"],
     " avvisade nyckeln för ",
@@ -22597,9 +22591,7 @@
   "b1334089f58d4000": "Släpp filer på en tråd för att bifoga dem.",
   "ba96aa0a018ba351": "Släpp mappar för att lägga till projekt",
   "861e05d883ae2d04": ["Logga in på ", ["label"]],
-  "413b95903bb0ede2": "Lågt saldo",
   "6696f97c0217a883": "Uppdatera saldo",
-  "eb1aed9bef14a41e": ["Idag ", ["amount"]],
   "dc096214c9acd5c7": "Kontoinställningar",
   "8d1b5f1831672ff4": [
     "Uppdaterad",
@@ -24198,5 +24190,7 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "20063ecb121ef8b8": "Ditt saldo räcker inte för den här begäran. Fyll på och försök sedan igen.",
+  "6a99cc9f64fcd4e8": "Fyll på"
 }

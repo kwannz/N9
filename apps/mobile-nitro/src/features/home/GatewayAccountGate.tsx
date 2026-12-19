@@ -23,7 +23,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ActionRow, Note, SettingsPage, TextBlock } from "../settings/controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
-import { GatewayAccountSection } from "../settings/NoexpAccountSection.tsx";
+import { GatewayAccountSection } from "../settings/GatewayAccountSection.tsx";
 
 /**
  * N9 needs a Berserk account on the environment in use: the one the list is filtered to, else

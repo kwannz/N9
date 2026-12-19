@@ -41,10 +41,9 @@ export const en = {
     harnessTitle: "Your sub, or Berserk",
     harnessBody:
       "Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. No subscription? Sign in to Berserk inside N9 and it sets up Claude Code, Codex, and N9 Harness for you.",
-    noexpCta: "Top up NOEXP at ai.noexp.net",
     googleSignIn: "Google sign-in",
     harnessPoints: [
-      "Your plan, or prepaid Berserk or NOEXP credit.",
+      "Your plan, or prepaid Berserk credit.",
       "Switch models mid-thread.",
       "More harnesses shipping weekly.",
     ],
@@ -141,7 +140,7 @@ export const en = {
           },
           {
             q: "How much does N9 cost?",
-            a: "N9 itself is free. Keep paying your own agent or model provider, or top up a prepaid Berserk account at api.berserkapi.com:20898 (or NOEXP at ai.noexp.net).",
+            a: "N9 itself is free. Keep paying your own agent or model provider, or top up a prepaid Berserk account at api.berserkapi.com:20898.",
           },
           {
             q: "Why use N9 instead of the agent's own app?",
@@ -155,10 +154,6 @@ export const en = {
           {
             q: "What is Berserk?",
             a: "The recommended way to get models in N9: a prepaid model gateway at api.berserkapi.com:20898. Sign in under Settings → Providers and N9 sets up Claude Code, Codex, and N9 Harness for each group on your account and uses Berserk for new threads. Top-ups and billing are handled by Berserk.",
-          },
-          {
-            q: "What is NOEXP?",
-            a: "An alternative prepaid model gateway at ai.noexp.net that works the same way as Berserk: sign in under Settings → Providers and N9 sets up Claude Code, Codex, and N9 Harness for each group. Top-ups, refunds, and privacy follow NOEXP's terms at ai.noexp.net/legal.",
           },
           {
             q: "Can I use my Claude Code or Codex subscription?",

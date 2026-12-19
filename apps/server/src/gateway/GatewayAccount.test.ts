@@ -1,0 +1,891 @@
+// 职责：守住 Berserk 网关账号：分组到实例映射与密钥轮换规则的全称性质，以及对假控制面的登录/注册/设备授权/粘贴密钥、退出、余额与模型刷新。
+// 边界：不触网络；注入 fetch 与测试设置层；假控制面列密钥不含明文、建钥必带 Idempotency-Key、支持 DELETE。
+// 不变量：反复登录收敛到恰好一把本机密钥且为最新建的；建钥失败不删旧钥；密钥只出现在设置的密钥字段；余额只有一个数字。
+import { assert, describe, it } from "@effect/vitest";
+import {
+  type CustomModelSetting,
+  type GatewayLoginInput,
+  ProviderInstanceId,
+  type ProviderInstanceConfig,
+} from "@n9tools/contracts";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
+import * as NodeOS from "node:os";
+
+import * as ServerSettings from "../serverSettings.ts";
+import * as GatewayAccount from "./GatewayAccount.ts";
+import {
+  buildGatewayInstances,
+  gatewayKeyName,
+  keyPlatformOf,
+  staleGatewayKeyIds,
+  mergeGatewayCustomModels,
+  mergeGatewayInstance,
+  type GatewayGroupAccess,
+  gatewayInstancesToDisable,
+} from "./gatewayInstances.ts";
+
+const ORIGIN = "https://berserk.test";
+const PASSWORD = "hunter2-password";
+const JWT = "jwt-access-token-value";
+const REFRESH = "jwt-refresh-token-value";
+const REJECTED_KEY = "sk-revoked";
+const FLASH = "deepseek-v4.1-flash";
+const KEY_NAME = gatewayKeyName(NodeOS.hostname());
+
+const platformArb = fc.constantFrom("anthropic", "openai", "deepseek", "gemini", "antigravity");
+const groupArb = fc.record({
+  groupId: fc.nat({ max: 50 }),
+  groupName: fc.string({ minLength: 1, maxLength: 12 }),
+  platform: platformArb,
+  apiKey: fc.stringMatching(/^sk-[a-z0-9]{8,16}$/u),
+  models: fc.uniqueArray(fc.record({ id: fc.stringMatching(/^[a-z][a-z0-9.-]{0,15}$/u) }), {
+    selector: (model) => model.id,
+    minLength: 1,
+    maxLength: 4,
+  }),
+}) satisfies fc.Arbitrary<GatewayGroupAccess>;
+
+describe("buildGatewayInstances", () => {
+  it("maps groups to stable, unique, idempotent instances holding only the group key", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(groupArb, { selector: (group) => group.groupId, maxLength: 8 }),
+        (groups) => {
+          const plan = buildGatewayInstances("berserk", ORIGIN, groups);
+          const ids = plan.instances.map(([id]) => id);
+          assert.equal(new Set(ids).size, ids.length);
+          assert.deepEqual(buildGatewayInstances("berserk", ORIGIN, groups), plan);
+
+          const keyByGroup = new Map(groups.map((group) => [group.groupId, group.apiKey]));
+          for (const configured of plan.configured) {
+            const cli = configured.instances.filter((instance) => instance.driver !== "n9");
+            const expectedCli =
+              configured.platform === "anthropic"
+                ? ["claudeAgent"]
+                : configured.platform === "openai"
+                  ? ["codex"]
+                  : [];
+            assert.deepEqual(
+              cli.map((instance) => instance.driver),
+              expectedCli,
+            );
+            for (const { instanceId } of configured.instances) {
+              assert.match(
+                instanceId,
+                new RegExp(`^berserk-(claude|codex|n9)-${configured.groupId}$`),
+              );
+            }
+          }
+          for (const [id, instance] of plan.instances) {
+            const groupId = Number(id.split("-").at(-1));
+            const secrets = [
+              ...(instance.environment ?? []).filter((variable) => variable.sensitive),
+              ...(instance.driver === "n9"
+                ? [{ value: (instance.config as { apiKey: string }).apiKey }]
+                : []),
+            ];
+            assert.isAbove(secrets.length, 0);
+            for (const variable of secrets) assert.equal(variable.value, keyByGroup.get(groupId));
+            const merged = mergeGatewayInstance(undefined, instance);
+            assert.deepEqual(mergeGatewayInstance(merged, instance), merged);
+          }
+          for (const configured of plan.configured) {
+            assert.include(["anthropic", "openai", "deepseek"], configured.platform);
+          }
+          assert.equal(
+            ids.length,
+            plan.configured.reduce((sum, group) => sum + group.instances.length, 0),
+          );
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it("keeps the user's own name and variables when logging in again", () => {
+    const [[id, fresh]] = buildGatewayInstances("berserk", ORIGIN, [
+      { groupId: 7, groupName: "Claude", platform: "anthropic", apiKey: "sk-new", models: [] },
+    ]).instances as [[ProviderInstanceId, ProviderInstanceConfig]];
+    const existing: ProviderInstanceConfig = {
+      ...fresh,
+      displayName: "My Claude",
+      enabled: false,
+      environment: [
+        { name: "ANTHROPIC_AUTH_TOKEN", value: "sk-old", sensitive: true },
+        { name: "HTTPS_PROXY", value: "http://proxy", sensitive: false },
+      ],
+    };
+    const merged = mergeGatewayInstance(existing, fresh);
+    assert.equal(merged.displayName, "My Claude");
+    assert.isTrue(merged.enabled);
+    assert.deepEqual(
+      merged.environment?.map((variable) => [variable.name, variable.value]),
+      [
+        ["HTTPS_PROXY", "http://proxy"],
+        ["ANTHROPIC_BASE_URL", ORIGIN],
+        ["ANTHROPIC_AUTH_TOKEN", "sk-new"],
+        ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"],
+      ],
+    );
+    assert.deepEqual(
+      gatewayInstancesToDisable("berserk", { [id]: merged, codex: { driver: fresh.driver } }),
+      [id],
+    );
+  });
+});
+
+describe("keyPlatformOf", () => {
+  it("routes a pasted key by the models it lists", () => {
+    const of = (...ids: string[]) => keyPlatformOf(ids.map((id) => ({ id })));
+    assert.equal(of("claude-sonnet-4", "Claude-Haiku"), "anthropic");
+    assert.equal(of("claude-sonnet-4", "gpt-5"), "openai");
+    assert.equal(of("o3", "deepseek-chat"), "openai");
+    assert.equal(of("deepseek-chat", "glm-4"), "openai_compatible");
+    assert.equal(of(), "openai_compatible");
+  });
+});
+
+describe("key rotation rules", () => {
+  const keyArb = fc.record({
+    id: fc.integer({ min: 1, max: 40 }),
+    name: fc.constantFrom(KEY_NAME, "my laptop", "N9 · other-host"),
+  });
+  it("deletes exactly the same-name keys other than the new one", () => {
+    fc.assert(
+      fc.property(
+        fc.array(keyArb, { maxLength: 12 }),
+        fc.integer({ min: 1, max: 40 }),
+        (keys, created) => {
+          const stale = staleGatewayKeyIds(keys, KEY_NAME, created);
+          assert.notInclude(stale, created);
+          assert.equal(new Set(stale).size, stale.length);
+          for (const id of stale) {
+            assert.isTrue(keys.some((key) => key.id === id && key.name === KEY_NAME));
+          }
+          for (const key of keys) {
+            if (key.name === KEY_NAME && key.id !== created) assert.include(stale, key.id);
+          }
+        },
+      ),
+      { numRuns: 300 },
+    );
+    // Witness: a non-empty deletion set.
+    assert.deepEqual(staleGatewayKeyIds([{ id: 3, name: KEY_NAME }], KEY_NAME, 4), [3]);
+  });
+
+  it("names keys per device, within the column limit and without control characters", () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 300 }), (host) => {
+        const name = gatewayKeyName(host);
+        assert.isTrue(name.startsWith("N9 · "));
+        assert.isAtMost(name.length, 100);
+        assert.notMatch(name, /[\u0000-\u001f\u007f]/u);
+        assert.equal(gatewayKeyName(host), name);
+      }),
+    );
+    assert.equal(gatewayKeyName("  "), "N9 · device");
+  });
+});
+
+interface Recorded {
+  readonly origin: string;
+  readonly method: string;
+  readonly path: string;
+  readonly body: unknown;
+  readonly authorization: string | null;
+  readonly idempotencyKey: string | null;
+}
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(status === 200 ? { code: 0, message: "success", data } : data), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+
+const usageJson = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+interface StoredKey {
+  readonly id: number;
+  readonly name: string;
+  readonly plaintext: string;
+}
+
+/**
+ * berserkserver controlplane as specified: `{code,message,data}` envelope, keys stored as hashes
+ * (list never returns plaintext), creation echoes the key once and needs an Idempotency-Key,
+ * `DELETE /api/v1/keys/:id`, no groups route; the dataplane serves `/v1/models` and `/v1/usage`.
+ */
+const fakeBerserk = (
+  options: {
+    readonly totp?: boolean;
+    readonly userExists?: boolean;
+    readonly emailVerify?: boolean;
+    readonly captcha?: boolean;
+    readonly existingKeys?: ReadonlyArray<{ readonly name: string }>;
+    readonly failCreate?: boolean;
+    readonly failDelete?: boolean;
+    readonly device?: "approve" | "deny" | "foreign-page";
+    readonly usage?: (apiKey: string) => Response;
+  } = {},
+) => {
+  const recorded: Recorded[] = [];
+  let nextId = 100;
+  const keys: StoredKey[] = (options.existingKeys ?? []).map((key) => ({
+    id: nextId++,
+    name: key.name,
+    plaintext: `sk-bsk-old-${nextId}`,
+  }));
+  let userExists = options.userExists ?? true;
+  let created = 0;
+  let models = [FLASH];
+  let devicePolls = 0;
+  let deviceRedeemed = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input.toString());
+    const headers = new Headers(init?.headers);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const method = init?.method ?? "GET";
+    recorded.push({
+      origin: url.origin,
+      method,
+      path: `${url.pathname}${url.search}`,
+      body,
+      authorization: headers.get("authorization"),
+      idempotencyKey: headers.get("idempotency-key"),
+    });
+    const session = { access_token: JWT, refresh_token: REFRESH, user: { email: "u@x.com" } };
+    const bearer = headers.get("authorization")?.replace(/^Bearer /u, "") ?? "";
+    const route = `${method} ${url.pathname}`;
+    if (route.startsWith("DELETE /api/v1/keys/")) {
+      if (bearer !== JWT) return json({ code: 401, message: "unauthorized" }, 401);
+      if (options.failDelete) return json({ code: 500, message: "boom" }, 500);
+      const id = Number(url.pathname.split("/").at(-1));
+      const index = keys.findIndex((key) => key.id === id);
+      if (index < 0) return json({ code: 404, message: "not found" }, 404);
+      keys.splice(index, 1);
+      return json({ deleted: true });
+    }
+    switch (route) {
+      case "GET /api/v1/settings/public":
+        return json({
+          registration_enabled: true,
+          email_verify_enabled: options.emailVerify ?? false,
+          invitation_code_enabled: false,
+          turnstile_enabled: options.captcha ?? false,
+        });
+      case "POST /api/v1/auth/send-verify-code":
+        return json({ countdown: 60 });
+      case "POST /api/v1/auth/register":
+        if (userExists) return json({ code: 409, message: "email already exists" }, 409);
+        if (options.emailVerify && body.verify_code !== "246810") {
+          return json({ code: 400, message: "invalid verify code" }, 400);
+        }
+        userExists = true;
+        return json(session);
+      case "POST /api/v1/auth/login":
+        if (!userExists || body.password !== PASSWORD) {
+          return json({ code: 401, message: "invalid email or password" }, 401);
+        }
+        return options.totp
+          ? json({ requires_2fa: true, temp_token: "temp-1", user_email_masked: "u***@x.com" })
+          : json(session);
+      case "POST /api/v1/auth/login/2fa":
+        return body.totp_code === "123456" && body.temp_token === "temp-1"
+          ? json(session)
+          : body.temp_token === "temp-1"
+            ? json({ code: 400, message: "invalid totp code", reason: "TOTP_INVALID_CODE" }, 400)
+            : json({ code: 400, message: "Invalid or expired 2FA session" }, 400);
+      case "POST /api/v1/auth/logout":
+        return json({ message: "ok" });
+      case "POST /api/v1/auth/device/code": {
+        if (!options.device) break;
+        const page = options.device === "foreign-page" ? "https://elsewhere.test" : url.origin;
+        return json({
+          device_code: "dev-1",
+          user_code: "WDJB-MJHT",
+          verification_uri: `${page}/device`,
+          verification_uri_complete: `${page}/device?user_code=WDJB-MJHT`,
+          expires_in: 600,
+          interval: 5,
+        });
+      }
+      case "POST /api/v1/auth/device/token": {
+        if (!options.device) break;
+        if (body.device_code !== "dev-1" || deviceRedeemed) return json({ status: "expired" });
+        devicePolls += 1;
+        if (devicePolls === 1) return json({ status: "slow_down", interval: 7 });
+        if (options.device === "deny") return json({ status: "denied" });
+        deviceRedeemed = true;
+        return json({ status: "approved", ...session });
+      }
+      case "GET /api/v1/keys": {
+        if (bearer !== JWT) return json({ code: 401, message: "unauthorized" }, 401);
+        const search = url.searchParams.get("search") ?? "";
+        // Hash-only storage: the listing carries metadata, never the key itself.
+        return json({
+          items: keys
+            .filter((key) => key.name.includes(search))
+            .map((key) => ({ id: key.id, name: key.name, key_prefix: key.plaintext.slice(0, 10) })),
+          total: keys.length,
+        });
+      }
+      case "POST /api/v1/keys": {
+        if (bearer !== JWT) return json({ code: 401, message: "unauthorized" }, 401);
+        if ("group_id" in body) return json({ code: 400, message: "unknown field group_id" }, 400);
+        if (headers.get("idempotency-key") === null) {
+          return json({ code: 400, message: "idempotency key is required" }, 400);
+        }
+        if (options.failCreate) return json({ code: 500, message: "create failed" }, 500);
+        created += 1;
+        const key = { id: nextId++, name: body.name, plaintext: `sk-bsk-new-${created}` };
+        keys.push(key);
+        return json({ id: key.id, name: key.name, key: key.plaintext });
+      }
+      case "GET /v1/models": {
+        const key = headers.get("x-api-key") ?? bearer;
+        if (key === REJECTED_KEY) {
+          return new Response(JSON.stringify({ error: { message: "invalid api key" } }), {
+            status: 401,
+          });
+        }
+        return new Response(JSON.stringify({ data: models.map((id) => ({ id })) }), {
+          status: 200,
+        });
+      }
+      case "GET /v1/usage":
+        if (options.usage) return options.usage(bearer);
+        break;
+    }
+    return new Response("404 page not found", { status: 404 });
+  };
+  return {
+    fetch,
+    recorded,
+    created: () => created,
+    keys: () => keys,
+    setModels: (next: ReadonlyArray<string>) => {
+      models = [...next];
+    },
+  };
+};
+
+const resolverLayer = Layer.succeed(SecretResolver.SecretResolver, {
+  label: (provider) => Effect.succeed(provider),
+  read: (references) => Effect.succeed(references.map(() => undefined)),
+  invalidate: () => Effect.void,
+});
+
+const run = <A, E>(
+  gateway: { readonly fetch: typeof globalThis.fetch },
+  use: (
+    account: GatewayAccount.GatewayAccount["Service"],
+  ) => Effect.Effect<A, E, ServerSettings.ServerSettingsService>,
+) =>
+  Effect.gen(function* () {
+    const account = yield* GatewayAccount.make({ origin: ORIGIN, fetch: gateway.fetch });
+    const result = yield* use(account);
+    const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+    return { result, settings };
+  }).pipe(
+    Effect.provide(
+      Layer.orDie(
+        Layer.mergeAll(ServerSettings.layerTest(), resolverLayer, NodeCrypto.layerSecureRandom),
+      ),
+    ),
+  );
+
+const input = (overrides: Partial<GatewayLoginInput> = {}): GatewayLoginInput => ({
+  gateway: "berserk",
+  email: "u@x.com",
+  password: Redacted.make(PASSWORD),
+  ...overrides,
+});
+
+const slugOf = (model: CustomModelSetting) => (typeof model === "string" ? model : model.slug);
+const slugArb = fc.constantFrom("m-a", "m-b", "m-c", "m-d", "m-e", "m-f");
+const customModelArb: fc.Arbitrary<CustomModelSetting> = fc.oneof(
+  slugArb,
+  fc.record({ slug: slugArb, name: fc.constantFrom("Mine", "Fast") }),
+  fc.record({ slug: slugArb, contextWindow: fc.integer({ min: 1, max: 1_000_000 }) }),
+);
+const discoveredArb = fc.uniqueArray(
+  fc.record(
+    { id: slugArb, contextWindow: fc.integer({ min: 0, max: 1_000_000 }) },
+    { requiredKeys: ["id"] },
+  ),
+  { selector: (model) => model.id, maxLength: 6 },
+);
+
+describe("mergeGatewayCustomModels", () => {
+  it("is idempotent, lists exactly the gateway's models and keeps the user's entries", () => {
+    fc.assert(
+      fc.property(
+        fc.array(customModelArb, { maxLength: 8 }),
+        discoveredArb,
+        (current, discovered) => {
+          const merged = mergeGatewayCustomModels(current, discovered);
+          assert.deepEqual(mergeGatewayCustomModels(merged, discovered), merged);
+          const slugs = merged.map(slugOf);
+          assert.equal(new Set(slugs).size, slugs.length);
+          assert.deepEqual([...slugs].sort(), discovered.map((model) => model.id).sort());
+          for (const entry of merged) {
+            const before = current.find((model) => slugOf(model) === slugOf(entry));
+            if (before !== undefined) assert.deepEqual(entry, before);
+          }
+          // Kept entries stay in the user's order ahead of newly listed models.
+          const keptCount = merged.filter((entry) =>
+            current.some((model) => slugOf(model) === slugOf(entry)),
+          ).length;
+          assert.isTrue(
+            merged
+              .slice(keptCount)
+              .every((entry) => !current.some((model) => slugOf(model) === slugOf(entry))),
+          );
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+});
+
+const enabledIds = (instances: Readonly<Record<string, ProviderInstanceConfig>>): string[] =>
+  Object.entries(instances)
+    .filter(([id, instance]) => id.startsWith("berserk-") && instance.enabled !== false)
+    .map(([id]) => id)
+    .sort();
+
+const harnessKey = (settings: {
+  readonly providerInstances: Readonly<Record<string, ProviderInstanceConfig>>;
+}) =>
+  (
+    settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")]?.config as
+      | { readonly apiKey?: string }
+      | undefined
+  )?.apiKey;
+
+describe("GatewayAccount", () => {
+  it.effect("signs in, rotates a fresh key and keeps it only in secret fields", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ existingKeys: [{ name: KEY_NAME }, { name: "my laptop" }] });
+      const { result, settings } = yield* run(gateway, (account) => account.login(input()));
+      assert.equal(result._tag, "done");
+      if (result._tag !== "done") return;
+      assert.deepEqual(
+        result.configured.map((group) => [group.groupId, group.groupName, group.models]),
+        [[1, "DeepSeek", [FLASH]]],
+      );
+      assert.equal(gateway.created(), 1);
+      // The old same-name key is gone, the user's own key stays, the new one is the harness key.
+      assert.deepEqual(
+        gateway.keys().map((key) => [key.name, key.plaintext]),
+        [
+          ["my laptop", gateway.keys()[0]!.plaintext],
+          [KEY_NAME, "sk-bsk-new-1"],
+        ],
+      );
+      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+      const create = gateway.recorded.find(
+        (request) => request.path === "/api/v1/keys" && request.method === "POST",
+      );
+      assert.isNotNull(create?.idempotencyKey);
+      assert.deepEqual(create?.body, { name: KEY_NAME });
+      // Create strictly before delete: there is never a moment without a usable key.
+      const order = gateway.recorded
+        .filter((request) => request.path.startsWith("/api/v1/keys") && request.method !== "GET")
+        .map((request) => request.method);
+      assert.deepEqual(order, ["POST", "DELETE"]);
+      const logout = gateway.recorded.find((request) => request.path === "/api/v1/auth/logout");
+      assert.equal(logout?.authorization, `Bearer ${JWT}`);
+      assert.deepEqual(logout?.body, { refresh_token: REFRESH });
+      // Every place the key is written is a secret field: the client view (and the file, whose
+      // secret fields move to the secret store) never holds it.
+      const redacted = JSON.stringify(
+        ServerSettings.redactServerSettingsForClient(settings, { secretReferences: true }),
+      );
+      assert.notInclude(redacted, "sk-bsk-new-1");
+      const persisted = JSON.stringify(settings);
+      for (const leaked of [PASSWORD, JWT, REFRESH]) assert.notInclude(persisted, leaked);
+      assert.notInclude(JSON.stringify(result), "sk-bsk-");
+      assert.equal(settings.defaultModelSelection?.model, FLASH);
+      assert.deepEqual(settings.textGenerationModelSelection, {
+        instanceId: ProviderInstanceId.make("berserk-n9-1"),
+        model: FLASH,
+      });
+    }),
+  );
+
+  it.effect("a failed key creation keeps the old key and writes nothing", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ existingKeys: [{ name: KEY_NAME }], failCreate: true });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.flip(account.login(input())),
+      );
+      assert.equal(result._tag === "GatewayLoginError" && result.reason, "gateway_error");
+      assert.equal(gateway.keys().length, 1);
+      assert.isFalse(gateway.recorded.some((request) => request.method === "DELETE"));
+      assert.deepEqual(enabledIds(settings.providerInstances), []);
+      // The session is still revoked on failure.
+      assert.isTrue(gateway.recorded.some((request) => request.path === "/api/v1/auth/logout"));
+    }),
+  );
+
+  it.effect("repeated sign-ins converge to exactly one N9 key: the newest", () =>
+    Effect.gen(function* () {
+      // Sampled (seeded) rather than fc.assert: each case runs as an Effect under it.effect.
+      const cases = fc.sample(
+        fc.tuple(
+          fc.array(fc.constantFrom("login", "register"), { minLength: 1, maxLength: 5 }),
+          fc.boolean(),
+          fc.nat({ max: 3 }),
+          fc.boolean(),
+        ),
+        { numRuns: 60, seed: 20261219 },
+      );
+      let rotations = 0;
+      for (const [operations, userExists, stale, failDelete] of cases) {
+        const gateway = fakeBerserk({
+          userExists,
+          failDelete,
+          existingKeys: [
+            ...Array.from({ length: stale }, () => ({ name: KEY_NAME })),
+            { name: "my laptop" },
+          ],
+        });
+        const { result: outcomes, settings } = yield* run(gateway, (account) =>
+          Effect.forEach(operations, (operation) =>
+            (operation === "login" ? account.login(input()) : account.register(input())).pipe(
+              Effect.option,
+            ),
+          ),
+        );
+        const succeeded = outcomes.filter((outcome) => outcome._tag === "Some").length;
+        const mine = gateway.keys().filter((key) => key.name === KEY_NAME);
+        assert.equal(gateway.created(), succeeded);
+        assert.isTrue(gateway.keys().some((key) => key.name === "my laptop"));
+        if (succeeded > 0) {
+          assert.equal(harnessKey(settings), `sk-bsk-new-${succeeded}`);
+          assert.include(
+            mine.map((key) => key.plaintext),
+            `sk-bsk-new-${succeeded}`,
+          );
+          if (!failDelete) assert.equal(mine.length, 1);
+          rotations += 1;
+        } else {
+          assert.equal(mine.length, stale);
+        }
+      }
+      // Non-vacuous: some runs rotated a key.
+      assert.isAbove(rotations, 0);
+    }),
+  );
+
+  it.effect("asks for a 2FA code, then finishes with it", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ totp: true });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const first = yield* account.login(input());
+          assert.deepEqual(first, {
+            _tag: "needs_2fa",
+            tempToken: "temp-1",
+            emailMasked: "u***@x.com",
+          });
+          const wrong = yield* Effect.flip(
+            account.login(input({ tempToken: "temp-1", totpCode: "000000" })),
+          );
+          assert.equal(wrong._tag === "GatewayLoginError" && wrong.reason, "invalid_totp");
+          const expired = yield* Effect.flip(
+            account.login(input({ tempToken: "temp-gone", totpCode: "123456" })),
+          );
+          assert.equal(expired._tag === "GatewayLoginError" && expired.reason, "gateway_error");
+          return yield* account.login(input({ tempToken: "temp-1", totpCode: "123456" }));
+        }),
+      );
+      assert.equal(result._tag, "done");
+      assert.deepEqual(enabledIds(settings.providerInstances), ["berserk-n9-1"]);
+      assert.notInclude(JSON.stringify(settings), PASSWORD);
+    }),
+  );
+
+  it.effect("rejects a wrong password without writing anything", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk();
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.flip(account.login(input({ password: Redacted.make("wrong") }))),
+      );
+      assert.equal(result._tag === "GatewayLoginError" && result.reason, "invalid_credentials");
+      assert.deepEqual(enabledIds(settings.providerInstances), []);
+      assert.equal(gateway.created(), 0);
+    }),
+  );
+
+  it.effect("a browser sign-in polls until approved, configures the account, then is spent", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ device: "approve" });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const started = yield* account.deviceStart({});
+          assert.deepEqual(started, {
+            deviceCode: "dev-1",
+            userCode: "WDJB-MJHT",
+            verificationUrl: `${ORIGIN}/device?user_code=WDJB-MJHT`,
+            expiresInSeconds: 600,
+            intervalSeconds: 5,
+          });
+          const poll = () => account.devicePoll({ deviceCode: started.deviceCode });
+          assert.deepEqual(yield* poll(), { _tag: "pending", intervalSeconds: 7 });
+          const done = yield* poll();
+          assert.deepEqual(yield* poll(), { _tag: "expired" });
+          return done;
+        }),
+      );
+      assert.equal(result._tag === "done" && result.email, "u@x.com");
+      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+      const persisted = JSON.stringify(settings);
+      for (const leaked of [JWT, REFRESH, "dev-1"]) assert.notInclude(persisted, leaked);
+    }),
+  );
+
+  it.effect("browser sign-in: unsupported gateway, foreign page and a denial write nothing", () =>
+    Effect.gen(function* () {
+      const without = yield* run(fakeBerserk(), (account) => Effect.flip(account.deviceStart({})));
+      assert.equal(without.result.reason, "unsupported");
+      const foreign = yield* run(fakeBerserk({ device: "foreign-page" }), (account) =>
+        Effect.flip(account.deviceStart({})),
+      );
+      assert.equal(foreign.result.reason, "gateway_error");
+      const denied = yield* run(fakeBerserk({ device: "deny" }), (account) =>
+        Effect.gen(function* () {
+          const started = yield* account.deviceStart({});
+          yield* account.devicePoll({ deviceCode: started.deviceCode });
+          return yield* account.devicePoll({ deviceCode: started.deviceCode });
+        }),
+      );
+      assert.deepEqual(denied.result, { _tag: "denied" });
+      assert.deepEqual(enabledIds(denied.settings.providerInstances), []);
+    }),
+  );
+
+  it.effect("registers with an email code, then configures exactly as a sign-in", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ userExists: false, emailVerify: true });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          assert.deepEqual(yield* account.registerOptions({}), {
+            registrationEnabled: true,
+            emailVerifyRequired: true,
+            invitationCodeRequired: false,
+            captchaRequired: false,
+            registerUrl: `${ORIGIN}/register`,
+          });
+          assert.deepEqual(yield* account.sendVerifyCode({ email: "u@x.com" }), {
+            countdownSeconds: 60,
+          });
+          const wrong = yield* Effect.flip(account.register({ ...input(), verifyCode: "000000" }));
+          assert.equal(wrong._tag === "GatewayLoginError" && wrong.message, "invalid verify code");
+          return yield* account.register({ ...input(), verifyCode: "246810" });
+        }),
+      );
+      assert.equal(result._tag, "done");
+      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+    }),
+  );
+
+  it.effect("a captcha-guarded sign-up is refused before anything reaches the gateway", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ userExists: false, captcha: true });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.flip(account.register(input())),
+      );
+      assert.equal(result._tag === "GatewayLoginError" && result.reason, "register_unavailable");
+      assert.isFalse(gateway.recorded.some((request) => request.path === "/api/v1/auth/register"));
+      assert.deepEqual(enabledIds(settings.providerInstances), []);
+    }),
+  );
+
+  it.effect("a pasted key configures group 0 without displacing the account's group", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk();
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const rejected = yield* Effect.flip(
+            account.keyLogin({ apiKey: Redacted.make(REJECTED_KEY) }),
+          );
+          assert.equal(
+            rejected._tag === "GatewayLoginError" && rejected.reason,
+            "invalid_credentials",
+          );
+          yield* account.login(input());
+          return yield* account.keyLogin({ apiKey: Redacted.make(" sk-pasted ") });
+        }),
+      );
+      assert.equal(result._tag, "done");
+      assert.deepEqual(enabledIds(settings.providerInstances), ["berserk-n9-0", "berserk-n9-1"]);
+      const pasted = settings.providerInstances[ProviderInstanceId.make("berserk-n9-0")];
+      assert.equal((pasted?.config as { apiKey?: string } | undefined)?.apiKey, "sk-pasted");
+      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+    }),
+  );
+
+  it.effect("logging in twice updates the same instances; logging out turns them off", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk();
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          yield* account.login(input({ origin: "https://custom-berserk.test:20898" }));
+          return yield* account.logout();
+        }),
+      );
+      assert.deepEqual(result.disabled.map(String), ["berserk-n9-1"]);
+      assert.deepEqual(enabledIds(settings.providerInstances), []);
+      const harness = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")];
+      assert.equal(
+        (harness?.config as { baseUrl?: string } | undefined)?.baseUrl,
+        "https://custom-berserk.test:20898/v1",
+      );
+    }),
+  );
+});
+
+describe("GatewayAccount.status", () => {
+  it.effect("reports only the balance number, caches for a minute, never returns keys", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({
+        usage: () => usageJson({ isValid: true, balance: 12.5, unit: "CNY", daily_usage: [] }),
+      });
+      const { result } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          const first = yield* account.status();
+          assert.deepEqual(yield* account.status(), first);
+          const usageCalls = () =>
+            gateway.recorded.filter((request) => request.path === "/v1/usage").length;
+          assert.equal(usageCalls(), 1);
+          yield* TestClock.adjust("61 seconds");
+          yield* account.status();
+          assert.equal(usageCalls(), 2);
+          return first;
+        }),
+      );
+      const account = result.account;
+      assert.isNotNull(account);
+      if (account === null) return;
+      assert.equal(account.balance, 12.5);
+      assert.deepEqual(Object.keys(account).sort(), [
+        "balance",
+        "email",
+        "fetchedAt",
+        "groups",
+        "origin",
+      ]);
+      assert.deepEqual(
+        account.groups.map((group) => [group.groupId, group.state]),
+        [[1, "active"]],
+      );
+      assert.equal(account.email, "u***@x.com");
+      assert.notInclude(JSON.stringify(result), "sk-");
+      assert.isTrue(
+        gateway.recorded
+          .filter((request) => request.path === "/v1/usage")
+          .every((request) => request.authorization === "Bearer sk-bsk-new-1"),
+      );
+    }),
+  );
+
+  it.effect("marks a rejected key invalid and reports no account once signed out", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({
+        usage: () => usageJson({ code: "INVALID_API_KEY", message: "Invalid API key" }, 401),
+      });
+      const { result } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          const signedIn = yield* account.status();
+          yield* account.logout();
+          return { signedIn, signedOut: yield* account.status() };
+        }),
+      );
+      assert.deepEqual(
+        result.signedIn.account?.groups.map((group) => group.state),
+        ["invalid"],
+      );
+      assert.isNull(result.signedIn.account?.balance);
+      assert.isNull(result.signedOut.account);
+    }),
+  );
+});
+
+describe("GatewayAccount.refreshModels", () => {
+  it.effect("follows the gateway's model list and keeps the user's entries", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk();
+      gateway.setModels(["model-a", FLASH]);
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          const service = yield* ServerSettings.ServerSettingsService;
+          const id = ProviderInstanceId.make("berserk-n9-1");
+          const instance = (yield* service.getSettings).providerInstances[id];
+          assert.isDefined(instance);
+          if (instance === undefined) return [];
+          yield* service.updateProviderInstance({
+            operation: "upsert",
+            instanceId: id,
+            instance: {
+              ...instance,
+              config: {
+                ...(instance.config as object),
+                customModels: ["model-a", { slug: FLASH, name: "Mine" }],
+              },
+            },
+          });
+          assert.deepEqual(yield* account.refreshModels, []);
+          gateway.setModels([FLASH, "model-c"]);
+          const updated = yield* account.refreshModels;
+          assert.deepEqual(yield* account.refreshModels, []);
+          return updated;
+        }),
+      );
+      assert.deepEqual(result.map(String), ["berserk-n9-1"]);
+      const config = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")]?.config as
+        | { readonly customModels?: unknown }
+        | undefined;
+      assert.deepEqual(config?.customModels, [{ slug: FLASH, name: "Mine" }, "model-c"]);
+    }),
+  );
+
+  it.effect("keeps user-added models through refreshes and re-sign-in until removed", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ usage: () => usageJson({ isValid: true, balance: 5 }) });
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(input());
+          const set = yield* account.setCustomModels({ groupId: 1, models: ["my-model"] });
+          gateway.setModels(["model-b"]);
+          yield* account.refreshModels;
+          yield* account.login(input());
+          const listed = (yield* account.status()).account?.groups.find(
+            (group) => group.groupId === 1,
+          );
+          yield* account.setCustomModels({ groupId: 1, models: [] });
+          return { set, listed };
+        }),
+      );
+      assert.deepEqual(result.set.updated.map(String), ["berserk-n9-1"]);
+      assert.deepEqual(result.listed?.models, ["model-b", "my-model"]);
+      assert.deepEqual(result.listed?.customModels, ["my-model"]);
+      const config = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")]?.config as
+        | { readonly customModels?: unknown }
+        | undefined;
+      assert.deepEqual(config?.customModels, ["model-b"]);
+    }),
+  );
+});

@@ -2606,7 +2606,6 @@
   "e15dec65e9af7991": "No archived threads",
   "51be347f869ce7c8": "Try another search or environment.",
   "4763a31cc2958f08": "Threads you archive will appear here.",
-  "413b95903bb0ede2": "Low balance",
   "96b36dd3b9dc01fc": ["You're not signed in to ", ["label"], "."],
   "dc096214c9acd5c7": "Account settings",
   "4cf99ce6de7f1656": ["Couldn’t sign out of ", ["label"], ". Try again."],
@@ -2619,19 +2618,9 @@
   ],
   "fc5268105c1ac64c": "Couldn’t load the account.",
   "2b05de6a7b89fd43": "Top up",
-  "1a4cd73abd0e4f51": "This month by group",
   "883cb1fd1467ce6f": "Usage",
   "91d4bb5c268624f3": "Refresh",
   "e82efa0115ba10ed": ["Sign out of ", ["label"]],
-  "eb1aed9bef14a41e": ["Today ", ["amount"]],
-  "e4a933cf0afa2043": ["This month ", ["amount"]],
-  "99f293492aa4dc4c": [
-    "Your ",
-    ["label"],
-    " balance is low. Top up to keep using ",
-    ["label"],
-    " models."
-  ],
   "1fb72ef67210fc7b": "Enter a name for this account.",
   "a51bc05af73b61af": [
     "Enter the ",

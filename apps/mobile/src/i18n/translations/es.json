@@ -2624,7 +2624,6 @@
   "e15dec65e9af7991": "No hay hilos archivados",
   "51be347f869ce7c8": "Prueba otra búsqueda u otro entorno.",
   "4763a31cc2958f08": "Los hilos que archives aparecerán aquí.",
-  "413b95903bb0ede2": "Saldo bajo",
   "96b36dd3b9dc01fc": ["No has iniciado sesión en ", ["label"], "."],
   "dc096214c9acd5c7": "Ajustes de la cuenta",
   "4cf99ce6de7f1656": ["No se pudo cerrar sesión en ", ["label"], ". Inténtalo de nuevo."],
@@ -2637,19 +2636,9 @@
   ],
   "fc5268105c1ac64c": "No se pudo cargar la cuenta.",
   "2b05de6a7b89fd43": "Recargar",
-  "1a4cd73abd0e4f51": "Este mes por grupo",
   "883cb1fd1467ce6f": "Uso",
   "91d4bb5c268624f3": "Actualizar",
   "e82efa0115ba10ed": ["Cerrar sesión en ", ["label"]],
-  "eb1aed9bef14a41e": ["Hoy ", ["amount"]],
-  "e4a933cf0afa2043": ["Este mes ", ["amount"]],
-  "99f293492aa4dc4c": [
-    "Tu saldo de ",
-    ["label"],
-    " es bajo. Recarga para seguir usando los modelos de ",
-    ["label"],
-    "."
-  ],
   "1fb72ef67210fc7b": "Introduce un nombre para esta cuenta.",
   "a51bc05af73b61af": [
     "Introduce la carpeta de configuración de ",

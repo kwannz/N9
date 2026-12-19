@@ -775,13 +775,13 @@ const failingTurn = Effect.fn("sim.failingTurn")(function* (
 const f1 = Effect.fn("sim.F1")(function* (ctx: LaneContext) {
   const badKey = yield* refused(
     "Signing in with an invalid key",
-    ctx.rpc()["server.noexpKeyLogin"]({
+    ctx.rpc()["server.gatewayKeyLogin"]({
       gateway: "berserk",
       origin: ctx.proxy.origin,
       apiKey: Redacted.make("sk-sim-invalid-key"),
     }),
   );
-  yield* check(badKey.startsWith("NoexpLoginError"), `An invalid key failed as ${badKey}.`);
+  yield* check(badKey.startsWith("GatewayLoginError"), `An invalid key failed as ${badKey}.`);
   yield* failingTurn(ctx, "f1-room", { windowMs: 90_000, expectHealth: ["crashed"] });
 });
 

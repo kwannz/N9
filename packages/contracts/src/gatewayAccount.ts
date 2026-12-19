@@ -1,12 +1,13 @@
-// 职责：网关账号（NOEXP、Berserk）的线路契约：登录/注册输入、两步验证/完成结果、注册选项与邮箱验证码、失败原因、退出结果与余额状态。
-// 边界：只描述报文；网关调用、密钥复用与实例写入都在服务端完成。
-// 不变量：密码只以 Redacted 形态解码；结果（含余额状态）里不出现密码、JWT 或 API 密钥。
+// 职责：Berserk 网关账号的线路契约：登录/注册输入、两步验证/完成结果、注册选项与邮箱验证码、失败原因、退出结果、余额状态与 402 充值跳转。
+// 边界：只描述报文与纯函数；网关调用、密钥轮换与实例写入都在服务端完成。
+// 不变量：密码只以 Redacted 形态解码；结果（含余额状态）里不出现密码、JWT 或 API 密钥；
+// 余额状态只有一个人民币数字（无币种换算、无花费统计）；HTTP 402 恒指向网关 `/purchase`。
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
-/** sub2api 型预付费网关：同一套登录与密钥接口，只是地址不同。 */
-export const GatewayAccountId = Schema.Literals(["noexp", "berserk"]);
+/** 唯一网关：berserkserver 控制面（`{code,message,data}` 信封，密钥只存 SHA-256）。 */
+export const GatewayAccountId = Schema.Literals(["berserk"]);
 export type GatewayAccountId = typeof GatewayAccountId.Type;
 
 export interface GatewayAccountInfo {
@@ -14,40 +15,23 @@ export interface GatewayAccountInfo {
   readonly label: string;
   /** 默认网关地址；登录时可改。 */
   readonly origin: string;
-  /** Top-up page path on the gateway; joined with the origin in use by `gatewayTopUpUrl`. */
+  /** 充值页路径；`gatewayTopUpUrl` 把它拼到实际使用的地址上。 */
   readonly topUpPath: `/${string}`;
-  /** ISO currency the gateway shows its balance in; the amount is used as reported, not converted. */
-  readonly currency: "CNY" | "USD";
-  /** Below this balance clients warn; the gateway exposes no threshold of its own. */
-  readonly lowBalance: number;
   /** Model a sign-in picks for titles and other short text, matched loosely against the gateway's ids. */
   readonly textGenerationModel?: string;
 }
 
 export const GATEWAY_ACCOUNTS: Readonly<Record<GatewayAccountId, GatewayAccountInfo>> = {
-  noexp: {
-    id: "noexp",
-    label: "NOEXP",
-    origin: "https://ai.noexp.net",
-    topUpPath: "/",
-    currency: "USD",
-    lowBalance: 2,
-  },
   berserk: {
     id: "berserk",
     label: "Berserk",
     origin: "https://api.berserkapi.com:20898",
-    topUpPath: "/orders",
-    currency: "CNY",
-    lowBalance: 10,
+    topUpPath: "/purchase",
     textGenerationModel: "deepseek-v4.1-flash",
   },
 };
 
-/** A full quota bar starts at five times the warning line. */
-export const gatewayQuotaFraction = (gateway: GatewayAccountId, balance: number): number =>
-  Math.min(1, Math.max(0, balance / (GATEWAY_ACCOUNTS[gateway].lowBalance * 5)));
-export const GATEWAY_ACCOUNT_IDS: ReadonlyArray<GatewayAccountId> = ["berserk", "noexp"];
+export const GATEWAY_ACCOUNT_IDS: ReadonlyArray<GatewayAccountId> = ["berserk"];
 
 const GATEWAY_ORIGIN_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/u;
 
@@ -65,7 +49,27 @@ export const gatewayTopUpUrl = (gateway: GatewayAccountId, origin?: string): str
   return `${base}${topUpPath}`;
 };
 
-/** 登录与登出、状态共用的网关选择；缺省为 NOEXP，兼容旧客户端。 */
+/** 余额只显示一个数字：两位小数、无币种符号、无千分位；非有限值显示为 "-"。 */
+export const formatGatewayBalance = (balance: number): string => {
+  if (!Number.isFinite(balance)) return "-";
+  const text = balance.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    useGrouping: false,
+  });
+  return /^-0\.00$/u.test(text) ? "0.00" : text;
+};
+
+/**
+ * 一次失败的回合是否该把用户带去充值：只认网关的 HTTP 402（独立 token，避免把 "4020" 之类误判）。
+ * 提供方把上游错误写成文本（`API Error: 402 ...`、`status 402`、`HTTP 402`），因此按文本匹配。
+ */
+export const isGatewayPaymentRequired = (message: string | null | undefined): boolean =>
+  message != null &&
+  /(?:^|[^0-9A-Za-z.])402(?![0-9A-Za-z.])/u.test(message) &&
+  /(?:status|http|error|code|payment|balance|insufficient|余额|402\s*payment)/iu.test(message);
+
+/** 登录与登出、状态共用的网关选择；缺省为唯一网关 Berserk。 */
 const gatewayFields = {
   gateway: Schema.optionalKey(GatewayAccountId),
   origin: Schema.optionalKey(GatewayOrigin),
@@ -77,13 +81,13 @@ export type GatewaySelector = typeof GatewaySelector.Type;
 /** Real gateway groups start at 1, so a pasted key's instances live in group 0. */
 export const GATEWAY_API_KEY_GROUP_ID = 0;
 
-export const NoexpKeyLoginInput = Schema.Struct({
+export const GatewayKeyLoginInput = Schema.Struct({
   ...gatewayFields,
   apiKey: Schema.RedactedFromValue(Schema.String.check(Schema.isNonEmpty())),
 });
-export type NoexpKeyLoginInput = typeof NoexpKeyLoginInput.Type;
+export type GatewayKeyLoginInput = typeof GatewayKeyLoginInput.Type;
 
-export const NoexpLoginInput = Schema.Struct({
+export const GatewayLoginInput = Schema.Struct({
   ...gatewayFields,
   /** 邮箱或用户名：网关登录接口两者都接受。 */
   email: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
@@ -92,9 +96,9 @@ export const NoexpLoginInput = Schema.Struct({
   totpCode: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{6}$/u))),
   tempToken: Schema.optionalKey(TrimmedNonEmptyString),
 });
-export type NoexpLoginInput = typeof NoexpLoginInput.Type;
+export type GatewayLoginInput = typeof GatewayLoginInput.Type;
 
-export const NoexpConfiguredGroup = Schema.Struct({
+export const GatewayConfiguredGroup = Schema.Struct({
   groupId: NonNegativeInt,
   groupName: Schema.String,
   platform: Schema.String,
@@ -103,36 +107,36 @@ export const NoexpConfiguredGroup = Schema.Struct({
     Schema.Struct({ instanceId: ProviderInstanceId, driver: ProviderDriverKind }),
   ),
 });
-export type NoexpConfiguredGroup = typeof NoexpConfiguredGroup.Type;
+export type GatewayConfiguredGroup = typeof GatewayConfiguredGroup.Type;
 
-export const NoexpSkippedReason = Schema.Literals([
+export const GatewaySkippedReason = Schema.Literals([
   "unsupported_platform",
   "no_models",
   "model_discovery_failed",
 ]);
-export type NoexpSkippedReason = typeof NoexpSkippedReason.Type;
+export type GatewaySkippedReason = typeof GatewaySkippedReason.Type;
 
-export const NoexpSkippedGroup = Schema.Struct({
+export const GatewaySkippedGroup = Schema.Struct({
   groupName: Schema.String,
   platform: Schema.String,
-  reason: NoexpSkippedReason,
+  reason: GatewaySkippedReason,
 });
-export type NoexpSkippedGroup = typeof NoexpSkippedGroup.Type;
+export type GatewaySkippedGroup = typeof GatewaySkippedGroup.Type;
 
-const NoexpLoginDone = Schema.TaggedStruct("done", {
+const GatewayLoginDone = Schema.TaggedStruct("done", {
   email: Schema.String,
-  configured: Schema.Array(NoexpConfiguredGroup),
-  skipped: Schema.Array(NoexpSkippedGroup),
+  configured: Schema.Array(GatewayConfiguredGroup),
+  skipped: Schema.Array(GatewaySkippedGroup),
 });
 
-export const NoexpLoginResult = Schema.Union([
+export const GatewayLoginResult = Schema.Union([
   Schema.TaggedStruct("needs_2fa", {
     tempToken: TrimmedNonEmptyString,
     emailMasked: Schema.String,
   }),
-  NoexpLoginDone,
+  GatewayLoginDone,
 ]);
-export type NoexpLoginResult = typeof NoexpLoginResult.Type;
+export type GatewayLoginResult = typeof GatewayLoginResult.Type;
 
 /**
  * Browser sign-in (device authorization): the user signs in or signs up on the gateway's own
@@ -161,7 +165,7 @@ export const GatewayDevicePollResult = Schema.Union([
   Schema.TaggedStruct("pending", { intervalSeconds: NonNegativeInt }),
   Schema.TaggedStruct("denied", {}),
   Schema.TaggedStruct("expired", {}),
-  NoexpLoginDone,
+  GatewayLoginDone,
 ]);
 export type GatewayDevicePollResult = typeof GatewayDevicePollResult.Type;
 
@@ -201,7 +205,7 @@ export const GatewayRegisterInput = Schema.Struct({
 });
 export type GatewayRegisterInput = typeof GatewayRegisterInput.Type;
 
-export const NoexpLoginFailureReason = Schema.Literals([
+export const GatewayLoginFailureReason = Schema.Literals([
   "invalid_credentials",
   "invalid_totp",
   "gateway_error",
@@ -211,74 +215,70 @@ export const NoexpLoginFailureReason = Schema.Literals([
   /** Sign-up needs a captcha or is closed; clients send the user to the gateway's own page. */
   "register_unavailable",
 ]);
-export type NoexpLoginFailureReason = typeof NoexpLoginFailureReason.Type;
+export type GatewayLoginFailureReason = typeof GatewayLoginFailureReason.Type;
 
-export class NoexpLoginError extends Schema.TaggedError<NoexpLoginError>()("NoexpLoginError", {
-  reason: NoexpLoginFailureReason,
-  /** 网关原话（已脱敏），供界面直接展示。 */
-  message: Schema.String,
-}) {}
+export class GatewayLoginError extends Schema.TaggedError<GatewayLoginError>()(
+  "GatewayLoginError",
+  {
+    reason: GatewayLoginFailureReason,
+    /** 网关原话（已脱敏），供界面直接展示。 */
+    message: Schema.String,
+  },
+) {}
 
 /** Replaces a group's user-added model ids; they survive re-sign-in and model refreshes. */
-export const NoexpSetCustomModelsInput = Schema.Struct({
+export const GatewaySetCustomModelsInput = Schema.Struct({
   gateway: Schema.optionalKey(GatewayAccountId),
   groupId: NonNegativeInt,
   models: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
     Schema.isMaxLength(100),
   ),
 });
-export type NoexpSetCustomModelsInput = typeof NoexpSetCustomModelsInput.Type;
+export type GatewaySetCustomModelsInput = typeof GatewaySetCustomModelsInput.Type;
 
-export const NoexpSetCustomModelsResult = Schema.Struct({
+export const GatewaySetCustomModelsResult = Schema.Struct({
   updated: Schema.Array(ProviderInstanceId),
 });
-export type NoexpSetCustomModelsResult = typeof NoexpSetCustomModelsResult.Type;
+export type GatewaySetCustomModelsResult = typeof GatewaySetCustomModelsResult.Type;
 
-export const NoexpLogoutResult = Schema.Struct({
+export const GatewayLogoutResult = Schema.Struct({
   disabled: Schema.Array(ProviderInstanceId),
 });
-export type NoexpLogoutResult = typeof NoexpLogoutResult.Type;
+export type GatewayLogoutResult = typeof GatewayLogoutResult.Type;
 
-export const NoexpKeyState = Schema.Literals(["active", "invalid", "unavailable"]);
-export type NoexpKeyState = typeof NoexpKeyState.Type;
+export const GatewayKeyState = Schema.Literals(["active", "invalid", "unavailable"]);
+export type GatewayKeyState = typeof GatewayKeyState.Type;
 
-export const NoexpGroupStatus = Schema.Struct({
+export const GatewayGroupStatus = Schema.Struct({
   groupId: NonNegativeInt,
   label: Schema.String,
   instanceIds: Schema.Array(ProviderInstanceId),
-  state: NoexpKeyState,
-  /** Spend on this group's key since the first of the month (UTC); null when unreadable. */
-  monthSpend: Schema.NullOr(Schema.Number),
+  state: GatewayKeyState,
   /** Model ids the group's instances offer: the gateway's list plus `customModels`. */
   models: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Model ids the user added that the gateway does not list. */
   customModels: Schema.optionalKey(Schema.Array(Schema.String)),
 });
-export type NoexpGroupStatus = typeof NoexpGroupStatus.Type;
+export type GatewayGroupStatus = typeof GatewayGroupStatus.Type;
 
-export const NoexpAccountStatus = Schema.Struct({
-  /** Wallet balance shared by every key of the account; null when no key could read it. */
+export const GatewayAccountStatus = Schema.Struct({
+  /** 账号人民币余额（元），所有密钥共用；读不到时为 null。界面只显示这一个数字。 */
   balance: Schema.NullOr(Schema.Number),
-  currency: Schema.String,
-  lowBalance: Schema.Boolean,
-  monthSpend: Schema.NullOr(Schema.Number),
-  /** Spend since midnight UTC across the account's keys; absent when unreadable. */
-  todaySpend: Schema.optionalKey(Schema.Number),
   /** The signed-in account's email, masked (`ab***@example.com`); absent for a pasted key. */
   email: Schema.optionalKey(Schema.String),
-  groups: Schema.Array(NoexpGroupStatus),
+  groups: Schema.Array(GatewayGroupStatus),
   /** Gateway address the account was last signed in with, so a re-sign-in keeps it. */
   origin: Schema.optionalKey(Schema.String),
   fetchedAt: IsoDateTime,
 });
-export type NoexpAccountStatus = typeof NoexpAccountStatus.Type;
+export type GatewayAccountStatus = typeof GatewayAccountStatus.Type;
 
-/** Enabled `noexp-*` instances all come from one sign-in, so there is at most one account. */
-export const NoexpStatusResult = Schema.Struct({ account: Schema.NullOr(NoexpAccountStatus) });
-export type NoexpStatusResult = typeof NoexpStatusResult.Type;
+/** Enabled `berserk-*` instances all come from one sign-in, so there is at most one account. */
+export const GatewayStatusResult = Schema.Struct({ account: Schema.NullOr(GatewayAccountStatus) });
+export type GatewayStatusResult = typeof GatewayStatusResult.Type;
 
 export const gatewayInstancePrefix = (gateway: GatewayAccountId): string => `${gateway}-`;
-/** 由某个网关账号登录写出的实例（`noexp-*`、`berserk-*`）。 */
+/** 由某个网关账号登录写出的实例（`berserk-*`）。 */
 export const gatewayOfInstanceId = (id: string): GatewayAccountId | undefined =>
   GATEWAY_ACCOUNT_IDS.find((gateway) => id.startsWith(gatewayInstancePrefix(gateway)));
 export const isGatewayInstanceId = (id: string): boolean => gatewayOfInstanceId(id) !== undefined;

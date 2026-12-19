@@ -1,14 +1,14 @@
-// 职责：把 NOEXP 网关的「分组 + API 密钥 + 模型」纯映射成提供方实例配置，并给出合并与停用规则。
-// 边界：纯函数，不触网络与设置存储；NoexpAccount 负责取数与落盘。
-// 不变量：实例 id 只由网关、平台对应驱动与分组 id 决定（`noexp-*`/`berserk-*`，与用户自建 id 不相交）；
-// 重复合并幂等；配置里唯一的密钥是该分组的 API 密钥。
+// 职责：把 Berserk 网关的「分组 + API 密钥 + 模型」纯映射成提供方实例配置，给出合并与停用规则，以及密钥轮换的命名与清理规则。
+// 边界：纯函数，不触网络与设置存储；GatewayAccount 负责取数与落盘。
+// 不变量：实例 id 只由网关、平台对应驱动与分组 id 决定（`berserk-*`，与用户自建 id 不相交）；
+// 重复合并幂等；配置里唯一的密钥是该分组的 API 密钥；轮换只删同名旧钥、永不删刚建的那把。
 import {
   type CustomModelSetting,
   GATEWAY_ACCOUNTS,
   type GatewayAccountId,
   gatewayInstancePrefix,
   type DiscoveredRelayModel,
-  type NoexpConfiguredGroup,
+  type GatewayConfiguredGroup,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
@@ -35,13 +35,13 @@ const OPENAI_CHAT_PLATFORMS: ReadonlySet<string> = new Set([
   "openai_compatible",
 ]);
 
-export interface NoexpPlatformPlan {
+export interface GatewayPlatformPlan {
   /** 探测 `/models` 与 N9 Harness 共用的线路协议。 */
   readonly protocol: ProviderRelayDiscoveryProtocol;
   readonly cliDriver: ProviderDriverKind | undefined;
 }
 
-export function noexpPlatformPlan(platform: string): NoexpPlatformPlan | undefined {
+export function gatewayPlatformPlan(platform: string): GatewayPlatformPlan | undefined {
   if (platform === "anthropic") return { protocol: "anthropic", cliDriver: CLAUDE };
   if (platform === "openai") return { protocol: "openai-responses", cliDriver: CODEX };
   if (OPENAI_CHAT_PLATFORMS.has(platform)) return { protocol: "openai-chat", cliDriver: undefined };
@@ -49,10 +49,10 @@ export function noexpPlatformPlan(platform: string): NoexpPlatformPlan | undefin
 }
 
 /** Anthropic 客户端自己补 `/v1`，其余协议的根地址带 `/v1`。 */
-export const noexpBaseUrl = (origin: string, protocol: ProviderRelayDiscoveryProtocol): string =>
+export const gatewayBaseUrl = (origin: string, protocol: ProviderRelayDiscoveryProtocol): string =>
   protocol === "anthropic" ? origin : `${origin}/v1`;
 
-export interface NoexpGroupAccess {
+export interface GatewayGroupAccess {
   readonly groupId: number;
   readonly groupName: string;
   readonly platform: string;
@@ -87,7 +87,7 @@ const secret = (name: string, value: string): ProviderInstanceEnvironmentVariabl
   sensitive: true,
 });
 
-/** 与设置面板 NOEXP 中转预设写出的环境变量同形。 */
+/** 与设置面板 Berserk 中转预设写出的环境变量同形。 */
 const cliEnvironment = (
   driver: ProviderDriverKind,
   origin: string,
@@ -111,21 +111,21 @@ const MANAGED_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set([
   "OPENAI_API_KEY",
 ]);
 
-export interface NoexpInstancePlan {
+export interface GatewayInstancePlan {
   readonly instances: ReadonlyArray<readonly [ProviderInstanceId, ProviderInstanceConfig]>;
-  readonly configured: ReadonlyArray<NoexpConfiguredGroup>;
+  readonly configured: ReadonlyArray<GatewayConfiguredGroup>;
 }
 
-export function buildNoexpInstances(
+export function buildGatewayInstances(
   gateway: GatewayAccountId,
   origin: string,
-  groups: ReadonlyArray<NoexpGroupAccess>,
-): NoexpInstancePlan {
+  groups: ReadonlyArray<GatewayGroupAccess>,
+): GatewayInstancePlan {
   const instances: Array<readonly [ProviderInstanceId, ProviderInstanceConfig]> = [];
-  const configured: NoexpConfiguredGroup[] = [];
+  const configured: GatewayConfiguredGroup[] = [];
   const seen = new Set<number>();
   for (const group of groups) {
-    const plan = noexpPlatformPlan(group.platform);
+    const plan = gatewayPlatformPlan(group.platform);
     if (plan === undefined || seen.has(group.groupId)) continue;
     seen.add(group.groupId);
     const displayName = `${GATEWAY_ACCOUNTS[gateway].label} · ${group.groupName}`;
@@ -158,7 +158,7 @@ export function buildNoexpInstances(
         config: {
           binaryPath: "pi",
           protocol: plan.protocol,
-          baseUrl: noexpBaseUrl(origin, plan.protocol),
+          baseUrl: gatewayBaseUrl(origin, plan.protocol),
           apiKey: group.apiKey,
           customModels: models,
         },
@@ -180,7 +180,7 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** 再次登录时保留用户改过的名称与自加变量/配置，只改写网关托管的字段并重新启用。 */
-export function mergeNoexpInstance(
+export function mergeGatewayInstance(
   existing: ProviderInstanceConfig | undefined,
   next: ProviderInstanceConfig,
 ): ProviderInstanceConfig {
@@ -226,7 +226,7 @@ export function withCustomModels(
 }
 
 /** 只停用不删除，用户的逐实例开关与名称都保留；`groupIds` 限定只看这些分组。 */
-export function noexpInstancesToDisable(
+export function gatewayInstancesToDisable(
   gateway: GatewayAccountId,
   current: Readonly<Record<string, ProviderInstanceConfig>>,
   keep: ReadonlySet<string> = new Set(),
@@ -252,7 +252,7 @@ const slugOf = (model: CustomModelSetting): string =>
  * 名称/能力/上下文），新模型按网关顺序追加，网关不再列的丢弃，用户自加的模型 `custom` 始终保留。用户的隐藏与排序偏好按 slug
  * 存在客户端设置里，slug 不变就不受影响。
  */
-export function mergeNoexpCustomModels(
+export function mergeGatewayCustomModels(
   current: ReadonlyArray<CustomModelSetting>,
   discovered: ReadonlyArray<DiscoveredRelayModel>,
   custom: ReadonlyArray<string> = [],
@@ -285,7 +285,7 @@ export const sameCustomModels = (
 const gatewayInstancePattern = (gateway: GatewayAccountId): RegExp =>
   new RegExp(`^${gatewayInstancePrefix(gateway)}(claude|codex|n9)-(\\d+)$`, "u");
 
-export interface NoexpGroupInstances {
+export interface GatewayGroupInstances {
   readonly groupId: number;
   readonly label: string;
   /** 分组下该网关的所有实例，含已停用的。 */
@@ -296,10 +296,10 @@ export interface NoexpGroupInstances {
 }
 
 /** 按分组 id 归拢该网关的实例；用户自建实例与名字不合规的 id 不参与。 */
-export function noexpGroupsOf(
+export function gatewayGroupsOf(
   gateway: GatewayAccountId,
   current: Readonly<Record<string, ProviderInstanceConfig>>,
-): NoexpGroupInstances[] {
+): GatewayGroupInstances[] {
   const pattern = gatewayInstancePattern(gateway);
   const groups = new Map<
     number,
@@ -372,13 +372,25 @@ export function maskEmail(email: string): string {
   return `${email.slice(0, Math.min(2, at))}***${email.slice(at)}`;
 }
 
-/** 网关 `daily_usage` 中 `month`（`YYYY-MM`）的实际扣费合计；没有逐日数据时为 null。 */
-export function noexpMonthSpend(
-  daily: ReadonlyArray<{ readonly date: string; readonly actual_cost: number }> | undefined,
-  month: string,
-): number | null {
-  if (daily === undefined) return null;
-  return daily
-    .filter((day) => day.date.startsWith(month) && Number.isFinite(day.actual_cost))
-    .reduce((sum, day) => sum + day.actual_cost, 0);
+const KEY_NAME_PREFIX = "N9 · ";
+/** 控制面 `api_keys.name` 的上限。 */
+const KEY_NAME_MAX = 100;
+
+/** 本机密钥的稳定名：同一台机器反复登录轮换同一个名字，不同机器互不吊销。 */
+export function gatewayKeyName(hostname: string): string {
+  const host = hostname.replace(/[\u0000-\u001f\u007f]/gu, "").trim() || "device";
+  return `${KEY_NAME_PREFIX}${host}`.slice(0, KEY_NAME_MAX);
+}
+
+/** 轮换后要删掉的旧钥：同名且不是刚建的那把；其他名字（用户自建）的密钥一律不碰。 */
+export function staleGatewayKeyIds(
+  keys: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+  name: string,
+  createdId: number,
+): number[] {
+  return [
+    ...new Set(
+      keys.filter((key) => key.name === name && key.id !== createdId).map((key) => key.id),
+    ),
+  ];
 }

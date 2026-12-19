@@ -2632,7 +2632,6 @@
   "e15dec65e9af7991": "Nenhuma thread arquivada",
   "51be347f869ce7c8": "Tente outra pesquisa ou outro ambiente.",
   "4763a31cc2958f08": "As threads que você arquivar aparecerão aqui.",
-  "413b95903bb0ede2": "Saldo baixo",
   "96b36dd3b9dc01fc": ["Você não está conectado ao ", ["label"], "."],
   "dc096214c9acd5c7": "Configurações da conta",
   "4cf99ce6de7f1656": ["Não foi possível sair do ", ["label"], ". Tente novamente."],
@@ -2645,19 +2644,9 @@
   ],
   "fc5268105c1ac64c": "Não foi possível carregar a conta.",
   "2b05de6a7b89fd43": "Recarregar",
-  "1a4cd73abd0e4f51": "Este mês por grupo",
   "883cb1fd1467ce6f": "Uso",
   "91d4bb5c268624f3": "Atualizar",
   "e82efa0115ba10ed": ["Sair do ", ["label"]],
-  "eb1aed9bef14a41e": ["Hoje ", ["amount"]],
-  "e4a933cf0afa2043": ["Este mês ", ["amount"]],
-  "99f293492aa4dc4c": [
-    "Seu saldo no ",
-    ["label"],
-    " está baixo. Recarregue para continuar usando os modelos do ",
-    ["label"],
-    "."
-  ],
   "1fb72ef67210fc7b": "Informe um nome para esta conta.",
   "a51bc05af73b61af": [
     "Informe a pasta de configuração do ",

@@ -41,10 +41,9 @@ export const es: Messages = {
     harnessTitle: "Tu suscripción, o Berserk",
     harnessBody:
       "Conecta Claude Code, Codex, Antigravity, OpenCode, Grok Build o Muse Code con las credenciales que ya tienes. ¿Sin suscripción? Inicia sesión en Berserk dentro de N9 y configurará Claude Code, Codex y N9 Harness por ti.",
-    noexpCta: "Recarga NOEXP en ai.noexp.net",
     googleSignIn: "Inicio de sesión con Google",
     harnessPoints: [
-      "Tu plan, o saldo prepago de Berserk o NOEXP.",
+      "Tu plan, o saldo prepago de Berserk.",
       "Cambia de modelo a mitad del hilo.",
       "Nuevas integraciones cada semana.",
     ],
@@ -141,7 +140,7 @@ export const es: Messages = {
           },
           {
             q: "¿Cuánto cuesta N9?",
-            a: "N9 es gratis. Sigue pagando a tu propio proveedor de agentes o modelos, o recarga una cuenta prepago de Berserk en api.berserkapi.com:20898 (o de NOEXP en ai.noexp.net).",
+            a: "N9 es gratis. Sigue pagando a tu propio proveedor de agentes o modelos, o recarga una cuenta prepago de Berserk en api.berserkapi.com:20898.",
           },
           {
             q: "¿Por qué usar N9 en lugar de la app del propio agente?",
@@ -155,10 +154,6 @@ export const es: Messages = {
           {
             q: "¿Qué es Berserk?",
             a: "La forma recomendada de obtener modelos en N9: una pasarela de modelos prepago en api.berserkapi.com:20898. Inicia sesión en Settings → Providers y N9 configura Claude Code, Codex y N9 Harness para cada grupo de tu cuenta y usa Berserk en los hilos nuevos. Las recargas y la facturación las gestiona Berserk.",
-          },
-          {
-            q: "¿Qué es NOEXP?",
-            a: "Una pasarela de modelos prepago alternativa en ai.noexp.net que funciona igual que Berserk: inicia sesión en Settings → Providers y N9 configura Claude Code, Codex y N9 Harness para cada grupo. Las recargas, los reembolsos y la privacidad siguen los términos de NOEXP en ai.noexp.net/legal.",
           },
           {
             q: "¿Puedo usar mi suscripción de Claude Code o Codex?",
