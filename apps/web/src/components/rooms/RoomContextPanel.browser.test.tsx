@@ -3,13 +3,14 @@
 // 不变量：canEdit 关闭时写按钮禁用；写命令携带 environmentId/roomId/memberId；出处按钮仍触发跳转。
 import {
   BotId,
+  BotTemplateId,
   EnvironmentId,
   MessageId,
   ProjectId,
   RoomId,
   RoomMemberId,
+  RoomMemberInstanceId,
   ThreadId,
-  type RoomBot,
   type RoomContextOverview,
   type RoomMember,
   type RoomTimelineItem,
@@ -32,11 +33,9 @@ vi.mock(import("../../state/query"), async (original) => ({
     const data =
       atom?.__key === "context"
         ? state.overview
-        : atom?.__key === "bots"
-          ? { bots: [] as ReadonlyArray<RoomBot> }
-          : atom?.__key === "botNotes"
-            ? { notes: [] }
-            : null;
+        : atom?.__key === "templates"
+          ? { templates: [] }
+          : null;
     return {
       data,
       dataUpdatedAt: 0,
@@ -56,6 +55,10 @@ vi.mock(import("../../state/use-atom-command"), () => ({
     }) as never,
 }));
 vi.mock(
+  import("../../state/shell"),
+  () => ({ environmentSnapshotAtom: () => Atom.make(null) }) as never,
+);
+vi.mock(
   import("./roomContextAtoms"),
   () =>
     ({
@@ -63,7 +66,10 @@ vi.mock(
         context: () => ({ __key: "context" }),
         botNotes: () => ({ __key: "botNotes" }),
         rebuildSummary: { __key: "rebuildSummary" },
-        rotateMemberSession: { __key: "rotateMemberSession" },
+        rotateMemberSession: {
+          __key: "rotateMemberSession",
+          permissionAtom: () => Atom.make(true),
+        },
         addPin: { __key: "addPin" },
         removePin: { __key: "removePin" },
         addBotNote: { __key: "addBotNote" },
@@ -77,12 +83,26 @@ vi.mock(
   () =>
     ({
       roomEnvironment: {
-        bots: () => ({ __key: "bots" }),
-        updateBot: { __key: "updateBot", permissionAtom: () => Atom.make(true) },
         updateMemberHeartbeat: {
           __key: "updateMemberHeartbeat",
           permissionAtom: () => Atom.make(true),
         },
+        updateMemberInstance: {
+          __key: "updateMemberInstance",
+          permissionAtom: () => Atom.make(true),
+        },
+        upgradeMemberInstance: {
+          __key: "upgradeMemberInstance",
+          permissionAtom: () => Atom.make(true),
+        },
+        updateOrchestration: {
+          __key: "updateOrchestration",
+          permissionAtom: () => Atom.make(true),
+        },
+      },
+      botTemplateEnvironment: {
+        list: () => ({ __key: "templates" }),
+        getVersion: () => ({ __key: "version" }),
       },
     }) as never,
 );
@@ -119,6 +139,11 @@ const bot: RoomMember = {
   memberId: RoomMemberId.make("bot:red"),
   kind: "bot",
   botId: BotId.make("bot-red"),
+  instanceId: RoomMemberInstanceId.make("rmi:red"),
+  templateId: BotTemplateId.make("tpl:red"),
+  pinnedVersion: 1,
+  status: "active",
+  folderAccess: { kind: "all_mounted" },
   threadId: botThreadId,
   name: "red",
   threads: [],
@@ -174,7 +199,13 @@ it("shows block metrics, runs summary rebuild and member rotation, and keeps sou
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
-      room={{ id: roomId, projectId: ProjectId.make("project"), folders: [] }}
+      room={{
+        id: roomId,
+        projectId: ProjectId.make("project"),
+        folders: [],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      }}
       members={[host, bot]}
       items={[message]}
       canEdit
@@ -210,7 +241,13 @@ it("disables summary rebuild and member rotation without edit permission", async
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
-      room={{ id: roomId, projectId: ProjectId.make("project"), folders: [] }}
+      room={{
+        id: roomId,
+        projectId: ProjectId.make("project"),
+        folders: [],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      }}
       members={[host, bot]}
       items={[message]}
       canEdit={false}
@@ -230,7 +267,13 @@ it("turns a bot's heartbeat on with the default weekday schedule", async () => {
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
-      room={{ id: roomId, projectId: ProjectId.make("project"), folders: [] }}
+      room={{
+        id: roomId,
+        projectId: ProjectId.make("project"),
+        folders: [],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      }}
       members={[host, bot]}
       items={[message]}
       canEdit

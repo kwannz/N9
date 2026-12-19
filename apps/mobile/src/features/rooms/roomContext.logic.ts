@@ -3,11 +3,12 @@
  * 边界：只做再导出与账本分组适配，不复制摘要解析、出处解析或成员过滤规则。
  * 核心不变量：摘要与指针规则只在 client-runtime 一处维护；分组按成员顺序且仅含当前成员的未完成项。
  */
+import { roomMountedFolders } from "@n9tools/client-runtime/state/rooms";
 import {
-  roomFolderIds,
   type OrchestrationProjectShell,
   type ProjectId,
   type Room,
+  type RoomFolderAccessMode,
   type RoomMember,
   type RoomWorkItem,
   type RoomWorkLedger,
@@ -46,20 +47,20 @@ export interface RoomFolderRow {
   readonly projectId: ProjectId;
   /** Null when the project is gone from this environment's shell. */
   readonly title: string | null;
-  readonly home: boolean;
+  readonly access: RoomFolderAccessMode;
 }
 
 type ProjectRef = Pick<OrchestrationProjectShell, "id" | "title">;
 
-/** The room's folders, home first, titled from the shell's projects. */
+/** The room's mounted folders with access modes. */
 export function roomFolderRows(
-  room: Pick<Room, "projectId" | "folders">,
+  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
   projects: ReadonlyArray<ProjectRef>,
 ): ReadonlyArray<RoomFolderRow> {
-  return roomFolderIds(room).map((projectId) => ({
+  return roomMountedFolders(room).map(({ projectId, access }) => ({
     projectId,
     title: projects.find((project) => project.id === projectId)?.title ?? null,
-    home: projectId === room.projectId,
+    access,
   }));
 }
 
@@ -67,22 +68,23 @@ export function roomFolderRows(
 export function addableRoomFolders<
   Project extends ProjectRef & { readonly archivedAt?: string | null },
 >(
-  room: Pick<Room, "projectId" | "folders">,
+  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
   projects: ReadonlyArray<Project>,
 ): ReadonlyArray<Project> {
-  const folders = roomFolderIds(room);
+  const folders = roomMountedFolders(room).map((folder) => folder.projectId);
   return projects.filter(
     (project) => !folders.includes(project.id) && (project.archivedAt ?? null) === null,
   );
 }
 
-/** The folder a member's current thread works in; members from older servers work at home. */
+/** The folder a member's current thread works in. */
 export function memberCurrentFolder(
   member: Pick<RoomMember, "threadId" | "threads">,
-  room: Pick<Room, "projectId">,
+  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
 ): ProjectId {
   return (
     member.threads.find((thread) => thread.threadId === member.threadId)?.projectId ??
+    roomMountedFolders(room)[0]?.projectId ??
     room.projectId
   );
 }

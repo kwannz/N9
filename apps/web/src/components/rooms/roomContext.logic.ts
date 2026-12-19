@@ -1,12 +1,13 @@
 // 职责：房间上下文面板纯逻辑的 Web 出口，直接复用 client-runtime 的解析与统计实现。
 // 边界：只做再导出与面板本地校验，不复制任何摘要解析或上下文块统计逻辑。
 // 不变量：摘要结构、出处指针与上下文块统计的解析规则只在 client-runtime 一处维护。
-import {
-  roomFolderIds,
-  type ProjectId,
-  type Room,
-  type RoomMember,
-  type RoomMemberRotation,
+import { roomMountedFolders } from "@n9tools/client-runtime/state/rooms";
+import type {
+  ProjectId,
+  Room,
+  RoomFolderAccessMode,
+  RoomMember,
+  RoomMemberRotation,
 } from "@n9tools/contracts";
 
 export {
@@ -66,40 +67,41 @@ export interface RoomFolderRow {
   readonly projectId: ProjectId;
   /** Null when the project is gone from this environment. */
   readonly title: string | null;
-  readonly home: boolean;
+  readonly access: RoomFolderAccessMode;
 }
 
-/** The room's folders, home first, named from the shell snapshot. */
+/** The room's mounted folders with their access modes, titled from the shell snapshot. */
 export function roomFolderRows(
-  room: Pick<Room, "projectId" | "folders">,
+  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
   projects: ReadonlyArray<FolderProject>,
 ): ReadonlyArray<RoomFolderRow> {
   const titles = new Map(projects.map((project) => [project.id, project.title]));
-  return roomFolderIds(room).map((projectId) => ({
+  return roomMountedFolders(room).map(({ projectId, access }) => ({
     projectId,
     title: titles.get(projectId) ?? null,
-    home: projectId === room.projectId,
+    access,
   }));
 }
 
 /** Projects a person can still add to the room: live, not archived, not already a folder. */
 export function addableRoomFolders<Project extends FolderProject>(
-  room: Pick<Room, "projectId" | "folders">,
+  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
   projects: ReadonlyArray<Project>,
 ): ReadonlyArray<Project> {
-  const folders = new Set(roomFolderIds(room));
-  return projects
-    .filter((project) => !folders.has(project.id) && (project.archivedAt ?? null) === null)
-    .toSorted((left, right) => left.title.localeCompare(right.title));
+  const folders = new Set(roomMountedFolders(room).map((folder) => folder.projectId));
+  return projects.filter(
+    (project) => !folders.has(project.id) && (project.archivedAt ?? null) === null,
+  );
 }
 
 /** The folder a member's current thread works in; members from older servers work at home. */
 export function roomMemberCurrentFolder(
   member: Pick<RoomMember, "threadId" | "threads">,
-  room: Pick<Room, "projectId">,
+  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
 ): ProjectId {
   return (
     member.threads.find((thread) => thread.threadId === member.threadId)?.projectId ??
+    roomMountedFolders(room)[0]?.projectId ??
     room.projectId
   );
 }

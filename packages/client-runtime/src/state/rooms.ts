@@ -2,11 +2,17 @@
 // 边界：只通过 WebSocket RPC 契约访问环境；不复制服务端路由逻辑，也不在本地推进移交计数或纪元。
 // 不变量：每个房间的读模型按 roomId 分键；任何写成功后都刷新该房间的摘要与时间线，避免显示过期的待投或暂停状态。
 import {
+  roomFolderIds,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
+  type ProjectId,
+  type Room,
+  type RoomFolderAccessMode,
   type RoomId,
   type RoomMember,
+  type RoomMemberInstanceId,
+  type RoomOrchestrationPolicy,
   type RoomRouteStateSummary,
   type RoomTimelineItem,
 } from "@n9tools/contracts";
@@ -49,6 +55,11 @@ export function createRoomEnvironmentAtoms<R, E>(
     tag: WS_METHODS.roomsTimeline,
     staleTimeMs: 2_000,
   });
+  const memberNotes = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:rooms:member-notes",
+    tag: WS_METHODS.roomsListMemberNotes,
+    staleTimeMs: 2_000,
+  });
 
   const refreshRoom = (
     registry: AtomRegistry.AtomRegistry,
@@ -64,11 +75,21 @@ export function createRoomEnvironmentAtoms<R, E>(
     registry.refresh(bots({ environmentId, input: {} }));
   };
 
+  const refreshMemberNotes = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    roomId: RoomId,
+    instanceId: RoomMemberInstanceId,
+  ) => {
+    registry.refresh(memberNotes({ environmentId, input: { roomId, instanceId } }));
+  };
+
   return {
     bots,
     list,
     get,
     timeline,
+    memberNotes,
     refreshRoom,
     createBot: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:create-bot",
@@ -209,7 +230,150 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSettled: (target, registry) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),
+    setFolderAccess: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:set-folder-access",
+      tag: WS_METHODS.roomsSetFolderAccess,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    updateOrchestration: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:update-orchestration",
+      tag: WS_METHODS.roomsUpdateOrchestration,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    instantiateMember: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:instantiate-member",
+      tag: WS_METHODS.roomsInstantiateMember,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    updateMemberInstance: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:update-member-instance",
+      tag: WS_METHODS.roomsUpdateMemberInstance,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    previewMemberUpgrade: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:preview-member-upgrade",
+      tag: WS_METHODS.roomsPreviewMemberUpgrade,
+    }),
+    upgradeMemberInstance: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:upgrade-member-instance",
+      tag: WS_METHODS.roomsUpgradeMemberInstance,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    removeMemberInstance: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:remove-member-instance",
+      tag: WS_METHODS.roomsRemoveMemberInstance,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
+    addMemberNote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:add-member-note",
+      tag: WS_METHODS.roomsAddMemberNote,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() =>
+          refreshMemberNotes(
+            registry,
+            target.environmentId,
+            target.input.roomId,
+            target.input.instanceId,
+          ),
+        ),
+    }),
+    updateMemberNote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:update-member-note",
+      tag: WS_METHODS.roomsUpdateMemberNote,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() =>
+          refreshMemberNotes(
+            registry,
+            target.environmentId,
+            target.input.roomId,
+            target.input.instanceId,
+          ),
+        ),
+    }),
+    removeMemberNote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:remove-member-note",
+      tag: WS_METHODS.roomsRemoveMemberNote,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() =>
+          refreshMemberNotes(
+            registry,
+            target.environmentId,
+            target.input.roomId,
+            target.input.instanceId,
+          ),
+        ),
+    }),
   };
+}
+
+/** Room folders with explicit read-only / read-write access, tolerating older servers. */
+export interface RoomMountedFolderRow {
+  readonly projectId: ProjectId;
+  readonly access: RoomFolderAccessMode;
+}
+
+export function roomMountedFolders(
+  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
+): ReadonlyArray<RoomMountedFolderRow> {
+  if (room.mountedFolders !== undefined) {
+    return room.mountedFolders.map(({ projectId, access }) => ({ projectId, access }));
+  }
+  if (room.isZeroFolder === true) return [];
+  const legacy = room.folders.length > 0 ? roomFolderIds(room) : [room.projectId];
+  return legacy
+    .filter((projectId) => projectId !== "__chat__")
+    .map((projectId) => ({ projectId, access: "read-write" as const }));
+}
+
+/** Current room orchestration policy, defaulting to router semantics for older servers. */
+export function roomOrchestration(
+  room: Pick<Room, "orchestration" | "replyPolicy" | "handoffLimit">,
+): RoomOrchestrationPolicy {
+  return (
+    room.orchestration ?? {
+      mode: "router",
+      replyPolicy: room.replyPolicy,
+      handoffLimit: room.handoffLimit,
+    }
+  );
+}
+
+/** Active bot members with instance metadata, excluding tombstones. */
+export type RoomInstanceMember = RoomMember & {
+  readonly instanceId: RoomMemberInstanceId;
+};
+
+export function roomInstanceMembers(
+  members: ReadonlyArray<RoomMember>,
+): ReadonlyArray<RoomInstanceMember> {
+  return members.filter(
+    (member): member is RoomInstanceMember =>
+      member.kind === "bot" && member.instanceId !== undefined && member.status !== "removed",
+  );
 }
 
 /**

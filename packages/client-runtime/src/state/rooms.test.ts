@@ -16,7 +16,10 @@ import {
   leadingBotSummon,
   mergeRoomTimelineIncrement,
   partitionArchivedRooms,
+  roomInstanceMembers,
   roomMemberThreadState,
+  roomMountedFolders,
+  roomOrchestration,
   roomTimelineAfterSequence,
   roomTimelineSignature,
   shouldRefreshRoomTimeline,
@@ -794,5 +797,79 @@ describe("archived room partition", () => {
     ]);
     expect(active.map((entry) => entry.id)).toEqual(["a", "c"]);
     expect(archived.map((entry) => entry.id)).toEqual(["d", "e", "b"]);
+  });
+});
+
+describe("phase 2 folder and orchestration helpers", () => {
+  const home = "project:home" as never;
+  const api = "project:api" as never;
+  const gone = "project:gone" as never;
+  const mounted = (projectId: never, access: "read-only" | "read-write") => ({
+    projectId,
+    access,
+    mountedAt: "2026-01-01T00:00:00.000Z",
+    sortOrder: 0,
+  });
+
+  it("normalizes explicit mountedFolders and hides the compat chat id", () => {
+    expect(
+      roomMountedFolders({
+        projectId: home,
+        folders: [home, api],
+        mountedFolders: [mounted(home, "read-only"), mounted(api, "read-write")],
+        isZeroFolder: false,
+      }),
+    ).toEqual([
+      { projectId: home, access: "read-only" },
+      { projectId: api, access: "read-write" },
+    ]);
+    expect(
+      roomMountedFolders({
+        projectId: "__chat__" as never,
+        folders: [],
+        mountedFolders: [],
+        isZeroFolder: true,
+      }),
+    ).toEqual([]);
+    expect(roomMountedFolders({ projectId: home, folders: [gone, home] })).toEqual([
+      { projectId: home, access: "read-write" },
+      { projectId: gone, access: "read-write" },
+    ]);
+  });
+
+  it("reads orchestration with router fallback and group_engine policy", () => {
+    expect(roomOrchestration({ replyPolicy: "mentions", handoffLimit: 8 })).toEqual({
+      mode: "router",
+      replyPolicy: "mentions",
+      handoffLimit: 8,
+    });
+    const group = {
+      mode: "group_engine" as const,
+      engineMode: "moderated" as const,
+      moderatorInstanceId: "rmi:mod" as never,
+      maxTurnsPerRound: 5,
+    };
+    expect(roomOrchestration({ orchestration: group, replyPolicy: "all", handoffLimit: 8 })).toBe(
+      group,
+    );
+  });
+
+  it("keeps only active instance members", () => {
+    const base = {
+      roomId: "room-1",
+      threadId: "thread-1",
+      name: "red",
+      kind: "bot" as const,
+      botId: null,
+      threads: [],
+      joinedAt: "2026-01-01T00:00:00.000Z",
+    };
+    expect(
+      roomInstanceMembers([
+        { ...base, botId: "tpl:a", instanceId: "rmi:a", status: "active" } as never,
+        { ...base, memberId: "bot:human", kind: "human" } as never,
+        { ...base, botId: "tpl:b", instanceId: "rmi:b", status: "removed" } as never,
+      ]).map((member) => member.instanceId),
+    ).toEqual(["rmi:a"]);
   });
 });

@@ -1,25 +1,23 @@
-// 职责：拉成员对话框：选一个现有 bot 或新建 bot，再绑定房间项目里的一个线程。
-// 边界：只调用 rooms.createBot / rooms.addMember；线程的模式上限与服务端校验保持一致。
-// 不变量：已在本房间的 bot 与线程不再列出；成员线程模式高于宿主线程时禁止添加并说明原因。
+// 职责：拉成员对话框：从 BotTemplate 列表选择未软删模板、版本、实例显示名、运行模式上限、MCP 开关与目录授权子集。
+// 边界：只调用 rooms.instantiateMember；每个成员是隔离的 RoomMemberInstance，不共享模板的后续修改。
+// 不变量：表单主体在任意内容高度下由有界 DialogPanel/ScrollArea 滚动，错误提示与底部按钮永不被裁切。
 import {
-  isRuntimeModeAbove,
-  type BotId,
   type EnvironmentId,
+  type MemberFolderAccess,
+  type RoomMemberOverrides,
   type RoomSummary,
   type RuntimeMode,
-  type ThreadId,
 } from "@n9tools/contracts";
+import { activeBotTemplates } from "@n9tools/client-runtime/state/bot-templates";
+import { roomMountedFolders } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT, useMessages } from "gt-react";
+import { Link } from "@tanstack/react-router";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
-import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { providerInstanceEntriesFor } from "../../providerInstances";
-import { botModelChoices, selectPreferredBotModel } from "../chat/threadN9BotsPanel.logic";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -30,43 +28,30 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Textarea } from "../ui/textarea";
-import { BotAdminBadge } from "./BotAdminBadge";
-import { roomEnvironment } from "./roomAtoms";
+import { MemberFolderAccessFields } from "./MemberFolderAccessFields";
+import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
-const NEW_BOT = "__new__";
-const DEFAULT_RUNTIME_MODE_LIMIT: RuntimeMode = "approval-required";
-
-type MemberThreadMode = "auto" | "existing";
-
 interface AddMemberFormState {
-  readonly botChoice: string;
-  readonly newBotName: string;
-  readonly persona: string;
-  readonly modelKey: string;
-  readonly runtimeModeLimit: RuntimeMode;
-  readonly admin: boolean;
-  readonly memberThreadMode: MemberThreadMode;
-  readonly threadId: ThreadId | null;
-  readonly createdBotId: BotId | null;
+  readonly templateId: string;
+  readonly version: string;
+  readonly displayName: string;
+  readonly runtimeModeLimit: RuntimeMode | "inherit";
+  readonly allowMcp: boolean | "inherit";
+  readonly folderAccess: MemberFolderAccess;
   readonly submitting: boolean;
   readonly error: string | null;
 }
 
 const EMPTY_FORM: AddMemberFormState = {
-  botChoice: NEW_BOT,
-  newBotName: "",
-  persona: "",
-  modelKey: "",
-  runtimeModeLimit: DEFAULT_RUNTIME_MODE_LIMIT,
-  admin: false,
-  memberThreadMode: "auto",
-  threadId: null,
-  createdBotId: null,
+  templateId: "",
+  version: "",
+  displayName: "",
+  runtimeModeLimit: "inherit",
+  allowMcp: "inherit",
+  folderAccess: { kind: "all_mounted" },
   submitting: false,
   error: null,
 };
@@ -79,16 +64,16 @@ export function AddMemberDialog(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  // 房间页面不在 SettingsScopeProvider 内；用环境设置即可满足 provider 条目的项目覆盖。
-  const settings = useEnvironmentSettings(props.environmentId);
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
-  const botsQuery = useEnvironmentQuery(
-    roomEnvironment.bots({ environmentId: props.environmentId, input: {} }),
+  const templatesQuery = useEnvironmentQuery(
+    botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
-  const createBot = useAtomCommand(roomEnvironment.createBot, { reportFailure: false });
-  const addMember = useAtomCommand(roomEnvironment.addMember, { reportFailure: false });
-  const canAdd = useAtomValue(roomEnvironment.addMember.permissionAtom(props.environmentId));
+  const instantiateMember = useAtomCommand(roomEnvironment.instantiateMember, {
+    reportFailure: false,
+  });
+  const canInstantiate = useAtomValue(
+    roomEnvironment.instantiateMember.permissionAtom(props.environmentId),
+  );
 
   const scopeKey = `${props.environmentId}\u0000${props.room.room.id}\u0000${props.open ? "open" : "closed"}`;
   const [storedForm, setStoredForm] = useState<{
@@ -105,7 +90,7 @@ export function AddMemberDialog(props: {
   const resetForm = () => setStoredForm({ scope: scopeKey, form: EMPTY_FORM });
   const activeScopeRef = useRef(scopeKey);
   const mountedRef = useRef(true);
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- guards late create/add callbacks after the dialog closes or switches environment
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- guards late instantiate callbacks after the dialog closes or switches environment
   useEffect(() => {
     activeScopeRef.current = scopeKey;
   }, [scopeKey]);
@@ -117,62 +102,53 @@ export function AddMemberDialog(props: {
     };
   }, []);
 
+  const activeTemplates = activeBotTemplates(templatesQuery.data?.templates ?? []);
   const {
-    botChoice,
-    newBotName,
-    persona,
-    modelKey,
+    templateId,
+    version,
+    displayName,
     runtimeModeLimit,
-    admin,
-    memberThreadMode,
-    threadId,
-    createdBotId,
+    allowMcp,
+    folderAccess,
     submitting,
     error,
   } = form;
-  const hasCreatedBot = createdBotId !== null;
-
-  const memberBotIds = new Set(
-    props.room.members.flatMap((member) => (member.botId === null ? [] : [member.botId])),
-  );
-  const bots = (botsQuery.data?.bots ?? []).filter((bot) => !memberBotIds.has(bot.id));
-  const usedThreadIds = new Set(props.room.members.map((member) => member.threadId));
-  const threads = (snapshot?.threads ?? [])
-    .filter(
-      (thread) =>
-        thread.projectId === props.room.room.projectId &&
-        thread.deletedAt === null &&
-        thread.archivedAt === null &&
-        !usedThreadIds.has(thread.id),
-    )
-    .sort((left, right) => left.title.localeCompare(right.title));
-  const hostMember = props.room.members.find((member) => member.kind === "human") ?? null;
-  const hostThread =
-    hostMember === null
+  const selectedTemplate =
+    activeTemplates.find((template) => template.templateId === templateId) ?? null;
+  const selectedVersion =
+    selectedTemplate === null
       ? null
-      : (snapshot?.threads.find((thread) => thread.id === hostMember.threadId) ?? null);
-  const thread = threads.find((candidate) => candidate.id === threadId) ?? null;
-  const modeAboveHost =
-    thread !== null &&
-    hostThread !== null &&
-    isRuntimeModeAbove(thread.runtimeMode, hostThread.runtimeMode);
-
-  const modelChoices = botModelChoices(
-    providerInstanceEntriesFor(providers, settings, props.room.room.projectId),
+      : version === ""
+        ? selectedTemplate.headVersion
+        : Number.parseInt(version, 10);
+  const versionQuery = useEnvironmentQuery(
+    selectedTemplate === null
+      ? null
+      : botTemplateEnvironment.listVersions({
+          environmentId: props.environmentId,
+          input: { templateId: selectedTemplate.templateId },
+        }),
   );
-  const creatingNew = botChoice === NEW_BOT;
-  const existingBot = bots.find((bot) => bot.id === botChoice) ?? null;
-  const preferredSelection = selectPreferredBotModel(existingBot, modelChoices, null);
-  const manualModel =
-    modelKey === "" ? null : (modelChoices.find((choice) => choice.key === modelKey) ?? null);
-  const selectedModel = manualModel ?? preferredSelection ?? modelChoices[0] ?? null;
-  const valid =
-    !submitting &&
-    (memberThreadMode === "auto" || (thread !== null && !modeAboveHost)) &&
-    (hasCreatedBot ||
-      (creatingNew
-        ? newBotName.trim().length > 0 && selectedModel !== null
-        : existingBot !== null));
+  const projectTitles = new Map(
+    (snapshot?.projects ?? []).map((project) => [project.id, project.title]),
+  );
+  const mountOptions = roomMountedFolders(props.room.room).map((mount) => ({
+    ...mount,
+    title: projectTitles.get(mount.projectId) ?? m(msg("Unavailable folder")),
+  }));
+  const versionChoices =
+    versionQuery.data === null
+      ? selectedTemplate === null
+        ? []
+        : [{ version: selectedTemplate.headVersion }]
+      : versionQuery.data.versions.toSorted((left, right) => right.version - left.version);
+  const overrides: RoomMemberOverrides = {
+    ...(runtimeModeLimit === "inherit"
+      ? {}
+      : { runtimeModeLimit: { mode: "override" as const, value: runtimeModeLimit } }),
+    ...(allowMcp === "inherit" ? {} : { allowMcp: { mode: "override" as const, value: allowMcp } }),
+  };
+  const valid = selectedTemplate !== null && selectedVersion !== null && !submitting;
 
   const resetAndClose = () => {
     if (submitting) return;
@@ -181,63 +157,26 @@ export function AddMemberDialog(props: {
   };
 
   const submit = async () => {
-    if (!valid) return;
-    if (memberThreadMode === "existing" && thread === null) return;
+    if (!valid || selectedTemplate === null || selectedVersion === null) return;
     const submitScope = scopeKey;
     updateForm({ submitting: true, error: null });
-    let botId = existingBot?.id ?? createdBotId;
-    if (creatingNew && botId === null && selectedModel !== null) {
-      const created = await createBot({
-        environmentId: props.environmentId,
-        input: {
-          name: newBotName.trim(),
-          persona,
-          defaultModel: {
-            instanceId: selectedModel.instanceId,
-            model: selectedModel.model,
-          },
-          runtimeModeLimit,
-          ...(admin ? { admin } : {}),
-        },
-      });
-      if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
-      const failure = roomCommandFailure(created);
-      if (failure !== null || created._tag !== "Success") {
-        updateForm({ submitting: false, error: failure });
-        return;
-      }
-      botId = created.value.id;
-      updateForm({ createdBotId: botId });
-      botsQuery.refresh();
-    }
-    if (botId === null) {
-      updateForm({ submitting: false });
-      return;
-    }
-    const added = await addMember({
+    const result = await instantiateMember({
       environmentId: props.environmentId,
       input: {
         roomId: props.room.room.id,
-        botId,
-        ...(memberThreadMode === "existing" && thread !== null ? { threadId: thread.id } : {}),
-        ...(selectedModel === null
-          ? {}
-          : {
-              modelSelection: {
-                instanceId: selectedModel.instanceId,
-                model: selectedModel.model,
-              },
-            }),
+        templateId: selectedTemplate.templateId,
+        ...(selectedVersion !== selectedTemplate.headVersion ? { version: selectedVersion } : {}),
+        ...(displayName.trim().length > 0 ? { displayName: displayName.trim() } : {}),
+        folderAccess,
+        ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
       },
     });
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
-    const failure = roomCommandFailure(added);
+    const failure = roomCommandFailure(result);
     if (failure !== null) {
       updateForm({ submitting: false, error: failure });
-      if (creatingNew) botsQuery.refresh();
       return;
     }
-    if (creatingNew) botsQuery.refresh();
     resetForm();
     props.onOpenChange(false);
   };
@@ -251,8 +190,9 @@ export function AddMemberDialog(props: {
         props.onOpenChange(open);
       }}
     >
-      <DialogPopup className="sm:max-w-lg">
+      <DialogPopup className="sm:max-w-xl">
         <form
+          className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -263,243 +203,194 @@ export function AddMemberDialog(props: {
               <T>Add a member</T>
             </DialogTitle>
             <DialogDescription>
-              <T>A bot becomes a room member through one thread in this room's project.</T>
+              <T>
+                Each member is an isolated instance of a bot template, pinned to a version. Changes
+                here never affect other rooms.
+              </T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium">
-                <T>Bot</T>
+              <span className="flex items-center justify-between gap-2">
+                <span className="font-medium">
+                  <T>Template</T>
+                </span>
+                <Link
+                  to="/bot-templates"
+                  onClick={() => props.onOpenChange(false)}
+                  className="text-xs text-primary hover:underline"
+                >
+                  <T>Create a new template</T>
+                </Link>
               </span>
               <Select
-                value={botChoice}
-                disabled={submitting || hasCreatedBot}
+                value={templateId}
+                disabled={submitting}
                 onValueChange={(value) => {
-                  updateForm({ botChoice: String(value), modelKey: "" });
+                  updateForm({ templateId: String(value), version: "" });
                 }}
               >
-                <SelectTrigger aria-label={gt`Bot`}>
+                <SelectTrigger aria-label={gt`Template`}>
                   <SelectValue>
-                    {creatingNew ? (
-                      <T>New bot…</T>
-                    ) : existingBot === null ? (
-                      gt`Pick a bot`
+                    {selectedTemplate === null ? (
+                      <T>Pick a template</T>
                     ) : (
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate">{existingBot.name}</span>
-                        {existingBot.admin ? <BotAdminBadge /> : null}
-                      </span>
+                      <span className="truncate">{selectedTemplate.name}</span>
                     )}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value={NEW_BOT}>
-                    <T>New bot…</T>
-                  </SelectItem>
-                  {bots.map((bot) => (
-                    <SelectItem key={bot.id} value={bot.id}>
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate">{bot.name}</span>
-                        {bot.admin ? <BotAdminBadge /> : null}
-                      </span>
+                  {activeTemplates.map((template) => (
+                    <SelectItem key={template.templateId} value={template.templateId}>
+                      {template.name}
                     </SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
-              {botsQuery.error !== null ? (
+              {templatesQuery.error !== null ? (
                 <div
                   role="alert"
                   className="flex flex-wrap items-center justify-between gap-2 text-xs text-destructive"
                 >
-                  <span className="[overflow-wrap:anywhere]">{botsQuery.error}</span>
+                  <span className="[overflow-wrap:anywhere]">{templatesQuery.error}</span>
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
-                    onClick={() => botsQuery.refresh()}
+                    onClick={() => templatesQuery.refresh()}
                   >
                     <T>Retry</T>
                   </Button>
                 </div>
-              ) : botsQuery.data === null ? (
+              ) : templatesQuery.data === null ? (
                 <span role="status" className="text-xs text-muted-foreground">
-                  <T>Loading bots…</T>
+                  <T>Loading templates…</T>
+                </span>
+              ) : activeTemplates.length === 0 ? (
+                <span className="text-xs text-muted-foreground">
+                  <T>No active templates yet. Create one first.</T>
                 </span>
               ) : null}
             </label>
-            {creatingNew ? (
-              <>
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">
-                    <T>Name</T>
-                  </span>
-                  <Input
-                    value={newBotName}
-                    disabled={submitting || hasCreatedBot}
-                    onChange={(event) => updateForm({ newBotName: event.currentTarget.value })}
-                    placeholder={gt`reviewer`}
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    <T>Letters, digits, underscores or dashes, and unique on this machine.</T>
-                  </span>
-                </label>
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">
-                    <T>Persona</T>
-                  </span>
-                  <Textarea
-                    rows={3}
-                    value={persona}
-                    disabled={submitting || hasCreatedBot}
-                    onChange={(event) => updateForm({ persona: event.currentTarget.value })}
-                    placeholder={gt`How this bot should work in rooms.`}
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">
-                    <T>Runtime mode limit</T>
-                  </span>
-                  <Select
-                    value={runtimeModeLimit}
-                    disabled={submitting || hasCreatedBot}
-                    onValueChange={(value) =>
-                      updateForm({
-                        runtimeModeLimit: runtimeModeOptions.includes(value as RuntimeMode)
-                          ? (value as RuntimeMode)
-                          : DEFAULT_RUNTIME_MODE_LIMIT,
-                      })
-                    }
-                  >
-                    <SelectTrigger aria-label={gt`Runtime mode limit`}>
-                      <SelectValue>{m(runtimeModeConfig[runtimeModeLimit].label)}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {runtimeModeOptions.map((mode) => (
-                        <SelectItem key={mode} value={mode}>
-                          {m(runtimeModeConfig[mode].label)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </label>
-                <label className="flex cursor-pointer items-start gap-2 text-sm">
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={admin}
-                    disabled={submitting || hasCreatedBot}
-                    onCheckedChange={(checked) => updateForm({ admin: checked === true })}
-                  />
-                  <span className="flex flex-col gap-0.5">
-                    <span>
-                      <T>Admin: may work in any folder</T>
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      <T>Other bots only work in this room's folders.</T>
-                    </span>
-                  </span>
-                </label>
-              </>
-            ) : null}
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
-                <T>Default model</T>
+                <T>Display name</T>
+              </span>
+              <Input
+                value={displayName}
+                disabled={submitting}
+                onChange={(event) => updateForm({ displayName: event.currentTarget.value })}
+                placeholder={selectedTemplate?.name ?? ""}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">
+                <T>Version</T>
               </span>
               <Select
-                value={selectedModel?.key ?? ""}
-                disabled={submitting || hasCreatedBot}
-                onValueChange={(value) => updateForm({ modelKey: String(value) })}
+                value={selectedVersion === null ? "" : String(selectedVersion)}
+                disabled={submitting || selectedTemplate === null}
+                onValueChange={(value) => {
+                  if (typeof value === "string") updateForm({ version: value });
+                }}
               >
-                <SelectTrigger aria-label={gt`Default model`}>
-                  <SelectValue>{selectedModel?.label ?? <T>No model available</T>}</SelectValue>
+                <SelectTrigger aria-label={gt`Version`}>
+                  <SelectValue>
+                    {selectedVersion === null ? (
+                      <T>Pick a version</T>
+                    ) : (
+                      <span className="truncate">{`v${selectedVersion}`}</span>
+                    )}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {modelChoices.map((choice) => (
-                    <SelectItem key={choice.key} value={choice.key}>
-                      {choice.label}
+                  {versionChoices.map((choice) => (
+                    <SelectItem key={choice.version} value={String(choice.version)}>
+                      {`v${choice.version}`}
                     </SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
             </label>
-            <div className="flex flex-col gap-1.5 text-sm">
+            <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
-                <T>Member thread</T>
+                <T>Runtime mode limit</T>
               </span>
-              <label className="flex cursor-pointer items-start gap-2">
-                <input
-                  type="radio"
-                  name={`member-thread-mode-${props.room.room.id}`}
-                  className="mt-1"
-                  checked={memberThreadMode === "auto"}
-                  disabled={submitting}
-                  onChange={() => updateForm({ memberThreadMode: "auto" })}
-                />
-                <span className="flex flex-col gap-0.5">
-                  <span>
-                    <T>Auto-create dedicated thread for this N9 Bot</T>
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    <T>
-                      The server creates a new thread in this project, capped by the host thread's
-                      runtime mode.
-                    </T>
-                  </span>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2">
-                <input
-                  type="radio"
-                  name={`member-thread-mode-${props.room.room.id}`}
-                  className="mt-1"
-                  checked={memberThreadMode === "existing"}
-                  disabled={submitting}
-                  onChange={() => updateForm({ memberThreadMode: "existing" })}
-                />
-                <span>
-                  <T>Bind existing thread</T>
-                </span>
-              </label>
-              {memberThreadMode === "existing" ? (
-                <>
-                  <Select
-                    value={threadId}
-                    disabled={submitting}
-                    onValueChange={(value) =>
-                      updateForm({
-                        threadId: typeof value === "string" ? (value as ThreadId) : null,
-                      })
-                    }
-                  >
-                    <SelectTrigger aria-label={gt`Member thread`}>
-                      <SelectValue>
-                        {thread === null ? <T>Pick a thread</T> : thread.title}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {threads.map((candidate) => (
-                        <SelectItem key={candidate.id} value={candidate.id}>
-                          {candidate.title}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                  {modeAboveHost ? (
-                    <span className="text-xs text-destructive">
-                      <T>
-                        This thread runs in a broader mode than the room's host thread. Lower its
-                        mode first.
-                      </T>
-                    </span>
-                  ) : null}
-                  {threads.length === 0 ? (
-                    <span className="text-xs text-muted-foreground">
-                      <T>Start another thread in this room's project first.</T>
-                    </span>
-                  ) : null}
-                </>
-              ) : null}
-            </div>
+              <Select
+                value={runtimeModeLimit}
+                disabled={submitting || selectedTemplate === null}
+                onValueChange={(value) => {
+                  if (value === "inherit" || runtimeModeOptions.includes(value as RuntimeMode)) {
+                    updateForm({
+                      runtimeModeLimit: runtimeModeOptions.includes(value as RuntimeMode)
+                        ? (value as RuntimeMode)
+                        : "inherit",
+                    });
+                  }
+                }}
+              >
+                <SelectTrigger aria-label={gt`Runtime mode limit`}>
+                  <SelectValue>
+                    {runtimeModeLimit === "inherit" ? (
+                      <T>Template default</T>
+                    ) : (
+                      m(runtimeModeConfig[runtimeModeLimit].label)
+                    )}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="inherit">
+                    <T>Template default</T>
+                  </SelectItem>
+                  {runtimeModeOptions.map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {m(runtimeModeConfig[mode].label)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">
+                <T>Allow MCP tools</T>
+              </span>
+              <Select
+                value={allowMcp === "inherit" ? "inherit" : allowMcp ? "allowed" : "blocked"}
+                disabled={submitting || selectedTemplate === null}
+                onValueChange={(value) => {
+                  if (value === "inherit") updateForm({ allowMcp: "inherit" });
+                  else if (value === "allowed") updateForm({ allowMcp: true });
+                  else if (value === "blocked") updateForm({ allowMcp: false });
+                }}
+              >
+                <SelectTrigger aria-label={gt`Allow MCP tools`}>
+                  <SelectValue>
+                    {allowMcp === "inherit"
+                      ? m(msg("Template default"))
+                      : allowMcp
+                        ? m(msg("Allowed"))
+                        : m(msg("Blocked"))}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="inherit">
+                    <T>Template default</T>
+                  </SelectItem>
+                  <SelectItem value="allowed">
+                    <T>Allowed</T>
+                  </SelectItem>
+                  <SelectItem value="blocked">
+                    <T>Blocked</T>
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+            </label>
+            <MemberFolderAccessFields
+              mounts={mountOptions}
+              value={folderAccess}
+              onChange={(next) => updateForm({ folderAccess: next })}
+              disabled={submitting || selectedTemplate === null}
+            />
             {error !== null ? (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -510,7 +401,7 @@ export function AddMemberDialog(props: {
             <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={!valid || !canAdd}>
+            <Button type="submit" disabled={!valid || !canInstantiate}>
               <T>Add member</T>
             </Button>
           </DialogFooter>

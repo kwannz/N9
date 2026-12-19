@@ -262,6 +262,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/rooms" });
   };
+  const handleBotTemplatesClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/bot-templates" });
+  };
 
   const handleUsageClick = () => {
     if (isMobile) {
@@ -317,7 +321,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </>
       )}
       {!isOnUtilityPage && roomsLabsEnabled ? (
-        <SidebarUtilityItem icon={<BotIcon />} label={gt`N9 Bots`} onClick={handleN9BotsClick} />
+        <>
+          <SidebarUtilityItem icon={<BotIcon />} label={gt`N9 Bots`} onClick={handleN9BotsClick} />
+          <SidebarUtilityItem
+            icon={<BotIcon />}
+            label={gt`Bot templates`}
+            onClick={handleBotTemplatesClick}
+          />
+        </>
       ) : null}
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />

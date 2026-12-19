@@ -253,6 +253,10 @@
       "types": "./src/state/rooms.ts",
       "default": "./src/state/rooms.ts"
     },
+    "./state/bot-templates": {
+      "types": "./src/state/botTemplates.ts",
+      "default": "./src/state/botTemplates.ts"
+    },
     "./operations": {
       "types": "./src/operations/index.ts",
       "default": "./src/operations/index.ts"

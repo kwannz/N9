@@ -1,11 +1,14 @@
 // 职责：右侧面板内嵌的 N9 Bots 侧聊天框：房间切换、全屏入口、新建群聊引导卡与紧凑 RoomView。
 // 边界：只消费 roomEnvironment 的读模型与 create/addMember 命令；宿主线程固定为当前右侧面板所属 threadRef。
-// 不变量：无房间或点击新建时展示从 n9-bots/ 同步的 Bot 引导卡；创建时先 create 再逐个 addMember（省略 threadId，由服务端自动创建专属线程）。
+// 不变量：无房间或点击新建时展示 Bot 引导卡；创建时先 create 再逐个 instantiateMember（省略版本时由服务端解析模板头版本）。
 import { scopedThreadKey } from "@n9tools/client-runtime/environment";
-import { partitionArchivedRooms, roomMemberThreadIds } from "@n9tools/client-runtime/state/rooms";
+import {
+  partitionArchivedRooms,
+  roomMemberThreadIds,
+  roomMountedFolders,
+} from "@n9tools/client-runtime/state/rooms";
 import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
-  roomFolderIds,
   type RoomId,
   type RoomSummary,
   type ScopedThreadRef,
@@ -23,7 +26,6 @@ import { serverEnvironment } from "../../state/server";
 import { useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AddMemberDialog } from "../rooms/AddMemberDialog";
-import { BotAdminBadge } from "../rooms/BotAdminBadge";
 import { RoomView } from "../rooms/RoomView";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { roomEnvironment } from "../rooms/roomAtoms";
@@ -102,7 +104,8 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const threadRooms = partitionArchivedRooms(
     availableRooms.filter(
       (summary) =>
-        (projectId !== null && roomFolderIds(summary.room).includes(projectId)) ||
+        (projectId !== null &&
+          roomMountedFolders(summary.room).some((folder) => folder.projectId === projectId)) ||
         summary.room.hostThreadId === threadRef.threadId ||
         summary.members.some((member) => roomMemberThreadIds(member).includes(threadRef.threadId)),
     ),
@@ -338,8 +341,8 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
             </h3>
             <p className="text-muted-foreground text-xs">
               <T>
-                Pick N9 Bots from the n9-bots folder. Each one gets its own dedicated thread in this
-                room, capped by this thread's runtime mode.
+                Pick bots to join this room. Each one gets its own dedicated thread, capped by this
+                thread's runtime mode.
               </T>
             </p>
           </div>
@@ -354,7 +357,7 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
             </p>
           ) : bots.length === 0 ? (
             <p className="text-muted-foreground text-xs">
-              <T>No N9 Bots found in this server's n9-bots folder yet.</T>
+              <T>No bots are available yet.</T>
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -397,7 +400,6 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
                             className="size-3.5 shrink-0 text-muted-foreground"
                           />
                           <span className="truncate font-medium text-sm">{bot.name}</span>
-                          {bot.admin ? <BotAdminBadge /> : null}
                           {bot.agentHint === undefined ? null : (
                             <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
                               {bot.agentHint}

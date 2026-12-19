@@ -1,10 +1,11 @@
-// 职责：建群对话框：名称、主文件夹与更多文件夹、回复策略与移交上限；创建后把新房间交给页面选中。
+// 职责：建群对话框：名称、按需挂载的 0/1/N 个目录及每目录权限、回复策略与移交上限；创建后把新房间交给页面选中。
 // 边界：只调用 rooms.create，且不带宿主线程：服务端为独立群聊创建宿主线程。
-// 不变量：必须选一个未归档的主文件夹；更多文件夹不含主文件夹；名称非空；移交上限为非负整数。
+// 不变量：允许 0 目录纯群聊且绝不回退 projects[0] 或 projectId "__chat__"；名称非空；移交上限为非负整数。
 import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
   type EnvironmentId,
   type ProjectId,
+  type RoomFolderAccessMode,
   type RoomReplyPolicy,
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -29,11 +30,15 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
+interface RoomFolderSelection {
+  readonly projectId: ProjectId;
+  readonly access: RoomFolderAccessMode;
+}
+
 interface CreateRoomFormState {
   readonly name: string;
-  /** Null until the person picks one; the dialog's default folder stands in. */
-  readonly homeProjectId: ProjectId | null;
-  readonly moreFolders: ReadonlyArray<ProjectId>;
+  /** Folders mounted on the new room; empty means a chat-only room. */
+  readonly folders: ReadonlyArray<RoomFolderSelection>;
   readonly replyPolicy: RoomReplyPolicy;
   readonly handoffLimit: string;
   readonly submitting: boolean;
@@ -42,8 +47,7 @@ interface CreateRoomFormState {
 
 const EMPTY_FORM: CreateRoomFormState = {
   name: "",
-  homeProjectId: null,
-  moreFolders: [],
+  folders: [],
   replyPolicy: "mentions",
   handoffLimit: String(ROOM_DEFAULT_HANDOFF_LIMIT),
   submitting: false,
@@ -55,26 +59,29 @@ export function CreateRoomDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onCreated: (roomId: string) => void;
-  /** The home folder offered first, e.g. the project of the thread the person came from. */
+  /** Folder offered first, e.g. the project of the thread the person came from. */
   readonly defaultProjectId?: ProjectId | null;
 }) {
   const gt = useGT();
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const scopeKey = `${props.environmentId}\u0000${props.open ? "open" : "closed"}`;
+  const initialForm: CreateRoomFormState =
+    props.defaultProjectId == null
+      ? EMPTY_FORM
+      : { ...EMPTY_FORM, folders: [{ projectId: props.defaultProjectId, access: "read-write" }] };
+  const scopeKey = `${props.environmentId}\u0000${props.open ? "open" : "closed"}\u0000${props.defaultProjectId ?? ""}`;
   const [storedForm, setStoredForm] = useState<{
     readonly scope: string;
     readonly form: CreateRoomFormState;
-  }>(() => ({ scope: scopeKey, form: EMPTY_FORM }));
-  const form = storedForm.scope === scopeKey ? storedForm.form : EMPTY_FORM;
+  }>(() => ({ scope: scopeKey, form: initialForm }));
+  const form = storedForm.scope === scopeKey ? storedForm.form : initialForm;
   const updateForm = (patch: Partial<CreateRoomFormState>) => {
     setStoredForm((current) => {
-      const base = current.scope === scopeKey ? current.form : EMPTY_FORM;
+      const base = current.scope === scopeKey ? current.form : initialForm;
       return { scope: scopeKey, form: { ...base, ...patch } };
     });
   };
-  const resetForm = () => setStoredForm({ scope: scopeKey, form: EMPTY_FORM });
   const activeScopeRef = useRef(scopeKey);
   const mountedRef = useRef(true);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- guards late create callbacks after the dialog closes or switches environment
@@ -89,37 +96,31 @@ export function CreateRoomDialog(props: {
     };
   }, []);
 
-  const { name, homeProjectId, moreFolders, replyPolicy, handoffLimit, submitting, error } = form;
-
+  const { name, folders, replyPolicy, handoffLimit, submitting, error } = form;
   const projects = (snapshot?.projects ?? [])
     .filter((project) => (project.archivedAt ?? null) === null)
     .toSorted((left, right) => left.title.localeCompare(right.title));
-  const home =
-    projects.find((project) => project.id === (homeProjectId ?? props.defaultProjectId)) ??
-    projects[0] ??
-    null;
-  const otherProjects = projects.filter((project) => project.id !== home?.id);
-  const folders = moreFolders.filter((folder) => folder !== home?.id);
+  const selected = folders.filter((folder) =>
+    projects.some((project) => project.id === folder.projectId),
+  );
   const limit = Number.parseInt(handoffLimit, 10);
-  const valid =
-    name.trim().length > 0 && home !== null && Number.isFinite(limit) && limit >= 0 && !submitting;
+  const valid = name.trim().length > 0 && Number.isFinite(limit) && limit >= 0 && !submitting;
 
   const resetAndClose = () => {
     if (submitting) return;
-    resetForm();
+    setStoredForm({ scope: scopeKey, form: initialForm });
     props.onOpenChange(false);
   };
 
   const submit = async () => {
-    if (!valid || home === null) return;
+    if (!valid) return;
     const submitScope = scopeKey;
     updateForm({ submitting: true, error: null });
     const result = await create({
       environmentId: props.environmentId,
       input: {
         name: name.trim(),
-        projectId: home.id,
-        ...(folders.length === 0 ? {} : { folders }),
+        mountedFolders: selected.map(({ projectId, access }) => ({ projectId, access })),
         replyPolicy,
         handoffLimit: limit,
       },
@@ -130,12 +131,11 @@ export function CreateRoomDialog(props: {
       updateForm({ submitting: false, error: failure });
       return;
     }
+    setStoredForm({ scope: submitScope, form: initialForm });
     if (result._tag === "Success") {
-      resetForm();
       props.onCreated(result.value.room.id);
-      return;
     }
-    updateForm({ submitting: false });
+    props.onOpenChange(false);
   };
 
   return (
@@ -143,12 +143,13 @@ export function CreateRoomDialog(props: {
       open={props.open}
       onOpenChange={(open) => {
         if (!open && submitting) return;
-        if (!open) resetForm();
+        if (!open) setStoredForm({ scope: scopeKey, form: initialForm });
         props.onOpenChange(open);
       }}
     >
       <DialogPopup className="sm:max-w-lg">
         <form
+          className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -160,8 +161,8 @@ export function CreateRoomDialog(props: {
             </DialogTitle>
             <DialogDescription>
               <T>
-                A room gathers bots around your messages. Bots work in the room's folders; admin
-                bots may work in any folder.
+                A room gathers bots around your messages. Bots work in the room's folders; each
+                mounted folder has its own read-only or read-write access.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -178,62 +179,82 @@ export function CreateRoomDialog(props: {
                 autoFocus
               />
             </label>
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium">
-                <T>Home folder</T>
-              </span>
-              <Select
-                value={home?.id ?? null}
-                disabled={submitting}
-                onValueChange={(value) =>
-                  updateForm({
-                    homeProjectId: typeof value === "string" ? (value as ProjectId) : null,
-                  })
-                }
-              >
-                <SelectTrigger aria-label={gt`Home folder`}>
-                  <SelectValue>{home === null ? <T>Pick a folder</T> : home.title}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id}>
-                      {project.title}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+            <fieldset className="flex flex-col gap-1.5 text-sm">
+              <legend className="mb-1.5 font-medium">
+                <T>Folders (optional)</T>
+              </legend>
               {projects.length === 0 ? (
                 <span className="text-xs text-muted-foreground">
-                  <T>Add a project first.</T>
+                  <T>No projects available. You can still create a chat-only room.</T>
                 </span>
-              ) : null}
-            </label>
-            {otherProjects.length === 0 ? null : (
-              <fieldset className="flex flex-col gap-1.5 text-sm">
-                <legend className="mb-1.5 font-medium">
-                  <T>More folders</T>
-                </legend>
-                <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
-                  {otherProjects.map((project) => (
-                    <label key={project.id} className="flex cursor-pointer items-center gap-2">
-                      <Checkbox
-                        checked={folders.includes(project.id)}
-                        disabled={submitting}
-                        onCheckedChange={(checked) =>
-                          updateForm({
-                            moreFolders:
-                              checked === true
-                                ? [...folders, project.id]
-                                : folders.filter((folder) => folder !== project.id),
-                          })
-                        }
-                      />
-                      <span className="truncate">{project.title}</span>
-                    </label>
-                  ))}
+              ) : (
+                <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+                  {projects.map((project) => {
+                    const selectedFolder =
+                      selected.find((folder) => folder.projectId === project.id) ?? null;
+                    return (
+                      <div key={project.id} className="flex items-center gap-2">
+                        <label className="flex cursor-pointer items-center gap-2">
+                          <Checkbox
+                            checked={selectedFolder !== null}
+                            disabled={submitting}
+                            onCheckedChange={(checked) =>
+                              updateForm({
+                                folders:
+                                  checked === true
+                                    ? [
+                                        ...selected.filter(
+                                          (folder) => folder.projectId !== project.id,
+                                        ),
+                                        { projectId: project.id, access: "read-write" },
+                                      ]
+                                    : selected.filter((folder) => folder.projectId !== project.id),
+                              })
+                            }
+                          />
+                          <span className="truncate">{project.title}</span>
+                        </label>
+                        {selectedFolder === null ? null : (
+                          <Select
+                            value={selectedFolder.access}
+                            disabled={submitting}
+                            onValueChange={(value) =>
+                              updateForm({
+                                folders: selected.map((folder) =>
+                                  folder.projectId === project.id && value === "read-only"
+                                    ? { ...folder, access: "read-only" }
+                                    : folder.projectId === project.id && value === "read-write"
+                                      ? { ...folder, access: "read-write" }
+                                      : folder,
+                                ),
+                              })
+                            }
+                          >
+                            <SelectTrigger aria-label={`${gt`Folder access`}: ${project.title}`}>
+                              <SelectValue>
+                                {selectedFolder.access === "read-only" ? (
+                                  <T>Read-only</T>
+                                ) : (
+                                  <T>Read-write</T>
+                                )}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectPopup>
+                              <SelectItem value="read-only">
+                                <T>Read-only</T>
+                              </SelectItem>
+                              <SelectItem value="read-write">
+                                <T>Read-write</T>
+                              </SelectItem>
+                            </SelectPopup>
+                          </Select>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              </fieldset>
-            )}
+              )}
+            </fieldset>
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
                 <T>Who replies</T>

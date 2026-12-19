@@ -2283,6 +2283,16 @@ function OpenCommandPaletteDialog(props: {
         await navigate({ to: "/rooms" });
       },
     });
+    actionItems.push({
+      kind: "action",
+      value: "action:bot-templates",
+      searchTerms: ["bot templates", "templates", "bot template", "rooms", "bots"],
+      title: gt`Open bot templates`,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/bot-templates" });
+      },
+    });
   }
 
   actionItems.push({

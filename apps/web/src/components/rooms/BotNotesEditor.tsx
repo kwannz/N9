@@ -1,8 +1,13 @@
-// 职责：一个 bot 成员的记事编辑器：查看服务端托管的条目，人类可增、改、删；bot 自己只能提议。
-// 边界：只调用 rooms.botNotes / rooms.addBotNote / rooms.updateBotNote / rooms.removeBotNote。
+// 职责：一个成员实例的隔离记事编辑器：查看服务端托管的条目，人类可增、改、删；bot 自己只能提议。
+// 边界：只调用 rooms.listMemberNotes / rooms.addMemberNote / rooms.updateMemberNote / rooms.removeMemberNote。
 // 不变量：未加载到服务端真实列表前不展示“暂无记事”也不允许写入；只读客户端不能改；提交前按服务端同样的规范拦截。
-import type { EnvironmentId, RoomBotNote, RoomMember } from "@n9tools/contracts";
 import type { AsyncResult } from "effect/reactivity";
+import type {
+  EnvironmentId,
+  RoomInstanceNote,
+  RoomMemberInstanceId,
+  RoomId,
+} from "@n9tools/contracts";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -11,8 +16,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
-import { roomContextEnvironment } from "./roomContextAtoms";
 import { BOT_NOTE_MAX_CHARS, noteAddRejection, type NoteAddRejection } from "./roomContext.logic";
 
 function rejectionMessage(rejection: NoteAddRejection, m: ReturnType<typeof useMessages>): string {
@@ -23,18 +28,16 @@ function rejectionMessage(rejection: NoteAddRejection, m: ReturnType<typeof useM
 
 export function BotNotesEditor(props: {
   readonly environmentId: EnvironmentId;
-  readonly bot: RoomMember;
+  readonly roomId: RoomId;
+  readonly instanceId: RoomMemberInstanceId;
+  readonly name: string;
   readonly canEdit: boolean;
 }) {
   const m = useMessages();
-  const botId = props.bot.botId;
-  const notesQuery =
-    botId === null
-      ? null
-      : roomContextEnvironment.botNotes({
-          environmentId: props.environmentId,
-          input: { botId },
-        });
+  const notesQuery = roomEnvironment.memberNotes({
+    environmentId: props.environmentId,
+    input: { roomId: props.roomId, instanceId: props.instanceId },
+  });
   const notesResult = useEnvironmentQuery(notesQuery);
   const notes = notesResult.data?.notes ?? [];
   // An empty array is a loaded, empty list; null is a read still in flight or one that failed.
@@ -45,11 +48,13 @@ export function BotNotesEditor(props: {
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const addNote = useAtomCommand(roomContextEnvironment.addBotNote, { reportFailure: false });
-  const updateNote = useAtomCommand(roomContextEnvironment.updateBotNote, { reportFailure: false });
-  const removeNote = useAtomCommand(roomContextEnvironment.removeBotNote, { reportFailure: false });
-
-  if (botId === null) return null;
+  const addNote = useAtomCommand(roomEnvironment.addMemberNote, { reportFailure: false });
+  const updateNote = useAtomCommand(roomEnvironment.updateMemberNote, {
+    reportFailure: false,
+  });
+  const removeNote = useAtomCommand(roomEnvironment.removeMemberNote, {
+    reportFailure: false,
+  });
 
   const run = async (
     operation: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
@@ -75,7 +80,10 @@ export function BotNotesEditor(props: {
     }
     const text = draft.trim();
     const ok = await run(() =>
-      addNote({ environmentId: props.environmentId, input: { botId, text } }),
+      addNote({
+        environmentId: props.environmentId,
+        input: { roomId: props.roomId, instanceId: props.instanceId, text },
+      }),
     );
     if (ok) setDraft("");
   };
@@ -90,24 +98,33 @@ export function BotNotesEditor(props: {
       setError(rejectionMessage(rejection, m));
       return;
     }
-    const ok = await run(() =>
+    await run(() =>
       updateNote({
         environmentId: props.environmentId,
-        input: { botId, noteId: editing.noteId, text: editing.text.trim() },
+        input: {
+          roomId: props.roomId,
+          instanceId: props.instanceId,
+          noteId: editing.noteId,
+          text: editing.text.trim(),
+        },
       }),
     );
-    if (ok) setEditing(null);
   };
 
   const remove = async (noteId: string) => {
     if (!props.canEdit || busy || !loaded) return;
-    await run(() => removeNote({ environmentId: props.environmentId, input: { botId, noteId } }));
+    await run(() =>
+      removeNote({
+        environmentId: props.environmentId,
+        input: { roomId: props.roomId, instanceId: props.instanceId, noteId },
+      }),
+    );
   };
 
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-2">
-        <h4 className="font-medium text-xs">{props.bot.name}</h4>
+        <h4 className="font-medium text-xs">{props.name}</h4>
         {loaded ? (
           <span className="text-xs text-muted-foreground">
             {m(msg`${{ count: notes.length }} notes`)}
@@ -170,7 +187,7 @@ export function BotNotesEditor(props: {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             placeholder={m(msg("Add a note this bot should remember."))}
-            aria-label={m(msg`New note for ${{ name: props.bot.name }}`)}
+            aria-label={m(msg`New note for ${{ name: props.name }}`)}
             size="sm"
             disabled={!loaded}
           />
@@ -198,7 +215,7 @@ export function BotNotesEditor(props: {
 }
 
 function BotNoteRow(props: {
-  readonly note: RoomBotNote;
+  readonly note: RoomInstanceNote;
   readonly canEdit: boolean;
   readonly busy: boolean;
   readonly editing: { readonly noteId: string; readonly text: string } | null;
@@ -240,7 +257,9 @@ function BotNoteRow(props: {
             <span>
               {props.note.source === "bot"
                 ? m(msg("Proposed by the bot"))
-                : m(msg("Added by a person"))}
+                : props.note.source === "seed"
+                  ? m(msg("Seed note"))
+                  : m(msg("Added by a person"))}
             </span>
             <RelativeTime timestamp={props.note.createdAt} />
             {props.canEdit ? (

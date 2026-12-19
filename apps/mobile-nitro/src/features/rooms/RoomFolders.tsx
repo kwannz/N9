@@ -1,7 +1,7 @@
 /**
- * 职责：Nitro 端房间的文件夹一节：列出主文件夹与其余文件夹，按权限添加或移除。
- * 边界：只调用 rooms.addFolder / rooms.removeFolder；可否移除（主文件夹、排队中的工作）以服务端为准。
- * 核心不变量：主文件夹总在第一位且不可移除；已删除的项目显示为不可用而不是消失。
+ * 职责：Nitro 端房间的文件夹一节：列出已挂载目录及 read-only / read-write 权限，支持添加、移除与切换权限。
+ * 边界：只调用 rooms.addFolder / rooms.removeFolder / rooms.setFolderAccess；可否改动以服务端为准。
+ * 核心不变量：任意已挂载目录都可移除（包括最后一个目录回到 0 目录）；已删除项目显示为不可用。
  */
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
@@ -35,18 +35,33 @@ export function RoomFolders(props: {
     useAtomValue(roomEnvironment.addFolder.permissionAtom(props.environmentId)) && open;
   const canRemove =
     useAtomValue(roomEnvironment.removeFolder.permissionAtom(props.environmentId)) && open;
+  const canChangeAccess =
+    useAtomValue(roomEnvironment.setFolderAccess.permissionAtom(props.environmentId)) && open;
   const rows = roomFolderRows(props.room, projects);
   const addable = addableRoomFolders(props.room, projects);
 
-  const change = async (command: "add" | "remove", projectId: ProjectId) => {
-    const input = {
-      environmentId: props.environmentId,
-      input: { roomId: props.room.id, projectId },
-    };
+  const add = async (projectId: ProjectId) => {
     props.onResult(
-      command === "add"
-        ? await runAtomCommand(appAtomRegistry, roomEnvironment.addFolder, input)
-        : await runAtomCommand(appAtomRegistry, roomEnvironment.removeFolder, input),
+      await runAtomCommand(appAtomRegistry, roomEnvironment.addFolder, {
+        environmentId: props.environmentId,
+        input: { roomId: props.room.id, projectId },
+      }),
+    );
+  };
+  const remove = async (projectId: ProjectId) => {
+    props.onResult(
+      await runAtomCommand(appAtomRegistry, roomEnvironment.removeFolder, {
+        environmentId: props.environmentId,
+        input: { roomId: props.room.id, projectId },
+      }),
+    );
+  };
+  const toggleAccess = async (projectId: ProjectId, access: "read-only" | "read-write") => {
+    props.onResult(
+      await runAtomCommand(appAtomRegistry, roomEnvironment.setFolderAccess, {
+        environmentId: props.environmentId,
+        input: { roomId: props.room.id, projectId, access },
+      }),
     );
   };
 
@@ -58,42 +73,62 @@ export function RoomFolders(props: {
       <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
         {m(msg("Folders"))}
       </Text>
-      {rows.map((row) => (
-        <View key={row.projectId} layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text fontSize={13} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
-            {row.title ?? m(msg("Unavailable folder"))}
-          </Text>
-          {row.home ? (
-            <Text fontSize={12} color={theme.muted}>
-              {m(msg({ context: "the room's home folder" })`Home`)}
-            </Text>
-          ) : canRemove ? (
-            <Pressable onPress={() => void change("remove", row.projectId)}>
-              <Text fontSize={12} fontWeight="medium" color={theme.danger}>
-                {m(msg("Remove folder"))}
+      {rows.length === 0 ? (
+        <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+          {m(msg("No folders mounted. This is a chat-only room."))}
+        </Text>
+      ) : (
+        rows.map((row) => {
+          const title = row.title ?? m(msg("Unavailable folder"));
+          return (
+            <View
+              key={row.projectId}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <Text fontSize={13} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
+                {title}
               </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ))}
+              {canChangeAccess ? (
+                <Pressable
+                  onPress={() =>
+                    void toggleAccess(
+                      row.projectId,
+                      row.access === "read-only" ? "read-write" : "read-only",
+                    )
+                  }
+                >
+                  <Text fontSize={12} fontWeight="medium" color={theme.muted}>
+                    {row.access === "read-only" ? m(msg("Read-only")) : m(msg("Read-write"))}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {canRemove ? (
+                <Pressable onPress={() => void remove(row.projectId)}>
+                  <Text fontSize={12} color={theme.danger}>
+                    {m(msg("Remove folder"))}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          );
+        })
+      )}
       {canAdd && addable.length > 0 ? (
-        <View layout={{ flexDirection: "row", paddingTop: 4 }}>
-          <FilterMenuChip
-            label={m(msg("Add folder"))}
-            accessibilityTitle={m(msg("Add folder"))}
-            selectionIcon="plus"
-            items={addable.map((project) => ({
-              id: project.id,
-              title: project.title,
-              group: "folders",
-              on: false,
-            }))}
-            onSelect={(id) => {
-              const project = addable.find((entry) => entry.id === id);
-              if (project !== undefined) void change("add", project.id);
-            }}
-          />
-        </View>
+        <FilterMenuChip
+          label={m(msg("Add folder"))}
+          accessibilityTitle={m(msg("Add folder"))}
+          selectionIcon="plus"
+          items={addable.map((project) => ({
+            id: project.id,
+            title: project.title,
+            group: "folders",
+            on: false,
+          }))}
+          onSelect={(id) => {
+            const project = addable.find((entry) => entry.id === id);
+            if (project !== undefined) void add(project.id);
+          }}
+        />
       ) : null}
     </View>
   );

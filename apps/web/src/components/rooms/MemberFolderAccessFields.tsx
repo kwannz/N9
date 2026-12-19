@@ -1,0 +1,118 @@
+// 职责：成员目录授权子集编辑控件：选择全部挂载、无目录或指定目录子集及权限。
+// 边界：只编辑 MemberFolderAccess 值，不直接发请求。
+import type { MemberFolderAccess, ProjectId, RoomFolderAccessMode } from "@n9tools/contracts";
+import { T, useGT } from "gt-react";
+
+import { Checkbox } from "../ui/checkbox";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  memberFolderAccessMode,
+  setSubsetFolderAccess,
+  startSubsetAccess,
+  toggleSubsetFolder,
+} from "./memberInstance.logic";
+
+export interface MemberFolderMountOption {
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly access: RoomFolderAccessMode;
+}
+
+export function MemberFolderAccessFields(props: {
+  readonly mounts: ReadonlyArray<MemberFolderMountOption>;
+  readonly value: MemberFolderAccess;
+  readonly onChange: (next: MemberFolderAccess) => void;
+  readonly disabled?: boolean;
+}) {
+  const gt = useGT();
+  const disabled = props.disabled === true;
+  const setMode = (mode: MemberFolderAccess["kind"]) => {
+    if (mode === "all_mounted") props.onChange({ kind: "all_mounted" });
+    else if (mode === "none") props.onChange({ kind: "none" });
+    else props.onChange(startSubsetAccess(props.mounts));
+  };
+  return (
+    <div className="flex flex-col gap-1.5 text-sm">
+      <span className="font-medium">
+        <T>Folder access</T>
+      </span>
+      <Select
+        value={props.value.kind}
+        disabled={disabled}
+        onValueChange={(value) => {
+          if (value === "all_mounted" || value === "none" || value === "subset") {
+            setMode(value);
+          }
+        }}
+      >
+        <SelectTrigger aria-label={gt`Folder access`}>
+          <SelectValue>
+            {props.value.kind === "all_mounted" ? (
+              <T>All mounted folders</T>
+            ) : props.value.kind === "none" ? (
+              <T>No folders</T>
+            ) : (
+              <T>Selected folders</T>
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          <SelectItem value="all_mounted">
+            <T>All mounted folders</T>
+          </SelectItem>
+          <SelectItem value="none">
+            <T>No folders</T>
+          </SelectItem>
+          <SelectItem value="subset">
+            <T>Selected folders</T>
+          </SelectItem>
+        </SelectPopup>
+      </Select>
+      {props.value.kind === "subset"
+        ? props.mounts.map((mount) => {
+            const grant = memberFolderAccessMode(props.value, mount.projectId);
+            return (
+              <label
+                key={mount.projectId}
+                className="flex cursor-pointer items-center gap-2 text-xs"
+              >
+                <Checkbox
+                  checked={grant !== null}
+                  disabled={disabled}
+                  onCheckedChange={(checked) =>
+                    props.onChange(toggleSubsetFolder(props.value, mount, checked === true))
+                  }
+                />
+                <span className="truncate">{mount.title}</span>
+                {grant === null ? null : (
+                  <Select
+                    value={grant}
+                    disabled={disabled}
+                    onValueChange={(mode) => {
+                      if (mode === "read-only" || mode === "read-write") {
+                        props.onChange(setSubsetFolderAccess(props.value, mount.projectId, mode));
+                      }
+                    }}
+                  >
+                    <SelectTrigger aria-label={`${gt`Folder access`}: ${mount.title}`}>
+                      <SelectValue>
+                        {grant === "read-only" ? <T>Read-only</T> : <T>Read-write</T>}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="read-only">
+                        <T>Read-only</T>
+                      </SelectItem>
+                      <SelectItem value="read-write">
+                        <T>Read-write</T>
+                      </SelectItem>
+                    </SelectPopup>
+                  </Select>
+                )}
+              </label>
+            );
+          })
+        : null}
+    </div>
+  );
+}

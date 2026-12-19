@@ -11,12 +11,12 @@ import {
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
+  roomMountedFolders,
   shouldRefreshRoomTimeline,
 } from "@n9tools/client-runtime/state/rooms";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   MessageId,
-  roomFolderIds,
   type EnvironmentId,
   type RoomId,
   type RoomSummary,
@@ -419,11 +419,6 @@ function RoomTimelineScreen(props: {
   const refreshTimeline = useAtomRefresh(timelineAtom);
   const refreshContext = useAtomRefresh(contextAtom);
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const bots =
-    AsyncResult.getOrElse(
-      useAtomValue(roomEnvironment.bots({ environmentId: props.environmentId, input: {} })),
-      () => null,
-    )?.bots ?? [];
   // 房间的所有写操作共用一个作用域；只读客户端看得到界面，但按钮与输入框全部关闭。
   const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
   const canEditPins = useAtomValue(
@@ -640,7 +635,7 @@ function RoomTimelineScreen(props: {
   };
 
   const folderRows = roomFolderRows(room, snapshot?.projects ?? []);
-  const multiFolder = roomFolderIds(room).length > 1;
+  const multiFolder = roomMountedFolders(room).length > 1;
   const folderTitle = (projectId: string) =>
     folderRows.find((row) => row.projectId === projectId)?.title ??
     snapshot?.projects.find((project) => project.id === projectId)?.title ??
@@ -734,11 +729,6 @@ function RoomTimelineScreen(props: {
                   </Text>
                 </Pressable>
               )}
-              {member.kind === "bot" && bots.some((bot) => bot.id === member.botId && bot.admin) ? (
-                <Text fontSize={11} color={theme.muted}>
-                  {m(msg("Admin"))}
-                </Text>
-              ) : null}
               {multiFolder && member.kind === "bot" ? (
                 <Text fontSize={11} color={theme.muted} numberOfLines={1}>
                   {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}

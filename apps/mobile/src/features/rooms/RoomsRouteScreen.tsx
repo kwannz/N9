@@ -11,11 +11,11 @@ import {
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
+  roomMountedFolders,
   shouldRefreshRoomTimeline,
 } from "@n9tools/client-runtime/state/rooms";
 import {
   MessageId,
-  roomFolderIds,
   type EnvironmentId,
   type RoomId,
   type RoomMember,
@@ -386,11 +386,6 @@ function RoomTimelineScreen(props: {
     roomContextEnvironment.context({ environmentId: props.environmentId, input: { roomId } }),
   );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const bots =
-    AsyncResult.getOrElse(
-      useAtomValue(roomEnvironment.bots({ environmentId: props.environmentId, input: {} })),
-      () => null,
-    )?.bots ?? [];
   const postMessage = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
@@ -604,7 +599,7 @@ function RoomTimelineScreen(props: {
   };
 
   const folderRows = roomFolderRows(room, snapshot?.projects ?? []);
-  const multiFolder = roomFolderIds(room).length > 1;
+  const multiFolder = roomMountedFolders(room).length > 1;
   const folderTitle = (projectId: string) =>
     folderRows.find((row) => row.projectId === projectId)?.title ??
     snapshot?.projects.find((project) => project.id === projectId)?.title ??
@@ -672,10 +667,6 @@ function RoomTimelineScreen(props: {
                     <Text className="text-xs font-n9-medium text-foreground">{member.name}</Text>
                   </Pressable>
                 )}
-                {member.kind === "bot" &&
-                bots.some((bot) => bot.id === member.botId && bot.admin) ? (
-                  <Text className="text-xs text-foreground-muted">{m(msg("Admin"))}</Text>
-                ) : null}
                 {multiFolder && member.kind === "bot" ? (
                   <Text className="text-xs text-foreground-muted" numberOfLines={1}>
                     {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
@@ -808,6 +799,7 @@ function RoomTimelineScreen(props: {
           canEdit={canChange && canEditPins}
           onRemovePin={(pinId) => undo.arm({ kind: "removePin", id: pinId })}
           pendingRemovedPinIds={pendingRemovePinIds}
+          room={room}
         />
         {items.length === 0 ? (
           <Text className="py-6 text-center text-sm text-foreground-muted">

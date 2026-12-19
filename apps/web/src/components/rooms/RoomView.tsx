@@ -3,7 +3,6 @@
 // 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略；
 //         已归档房间只读，只能还原或删除。
 import {
-  roomFolderIds,
   type EnvironmentId,
   type MessageId,
   type ProjectId,
@@ -19,6 +18,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   mergeRoomTimelineIncrement,
   roomMemberThreadState,
+  roomMountedFolders,
+  roomOrchestration,
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
@@ -61,10 +62,9 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { CoyoteUndoBanner } from "../CoyoteUndoBanner";
 import { ImpactFrame } from "../ImpactFrame";
 import { RelativeTime } from "../RelativeTime";
-import { fetchTimelineIncrement, roomEnvironment } from "./roomAtoms";
+import { botTemplateEnvironment, fetchTimelineIncrement, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useDismissedRoomProposals } from "./roomDismissedProposals";
-import { BotAdminBadge } from "./BotAdminBadge";
 import { RoomContextPanel } from "./RoomContextPanel";
 import { roomMemberCurrentFolder } from "./roomContext.logic";
 import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
@@ -109,6 +109,15 @@ const timelineRowKey = (item: RoomTimelineItem, highlight: { messageId: string; 
 
 type MemberStatus = "attention" | "working" | "idle" | "stalled" | "crashed";
 
+function groupEngineModeLabel(
+  mode: "free_form" | "moderated" | "round_robin",
+  resolve: ReturnType<typeof useMessages>,
+): string {
+  if (mode === "moderated") return resolve(msg("Moderated"));
+  if (mode === "round_robin") return resolve(msg("Round robin"));
+  return resolve(msg("Free form"));
+}
+
 /** The server's health wins when it reports trouble; otherwise the live thread state is fresher. */
 function memberStatus(
   member: RoomMember,
@@ -145,8 +154,8 @@ export function RoomView(props: {
     }),
   );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const botsQuery = useEnvironmentQuery(
-    roomEnvironment.bots({ environmentId: props.environmentId, input: {} }),
+  const templatesQuery = useEnvironmentQuery(
+    botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
   const stop = useAtomCommand(roomEnvironment.stop, { reportFailure: false });
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
@@ -394,10 +403,13 @@ export function RoomView(props: {
   const folderName = (projectId: ProjectId) =>
     snapshot?.projects.find((project) => project.id === projectId)?.title ??
     m(msg("Unavailable folder"));
-  const folderCount = roomFolderIds(room).length;
-  const adminBotIds = new Set(
-    (botsQuery.data?.bots ?? []).flatMap((bot) => (bot.admin ? [bot.id] : [])),
+  const folderCount = roomMountedFolders(room).length;
+  const templateHeadById = new Map(
+    (templatesQuery.data?.templates ?? [])
+      .filter((template) => template.status === "active")
+      .map((template) => [template.templateId, template.headVersion]),
   );
+  const orchestration = roomOrchestration(room);
   const memberName = (memberId: string) =>
     members.find((member) => member.memberId === memberId)?.name ?? memberId;
   const openThread = (threadId: string) => {
@@ -628,13 +640,32 @@ export function RoomView(props: {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span>
-            {room.replyPolicy === "mentions" ? (
-              <T>Only @-mentioned bots reply</T>
-            ) : (
-              <T>Every bot member replies</T>
-            )}
-          </span>
+          {orchestration.mode === "router" ? (
+            <span>
+              <T>Router</T> ·{" "}
+              {room.replyPolicy === "mentions" ? (
+                <T>Only @-mentioned bots reply</T>
+              ) : (
+                <T>Every bot member replies</T>
+              )}
+            </span>
+          ) : (
+            <>
+              <span>
+                <T>Group engine</T> · {groupEngineModeLabel(orchestration.engineMode, m)}
+              </span>
+              <span>
+                {orchestration.moderatorInstanceId === null
+                  ? m(msg("No moderator"))
+                  : m(
+                      msg`Moderator: ${{ name: members.find((member) => member.instanceId === orchestration.moderatorInstanceId)?.name ?? orchestration.moderatorInstanceId }}`,
+                    )}
+              </span>
+              <span>
+                {m(msg`Max turns per round: ${{ count: orchestration.maxTurnsPerRound }}`)}
+              </span>
+            </>
+          )}
           <span>
             {m(msg`Handoffs ${{ count: state.handoffCount }} of ${{ limit: state.handoffLimit }}`)}
           </span>
@@ -658,7 +689,12 @@ export function RoomView(props: {
             <li key={member.memberId}>
               <MemberChip
                 member={member}
-                admin={member.botId !== null && adminBotIds.has(member.botId)}
+                pinnedVersion={member.pinnedVersion}
+                updateAvailable={
+                  member.templateId !== undefined &&
+                  member.pinnedVersion !== undefined &&
+                  (templateHeadById.get(member.templateId) ?? 0) > member.pinnedVersion
+                }
                 currentFolder={
                   folderCount > 1 && member.kind === "bot"
                     ? folderName(roomMemberCurrentFolder(member, room))
@@ -830,7 +866,8 @@ export function RoomView(props: {
 
 function MemberChip(props: {
   readonly member: RoomMember;
-  readonly admin: boolean;
+  readonly pinnedVersion: number | undefined;
+  readonly updateAvailable: boolean;
   /** The folder the bot works in now; null when the room has a single folder. */
   readonly currentFolder: string | null;
   readonly folderThreads: ReadonlyArray<{ readonly threadId: ThreadId; readonly folder: string }>;
@@ -872,7 +909,16 @@ function MemberChip(props: {
         <UserIcon className="size-3 shrink-0" aria-hidden />
       )}
       <span className="truncate font-medium">{props.member.name}</span>
-      {props.admin ? <BotAdminBadge /> : null}
+      {props.pinnedVersion === undefined ? null : (
+        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
+          {`v${props.pinnedVersion}`}
+        </span>
+      )}
+      {props.updateAvailable ? (
+        <span className="shrink-0 rounded-full bg-info/10 px-1.5 py-0.5 text-3xs text-info-foreground">
+          <T>Update available</T>
+        </span>
+      ) : null}
       {props.currentFolder === null ? null : (
         <span className="inline-flex max-w-32 shrink-0 items-center gap-0.5 text-muted-foreground">
           <FolderIcon className="size-3 shrink-0" aria-hidden />

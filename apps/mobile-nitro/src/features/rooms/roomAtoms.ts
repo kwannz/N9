@@ -8,6 +8,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "@n9tools/client-runtime/state/runtime";
+import { createBotTemplateEnvironmentAtoms } from "@n9tools/client-runtime/state/bot-templates";
 import { createRoomEnvironmentAtoms } from "@n9tools/client-runtime/state/rooms";
 import { WS_METHODS, type EnvironmentId, type RoomId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,7 @@ import type { AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 
 export const roomEnvironment = createRoomEnvironmentAtoms(connectionAtomRuntime);
+export const botTemplateEnvironment = createBotTemplateEnvironmentAtoms(connectionAtomRuntime);
 
 const commandScheduler = createAtomCommandScheduler();
 const serialPerEnvironment = {

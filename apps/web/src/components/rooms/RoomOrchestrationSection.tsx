@@ -1,0 +1,293 @@
+// 职责：房间编排配置节：查看并编辑 router / group_engine 策略与 group_engine 参数。
+// 边界：只调用 rooms.updateOrchestration；权限由 permissionAtom 门控。
+import type {
+  EnvironmentId,
+  Room,
+  RoomMemberInstanceId,
+  RoomOrchestrationPolicy,
+  RoomReplyPolicy,
+} from "@n9tools/contracts";
+import { roomOrchestration, type RoomInstanceMember } from "@n9tools/client-runtime/state/rooms";
+import { useAtomValue } from "@effect/atom-react";
+import { msg, T, useMessages } from "gt-react";
+import { useState } from "react";
+
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { roomEnvironment } from "./roomAtoms";
+import { roomCommandFailure } from "./roomCommandResult";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+interface OrchestrationDraft {
+  readonly mode: "router" | "group_engine";
+  readonly replyPolicy: RoomReplyPolicy;
+  readonly handoffLimit: string;
+  readonly engineMode: "free_form" | "moderated" | "round_robin";
+  readonly moderatorInstanceId: RoomMemberInstanceId | null;
+  readonly maxTurnsPerRound: string;
+}
+
+function draftFromRoom(
+  room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration">,
+): OrchestrationDraft {
+  const policy = roomOrchestration(room);
+  return policy.mode === "router"
+    ? {
+        mode: "router",
+        replyPolicy: policy.replyPolicy,
+        handoffLimit: String(policy.handoffLimit),
+        engineMode: "free_form",
+        moderatorInstanceId: null,
+        maxTurnsPerRound: "4",
+      }
+    : {
+        mode: "group_engine",
+        replyPolicy: room.replyPolicy,
+        handoffLimit: String(room.handoffLimit),
+        engineMode: policy.engineMode,
+        moderatorInstanceId: policy.moderatorInstanceId,
+        maxTurnsPerRound: String(policy.maxTurnsPerRound),
+      };
+}
+
+function sameDraft(left: OrchestrationDraft, right: OrchestrationDraft): boolean {
+  return (
+    left.mode === right.mode &&
+    left.replyPolicy === right.replyPolicy &&
+    left.handoffLimit === right.handoffLimit &&
+    left.engineMode === right.engineMode &&
+    left.moderatorInstanceId === right.moderatorInstanceId &&
+    left.maxTurnsPerRound === right.maxTurnsPerRound
+  );
+}
+
+function engineModeLabel(
+  mode: OrchestrationDraft["engineMode"],
+  resolve: ReturnType<typeof useMessages>,
+): string {
+  if (mode === "moderated") return resolve(msg("Moderated"));
+  if (mode === "round_robin") return resolve(msg("Round robin"));
+  return resolve(msg("Free form"));
+}
+
+export function RoomOrchestrationSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration">;
+  readonly members: ReadonlyArray<RoomInstanceMember>;
+  readonly canEdit: boolean;
+}) {
+  const m = useMessages();
+  const updateOrchestration = useAtomCommand(roomEnvironment.updateOrchestration, {
+    reportFailure: false,
+  });
+  const canUpdateOrchestration = useAtomValue(
+    roomEnvironment.updateOrchestration.permissionAtom(props.environmentId),
+  );
+  const saved = draftFromRoom(props.room);
+  const key = JSON.stringify(saved);
+  const [draftState, setDraftState] = useState<{
+    readonly key: string;
+    readonly draft: OrchestrationDraft;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const draft = draftState?.key === key ? draftState.draft : saved;
+  const dirty = !sameDraft(draft, saved);
+  const handoffLimit = Number.parseInt(draft.handoffLimit, 10);
+  const maxTurnsPerRound = Number.parseInt(draft.maxTurnsPerRound, 10);
+  const valid =
+    Number.isFinite(handoffLimit) &&
+    handoffLimit >= 0 &&
+    Number.isFinite(maxTurnsPerRound) &&
+    maxTurnsPerRound > 0 &&
+    !busy;
+
+  const updateDraft = (patch: Partial<OrchestrationDraft>) => {
+    setDraftState({ key, draft: { ...draft, ...patch } });
+  };
+
+  const save = async () => {
+    if (!props.canEdit || !canUpdateOrchestration || busy || !valid) return;
+    setBusy(true);
+    setError(null);
+    const orchestration: RoomOrchestrationPolicy =
+      draft.mode === "router"
+        ? { mode: "router", replyPolicy: draft.replyPolicy, handoffLimit }
+        : {
+            mode: "group_engine",
+            engineMode: draft.engineMode,
+            moderatorInstanceId: draft.moderatorInstanceId,
+            maxTurnsPerRound,
+          };
+    const result = await updateOrchestration({
+      environmentId: props.environmentId,
+      input: { roomId: props.room.id, orchestration },
+    });
+    setBusy(false);
+    setError(roomCommandFailure(result));
+  };
+
+  return (
+    <section
+      aria-label={m(msg("Orchestration"))}
+      className="flex flex-col gap-2 border-b border-border/60 px-4 py-3"
+    >
+      <h3 className="font-medium text-sm">
+        <T>Orchestration</T>
+      </h3>
+      <Select
+        value={draft.mode}
+        disabled={!props.canEdit || !canUpdateOrchestration || busy}
+        onValueChange={(value) => {
+          if (value === "router" || value === "group_engine") updateDraft({ mode: value });
+        }}
+      >
+        <SelectTrigger aria-label={m(msg("Orchestration mode"))}>
+          <SelectValue>
+            {draft.mode === "router" ? m(msg("Router")) : m(msg("Group engine"))}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          <SelectItem value="router">
+            <T>Router</T>
+          </SelectItem>
+          <SelectItem value="group_engine">
+            <T>Group engine</T>
+          </SelectItem>
+        </SelectPopup>
+      </Select>
+      {draft.mode === "router" ? (
+        <>
+          <Select
+            value={draft.replyPolicy}
+            disabled={!props.canEdit || !canUpdateOrchestration || busy}
+            onValueChange={(value) => {
+              if (value === "mentions" || value === "all") updateDraft({ replyPolicy: value });
+            }}
+          >
+            <SelectTrigger aria-label={m(msg("Who replies"))}>
+              <SelectValue>
+                {draft.replyPolicy === "mentions"
+                  ? m(msg("Only @-mentioned bots"))
+                  : m(msg("Every bot member"))}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="mentions">
+                <T>Only @-mentioned bots</T>
+              </SelectItem>
+              <SelectItem value="all">
+                <T>Every bot member</T>
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="font-medium">
+              <T>Handoff limit</T>
+            </span>
+            <Input
+              type="number"
+              min={0}
+              value={draft.handoffLimit}
+              onChange={(event) => updateDraft({ handoffLimit: event.currentTarget.value })}
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <Select
+            value={draft.engineMode}
+            disabled={!props.canEdit || !canUpdateOrchestration || busy}
+            onValueChange={(value) => {
+              if (value === "free_form" || value === "moderated" || value === "round_robin") {
+                updateDraft({ engineMode: value });
+              }
+            }}
+          >
+            <SelectTrigger aria-label={m(msg("Engine mode"))}>
+              <SelectValue>{engineModeLabel(draft.engineMode, m)}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="free_form">
+                <T>Free form</T>
+              </SelectItem>
+              <SelectItem value="moderated">
+                <T>Moderated</T>
+              </SelectItem>
+              <SelectItem value="round_robin">
+                <T>Round robin</T>
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+          <Select
+            value={draft.moderatorInstanceId ?? ""}
+            disabled={!props.canEdit || !canUpdateOrchestration || busy}
+            onValueChange={(value) => {
+              updateDraft({
+                moderatorInstanceId:
+                  typeof value === "string" && value.length > 0
+                    ? (value as RoomInstanceMember["instanceId"])
+                    : null,
+              });
+            }}
+          >
+            <SelectTrigger aria-label={m(msg("Moderator"))}>
+              <SelectValue>
+                {draft.moderatorInstanceId === null
+                  ? m(msg("None"))
+                  : (props.members.find((member) => member.instanceId === draft.moderatorInstanceId)
+                      ?.name ?? m(msg("None")))}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="">
+                <T>None</T>
+              </SelectItem>
+              {props.members.map((member) => (
+                <SelectItem key={member.instanceId} value={member.instanceId}>
+                  {member.name}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="font-medium">
+              <T>Max turns per round</T>
+            </span>
+            <Input
+              type="number"
+              min={1}
+              value={draft.maxTurnsPerRound}
+              onChange={(event) => updateDraft({ maxTurnsPerRound: event.currentTarget.value })}
+            />
+          </label>
+        </>
+      )}
+      <div className="flex items-center justify-end gap-1.5">
+        <Button
+          type="button"
+          size="compact"
+          variant="ghost"
+          disabled={!dirty || busy}
+          onClick={() => setDraftState(null)}
+        >
+          <T>Cancel</T>
+        </Button>
+        <Button
+          type="button"
+          size="compact"
+          disabled={!dirty || !valid}
+          onClick={() => void save()}
+        >
+          <T>Save orchestration</T>
+        </Button>
+      </div>
+      {error === null ? null : (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}

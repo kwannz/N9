@@ -1,15 +1,16 @@
 /**
- * 职责：手机端「新建群聊」表单：名称、主文件夹、要加入的 Bot，不需要先有线程。
- * 边界：先 rooms.create（不带 hostThreadId，由服务端建主线程），再逐个 rooms.addMember；不在本地拼房间。
- * 核心不变量：房间建成后即使有 Bot 加入失败也打开它，并把失败的 Bot 名列出来。
+ * 职责：手机端「新建群聊」表单：名称、0/1/N 个项目目录及每目录 read-only / read-write 权限、要加入的模板。
+ * 边界：先 rooms.create（不带 hostThreadId，由服务端建主线程），再逐个 rooms.instantiateMember；不在本地拼房间。
+ * 核心不变量：允许 0 目录纯群聊且绝不回退 projects[0] 或 "__chat__"；房间建成后即使有模板实例化失败也打开它。
  */
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
-  type BotId,
+  type BotTemplateId,
   type EnvironmentId,
   type ProjectId,
+  type RoomFolderAccessMode,
   type RoomId,
 } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
@@ -19,16 +20,20 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
-import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { roomEnvironment } from "./roomAtoms";
+import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
+
+interface FolderSelection {
+  readonly projectId: ProjectId;
+  readonly access: RoomFolderAccessMode;
+}
 
 export function NewRoomForm(props: {
   readonly environmentId: EnvironmentId;
   readonly onCancel: () => void;
-  /** The room exists; `failedBots` names bots that could not join. */
+  /** The room exists; `failedBots` names templates that could not join. */
   readonly onCreated: (roomId: RoomId, failedBots: ReadonlyArray<string>) => void;
 }) {
   const m = useMessages();
@@ -36,26 +41,43 @@ export function NewRoomForm(props: {
   const projects = (snapshot?.projects ?? []).filter(
     (project) => (project.archivedAt ?? null) === null,
   );
-  const bots =
+  const templates =
     AsyncResult.getOrElse(
-      useAtomValue(roomEnvironment.bots({ environmentId: props.environmentId, input: {} })),
+      useAtomValue(botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} })),
       () => null,
-    )?.bots ?? [];
+    )?.templates ?? [];
+  const activeTemplates = templates.filter((template) => template.status === "active");
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
-  const addMember = useAtomCommand(roomEnvironment.addMember, { reportFailure: false });
+  const instantiateMember = useAtomCommand(roomEnvironment.instantiateMember, {
+    reportFailure: false,
+  });
   const [name, setName] = useState("");
-  const [pickedProjectId, setPickedProjectId] = useState<ProjectId | null>(null);
-  const [botIds, setBotIds] = useState<ReadonlySet<BotId>>(new Set());
+  const [folders, setFolders] = useState<ReadonlyArray<FolderSelection>>([]);
+  const [templateIds, setTemplateIds] = useState<ReadonlySet<BotTemplateId>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const home = projects.find((project) => project.id === pickedProjectId) ?? projects[0] ?? null;
-  const canCreate = !busy && name.trim().length > 0 && home !== null;
+  const canCreate = !busy && name.trim().length > 0;
 
-  const toggleBot = (botId: BotId) =>
-    setBotIds((current) => {
+  const toggleFolder = (projectId: ProjectId) => {
+    setFolders((current) =>
+      current.some((folder) => folder.projectId === projectId)
+        ? current.filter((folder) => folder.projectId !== projectId)
+        : [...current, { projectId, access: "read-write" }],
+    );
+  };
+  const toggleAccess = (projectId: ProjectId) =>
+    setFolders((current) =>
+      current.map((folder) =>
+        folder.projectId === projectId
+          ? { ...folder, access: folder.access === "read-only" ? "read-write" : "read-only" }
+          : folder,
+      ),
+    );
+  const toggleTemplate = (templateId: BotTemplateId) =>
+    setTemplateIds((current) => {
       const next = new Set(current);
-      if (next.has(botId)) next.delete(botId);
-      else next.add(botId);
+      if (next.has(templateId)) next.delete(templateId);
+      else next.add(templateId);
       return next;
     });
 
@@ -67,7 +89,7 @@ export function NewRoomForm(props: {
       environmentId: props.environmentId,
       input: {
         name: name.trim(),
-        projectId: home.id,
+        mountedFolders: folders.map(({ projectId, access }) => ({ projectId, access })),
         replyPolicy: "mentions",
         handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
       },
@@ -82,12 +104,12 @@ export function NewRoomForm(props: {
     }
     const roomId = created.value.room.id;
     const failedBots: Array<string> = [];
-    for (const bot of bots.filter((entry) => botIds.has(entry.id))) {
-      const joined = await addMember({
+    for (const template of activeTemplates.filter((entry) => templateIds.has(entry.templateId))) {
+      const joined = await instantiateMember({
         environmentId: props.environmentId,
-        input: { roomId, botId: bot.id },
+        input: { roomId, templateId: template.templateId },
       });
-      if (joined._tag !== "Success") failedBots.push(bot.name);
+      if (joined._tag !== "Success") failedBots.push(template.name);
     }
     setBusy(false);
     props.onCreated(roomId, failedBots);
@@ -98,40 +120,69 @@ export function NewRoomForm(props: {
       <Text className="font-n9-medium text-sm text-foreground">{m(msg("New room"))}</Text>
       <TextInput value={name} onChangeText={setName} placeholder={m(msg("Name"))} autoFocus />
       <View className="gap-1">
-        <Text className="text-xs text-foreground-secondary">{m(msg("Home folder"))}</Text>
-        <Menu
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel={m(msg("Home folder"))}
-          actions={projects.map((project) => ({
-            id: project.id,
-            title: project.title,
-            state: project.id === home?.id ? "on" : "off",
-          }))}
-          onPressAction={({ nativeEvent }) => {
-            const project = projects.find((entry) => entry.id === nativeEvent.event);
-            if (project !== undefined) setPickedProjectId(project.id);
-          }}
-        >
-          <View className="self-start rounded-full bg-subtle px-3 py-1.5">
-            <Text className="font-n9-medium text-xs text-foreground">
-              {home?.title ?? m(msg("No projects yet"))}
-            </Text>
-          </View>
-        </Menu>
-      </View>
-      {bots.length === 0 ? null : (
-        <View className="gap-1">
-          <Text className="text-xs text-foreground-secondary">{m(msg("Bots"))}</Text>
+        <Text className="text-xs text-foreground-secondary">{m(msg("Folders (optional)"))}</Text>
+        {projects.length === 0 ? (
+          <Text className="text-xs text-foreground-muted">
+            {m(msg("No projects available. You can still create a chat-only room."))}
+          </Text>
+        ) : (
           <View className="flex-row flex-wrap gap-1.5">
-            {bots.map((bot) => {
-              const on = botIds.has(bot.id);
+            {projects.map((project) => {
+              const selected = folders.find((folder) => folder.projectId === project.id);
+              return (
+                <View key={project.id} className="flex-row items-center gap-2">
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: selected !== undefined }}
+                    onPress={() => toggleFolder(project.id)}
+                    className={cn(
+                      "rounded-full px-3 py-1.5",
+                      selected !== undefined ? "bg-primary" : "bg-subtle",
+                    )}
+                  >
+                    <Text
+                      className={cn(
+                        "font-n9-medium text-xs",
+                        selected !== undefined
+                          ? "text-primary-foreground"
+                          : "text-foreground-secondary",
+                      )}
+                    >
+                      {project.title}
+                    </Text>
+                  </Pressable>
+                  {selected === undefined ? null : (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={m(msg("Folder access"))}
+                      onPress={() => toggleAccess(project.id)}
+                      className="rounded-full bg-subtle px-2.5 py-1"
+                    >
+                      <Text className="text-xs text-foreground-secondary">
+                        {selected.access === "read-only"
+                          ? m(msg("Read-only"))
+                          : m(msg("Read-write"))}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
+      {activeTemplates.length === 0 ? null : (
+        <View className="gap-1">
+          <Text className="text-xs text-foreground-secondary">{m(msg("Bot templates"))}</Text>
+          <View className="flex-row flex-wrap gap-1.5">
+            {activeTemplates.map((template) => {
+              const on = templateIds.has(template.templateId);
               return (
                 <Pressable
-                  key={bot.id}
+                  key={template.templateId}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: on }}
-                  onPress={() => toggleBot(bot.id)}
+                  onPress={() => toggleTemplate(template.templateId)}
                   className={cn("rounded-full px-3 py-1.5", on ? "bg-primary" : "bg-subtle")}
                 >
                   <Text
@@ -140,7 +191,7 @@ export function NewRoomForm(props: {
                       on ? "text-primary-foreground" : "text-foreground-secondary",
                     )}
                   >
-                    {`@${bot.name}`}
+                    {template.name}
                   </Text>
                 </Pressable>
               );
@@ -155,10 +206,13 @@ export function NewRoomForm(props: {
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ disabled: !canCreate }}
-          disabled={!canCreate}
+          accessibilityState={{ disabled: !canCreate || busy }}
+          disabled={!canCreate || busy}
           onPress={() => void submit()}
-          className={cn("rounded-full bg-primary px-4 py-2", canCreate ? "" : "opacity-50")}
+          className={cn(
+            "rounded-full bg-primary px-4 py-2",
+            !canCreate || busy ? "opacity-50" : "",
+          )}
         >
           <Text className="font-n9-medium text-sm text-primary-foreground">{m(msg("Create"))}</Text>
         </Pressable>

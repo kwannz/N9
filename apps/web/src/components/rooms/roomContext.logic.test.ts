@@ -747,32 +747,71 @@ describe("room folders", () => {
     { id: ProjectId.make("project:old"), title: "Old", archivedAt: "2026-01-01T00:00:00.000Z" },
   ];
 
-  it("lists home first, names deleted projects as unavailable, and treats [] as home only", () => {
+  it("lists mounted folders with their access modes and hides the compat chat id", () => {
     expect(roomFolderRows({ projectId: home, folders: [gone, home] }, projects)).toEqual([
-      { projectId: home, title: "Home app", home: true },
-      { projectId: gone, title: null, home: false },
+      { projectId: home, title: "Home app", access: "read-write" },
+      { projectId: gone, title: null, access: "read-write" },
     ]);
-    expect(roomFolderRows({ projectId: home, folders: [] }, projects)).toEqual([
-      { projectId: home, title: "Home app", home: true },
-    ]);
+    expect(
+      roomFolderRows(
+        {
+          projectId: home,
+          folders: [home, api],
+          mountedFolders: [
+            {
+              projectId: home,
+              access: "read-only",
+              mountedAt: "2026-01-01T00:00:00.000Z",
+              sortOrder: 0,
+            },
+          ],
+        },
+        projects,
+      ),
+    ).toEqual([{ projectId: home, title: "Home app", access: "read-only" }]);
+    expect(
+      roomFolderRows(
+        {
+          projectId: ProjectId.make("__chat__"),
+          folders: [],
+          mountedFolders: [],
+          isZeroFolder: true,
+        },
+        projects,
+      ),
+    ).toEqual([]);
   });
 
   it("offers only live projects the room does not manage yet", () => {
     expect(
-      addableRoomFolders({ projectId: home, folders: [home, api] }, projects).map(
-        (project) => project.title,
-      ),
-    ).toEqual(["Docs"]);
+      addableRoomFolders(
+        {
+          projectId: home,
+          folders: [home],
+          mountedFolders: [
+            {
+              projectId: home,
+              access: "read-write",
+              mountedAt: "2026-01-01T00:00:00.000Z",
+              sortOrder: 0,
+            },
+          ],
+        },
+        projects,
+      ).map((project) => project.title),
+    ).toEqual(["API", "Docs"]);
   });
 
-  it("reads a member's current folder from its threads, falling back to home", () => {
+  it("reads a member's current folder from its threads, falling back to the first mounted folder", () => {
     const threadId = ThreadId.make("thread:api");
     expect(
       roomMemberCurrentFolder(
         { threadId, threads: [{ projectId: api, threadId }] },
-        { projectId: home },
+        { projectId: home, folders: [] },
       ),
     ).toBe(api);
-    expect(roomMemberCurrentFolder({ threadId, threads: [] }, { projectId: home })).toBe(home);
+    expect(
+      roomMemberCurrentFolder({ threadId, threads: [] }, { projectId: home, folders: [] }),
+    ).toBe(home);
   });
 });
