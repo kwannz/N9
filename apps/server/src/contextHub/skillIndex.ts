@@ -14,8 +14,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 import {
-  canonicalizeExistingLocalPath,
   isRealPathWithinRoot,
+  resolveLocalPathForScan,
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { MAX_TOOL_PAYLOAD_BYTES, jsonByteLength } from "./mcpWireBudget.ts";
 import {
@@ -196,39 +196,34 @@ export function sessionSkillMetadata(
 }
 
 interface CollectSkillFilesResult {
-  readonly readdirFailed: boolean;
+  readonly complete: boolean;
   readonly rootUnreadable: boolean;
 }
 
-function canonicalizeExistingAncestor(target: string): string {
-  let current = target;
-  const suffix: Array<string> = [];
-  while (true) {
-    try {
-      const canonical = canonicalizeExistingLocalPath(current);
-      if (canonical !== null) {
-        return suffix.length === 0 ? canonical : NodePath.join(canonical, ...suffix.toReversed());
-      }
-    } catch {
-      // ignore and walk up to the nearest canonicalizable ancestor
-    }
-    const parent = NodePath.dirname(current);
-    if (parent === current) return target;
-    suffix.push(NodePath.basename(current));
-    current = parent;
-  }
-}
+const isUnreadableFsCode = (code: string | undefined): boolean =>
+  code === "EACCES" || code === "EPERM" || code === "EIO";
 
-function unreadableChildPath(child: string, canonicalFolder: string): string {
-  let target = NodePath.resolve(canonicalFolder, NodePath.basename(child));
-  try {
-    if (NodeFS.lstatSync(child).isSymbolicLink()) {
-      target = NodePath.resolve(canonicalFolder, NodeFS.readlinkSync(child));
-    }
-  } catch {
-    // fall through to the lexical target path
+function recordUnavailableSkillPath(
+  kind: "skill path" | "skill file",
+  path: string,
+  resolution: Exclude<ReturnType<typeof resolveLocalPathForScan>, { readonly kind: "found" }>,
+  warnings: Array<string>,
+  failedPaths: Array<string>,
+): void {
+  if (resolution.kind === "unreadable") {
+    warnings.push(`Skipping unreadable ${kind} ${path}: access denied`);
+    failedPaths.push(resolution.path);
+    return;
   }
-  return canonicalizeExistingAncestor(target);
+  if (resolution.kind === "loop") {
+    warnings.push(`Skipping looping ${kind} ${path}`);
+    return;
+  }
+  if (resolution.kind === "denied") {
+    warnings.push(`Skipping unreadable ${kind} ${path}`);
+    return;
+  }
+  warnings.push(`Skipping unavailable ${kind} ${path}`);
 }
 
 function collectSkillFiles(
@@ -240,28 +235,21 @@ function collectSkillFiles(
   out: Array<ScannedSkill>,
   failedPaths: Array<string>,
   scannedPaths: Array<string>,
+  unvisitedPaths: Array<string>,
   isRoot: boolean,
 ): CollectSkillFilesResult {
-  let canonicalFolder: string | null;
-  try {
-    canonicalFolder = canonicalizeExistingLocalPath(folder);
-  } catch (error) {
-    canonicalFolder = null;
-    warnings.push(`Cannot inspect skill path ${folder}: ${errorCode(error) ?? "I/O error"}`);
+  const folderResolution = resolveLocalPathForScan(folder);
+  if (folderResolution.kind !== "found") {
+    recordUnavailableSkillPath("skill path", folder, folderResolution, warnings, failedPaths);
+    return { complete: false, rootUnreadable: isRoot };
   }
-  if (canonicalFolder === null) {
-    if (warnings.every((warning) => !warning.includes(folder))) {
-      warnings.push(`Skipping unavailable skill directory: ${folder}`);
-    }
-    failedPaths.push(NodePath.resolve(folder));
-    return { readdirFailed: true, rootUnreadable: isRoot };
-  }
+  const canonicalFolder = folderResolution.path;
   if (!isRealPathWithinRoot(canonicalFolder, allowedRoot)) {
     warnings.push(`Skipping skill directory outside allowed root: ${folder}`);
-    failedPaths.push(NodePath.resolve(folder));
-    return { readdirFailed: false, rootUnreadable: isRoot };
+    failedPaths.push(canonicalFolder);
+    return { complete: false, rootUnreadable: isRoot };
   }
-  if (visited.has(canonicalFolder)) return { readdirFailed: false, rootUnreadable: false };
+  if (visited.has(canonicalFolder)) return { complete: true, rootUnreadable: false };
   visited.add(canonicalFolder);
   let entries: ReadonlyArray<NodeFS.Dirent>;
   try {
@@ -271,34 +259,25 @@ function collectSkillFiles(
       `Skipping unreadable skill directory ${folder}: ${errorCode(error) ?? "unknown error"}`,
     );
     failedPaths.push(canonicalFolder);
-    return { readdirFailed: true, rootUnreadable: isRoot };
+    return { complete: false, rootUnreadable: isRoot };
   }
   scannedPaths.push(canonicalFolder);
   const hasSkillFile = entries.some((entry) => entry.name === "SKILL.md");
   if (hasSkillFile) {
     const file = NodePath.join(canonicalFolder, "SKILL.md");
-    let canonicalFile: string | null;
-    try {
-      canonicalFile = canonicalizeExistingLocalPath(file);
-    } catch (error) {
-      canonicalFile = null;
-      warnings.push(
-        `Skipping unreadable skill file ${file}: ${errorCode(error) ?? "unknown error"}`,
-      );
-      failedPaths.push(unreadableChildPath(file, canonicalFolder));
-      return { readdirFailed: false, rootUnreadable: false };
+    const fileResolution = resolveLocalPathForScan(file);
+    if (fileResolution.kind !== "found") {
+      recordUnavailableSkillPath("skill file", file, fileResolution, warnings, failedPaths);
+      return { complete: false, rootUnreadable: false };
     }
-    if (canonicalFile === null) {
-      warnings.push(`Skipping unreadable skill file ${file}`);
-      failedPaths.push(unreadableChildPath(file, canonicalFolder));
-      return { readdirFailed: false, rootUnreadable: false };
-    }
+    const canonicalFile = fileResolution.path;
     if (!isRealPathWithinRoot(canonicalFile, allowedRoot)) {
       warnings.push(`Skipping skill file outside allowed root: ${file}`);
       failedPaths.push(canonicalFile);
-      return { readdirFailed: false, rootUnreadable: false };
+      return { complete: false, rootUnreadable: false };
     }
     scannedPaths.push(canonicalFile);
+    let readFailed = false;
     try {
       const stat = NodeFS.statSync(canonicalFile);
       if (stat.isFile() && stat.size <= 1_000_000) {
@@ -322,33 +301,34 @@ function collectSkillFiles(
         `Skipping unreadable skill file ${file}: ${errorCode(error) ?? "unknown error"}`,
       );
       failedPaths.push(canonicalFile);
+      readFailed = true;
     }
-    return { readdirFailed: false, rootUnreadable: false };
+    for (const entry of entries) {
+      if (entry.name === "SKILL.md") continue;
+      unvisitedPaths.push(NodePath.join(canonicalFolder, entry.name));
+    }
+    return { complete: !readFailed, rootUnreadable: false };
   }
-  if (depth <= 0) return { readdirFailed: false, rootUnreadable: false };
-  let readdirFailed = false;
+  if (depth <= 0) return { complete: true, rootUnreadable: false };
+  let complete = true;
   for (const entry of entries) {
-    if (entry.name.startsWith(".")) continue;
+    if (entry.name.startsWith(".")) {
+      unvisitedPaths.push(NodePath.join(canonicalFolder, entry.name));
+      continue;
+    }
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const child = NodePath.join(canonicalFolder, entry.name);
-    let canonicalChild: string | null;
-    try {
-      canonicalChild = canonicalizeExistingLocalPath(child);
-    } catch (error) {
-      warnings.push(
-        `Skipping unreadable skill path ${child}: ${errorCode(error) ?? "unknown error"}`,
-      );
-      failedPaths.push(unreadableChildPath(child, canonicalFolder));
+    const childResolution = resolveLocalPathForScan(child);
+    if (childResolution.kind !== "found") {
+      recordUnavailableSkillPath("skill path", child, childResolution, warnings, failedPaths);
+      complete = false;
       continue;
     }
-    if (canonicalChild === null) {
-      warnings.push(`Skipping unreadable skill path ${child}`);
-      failedPaths.push(unreadableChildPath(child, canonicalFolder));
-      continue;
-    }
+    const canonicalChild = childResolution.path;
     if (!isRealPathWithinRoot(canonicalChild, allowedRoot)) {
       warnings.push(`Skipping skill entry outside allowed root: ${child}`);
       failedPaths.push(canonicalChild);
+      complete = false;
       continue;
     }
     let stat: NodeFS.Stats;
@@ -358,7 +338,8 @@ function collectSkillFiles(
       warnings.push(
         `Skipping unreadable skill path ${child}: ${errorCode(error) ?? "unknown error"}`,
       );
-      failedPaths.push(canonicalChild);
+      if (isUnreadableFsCode(errorCode(error))) failedPaths.push(canonicalChild);
+      complete = false;
       continue;
     }
     if (!stat.isDirectory()) continue;
@@ -371,60 +352,95 @@ function collectSkillFiles(
       out,
       failedPaths,
       scannedPaths,
+      unvisitedPaths,
       false,
     );
-    if (childResult.readdirFailed) readdirFailed = true;
+    if (!childResult.complete) complete = false;
   }
-  return { readdirFailed, rootUnreadable: false };
+  return { complete, rootUnreadable: false };
 }
 
 export interface ScanSkillDirectoryResult {
   readonly skills: ReadonlyArray<ScannedSkill>;
   readonly warnings: ReadonlyArray<string>;
+  /** True when the root, source directory, and each explored non-hidden entry were inspected without read or canonicalization failures. */
   readonly scanned: boolean;
   readonly root: string | null;
   readonly failedPaths: ReadonlyArray<string>;
   readonly scannedPaths: ReadonlyArray<string>;
+  /** Paths inside the scan tree that were intentionally not traversed (hidden entries or children under SKILL.md). */
+  readonly unvisitedPaths: ReadonlyArray<string>;
+  /** Canonical source directory used to attribute indexed rows; null when the source itself could not be scanned. */
+  readonly origin: string | null;
 }
 
 export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDirectoryResult {
   const warnings: Array<string> = [];
   const failedPaths: Array<string> = [];
+  const scannedPaths: Array<string> = [];
+  const unvisitedPaths: Array<string> = [];
   const rootDir = input.rootDir ?? input.directory;
-  let canonicalRoot: string | null;
-  try {
-    canonicalRoot = canonicalizeExistingLocalPath(rootDir);
-  } catch (error) {
-    canonicalRoot = null;
-    warnings.push(`Cannot inspect skill root: ${errorCode(error) ?? "I/O error"}`);
-  }
-  if (canonicalRoot === null) {
-    if (warnings.length === 0) warnings.push(`Skipping unavailable skill root: ${rootDir}`);
-    failedPaths.push(NodePath.resolve(rootDir));
-    return { skills: [], warnings, scanned: false, root: null, failedPaths, scannedPaths: [] };
-  }
-  let canonicalDirectory: string | null;
-  try {
-    canonicalDirectory = canonicalizeExistingLocalPath(input.directory);
-  } catch (error) {
-    canonicalDirectory = null;
+  const rootResolution = resolveLocalPathForScan(rootDir);
+  if (rootResolution.kind !== "found") {
     warnings.push(
-      `Cannot inspect skill directory ${input.directory}: ${errorCode(error) ?? "I/O error"}`,
+      rootResolution.kind === "unreadable"
+        ? `Cannot inspect skill root ${rootDir}: access denied`
+        : `Skipping unavailable skill root: ${rootDir}`,
     );
+    failedPaths.push(
+      rootResolution.kind === "denied" ? NodePath.resolve(rootDir) : rootResolution.path,
+    );
+    return {
+      skills: [],
+      warnings,
+      scanned: false,
+      root: null,
+      failedPaths,
+      scannedPaths,
+      unvisitedPaths,
+      origin: null,
+    };
   }
-  if (canonicalDirectory === null) {
-    if (warnings.length === 0)
-      warnings.push(`Skipping unavailable skill directory: ${input.directory}`);
-    failedPaths.push(NodePath.resolve(input.directory));
-    return { skills: [], warnings, scanned: false, root: null, failedPaths, scannedPaths: [] };
+  const canonicalRoot = rootResolution.path;
+  const directoryResolution = resolveLocalPathForScan(input.directory);
+  if (directoryResolution.kind !== "found") {
+    warnings.push(
+      directoryResolution.kind === "unreadable"
+        ? `Cannot inspect skill directory ${input.directory}: access denied`
+        : `Skipping unavailable skill directory: ${input.directory}`,
+    );
+    failedPaths.push(
+      directoryResolution.kind === "denied"
+        ? NodePath.resolve(input.directory)
+        : directoryResolution.path,
+    );
+    return {
+      skills: [],
+      warnings,
+      scanned: false,
+      root: null,
+      failedPaths,
+      scannedPaths,
+      unvisitedPaths,
+      origin: null,
+    };
   }
+  const canonicalDirectory = directoryResolution.path;
   if (!isRealPathWithinRoot(canonicalDirectory, canonicalRoot)) {
     warnings.push(`Skipping skill directory outside allowed root: ${input.directory}`);
     failedPaths.push(canonicalDirectory);
-    return { skills: [], warnings, scanned: false, root: null, failedPaths, scannedPaths: [] };
+    return {
+      skills: [],
+      warnings,
+      scanned: false,
+      root: null,
+      failedPaths,
+      scannedPaths,
+      unvisitedPaths,
+      origin: null,
+    };
   }
   const skills: Array<ScannedSkill> = [];
-  const scannedPaths: Array<string> = [];
   const collected = collectSkillFiles(
     canonicalDirectory,
     canonicalRoot,
@@ -434,15 +450,18 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
     skills,
     failedPaths,
     scannedPaths,
+    unvisitedPaths,
     true,
   );
   return {
     skills,
     warnings,
-    scanned: !collected.readdirFailed,
+    scanned: collected.complete,
     root: collected.rootUnreadable ? null : canonicalRoot,
     failedPaths,
     scannedPaths,
+    unvisitedPaths,
+    origin: collected.rootUnreadable ? null : canonicalDirectory,
   };
 }
 
@@ -624,6 +643,29 @@ function toSkillHit(row: SkillQueryRow): SkillSearchHit {
   };
 }
 
+interface SkillScanOriginState {
+  readonly allowedRoots: Set<string>;
+  readonly skillsByPath: Map<string, Set<string>>;
+  readonly scannedPaths: Set<string>;
+  readonly failedPaths: Set<string>;
+  readonly unvisitedPaths: Set<string>;
+}
+
+interface SkillRefreshGroup {
+  readonly layer: ContextHubSkillLayer;
+  readonly roomId: string;
+  readonly ownerInstanceId: string;
+  readonly origins: Map<string, SkillScanOriginState>;
+}
+
+const isProtectedRow = (state: SkillScanOriginState, sourcePath: string): boolean =>
+  [...state.failedPaths].some(
+    (failed) =>
+      [...state.allowedRoots].some((root) => isPathAtOrInsideDirectory(failed, root)) &&
+      isPathAtOrInsideDirectory(sourcePath, failed),
+  ) ||
+  [...state.unvisitedPaths].some((unvisited) => isPathAtOrInsideDirectory(sourcePath, unvisited));
+
 export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(function* (
   sql: SqlClient.SqlClient,
   principal: { readonly roomId: RoomId; readonly instanceId: RoomMemberInstanceId },
@@ -631,26 +673,19 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
 ) {
   const warnings: Array<string> = [];
   const upserts: Array<{
+    readonly origin: string;
     readonly source: SkillSourceRoot;
     readonly roomId: string;
     readonly ownerInstanceId: string;
     readonly skill: ScannedSkill;
   }> = [];
-  const groups = new Map<
-    string,
-    {
-      readonly layer: ContextHubSkillLayer;
-      readonly roomId: string;
-      readonly ownerInstanceId: string;
-      readonly skillsByPath: Map<string, Set<string>>;
-      readonly scannedPaths: Set<string>;
-      readonly allowedRoots: Set<string>;
-      readonly failedPaths: Set<string>;
-    }
-  >();
+  const groups = new Map<string, SkillRefreshGroup>();
   for (const source of sources) {
-    const roomId =
-      source.layer === "role" ? (source.roomId ?? principal.roomId) : (source.roomId ?? "");
+    const roleRoomId =
+      source.roomId !== undefined && source.roomId.trim().length > 0
+        ? source.roomId
+        : principal.roomId;
+    const roomId = source.layer === "role" ? roleRoomId : (source.roomId ?? "");
     const ownerInstanceId =
       source.layer === "role"
         ? (source.ownerInstanceId ?? principal.instanceId)
@@ -676,23 +711,35 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
         layer: source.layer,
         roomId,
         ownerInstanceId,
-        skillsByPath: new Map(),
-        scannedPaths: new Set(),
-        allowedRoots: new Set(),
-        failedPaths: new Set(),
+        origins: new Map(),
       };
       groups.set(groupKey, group);
     }
     const scanned = scanSkillDirectory(source);
     warnings.push(...scanned.warnings);
-    for (const failedPath of scanned.failedPaths) group.failedPaths.add(failedPath);
-    for (const scannedPath of scanned.scannedPaths) group.scannedPaths.add(scannedPath);
-    if (scanned.root !== null) group.allowedRoots.add(scanned.root);
+    const origin = scanned.origin;
+    if (origin === null) continue;
+    let originState = group.origins.get(origin);
+    if (originState === undefined) {
+      originState = {
+        allowedRoots: new Set(),
+        skillsByPath: new Map(),
+        scannedPaths: new Set(),
+        failedPaths: new Set(),
+        unvisitedPaths: new Set(),
+      };
+      group.origins.set(origin, originState);
+    }
+    if (scanned.root !== null) originState.allowedRoots.add(scanned.root);
+    for (const failedPath of scanned.failedPaths) originState.failedPaths.add(failedPath);
+    for (const scannedPath of scanned.scannedPaths) originState.scannedPaths.add(scannedPath);
+    for (const unvisitedPath of scanned.unvisitedPaths)
+      originState.unvisitedPaths.add(unvisitedPath);
     for (const skill of scanned.skills) {
-      upserts.push({ source, roomId, ownerInstanceId, skill });
-      const names = group.skillsByPath.get(skill.sourcePath) ?? new Set<string>();
+      upserts.push({ origin, source, roomId, ownerInstanceId, skill });
+      const names = originState.skillsByPath.get(skill.sourcePath) ?? new Set<string>();
       names.add(skill.name);
-      group.skillsByPath.set(skill.sourcePath, names);
+      originState.skillsByPath.set(skill.sourcePath, names);
     }
   }
   for (const warning of warnings) {
@@ -706,7 +753,8 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
           yield* sql`
             INSERT INTO context_hub_skills_index (
               room_id, source_layer, owner_instance_id, skill_id, skill_name,
-              description, content, sections_json, char_count, source_path, updated_at
+              description, content, sections_json, char_count, source_path, source_origin,
+              updated_at
             ) VALUES (
               ${entry.roomId},
               ${entry.source.layer},
@@ -718,6 +766,7 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               ${encodeUnknownJson(entry.skill.sections)},
               ${entry.skill.content.length},
               ${entry.skill.sourcePath},
+              ${entry.origin},
               ${now}
             )
             ON CONFLICT (room_id, source_layer, owner_instance_id, skill_name) DO UPDATE SET
@@ -727,6 +776,7 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               sections_json = excluded.sections_json,
               char_count = excluded.char_count,
               source_path = excluded.source_path,
+              source_origin = excluded.source_origin,
               expires_at = NULL,
               source_entry_id = NULL,
               updated_at = excluded.updated_at
@@ -737,30 +787,44 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
             readonly id: number;
             readonly source_path: string | null;
             readonly skill_name: string;
+            readonly source_origin: string | null;
           }>`
-            SELECT id, source_path, skill_name
+            SELECT id, source_path, skill_name, source_origin
             FROM context_hub_skills_index
             WHERE source_layer = ${group.layer}
               AND room_id = ${group.roomId}
               AND owner_instance_id = ${group.ownerInstanceId}
               AND source_path IS NOT NULL
           `;
+          const activeStates = [...group.origins.values()];
           for (const row of existingRows) {
             const sourcePath = row.source_path;
             if (sourcePath === null) continue;
-            const inScannedPath = [...group.scannedPaths].some((scannedPath) =>
-              isPathAtOrInsideDirectory(sourcePath, scannedPath),
+            const skillName = String(row.skill_name);
+            const rowOrigin = row.source_origin === null ? null : String(row.source_origin);
+            if (rowOrigin !== null) {
+              const state = group.origins.get(rowOrigin);
+              if (state === undefined) continue;
+              if (state.skillsByPath.get(sourcePath)?.has(skillName) === true) continue;
+              if (isProtectedRow(state, sourcePath)) continue;
+              yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
+              continue;
+            }
+            const inScannedPath = activeStates.some((state) =>
+              [...state.scannedPaths].some((scannedPath) =>
+                isPathAtOrInsideDirectory(sourcePath, scannedPath),
+              ),
             );
             if (!inScannedPath) continue;
-            const protectedByFailure = [...group.failedPaths].some(
-              (failed) =>
-                [...group.allowedRoots].some((root) => isPathAtOrInsideDirectory(failed, root)) &&
-                isPathAtOrInsideDirectory(sourcePath, failed),
-            );
-            if (protectedByFailure) continue;
-            if (!group.skillsByPath.get(sourcePath)?.has(String(row.skill_name))) {
-              yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
+            if (
+              activeStates.some(
+                (state) => state.skillsByPath.get(sourcePath)?.has(skillName) === true,
+              )
+            ) {
+              continue;
             }
+            if (activeStates.some((state) => isProtectedRow(state, sourcePath))) continue;
+            yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
           }
         }
       }),

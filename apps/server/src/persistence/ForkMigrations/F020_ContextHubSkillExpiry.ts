@@ -1,6 +1,6 @@
-// 职责：为 R1 的 F019 skill 索引表补充 TTL 与来源条目列、部分索引，并回填/清理既有行。
+// 职责：为 R1 的 F019 skill 索引表补充 TTL、来源条目与扫描来源列、部分索引，并回填/清理既有行。
 // 边界：只升级 context_hub_skills_index；不修改 F001–F019 的建表定义，重复执行保持幂等。
-// 不变量：仅 source_path 为空的 session skill 行按精确 skill_name 绑定到 live entry；悬空或错配引用被清空。
+// 不变量：仅 source_path 为空的 session skill 行按 room/owner/content 与新旧解析名称绑定到 live entry；悬空或错配引用被清空。
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -29,8 +29,59 @@ interface EntryRow {
   readonly updated_at: string;
 }
 
+const SKILL_NAME_MAX_CHARS = 256;
+
 const candidateKey = (roomId: string, owner: string, name: string): string =>
   `${roomId}\0${owner}\0${name}`;
+
+const truncateCodeUnits = (text: string, max: number): string => {
+  if (max <= 0) return "";
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+};
+
+const unquoteYamlScalar = (raw: string): string => {
+  const value = raw.trim();
+  if (value.length >= 2) {
+    const first = value[0];
+    const last = value.at(-1);
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return value.slice(1, -1);
+    }
+  }
+  return value;
+};
+
+// R1/R2 fell back to the key when frontmatter was BOM-prefixed, CR-only, or closed with "...".
+const legacySessionSkillName = (content: string, key: string): string => {
+  let rawName: string | undefined;
+  if (content.startsWith("---")) {
+    const firstNewline = content.indexOf("\n");
+    if (firstNewline !== -1) {
+      const closing = content.indexOf("\n---", firstNewline);
+      if (closing !== -1) {
+        const fields = new Map<string, string>();
+        for (const line of content.slice(firstNewline + 1, closing).split("\n")) {
+          const match = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*?)\s*$/u.exec(line);
+          if (match !== null) fields.set(match[1]!, match[2]!);
+        }
+        rawName = unquoteYamlScalar(fields.get("name") ?? "") || key;
+      }
+    }
+  }
+  const name =
+    rawName === undefined
+      ? truncateCodeUnits(key, SKILL_NAME_MAX_CHARS)
+      : truncateCodeUnits(rawName.replace(/\s+/gu, " ").trim() || key, SKILL_NAME_MAX_CHARS);
+  return (name.trim() || key).slice(0, SKILL_NAME_MAX_CHARS);
+};
+
+function entrySkillNames(entry: EntryRow): ReadonlyArray<string> {
+  const current = sessionSkillMetadata(entry.content, entry.key, entry.summary).name;
+  const legacy = legacySessionSkillName(entry.content, entry.key);
+  return legacy === current ? [current] : [current, legacy];
+}
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -46,6 +97,9 @@ export default Effect.gen(function* () {
       ALTER TABLE context_hub_skills_index
       ADD COLUMN source_entry_id INTEGER REFERENCES context_hub_entries(id) ON DELETE CASCADE
     `;
+  }
+  if (!names.has("source_origin")) {
+    yield* sql`ALTER TABLE context_hub_skills_index ADD COLUMN source_origin TEXT`;
   }
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_context_hub_skills_expires
@@ -64,6 +118,7 @@ export default Effect.gen(function* () {
     ORDER BY updated_at DESC, id DESC
   `;
   const entriesById = new Map<number, EntryRow>();
+  const namesByEntryId = new Map<number, ReadonlyArray<string>>();
   const liveCandidates = new Map<string, Array<EntryRow>>();
   for (const entry of entries) {
     const row: EntryRow = {
@@ -78,12 +133,14 @@ export default Effect.gen(function* () {
       updated_at: String(entry.updated_at),
     };
     entriesById.set(row.id, row);
+    namesByEntryId.set(row.id, entrySkillNames(row));
     if (row.expires_at !== null && row.expires_at <= now) continue;
-    const name = sessionSkillMetadata(row.content, row.key, row.summary).name;
-    const key = candidateKey(row.room_id, row.owner, name);
-    const candidates = liveCandidates.get(key) ?? [];
-    candidates.push(row);
-    liveCandidates.set(key, candidates);
+    for (const name of entrySkillNames(row)) {
+      const key = candidateKey(row.room_id, row.owner, name);
+      const candidates = liveCandidates.get(key) ?? [];
+      candidates.push(row);
+      liveCandidates.set(key, candidates);
+    }
   }
 
   const skillRows = yield* sql<SkillRow>`
@@ -97,11 +154,16 @@ export default Effect.gen(function* () {
     const sourcePath = row.source_path;
     const currentSourceId = row.source_entry_id === null ? null : Number(row.source_entry_id);
     const currentExpires = row.expires_at === null ? null : String(row.expires_at);
+    const skillName = String(row.skill_name);
     const matchesEntry = (entry: EntryRow): boolean =>
       entry.room_id === String(row.room_id) &&
       entry.owner === String(row.owner_instance_id) &&
       entry.content === String(row.content) &&
-      sessionSkillMetadata(entry.content, entry.key, entry.summary).name === String(row.skill_name);
+      (namesByEntryId.get(entry.id) ?? []).includes(skillName);
+    const findLiveMatch = (): EntryRow | undefined =>
+      liveCandidates
+        .get(candidateKey(String(row.room_id), String(row.owner_instance_id), skillName))
+        ?.find(matchesEntry);
     if (sourcePath !== null) {
       if (currentSourceId !== null) {
         yield* sql`
@@ -117,16 +179,24 @@ export default Effect.gen(function* () {
     if (currentSourceId !== null) {
       const bound = entriesById.get(currentSourceId);
       if (bound !== undefined && matchesEntry(bound)) {
-        nextSourceId = bound.id;
-        nextExpires = bound.expires_at;
+        const boundLive = bound.expires_at === null || bound.expires_at > now;
+        if (boundLive) {
+          nextSourceId = bound.id;
+          nextExpires = bound.expires_at;
+        } else {
+          const liveMatch = findLiveMatch();
+          if (liveMatch !== undefined) {
+            nextSourceId = liveMatch.id;
+            nextExpires = liveMatch.expires_at;
+          } else {
+            nextSourceId = bound.id;
+            nextExpires = bound.expires_at;
+          }
+        }
       }
     }
     if (nextSourceId === null) {
-      const match = liveCandidates
-        .get(
-          candidateKey(String(row.room_id), String(row.owner_instance_id), String(row.skill_name)),
-        )
-        ?.find(matchesEntry);
+      const match = findLiveMatch();
       if (match !== undefined) {
         nextSourceId = match.id;
         nextExpires = match.expires_at;

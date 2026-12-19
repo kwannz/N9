@@ -1200,4 +1200,186 @@ describe("fork migrations", () => {
         assert.deepStrictEqual(secondRows, firstRows);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect(
+    "F020 binds legacy session rows whose R1/R2 parser fell back to the key for BOM, CR-only, and ... frontmatter",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
+        yield* sql`PRAGMA foreign_keys = ON`;
+        yield* F019_ContextHub;
+        const now = "2026-03-01T00:00:00.000Z";
+        const future = "2999-01-01T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO rooms (
+            room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+            runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+            metadata_version, paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-f020-legacy', 'Context Room', 'User', NULL, 'mentions', 8,
+            'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+            0, 0, 0, 0, NULL, ${now}, ${now}
+          )
+        `;
+        const insertEntry = (key: string, content: string) =>
+          sql<{ readonly id: number }>`
+            INSERT INTO context_hub_entries (
+              room_id, owner, scope, key, title, summary, content, sections_json,
+              char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+            ) VALUES (
+              'room-f020-legacy', 'rmi:legacy', 'skill:session:rmi:legacy', ${key}, 'T', 'S',
+              ${content}, '[]', ${content.length}, 'rmi:legacy', NULL, ${future}, ${now}, ${now}
+            )
+            RETURNING id
+          `;
+        const insertLegacySkill = (legacyName: string, content: string) =>
+          sql`
+            INSERT INTO context_hub_skills_index (
+              room_id, source_layer, owner_instance_id, skill_id, skill_name,
+              description, content, sections_json, char_count, source_path, updated_at
+            ) VALUES (
+              'room-f020-legacy', 'session', 'rmi:legacy', ${`skill:${legacyName}`}, ${legacyName},
+              'desc', ${content}, '[]', ${content.length}, NULL, ${now}
+            )
+          `;
+        const bomContent = "\uFEFF---\nname: bom-skill\ndescription: d\n---\nbom body";
+        const crContent = "---\rname: cr-skill\rdescription: d\r---\rcr body";
+        const dotsContent = "---\nname: dots-skill\ndescription: d\n...\ndots body";
+        const bomEntryId = Number((yield* insertEntry("bom-key", bomContent))[0]!.id);
+        const crEntryId = Number((yield* insertEntry("cr-key", crContent))[0]!.id);
+        const dotsEntryId = Number((yield* insertEntry("dots-key", dotsContent))[0]!.id);
+        yield* insertLegacySkill("bom-key", bomContent);
+        yield* insertLegacySkill("cr-key", crContent);
+        yield* insertLegacySkill("dots-key", dotsContent);
+        yield* F020_ContextHubSkillExpiry;
+        const readRows = () =>
+          sql<{
+            readonly skill_name: string;
+            readonly source_entry_id: number | null;
+            readonly expires_at: string | null;
+          }>`
+            SELECT skill_name, source_entry_id, expires_at
+            FROM context_hub_skills_index
+            WHERE room_id = 'room-f020-legacy'
+            ORDER BY skill_name
+          `;
+        const expected = [
+          { skill_name: "bom-key", source_entry_id: bomEntryId, expires_at: future },
+          { skill_name: "cr-key", source_entry_id: crEntryId, expires_at: future },
+          { skill_name: "dots-key", source_entry_id: dotsEntryId, expires_at: future },
+        ];
+        assert.deepStrictEqual(
+          (yield* readRows()).map((row) => ({
+            skill_name: String(row.skill_name),
+            source_entry_id: row.source_entry_id === null ? null : Number(row.source_entry_id),
+            expires_at: row.expires_at === null ? null : String(row.expires_at),
+          })),
+          expected,
+        );
+        yield* F020_ContextHubSkillExpiry;
+        assert.deepStrictEqual(
+          (yield* readRows()).map((row) => ({
+            skill_name: String(row.skill_name),
+            source_entry_id: row.source_entry_id === null ? null : Number(row.source_entry_id),
+            expires_at: row.expires_at === null ? null : String(row.expires_at),
+          })),
+          expected,
+        );
+        const columns = yield* sql<{ readonly name: string }>`
+          SELECT name FROM pragma_table_info('context_hub_skills_index')
+        `;
+        assert.include(
+          columns.map((column) => String(column.name)),
+          "source_origin",
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("F020 rebinds an expired binding to a live same-name same-content candidate", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* F019_ContextHub;
+      yield* F020_ContextHubSkillExpiry;
+      const now = "2026-03-01T00:00:00.000Z";
+      const content = "---\nname: rebind-skill\ndescription: d\n---\nrebind body";
+      yield* sql`
+        INSERT INTO rooms (
+          room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+          runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+          metadata_version, paused, archived_at, created_at, updated_at
+        ) VALUES (
+          'room-f020-rebind', 'Context Room', 'User', NULL, 'mentions', 8,
+          'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+          0, 0, 0, 0, NULL, ${now}, ${now}
+        )
+      `;
+      const insertEntry = (key: string, expiresAt: string) =>
+        sql<{ readonly id: number }>`
+          INSERT INTO context_hub_entries (
+            room_id, owner, scope, key, title, summary, content, sections_json,
+            char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+          ) VALUES (
+            'room-f020-rebind', 'rmi:rebind', 'skill:session:rmi:rebind', ${key}, 'T', 'S',
+            ${content}, '[]', ${content.length}, 'rmi:rebind', NULL, ${expiresAt}, ${now}, ${now}
+          )
+          RETURNING id
+        `;
+      const expiredEntryId = Number(
+        (yield* insertEntry("old-key", "2000-01-01T00:00:00.000Z"))[0]!.id,
+      );
+      const liveEntryId = Number(
+        (yield* insertEntry("new-key", "2999-01-01T00:00:00.000Z"))[0]!.id,
+      );
+      yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, expires_at,
+          source_entry_id, updated_at
+        ) VALUES (
+          'room-f020-rebind', 'session', 'rmi:rebind', 'skill:rebind-skill', 'rebind-skill',
+          'desc', ${content}, '[]', ${content.length}, NULL, '2000-01-01T00:00:00.000Z',
+          ${expiredEntryId}, ${now}
+        )
+      `;
+      yield* F020_ContextHubSkillExpiry;
+      const readRebound = () =>
+        sql<{
+          readonly source_entry_id: number | null;
+          readonly expires_at: string | null;
+        }>`
+          SELECT source_entry_id, expires_at
+          FROM context_hub_skills_index
+          WHERE room_id = 'room-f020-rebind' AND skill_name = 'rebind-skill'
+        `;
+      assert.deepStrictEqual(
+        (yield* readRebound()).map((row) => ({
+          source_entry_id: row.source_entry_id === null ? null : Number(row.source_entry_id),
+          expires_at: row.expires_at === null ? null : String(row.expires_at),
+        })),
+        [{ source_entry_id: liveEntryId, expires_at: "2999-01-01T00:00:00.000Z" }],
+      );
+      assert.notStrictEqual(liveEntryId, expiredEntryId);
+      yield* F020_ContextHubSkillExpiry;
+      assert.deepStrictEqual(
+        (yield* readRebound()).map((row) => ({
+          source_entry_id: row.source_entry_id === null ? null : Number(row.source_entry_id),
+          expires_at: row.expires_at === null ? null : String(row.expires_at),
+        })),
+        [{ source_entry_id: liveEntryId, expires_at: "2999-01-01T00:00:00.000Z" }],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });

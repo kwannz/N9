@@ -740,6 +740,9 @@ const layerThreadPullRequestWorker = Layer.effectDiscard(
 
 const layerContextHubPruneWorker = ContextHubPruneWorker.layer;
 
+export const makeServerApplicationLayer = <A, E, R>(applicationLayers: Layer.Layer<A, E, R>) =>
+  Layer.mergeAll(applicationLayers, layerContextHubPruneWorker);
+
 const layerProviderInstallationRefresh = Layer.effectDiscard(
   Effect.gen(function* () {
     const antigravity = yield* AntigravityInstallation.AntigravityInstallation;
@@ -1422,17 +1425,18 @@ const layerMakeServer = Layer.unwrap(
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
     );
-    const layerServerApplication = Layer.mergeAll(
-      // Discard unused forks before runtime shutdown closes the provider connections.
-      layerBackgroundCompactionWorker,
-      layerContextHubPruneWorker,
-      layerRoutes,
-      layerHttpListening,
-      layerDesktopReadySignal,
-      layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-      layerTailscaleServe,
-      layerCloudDesiredLinkReconcile,
-      HeapSnapshot.layer,
+    const layerServerApplication = makeServerApplicationLayer(
+      Layer.mergeAll(
+        // Discard unused forks before runtime shutdown closes the provider connections.
+        layerBackgroundCompactionWorker,
+        layerRoutes,
+        layerHttpListening,
+        layerDesktopReadySignal,
+        layerRuntimeState.pipe(Layer.provide(layerLauncher)),
+        layerTailscaleServe,
+        layerCloudDesiredLinkReconcile,
+        HeapSnapshot.layer,
+      ),
     );
 
     return layerServerApplication.pipe(

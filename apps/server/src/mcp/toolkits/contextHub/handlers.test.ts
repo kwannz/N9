@@ -1767,6 +1767,54 @@ describe("ContextHub skill search bounds", () => {
       }
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "falls back to the principal room for a role source with an explicit empty roomId",
+    () =>
+      Effect.ensuring(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const service = yield* ContextHubService.ContextHubService;
+          const principal = { roomId: roomA, instanceId: instanceA };
+          yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+          const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-role-empty-"));
+          try {
+            const diskDir = NodePath.join(tempRoot, "skill");
+            NodeFS.mkdirSync(diskDir, { recursive: true });
+            NodeFS.writeFileSync(
+              NodePath.join(diskDir, "SKILL.md"),
+              "---\nname: empty-room-role\ndescription: role desc\n---\nrole body",
+            );
+            const result = yield* service.refreshSkills(principal, [
+              { layer: "role", roomId: "", directory: diskDir },
+            ]);
+            assert.strictEqual(result.indexed, 1);
+            assert.strictEqual(result.warnings.length, 0);
+            const rows = yield* sql<{
+              readonly room_id: string;
+              readonly owner_instance_id: string;
+            }>`
+            SELECT room_id, owner_instance_id
+            FROM context_hub_skills_index
+            WHERE room_id = ${roomA} AND source_layer = 'role' AND skill_name = 'empty-room-role'
+          `;
+            assert.deepStrictEqual(
+              rows.map((row) => ({
+                room_id: String(row.room_id),
+                owner_instance_id: String(row.owner_instance_id),
+              })),
+              [{ room_id: String(roomA), owner_instance_id: String(instanceA) }],
+            );
+            const hits = yield* service.skillSearch(principal, { query: "empty-room-role" });
+            assert.strictEqual(hits.skills.length, 1);
+            assert.strictEqual(hits.skills[0]!.layer, "role");
+          } finally {
+            NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+          }
+        }),
+        Effect.void,
+      ).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("ContextHub snippet bounds", () => {
@@ -2233,6 +2281,7 @@ describe("ContextHub disk scan failure boundaries", () => {
           directory: skillsDir,
         });
         warnings = scanned.warnings;
+        if ((process.getuid?.() ?? 1) !== 0) assert.strictEqual(scanned.scanned, false);
         const second = yield* service.refreshSkills(principal, [
           { layer: "role", rootDir: tempRoot, directory: skillsDir },
         ]);
@@ -2292,6 +2341,413 @@ describe("ContextHub disk scan failure boundaries", () => {
         NodeFS.rmSync(tempRoot, { recursive: true, force: true });
       }
     }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub disk scan failure classification and ownership", () => {
+  it.effect(
+    "marks scans incomplete on SKILL.md canonicalization failure while preserving readable rows",
+    () =>
+      Effect.ensuring(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const service = yield* ContextHubService.ContextHubService;
+          const principal = { roomId: roomA, instanceId: instanceA };
+          yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+          const tempRoot = NodeFS.realpathSync(
+            NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-skillmd-fail-")),
+          );
+          try {
+            const skillsDir = NodePath.join(tempRoot, "skills");
+            const restricted = NodePath.join(tempRoot, "restricted");
+            const targetDir = NodePath.join(restricted, "skill");
+            NodeFS.mkdirSync(skillsDir, { recursive: true });
+            NodeFS.mkdirSync(targetDir, { recursive: true });
+            const targetFile = NodePath.join(targetDir, "SKILL.md");
+            NodeFS.writeFileSync(
+              targetFile,
+              "---\nname: skillmd-link-skill\ndescription: linked\n---\nlinked body",
+            );
+            NodeFS.symlinkSync(targetFile, NodePath.join(skillsDir, "SKILL.md"));
+            const source: SkillSourceRoot = {
+              layer: "role",
+              rootDir: tempRoot,
+              directory: skillsDir,
+            };
+            const first = yield* service.refreshSkills(principal, [source]);
+            assert.strictEqual(first.indexed, 1);
+            assert.strictEqual(
+              (yield* service.skillSearch(principal, { query: "skillmd-link-skill" })).skills
+                .length,
+              1,
+            );
+            NodeFS.chmodSync(restricted, 0o000);
+            try {
+              const scanned = scanSkillDirectory({
+                layer: "role",
+                rootDir: tempRoot,
+                directory: skillsDir,
+              });
+              if ((process.getuid?.() ?? 1) !== 0) {
+                assert.strictEqual(scanned.scanned, false);
+                assert.isAbove(scanned.warnings.length, 0);
+                assert.notStrictEqual(scanned.root, null);
+                assert.include(scanned.failedPaths, targetFile);
+              }
+              const second = yield* service.refreshSkills(principal, [source]);
+              assert.strictEqual(second.indexed, 0);
+              if ((process.getuid?.() ?? 1) !== 0) assert.isAbove(second.warnings.length, 0);
+              assert.strictEqual(
+                (yield* service.skillSearch(principal, { query: "skillmd-link-skill" })).skills
+                  .length,
+                1,
+              );
+            } finally {
+              NodeFS.chmodSync(restricted, 0o755);
+            }
+            const emptyDir = NodePath.join(tempRoot, "empty");
+            NodeFS.mkdirSync(emptyDir, { recursive: true });
+            const emptyScan = scanSkillDirectory({ layer: "role", directory: emptyDir });
+            assert.strictEqual(emptyScan.scanned, true);
+            assert.notStrictEqual(emptyScan.root, null);
+            assert.strictEqual(emptyScan.skills.length, 0);
+          } finally {
+            NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+          }
+        }),
+        Effect.void,
+      ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("cleans a stale row after its directory symlink is removed", () =>
+    Effect.ensuring(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        const principal = { roomId: roomA, instanceId: instanceA };
+        yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+        const tempRoot = NodeFS.realpathSync(
+          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-symlink-remove-")),
+        );
+        try {
+          const skillsDir = NodePath.join(tempRoot, "skills");
+          const siblingDir = NodePath.join(tempRoot, "sibling");
+          NodeFS.mkdirSync(skillsDir, { recursive: true });
+          NodeFS.mkdirSync(siblingDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(siblingDir, "SKILL.md"),
+            "---\nname: symlinked-skill\ndescription: sibling\n---\n# Sibling\nsibling body",
+          );
+          NodeFS.symlinkSync(siblingDir, NodePath.join(skillsDir, "linked"));
+          yield* sql`
+            INSERT INTO context_hub_skills_index (
+              room_id, source_layer, owner_instance_id, skill_id, skill_name,
+              description, content, sections_json, char_count, source_path, updated_at
+            ) VALUES (
+              '', 'global', '', 'skill:global:symlinked', 'symlinked-skill', 'global desc',
+              '# Global\nglobal body', '[]', 21, NULL, ${ts}
+            )
+          `;
+          const source: SkillSourceRoot = {
+            layer: "role",
+            rootDir: tempRoot,
+            directory: skillsDir,
+          };
+          const first = yield* service.refreshSkills(principal, [source]);
+          assert.strictEqual(first.indexed, 1);
+          const before = yield* service.skillSearch(principal, { query: "symlinked-skill" });
+          assert.strictEqual(before.skills.length, 1);
+          assert.strictEqual(before.skills[0]!.layer, "role");
+          NodeFS.unlinkSync(NodePath.join(skillsDir, "linked"));
+          const second = yield* service.refreshSkills(principal, [source]);
+          assert.strictEqual(second.indexed, 0);
+          assert.strictEqual(second.warnings.length, 0);
+          const after = yield* service.skillSearch(principal, { query: "symlinked-skill" });
+          assert.strictEqual(after.skills.length, 1);
+          assert.strictEqual(after.skills[0]!.layer, "global");
+        } finally {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }
+      }),
+      Effect.void,
+    ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "preserves another source's rows when parent traversal stops at SKILL.md or skips hidden subtrees",
+    () =>
+      Effect.ensuring(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const service = yield* ContextHubService.ContextHubService;
+          const principal = { roomId: roomA, instanceId: instanceA };
+          yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+          const tempRoot = NodeFS.realpathSync(
+            NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-ownership-")),
+          );
+          try {
+            const parent = NodePath.join(tempRoot, "parent");
+            const child = NodePath.join(parent, "child");
+            const hiddenRoot = NodePath.join(tempRoot, "hidden-root");
+            const hiddenChild = NodePath.join(hiddenRoot, ".hidden", "child");
+            NodeFS.mkdirSync(child, { recursive: true });
+            NodeFS.mkdirSync(hiddenChild, { recursive: true });
+            NodeFS.writeFileSync(
+              NodePath.join(child, "SKILL.md"),
+              "---\nname: child-source-skill\ndescription: child\n---\n# Child\nchild body",
+            );
+            NodeFS.writeFileSync(
+              NodePath.join(parent, "SKILL.md"),
+              "---\nname: parent-skill\ndescription: parent\n---\n# Parent\nparent body",
+            );
+            NodeFS.writeFileSync(
+              NodePath.join(hiddenChild, "SKILL.md"),
+              "---\nname: hidden-source-skill\ndescription: hidden\n---\n# Hidden\nhidden body",
+            );
+            const allSources: ReadonlyArray<SkillSourceRoot> = [
+              { layer: "role", rootDir: tempRoot, directory: parent },
+              { layer: "role", rootDir: tempRoot, directory: child },
+              { layer: "role", rootDir: tempRoot, directory: hiddenRoot },
+              { layer: "role", rootDir: tempRoot, directory: hiddenChild },
+            ];
+            const initial = yield* service.refreshSkills(principal, allSources);
+            assert.strictEqual(initial.indexed, 3);
+            const partial = yield* service.refreshSkills(principal, [
+              { layer: "role", rootDir: tempRoot, directory: parent },
+              { layer: "role", rootDir: tempRoot, directory: hiddenRoot },
+            ]);
+            assert.strictEqual(partial.indexed, 1);
+            for (const query of ["parent-skill", "child-source-skill", "hidden-source-skill"]) {
+              assert.strictEqual(
+                (yield* service.skillSearch(principal, { query })).skills.length,
+                1,
+                query,
+              );
+            }
+          } finally {
+            NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+          }
+        }),
+        Effect.void,
+      ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "escaping symlink chain with symlink and .. components does not protect stale rows",
+    () =>
+      Effect.ensuring(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const service = yield* ContextHubService.ContextHubService;
+          const principal = { roomId: roomA, instanceId: instanceA };
+          yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+          const tempRoot = NodeFS.realpathSync(
+            NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-bait-")),
+          );
+          const outsideBase = NodeFS.realpathSync(
+            NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-bait-outside-")),
+          );
+          try {
+            const skillsDir = NodePath.join(tempRoot, "skills");
+            const victimDir = NodePath.join(skillsDir, "victim");
+            NodeFS.mkdirSync(victimDir, { recursive: true });
+            NodeFS.writeFileSync(
+              NodePath.join(victimDir, "SKILL.md"),
+              "---\nname: victim-skill\ndescription: victim\n---\n# Victim\nvictim body",
+            );
+            const source: SkillSourceRoot = {
+              layer: "role",
+              rootDir: tempRoot,
+              directory: skillsDir,
+            };
+            const first = yield* service.refreshSkills(principal, [source]);
+            assert.strictEqual(first.indexed, 1);
+            NodeFS.rmSync(victimDir, { recursive: true, force: true });
+            const outsideDir = NodePath.join(outsideBase, "outside");
+            NodeFS.mkdirSync(outsideDir, { recursive: true });
+            NodeFS.symlinkSync(outsideDir, NodePath.join(skillsDir, "sub"));
+            NodeFS.symlinkSync("sub/../victim", NodePath.join(skillsDir, "bait"));
+            const scanned = scanSkillDirectory({
+              layer: "role",
+              rootDir: tempRoot,
+              directory: skillsDir,
+            });
+            assert.strictEqual(scanned.scanned, false);
+            assert.isAbove(scanned.warnings.length, 0);
+            assert.isFalse(scanned.failedPaths.includes(skillsDir));
+            assert.isFalse(scanned.failedPaths.includes(victimDir));
+            const second = yield* service.refreshSkills(principal, [source]);
+            assert.strictEqual(second.indexed, 0);
+            assert.isAbove(second.warnings.length, 0);
+            assert.strictEqual(
+              (yield* service.skillSearch(principal, { query: "victim-skill" })).skills.length,
+              0,
+            );
+          } finally {
+            NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+            NodeFS.rmSync(outsideBase, { recursive: true, force: true });
+          }
+        }),
+        Effect.void,
+      ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("records the physical failure path when a symlink target ancestor is EACCES", () =>
+    Effect.ensuring(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        const principal = { roomId: roomA, instanceId: instanceA };
+        yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+        const tempRoot = NodeFS.realpathSync(
+          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-eacces-physical-")),
+        );
+        try {
+          const inner = NodePath.join(tempRoot, ".deep", "inner");
+          const privateDir = NodePath.join(tempRoot, ".deep", "private");
+          const siblingDir = NodePath.join(privateDir, "sibling");
+          NodeFS.mkdirSync(inner, { recursive: true });
+          NodeFS.mkdirSync(siblingDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(siblingDir, "SKILL.md"),
+            "---\nname: alias-eacc-skill\ndescription: alias\n---\n# Alias\nalias body",
+          );
+          NodeFS.symlinkSync(".deep/inner", NodePath.join(tempRoot, "x"));
+          NodeFS.symlinkSync("x/../private/sibling", NodePath.join(tempRoot, "up"));
+          const source: SkillSourceRoot = {
+            layer: "role",
+            rootDir: tempRoot,
+            directory: tempRoot,
+          };
+          const first = yield* service.refreshSkills(principal, [source]);
+          assert.strictEqual(first.indexed, 1);
+          NodeFS.chmodSync(privateDir, 0o000);
+          try {
+            const scanned = scanSkillDirectory({
+              layer: "role",
+              rootDir: tempRoot,
+              directory: tempRoot,
+            });
+            if ((process.getuid?.() ?? 1) !== 0) {
+              assert.strictEqual(scanned.scanned, false);
+              assert.isAbove(scanned.warnings.length, 0);
+              assert.include(scanned.failedPaths, siblingDir);
+              assert.notInclude(scanned.failedPaths, NodePath.join(tempRoot, "private", "sibling"));
+            }
+            const second = yield* service.refreshSkills(principal, [source]);
+            assert.strictEqual(second.indexed, 0);
+            if ((process.getuid?.() ?? 1) !== 0) assert.isAbove(second.warnings.length, 0);
+            assert.strictEqual(
+              (yield* service.skillSearch(principal, { query: "alias-eacc-skill" })).skills.length,
+              1,
+            );
+          } finally {
+            NodeFS.chmodSync(privateDir, 0o755);
+          }
+        } finally {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }
+      }),
+      Effect.void,
+    ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("binds failure protection to the originating source root", () =>
+    Effect.ensuring(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        const principal = { roomId: roomA, instanceId: instanceA };
+        yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+        const base1 = NodeFS.realpathSync(
+          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-source-a-")),
+        );
+        const base2 = NodeFS.realpathSync(
+          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-source-b-")),
+        );
+        try {
+          const victimDir = NodePath.join(base1, "victim");
+          NodeFS.mkdirSync(victimDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(victimDir, "SKILL.md"),
+            "---\nname: victim-skill\ndescription: victim\n---\n# Victim\nvictim body",
+          );
+          const sources: ReadonlyArray<SkillSourceRoot> = [
+            { layer: "role", rootDir: base1, directory: base1 },
+            { layer: "role", rootDir: base2, directory: base2 },
+          ];
+          const first = yield* service.refreshSkills(principal, sources);
+          assert.strictEqual(first.indexed, 1);
+          NodeFS.rmSync(NodePath.join(victimDir, "SKILL.md"));
+          NodeFS.symlinkSync(victimDir, NodePath.join(base2, "escape"));
+          const second = yield* service.refreshSkills(principal, sources);
+          assert.strictEqual(second.indexed, 0);
+          assert.isAbove(second.warnings.length, 0);
+          assert.strictEqual(
+            (yield* service.skillSearch(principal, { query: "victim-skill" })).skills.length,
+            0,
+          );
+        } finally {
+          NodeFS.rmSync(base1, { recursive: true, force: true });
+          NodeFS.rmSync(base2, { recursive: true, force: true });
+        }
+      }),
+      Effect.void,
+    ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("cleans stale rows after dangling or self-loop symlink targets disappear", () =>
+    Effect.ensuring(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        const principal = { roomId: roomA, instanceId: instanceA };
+        yield* seedRoomWithMember(sql, { ...principal, threadId: threadA });
+        const tempRoot = NodeFS.realpathSync(
+          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-dangling-loop-")),
+        );
+        try {
+          const danglingBase = NodePath.join(tempRoot, "dangling");
+          const danglingTarget = NodePath.join(danglingBase, "target");
+          const loopBase = NodePath.join(tempRoot, "loop");
+          const loopDir = NodePath.join(loopBase, "old");
+          NodeFS.mkdirSync(danglingTarget, { recursive: true });
+          NodeFS.mkdirSync(loopDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(danglingTarget, "SKILL.md"),
+            "---\nname: dangling-skill\ndescription: dangling\n---\n# Dangling\ndangling body",
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(loopDir, "SKILL.md"),
+            "---\nname: loop-skill\ndescription: loop\n---\n# Loop\nloop body",
+          );
+          NodeFS.symlinkSync(danglingTarget, NodePath.join(danglingBase, "link"));
+          const sources: ReadonlyArray<SkillSourceRoot> = [
+            { layer: "role", rootDir: danglingBase, directory: danglingBase },
+            { layer: "role", rootDir: loopBase, directory: loopBase },
+          ];
+          const first = yield* service.refreshSkills(principal, sources);
+          assert.strictEqual(first.indexed, 2);
+          NodeFS.rmSync(danglingTarget, { recursive: true, force: true });
+          NodeFS.rmSync(loopDir, { recursive: true, force: true });
+          NodeFS.symlinkSync("old", loopDir);
+          const second = yield* service.refreshSkills(principal, sources);
+          assert.strictEqual(second.indexed, 0);
+          assert.isAbove(second.warnings.length, 0);
+          assert.strictEqual(
+            (yield* service.skillSearch(principal, { query: "dangling-skill" })).skills.length,
+            0,
+          );
+          assert.strictEqual(
+            (yield* service.skillSearch(principal, { query: "loop-skill" })).skills.length,
+            0,
+          );
+        } finally {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }
+      }),
+      Effect.void,
+    ).pipe(Effect.provide(layerTest)),
   );
 });
 

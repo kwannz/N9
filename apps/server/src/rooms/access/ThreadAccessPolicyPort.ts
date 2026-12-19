@@ -136,7 +136,28 @@ type PhysicalPathResolution =
       readonly sawMissing: boolean;
       readonly sawNonDir: boolean;
     }
+  | { readonly kind: "missing"; readonly path: string }
+  | { readonly kind: "loop"; readonly path: string }
+  | { readonly kind: "unreadable"; readonly path: string }
   | { readonly kind: "denied" };
+
+const isUnreadableFsCode = (code: string | undefined): boolean =>
+  code === "EACCES" || code === "EPERM" || code === "EIO";
+
+const appendPendingComponents = (
+  base: string,
+  pending: ReadonlyArray<string>,
+  root: string,
+): string => {
+  let next = base;
+  for (let index = pending.length - 1; index >= 0; index -= 1) {
+    const component = pending[index]!;
+    if (component === "." || component === "") continue;
+    if (component === "..") next = parentPhysical(next, root);
+    else next = joinPhysical(next, component);
+  }
+  return next;
+};
 
 /**
  * Resolves symlinks and `..` in filesystem order (including dangling symlinks) up to
@@ -164,6 +185,7 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
   let hops = 0;
   let sawMissing = false;
   let sawNonDir = false;
+  const seenSymlinks = new Set<string>();
 
   while (pending.length > 0) {
     const component = pending.pop()!;
@@ -182,21 +204,36 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
       lstat = NodeFS.lstatSync(candidate);
     } catch (lstatErr) {
       const lstatCode = getErrnoCode(lstatErr);
-      if (lstatCode === "ENOENT") {
+      if (lstatCode === "ENOENT" || lstatCode === "ENOTDIR") {
         sawMissing = true;
         // Nothing deeper can be a symlink until a later `..` returns to an existing parent.
         resolved = candidate;
         continue;
       }
+      const failurePath = appendPendingComponents(candidate, pending, root);
+      if (lstatCode === "ELOOP") return { kind: "loop", path: failurePath };
+      if (isUnreadableFsCode(lstatCode)) {
+        return { kind: "unreadable", path: failurePath };
+      }
       return { kind: "denied" };
     }
     if (lstat.isSymbolicLink()) {
+      const failurePath = appendPendingComponents(candidate, pending, root);
+      if (seenSymlinks.has(candidate) || hops >= MAX_SYMLINK_HOPS) {
+        return { kind: "loop", path: failurePath };
+      }
+      seenSymlinks.add(candidate);
       hops += 1;
-      if (hops > MAX_SYMLINK_HOPS) return { kind: "denied" };
       let linkTarget: string;
       try {
         linkTarget = NodeFS.readlinkSync(candidate);
-      } catch {
+      } catch (readlinkErr) {
+        const readlinkCode = getErrnoCode(readlinkErr);
+        if (readlinkCode === "ENOENT") return { kind: "missing", path: failurePath };
+        if (readlinkCode === "ELOOP") return { kind: "loop", path: failurePath };
+        if (isUnreadableFsCode(readlinkCode)) {
+          return { kind: "unreadable", path: failurePath };
+        }
         return { kind: "denied" };
       }
       const resolvedTarget = NodePath.isAbsolute(linkTarget)
@@ -237,7 +274,13 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
       if (isUncOrNetworkPath(canonicalPrefix)) return { kind: "denied" };
       canonical = appendMissingSuffix(canonicalPrefix, resolved.slice(existingPrefix.length));
     } catch (nativeErr) {
-      if (getErrnoCode(nativeErr) !== "ENOENT") return { kind: "denied" };
+      const nativeCode = getErrnoCode(nativeErr);
+      if (nativeCode !== "ENOENT") {
+        if (isUnreadableFsCode(nativeCode)) {
+          return { kind: "unreadable", path: resolved };
+        }
+        return { kind: "denied" };
+      }
     }
   }
   if (isUncOrNetworkPath(canonical)) return { kind: "denied" };
@@ -268,14 +311,18 @@ export const isRealPathWithinRoot = (candidatePath: string, rootPath: string): b
 
 export const resolveExistingLocalPath = (filePath: string): LocalPathResolution => {
   const resolved = resolvePhysicalPath(filePath);
-  if (resolved.kind === "denied") return { kind: "denied" };
+  if (resolved.kind === "missing") return { kind: "missing" };
+  if (resolved.kind !== "resolved") return { kind: "denied" };
   if (isUncOrNetworkPath(resolved.path)) return { kind: "denied" };
   if (resolved.sawMissing || resolved.sawNonDir || !resolved.existed) return { kind: "missing" };
   try {
     const info = NodeFS.lstatSync(resolved.path);
     if (info.isSymbolicLink()) return { kind: "denied" };
   } catch (lstatErr) {
-    return getErrnoCode(lstatErr) === "ENOENT" ? { kind: "missing" } : { kind: "denied" };
+    const lstatCode = getErrnoCode(lstatErr);
+    return lstatCode === "ENOENT" || lstatCode === "ENOTDIR"
+      ? { kind: "missing" }
+      : { kind: "denied" };
   }
   return { kind: "found", path: resolved.path };
 };
@@ -283,6 +330,43 @@ export const resolveExistingLocalPath = (filePath: string): LocalPathResolution 
 export const canonicalizeExistingLocalPath = (filePath: string): string | null => {
   const resolution = resolveExistingLocalPath(filePath);
   return resolution.kind === "found" ? resolution.path : null;
+};
+
+export type LocalPathScanResolution =
+  | { readonly kind: "found"; readonly path: string }
+  | { readonly kind: "missing"; readonly path: string }
+  | { readonly kind: "loop"; readonly path: string }
+  | { readonly kind: "unreadable"; readonly path: string }
+  | { readonly kind: "denied" };
+
+/**
+ * Diagnostic variant of `resolveExistingLocalPath` for skill scanning: keeps the physical path
+ * (following symlinks and `..` in filesystem order) even when resolution is missing or unreadable,
+ * so callers can distinguish deleted targets from permission failures.
+ */
+export const resolveLocalPathForScan = (filePath: string): LocalPathScanResolution => {
+  const resolved = resolvePhysicalPath(filePath);
+  if (resolved.kind === "resolved") {
+    if (isUncOrNetworkPath(resolved.path)) return { kind: "denied" };
+    if (resolved.sawMissing || resolved.sawNonDir || !resolved.existed) {
+      return { kind: "missing", path: resolved.path };
+    }
+    try {
+      const info = NodeFS.lstatSync(resolved.path);
+      if (info.isSymbolicLink()) return { kind: "loop", path: resolved.path };
+    } catch (lstatErr) {
+      const lstatCode = getErrnoCode(lstatErr);
+      if (lstatCode === "ENOENT" || lstatCode === "ENOTDIR") {
+        return { kind: "missing", path: resolved.path };
+      }
+      if (isUnreadableFsCode(lstatCode)) {
+        return { kind: "unreadable", path: resolved.path };
+      }
+      return { kind: "denied" };
+    }
+    return { kind: "found", path: resolved.path };
+  }
+  return resolved;
 };
 
 export type EvaluatedRoomThreadPolicy =
