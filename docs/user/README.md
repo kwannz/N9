@@ -57,6 +57,8 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 - [Source control](./source-control.md) — GitHub, GitLab, Forgejo/Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, Linear and Jira issues, PR review guides, stacks, and PR watching.
 - [Activity log](./activity-log.md) — Inspecting tool calls, hiding work logs / Zen mode, and screen reader announcements.
 - [Subagents and delegation](./subagents.md) — Parallel N9-delegated and provider-native subagents.
+- [Rooms](./rooms.md) — Multi-agent group chats with 0/1/N mounted folders, isolated member instances, 3-way upgrades, room-scoped MCP isolation, and router or group-engine orchestration.
+- [Bot templates](./bot-templates.md) — Standalone versioned bot definitions, cloning, soft delete and restore, and safe directory import/export.
 - [Context in portable handoffs](./portable-handoffs.md) — How conversation context transfers across provider switches and forks.
 - [Files in question answers](./question-attachments.md) — Attaching files and images when answering agent questions.
 - [Terminal](./terminal.md) — Integrated host terminals, scrollback limits, custom shells, and fish config.

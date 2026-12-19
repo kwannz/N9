@@ -1,14 +1,18 @@
-// oxlint-disable effecttsgo/node-builtin-import -- runs the script with spawnSync against temp git repositories built synchronously
+// oxlint-disable effecttsgo/node-builtin-import -- Runs check:changed fixtures with spawnSync and inspects temp repositories synchronously.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect } from "vite-plus/test";
 import { afterAll, assert, describe, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   changedInputCategories,
@@ -17,7 +21,25 @@ import {
   type InputCategoryDigests,
   type Step,
 } from "./check-changed.ts";
+import {
+  buildTerminatedArgChunks,
+  chunkArgv,
+  chunkRegexAlternation,
+  discoverTypecheckSurface,
+  extractModuleSpecifiers,
+  loadDynamicAliases,
+  packageManifestHasNonScriptChange,
+  parseNullDelimited,
+  resolveTypecheckPlan,
+  safePositionalPath,
+  selectImportingTests,
+  selectSiblingTestsForChangedCode,
+  stripJsonCommentsAndTrailingCommas,
+  verifyVitestJsonReport,
+} from "./check-changed-helpers.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
+
+const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
 
 describe("check:changed", () => {
   it.effect(
@@ -107,6 +129,385 @@ describe("check:changed", () => {
     // A script-only change still builds the app it opens.
     assert.isTrue(decide(["scripts/smoke-desktop-app.ts"], packages, false).outputs.build);
   });
+
+  // CC-N9-01: NUL-safe -z path parsing handles spaces, quotes, tabs, and non-ASCII Unicode.
+  it("parses NUL-delimited paths containing spaces, quotes, and Unicode intact", () => {
+    const raw = Buffer.from(
+      [
+        "packages/example/plain.ts",
+        'packages/example/space & "quoted" 研究.ts',
+        "apps/web/src/café/日本語\tfile.tsx",
+        "",
+      ].join("\0"),
+      "utf8",
+    );
+    expect(parseNullDelimited(raw)).toEqual([
+      "packages/example/plain.ts",
+      'packages/example/space & "quoted" 研究.ts',
+      "apps/web/src/café/日本語\tfile.tsx",
+    ]);
+  });
+
+  // CC-01 + CC-08: dynamic tsconfig surface discovery and real-repo consistency check.
+  it("dynamically derives the typecheck surface from real repo tsconfig*.json files and workspace manifests", () => {
+    const surface = discoverTypecheckSurface(REPO_ROOT);
+    const packages = readWorkspace();
+
+    // Every workspace package containing a tsconfig.json must be discovered dynamically.
+    const discoveredDirs = new Set(surface.projects.map((project) => project.dir));
+    for (const pkg of packages) {
+      if (NodeFS.existsSync(NodePath.join(REPO_ROOT, pkg.dir, "tsconfig.json"))) {
+        expect(discoveredDirs.has(pkg.dir), `missing tsconfig surface for ${pkg.dir}`).toBe(true);
+      }
+    }
+
+    // Root tsconfig files must trigger workspace-wide typechecking.
+    expect(surface.rootConfigs).toContain("tsconfig.base.json");
+    expect(surface.rootConfigs).toContain("tsconfig.effect.json");
+    const rootPlan = resolveTypecheckPlan({
+      changedFiles: ["tsconfig.base.json"],
+      presentCodeFiles: [],
+      surface,
+      packages,
+      affectedPackages: [],
+    });
+    expect(rootPlan.runWorkspaceWide).toBe(true);
+    expect(rootPlan.checkPaths).toEqual([]);
+
+    // Cross-package tsconfig includes (apps/web/tsconfig.json -> scripts/lib/public-config.ts)
+    // and newly added subdirectories under included folders map dynamically without allowlists.
+    const webCrossInclude = resolveTypecheckPlan({
+      changedFiles: ["scripts/lib/public-config.ts"],
+      presentCodeFiles: ["scripts/lib/public-config.ts"],
+      surface,
+      packages,
+      affectedPackages: [],
+    });
+    expect(webCrossInclude.matchedProjectDirs).toContain("apps/web");
+    expect(webCrossInclude.matchedProjectDirs).toContain("apps/server");
+    expect(webCrossInclude.checkPaths).toContain("apps/web");
+
+    const newSubdirPlan = resolveTypecheckPlan({
+      changedFiles: ["apps/web/src/brand-new-feature/widget.ts"],
+      presentCodeFiles: ["apps/web/src/brand-new-feature/widget.ts"],
+      surface,
+      packages,
+      affectedPackages: [],
+    });
+    expect(newSubdirPlan.matchedProjectDirs).toContain("apps/web");
+    expect(newSubdirPlan.checkPaths).toContain("apps/web");
+
+    const astroPlan = resolveTypecheckPlan({
+      changedFiles: ["apps/marketing/src/pages/new-page.astro"],
+      presentCodeFiles: ["apps/marketing/src/pages/new-page.astro"],
+      surface,
+      packages,
+      affectedPackages: [],
+    });
+    expect(astroPlan.runAstroCheck).toBe(true);
+  });
+
+  // CC-01 + CC-08: JSONC comment stripping preserves glob strings such as "~/*".
+  it("strips JSONC comments and trailing commas without corrupting wildcard path aliases", () => {
+    const jsonc = `{
+      // leading comment
+      "compilerOptions": {
+        "paths": {
+          "~/*": ["./src/*"], /* inline comment */
+        },
+      },
+    }`;
+    const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(jsonc)) as {
+      compilerOptions: { paths: Record<string, Array<string>> };
+    };
+    expect(parsed.compilerOptions.paths["~/*"]).toEqual(["./src/*"]);
+  });
+
+  // CC-03: dynamic alias loading (including `~` from real vite.config.ts/tsconfig.json) + 1-hop importer selection.
+  it("dynamically loads ~ alias from repo configs and selects 1-hop direct importing tests", () => {
+    const surface = discoverTypecheckSurface(REPO_ROOT);
+    const aliases = loadDynamicAliases(REPO_ROOT, surface);
+    expect(aliases.some((rule) => rule.prefix === "~/" && rule.target === "apps/web/src/")).toBe(
+      true,
+    );
+
+    // Build an isolated temp workspace with custom dynamic aliases (no hardcoded ~ fallback).
+    const temp = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-cc03-")),
+    );
+    try {
+      const write = (rel: string, content: string) => {
+        const abs = NodePath.join(temp, rel);
+        NodeFS.mkdirSync(NodePath.dirname(abs), { recursive: true });
+        NodeFS.writeFileSync(abs, content);
+      };
+      write("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+      write("apps/web/package.json", JSON.stringify({ name: "@n9tools/web" }));
+      write(
+        "apps/web/tsconfig.json",
+        JSON.stringify({
+          compilerOptions: { paths: { "~/*": ["./src/*"], "@custom/*": ["./src/custom/*"] } },
+          include: ["src"],
+        }),
+      );
+      write(
+        "vite.config.ts",
+        `export default { resolve: { alias: { "~": NodeURL.fileURLToPath(new URL("./apps/web/src", import.meta.url)) } } };`,
+      );
+      write("apps/web/src/lib/math.ts", "export const add = (a: number, b: number) => a + b;\n");
+      write("apps/web/src/custom/theme.ts", "export const accent = 'blue';\n");
+      write("apps/web/src/other/unrelated.ts", "export const noop = () => {};\n");
+      write(
+        "apps/web/src/features/calc/calc.test.ts",
+        `import { add } from "~/lib/math";\n// import { noop } from "~/other/unrelated";\nexport const x = add(1, 2);\n`,
+      );
+      write("apps/web/src/features/theme/theme.test.ts", `vi.mock("@custom/theme");\n`);
+      write(
+        "apps/web/src/features/reexport/reexport.test.ts",
+        `export { add } from "../../lib/math.ts";\n`,
+      );
+      write(
+        "apps/web/src/features/unrelated/unrelated.test.ts",
+        `import { noop } from "~/other/unrelated";\nexport const y = noop;\n`,
+      );
+
+      const fixtureSurface = discoverTypecheckSurface(temp);
+      const fixtureAliases = loadDynamicAliases(temp, fixtureSurface);
+      const allTests = [
+        "apps/web/src/features/calc/calc.test.ts",
+        "apps/web/src/features/theme/theme.test.ts",
+        "apps/web/src/features/reexport/reexport.test.ts",
+        "apps/web/src/features/unrelated/unrelated.test.ts",
+      ];
+
+      expect(
+        selectImportingTests({
+          root: temp,
+          changedSourceFiles: ["apps/web/src/lib/math.ts", "apps/web/src/custom/theme.ts"],
+          candidateTestFiles: allTests,
+          aliases: fixtureAliases,
+        }),
+      ).toEqual([
+        "apps/web/src/features/calc/calc.test.ts",
+        "apps/web/src/features/reexport/reexport.test.ts",
+        "apps/web/src/features/theme/theme.test.ts",
+      ]);
+      // Commented-out imports must not be treated as real module specifiers.
+      expect(
+        extractModuleSpecifiers(`// import { a } from "./ignored";\nimport "./real";`),
+      ).toEqual(["./real"]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  // CC-04: deleted / renamed source files still trigger sibling and importing tests.
+  it("selects sibling and cross-directory importing tests for deleted and renamed source files", () => {
+    const temp = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-cc04-")),
+    );
+    try {
+      const write = (rel: string, content: string) => {
+        const abs = NodePath.join(temp, rel);
+        NodeFS.mkdirSync(NodePath.dirname(abs), { recursive: true });
+        NodeFS.writeFileSync(abs, content);
+      };
+      // Note: packages/core/src/removed.ts intentionally does NOT exist on disk.
+      write("packages/core/src/removed.test.ts", `import "./removed.ts";\n`);
+      write("packages/core/tests/consumer.test.ts", `import { oldApi } from "../src/removed";\n`);
+
+      expect(selectSiblingTestsForChangedCode(temp, ["packages/core/src/removed.ts"])).toEqual([
+        "packages/core/src/removed.test.ts",
+      ]);
+      expect(
+        selectImportingTests({
+          root: temp,
+          changedSourceFiles: ["packages/core/src/removed.ts"],
+          candidateTestFiles: [
+            "packages/core/src/removed.test.ts",
+            "packages/core/tests/consumer.test.ts",
+          ],
+          aliases: [],
+        }),
+      ).toEqual(["packages/core/src/removed.test.ts", "packages/core/tests/consumer.test.ts"]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  // CC-02: Vitest JSON report verification rejects 0-test files and unmatched expected files.
+  it("rejects 0-test files and missing expected files in verifyVitestJsonReport", () => {
+    const root = "/workspace/repo";
+    const okReport = JSON.stringify({
+      success: true,
+      numTotalTests: 2,
+      numFailedTests: 0,
+      testResults: [
+        {
+          name: "/workspace/repo/scripts/a.test.ts",
+          assertionResults: [{ status: "passed", title: "works" }],
+        },
+        {
+          name: "/workspace/repo/scripts/b.test.ts",
+          assertionResults: [{ status: "passed", title: "also works" }],
+        },
+      ],
+    });
+    expect(
+      verifyVitestJsonReport(okReport, ["scripts/a.test.ts", "scripts/b.test.ts"], root).ok,
+    ).toBe(true);
+
+    const zeroCaseReport = JSON.stringify({
+      success: true,
+      numTotalTests: 1,
+      numFailedTests: 0,
+      testResults: [
+        {
+          name: "/workspace/repo/scripts/a.test.ts",
+          assertionResults: [{ status: "passed", title: "works" }],
+        },
+        {
+          name: "/workspace/repo/scripts/empty.test.ts",
+          assertionResults: [],
+        },
+      ],
+    });
+    const zeroResult = verifyVitestJsonReport(
+      zeroCaseReport,
+      ["scripts/a.test.ts", "scripts/empty.test.ts"],
+      root,
+    );
+    expect(zeroResult.ok).toBe(false);
+    expect(zeroResult.errors.join("\n")).toContain("executed 0 test cases: scripts/empty.test.ts");
+
+    const missingResult = verifyVitestJsonReport(
+      okReport,
+      ["scripts/a.test.ts", "scripts/never-ran.test.ts"],
+      root,
+    );
+    expect(missingResult.ok).toBe(false);
+    expect(missingResult.errors.join("\n")).toContain(
+      "was not executed by Vitest: scripts/never-ran.test.ts",
+    );
+  });
+
+  // CC-N9-02: argv chunking, `--` terminator, safe leading-dash paths, and -t pattern chunking.
+  it("chunks argv lists safely, appends -- terminators, and protects leading-dash paths", () => {
+    const files = ["-leading.ts", "a/one.ts", "a/two.ts", "a/three.ts", "a/four.ts"];
+    const chunks = chunkArgv(files, { maxBytes: 60, maxItems: 2 });
+    expect(chunks.flat()).toEqual(files);
+    expect(chunks.every((chunk) => chunk.length <= 2)).toBe(true);
+
+    const terminated = buildTerminatedArgChunks(["fmt", "--check"], files, {
+      terminator: true,
+      maxItems: 2,
+    });
+    expect(terminated).toEqual([
+      ["fmt", "--check", "--", "-leading.ts", "a/one.ts"],
+      ["fmt", "--check", "--", "a/two.ts", "a/three.ts"],
+      ["fmt", "--check", "--", "a/four.ts"],
+    ]);
+
+    const vitestChunks = buildTerminatedArgChunks(
+      ["test", "run"],
+      ["-dash.test.ts", "ok.test.ts"],
+      {
+        terminator: false,
+        maxItems: 10,
+      },
+    );
+    expect(vitestChunks).toEqual([["test", "run", "./-dash.test.ts", "ok.test.ts"]]);
+    expect(safePositionalPath("-flag.test.ts")).toBe("./-flag.test.ts");
+
+    const patterns = ["compiles a.tsx$", "compiles b.tsx$", "compiles c.tsx$"];
+    const regexChunks = chunkRegexAlternation(patterns, 32);
+    expect(regexChunks).toEqual(["compiles a.tsx$|compiles b.tsx$", "compiles c.tsx$"]);
+  });
+
+  it("distinguishes scripts-only package.json edits from dependency/version edits for patch checks", () => {
+    const base = JSON.stringify({
+      name: "@n9tools/monorepo",
+      scripts: { "check:changed": "node scripts/check-changed.ts" },
+      devDependencies: { knip: "6.56.0" },
+    });
+    const scriptsOnly = JSON.stringify({
+      name: "@n9tools/monorepo",
+      scripts: {
+        "check:changed": "node scripts/check-changed.ts",
+        "check:code-quality:changed": "node scripts/check-code-quality-changed.ts",
+      },
+      devDependencies: { knip: "6.56.0" },
+    });
+    const depChanged = JSON.stringify({
+      name: "@n9tools/monorepo",
+      scripts: { "check:changed": "node scripts/check-changed.ts" },
+      devDependencies: { knip: "6.57.0" },
+    });
+    expect(packageManifestHasNonScriptChange(base, scriptsOnly)).toBe(false);
+    expect(packageManifestHasNonScriptChange(base, depChanged)).toBe(true);
+    expect(packageManifestHasNonScriptChange(undefined, scriptsOnly)).toBe(true);
+  });
+
+  // CC-05: Effect timeout kills the spawned process and its grandchild process group cleanly.
+  it.live("kills the spawned child and grandchild process group when a step times out", () =>
+    Effect.gen(function* () {
+      const platform = yield* HostProcess.Platform;
+      if (platform === "win32") return;
+      const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-cc05-timeout-"));
+      const childPidFile = NodePath.join(temp, "grandchild.pid");
+      yield* Effect.ensuring(
+        Effect.gen(function* () {
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const step: Step<never> = {
+            name: "hanging-step",
+            run: Effect.scoped(
+              Effect.gen(function* () {
+                const handle = yield* spawner.spawn(
+                  ChildProcess.make("sh", ["-c", `sleep 60 & echo $! > "${childPidFile}"; wait`], {
+                    cwd: temp,
+                    forceKillAfter: "1 second",
+                  }),
+                );
+                const [output, exitCode] = yield* Effect.all(
+                  [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
+                  { concurrency: 2 },
+                );
+                return { ok: exitCode === 0, output };
+              }),
+            ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message }))),
+          };
+
+          const results = yield* runSteps([step], {
+            concurrency: 1,
+            timeoutSeconds: 1,
+            compact: true,
+          });
+          expect(results).toHaveLength(1);
+          expect(results[0]?.outcome).toBe("TIMEOUT");
+
+          if (NodeFS.existsSync(childPidFile)) {
+            const grandchildPid = Number.parseInt(
+              NodeFS.readFileSync(childPidFile, "utf8").trim(),
+              10,
+            );
+            expect(Number.isInteger(grandchildPid) && grandchildPid > 1).toBe(true);
+            const isAlive = (pid: number) => {
+              try {
+                process.kill(pid, 0);
+                return true;
+              } catch {
+                return false;
+              }
+            };
+            yield* Effect.promise(() =>
+              expect.poll(() => isAlive(grandchildPid), { timeout: 2_000 }).toBe(false),
+            );
+          }
+        }),
+        Effect.sync(() => NodeFS.rmSync(temp, { recursive: true, force: true })),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 // Hooks export GIT_DIR and GIT_INDEX_FILE, and user config or the default
@@ -148,6 +549,8 @@ function launcherFixture() {
   for (const file of [
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
+    "scripts/check-changed-helpers.ts",
+    "scripts/check-code-quality-changed.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
@@ -169,7 +572,8 @@ function launcherFixture() {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    const recordId = process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    fs.writeFileSync(path.join(process.env.RECORDS, recordId + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -183,6 +587,27 @@ function launcherFixture() {
       const dest = path.join(process.cwd(), process.env.MUTATE_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, 'export declare const generated: number;\\n');
+    }
+    if (args[0] === 'test') {
+      const outArg = args.find((arg) => arg.startsWith('--outputFile.json='));
+      if (outArg) {
+        const outPath = outArg.slice('--outputFile.json='.length);
+        const testFiles = args.slice(2).filter((arg) => !arg.startsWith('-'));
+        const zeroTarget = process.env.ZERO_TEST_FILE || '';
+        const testResults = testFiles.map((file) => {
+          const norm = file.replace(/^\\.\\//, '');
+          const isZero = zeroTarget && norm === zeroTarget;
+          return {
+            name: path.resolve(process.cwd(), norm),
+            assertionResults: isZero ? [] : [{ status: 'passed', title: 'fixture case' }],
+          };
+        });
+        const total = testResults.reduce((sum, entry) => sum + entry.assertionResults.length, 0);
+        fs.writeFileSync(
+          outPath,
+          JSON.stringify({ success: true, numTotalTests: total, numFailedTests: 0, testResults }),
+        );
+      }
     }
     if (process.env.NOISY_STEP === args[0]) {
       for (let i = 1; i <= 50; i += 1) console.log('✓ ok line ' + i);
@@ -235,6 +660,7 @@ function launcherFixture() {
     root,
     source,
     write,
+    git,
     run(
       failStep = "",
       extraArgs: ReadonlyArray<string> = [],
@@ -266,7 +692,7 @@ function launcherFixture() {
   };
 }
 
-it("checks changed source paths through the Windows launcher", () => {
+it("checks changed source paths through the Windows launcher with -- terminators", () => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
   const result = project.run();
@@ -280,11 +706,16 @@ it("checks changed source paths through the Windows launcher", () => {
       "check",
       "--no-fmt",
       "--no-error-on-unmatched-pattern",
+      "--",
       "packages/example",
     ],
     cwd: project.root,
   });
-  expect(calls.some(({ args }) => args[0] === "fmt" && args.includes(project.source))).toBe(true);
+  expect(
+    calls.some(
+      ({ args }) => args[0] === "fmt" && args.includes("--") && args.includes(project.source),
+    ),
+  ).toBe(true);
   expect(calls.some(({ args }) => args[0] === "install")).toBe(false);
   expect(result.stdout).toContain("fixture stdout: exec");
   expect(result.stdout).toContain("fixture stderr: exec");
@@ -391,12 +822,14 @@ it("--format formats changed files before running checks and caches the post-for
   expect(fmtCalls.map(({ args }) => args)).toContainEqual([
     "fmt",
     "--no-error-on-unmatched-pattern",
+    "--",
     project.source,
   ]);
   expect(fmtCalls.map(({ args }) => args)).toContainEqual([
     "fmt",
     "--check",
     "--no-error-on-unmatched-pattern",
+    "--",
     project.source,
   ]);
   expect(formatted.stdout).toContain("pass  format");
@@ -441,3 +874,79 @@ it("reports which input category changed when files mutate during a passing run"
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
 });
+
+// CC-02 + CC-03 + CC-04 end-to-end: deleted/renamed sources select tests and 0-test files fail without --passWithNoTests.
+it("runs importing tests for deleted sources without --passWithNoTests and fails on 0-test files", () => {
+  using project = launcherFixture();
+  project.write("packages/example/src/legacy.ts", "export const legacy = 1;\n");
+  project.write(
+    "packages/example/tests/uses-legacy.test.ts",
+    `import { legacy } from "../src/legacy";\nexport const x = legacy;\n`,
+  );
+  project.git("add", ".");
+  project.git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=",
+    "commit",
+    "-m",
+    "add legacy and test",
+  );
+
+  // Delete the tracked source file; its cross-directory importing test must still run (CC-04).
+  NodeFS.unlinkSync(NodePath.join(project.root, "packages/example/src/legacy.ts"));
+
+  // Also test a tracked rename (old path deleted, new path added) selects tests for both old and new paths.
+  project.write("packages/example/src/renamed-new.ts", "export const renamed = 1;\n");
+  project.write(
+    "packages/example/tests/uses-renamed-new.test.ts",
+    `import { renamed } from "../src/renamed-new";\nexport const r = renamed;\n`,
+  );
+
+  const okRun = project.run();
+  expect(okRun.status, okRun.stdout + okRun.stderr).toBe(0);
+  const testCall = project.calls().find(({ args }) => args[0] === "test");
+  expect(testCall?.args).toContain("packages/example/tests/uses-legacy.test.ts");
+  expect(testCall?.args).toContain("packages/example/tests/uses-renamed-new.test.ts");
+  expect(testCall?.args).not.toContain("--passWithNoTests");
+
+  // If the selected test file executes 0 test cases, check:changed must fail instead of passing (CC-02).
+  NodeFS.rmSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json"), {
+    force: true,
+  });
+  const zeroRun = project.run("", [], {
+    ZERO_TEST_FILE: "packages/example/tests/uses-legacy.test.ts",
+  });
+  expect(zeroRun.status, zeroRun.stdout + zeroRun.stderr).toBe(1);
+  expect(zeroRun.stdout).toContain(
+    "executed 0 test cases: packages/example/tests/uses-legacy.test.ts",
+  );
+});
+
+// CC-14: running check-changed.ts through a symlink still executes the CLI (import.meta.main).
+it.live("executes CLI when invoked through a symlink (import.meta.main)", () =>
+  Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    if (platform === "win32") return;
+    const linkDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-cc14-symlink-"));
+    const linkPath = NodePath.join(linkDir, "check-changed-link.ts");
+    try {
+      NodeFS.symlinkSync(NodePath.join(import.meta.dirname, "check-changed.ts"), linkPath);
+      const result = NodeChildProcess.spawnSync(process.execPath, [linkPath, "--help"], {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        env,
+      });
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain("check-changed");
+      expect(result.stdout).toContain("--concurrency");
+    } finally {
+      NodeFS.rmSync(linkDir, { recursive: true, force: true });
+    }
+  }),
+);

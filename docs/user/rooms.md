@@ -1,76 +1,129 @@
 # Rooms
 
-Rooms are multi-agent group chats: you and several bots share one timeline, and each bot does its work in threads of its own. Enable **Settings → Labs → Rooms** to use them.
+Rooms are multi-agent group chats where you and several bots share one timeline, while each bot works in threads of its own. Turn on **N9 Bots** in **Settings -> Labs** to use rooms and [Bot templates](./bot-templates.md).
 
 ## Start a room
 
-There are two ways in, and neither needs an existing thread.
+There are two ways to start a room.
 
-- **New room.** Choose **New room** on the Rooms page or in the command palette. Give it a name, pick its **Home folder**, and optionally add **More folders**. N9 creates a thread for the room in the home folder; that thread is where your messages to the room come from, and it appears in the folder's thread list under the room's name. Then add bots from the room.
-- **Summon from a thread.** In any of your own threads, start a message with `@` and a bot's name, for example `@reviewer check the parser change`. Bots appear under **Bots** in the `@` suggestions. Instead of starting a turn in your thread, N9 adds every bot you named to that thread's room (creating the room the first time), and posts your message there. The bots' replies show in the thread's **Bots** panel. Summoning works from your threads only, not from a bot's thread.
+- **New room.** Choose **New room** on the Rooms page or in the command palette. Give it a name, optionally mount zero, one, or several project folders (each set to **Read-only** or **Read-write**), and pick the initial reply policy and handoff limit. Then add members from your [Bot templates](./bot-templates.md).
+- **Summon from a thread.** In any of your own threads, start a message with `@` and a bot's name, such as `@reviewer check the parser change`. Bots appear under **Bots** in the `@` suggestions. Instead of running a turn in your thread, N9 creates or reopens the room attached to that thread, adds the bots you named, and posts your message there. Replies appear in the thread's **Bots** panel. Summoning works from your threads only, not from a bot's thread.
 
-To send a bot away, remove it from the room. **Stop** pauses the whole room until you reply.
-
-## Archive and delete
-
-**Archive** puts a room away when its work is done. The room stops, moves into the collapsed **Archived** section at the bottom of the room list, and becomes read-only: you can still read its timeline and open its threads, but nobody can post, add members or folders, or accept proposals until you restore it.
-
-- **Restore** brings an archived room back to the list. It stays stopped until you choose **Resume** or reply.
-- Summoning a bot with `@` from the room's own thread restores and resumes the room automatically.
-- **Delete**, available on an archived room, removes the room and its timeline for good. Your thread and the bots' threads are kept as ordinary threads.
+**Stop** pauses the room and issues fenced stops to active member runs and delegated tasks until you reply or choose **Resume**.
 
 ## Folders
 
-A room manages one or more project folders.
+A room can mount zero, one, or many project folders, each with its own access mode.
 
-- The **Home** folder is where the room's own thread lives. It cannot be removed.
-- **Add folder** lets the room's bots work in another project folder; **Remove folder** takes it away again. Removal is refused while work for that folder is still queued: stop the room or wait for the bots to finish first.
-- A bot chooses the folder for each request: when one bot asks or hands off to another, it can name the folder the other bot should work in, by name or id. A bot can also hand work to itself with a different folder to continue there.
-- Each bot keeps one thread per folder it has worked in and reuses it the next time. In a room with more than one folder, the member list shows where each bot **Works in**, and the member's menu has **Open thread in** each of its folders.
-- Removing a folder keeps the bots' threads there, so their history stays readable, and adding the folder again picks them back up.
+- **Chat-only rooms (zero folders).** A room does not need a project folder. With no folders mounted, members run in isolated per-thread scratch directories with read-only workspace restrictions and cannot access host projects.
+- **Mounting and access modes.** Mount folders when creating the room or later from **Folders** in the **Context** panel. Each mounted folder is either **Read-only** or **Read-write**, and you can change that access mode at any time. Narrowing a folder to **Read-only** immediately clamps member runs and MCP access for that folder.
+- **Removing folders.** Any mounted folder can be removed, including the last folder on a standalone room to return it to a chat-only room. Removal is refused while work for that folder is still queued: stop the room or wait for active work to finish first. Removing a folder leaves the bots' existing threads intact as ordinary threads, and mounting the folder again reconnects them.
+- **Host-bound rooms.** A room created by summoning from an existing thread, or a migrated room attached to a host thread, locks its Home folder so it cannot be removed while the room stays bound to that thread.
+- **Per-folder threads.** A bot picks which mounted folder to work in on each request or handoff, and reuses one thread per folder. In a multi-folder room, the member list shows where each bot works and lets you open its thread in each folder.
 
-## Admin bots
+## Member instances and upgrades
 
-By default a bot may only work in the folders of the room it is in. Turn on **Admin: may work in any folder** for a bot to let it work in every project folder of this environment, whichever room it is in. Admin bots carry an **Admin** badge. Turn the switch off to take the permission back. That is refused while work for the bot is still queued in a folder outside its room's folders: stop the room or wait for the bot to finish first.
+Adding a bot to a room creates an isolated **member instance** from an active [Bot template](./bot-templates.md), pinned to the template version you select. Editing or deleting the template later never changes running room members on its own.
 
-Only a person sets admin, from the bot's settings. A bot's files on disk (`bot.json`) cannot make it an admin.
+### Local overrides
+
+Each member instance carries its own room-scoped settings:
+
+- **Display name.** Optional per-room label for this member.
+- **Runtime mode limit.** Inherit the template default or override it for this room. Effective runtime mode is always clamped to the strictest limit among the room ceiling, managed policy, and the member's override.
+- **Allow MCP tools.** Inherit the template default, set **Allowed**, or set **Blocked** for this member.
+- **Folder access.** Choose **All mounted folders**, **Subset** (pick specific mounted folders and optionally narrow any of them to **Read-only**), or **None** (chat-only). Member folder grants can only stay equal to or narrow the room's mounted folder access; they never grant write access to a read-only mount or expose unmounted folders.
+
+### Manual 3-way upgrades
+
+When a template publishes a newer version, members pinned to an older version keep running as-is and show an **Update available** badge.
+
+1. Open the member's settings and choose **Upgrade**.
+2. N9 computes a 3-way diff comparing the member's pinned baseline, your local overrides, and the target template version across upgradeable fields (persona, default model, runtime mode limit, avatar, system prompt, specialty, MCP default, and allowed tools).
+3. Fields you did not override locally update automatically. Fields where both the template and your local overrides changed appear as conflicts and require an explicit choice: **Keep local** or **Take template**.
+4. The preview flags whether applying the upgrade will clamp active thread runtime modes or revoke MCP access.
+
+Template seed notes are copied only when a member is first added and are never overwritten during an upgrade.
+
+### Removing a member
+
+Removing a member tombstones that instance inside the room:
+
+- Its threads are detached, pending handoffs and asks are cleared, in-flight runs and delegated tasks are stopped, and MCP access is revoked immediately.
+- All historical messages from that member stay visible in the room timeline under the author snapshot recorded when they were posted.
+- Adding the same template to the room again creates a brand-new member instance with fresh state. It never revives the removed instance's old handoffs, pending work, or notes.
+
+## Orchestration
+
+Open **Orchestration** in the room's **Context** panel to choose how turns are coordinated in the room.
+
+### Router
+
+Router coordinates work through mentions and explicit bot-to-bot handoffs.
+
+- **Who replies.** Choose **Only @-mentioned bots** or **Every bot member** when you post a message.
+- **Handoff limit.** Maximum consecutive bot-to-bot handoffs before the room pauses for human input.
+
+### Group engine
+
+Group engine runs bounded multi-turn discussion rounds whenever you post a message. Set **Max turns per round** to cap how many member turns execute in a single round, then pick a mode:
+
+- **Free form.** Active room members respond within the round's turn budget.
+- **Round robin.** Active room members take turns in sequence up to the turn budget.
+- **Moderated.** Pick an active room member as **Moderator**. On each step, the moderator runs in an isolated read-only session with MCP disabled and returns one of three decisions: select the next speaker (with an optional instruction), pause to ask you a question (**needs user**), or end the round with a conclusion summary. When the turn budget reaches zero, the moderator makes a final decision to either conclude with a summary or ask you for input rather than dispatching another speaker.
+
+Changing orchestration, stopping the room, removing a member, archiving, or deleting cancels any active round cleanly.
+
+## Archive and delete
+
+**Archive** stops the room, moves it into the collapsed **Archived** section at the bottom of the room list, and makes it read-only. You can still read the timeline and open member threads, but nobody can post, change folders or members, or accept proposals until you restore it.
+
+- **Restore** returns an archived room to the active list in a stopped state until you choose **Resume** or reply.
+- Summoning a bot with `@` from a host-bound room's thread restores and resumes the room automatically.
+- **Delete**, available on an archived room, stops any remaining runs and removes the room and its timeline permanently. Existing user and bot threads remain as ordinary threads.
 
 ## Status posts
 
-Bots can post short status updates to the timeline, such as progress, a finding, or a blocker they are still working on. They show as a quiet line under the bot's name. A status wakes nobody and expects no reply; to get an answer a bot asks, and to pass work on it hands off. Bots can post while the room is stopped, but not in an archived room.
+Bots can post short status updates to the timeline, such as progress, a finding, or a blocker. They appear as a quiet line under the bot's name, wake nobody, and expect no reply. To request an answer a bot asks; to pass work on it hands off. Bots can post status updates while a room is stopped, but not while it is archived.
 
 ## Heartbeat and member health
 
-Each bot in the member list shows how it is doing: **idle**, **working**, **stalled** (a run has shown no activity for a while), or **crashed** (its last run failed). Stalled and crashed bots also show when they were last active. Open the bot's thread to see what happened.
+Each active member in the member list shows its health: **idle**, **working**, **stalled** (no activity for a while during a run), or **crashed** (the last run failed). Stalled and crashed members show their last active time; open the member's thread to inspect what happened.
 
-A **heartbeat** has a bot check in on the room on its own during the day. Turn it on for a bot under **Heartbeat** in the room's **Context** panel, then pick how often (every 4 hours, every 2 hours, twice a day, or every morning), whether it runs on weekdays only, and optionally what the bot should look at first. Bots with a heartbeat show a heart icon in the member list; hover it to see the next check-in.
+A **heartbeat** lets a member check in on the room on a schedule. Configure it under **Heartbeat** in the **Context** panel by picking an interval (every 4 hours, every 2 hours, twice a day, or every morning), whether it runs on weekdays only, and optionally what to check first. Members with a heartbeat show a heart icon with the next check-in time on hover.
 
-- Heartbeats follow the server's clock, and each bot has its own setting.
-- A check-in only happens while the room is running and the bot is free. A missed check-in is skipped, not made up later.
-- When a bot finds nothing that needs attention, it stays quiet and nothing is posted.
+- Heartbeats follow the server's clock and are configured per member.
+- A check-in runs only while the room is running and the member is free. Missed check-ins are skipped rather than queued.
+- If nothing needs attention, the member stays quiet and posts nothing.
 
 ## Questions with a deadline
 
-When one bot asks another a question, the question has a deadline, 30 minutes unless the bot sets another. Halfway there, a bot that has not answered gets a reminder. If the deadline passes, the question expires: the timeline notes it, the asking bot is told to continue without the answer or ask again, and a late answer is not passed on.
+When one bot asks another a question, it carries a deadline (30 minutes by default unless the bot sets another). Halfway to the deadline, an unanswered bot receives a reminder. If the deadline expires, the timeline records it, the asking bot is told to continue or ask again, and late answers are dropped.
 
 ## Scheduled tasks in a room
 
-A scheduled task can post its prompt into a room as you, on its schedule, instead of into a thread (choose the room when you set up the task in **Settings → Scheduled tasks**). The room's **Context** panel lists the tasks that post to it; choose one to edit it. A run that comes due while the room is stopped or archived is skipped, not queued, and the task's last run shows why; so is a run for a room that was deleted. The room is not resumed for it.
+A scheduled task can post its prompt into a room as you instead of into a single thread (select the room in **Settings -> Scheduled tasks**). The **Context** panel lists tasks targeting the room. Runs that come due while the room is stopped, archived, or deleted are skipped rather than queued, and the room is not resumed automatically.
 
 ## Context panel
 
-Choose **Context** in the room header to see what the bots are working from. It stays open beside the timeline and refreshes while the room is open.
+Choose **Context** in the room header to inspect and manage room state beside the timeline.
 
-- **Rolling summary** — four fixed sections: goal and status, settled conclusions, open questions, and what each member is doing. A handoff's structured fields feed the conclusions, so they do not depend on reading prose.
-- **Watermark** — the summary names the message count and the last message it covers. A summary is assembled deterministically as messages accumulate; opening the panel reads the stored summary, not the whole history.
-- **Source** — expand any conclusion or open question to read the excerpt, then choose **Open source message**. The room scrolls to that message when it is loaded; otherwise the member thread that wrote it opens.
-- **Pinned notes** — a small room-level board every member sees. Humans add and remove pins; a bot can propose one from a handoff. The board has a count and byte limit, shown above the list.
-- **Unfinished work** — per member: answers they owe, answers they are waiting for, and handoffs they received but have not answered or passed on. It is derived from the routing state, so it matches the member threads.
-- **Bot notes** — each bot's server-managed memory, kept per bot in this environment and shared by every room that bot joins. You can add, edit, or delete notes; a bot can only propose them. A bot holds at most one note per trimmed text: adding the same text again keeps the existing note, and an edit is what the bot receives on its next wake-up. Each note is stored trimmed and capped at 2,000 characters (a longer note is truncated, not rejected).
-- **Session rotation** — when a bot starts a fresh provider session, one line at the top of the panel says so. Rotation keeps the bot's identity, unfinished work, pins, and notes; only the provider session is replaced.
+- **Folders.** View mounted folders, switch individual folders between **Read-only** and **Read-write**, add folders, or remove folders.
+- **Orchestration.** Switch between **Router** and **Group engine** and edit their parameters.
+- **Rolling summary.** Four fixed sections: goal and status, settled conclusions, open questions, and current member activity. Structured handoff fields feed the conclusions deterministically.
+- **Watermark.** Shows the message count and last message covered by the stored summary.
+- **Source.** Expand a conclusion or open question to inspect its excerpt and jump to **Open source message** in the timeline or member thread.
+- **Pinned notes.** A shared room-level board visible to all members. People add and remove pins; bots can propose pins from handoffs. Count and byte limits appear above the list.
+- **Unfinished work.** Per-member ledger of owed answers, pending questions, and unanswered handoffs derived from routing state.
+- **Member notes.** Server-managed notes isolated to each member instance inside this room (not shared across other rooms). People can add, edit, or delete notes; bots can only propose them. Duplicate notes (by trimmed text) are rejected, and each note is limited to 2,000 characters.
+- **Session rotation.** Use **Rotate session** on a member to start a fresh provider session while keeping the member's pinned template, overrides, unfinished work, pins, and instance notes.
 
-## Permissions
+## Permissions and MCP isolation
 
-- A **read-only client** (for example a connection made with a read token) can open the room and the context panel, but cannot create rooms, summon bots, change folders, or edit pins and notes; the server rejects those writes for its token.
-- A **guest link** cannot open a room at all. Guest links serve one shared thread page over HTTP and deliberately have no environment connection, so rooms, their context panel, and the room RPCs are not reachable from that page.
-- Pins and notes never raise a member's runtime mode.
+Room access is strictly room-scoped and member-scoped. There is no global admin bot setting, and a template file on disk (`bot.json`) cannot grant admin privileges.
+
+- **3-state live MCP enforcement.** Non-room threads keep normal thread MCP rules. Active room members can only use MCP tools permitted by their member settings and within their allowed mounted folders and access modes; tools that spawn outside threads, mutate projects, or alter environment configuration are blocked. Removed (tombstoned) members, archived rooms, and members with MCP blocked or downgraded have active MCP sessions revoked immediately and fail closed with HTTP 403, paired with fenced stops of in-flight runs.
+- **Environment management actions.** Creating, archiving, or deleting rooms, mounting or changing folders, adding, editing, upgrading, or removing members, and changing orchestration require environment management permission.
+- **Read-only clients.** Connections with read-only scopes can view rooms and the context panel, but the server rejects write operations.
+- **Guest links.** Guest links share a single thread over HTTP with no environment connection and cannot open rooms or call room actions.
+- **No mode escalation.** Pins, notes, and handoffs never raise a member's runtime mode above its effective limit.

@@ -1,0 +1,974 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Pure workspace inspection helpers for check:changed read tsconfig/vite configs synchronously.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+export const CODE_FILE_PATTERN = /\.(?:[cm]?[jt]sx?|astro)$/;
+export const TEST_FILE_PATTERN = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
+
+export const DEFAULT_MAX_ARGV_BYTES = 24_000;
+export const DEFAULT_MAX_ARGV_ITEMS = 250;
+
+export const normalizeRepoPath = (file: string): string => file.replaceAll("\\", "/");
+
+/**
+ * Returns true unless both manifests parse as JSON objects whose only difference is `scripts`.
+ * Fails closed to true on new, deleted, or malformed manifests so patch checks are never skipped.
+ */
+export function packageManifestHasNonScriptChange(
+  baseText: string | undefined,
+  currentText: string | undefined,
+): boolean {
+  if (baseText === undefined || currentText === undefined) return true;
+  try {
+    const baseObj: unknown = JSON.parse(baseText);
+    const curObj: unknown = JSON.parse(currentText);
+    if (
+      baseObj === null ||
+      typeof baseObj !== "object" ||
+      Array.isArray(baseObj) ||
+      curObj === null ||
+      typeof curObj !== "object" ||
+      Array.isArray(curObj)
+    ) {
+      return true;
+    }
+    const { scripts: _baseScripts, ...baseRest } = baseObj as Record<string, unknown>;
+    const { scripts: _curScripts, ...curRest } = curObj as Record<string, unknown>;
+    return JSON.stringify(baseRest) !== JSON.stringify(curRest);
+  } catch {
+    return true;
+  }
+}
+
+export const parseNullDelimited = (raw: Uint8Array | string): Array<string> => {
+  const text = typeof raw === "string" ? raw : Buffer.from(raw).toString("utf8");
+  return text.split("\0").filter((entry) => entry.length > 0);
+};
+
+export const safePositionalPath = (file: string): string => {
+  const normalized = normalizeRepoPath(file);
+  if (normalized.startsWith("-")) return `./${normalized}`;
+  return normalized;
+};
+
+export function chunkArgv(
+  items: ReadonlyArray<string>,
+  options: { readonly maxBytes?: number; readonly maxItems?: number } = {},
+): Array<Array<string>> {
+  const maxBytes = Math.max(1, options.maxBytes ?? DEFAULT_MAX_ARGV_BYTES);
+  const maxItems = Math.max(1, options.maxItems ?? DEFAULT_MAX_ARGV_ITEMS);
+  const chunks: Array<Array<string>> = [];
+  let current: Array<string> = [];
+  let currentBytes = 0;
+
+  for (const item of items) {
+    // Include conservative per-argument quoting and separator overhead.
+    const itemBytes = Buffer.byteLength(item, "utf8") + 16;
+    if (current.length > 0 && (current.length >= maxItems || currentBytes + itemBytes > maxBytes)) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(item);
+    currentBytes += itemBytes;
+  }
+
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+export function buildTerminatedArgChunks(
+  prefixArgs: ReadonlyArray<string>,
+  items: ReadonlyArray<string>,
+  options: {
+    readonly terminator?: boolean;
+    readonly maxBytes?: number;
+    readonly maxItems?: number;
+  } = {},
+): Array<Array<string>> {
+  if (items.length === 0) return [];
+  const terminator = options.terminator ?? true;
+  const normalized = terminator ? items.map(normalizeRepoPath) : items.map(safePositionalPath);
+  const prefixBytes = prefixArgs.reduce(
+    (sum, arg) => sum + Buffer.byteLength(arg, "utf8") + 16,
+    terminator ? 16 : 0,
+  );
+  const budget = Math.max(256, (options.maxBytes ?? DEFAULT_MAX_ARGV_BYTES) - prefixBytes);
+  return chunkArgv(normalized, {
+    maxBytes: budget,
+    ...(options.maxItems === undefined ? {} : { maxItems: options.maxItems }),
+  }).map((chunk) => (terminator ? [...prefixArgs, "--", ...chunk] : [...prefixArgs, ...chunk]));
+}
+
+export function chunkRegexAlternation(
+  patterns: ReadonlyArray<string>,
+  maxBytes = 12_000,
+): Array<string> {
+  if (patterns.length === 0) return [];
+  const budget = Math.max(1, maxBytes);
+  const chunks: Array<string> = [];
+  let current: Array<string> = [];
+  let currentBytes = 0;
+
+  for (const pattern of patterns) {
+    const added = Buffer.byteLength(pattern, "utf8") + (current.length > 0 ? 1 : 0);
+    if (current.length > 0 && currentBytes + added > budget) {
+      chunks.push(current.join("|"));
+      current = [pattern];
+      currentBytes = Buffer.byteLength(pattern, "utf8");
+    } else {
+      current.push(pattern);
+      currentBytes += added;
+    }
+  }
+  if (current.length > 0) chunks.push(current.join("|"));
+  return chunks;
+}
+
+/**
+ * Strips line/block comments and trailing commas from JSONC without mangling strings
+ * such as `"~/*": ["./src/*"]`.
+ */
+export function stripJsonCommentsAndTrailingCommas(text: string): string {
+  let out = "";
+  let i = 0;
+  let inString = false;
+  let escaped = false;
+
+  while (i < text.length) {
+    const ch = text[i]!;
+    const next = text[i + 1];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < text.length && text[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i += 1;
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+
+  let cleaned = "";
+  inString = false;
+  escaped = false;
+  for (let idx = 0; idx < out.length; idx += 1) {
+    const ch = out[idx]!;
+    if (inString) {
+      cleaned += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      cleaned += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let look = idx + 1;
+      while (look < out.length && /\s/.test(out[look]!)) look += 1;
+      if (out[look] === "}" || out[look] === "]") continue;
+    }
+    cleaned += ch;
+  }
+
+  return cleaned;
+}
+
+const parseJsoncObject = (text: string): Record<string, unknown> | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(stripJsonCommentsAndTrailingCommas(text));
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+};
+
+export interface PathAliasRule {
+  readonly prefix: string;
+  readonly target: string;
+  readonly exact: boolean;
+  /** Repo-relative directory limiting this alias (undefined means workspace-wide). */
+  readonly scopeDir?: string;
+  readonly source: string;
+}
+
+export interface TypecheckProject {
+  readonly dir: string;
+  readonly name: string | undefined;
+  readonly tsconfigPath: string;
+  readonly extendsFiles: ReadonlyArray<string>;
+  readonly includeTargets: ReadonlyArray<string>;
+  readonly excludeTargets: ReadonlyArray<string>;
+  readonly isAstro: boolean;
+  readonly pathAliases: ReadonlyArray<PathAliasRule>;
+}
+
+export interface TypecheckSurface {
+  readonly rootConfigs: ReadonlyArray<string>;
+  readonly workspaceDirs: ReadonlyArray<string>;
+  readonly projects: ReadonlyArray<TypecheckProject>;
+}
+
+const readWorkspaceDirs = (root: string): Array<string> => {
+  const workspaceFile = NodePath.join(root, "pnpm-workspace.yaml");
+  if (!NodeFS.existsSync(workspaceFile)) return [];
+  const patterns: Array<string> = [];
+  let inPackages = false;
+  for (const line of NodeFS.readFileSync(workspaceFile, "utf8").split(/\r?\n/)) {
+    if (/^\S/.test(line)) inPackages = line.startsWith("packages:");
+    const entry = inPackages ? line.match(/^\s+-\s+["']?([^"'\s#]+)/) : null;
+    if (entry?.[1]) patterns.push(entry[1]);
+  }
+  const dirs = new Set<string>();
+  for (const pattern of patterns) {
+    if (pattern.startsWith("!")) continue;
+    if (pattern.endsWith("/*")) {
+      const parent = pattern.slice(0, -2);
+      const absParent = NodePath.join(root, parent);
+      if (!NodeFS.existsSync(absParent)) continue;
+      for (const entry of NodeFS.readdirSync(absParent, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        dirs.add(normalizeRepoPath(NodePath.posix.join(parent, entry.name)));
+      }
+    } else if (NodeFS.existsSync(NodePath.join(root, pattern))) {
+      dirs.add(normalizeRepoPath(pattern));
+    }
+  }
+  return [...dirs].sort();
+};
+
+const toRepoRelative = (root: string, absPath: string): string | undefined => {
+  const rel = normalizeRepoPath(NodePath.relative(root, absPath));
+  if (rel === "" || rel.startsWith("../") || rel === ".." || NodePath.isAbsolute(rel)) {
+    return undefined;
+  }
+  return rel;
+};
+
+const resolveRelativeConfigTarget = (
+  root: string,
+  baseDirAbs: string,
+  entry: string,
+): string | undefined => {
+  const abs = NodePath.resolve(baseDirAbs, entry);
+  return toRepoRelative(root, abs);
+};
+
+const collectExtendsChain = (
+  root: string,
+  tsconfigAbsPath: string,
+  visited = new Set<string>(),
+): { readonly extendsFiles: Array<string>; readonly isAstro: boolean } => {
+  const canonical = NodePath.resolve(tsconfigAbsPath);
+  if (visited.has(canonical)) return { extendsFiles: [], isAstro: false };
+  visited.add(canonical);
+  if (!NodeFS.existsSync(canonical)) return { extendsFiles: [], isAstro: false };
+  const parsed = parseJsoncObject(NodeFS.readFileSync(canonical, "utf8"));
+  if (!parsed) return { extendsFiles: [], isAstro: false };
+
+  const rawExtends = parsed.extends;
+  const extendsList =
+    typeof rawExtends === "string"
+      ? [rawExtends]
+      : Array.isArray(rawExtends)
+        ? rawExtends.filter((item): item is string => typeof item === "string")
+        : [];
+
+  const extendsFiles: Array<string> = [];
+  let isAstro = false;
+  const dirAbs = NodePath.dirname(canonical);
+
+  for (const ext of extendsList) {
+    if (ext.startsWith("astro/")) isAstro = true;
+    if (!ext.startsWith(".")) continue;
+    const candidate = ext.endsWith(".json")
+      ? NodePath.resolve(dirAbs, ext)
+      : NodePath.resolve(dirAbs, `${ext}.json`);
+    const resolved = NodeFS.existsSync(candidate) ? candidate : NodePath.resolve(dirAbs, ext);
+    const rel = toRepoRelative(root, resolved);
+    if (rel !== undefined) {
+      extendsFiles.push(rel);
+      const nested = collectExtendsChain(root, resolved, visited);
+      extendsFiles.push(...nested.extendsFiles);
+      if (nested.isAstro) isAstro = true;
+    }
+  }
+
+  return { extendsFiles: [...new Set(extendsFiles)].sort(), isAstro };
+};
+
+const extractTsconfigPathAliases = (
+  root: string,
+  tsconfigAbsPath: string,
+  scopeDir: string | undefined,
+  parsed: Record<string, unknown>,
+): Array<PathAliasRule> => {
+  const compilerOptions = parsed.compilerOptions;
+  if (
+    compilerOptions === null ||
+    typeof compilerOptions !== "object" ||
+    Array.isArray(compilerOptions)
+  ) {
+    return [];
+  }
+  const opts = compilerOptions as Record<string, unknown>;
+  const paths = opts.paths;
+  if (paths === null || typeof paths !== "object" || Array.isArray(paths)) return [];
+  const baseDirAbs =
+    typeof opts.baseUrl === "string"
+      ? NodePath.resolve(NodePath.dirname(tsconfigAbsPath), opts.baseUrl)
+      : NodePath.dirname(tsconfigAbsPath);
+  const sourceRel = toRepoRelative(root, tsconfigAbsPath) ?? "tsconfig.json";
+
+  const rules: Array<PathAliasRule> = [];
+  for (const [pattern, rawTargets] of Object.entries(paths as Record<string, unknown>)) {
+    if (!Array.isArray(rawTargets)) continue;
+    for (const rawTarget of rawTargets) {
+      if (typeof rawTarget !== "string") continue;
+      if (rawTarget.includes("node_modules")) continue;
+      const wildcard = pattern.endsWith("/*") && rawTarget.endsWith("/*");
+      const cleanPattern = wildcard ? pattern.slice(0, -1) : pattern;
+      const cleanTarget = wildcard ? rawTarget.slice(0, -1) : rawTarget;
+      const resolvedTarget = resolveRelativeConfigTarget(root, baseDirAbs, cleanTarget);
+      if (resolvedTarget === undefined) continue;
+      rules.push({
+        prefix: cleanPattern,
+        target: wildcard ? `${resolvedTarget.replace(/\/$/, "")}/` : resolvedTarget,
+        exact: !wildcard,
+        ...(scopeDir === undefined ? {} : { scopeDir }),
+        source: sourceRel,
+      });
+    }
+  }
+  return rules;
+};
+
+export function discoverTypecheckSurface(root: string): TypecheckSurface {
+  const workspaceDirs = readWorkspaceDirs(root);
+  const rootConfigs = new Set<string>();
+  for (const name of NodeFS.readdirSync(root)) {
+    if (/^tsconfig(?:\.[^.]+)?\.json$/.test(name)) rootConfigs.add(name);
+  }
+  for (const fixed of ["pnpm-workspace.yaml", "vite.config.ts"]) {
+    if (NodeFS.existsSync(NodePath.join(root, fixed))) rootConfigs.add(fixed);
+  }
+
+  const projects: Array<TypecheckProject> = [];
+  for (const dir of workspaceDirs) {
+    const absDir = NodePath.join(root, dir);
+    if (!NodeFS.existsSync(absDir)) continue;
+    const manifestPath = NodePath.join(absDir, "package.json");
+    let pkgName: string | undefined;
+    if (NodeFS.existsSync(manifestPath)) {
+      const manifest = parseJsoncObject(NodeFS.readFileSync(manifestPath, "utf8"));
+      if (typeof manifest?.name === "string") pkgName = manifest.name;
+    }
+
+    const tsconfigNames = NodeFS.readdirSync(absDir)
+      .filter((entry) => /^tsconfig(?:\.[^.]+)?\.json$/.test(entry))
+      .sort();
+
+    for (const tsconfigName of tsconfigNames) {
+      const tsconfigAbs = NodePath.join(absDir, tsconfigName);
+      const parsed = parseJsoncObject(NodeFS.readFileSync(tsconfigAbs, "utf8"));
+      if (!parsed) continue;
+      const tsconfigPath = normalizeRepoPath(NodePath.posix.join(dir, tsconfigName));
+      const { extendsFiles, isAstro } = collectExtendsChain(root, tsconfigAbs);
+
+      const rawInclude = Array.isArray(parsed.include)
+        ? parsed.include.filter((item): item is string => typeof item === "string")
+        : [];
+      const rawFiles = Array.isArray(parsed.files)
+        ? parsed.files.filter((item): item is string => typeof item === "string")
+        : [];
+      const rawExclude = Array.isArray(parsed.exclude)
+        ? parsed.exclude.filter((item): item is string => typeof item === "string")
+        : [];
+
+      const includeTargets: Array<string> = [];
+      if (rawInclude.length === 0 && rawFiles.length === 0) {
+        includeTargets.push(dir);
+      } else {
+        for (const entry of [...rawInclude, ...rawFiles]) {
+          const resolved = resolveRelativeConfigTarget(root, absDir, entry);
+          if (resolved !== undefined) includeTargets.push(resolved);
+        }
+      }
+
+      const excludeTargets: Array<string> = [];
+      for (const entry of rawExclude) {
+        const resolved = resolveRelativeConfigTarget(root, absDir, entry);
+        if (resolved !== undefined) excludeTargets.push(resolved);
+      }
+
+      const pathAliases = extractTsconfigPathAliases(root, tsconfigAbs, dir, parsed);
+      projects.push({
+        dir,
+        name: pkgName,
+        tsconfigPath,
+        extendsFiles,
+        includeTargets: [...new Set(includeTargets)].sort(),
+        excludeTargets: [...new Set(excludeTargets)].sort(),
+        isAstro,
+        pathAliases,
+      });
+    }
+  }
+
+  return {
+    rootConfigs: [...rootConfigs].sort(),
+    workspaceDirs,
+    projects,
+  };
+}
+
+const globToRegExp = (pattern: string): RegExp => {
+  let regex = "^";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!;
+    if (ch === "*" && pattern[i + 1] === "*") {
+      if (pattern[i + 2] === "/") {
+        regex += "(?:.*/)?";
+        i += 2;
+      } else {
+        regex += ".*";
+        i += 1;
+      }
+    } else if (ch === "*") {
+      regex += "[^/]*";
+    } else if (ch === "?") {
+      regex += "[^/]";
+    } else {
+      regex += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  regex += "(?:/.*)?$";
+  return new RegExp(regex);
+};
+
+export function matchesTsconfigTarget(file: string, target: string): boolean {
+  const normFile = normalizeRepoPath(file);
+  const normTarget = normalizeRepoPath(target).replace(/\/$/, "");
+  if (normTarget.includes("*") || normTarget.includes("?")) {
+    return globToRegExp(normTarget).test(normFile);
+  }
+  return normFile === normTarget || normFile.startsWith(`${normTarget}/`);
+}
+
+export interface WorkspacePackageInfo {
+  readonly name: string;
+  readonly dir: string;
+  readonly deps: ReadonlyArray<string>;
+}
+
+export interface TypecheckPlan {
+  readonly runWorkspaceWide: boolean;
+  readonly runAstroCheck: boolean;
+  readonly matchedProjectDirs: ReadonlyArray<string>;
+  readonly checkPaths: ReadonlyArray<string>;
+}
+
+export function resolveTypecheckPlan(input: {
+  readonly changedFiles: ReadonlyArray<string>;
+  readonly presentCodeFiles: ReadonlyArray<string>;
+  readonly surface: TypecheckSurface;
+  readonly packages: ReadonlyArray<WorkspacePackageInfo>;
+  readonly affectedPackages: ReadonlyArray<string>;
+}): TypecheckPlan {
+  const { changedFiles, presentCodeFiles, surface, packages, affectedPackages } = input;
+  const rootConfigSet = new Set(surface.rootConfigs);
+  let runWorkspaceWide = changedFiles.some(
+    (file) => rootConfigSet.has(normalizeRepoPath(file)) || file === "package.json",
+  );
+
+  const matchedDirs = new Set<string>();
+  const matchedPkgNames = new Set<string>(affectedPackages);
+  let runAstroCheck = affectedPackages.includes("@n9tools/marketing");
+
+  for (const project of surface.projects) {
+    const projectMatched = changedFiles.some((rawFile) => {
+      const file = normalizeRepoPath(rawFile);
+      if (file === project.tsconfigPath || project.extendsFiles.includes(file)) return true;
+      if (project.excludeTargets.some((pattern) => matchesTsconfigTarget(file, pattern))) {
+        return false;
+      }
+      return project.includeTargets.some((pattern) => matchesTsconfigTarget(file, pattern));
+    });
+    if (!projectMatched) continue;
+    matchedDirs.add(project.dir);
+    if (project.name !== undefined) matchedPkgNames.add(project.name);
+    if (project.isAstro) runAstroCheck = true;
+  }
+
+  // Propagate matched packages to workspace dependents so downstream callers are checked too.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const pkg of packages) {
+      if (!matchedPkgNames.has(pkg.name) && pkg.deps.some((dep) => matchedPkgNames.has(dep))) {
+        matchedPkgNames.add(pkg.name);
+        grew = true;
+      }
+    }
+  }
+
+  for (const pkg of packages) {
+    if (matchedPkgNames.has(pkg.name)) {
+      matchedDirs.add(pkg.dir);
+      if (pkg.name === "@n9tools/marketing") runAstroCheck = true;
+    }
+  }
+
+  const astroDirs = new Set(surface.projects.filter((p) => p.isAstro).map((p) => p.dir));
+  const nonAstroPackageDirs = packages.map((pkg) => pkg.dir).filter((dir) => !astroDirs.has(dir));
+  const matchedNonAstroDirs = [...matchedDirs].filter((dir) => !astroDirs.has(dir)).sort();
+
+  if (nonAstroPackageDirs.length > 0 && nonAstroPackageDirs.every((dir) => matchedDirs.has(dir))) {
+    runWorkspaceWide = true;
+  }
+
+  const standaloneCode = presentCodeFiles
+    .map(normalizeRepoPath)
+    .filter(
+      (file) =>
+        !matchedNonAstroDirs.some((dir) => file.startsWith(`${dir}/`)) &&
+        ![...astroDirs].some((dir) => file.startsWith(`${dir}/`)),
+    );
+
+  const checkPaths = runWorkspaceWide
+    ? []
+    : [...new Set([...matchedNonAstroDirs, ...standaloneCode])].sort();
+
+  return {
+    runWorkspaceWide,
+    runAstroCheck,
+    matchedProjectDirs: [...matchedDirs].sort(),
+    checkPaths,
+  };
+}
+
+export function extractViteAliases(root: string, viteConfigRelPath: string): Array<PathAliasRule> {
+  const absConfig = NodePath.join(root, viteConfigRelPath);
+  if (!NodeFS.existsSync(absConfig)) return [];
+  const text = NodeFS.readFileSync(absConfig, "utf8");
+  const configDir = NodePath.dirname(absConfig);
+  const scopeDir =
+    NodePath.dirname(normalizeRepoPath(viteConfigRelPath)) === "."
+      ? undefined
+      : NodePath.dirname(normalizeRepoPath(viteConfigRelPath));
+
+  const rules: Array<PathAliasRule> = [];
+  const resolveBlockPattern = /resolve\s*:\s*\{[\s\S]*?alias\s*:\s*(\{[\s\S]*?\}|\[[\s\S]*?\])/gu;
+
+  for (const blockMatch of text.matchAll(resolveBlockPattern)) {
+    const aliasLiteral = blockMatch[1];
+    if (!aliasLiteral) continue;
+
+    if (aliasLiteral.startsWith("{")) {
+      // Matches `"~": NodeURL.fileURLToPath(new URL("./apps/web/src", import.meta.url))`
+      const urlEntry =
+        /["']([^"']+)["']\s*:\s*[^,\n}]*new\s+URL\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url\s*\)/gu;
+      for (const m of aliasLiteral.matchAll(urlEntry)) {
+        const key = m[1];
+        const rawPath = m[2];
+        if (!key || !rawPath) continue;
+        const resolved = resolveRelativeConfigTarget(root, configDir, rawPath);
+        if (resolved === undefined) continue;
+        rules.push({
+          prefix: key.endsWith("/") ? key : `${key}/`,
+          target: `${resolved.replace(/\/$/, "")}/`,
+          exact: false,
+          ...(scopeDir === undefined ? {} : { scopeDir }),
+          source: normalizeRepoPath(viteConfigRelPath),
+        });
+      }
+
+      // Matches `"~": path.resolve(..., "./apps/web/src")` or `"~": "./apps/web/src"`
+      const directEntry =
+        /["']([^"']+)["']\s*:\s*(?:[A-Za-z0-9_$.]+\.resolve\(\s*(?:__dirname|import\.meta\.dirname)\s*,\s*)?["'](\.[^"']+)["']/gu;
+      for (const m of aliasLiteral.matchAll(directEntry)) {
+        const key = m[1];
+        const rawPath = m[2];
+        if (!key || !rawPath) continue;
+        const resolved = resolveRelativeConfigTarget(root, configDir, rawPath);
+        if (resolved === undefined) continue;
+        rules.push({
+          prefix: key.endsWith("/") ? key : `${key}/`,
+          target: `${resolved.replace(/\/$/, "")}/`,
+          exact: false,
+          ...(scopeDir === undefined ? {} : { scopeDir }),
+          source: normalizeRepoPath(viteConfigRelPath),
+        });
+      }
+    } else if (aliasLiteral.startsWith("[")) {
+      const arrayEntry =
+        /find\s*:\s*["']([^"']+)["']\s*,\s*replacement\s*:\s*(?:[^,\n}]*new\s+URL\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url\s*\)|["'](\.[^"']+)["'])/gu;
+      for (const m of aliasLiteral.matchAll(arrayEntry)) {
+        const key = m[1];
+        const rawPath = m[2] ?? m[3];
+        if (!key || !rawPath) continue;
+        const resolved = resolveRelativeConfigTarget(root, configDir, rawPath);
+        if (resolved === undefined) continue;
+        rules.push({
+          prefix: key.endsWith("/") ? key : `${key}/`,
+          target: `${resolved.replace(/\/$/, "")}/`,
+          exact: false,
+          ...(scopeDir === undefined ? {} : { scopeDir }),
+          source: normalizeRepoPath(viteConfigRelPath),
+        });
+      }
+    }
+  }
+
+  return rules;
+}
+
+export function loadDynamicAliases(root: string, surface: TypecheckSurface): Array<PathAliasRule> {
+  const rawRules: Array<PathAliasRule> = [];
+  for (const project of surface.projects) {
+    rawRules.push(...project.pathAliases);
+  }
+
+  const viteConfigs: Array<string> = [];
+  for (const ext of ["ts", "mts", "js", "mjs"]) {
+    const rootCandidate = `vite.config.${ext}`;
+    if (NodeFS.existsSync(NodePath.join(root, rootCandidate))) viteConfigs.push(rootCandidate);
+    for (const dir of surface.workspaceDirs) {
+      const candidate = `${dir}/vite.config.${ext}`;
+      if (NodeFS.existsSync(NodePath.join(root, candidate))) viteConfigs.push(candidate);
+    }
+  }
+  for (const viteConfig of viteConfigs) {
+    rawRules.push(...extractViteAliases(root, viteConfig));
+  }
+
+  const seen = new Set<string>();
+  const deduped: Array<PathAliasRule> = [];
+  for (const rule of rawRules) {
+    const key = `${rule.scopeDir ?? "*"}\0${rule.prefix}\0${rule.target}\0${rule.exact}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(rule);
+  }
+  return deduped;
+}
+
+const stripJsComments = (source: string): string => {
+  let out = "";
+  let i = 0;
+  let quote: "'" | '"' | "`" | null = null;
+  let escaped = false;
+
+  while (i < source.length) {
+    const ch = source[i]!;
+    const next = source[i + 1];
+    if (quote !== null) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < source.length && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+      i += 2;
+      out += " ";
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+};
+
+export function extractModuleSpecifiers(sourceText: string): Array<string> {
+  const cleaned = stripJsComments(sourceText);
+  const specifiers = new Set<string>();
+  const patterns = [
+    /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"'\n]+)["']/gu,
+    /\bimport\s*\(\s*["']([^"'\n]+)["']\s*\)/gu,
+    /\bvi\.(?:mock|doMock|importActual|importMock)\s*\(\s*["']([^"'\n]+)["']/gu,
+    /\brequire\s*\(\s*["']([^"'\n]+)["']\s*\)/gu,
+  ];
+  for (const pattern of patterns) {
+    for (const match of cleaned.matchAll(pattern)) {
+      if (match[1]) specifiers.add(match[1]);
+    }
+  }
+  return [...specifiers];
+}
+
+const TS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".astro"];
+
+const expandExtensionCandidates = (repoBasePath: string): Array<string> => {
+  const normalized = normalizeRepoPath(repoBasePath).replace(/^\.\//, "");
+  const candidates = new Set<string>([normalized]);
+  const ext = NodePath.posix.extname(normalized);
+  if (ext === ".js") {
+    const stem = normalized.slice(0, -3);
+    candidates.add(`${stem}.ts`);
+    candidates.add(`${stem}.tsx`);
+  } else if (ext === ".jsx") {
+    const stem = normalized.slice(0, -4);
+    candidates.add(`${stem}.tsx`);
+    candidates.add(`${stem}.ts`);
+  } else if (ext === ".mjs") {
+    candidates.add(`${normalized.slice(0, -4)}.mts`);
+  } else if (ext === ".cjs") {
+    candidates.add(`${normalized.slice(0, -4)}.cts`);
+  } else if (ext === "") {
+    for (const suffix of TS_EXTENSIONS) {
+      candidates.add(`${normalized}${suffix}`);
+      candidates.add(`${normalized}/index${suffix}`);
+    }
+  }
+  return [...candidates];
+};
+
+export function resolveSpecifierCandidates(
+  specifier: string,
+  importerFile: string,
+  aliases: ReadonlyArray<PathAliasRule>,
+): Array<string> {
+  const cleanSpec = specifier.split(/[?#]/, 1)[0] ?? specifier;
+  const importerNorm = normalizeRepoPath(importerFile);
+
+  if (cleanSpec.startsWith("./") || cleanSpec.startsWith("../") || cleanSpec === ".") {
+    const resolved = NodePath.posix.normalize(
+      NodePath.posix.join(NodePath.posix.dirname(importerNorm), cleanSpec),
+    );
+    if (resolved.startsWith("../") || resolved === "..") return [];
+    return expandExtensionCandidates(resolved);
+  }
+
+  const results = new Set<string>();
+  for (const rule of aliases) {
+    if (rule.scopeDir !== undefined && !importerNorm.startsWith(`${rule.scopeDir}/`)) continue;
+    if (rule.exact) {
+      if (cleanSpec !== rule.prefix) continue;
+      for (const candidate of expandExtensionCandidates(rule.target)) results.add(candidate);
+    } else if (cleanSpec.startsWith(rule.prefix)) {
+      const remainder = cleanSpec.slice(rule.prefix.length);
+      const joined = NodePath.posix.normalize(NodePath.posix.join(rule.target, remainder));
+      for (const candidate of expandExtensionCandidates(joined)) results.add(candidate);
+    }
+  }
+  return [...results];
+}
+
+export function sourceSearchTokens(changedSourceFiles: ReadonlyArray<string>): Array<string> {
+  const tokens = new Set<string>();
+  for (const rawFile of changedSourceFiles) {
+    const file = normalizeRepoPath(rawFile);
+    if (!CODE_FILE_PATTERN.test(file) || TEST_FILE_PATTERN.test(file)) continue;
+    const base = NodePath.posix.basename(file).replace(CODE_FILE_PATTERN, "");
+    if (base === "index") {
+      const parent = NodePath.posix.basename(NodePath.posix.dirname(file));
+      if (parent && parent !== ".") tokens.add(parent);
+    }
+    if (base.length > 0) tokens.add(base);
+  }
+  return [...tokens].sort();
+}
+
+/**
+ * Selects 1-hop direct test importers of `changedSourceFiles` (including deleted/renamed-from
+ * source paths so CC-04 never drops tests broken by a deletion or rename).
+ */
+export function selectImportingTests(input: {
+  readonly root: string;
+  readonly changedSourceFiles: ReadonlyArray<string>;
+  readonly candidateTestFiles: ReadonlyArray<string>;
+  readonly aliases: ReadonlyArray<PathAliasRule>;
+}): Array<string> {
+  const targetSet = new Set(
+    input.changedSourceFiles
+      .map(normalizeRepoPath)
+      .filter((file) => CODE_FILE_PATTERN.test(file) && !TEST_FILE_PATTERN.test(file)),
+  );
+  if (targetSet.size === 0 || input.candidateTestFiles.length === 0) return [];
+
+  const selected = new Set<string>();
+  for (const rawTestFile of input.candidateTestFiles) {
+    const testFile = normalizeRepoPath(rawTestFile);
+    if (!TEST_FILE_PATTERN.test(testFile)) continue;
+    const absTestPath = NodePath.join(input.root, testFile);
+    if (!NodeFS.existsSync(absTestPath)) continue;
+    const content = NodeFS.readFileSync(absTestPath, "utf8");
+    const specifiers = extractModuleSpecifiers(content);
+    for (const specifier of specifiers) {
+      const candidates = resolveSpecifierCandidates(specifier, testFile, input.aliases);
+      if (candidates.some((candidate) => targetSet.has(candidate))) {
+        selected.add(testFile);
+        break;
+      }
+    }
+  }
+  return [...selected].sort();
+}
+
+export function selectSiblingTestsForChangedCode(
+  root: string,
+  allChangedCodeFiles: ReadonlyArray<string>,
+): Array<string> {
+  const selected = new Set<string>();
+  for (const rawFile of allChangedCodeFiles) {
+    const file = normalizeRepoPath(rawFile);
+    if (!CODE_FILE_PATTERN.test(file)) continue;
+    const dir = NodePath.posix.dirname(file);
+    const absDir = NodePath.join(root, dir);
+    if (!NodeFS.existsSync(absDir)) continue;
+    const prefix = `${NodePath.posix.basename(file).replace(CODE_FILE_PATTERN, "")}.`;
+    for (const entry of NodeFS.readdirSync(absDir)) {
+      if (entry.startsWith(prefix) && TEST_FILE_PATTERN.test(entry)) {
+        const candidate = dir === "." ? entry : `${dir}/${entry}`;
+        if (NodeFS.existsSync(NodePath.join(root, candidate))) {
+          selected.add(normalizeRepoPath(candidate));
+        }
+      }
+    }
+  }
+  return [...selected].sort();
+}
+
+export interface VitestJsonVerification {
+  readonly ok: boolean;
+  readonly errors: ReadonlyArray<string>;
+  readonly totalTests: number;
+  readonly executedFiles: ReadonlyArray<string>;
+}
+
+const toRepoRelFromAnyRoot = (filePath: string, roots: ReadonlyArray<string>): string => {
+  const normalizedInput = normalizeRepoPath(filePath);
+  for (const candidateRoot of roots) {
+    const rel = normalizeRepoPath(NodePath.relative(candidateRoot, filePath));
+    if (rel !== "" && !rel.startsWith("../") && rel !== ".." && !NodePath.isAbsolute(rel)) {
+      return rel;
+    }
+  }
+  return normalizedInput;
+};
+
+/**
+ * Verifies a Vitest JSON report against the expected selected test files so 0-test files or
+ * unmatched filters never pass silently (CC-02).
+ */
+export function verifyVitestJsonReport(
+  reportContent: string,
+  expectedFiles: ReadonlyArray<string>,
+  root: string,
+): VitestJsonVerification {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(reportContent);
+  } catch (error) {
+    return {
+      ok: false,
+      errors: [
+        `Invalid Vitest JSON report: ${error instanceof Error ? error.message : String(error)}`,
+      ],
+      totalTests: 0,
+      executedFiles: [],
+    };
+  }
+
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      errors: ["Vitest JSON report root must be an object."],
+      totalTests: 0,
+      executedFiles: [],
+    };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const rawResults = Array.isArray(record.testResults) ? record.testResults : [];
+  const totalTests = typeof record.numTotalTests === "number" ? record.numTotalTests : 0;
+  const numFailedTests = typeof record.numFailedTests === "number" ? record.numFailedTests : 0;
+  const success = record.success === true;
+
+  const roots = [root];
+  try {
+    const real = NodeFS.realpathSync(root);
+    if (real !== root) roots.push(real);
+  } catch {
+    // Ignore when root does not exist in unit tests using synthetic paths.
+  }
+
+  const assertionCountByFile = new Map<string, number>();
+  for (const item of rawResults) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.name !== "string") continue;
+    const rel = toRepoRelFromAnyRoot(entry.name, roots);
+    const assertions = Array.isArray(entry.assertionResults) ? entry.assertionResults.length : 0;
+    assertionCountByFile.set(rel, (assertionCountByFile.get(rel) ?? 0) + assertions);
+  }
+
+  const errors: Array<string> = [];
+  if (!success || numFailedTests > 0) {
+    errors.push(`Vitest reported failure (success=${String(success)}, failed=${numFailedTests}).`);
+  }
+  if (expectedFiles.length > 0 && totalTests <= 0) {
+    errors.push(
+      `Vitest executed 0 tests for ${expectedFiles.length} selected file(s): ${expectedFiles.join(", ")}`,
+    );
+  }
+
+  for (const expected of expectedFiles.map(normalizeRepoPath)) {
+    const count = assertionCountByFile.get(expected);
+    if (count === undefined) {
+      errors.push(`Selected test file was not executed by Vitest: ${expected}`);
+    } else if (count === 0) {
+      errors.push(`Selected test file executed 0 test cases: ${expected}`);
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    totalTests,
+    executedFiles: [...assertionCountByFile.keys()].sort(),
+  };
+}
