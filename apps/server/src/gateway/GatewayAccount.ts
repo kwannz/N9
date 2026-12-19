@@ -1006,6 +1006,13 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     if (models.length === 0) {
       return yield* fail("gateway_error", `${target.label} lists no models for this API key.`);
     }
+    // The dataplane serves `/v1/models` without a key, so only `/v1/usage` can refuse one.
+    if (isControlplane(target.gateway)) {
+      const reading = yield* readUsage(target.gateway, target.origin, apiKey, yield* DateTime.now);
+      if (reading.state === "invalid") {
+        return yield* fail("invalid_credentials", `${target.label} rejected this API key.`);
+      }
+    }
     const configured = yield* persist(
       target,
       [

@@ -424,18 +424,25 @@ const fakeBerserk = (
           key: key.plaintext,
         });
       }
-      case "GET /v1/models": {
-        const key = headers.get("x-api-key") ?? bearer;
-        if (key === REJECTED_KEY) {
-          return new Response(JSON.stringify({ error: { message: "invalid api key" } }), {
-            status: 401,
-          });
-        }
+      // `rust/dataplane` app.rs: `/v1/models` takes no key, so any key lists the model.
+      case "GET /v1/models":
         return new Response(JSON.stringify({ data: models.map((id) => ({ id })) }), {
           status: 200,
         });
-      }
+      // `usage.rs` authenticates the key: the dataplane's OpenAI-style 401 for a revoked one.
       case "GET /v1/usage":
+        if (bearer === REJECTED_KEY) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: "invalid api key",
+                type: "authentication_error",
+                code: "invalid_api_key",
+              },
+            }),
+            { status: 401 },
+          );
+        }
         if (options.usage) return options.usage(bearer);
         break;
     }
