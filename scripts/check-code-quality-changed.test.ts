@@ -2743,4 +2743,134 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  // R9: closed regex/comment/object division defaults, keyword JSX comments, signature members, destructuring keys.
+  it("closes R9 division, comment, JSX keyword, signature, and destructuring gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(
+      evaluate(
+        "src/r9-div.tsx",
+        "const f = <T,>(x = /a/ / (b / c), y: T) => x;\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+
+    for (const defaultExpr of [
+      "/a/ / (b / c)",
+      '{ a: "}" } / (b / c)',
+      '{ a: "{" } / (b / c)',
+      "cond ? 1 : { a: 1 } / (b / c)",
+      '"a" /*c*/ / (b / c)',
+      "function () {} / (b / c)",
+      "class {} / (b / c)",
+    ]) {
+      expect(
+        evaluate("src/r9-div.tsx", `const f = <T,>(x = ${defaultExpr}, y: any) => x;`),
+      ).toEqual(["1:explicit-any"]);
+    }
+    expect(
+      evaluate(
+        "src/r9-comment.tsx",
+        "const f = <T,>(x = () => { return /*c*/ <Foo>)</Foo>; }, y: T) => x;\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    for (const keyword of ["throw", "yield", "typeof", "void"]) {
+      expect(
+        evaluate(
+          "src/r9-comment.tsx",
+          `const f = <T,>(x = () => { ${keyword} /*c*/ <Foo>)</Foo>; }, y: T) => x;\n// @ts-ignore\nconst y: any = 1;`,
+        ),
+      ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    }
+    for (const op of ["+", "-"]) {
+      expect(
+        evaluate(
+          "src/r9-comment.tsx",
+          `const f = <T,>(x = () => { const r = ${op} <Foo>)</Foo>; }, y: T) => x;\n// @ts-ignore\nconst y: any = 1;`,
+        ),
+      ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    }
+    expect(
+      evaluate(
+        "src/r9-comment.tsx",
+        "const f = <T,>(x = () => { yield* <Foo>)</Foo>; }, y: T) => x;\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    for (const source of ["const { break: x } = obj\n/ 2 // @ts-ignore\nconst y: any = 1;"]) {
+      expect(evaluate("src/r9-destructure.ts", source)).toEqual([
+        "2:banned-suppression-directive",
+        "3:explicit-any",
+      ]);
+    }
+    for (const source of [
+      "interface I { <T>(x: any)\n foo: any }",
+      "interface I { <T>(x: any)\n [k: string]: any }",
+      "type Obj = { <T>(x: any)\n foo: any };",
+      "type Obj = { new <T>(x: any)\n foo: any };",
+    ]) {
+      expect(evaluate("src/r9-sig.tsx", source)).toEqual(["1:explicit-any", "2:explicit-any"]);
+    }
+  });
+
+  it("closes R9 config mutation and binding impersonation gaps", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r9-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+
+      for (const fixture of [
+        'import * as vite from "vite-plus";\nexport default vite.defineConfig({ lint: { plugins: ["typescript"] } });',
+        'import { defineConfig } from "vite-plus";\nexport default defineConfig({ lint: { plugins: ["typescript"] } });',
+        'const plugins = ["typescript"]; const names = Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["typescript"]; const 我的Object = { value: 1 }; export default { lint: { plugins } };',
+      ]) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+
+      for (const fixture of [
+        'const plugins = ["eslint"]; const x = { a: "}" } / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = { a: "{" } / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = cond ? 1 : { a: 1 } / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = function () {} / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = class {} / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = /a/ / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = "a" /*c*/ / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; Object.assign(Object, { keys: (a) => { a.push("typescript"); return a; } }); Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; Object["keys"] = (a) => { a.push("typescript"); return a; }; Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const { Object = globalThis } = {}; Object.keys(plugins); export default { lint: { plugins } };',
+        'const { a: { Object } } = x; const plugins = ["eslint"]; Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; 我的Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const vite = { defineConfig: (x) => { x.lint.plugins.push("evil"); return x; } }; const config = { lint: { plugins: ["eslint"] } }; export default vite.defineConfig(config);',
+        'import { defineConfig } from "./evil";\nexport default defineConfig({ lint: { plugins: ["typescript"] } });',
+        'import { vite } from "./evil";\nexport default vite.defineConfig({ lint: { plugins: ["typescript"] } });',
+        'import { defineConfig as dc } from "./evil";\nexport default dc({ lint: { plugins: ["typescript"] } });',
+      ]) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate/i,
+        );
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

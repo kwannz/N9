@@ -17,8 +17,10 @@ import {
   CODE_FILE_PATTERN,
   GIT_SAFE_ARGS,
   TEST_FILE_PATTERN,
+  isJsxValueStartBefore,
   normalizeRepoPath,
   parseNullDelimited,
+  trySkipRegexLiteralWithWords,
 } from "./check-changed-helpers.ts";
 
 export interface DerivedQualityConfig {
@@ -79,8 +81,8 @@ const CONTROL_HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
 // TS postfix non-null assertions (`expr! / 2`) keep division mode.
 const REGEX_PRECEDING_PUNCT_RE = /[=(:,[&|?{};+\-*/%^~<>]/u;
 
-const isIdentStart = (ch: string): boolean => /[A-Za-z_$]/u.test(ch);
-const isIdentPart = (ch: string): boolean => /[A-Za-z0-9_$]/u.test(ch);
+const isIdentStart = (ch: string): boolean => /[\p{ID_Start}_$]/u.test(ch);
+const isIdentPart = (ch: string): boolean => /[\p{ID_Continue}$\u200C\u200D]/u.test(ch);
 const isJsxNameStart = (ch: string): boolean => /[\p{ID_Start}_$]/u.test(ch);
 const isJsxNamePart = (ch: string): boolean => /[\p{ID_Continue}_$]/u.test(ch);
 
@@ -444,93 +446,8 @@ const REGEX_PRECEDING_WORDS = new Set([
   "of",
 ]);
 
-const previousSignificantTextIndex = (text: string, start: number): number => {
-  let p = start - 1;
-  while (p >= 0 && /\s/u.test(text[p]!)) p -= 1;
-  return p;
-};
-
-const isPostfixBangInText = (
-  text: string,
-  bangIdx: number,
-  precedingKeywords: ReadonlySet<string>,
-): boolean => {
-  let q = bangIdx - 1;
-  while (q >= 0 && /\s/u.test(text[q]!)) q -= 1;
-  if (q < 0) return false;
-  const ch = text[q]!;
-  if (ch === "'" || ch === '"' || ch === "`" || ch === ")" || ch === "]" || ch === "}") {
-    return true;
-  }
-  if ((ch === "+" || ch === "-") && text[q - 1] === ch) return true;
-  if (!isIdentPart(ch)) return false;
-  let s = q;
-  while (s >= 0 && isIdentPart(text[s]!)) s -= 1;
-  return !precedingKeywords.has(text.slice(s + 1, q + 1));
-};
-
-const isExpressionClosingBraceInText = (
-  text: string,
-  closeIdx: number,
-  precedingKeywords: ReadonlySet<string>,
-): boolean => {
-  let depth = 0;
-  let open = closeIdx;
-  while (open >= 0) {
-    const ch = text[open]!;
-    if (ch === "}") depth += 1;
-    else if (ch === "{") {
-      depth -= 1;
-      if (depth === 0) break;
-    }
-    open -= 1;
-  }
-  if (open < 0) return false;
-  let beforeIdx = open - 1;
-  while (beforeIdx >= 0 && /\s/u.test(text[beforeIdx]!)) beforeIdx -= 1;
-  if (beforeIdx < 0) return false;
-  const before = text[beforeIdx]!;
-  if (before === ">") return beforeIdx > 0 && text[beforeIdx - 1] === "=";
-  if ("=([,?&|+-*/%^~<!".includes(before)) return true;
-  if (!isIdentPart(before)) return false;
-  let start = beforeIdx;
-  while (start >= 0 && isIdentPart(text[start]!)) start -= 1;
-  const word = text.slice(start + 1, beforeIdx + 1);
-  if (word === "else" || word === "do" || word === "case" || word === "of") return false;
-  if (!precedingKeywords.has(word)) return false;
-  let beforeWord = start;
-  while (beforeWord >= 0 && /\s/u.test(text[beforeWord]!)) beforeWord -= 1;
-  return !(beforeWord >= 0 && text[beforeWord] === ":");
-};
-const trySkipRegexLiteral = (text: string, start: number): number => {
-  if (text[start] !== "/" || text[start + 1] === "/" || text[start + 1] === "*") return -1;
-  const p = previousSignificantTextIndex(text, start);
-  if (p < 0) return tryScanRegexLiteral(text, start, false);
-  const previous = text[p]!;
-  if (previous === "'" || previous === '"' || previous === "`") return -1;
-  if (previous === "!") {
-    if (isPostfixBangInText(text, p, REGEX_PRECEDING_WORDS)) return -1;
-  } else if (previous === "}") {
-    if (isExpressionClosingBraceInText(text, p, REGEX_PRECEDING_WORDS)) return -1;
-  } else if (previous === ")") {
-    let depth = 1;
-    let open = p - 1;
-    while (open >= 0 && depth > 0) {
-      if (text[open] === ")") depth += 1;
-      else if (text[open] === "(") depth -= 1;
-      open -= 1;
-    }
-    const beforeOpen = open >= 0 ? text.slice(Math.max(0, open - 24), open) : "";
-    if (!/\b(?:if|while|for|with|catch|switch)\s*$/u.test(beforeOpen)) return -1;
-  } else if (/[A-Za-z0-9_$)\]]/u.test(previous)) {
-    let q = p;
-    while (q >= 0 && isIdentPart(text[q]!)) q -= 1;
-    if (!REGEX_PRECEDING_WORDS.has(text.slice(q + 1, p + 1))) return -1;
-  } else if (previous === "+" || previous === "-") {
-    if (text[p - 1] === previous) return -1;
-  }
-  return tryScanRegexLiteral(text, start, false);
-};
+const trySkipRegexLiteral = (text: string, start: number): number =>
+  trySkipRegexLiteralWithWords(text, start, REGEX_PRECEDING_WORDS);
 
 const skipJsTriviaAt = (source: string, start: number): number => {
   let j = start;
@@ -732,62 +649,6 @@ const skipTemplateLiteralSource = (text: string, start: number): number => {
     i += 1;
   }
   return text.length;
-};
-
-const isJsxValueStartChar = (ch: string): boolean => "=(,:?![&|;{>".includes(ch);
-
-const JSX_VALUE_PRECEDING_KEYWORDS = new Set([
-  "return",
-  "throw",
-  "yield",
-  "typeof",
-  "void",
-  "delete",
-  "await",
-  "new",
-  "in",
-  "instanceof",
-  "case",
-  "of",
-  "else",
-  "do",
-  "default",
-  "as",
-  "satisfies",
-]);
-
-const isJsxValueStartBefore = (source: string, idx: number, lastSignificant: string): boolean => {
-  if (isJsxValueStartChar(lastSignificant)) return true;
-  let p = idx - 1;
-  while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
-  if (p < 0) return false;
-  const previous = source[p]!;
-  if (previous === "'" || previous === '"' || previous === "`") return false;
-  if (isIdentPart(previous)) {
-    let start = p;
-    while (start >= 0 && isIdentPart(source[start]!)) start -= 1;
-    const word = source.slice(start + 1, p + 1);
-    return JSX_VALUE_PRECEDING_KEYWORDS.has(word);
-  }
-  if (previous === ">") return p > 0 && source[p - 1] === "=";
-  if (previous === ")") {
-    let depth = 1;
-    let open = p - 1;
-    while (open >= 0 && depth > 0) {
-      if (source[open] === ")") depth += 1;
-      else if (source[open] === "(") depth -= 1;
-      open -= 1;
-    }
-    if (open < 0) return false;
-    let q = open - 1;
-    while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
-    if (q < 0 || !isIdentPart(source[q]!)) return false;
-    let s = q;
-    while (s >= 0 && isIdentPart(source[s]!)) s -= 1;
-    const word = source.slice(s + 1, q + 1);
-    return ["if", "while", "for", "with"].includes(word);
-  }
-  return false;
 };
 
 const skipJsxQuotedSource = (source: string, start: number): number => {
@@ -1934,6 +1795,9 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
           ].includes(prev.value)
             ? "block"
             : [
+                  "const",
+                  "let",
+                  "var",
                   "return",
                   "throw",
                   "yield",
@@ -3342,32 +3206,119 @@ const sourceLocallyDeclaresBinding = (source: string, name: string): boolean => 
   return false;
 };
 
-const sourceImportsDefineConfigAlias = (source: string, localName: string): boolean => {
+const isAllowedViteConfigModule = (moduleName: string): boolean =>
+  /^(?:vite|vite-plus|vitest)(?:\/|$)|^@vitejs\//u.test(moduleName);
+
+const readSourceWordAt = (
+  source: string,
+  start: number,
+): { readonly start: number; readonly end: number; readonly word: string } | null => {
+  if (!isIdentStart(source[start] ?? "")) return null;
+  let q = start + 1;
+  while (q < source.length && isIdentPart(source[q]!)) q += 1;
+  return { start, end: q, word: source.slice(start, q) };
+};
+
+const sourceImportBinding = (
+  source: string,
+  localName: string,
+): { readonly module: string; readonly imported: string } | null => {
   for (const occurrence of collectSourceIdentifiers(source)) {
     if (occurrence.value !== "import") continue;
     if (previousSourceChar(source, occurrence.index) === ".") continue;
     let q = skipSourceWhitespace(source, occurrence.end);
     if (source[q] === "(" || source[q] === ".") continue;
-    let typeOnly = false;
-    if (source.startsWith("type", q) && !isIdentPart(source[q + 4] ?? "")) {
-      const afterType = skipSourceWhitespace(source, q + 4);
-      if (source[afterType] === "{") {
-        typeOnly = true;
-        q = afterType;
+    if (source.startsWith("type", q) && !isIdentPart(source[q + 4] ?? "")) continue;
+    const bindings: Array<{ readonly imported: string; readonly local: string }> = [];
+    if (isIdentStart(source[q] ?? "")) {
+      const defaultBinding = readSourceWordAt(source, q);
+      if (defaultBinding === null) continue;
+      bindings.push({ imported: "default", local: defaultBinding.word });
+      q = skipSourceWhitespace(source, defaultBinding.end);
+      if (source[q] === ",") q = skipSourceWhitespace(source, q + 1);
+    }
+    if (source[q] === "*") {
+      q = skipSourceWhitespace(source, q + 1);
+      if (source.startsWith("as", q) && !isIdentPart(source[q + 2] ?? "")) {
+        q = skipSourceWhitespace(source, q + 2);
+        const namespaceBinding = readSourceWordAt(source, q);
+        if (namespaceBinding === null) continue;
+        bindings.push({ imported: "*", local: namespaceBinding.word });
+        q = skipSourceWhitespace(source, namespaceBinding.end);
+      }
+    } else if (source[q] === "{") {
+      const close = findMatchingDelimiter(source, q, "{", "}");
+      if (close < 0) continue;
+      for (const rawEntry of source.slice(q + 1, close).split(",")) {
+        const entry = rawEntry.trim();
+        if (entry.length === 0) continue;
+        if (/^type\s+/u.test(entry)) continue;
+        const match = /^([\s\S]+?)\s+as\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)$/u.exec(
+          entry,
+        );
+        const local = match ? match[2]! : entry;
+        const imported = match ? match[1]!.trim() : entry;
+        bindings.push({ imported, local });
+      }
+      q = skipSourceWhitespace(source, close + 1);
+    }
+    if (source.startsWith("from", q) && !isIdentPart(source[q + 4] ?? "")) {
+      q = skipSourceWhitespace(source, q + 4);
+      if (source[q] !== '"' && source[q] !== "'") continue;
+      const quote = source[q]!;
+      q += 1;
+      const moduleStart = q;
+      while (q < source.length && source[q] !== quote && !isLineTerminator(source[q]!)) q += 1;
+      if (source[q] !== quote) continue;
+      const moduleName = source.slice(moduleStart, q);
+      for (const binding of bindings) {
+        if (binding.local === localName) return { module: moduleName, imported: binding.imported };
       }
     }
-    if (typeOnly || source[q] !== "{") continue;
-    const close = findMatchingDelimiter(source, q, "{", "}");
-    if (close < 0) continue;
-    for (const rawEntry of source.slice(q + 1, close).split(",")) {
-      const entry = rawEntry.trim();
-      const match = /^defineConfig(?:\s+as\s+([A-Za-z_$][\w$]*))?$/u.exec(entry);
-      if (!match) continue;
-      const local = match[1] ?? "defineConfig";
-      if (local === localName) return true;
-    }
   }
-  return false;
+  return null;
+};
+
+const sourceImportsDefineConfigAlias = (source: string, localName: string): boolean => {
+  const binding = sourceImportBinding(source, localName);
+  return (
+    binding !== null &&
+    binding.imported === "defineConfig" &&
+    isAllowedViteConfigModule(binding.module)
+  );
+};
+
+const isUnboundOrImportedDefineConfig = (source: string, name: string): boolean => {
+  const binding = sourceImportBinding(source, name);
+  if (binding === null) return !sourceLocallyDeclaresBinding(source, name);
+  return binding.imported === "defineConfig" && isAllowedViteConfigModule(binding.module);
+};
+
+const isSafeDefineConfigReceiver = (source: string, rootName: string): boolean => {
+  if (sourceLocallyDeclaresBinding(source, rootName)) return false;
+  const binding = sourceImportBinding(source, rootName);
+  if (binding === null) return true;
+  return isAllowedViteConfigModule(binding.module);
+};
+
+const extractDefineConfigReceiverRoot = (source: string, dotIdx: number): string | null => {
+  let p = dotIdx - 1;
+  let root: string | null = null;
+  while (p >= 0) {
+    while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
+    if (p < 0 || !isIdentPart(source[p]!)) return null;
+    let start = p;
+    while (start > 0 && isIdentPart(source[start - 1]!)) start -= 1;
+    root = source.slice(start, p + 1);
+    let before = start - 1;
+    while (before >= 0 && /\s/u.test(source[before]!)) before -= 1;
+    if (before >= 0 && source[before] === ".") {
+      p = before - 1;
+      continue;
+    }
+    break;
+  }
+  return root;
 };
 
 const isDefineConfigCallee = (source: string, openParenIdx: number): boolean => {
@@ -3376,33 +3327,39 @@ const isDefineConfigCallee = (source: string, openParenIdx: number): boolean => 
   if (q < 0) return false;
   if (source[q] === ">") {
     let depth = 0;
-    while (q >= 0) {
-      if (source[q] === ">" && source[q - 1] === "=") {
-        q -= 2;
+    let k = q;
+    while (k >= 0) {
+      if (source[k] === ">" && source[k - 1] === "=") {
+        k -= 2;
         continue;
       }
-      if (source[q] === ">") depth += 1;
-      else if (source[q] === "<") {
+      if (source[k] === ">") depth += 1;
+      else if (source[k] === "<") {
         depth -= 1;
         if (depth === 0) {
-          q -= 1;
+          k -= 1;
           break;
         }
       }
-      q -= 1;
+      k -= 1;
     }
     if (depth !== 0) return false;
+    q = k;
     while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
   }
   if (q < 0 || !isIdentPart(source[q]!)) return false;
-  let start = q;
-  while (start >= 0 && isIdentPart(source[start]!)) start -= 1;
-  const word = source.slice(start + 1, q + 1);
-  let beforeWord = start;
+  let startName = q;
+  while (startName >= 0 && isIdentPart(source[startName]!)) startName -= 1;
+  const word = source.slice(startName + 1, q + 1);
+  let beforeWord = startName;
   while (beforeWord >= 0 && /\s/u.test(source[beforeWord]!)) beforeWord -= 1;
   const isMemberCallee = beforeWord >= 0 && source[beforeWord] === ".";
   if (word === "defineConfig") {
-    return isMemberCallee || !sourceLocallyDeclaresBinding(source, word);
+    if (isMemberCallee) {
+      const rootName = extractDefineConfigReceiverRoot(source, beforeWord);
+      return rootName !== null && isSafeDefineConfigReceiver(source, rootName);
+    }
+    return isUnboundOrImportedDefineConfig(source, word);
   }
   return (
     !isMemberCallee &&
@@ -3675,16 +3632,141 @@ const sourceHasDecoyDeclarationInLiteral = (source: string, name: string): boole
   return false;
 };
 
-const sourceShadowsGlobalObject = (source: string): boolean =>
-  /\b(?:const|let|var|function|class)\s+Object\b/u.test(source) ||
-  /\bimport\b[^;\n]*\bObject\b/u.test(source) ||
-  /\b(?:const|let|var)\s*\{[^;=}]*\bObject\b[^;=}]*\}\s*=/u.test(source) ||
-  /\b(?:const|let|var)\s*\[[^;=\]]*\bObject\b[^;=\]]*\]\s*=/u.test(source) ||
-  /\bObject\s*\.\s*(?:keys|values|entries)\s*=(?!=)/u.test(source) ||
-  /\bglobalThis\s*\.\s*Object\s*=(?!=)/u.test(source) ||
-  /\bObject\s*\.\s*(?:definePropert(?:y|ies)|setPrototypeOf)\s*\(/u.test(source) ||
-  /\bReflect\s*\.\s*set\s*\(\s*Object\b/u.test(source);
+const findTopLevelPatternChar = (text: string, target: string): number => {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = skipQuotedAt(text, i) - 1;
+      continue;
+    }
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")") parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]") bracketDepth -= 1;
+    else if (ch === "{") braceDepth += 1;
+    else if (ch === "}") braceDepth -= 1;
+    else if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && ch === target) {
+      return i;
+    }
+  }
+  return -1;
+};
 
+const stripTopLevelDefaultValue = (text: string): string => {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = skipQuotedAt(text, i) - 1;
+      continue;
+    }
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")") parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]") bracketDepth -= 1;
+    else if (ch === "{") braceDepth += 1;
+    else if (ch === "}") braceDepth -= 1;
+    else if (
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      braceDepth === 0 &&
+      ch === "=" &&
+      text[i + 1] !== "=" &&
+      text[i + 1] !== ">"
+    ) {
+      return text.slice(0, i);
+    }
+  }
+  return text;
+};
+
+const destructuringPatternBindsName = (patternText: string, name: string): boolean => {
+  const text = patternText.trim();
+  if (text.length === 0) return false;
+  if (text.startsWith("{")) {
+    const close = findMatchingDelimiter(text, 0, "{", "}");
+    if (close < 0) return false;
+    const entries = splitTopLevelExpressions(text, 1, close);
+    if (entries === null) return false;
+    for (const rawEntry of entries) {
+      let entry = rawEntry.trim();
+      if (entry.length === 0) continue;
+      if (entry.startsWith("...")) {
+        if (destructuringPatternBindsName(entry.slice(3), name)) return true;
+        continue;
+      }
+      const stripped = stripTopLevelDefaultValue(entry).trim();
+      if (stripped.startsWith("{") || stripped.startsWith("[")) {
+        if (destructuringPatternBindsName(stripped, name)) return true;
+        continue;
+      }
+      const colonIdx = findTopLevelPatternChar(stripped, ":");
+      const target = colonIdx >= 0 ? stripped.slice(colonIdx + 1).trim() : stripped;
+      if (destructuringPatternBindsName(target, name)) return true;
+    }
+    return false;
+  }
+  if (text.startsWith("[")) {
+    const close = findMatchingDelimiter(text, 0, "[", "]");
+    if (close < 0) return false;
+    const entries = splitTopLevelExpressions(text, 1, close);
+    if (entries === null) return false;
+    for (const rawEntry of entries) {
+      let entry = rawEntry.trim();
+      if (entry.length === 0) continue;
+      if (entry.startsWith("...")) entry = entry.slice(3).trim();
+      if (destructuringPatternBindsName(entry, name)) return true;
+    }
+    return false;
+  }
+  return text === name;
+};
+
+const sourceDestructuresBinding = (source: string, name: string): boolean => {
+  for (const occurrence of collectSourceIdentifiers(source)) {
+    if (occurrence.value !== "const" && occurrence.value !== "let" && occurrence.value !== "var") {
+      continue;
+    }
+    if (previousSourceChar(source, occurrence.index) === ".") continue;
+    const openIdx = skipSourceWhitespace(source, occurrence.end);
+    const openCh = source[openIdx];
+    if (openCh !== "{" && openCh !== "[") continue;
+    const closeIdx = findMatchingDelimiter(source, openIdx, openCh, openCh === "{" ? "}" : "]");
+    if (closeIdx < 0) continue;
+    if (destructuringPatternBindsName(source.slice(openIdx, closeIdx + 1), name)) return true;
+  }
+  return false;
+};
+
+const sourceShadowsGlobalObject = (source: string): boolean =>
+  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:const|let|var|function|class)\s+Object(?![.\p{ID_Continue}$\u200C\u200D])/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])import(?![.\p{ID_Continue}$\u200C\u200D])[^;\n]*?(?<![.\p{ID_Continue}$\u200C\u200D])Object(?![.\p{ID_Continue}$\u200C\u200D])/u.test(
+    source,
+  ) ||
+  sourceDestructuresBinding(source, "Object") ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)\s*=(?!=)/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*assign\s*\(\s*(?:globalThis\s*\.\s*)?Object(?![\p{ID_Continue}$\u200C\u200D.])/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:globalThis\s*\.\s*)?Object\s*=(?!=)/u.test(source) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*(?:definePropert(?:y|ies)|setPrototypeOf)\s*\(/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\[\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\]\n]+)\s*\]\s*=(?!=)/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Reflect\s*\.\s*set\s*\(\s*Object(?![\p{ID_Continue}$\u200C\u200D.])/u.test(
+    source,
+  );
 const isSafeObjectInspectCall = (
   source: string,
   occurrence: SourceIdentifierOccurrence,
@@ -3693,7 +3775,7 @@ const isSafeObjectInspectCall = (
   const before = source.slice(0, occurrence.index);
   const after = source.slice(occurrence.end, occurrence.end + 8);
   return (
-    /(?:^|[^A-Za-z0-9_$.])Object\.(?:keys|values|entries)\(\s*$/u.test(before) &&
+    /(?<![.\p{ID_Continue}$\u200C\u200D])Object\.(?:keys|values|entries)\(\s*$/u.test(before) &&
     /^\s*\)/u.test(after)
   );
 };
@@ -4119,6 +4201,7 @@ const extractExportDefaultExpression = (cleaned: string): string => {
 const parseDefineConfigCall = (expr: string, source: string): { readonly inner: string } | null => {
   let q = 0;
   while (q < expr.length && /\s/u.test(expr[q]!)) q += 1;
+  let firstWord = "";
   let lastWord = "";
   let parsedCallee = false;
   let memberCallee = false;
@@ -4126,7 +4209,9 @@ const parseDefineConfigCall = (expr: string, source: string): { readonly inner: 
     const wordStart = q;
     q += 1;
     while (q < expr.length && isIdentPart(expr[q]!)) q += 1;
-    lastWord = expr.slice(wordStart, q);
+    const word = expr.slice(wordStart, q);
+    if (!parsedCallee) firstWord = word;
+    lastWord = word;
     parsedCallee = true;
     let after = q;
     while (after < expr.length && /\s/u.test(expr[after]!)) after += 1;
@@ -4141,7 +4226,9 @@ const parseDefineConfigCall = (expr: string, source: string): { readonly inner: 
   if (!parsedCallee) return null;
   const isKnownCallee =
     (lastWord === "defineConfig" &&
-      (memberCallee || !sourceLocallyDeclaresBinding(source, lastWord))) ||
+      (memberCallee
+        ? isSafeDefineConfigReceiver(source, firstWord)
+        : isUnboundOrImportedDefineConfig(source, lastWord))) ||
     (!memberCallee &&
       lastWord !== "defineConfig" &&
       !sourceLocallyDeclaresBinding(source, lastWord) &&
@@ -6250,7 +6337,14 @@ const computeTsxJsxIgnoredTokenIndices = (
     const afterSignature = tokens[k];
     if (afterSignature === undefined) return true;
     if (afterSignature.value !== ":") {
-      return [";", ",", "}", "]", ")"].includes(afterSignature.value);
+      if ([";", ",", "}", "]", ")"].includes(afterSignature.value)) return true;
+      if (
+        afterSignature.kind === "ident" ||
+        ["string", "number", "template"].includes(afterSignature.kind)
+      ) {
+        return true;
+      }
+      return ["[", "(", "<", "?", "!", "*"].includes(afterSignature.value);
     }
     let parenDepth = 0;
     let bracketDepth = 0;

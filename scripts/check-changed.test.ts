@@ -1567,3 +1567,30 @@ it("keeps R8 division, JSX-keyword, and conditional-type regex cases synchronize
     expect(extractModuleSpecifiers(source, isTsx)).toEqual(["./real"]);
   }
 });
+
+it("closes R9 division, comment, keyword JSX, and destructuring gaps synchronously", () => {
+  for (const [source, isTsx] of [
+    ['const f = <T,>(x = /a/ / (b / c), y: T) => x;\nimport "./real";', true],
+    ['const f = <T,>(x = { a: "}" } / (b / c), y: T) => x;\nimport "./real";', true],
+    ['const f = <T,>(x = { a: "{" } / (b / c), y: T) => x;\nimport "./real";', true],
+    ['const f = <T,>(x = cond ? 1 : { a: 1 } / (b / c), y: T) => x;\nimport "./real";', true],
+    ['const f = <T,>(x = function () {} / (b / c), y: T) => x;\nimport "./real";', true],
+    ['const f = <T,>(x = class {} / (b / c), y: T) => x;\nimport "./real";', true],
+    ['const f = <T,>(x = "a" /*c*/ / (b / c), y: T) => x;\nimport "./real";', true],
+    ['const { break: x } = obj\n/ 2 // import "./fake";\nimport "./real";', false],
+  ] as const) {
+    expect(extractModuleSpecifiers(source, isTsx)).toEqual(["./real"]);
+  }
+  expect(
+    extractModuleSpecifiers(
+      'const f = <T,>(x = () => { return /*c*/ <Foo>)</Foo>; }, y: T) => x;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const f = <T,>(x = () => { yield* <Foo>)</Foo>; }, y: T) => x;\nimport "./real";',
+      true,
+    ),
+  ).toEqual(["./real"]);
+});
