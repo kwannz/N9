@@ -553,7 +553,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       k = Math.min(source.length, k + 2);
       continue;
     }
-    if (ch === "/") {
+    if (ch === "/" && lastSignificant !== "e") {
       const regexEnd = trySkipRegexLiteral(source, k);
       if (regexEnd > 0) {
         k = regexEnd;
@@ -3180,6 +3180,7 @@ const isDestructuringDeclarationName = (
 };
 
 const sourceLocallyDeclaresBinding = (source: string, name: string): boolean => {
+  if (sourceDestructuresBinding(source, name)) return true;
   for (const occurrence of collectSourceIdentifiers(source)) {
     if (occurrence.value !== name) continue;
     const previousWord = previousSourceWord(source, occurrence.index);
@@ -3288,14 +3289,44 @@ const sourceImportsDefineConfigAlias = (source: string, localName: string): bool
   );
 };
 
+const sourceMutatesDefineConfigGlobal = (source: string): boolean =>
+  /(?<![.\p{ID_Continue}$\u200C\u200D])defineConfig\s*=(?!=)/u.test(source) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:globalThis|window)\s*\.\s*defineConfig\s*=(?!=)/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])(?:globalThis|window)\s*\[\s*(?:"defineConfig"|'defineConfig'|`defineConfig`)\s*\]\s*=(?!=)/u.test(
+    source,
+  );
+
 const isUnboundOrImportedDefineConfig = (source: string, name: string): boolean => {
   const binding = sourceImportBinding(source, name);
-  if (binding === null) return !sourceLocallyDeclaresBinding(source, name);
+  if (binding === null) {
+    return (
+      !sourceLocallyDeclaresBinding(source, name) &&
+      !(name === "defineConfig" && sourceMutatesDefineConfigGlobal(source))
+    );
+  }
   return binding.imported === "defineConfig" && isAllowedViteConfigModule(binding.module);
 };
 
+const sourceAssignsGlobalProperty = (source: string, name: string): boolean => {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return (
+    new RegExp(
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:globalThis|window)\\s*\\.\\s*${escaped}\\s*=(?!=)`,
+      "u",
+    ).test(source) ||
+    new RegExp(
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])(?:globalThis|window)\\s*\\[\\s*(?:"${escaped}"|'${escaped}'|\`${escaped}\`)\\s*\\]\\s*=(?!=)`,
+      "u",
+    ).test(source)
+  );
+};
+
 const isSafeDefineConfigReceiver = (source: string, rootName: string): boolean => {
+  if (rootName === "globalThis" || rootName === "window") return false;
   if (sourceLocallyDeclaresBinding(source, rootName)) return false;
+  if (sourceAssignsGlobalProperty(source, rootName)) return false;
   const binding = sourceImportBinding(source, rootName);
   if (binding === null) return true;
   return isAllowedViteConfigModule(binding.module);
@@ -3733,12 +3764,182 @@ const sourceDestructuresBinding = (source: string, name: string): boolean => {
       continue;
     }
     if (previousSourceChar(source, occurrence.index) === ".") continue;
-    const openIdx = skipSourceWhitespace(source, occurrence.end);
-    const openCh = source[openIdx];
-    if (openCh !== "{" && openCh !== "[") continue;
-    const closeIdx = findMatchingDelimiter(source, openIdx, openCh, openCh === "{" ? "}" : "]");
-    if (closeIdx < 0) continue;
-    if (destructuringPatternBindsName(source.slice(openIdx, closeIdx + 1), name)) return true;
+    let endIdx = occurrence.end;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let braceDepth = 0;
+    while (endIdx < source.length) {
+      const c = source[endIdx]!;
+      if (c === "'" || c === '"' || c === "`") {
+        endIdx = skipQuotedAt(source, endIdx);
+        continue;
+      }
+      if (c === "/" && source[endIdx + 1] === "/") {
+        endIdx += 2;
+        while (endIdx < source.length && !isLineTerminator(source[endIdx]!)) endIdx += 1;
+        continue;
+      }
+      if (c === "/" && source[endIdx + 1] === "*") {
+        const close = source.indexOf("*/", endIdx + 2);
+        endIdx = close < 0 ? source.length : close + 2;
+        continue;
+      }
+      if (c === "(") parenDepth += 1;
+      else if (c === ")") parenDepth = Math.max(0, parenDepth - 1);
+      else if (c === "[") bracketDepth += 1;
+      else if (c === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+      else if (c === "{") braceDepth += 1;
+      else if (c === "}") braceDepth = Math.max(0, braceDepth - 1);
+      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+        if (c === ";") break;
+      }
+      endIdx += 1;
+    }
+    const statementText = source.slice(occurrence.end, endIdx);
+    const declarators = splitTopLevelExpressions(statementText, 0, statementText.length);
+    if (declarators === null) continue;
+    for (const rawDeclarator of declarators) {
+      const declarator = rawDeclarator.trim();
+      const eqIdx = findTopLevelPatternChar(declarator, "=");
+      const patternText = (eqIdx >= 0 ? declarator.slice(0, eqIdx) : declarator).trim();
+      if (
+        (patternText.startsWith("{") || patternText.startsWith("[")) &&
+        destructuringPatternBindsName(patternText, name)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const sourceMutatesGlobalObjectAlias = (source: string): boolean => {
+  const aliasPattern =
+    /(?<![.\p{ID_Continue}$\u200C\u200D])(?:const|let|var)\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*(?::[^=;\n]+)?=\s*(?:globalThis\s*\.\s*)?Object(?![\p{ID_Continue}$\u200C\u200D.])/gu;
+  for (const match of source.matchAll(aliasPattern)) {
+    const alias = match[1]!;
+    if (alias === "Object") continue;
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const assignment = new RegExp(
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${escaped}\\s*(?:\\.\\s*[\\p{ID_Start}_$][\\p{ID_Continue}$\\u200C\\u200D]*|\\[[^\\]\\n]+\\])\\s*(?:\\|\\|=|&&=|\\?\\?=|=(?!=))`,
+      "u",
+    );
+    const mutatingCall = new RegExp(
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])${escaped}\\s*(?:\\.\\s*(?:assign|definePropert(?:y|ies)|setPrototypeOf)\\s*\\(|\\[[^\\]\\n]+\\]\\s*\\()`,
+      "u",
+    );
+    const reflectCall = new RegExp(
+      `(?<![.\\p{ID_Continue}$\\u200C\\u200D])Reflect\\s*\\.\\s*(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)\\s*\\(\\s*${escaped}(?![\\p{ID_Continue}$\\u200C\\u200D.])`,
+      "u",
+    );
+    if (assignment.test(source) || reflectCall.test(source) || mutatingCall.test(source)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const sourceParameterListBindsName = (paramsText: string, name: string): boolean => {
+  const params = splitTopLevelExpressions(paramsText, 0, paramsText.length);
+  if (params === null) return false;
+  for (const rawParam of params) {
+    let param = rawParam.trim();
+    if (param.length === 0) continue;
+    if (param.startsWith("...")) param = param.slice(3).trim();
+    if (param.startsWith("{") || param.startsWith("[")) {
+      if (destructuringPatternBindsName(param, name)) return true;
+      continue;
+    }
+    const colonIdx = findTopLevelPatternChar(param, ":");
+    const head = colonIdx >= 0 ? param.slice(0, colonIdx).trim() : param;
+    const eqIdx = findTopLevelPatternChar(head, "=");
+    const parsed = (eqIdx >= 0 ? head.slice(0, eqIdx) : head).trim();
+    if (parsed === name) return true;
+  }
+  return false;
+};
+
+const sourceFunctionParametersBindName = (source: string, name: string): boolean => {
+  for (const occurrence of collectSourceIdentifiers(source)) {
+    if (occurrence.value !== "function") continue;
+    if (previousSourceChar(source, occurrence.index) === ".") continue;
+    let q = skipSourceWhitespace(source, occurrence.end);
+    if (source[q] === "*") q = skipSourceWhitespace(source, q + 1);
+    if (isIdentStart(source[q] ?? "")) {
+      q += 1;
+      while (q < source.length && isIdentPart(source[q]!)) q += 1;
+    }
+    q = skipSourceWhitespace(source, q);
+    if (source[q] === "<") {
+      let depth = 0;
+      while (q < source.length) {
+        const c = source[q]!;
+        if (c === "=" && source[q + 1] === ">") {
+          q += 2;
+          continue;
+        }
+        if (c === "<") depth += 1;
+        else if (c === ">") {
+          depth -= 1;
+          if (depth === 0) {
+            q += 1;
+            break;
+          }
+        }
+        q += 1;
+      }
+    }
+    if (source[q] !== "(") continue;
+    const close = findMatchingDelimiter(source, q, "(", ")");
+    if (close < 0) continue;
+    if (sourceParameterListBindsName(source.slice(q + 1, close), name)) return true;
+  }
+
+  let i = 0;
+  while (i < source.length - 1) {
+    const ch = source[i]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = skipQuotedAt(source, i);
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      i += 2;
+      while (i < source.length && !isLineTerminator(source[i]!)) i += 1;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const closeComment = source.indexOf("*/", i + 2);
+      i = closeComment < 0 ? source.length : closeComment + 2;
+      continue;
+    }
+    if (ch === "=" && source[i + 1] === ">") {
+      let prev = i - 1;
+      while (prev >= 0 && /\s/u.test(source[prev]!)) prev -= 1;
+      if (prev >= 0 && source[prev] === ")") {
+        let depth = 0;
+        let open = -1;
+        for (let k = prev; k >= 0; k -= 1) {
+          if (source[k] === ")") depth += 1;
+          else if (source[k] === "(") {
+            depth -= 1;
+            if (depth === 0) {
+              open = k;
+              break;
+            }
+          }
+        }
+        if (open >= 0 && sourceParameterListBindsName(source.slice(open + 1, prev), name)) {
+          return true;
+        }
+      } else if (prev >= 0 && isIdentPart(source[prev]!)) {
+        let s = prev;
+        while (s > 0 && isIdentPart(source[s - 1]!)) s -= 1;
+        if (source.slice(s, prev + 1) === name) return true;
+      }
+      i += 2;
+      continue;
+    }
+    i += 1;
   }
   return false;
 };
@@ -3751,7 +3952,7 @@ const sourceShadowsGlobalObject = (source: string): boolean =>
     source,
   ) ||
   sourceDestructuresBinding(source, "Object") ||
-  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)\s*=(?!=)/u.test(
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)\s*(?:\|\|=|&&=|\?\?=|=(?!=))/u.test(
     source,
   ) ||
   /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*assign\s*\(\s*(?:globalThis\s*\.\s*)?Object(?![\p{ID_Continue}$\u200C\u200D.])/u.test(
@@ -3761,12 +3962,20 @@ const sourceShadowsGlobalObject = (source: string): boolean =>
   /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\.\s*(?:definePropert(?:y|ies)|setPrototypeOf)\s*\(/u.test(
     source,
   ) ||
-  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\[\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\]\n]+)\s*\]\s*=(?!=)/u.test(
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\[\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\]\n]+)\s*\]\s*(?:\|\|=|&&=|\?\?=|=(?!=))/u.test(
     source,
   ) ||
-  /(?<![.\p{ID_Continue}$\u200C\u200D])Reflect\s*\.\s*set\s*\(\s*Object(?![\p{ID_Continue}$\u200C\u200D.])/u.test(
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Object\s*\[\s*(?:"(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)"|'(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)'|`(?:keys|values|entries|assign|definePropert(?:y|ies)|setPrototypeOf)`)\s*\]\s*\(/u.test(
     source,
-  );
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])Reflect\s*\.\s*(?:set|definePropert(?:y|ies)|deleteProperty|setPrototypeOf)\s*\(\s*(?:globalThis\s*\.\s*)?Object(?![\p{ID_Continue}$\u200C\u200D.])/u.test(
+    source,
+  ) ||
+  /(?<![.\p{ID_Continue}$\u200C\u200D])globalThis\s*\[\s*(?:"Object"|'Object'|`Object`)\s*\]\s*=(?!=)/u.test(
+    source,
+  ) ||
+  sourceMutatesGlobalObjectAlias(source) ||
+  sourceFunctionParametersBindName(source, "Object");
 const isSafeObjectInspectCall = (
   source: string,
   occurrence: SourceIdentifierOccurrence,

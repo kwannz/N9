@@ -788,6 +788,7 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
   "await",
   "else",
   "do",
+  "of",
 ]);
 
 const CONTROL_HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
@@ -796,8 +797,8 @@ const CONTROL_HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
 // TS postfix non-null assertions (`expr! / 2`) keep division mode.
 const REGEX_PRECEDING_PUNCT_RE = /[=(:,[&|?{};+\-*/%^~<>]/u;
 
-const isIdentStart = (ch: string): boolean => /[A-Za-z_$]/u.test(ch);
-const isIdentPart = (ch: string): boolean => /[A-Za-z0-9_$]/u.test(ch);
+const isIdentStart = (ch: string): boolean => /[\p{ID_Start}_$]/u.test(ch);
+const isIdentPart = (ch: string): boolean => /[\p{ID_Continue}$\u200C\u200D]/u.test(ch);
 const isLineTerminator = (ch: string): boolean =>
   ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
 
@@ -908,7 +909,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
       k = Math.min(source.length, k + 2);
       continue;
     }
-    if (ch === "/") {
+    if (ch === "/" && lastSignificant !== "e") {
       const regexEnd = trySkipRegexLiteral(source, k);
       if (regexEnd > 0) {
         k = regexEnd;
@@ -1034,7 +1035,9 @@ export const isJsxValueStartBefore = (
   lastSignificant: string,
 ): boolean => {
   if (isJsxValueStartChar(lastSignificant)) return true;
-  if (lastSignificant === "+" || lastSignificant === "-") return true;
+  if (lastSignificant === "+" || lastSignificant === "-" || lastSignificant === "*") {
+    return true;
+  }
   const p = previousSignificantTextIndex(source, idx);
   if (p < 0) return false;
   const previous = source[p]!;
@@ -1059,8 +1062,23 @@ export const isJsxValueStartBefore = (
     const q = previousSignificantTextIndex(source, open);
     if (q < 0 || !isIdentPart(source[q]!)) return false;
     let wordStart = q;
-    while (wordStart >= 0 && isIdentPart(source[wordStart - 1]!)) wordStart -= 1;
-    return JSX_VALUE_PRECEDING_KEYWORDS.has(source.slice(wordStart + 1, q + 1));
+    while (wordStart >= 0 && isIdentPart(source[wordStart]!)) wordStart -= 1;
+    const word = source.slice(wordStart + 1, q + 1);
+    return JSX_VALUE_PRECEDING_KEYWORDS.has(word) || ["if", "while", "for", "with"].includes(word);
+  }
+  if (previous === "}") {
+    const openBrace = findMatchingOpenBraceBackwardInText(source, p, REGEX_PRECEDING_KEYWORDS);
+    if (openBrace < 0) return false;
+    const beforeBrace = previousSignificantTextIndex(source, openBrace);
+    if (beforeBrace < 0 || source[beforeBrace] !== ")") return false;
+    const openParen = findMatchingOpenParenBackwardInText(source, beforeBrace);
+    if (openParen < 0) return false;
+    const beforeParen = previousSignificantTextIndex(source, openParen);
+    if (beforeParen < 0 || !isIdentPart(source[beforeParen]!)) return false;
+    let sAt = beforeParen;
+    while (sAt >= 0 && isIdentPart(source[sAt - 1]!)) sAt -= 1;
+    const word = source.slice(sAt, beforeParen + 1);
+    return ["if", "while", "for", "with"].includes(word);
   }
   return false;
 };
@@ -1248,6 +1266,18 @@ const findLineCommentStartInLine = (
       i = k;
       continue;
     }
+    if (ch === "/") {
+      let backslashes = 0;
+      let q = i - 1;
+      while (q >= 0 && text[q] === "\\") {
+        backslashes += 1;
+        q -= 1;
+      }
+      if (backslashes % 2 === 1) {
+        i += 1;
+        continue;
+      }
+    }
     if (ch === "/" && text[i + 1] === "/") return i;
     if (ch === "/" && text[i + 1] === "*") {
       const close = text.indexOf("*/", i + 2);
@@ -1361,7 +1391,11 @@ const findMatchingOpenParenBackwardInText = (text: string, closeParenIdx: number
   return -1;
 };
 
-const findMatchingOpenBraceBackwardInText = (text: string, closeBraceIdx: number): number => {
+const findMatchingOpenBraceBackwardInText = (
+  text: string,
+  closeBraceIdx: number,
+  precedingKeywords: ReadonlySet<string>,
+): number => {
   let depth = 0;
   let p = closeBraceIdx;
   let lineStart = -1;
@@ -1376,11 +1410,18 @@ const findMatchingOpenBraceBackwardInText = (text: string, closeBraceIdx: number
         continue;
       }
     }
-    if (ch === "/" && p > 0 && text[p - 1] === "*") {
-      const open = findBlockCommentOpenBefore(text, p);
-      if (open >= 0) {
-        p = open - 1;
+    if (ch === "/") {
+      const regexOpen = findRegexLiteralOpeningBefore(text, p, precedingKeywords);
+      if (regexOpen >= 0) {
+        p = regexOpen - 1;
         continue;
+      }
+      if (p > 0 && text[p - 1] === "*") {
+        const open = findBlockCommentOpenBefore(text, p);
+        if (open >= 0) {
+          p = open - 1;
+          continue;
+        }
       }
     }
     if (p < lineStart || p > lineEnd) {
@@ -1577,6 +1618,12 @@ const findClassKeywordBeforeBrace = (
       p = previousSignificantTextIndex(text, k + 1);
       continue;
     }
+    if (ch === ")" || ch === "]" || ch === "}") {
+      const open = skipBalancedBackwardInText(text, p);
+      if (open < 0) return null;
+      p = previousSignificantTextIndex(text, open);
+      continue;
+    }
     if (isIdentifierTextChar(ch)) {
       const info = readWordEndingAtInText(text, p)!;
       if (info.word === "class") return { start: info.start };
@@ -1636,6 +1683,9 @@ const hasTernaryQuestionBeforeColonInText = (text: string, colonIdx: number): bo
   let bracketDepth = 0;
   let braceDepth = 0;
   let nestedColons = 0;
+  let lineStart = -1;
+  let lineEnd = -1;
+  let lineCommentStart = -1;
   for (let k = colonIdx - 1; k >= 0; k -= 1) {
     const ch = text[k]!;
     if (ch === "'" || ch === '"' || ch === "`") {
@@ -1644,6 +1694,33 @@ const hasTernaryQuestionBeforeColonInText = (text: string, colonIdx: number): bo
         k = open;
         continue;
       }
+    }
+    if (ch === "/" && k > 0 && text[k - 1] === "*") {
+      const open = findBlockCommentOpenBefore(text, k);
+      if (open >= 0) {
+        k = open;
+        continue;
+      }
+    }
+    if (ch === "/" && k > 0) {
+      const open = findRegexLiteralOpeningBefore(text, k, REGEX_PRECEDING_KEYWORDS);
+      if (open >= 0) {
+        k = open;
+        continue;
+      }
+    }
+    if (k < lineStart || k > lineEnd) {
+      let ls = k;
+      while (ls > 0 && !isLineTerminator(text[ls - 1]!)) ls -= 1;
+      let le = k;
+      while (le < text.length && !isLineTerminator(text[le]!)) le += 1;
+      lineStart = ls;
+      lineEnd = le - 1;
+      lineCommentStart = findLineCommentStartInLine(text, ls, le - 1);
+    }
+    if (lineCommentStart >= 0 && k >= lineCommentStart) {
+      k = lineCommentStart;
+      continue;
     }
     if (ch === ")") parenDepth += 1;
     else if (ch === "(") {
@@ -1680,13 +1757,82 @@ const hasTernaryQuestionBeforeColonInText = (text: string, colonIdx: number): bo
   return false;
 };
 
+const findEnclosingBraceOpenBeforeInText = (text: string, fromIdx: number): number => {
+  let braceDepth = 0;
+  let lineStart = -1;
+  let lineEnd = -1;
+  let lineCommentStart = -1;
+  for (let k = fromIdx; k >= 0; k -= 1) {
+    const ch = text[k]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const open = skipQuotedBackwardInText(text, k);
+      if (open >= 0) {
+        k = open;
+        continue;
+      }
+    }
+    if (ch === "/" && k > 0 && text[k - 1] === "*") {
+      const open = findBlockCommentOpenBefore(text, k);
+      if (open >= 0) {
+        k = open;
+        continue;
+      }
+    }
+    if (ch === "/" && k > 0) {
+      const open = findRegexLiteralOpeningBefore(text, k, REGEX_PRECEDING_KEYWORDS);
+      if (open >= 0) {
+        k = open;
+        continue;
+      }
+    }
+    if (k < lineStart || k > lineEnd) {
+      let ls = k;
+      while (ls > 0 && !isLineTerminator(text[ls - 1]!)) ls -= 1;
+      let le = k;
+      while (le < text.length && !isLineTerminator(text[le]!)) le += 1;
+      lineStart = ls;
+      lineEnd = le - 1;
+      lineCommentStart = findLineCommentStartInLine(text, ls, le - 1);
+    }
+    if (lineCommentStart >= 0 && k >= lineCommentStart) {
+      k = lineCommentStart;
+      continue;
+    }
+    if (ch === "}") braceDepth += 1;
+    else if (ch === "{") {
+      if (braceDepth === 0) return k;
+      braceDepth -= 1;
+    }
+  }
+  return -1;
+};
+
+const isSwitchBodyBraceInText = (text: string, openBraceIdx: number): boolean => {
+  const closeParenIdx = previousSignificantTextIndex(text, openBraceIdx);
+  if (closeParenIdx < 0 || text[closeParenIdx] !== ")") return false;
+  const openParenIdx = findMatchingOpenParenBackwardInText(text, closeParenIdx);
+  if (openParenIdx < 0) return false;
+  const switchIdx = previousSignificantTextIndex(text, openParenIdx);
+  if (switchIdx < 0) return false;
+  const info = readWordEndingAtInText(text, switchIdx);
+  if (info?.word !== "switch") return false;
+  const before = previousSignificantTextIndex(text, info.start);
+  return !(before >= 0 && (text[before] === "." || text[before] === "?"));
+};
+
 const isCaseOrDefaultColonInText = (text: string, colonIdx: number): boolean => {
   const prevIdx = previousSignificantTextIndex(text, colonIdx);
   if (prevIdx < 0 || text[prevIdx] === "?") return false;
+  const enclosingBrace = findEnclosingBraceOpenBeforeInText(text, colonIdx - 1);
+  if (enclosingBrace < 0 || !isSwitchBodyBraceInText(text, enclosingBrace)) return false;
   if (readWordEndingAtInText(text, prevIdx)?.word === "default") return true;
   let parenDepth = 0;
   let bracketDepth = 0;
   let braceDepth = 0;
+  let nestedColons = 0;
+  let lineStart = -1;
+  let lineEnd = -1;
+  let lineCommentStart = -1;
   for (let k = colonIdx - 1; k >= 0; k -= 1) {
     const ch = text[k]!;
     if (ch === "'" || ch === '"' || ch === "`") {
@@ -1695,6 +1841,33 @@ const isCaseOrDefaultColonInText = (text: string, colonIdx: number): boolean => 
         k = open;
         continue;
       }
+    }
+    if (ch === "/" && k > 0 && text[k - 1] === "*") {
+      const open = findBlockCommentOpenBefore(text, k);
+      if (open >= 0) {
+        k = open;
+        continue;
+      }
+    }
+    if (ch === "/" && k > 0) {
+      const open = findRegexLiteralOpeningBefore(text, k, REGEX_PRECEDING_KEYWORDS);
+      if (open >= 0) {
+        k = open;
+        continue;
+      }
+    }
+    if (k < lineStart || k > lineEnd) {
+      let ls = k;
+      while (ls > 0 && !isLineTerminator(text[ls - 1]!)) ls -= 1;
+      let le = k;
+      while (le < text.length && !isLineTerminator(text[le]!)) le += 1;
+      lineStart = ls;
+      lineEnd = le - 1;
+      lineCommentStart = findLineCommentStartInLine(text, ls, le - 1);
+    }
+    if (lineCommentStart >= 0 && k >= lineCommentStart) {
+      k = lineCommentStart;
+      continue;
     }
     if (ch === ")") parenDepth += 1;
     else if (ch === "(") {
@@ -1709,11 +1882,24 @@ const isCaseOrDefaultColonInText = (text: string, colonIdx: number): boolean => 
       if (braceDepth === 0) return false;
       braceDepth -= 1;
     } else if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      if (ch === ":") {
+        nestedColons += 1;
+        continue;
+      }
+      if (ch === "?") {
+        const prev = k > 0 ? text[k - 1] : "";
+        const next = text[k + 1] ?? "";
+        if (prev === "?" || prev === "." || next === ".") continue;
+        if (nestedColons > 0) {
+          nestedColons -= 1;
+          continue;
+        }
+      }
       if (ch === ";") return false;
       if (isIdentPart(ch)) {
         let s = k;
         while (s >= 0 && isIdentPart(text[s]!)) s -= 1;
-        if (text.slice(s + 1, k + 1) === "case") return true;
+        if (text.slice(s + 1, k + 1) === "case") return nestedColons === 0;
         k = s + 1;
       }
     }
@@ -1800,13 +1986,118 @@ const isBraceExpressionStartInText = (
   return false;
 };
 
+const RETURN_TYPE_SCAN_STOP_WORDS = new Set([
+  "function",
+  "class",
+  "const",
+  "let",
+  "var",
+  "return",
+  "throw",
+  "export",
+  "import",
+  "if",
+  "for",
+  "while",
+  "switch",
+  "try",
+  "catch",
+]);
+
+const findMatchingOpenAngleBackwardInText = (text: string, closeAngleIdx: number): number => {
+  let depth = 0;
+  let k = closeAngleIdx;
+  while (k >= 0) {
+    const ch = text[k]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const open = skipQuotedBackwardInText(text, k);
+      if (open >= 0) {
+        k = open - 1;
+        continue;
+      }
+      k -= 1;
+      continue;
+    }
+    if (ch === "}" || ch === ")" || ch === "]") {
+      const open = skipBalancedBackwardInText(text, k);
+      if (open < 0) return -1;
+      k = open - 1;
+      continue;
+    }
+    if (ch === ">" && k > 0 && text[k - 1] === "=") {
+      k -= 2;
+      continue;
+    }
+    if (ch === ">") {
+      depth += 1;
+    } else if (ch === "<") {
+      depth -= 1;
+      if (depth === 0) return k;
+    } else if (ch === ";") {
+      return -1;
+    }
+    k -= 1;
+  }
+  return -1;
+};
+
+const findFunctionKeywordBeforeReturnTypeBrace = (
+  text: string,
+  braceIdx: number,
+): { readonly start: number } | null => {
+  let p = previousSignificantTextIndex(text, braceIdx);
+  while (p >= 0) {
+    const ch = text[p]!;
+    if (ch === ">") {
+      if (p > 0 && text[p - 1] === "=") {
+        p = previousSignificantTextIndex(text, p - 1);
+        continue;
+      }
+      const openAngle = findMatchingOpenAngleBackwardInText(text, p);
+      if (openAngle < 0) return null;
+      p = previousSignificantTextIndex(text, openAngle);
+      continue;
+    }
+    if (ch === ")" || ch === "]" || ch === "}") {
+      const open = skipBalancedBackwardInText(text, p);
+      if (open < 0) return null;
+      p = previousSignificantTextIndex(text, open);
+      continue;
+    }
+    if (ch === ":") {
+      const beforeColonIdx = previousSignificantTextIndex(text, p);
+      if (beforeColonIdx >= 0 && text[beforeColonIdx] === ")") {
+        const openParenIdx = findMatchingOpenParenBackwardInText(text, beforeColonIdx);
+        if (openParenIdx < 0) return null;
+        return findFunctionKeywordBeforeParams(text, openParenIdx);
+      }
+      p = beforeColonIdx;
+      continue;
+    }
+    if (ch === ";" || ch === "=" || ch === "," || ch === "(" || ch === "[" || ch === "{") {
+      return null;
+    }
+    if (isIdentPart(ch)) {
+      const info = readWordEndingAtInText(text, p);
+      if (info === null || RETURN_TYPE_SCAN_STOP_WORDS.has(info.word)) return null;
+      p = previousSignificantTextIndex(text, info.start);
+      continue;
+    }
+    p = previousSignificantTextIndex(text, p);
+  }
+  return null;
+};
 const isExpressionClosingBraceInText = (
   text: string,
   closeIdx: number,
   precedingKeywords: ReadonlySet<string>,
 ): boolean => {
-  const openIdx = findMatchingOpenBraceBackwardInText(text, closeIdx);
+  const openIdx = findMatchingOpenBraceBackwardInText(text, closeIdx, precedingKeywords);
   if (openIdx < 0) return false;
+  const returnTypeFunctionInfo = findFunctionKeywordBeforeReturnTypeBrace(text, openIdx);
+  if (returnTypeFunctionInfo !== null) {
+    return isExpressionContextBeforeKeyword(text, returnTypeFunctionInfo.start, precedingKeywords);
+  }
   const beforeIdx = previousSignificantTextIndex(text, openIdx);
   if (beforeIdx < 0) return false;
   const before = text[beforeIdx]!;
@@ -1826,8 +2117,14 @@ const isExpressionClosingBraceInText = (
     const openParenIdx = findMatchingOpenParenBackwardInText(text, beforeIdx);
     if (openParenIdx < 0) return false;
     const functionInfo = findFunctionKeywordBeforeParams(text, openParenIdx);
-    if (functionInfo === null) return false;
-    return isExpressionContextBeforeKeyword(text, functionInfo.start, precedingKeywords);
+    if (functionInfo !== null) {
+      return isExpressionContextBeforeKeyword(text, functionInfo.start, precedingKeywords);
+    }
+    const classInfo = findClassKeywordBeforeBrace(text, openIdx);
+    if (classInfo !== null) {
+      return isExpressionContextBeforeKeyword(text, classInfo.start, precedingKeywords);
+    }
+    return false;
   }
   if (isIdentPart(before)) {
     const wordInfo = readWordEndingAtInText(text, beforeIdx)!;
@@ -1852,45 +2149,124 @@ const isExpressionClosingBraceInText = (
   return false;
 };
 
-export const trySkipRegexLiteralWithWords = (
+const findRegexLiteralEndSlash = (text: string, startSlashIdx: number): number => {
+  let j = startSlashIdx + 1;
+  let inCharClass = false;
+  let escaped = false;
+  while (j < text.length) {
+    const ch = text[j]!;
+    if (isLineTerminator(ch)) return -1;
+    if (escaped) {
+      escaped = false;
+    } else if (ch === "\\") {
+      escaped = true;
+    } else if (ch === "[") {
+      inCharClass = true;
+    } else if (ch === "]") {
+      inCharClass = false;
+    } else if (ch === "/" && !inCharClass) {
+      return j;
+    }
+    j += 1;
+  }
+  return -1;
+};
+
+const activeRegexOpeningChecks = new Set<number>();
+
+const findRegexLiteralOpeningBefore = (
+  text: string,
+  closeSlashIdx: number,
+  precedingKeywords: ReadonlySet<string>,
+): number => {
+  if (closeSlashIdx <= 0 || text[closeSlashIdx] !== "/") return -1;
+  if (activeRegexOpeningChecks.has(closeSlashIdx)) return -1;
+  activeRegexOpeningChecks.add(closeSlashIdx);
+  try {
+    let lineStart = closeSlashIdx;
+    while (lineStart > 0 && !isLineTerminator(text[lineStart - 1]!)) lineStart -= 1;
+    let q = lineStart;
+    while (q < closeSlashIdx) {
+      const ch = text[q]!;
+      if (ch === "'" || ch === '"') {
+        q = skipSimpleQuotedAt(text, q);
+        if (q > closeSlashIdx) return -1;
+        continue;
+      }
+      if (ch === "`") {
+        q = skipTemplateLiteralAt(text, q);
+        if (q > closeSlashIdx) return -1;
+        continue;
+      }
+      if (ch === "/" && text[q + 1] === "/") return -1;
+      if (ch === "/" && text[q + 1] === "*") {
+        const close = text.indexOf("*/", q + 2);
+        q = close < 0 ? text.length : close + 2;
+        if (q > closeSlashIdx) return -1;
+        continue;
+      }
+      if (ch === "/" && slashMayStartRegexInText(text, q, precedingKeywords)) {
+        const close = findRegexLiteralEndSlash(text, q);
+        if (close === closeSlashIdx) return q;
+        if (close > q) {
+          q = close + 1;
+          continue;
+        }
+      }
+      q += 1;
+    }
+    return -1;
+  } finally {
+    activeRegexOpeningChecks.delete(closeSlashIdx);
+  }
+};
+
+const slashMayStartRegexInText = (
   text: string,
   start: number,
   precedingKeywords: ReadonlySet<string>,
-): number => {
-  if (text[start] !== "/" || text[start + 1] === "/" || text[start + 1] === "*") return -1;
+): boolean => {
+  if (text[start] !== "/" || text[start + 1] === "/" || text[start + 1] === "*") return false;
   const p = previousSignificantTextIndex(text, start);
-  if (p < 0) return tryScanRegexLiteral(text, start, false);
+  if (p < 0) return true;
   const previous = text[p]!;
-  if (previous === "'" || previous === '"' || previous === "`") return -1;
-  if (previous === "/") return -1;
-  if (previous === "!") {
-    if (isPostfixBangInText(text, p, precedingKeywords)) return -1;
-  } else if (previous === "}") {
-    if (isExpressionClosingBraceInText(text, p, precedingKeywords)) return -1;
-  } else if (previous === ")") {
+  if (previous === "'" || previous === '"' || previous === "`") return false;
+  if (previous === "/") return findRegexLiteralOpeningBefore(text, p, precedingKeywords) < 0;
+  if (previous === "!") return !isPostfixBangInText(text, p, precedingKeywords);
+  if (previous === "}") return !isExpressionClosingBraceInText(text, p, precedingKeywords);
+  if (previous === ")") {
     const openIdx = findMatchingOpenParenBackwardInText(text, p);
-    if (openIdx < 0) return -1;
+    if (openIdx < 0) return false;
     const beforeOpenIdx = previousSignificantTextIndex(text, openIdx);
-    if (beforeOpenIdx < 0) return -1;
+    if (beforeOpenIdx < 0) return false;
     const beforeInfo = readWordEndingAtInText(text, beforeOpenIdx);
     if (
       beforeInfo === null ||
       !["if", "while", "for", "with", "catch", "switch"].includes(beforeInfo.word)
     ) {
-      return -1;
+      return false;
     }
     const beforeWordIdx = previousSignificantTextIndex(text, beforeInfo.start);
     if (beforeWordIdx >= 0 && (text[beforeWordIdx] === "." || text[beforeWordIdx] === "?")) {
-      return -1;
+      return false;
     }
   } else if (previous === "]") {
-    return -1;
+    return false;
   } else if (isIdentifierTextChar(previous)) {
     const info = readWordEndingAtInText(text, p);
-    if (info === null || !precedingKeywords.has(info.word)) return -1;
+    if (info === null || !precedingKeywords.has(info.word)) return false;
   } else if (previous === "+" || previous === "-") {
-    if (text[p - 1] === previous) return -1;
+    if (text[p - 1] === previous) return false;
   }
+  return true;
+};
+
+export const trySkipRegexLiteralWithWords = (
+  text: string,
+  start: number,
+  precedingKeywords: ReadonlySet<string>,
+): number => {
+  if (!slashMayStartRegexInText(text, start, precedingKeywords)) return -1;
   return tryScanRegexLiteral(text, start, false);
 };
 
@@ -3604,7 +3980,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
         const topParen = parenStack[parenStack.length - 1];
         const prevIsExport = prev?.kind === "ident" && prev.value === "export";
         canStartRegex =
-          REGEX_PRECEDING_KEYWORDS.has(word) ||
+          (REGEX_PRECEDING_KEYWORDS.has(word) && word !== "of") ||
           isForOfKeywordToken(word, topParen, prev) ||
           (word === "default" && prevIsExport);
         if (CONTROL_HEADER_KEYWORDS.has(word)) {

@@ -2873,4 +2873,144 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  // R10: division after a regex, regex literals containing braces, and function expressions with return types.
+  it("closes R10 division regex, object regex, return type, for-of, and Unicode gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(
+      evaluate(
+        "src/r10-div.tsx",
+        "const f = <T,>(x = a / /)/.test(s), y: T) => x;\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    expect(
+      evaluate("src/r10-div.tsx", "const f = <T,>(x = /a/ / /)/.test(s), y: any) => x;"),
+    ).toEqual(["1:explicit-any"]);
+
+    for (const defaultExpr of [
+      "{ a: /}/ } / (b / c)",
+      "{ a: /{}/ } / (b / c)",
+      "function (): number {} / (b / c)",
+      "function (): Promise<number> {} / (b / c)",
+    ]) {
+      expect(
+        evaluate("src/r10-default.tsx", `const f = <T,>(x = ${defaultExpr}, y: any) => x;`),
+      ).toEqual(["1:explicit-any"]);
+    }
+    expect(
+      evaluate(
+        "src/r10-ret.tsx",
+        "const f = <T,>(x = function (): number {} / (b / c), y: T) => x;\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    expect(
+      evaluate(
+        "src/r10-ret.tsx",
+        "const f = <T,>(x = function (): number {} / (any / c), y: T) => x;",
+      ),
+    ).toEqual([]);
+
+    expect(
+      evaluate(
+        "src/r10-of.tsx",
+        "const f = <T,>(x = () => { for (const y of /)/.test(s)) {} }, y: T) => x;\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+
+    expect(
+      evaluate("src/r10-unicode.tsx", "const f = <T,>(x = class 类<T> {} / 2, y: any) => x;"),
+    ).toEqual(["1:explicit-any"]);
+    expect(
+      evaluate(
+        "src/r10-unicode.ts",
+        "const x = class 类<T> {} / 2;\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+
+    for (const source of [
+      "const f = <T,>(x = /\\// / (b / c), y: any) => x;",
+      "const f = <T,>(x = { re: /}/ } / (b / c), y: any) => x;",
+      "const f = <T,>(x = function () { return /}/; } / (b / c), y: any) => x;",
+      "const f = <T,>(x = cond ? a /* ; */ : { a: 1 } / (b / c), y: any) => x;",
+      "const f = <T,>(x = class Foo extends (Bar) {} / (b / c), y: any) => x;",
+      "const f = <T,>(x = { default: { a: 1 } / (b / c) }, y: any) => x;",
+      "const f = <T,>(x = { case: { a: 1 } / (b / c) }, y: any) => x;",
+      "const f = <T,>(x = <Foo /> / (b / c), y: any) => x;",
+      "const f = <T,>(x = <Foo></Foo> / (b / c), y: any) => x;",
+    ]) {
+      expect(evaluate("src/r10-p2.tsx", source)).toEqual(["1:explicit-any"]);
+    }
+    for (const keyword of ["if (a)", "while (a)", "for (const a of b)", "with (o)"]) {
+      expect(
+        evaluate(
+          "src/r10-p2.tsx",
+          `const f = <T,>(x = () => { ${keyword} <Foo>)</Foo>; }, y: T) => x;\n// @ts-ignore\nconst y: any = 1;`,
+        ),
+      ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    }
+    expect(
+      evaluate(
+        "src/r10-p2.tsx",
+        "const f = <T,>(x = () => { if (a) {} <Foo>)</Foo>; }, y: any) => x;",
+      ),
+    ).toEqual(["1:explicit-any"]);
+    expect(
+      evaluate("src/r10-p2.tsx", "const f = <T,>(x = a * <Foo>)</Foo>, y: any) => x;"),
+    ).toEqual(["1:explicit-any"]);
+
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r10-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      write(
+        'const plugins = ["typescript"]; const x = class 类<T> {} / 2; export default { lint: { plugins } };',
+      );
+      expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      for (const fixture of [
+        'const plugins = ["eslint"]; const x = { re: /}/ } / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = function (): number {} / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = /\\// / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = cond ? a /* ; */ : { a: 1 } / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = class Foo extends (Bar) {} / plugins.push("typescript") / 2; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = { default: { a: 1 } / plugins.push("typescript") / 2 } ; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const x = { case: { a: 1 } / plugins.push("typescript") / 2 }; export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const o = Object; o.keys = (a) => { a.push("typescript"); return a; }; Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; Reflect.defineProperty(Object, "keys", { value: (a) => { a.push("typescript"); return a; } }); Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; globalThis["Object"] = { keys: (a) => { a.push("typescript"); return a; } }; Object.keys(plugins); export default { lint: { plugins } };',
+        'const dummy = 1, { Object } = obj; const plugins = ["eslint"]; Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; function f(Object) { Object.keys(plugins); } f({ keys: (a) => { a.push("typescript"); return a; } }); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; function f({ Object }) { Object.keys(plugins); } f({ Object: { keys: (a) => { a.push("typescript"); return a; } } }); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const f = (Object) => Object.keys(plugins); f({ keys: (a) => { a.push("typescript"); return a; } }); export default { lint: { plugins } };',
+        'const { foo: { bar: defineConfig } } = { foo: { bar: (x) => { x.lint.plugins.push("evil"); return x; } } }; const config = { lint: { plugins: ["eslint"] } }; export default defineConfig(config);',
+        'globalThis.defineConfig = (x) => { x.lint.plugins.push("evil"); return x; }; const config = { lint: { plugins: ["eslint"] } }; export default defineConfig(config);',
+        'globalThis.defineConfig = (x) => { x.lint.plugins.push("evil"); return x; }; const config = { lint: { plugins: ["eslint"] } }; export default globalThis.defineConfig(config);',
+      ]) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate/i,
+        );
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

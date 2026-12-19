@@ -1594,3 +1594,107 @@ it("closes R9 division, comment, keyword JSX, and destructuring gaps synchronous
     ),
   ).toEqual(["./real"]);
 });
+
+it("closes R10 division regex, object regex, return type, for-of, and Unicode gaps", () => {
+  for (const [source, isTsx] of [
+    [
+      'const f = <T,>(x = a / /)/.test(s), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = /a/ / /)/.test(s), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = { a: /}/ } / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = { a: /{}/ } / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = function (): number {} / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = function (): Promise<number> {} / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    ['for (const y of /)/.test(s)) {}\n// import "./fake";\nimport "./real";', false],
+    [
+      'const f = <T,>(x = () => { for (const y of /)/.test(s)) {} }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    ['const x = class 类<T> {} / (b / c);\n// import "./fake";\nimport "./real";', false],
+    [
+      'const f = <T,>(x = class 类<T> {} / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+  ] as const) {
+    expect(extractModuleSpecifiers(source, isTsx)).toEqual(["./real"]);
+  }
+});
+
+it("closes R10 P2 control-keyword JSX, escaped slash, comment, and object-key gaps", () => {
+  for (const [source, isTsx] of [
+    [
+      'const f = <T,>(x = () => { if (a) {} <Foo>)</Foo>; }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = () => { while (a) <Foo>)</Foo>; }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = () => { for (const a of b) <Foo>)</Foo>; }, y: T) => x;\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = () => { with (o) <Foo>)</Foo>; }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = /\\// / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = { re: /}/ } / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = function () { return /}/; } / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = cond ? a /* ; */ : { a: 1 } / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = { default: { a: 1 } / (b / c) }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = { case: { a: 1 } / (b / c) }, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = <Foo /> / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = <Foo></Foo> / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = class Foo extends (Bar) {} / (b / c), y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+    [
+      'const f = <T,>(x = a * <Foo>)</Foo>, y: T) => x;\n// import "./fake";\nimport "./real";',
+      true,
+    ],
+  ] as const) {
+    expect(extractModuleSpecifiers(source, isTsx)).toEqual(["./real"]);
+  }
+});
