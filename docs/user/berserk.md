@@ -14,7 +14,7 @@ Signing in also makes a Berserk model the default for new threads, and for any r
 
 ## If password sign-in is blocked
 
-While the Berserk website asks for a captcha at sign-in, signing in with your password from N9 may fail. Use an API key instead:
+While the Berserk website asks for a human check (captcha) at sign-in, password sign-in from N9 fails and the card says so instead of reporting a wrong password. Sign in through the browser instead: N9 opens Berserk's page, you sign in there, confirm the code N9 shows, and N9 finishes on its own. If Berserk is briefly unreachable while N9 waits, it keeps trying until the code expires. If browser sign-in isn't available, use an API key:
 
 1. On the Berserk website, create an API key.
 2. On the **Berserk account** card, switch to **API key**, paste the key, and sign in.
@@ -27,7 +27,7 @@ Once you are signed in, the bottom-left corner of the sidebar shows your Berserk
 
 ## Out of balance
 
-When Berserk answers a turn with HTTP 402 (not enough balance, including the reservation for a request without `max_tokens`), N9 opens the purchase page once and the error banner keeps a **Top up** button. In the mobile app, a card above the composer does the same. Top up, then retry the turn.
+When Berserk answers a turn with HTTP 402 (not enough balance, including the reservation for a request without `max_tokens`, or an unpaid balance on the account), N9 opens the purchase page on the gateway address you signed in with once and the error banner keeps a **Top up** button. In the mobile app, a card above the composer does the same. Top up, then retry the turn.
 
 ## Custom models
 
