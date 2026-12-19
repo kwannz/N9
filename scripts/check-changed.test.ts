@@ -30,10 +30,13 @@ import {
   loadDynamicAliases,
   packageManifestHasNonScriptChange,
   parseNullDelimited,
+  resolveSpecifierCandidates,
   resolveTypecheckPlan,
   safePositionalPath,
+  selectBarrelCandidateTests,
   selectImportingTests,
   selectSiblingTestsForChangedCode,
+  sourceSearchTokens,
   stripJsonCommentsAndTrailingCommas,
   verifyVitestJsonReport,
 } from "./check-changed-helpers.ts";
@@ -205,6 +208,8 @@ describe("check:changed", () => {
       affectedPackages: [],
     });
     expect(astroPlan.runAstroCheck).toBe(true);
+    expect(astroPlan.runWorkspaceWide).toBe(false);
+    expect(astroPlan.checkPaths).toEqual(["apps/marketing"]);
   });
 
   // CC-01 + CC-08: JSONC comment stripping preserves glob strings such as "~/*".
@@ -335,8 +340,8 @@ describe("check:changed", () => {
     }
   });
 
-  // CC-02: Vitest JSON report verification rejects 0-test files and unmatched expected files.
-  it("rejects 0-test files and missing expected files in verifyVitestJsonReport", () => {
+  // CC-02: Vitest JSON report verification rejects 0-test files, 100%-skipped/todo files, suite failures, and missing files.
+  it("rejects 0-test files, 100%-skipped/todo files, suite failures, and missing expected files in verifyVitestJsonReport", () => {
     const root = "/workspace/repo";
     const okReport = JSON.stringify({
       success: true,
@@ -345,17 +350,71 @@ describe("check:changed", () => {
       testResults: [
         {
           name: "/workspace/repo/scripts/a.test.ts",
+          status: "passed",
           assertionResults: [{ status: "passed", title: "works" }],
         },
         {
           name: "/workspace/repo/scripts/b.test.ts",
-          assertionResults: [{ status: "passed", title: "also works" }],
+          status: "passed",
+          assertionResults: [
+            { status: "passed", title: "also works" },
+            { status: "skipped", title: "skipped case alongside real pass" },
+          ],
         },
       ],
     });
     expect(
       verifyVitestJsonReport(okReport, ["scripts/a.test.ts", "scripts/b.test.ts"], root).ok,
     ).toBe(true);
+
+    const skippedOnlyReport = JSON.stringify({
+      success: true,
+      numTotalTests: 2,
+      numPassedTests: 0,
+      numPendingTests: 2,
+      numFailedTests: 0,
+      testResults: [
+        {
+          name: "/workspace/repo/scripts/all-skipped.test.ts",
+          status: "skipped",
+          assertionResults: [
+            { status: "pending", title: "pending case" },
+            { status: "todo", title: "todo case" },
+          ],
+        },
+      ],
+    });
+    const skippedOnlyResult = verifyVitestJsonReport(
+      skippedOnlyReport,
+      ["scripts/all-skipped.test.ts"],
+      root,
+    );
+    expect(skippedOnlyResult.ok).toBe(false);
+    expect(skippedOnlyResult.errors.join("\n")).toContain(
+      "executed 0 assertions (all 2 skipped/pending/todo): scripts/all-skipped.test.ts",
+    );
+
+    const suiteFailedReport = JSON.stringify({
+      success: true,
+      numTotalTests: 1,
+      numFailedTests: 0,
+      testResults: [
+        {
+          name: "/workspace/repo/scripts/hook-fail.test.ts",
+          status: "failed",
+          assertionResults: [{ status: "passed", title: "case" }],
+        },
+      ],
+    });
+    const suiteFailedResult = verifyVitestJsonReport(
+      suiteFailedReport,
+      ["scripts/hook-fail.test.ts"],
+      root,
+    );
+    expect(suiteFailedResult.ok).toBe(false);
+    expect(suiteFailedResult.errors.join("\n")).toContain(
+      "Vitest reported suite failure for scripts/hook-fail.test.ts",
+    );
 
     const zeroCaseReport = JSON.stringify({
       success: true,
@@ -389,6 +448,96 @@ describe("check:changed", () => {
     expect(missingResult.errors.join("\n")).toContain(
       "was not executed by Vitest: scripts/never-ran.test.ts",
     );
+  });
+
+  // R2-B2: side-effect imports after export, generic vi.importActual<T>, import attributes, regex-safe comment stripping, `.`/`..` barrels, and workspace package exports.
+  it("extracts side-effect imports after export, generic vi helpers, import attributes, regex-safe comments, barrel imports, and workspace package exports", () => {
+    const sample = [
+      'const quoteRegex = /["]/g;',
+      '// import "./commented-out";',
+      "export const a = 1;",
+      'import "./side-effect";',
+      'import { target } from "./target";',
+      'const mod = await vi.importActual<Record<string, unknown>>("./actual-mod");',
+      'const mocked = await vi.importMock<{ fn: () => void }>("./mocked-mod");',
+      'const data = await import("./attrs-mod", { with: { type: "json" } });',
+      'export { helper } from "./reexported";',
+    ].join("\n");
+
+    const specs = extractModuleSpecifiers(sample);
+    expect(specs).toContain("./side-effect");
+    expect(specs).toContain("./target");
+    expect(specs).toContain("./actual-mod");
+    expect(specs).toContain("./mocked-mod");
+    expect(specs).toContain("./attrs-mod");
+    expect(specs).toContain("./reexported");
+    expect(specs).not.toContain("./commented-out");
+
+    // `..` barrel resolution
+    expect(resolveSpecifierCandidates("..", "packages/core/src/sub/foo.test.ts", [])).toContain(
+      "packages/core/src/index.ts",
+    );
+
+    // Real workspace package exports resolution (zero hardcoding): @n9tools/client-runtime/state/rooms and kebab-case bot-templates.
+    const surface = discoverTypecheckSurface(REPO_ROOT);
+    const aliases = loadDynamicAliases(REPO_ROOT, surface);
+    expect(
+      resolveSpecifierCandidates(
+        "@n9tools/client-runtime/state/rooms",
+        "apps/web/src/components/rooms/RoomView.browser.test.tsx",
+        aliases,
+      ),
+    ).toContain("packages/client-runtime/src/state/rooms.ts");
+    expect(
+      resolveSpecifierCandidates(
+        "@n9tools/client-runtime/state/bot-templates",
+        "apps/web/src/components/rooms/BotTemplatesPage.browser.test.tsx",
+        aliases,
+      ),
+    ).toContain("packages/client-runtime/src/state/botTemplates.ts");
+
+    const tokens = sourceSearchTokens(
+      [
+        "packages/client-runtime/src/state/rooms.ts",
+        "packages/client-runtime/src/state/botTemplates.ts",
+      ],
+      aliases,
+    );
+    expect(tokens).toContain("@n9tools/client-runtime/state/rooms");
+    expect(tokens).toContain("@n9tools/client-runtime/state/bot-templates");
+
+    // Barrel `.` and `..` candidate discovery & selection in an isolated fixture.
+    const temp = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r2b2-barrel-")),
+    );
+    try {
+      const write = (rel: string, content: string) => {
+        const abs = NodePath.join(temp, rel);
+        NodeFS.mkdirSync(NodePath.dirname(abs), { recursive: true });
+        NodeFS.writeFileSync(abs, content);
+      };
+      write("packages/core/src/index.ts", "export const core = 1;\n");
+      write("packages/core/src/same-dir.test.ts", 'import { core } from ".";\nvoid core;\n');
+      write("packages/core/src/sub/child.test.ts", 'import { core } from "..";\nvoid core;\n');
+      write("packages/core/src/sub/unrelated.test.ts", "export const z = 1;\n");
+
+      const barrelCandidates = selectBarrelCandidateTests(temp, ["packages/core/src/index.ts"]);
+      expect(barrelCandidates).toEqual([
+        "packages/core/src/same-dir.test.ts",
+        "packages/core/src/sub/child.test.ts",
+        "packages/core/src/sub/unrelated.test.ts",
+      ]);
+      expect(
+        selectImportingTests({
+          root: temp,
+          changedSourceFiles: ["packages/core/src/index.ts"],
+          candidateTestFiles: barrelCandidates,
+          aliases: [],
+        }),
+      ).toEqual(["packages/core/src/same-dir.test.ts", "packages/core/src/sub/child.test.ts"]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
   });
 
   // CC-N9-02: argv chunking, `--` terminator, safe leading-dash paths, and -t pattern chunking.
@@ -558,6 +707,17 @@ function launcherFixture() {
   write(".gitignore", "node_modules/\nrecords/\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write("package.json", JSON.stringify({ type: "module" }));
+  write(
+    "vite.config.ts",
+    `export default {
+      lint: {
+        ignorePatterns: [],
+        plugins: ["eslint", "typescript"],
+        rules: { "n9code/require-suppression-reason": "error" },
+        options: { typeCheck: true },
+      },
+    };\n`,
+  );
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   write("packages/web/package.json", JSON.stringify({ name: "@n9tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
@@ -594,12 +754,19 @@ function launcherFixture() {
         const outPath = outArg.slice('--outputFile.json='.length);
         const testFiles = args.slice(2).filter((arg) => !arg.startsWith('-'));
         const zeroTarget = process.env.ZERO_TEST_FILE || '';
+        const skippedOnlyTarget = process.env.SKIPPED_ONLY_TEST_FILE || '';
         const testResults = testFiles.map((file) => {
           const norm = file.replace(/^\\.\\//, '');
           const isZero = zeroTarget && norm === zeroTarget;
+          const isSkippedOnly = skippedOnlyTarget && norm === skippedOnlyTarget;
           return {
             name: path.resolve(process.cwd(), norm),
-            assertionResults: isZero ? [] : [{ status: 'passed', title: 'fixture case' }],
+            status: isSkippedOnly ? 'skipped' : 'passed',
+            assertionResults: isZero
+              ? []
+              : isSkippedOnly
+                ? [{ status: 'skipped', title: 'unmatched filter case' }]
+                : [{ status: 'passed', title: 'fixture case' }],
           };
         });
         const total = testResults.reduce((sum, entry) => sum + entry.assertionResults.length, 0);
@@ -945,8 +1112,169 @@ it.live("executes CLI when invoked through a symlink (import.meta.main)", () =>
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(result.stdout).toContain("check-changed");
       expect(result.stdout).toContain("--concurrency");
+      expect(result.stdout).toContain("--base");
+      expect(result.stdout).toContain("--no-cache");
     } finally {
       NodeFS.rmSync(linkDir, { recursive: true, force: true });
     }
   }),
 );
+
+// R2-A1 + R2-B1 + CLI flags: --base, --no-cache, color.*=always, and verified React Compiler chunks.
+it("supports --base and --no-cache, resists git color.*=always, and verifies React Compiler Vitest chunks", () => {
+  using project = launcherFixture();
+  project.write("packages/example/src/mod.ts", "export const mod = 1;\n");
+  project.write(
+    "packages/example/tests/consumer.test.ts",
+    'import { mod } from "../src/mod";\nexport const v = mod;\n',
+  );
+  project.write("apps/web/src/reactCompilerCoverage.test.ts", "export const cov = 1;\n");
+  project.write("apps/web/src/Widget.tsx", "export const Widget = () => null;\n");
+  project.git("add", ".");
+  project.git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=",
+    "commit",
+    "-m",
+    "add mod and web widget",
+  );
+
+  // Configure git color.*=always in a global config file so git diff/grep would emit ANSI if unguarded.
+  const colorConfig = NodePath.join(project.root, ".color.gitconfig");
+  NodeFS.writeFileSync(colorConfig, "[color]\n\tui = always\n\tdiff = always\n\tgrep = always\n");
+
+  project.write("packages/example/src/mod.ts", "export const mod = 2;\n");
+  project.write("apps/web/src/Widget.tsx", "export const Widget = () => 1;\n");
+
+  // Run with --base HEAD --no-cache under color.*=always.
+  const withBase = NodeChildProcess.spawnSync(
+    process.execPath,
+    ["scripts/check-changed.ts", "--base", "HEAD", "--no-cache"],
+    {
+      cwd: project.root,
+      encoding: "utf8",
+      env: {
+        ...env,
+        GIT_CONFIG_GLOBAL: colorConfig,
+        TEMP: NodeOS.tmpdir(),
+        RECORDS: NodePath.join(project.root, "records"),
+      },
+    },
+  );
+  expect(withBase.status, withBase.stdout + withBase.stderr).toBe(0);
+  expect(withBase.stdout).toContain("cache: bypassed (--no-cache)");
+  expect(
+    NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
+  ).toBe(false);
+
+  const calls = project.calls();
+  // git grep under color.grep=always still selected the cross-directory importer test.
+  expect(
+    calls.some(
+      ({ args }) => args[0] === "test" && args.includes("packages/example/tests/consumer.test.ts"),
+    ),
+  ).toBe(true);
+  // React Compiler chunk ran with --reporter=json and --outputFile.json=... (verified via runVerifiedVitest).
+  expect(
+    calls.some(
+      ({ args }) =>
+        args[0] === "test" &&
+        args.includes("apps/web/src/reactCompilerCoverage.test.ts") &&
+        args.includes("--reporter=json") &&
+        args.some((arg) => arg.startsWith("-t=")),
+    ),
+  ).toBe(true);
+
+  // If React Compiler -t filter matches 0 executed tests (all skipped), check:changed MUST fail!
+  const skippedCompiler = NodeChildProcess.spawnSync(
+    process.execPath,
+    ["scripts/check-changed.ts", "--base", "HEAD", "--no-cache"],
+    {
+      cwd: project.root,
+      encoding: "utf8",
+      env: {
+        ...env,
+        GIT_CONFIG_GLOBAL: colorConfig,
+        TEMP: NodeOS.tmpdir(),
+        RECORDS: NodePath.join(project.root, "records"),
+        SKIPPED_ONLY_TEST_FILE: "apps/web/src/reactCompilerCoverage.test.ts",
+      },
+    },
+  );
+  expect(skippedCompiler.status, skippedCompiler.stdout + skippedCompiler.stderr).toBe(1);
+  expect(skippedCompiler.stdout).toContain(
+    "executed 0 assertions (all 1 skipped/pending/todo): apps/web/src/reactCompilerCoverage.test.ts",
+  );
+
+  // Passing both positional ref and --base fails with a clear argument error.
+  const conflict = NodeChildProcess.spawnSync(
+    process.execPath,
+    ["scripts/check-changed.ts", "--base", "HEAD", "HEAD"],
+    {
+      cwd: project.root,
+      encoding: "utf8",
+      env: {
+        ...env,
+        TEMP: NodeOS.tmpdir(),
+        RECORDS: NodePath.join(project.root, "records"),
+      },
+    },
+  );
+  expect(conflict.status).toBe(1);
+  expect(conflict.stderr).toContain("not both");
+});
+
+// R2-B3: apps/marketing-only changes scope vp check to apps/marketing instead of falling back to all 49 packages.
+it("scopes vp check to apps/marketing when only apps/marketing files change", () => {
+  using project = launcherFixture();
+  project.write("pnpm-workspace.yaml", "packages:\n  - packages/*\n  - apps/*\n");
+  project.write("apps/marketing/package.json", JSON.stringify({ name: "@n9tools/marketing" }));
+  project.write(
+    "apps/marketing/tsconfig.json",
+    JSON.stringify({ extends: "astro/tsconfigs/strict", include: ["src"] }),
+  );
+  project.write("apps/marketing/src/pages/index.astro", "---\n---\n<h1>Hi</h1>\n");
+  project.git("add", ".");
+  project.git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=",
+    "commit",
+    "-m",
+    "add marketing app",
+  );
+
+  project.write("apps/marketing/src/pages/index.astro", "---\n---\n<h1>Hello</h1>\n");
+  const res = project.run("", ["--no-cache"]);
+  expect(res.status, res.stdout + res.stderr).toBe(0);
+
+  const calls = project.calls();
+  const checkCall = calls.find(({ args }) => args[0] === "exec");
+  expect(checkCall?.args).toEqual([
+    "exec",
+    "effect-tsgo",
+    "vp",
+    "check",
+    "--no-fmt",
+    "--no-error-on-unmatched-pattern",
+    "--",
+    "apps/marketing",
+  ]);
+  expect(
+    calls.some(
+      ({ args }) =>
+        args[0] === "run" && args.includes("@n9tools/marketing") && args.includes("typecheck"),
+    ),
+  ).toBe(true);
+});

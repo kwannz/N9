@@ -66,12 +66,20 @@ if (files.length === 0) {
 console.log(
   `Cached tests: ${files.length} files, ${groupSize} per task, concurrency ${concurrency}`,
 );
+// Tests that spawn nested `vp run` to assert cache hits cannot be wrapped by an outer cached task's fspy tracer.
+const ALWAYS_UNCACHED_TESTS = ["scripts/lib/cached-tests.test.ts"];
+
 const run = NodeCrypto.randomBytes(16).toString("hex");
 const request = createCachedTestRunEnv({
   run,
   files,
   groupSize,
-  uncached: values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
+  uncached: [
+    ...new Set([
+      ...ALWAYS_UNCACHED_TESTS,
+      ...values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
+    ]),
+  ],
 });
 try {
   const started = performance.now();

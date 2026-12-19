@@ -5,6 +5,18 @@ import * as NodePath from "node:path";
 export const CODE_FILE_PATTERN = /\.(?:[cm]?[jt]sx?|astro)$/;
 export const TEST_FILE_PATTERN = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
 
+export const GIT_SAFE_ARGS = [
+  "--no-pager",
+  "-c",
+  "core.quotePath=false",
+  "-c",
+  "color.ui=false",
+  "-c",
+  "color.diff=false",
+  "-c",
+  "color.grep=false",
+] as const;
+
 export const DEFAULT_MAX_ARGV_BYTES = 24_000;
 export const DEFAULT_MAX_ARGV_ITEMS = 250;
 
@@ -550,6 +562,7 @@ export function resolveTypecheckPlan(input: {
   const astroDirs = new Set(surface.projects.filter((p) => p.isAstro).map((p) => p.dir));
   const nonAstroPackageDirs = packages.map((pkg) => pkg.dir).filter((dir) => !astroDirs.has(dir));
   const matchedNonAstroDirs = [...matchedDirs].filter((dir) => !astroDirs.has(dir)).sort();
+  const matchedAstroDirs = [...matchedDirs].filter((dir) => astroDirs.has(dir)).sort();
 
   if (nonAstroPackageDirs.length > 0 && nonAstroPackageDirs.every((dir) => matchedDirs.has(dir))) {
     runWorkspaceWide = true;
@@ -565,7 +578,7 @@ export function resolveTypecheckPlan(input: {
 
   const checkPaths = runWorkspaceWide
     ? []
-    : [...new Set([...matchedNonAstroDirs, ...standaloneCode])].sort();
+    : [...new Set([...matchedNonAstroDirs, ...matchedAstroDirs, ...standaloneCode])].sort();
 
   return {
     runWorkspaceWide,
@@ -651,11 +664,91 @@ export function extractViteAliases(root: string, viteConfigRelPath: string): Arr
   return rules;
 }
 
+const extractExportTargetStrings = (value: unknown): Array<string> => {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(extractExportTargetStrings);
+  if (value !== null && typeof value === "object") {
+    return Object.values(value).flatMap(extractExportTargetStrings);
+  }
+  return [];
+};
+
+export function extractWorkspacePackageExportAliases(
+  root: string,
+  workspaceDirs: ReadonlyArray<string>,
+): Array<PathAliasRule> {
+  const rules: Array<PathAliasRule> = [];
+  for (const dir of workspaceDirs) {
+    const absDir = NodePath.join(root, dir);
+    const manifestPath = NodePath.join(absDir, "package.json");
+    if (!NodeFS.existsSync(manifestPath)) continue;
+    const manifest = parseJsoncObject(NodeFS.readFileSync(manifestPath, "utf8"));
+    if (!manifest || typeof manifest.name !== "string" || manifest.name.length === 0) continue;
+    const pkgName = manifest.name;
+    const sourceRel = normalizeRepoPath(NodePath.posix.join(dir, "package.json"));
+
+    const addTarget = (subpath: string, rawTarget: string) => {
+      if (!rawTarget.startsWith(".")) return;
+      if (subpath.endsWith("/*") && rawTarget.endsWith("/*")) {
+        const prefixSuffix = subpath.slice(2, -1);
+        const resolved = resolveRelativeConfigTarget(root, absDir, rawTarget.slice(0, -1));
+        if (resolved === undefined) return;
+        rules.push({
+          prefix: `${pkgName}/${prefixSuffix}`,
+          target: `${resolved.replace(/\/$/, "")}/`,
+          exact: false,
+          source: sourceRel,
+        });
+        return;
+      }
+      if (subpath.includes("*") || rawTarget.includes("*")) return;
+      const specifier = subpath === "." ? pkgName : `${pkgName}/${subpath.replace(/^\.\//, "")}`;
+      const resolved = resolveRelativeConfigTarget(root, absDir, rawTarget);
+      if (resolved === undefined) return;
+      rules.push({
+        prefix: specifier,
+        target: resolved,
+        exact: true,
+        source: sourceRel,
+      });
+    };
+
+    const rawExports = manifest.exports;
+    if (typeof rawExports === "string") {
+      addTarget(".", rawExports);
+    } else if (
+      rawExports !== null &&
+      typeof rawExports === "object" &&
+      !Array.isArray(rawExports)
+    ) {
+      const entries = Object.entries(rawExports as Record<string, unknown>);
+      const hasSubpathKeys = entries.some(([key]) => key.startsWith("."));
+      if (!hasSubpathKeys) {
+        for (const target of extractExportTargetStrings(rawExports)) {
+          addTarget(".", target);
+        }
+      } else {
+        for (const [subpath, value] of entries) {
+          if (!subpath.startsWith(".")) continue;
+          for (const target of extractExportTargetStrings(value)) {
+            addTarget(subpath, target);
+          }
+        }
+      }
+    } else if (typeof manifest.main === "string" && CODE_FILE_PATTERN.test(manifest.main)) {
+      const mainTarget = manifest.main.startsWith(".") ? manifest.main : `./${manifest.main}`;
+      addTarget(".", mainTarget);
+    }
+  }
+  return rules;
+}
+
 export function loadDynamicAliases(root: string, surface: TypecheckSurface): Array<PathAliasRule> {
   const rawRules: Array<PathAliasRule> = [];
   for (const project of surface.projects) {
     rawRules.push(...project.pathAliases);
   }
+  rawRules.push(...extractWorkspacePackageExportAliases(root, surface.workspaceDirs));
 
   const viteConfigs: Array<string> = [];
   for (const ext of ["ts", "mts", "js", "mjs"]) {
@@ -681,29 +774,90 @@ export function loadDynamicAliases(root: string, surface: TypecheckSurface): Arr
   return deduped;
 }
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "case",
+  "in",
+  "instanceof",
+  "typeof",
+  "void",
+  "delete",
+  "new",
+  "yield",
+  "await",
+  "of",
+  "else",
+  "do",
+]);
+
+const REGEX_PRECEDING_PUNCT_RE = /[=(:,[!&|?{};+\-*/%^~<>]/u;
+
+const tryScanRegexLiteral = (source: string, start: number): number => {
+  if (start > 0 && source[start - 1] === "<") return -1;
+  let i = start + 1;
+  let inCharClass = false;
+  let escaped = false;
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === "\n" || ch === "\r") return -1;
+    if (escaped) {
+      escaped = false;
+    } else if (ch === "\\") {
+      escaped = true;
+    } else if (ch === "[") {
+      inCharClass = true;
+    } else if (ch === "]") {
+      inCharClass = false;
+    } else if (ch === "/" && !inCharClass) {
+      i += 1;
+      while (i < source.length && /[a-z]/iu.test(source[i]!)) i += 1;
+      return i;
+    }
+    i += 1;
+  }
+  return -1;
+};
+
 const stripJsComments = (source: string): string => {
   let out = "";
   let i = 0;
-  let quote: "'" | '"' | "`" | null = null;
-  let escaped = false;
+  let mode: "code" | "template" = "code";
+  const templateBraceDepths: Array<number> = [];
+  let canStartRegex = true;
 
   while (i < source.length) {
+    if (mode === "template") {
+      const ch = source[i]!;
+      const next = source[i + 1];
+      if (ch === "\\") {
+        out += source.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        out += ch;
+        i += 1;
+        mode = "code";
+        canStartRegex = false;
+        continue;
+      }
+      if (ch === "$" && next === "{") {
+        out += "${";
+        i += 2;
+        templateBraceDepths.push(0);
+        mode = "code";
+        canStartRegex = true;
+        continue;
+      }
+      out += ch;
+      i += 1;
+      continue;
+    }
+
     const ch = source[i]!;
     const next = source[i + 1];
-    if (quote !== null) {
-      out += ch;
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === quote) quote = null;
-      i += 1;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
-      out += ch;
-      i += 1;
-      continue;
-    }
+
     if (ch === "/" && next === "/") {
       i += 2;
       while (i < source.length && source[i] !== "\n") i += 1;
@@ -711,10 +865,91 @@ const stripJsComments = (source: string): string => {
     }
     if (ch === "/" && next === "*") {
       i += 2;
-      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
-      i += 2;
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n";
+        i += 1;
+      }
+      i = Math.min(source.length, i + 2);
       out += " ";
       continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < source.length) {
+        const cur = source[i]!;
+        out += cur;
+        i += 1;
+        if (cur === "\\" && i < source.length) {
+          out += source[i]!;
+          i += 1;
+          continue;
+        }
+        if (cur === quote || cur === "\n") break;
+      }
+      canStartRegex = false;
+      continue;
+    }
+    if (ch === "`") {
+      out += ch;
+      i += 1;
+      mode = "template";
+      continue;
+    }
+    // Skip regex literals so quotes inside `/["]/g` never desynchronize comment stripping.
+    if (ch === "/" && canStartRegex) {
+      const regexEnd = tryScanRegexLiteral(source, i);
+      if (regexEnd > 0) {
+        out += " /_/ ";
+        i = regexEnd;
+        canStartRegex = false;
+        continue;
+      }
+    }
+    if (ch === "{") {
+      if (templateBraceDepths.length > 0) {
+        templateBraceDepths[templateBraceDepths.length - 1] =
+          templateBraceDepths[templateBraceDepths.length - 1]! + 1;
+      }
+      out += ch;
+      i += 1;
+      canStartRegex = true;
+      continue;
+    }
+    if (ch === "}") {
+      if (templateBraceDepths.length > 0) {
+        const top = templateBraceDepths[templateBraceDepths.length - 1]!;
+        if (top === 0) {
+          templateBraceDepths.pop();
+          out += ch;
+          i += 1;
+          mode = "template";
+          continue;
+        }
+        templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
+      }
+      out += ch;
+      i += 1;
+      canStartRegex = true;
+      continue;
+    }
+    if (/[A-Za-z_$]/u.test(ch)) {
+      const start = i;
+      while (i < source.length && /[A-Za-z0-9_$]/u.test(source[i]!)) i += 1;
+      const word = source.slice(start, i);
+      out += word;
+      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+      continue;
+    }
+    if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+      out += ch + next;
+      i += 2;
+      canStartRegex = false;
+      continue;
+    }
+    if (!/\s/u.test(ch)) {
+      canStartRegex = REGEX_PRECEDING_PUNCT_RE.test(ch);
     }
     out += ch;
     i += 1;
@@ -722,19 +957,82 @@ const stripJsComments = (source: string): string => {
   return out;
 };
 
+const extractViHelperSpecifiers = (cleaned: string): Array<string> => {
+  const results: Array<string> = [];
+  const callStartRe = /\bvi\.(?:mock|doMock|importActual|importMock)\b/gu;
+  for (const match of cleaned.matchAll(callStartRe)) {
+    let i = match.index + match[0].length;
+    while (i < cleaned.length && /\s/u.test(cleaned[i]!)) i += 1;
+
+    // Skip optional balanced TypeScript generic type arguments such as `vi.importActual<Record<string, unknown>>(...)`.
+    if (cleaned[i] === "<") {
+      let depth = 1;
+      i += 1;
+      while (i < cleaned.length && depth > 0) {
+        const ch = cleaned[i]!;
+        if (ch === "'" || ch === '"' || ch === "`") {
+          const quote = ch;
+          i += 1;
+          while (i < cleaned.length) {
+            const cur = cleaned[i]!;
+            i += 1;
+            if (cur === "\\" && i < cleaned.length) {
+              i += 1;
+              continue;
+            }
+            if (cur === quote) break;
+          }
+          continue;
+        }
+        if (ch === "=" && cleaned[i + 1] === ">") {
+          i += 2;
+          continue;
+        }
+        if (ch === "<") depth += 1;
+        else if (ch === ">") depth -= 1;
+        i += 1;
+      }
+      while (i < cleaned.length && /\s/u.test(cleaned[i]!)) i += 1;
+    }
+
+    if (cleaned[i] !== "(") continue;
+    i += 1;
+    while (i < cleaned.length && /\s/u.test(cleaned[i]!)) i += 1;
+    const quote = cleaned[i];
+    if (quote !== '"' && quote !== "'") continue;
+    i += 1;
+    const specStart = i;
+    while (i < cleaned.length && cleaned[i] !== quote && cleaned[i] !== "\n") {
+      i += 1;
+    }
+    if (cleaned[i] === quote && i > specStart) {
+      results.push(cleaned.slice(specStart, i));
+    }
+  }
+  return results;
+};
+
 export function extractModuleSpecifiers(sourceText: string): Array<string> {
   const cleaned = stripJsComments(sourceText);
   const specifiers = new Set<string>();
   const patterns = [
-    /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"'\n]+)["']/gu,
-    /\bimport\s*\(\s*["']([^"'\n]+)["']\s*\)/gu,
-    /\bvi\.(?:mock|doMock|importActual|importMock)\s*\(\s*["']([^"'\n]+)["']/gu,
+    // Side-effect imports: `import "./side-effect";`
+    /\bimport\s+["']([^"'\n]+)["']/gu,
+    // Static imports with a binding clause (never crosses statement boundaries).
+    /\bimport\s+(?:type\s+)?(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\}|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\}))?)\s+from\s+["']([^"'\n]+)["']/gu,
+    // Re-exports only (`export * [as ns] from` / `export { ... } from`); ignores `export const/function`.
+    /\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s+from\s+["']([^"'\n]+)["']/gu,
+    // Dynamic imports, including optional second argument for import attributes (`{ with: ... }`).
+    /\bimport\s*\(\s*["']([^"'\n]+)["']\s*(?:,|\))/gu,
     /\brequire\s*\(\s*["']([^"'\n]+)["']\s*\)/gu,
   ];
   for (const pattern of patterns) {
     for (const match of cleaned.matchAll(pattern)) {
       if (match[1]) specifiers.add(match[1]);
     }
+  }
+  for (const spec of extractViHelperSpecifiers(cleaned)) {
+    specifiers.add(spec);
   }
   return [...specifiers];
 }
@@ -743,7 +1041,14 @@ const TS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".c
 
 const expandExtensionCandidates = (repoBasePath: string): Array<string> => {
   const normalized = normalizeRepoPath(repoBasePath).replace(/^\.\//, "");
-  const candidates = new Set<string>([normalized]);
+  const candidates = new Set<string>();
+  if (normalized === ".") {
+    for (const suffix of TS_EXTENSIONS) {
+      candidates.add(`index${suffix}`);
+    }
+    return [...candidates];
+  }
+  candidates.add(normalized);
   const ext = NodePath.posix.extname(normalized);
   if (ext === ".js") {
     const stem = normalized.slice(0, -3);
@@ -774,7 +1079,12 @@ export function resolveSpecifierCandidates(
   const cleanSpec = specifier.split(/[?#]/, 1)[0] ?? specifier;
   const importerNorm = normalizeRepoPath(importerFile);
 
-  if (cleanSpec.startsWith("./") || cleanSpec.startsWith("../") || cleanSpec === ".") {
+  if (
+    cleanSpec.startsWith("./") ||
+    cleanSpec.startsWith("../") ||
+    cleanSpec === "." ||
+    cleanSpec === ".."
+  ) {
     const resolved = NodePath.posix.normalize(
       NodePath.posix.join(NodePath.posix.dirname(importerNorm), cleanSpec),
     );
@@ -797,7 +1107,10 @@ export function resolveSpecifierCandidates(
   return [...results];
 }
 
-export function sourceSearchTokens(changedSourceFiles: ReadonlyArray<string>): Array<string> {
+export function sourceSearchTokens(
+  changedSourceFiles: ReadonlyArray<string>,
+  aliases: ReadonlyArray<PathAliasRule> = [],
+): Array<string> {
   const tokens = new Set<string>();
   for (const rawFile of changedSourceFiles) {
     const file = normalizeRepoPath(rawFile);
@@ -808,8 +1121,75 @@ export function sourceSearchTokens(changedSourceFiles: ReadonlyArray<string>): A
       if (parent && parent !== ".") tokens.add(parent);
     }
     if (base.length > 0) tokens.add(base);
+
+    // Emit matching workspace package / alias specifiers so kebab-case or root exports are found.
+    for (const rule of aliases) {
+      if (rule.exact) {
+        if (expandExtensionCandidates(rule.target).includes(file)) {
+          tokens.add(rule.prefix);
+        }
+      } else if (file.startsWith(rule.target)) {
+        const remainder = file.slice(rule.target.length).replace(CODE_FILE_PATTERN, "");
+        if (remainder.length > 0) {
+          tokens.add(`${rule.prefix}${remainder}`);
+          if (remainder.endsWith("/index")) {
+            tokens.add(`${rule.prefix}${remainder.slice(0, -"/index".length)}`);
+          }
+        }
+      }
+    }
   }
   return [...tokens].sort();
+}
+
+const SKIP_WALK_DIRS = new Set([
+  "node_modules",
+  "dist",
+  "dist-electron",
+  ".git",
+  ".repos",
+  "android",
+  "ios",
+]);
+
+/**
+ * When a barrel `index.*` file changes, collects sibling and descendant test files under its
+ * directory so `import ... from "."` and `import ... from ".."` tests are never missed by grep pre-filtering.
+ */
+export function selectBarrelCandidateTests(
+  root: string,
+  changedSourceFiles: ReadonlyArray<string>,
+): Array<string> {
+  const barrelDirs = new Set<string>();
+  for (const rawFile of changedSourceFiles) {
+    const file = normalizeRepoPath(rawFile);
+    if (!CODE_FILE_PATTERN.test(file) || TEST_FILE_PATTERN.test(file)) continue;
+    const stem = NodePath.posix.basename(file).replace(CODE_FILE_PATTERN, "");
+    if (stem === "index") {
+      barrelDirs.add(NodePath.posix.dirname(file));
+    }
+  }
+  if (barrelDirs.size === 0) return [];
+
+  const found = new Set<string>();
+  const walk = (relDir: string) => {
+    const absDir = relDir === "." ? root : NodePath.join(root, relDir);
+    if (!NodeFS.existsSync(absDir)) return;
+    for (const entry of NodeFS.readdirSync(absDir, { withFileTypes: true })) {
+      const childRel = relDir === "." ? entry.name : `${relDir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (SKIP_WALK_DIRS.has(entry.name)) continue;
+        walk(childRel);
+      } else if (entry.isFile() && TEST_FILE_PATTERN.test(entry.name)) {
+        found.add(normalizeRepoPath(childRel));
+      }
+    }
+  };
+
+  for (const dir of [...barrelDirs].sort()) {
+    walk(dir);
+  }
+  return [...found].sort();
 }
 
 /**
@@ -936,19 +1316,48 @@ export function verifyVitestJsonReport(
     // Ignore when root does not exist in unit tests using synthetic paths.
   }
 
-  const assertionCountByFile = new Map<string, number>();
+  const totalAssertionCountByFile = new Map<string, number>();
+  const executedAssertionCountByFile = new Map<string, number>();
+  const failedFiles = new Set<string>();
   for (const item of rawResults) {
     if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
     const entry = item as Record<string, unknown>;
     if (typeof entry.name !== "string") continue;
     const rel = toRepoRelFromAnyRoot(entry.name, roots);
-    const assertions = Array.isArray(entry.assertionResults) ? entry.assertionResults.length : 0;
-    assertionCountByFile.set(rel, (assertionCountByFile.get(rel) ?? 0) + assertions);
+    if (entry.status === "failed") {
+      failedFiles.add(rel);
+    }
+    const rawAssertions = Array.isArray(entry.assertionResults) ? entry.assertionResults : [];
+    let executedCount = 0;
+    for (const rawAssertion of rawAssertions) {
+      if (
+        rawAssertion === null ||
+        typeof rawAssertion !== "object" ||
+        Array.isArray(rawAssertion)
+      ) {
+        continue;
+      }
+      const status = (rawAssertion as Record<string, unknown>).status;
+      if (status === "passed" || status === "failed") {
+        executedCount += 1;
+      }
+    }
+    totalAssertionCountByFile.set(
+      rel,
+      (totalAssertionCountByFile.get(rel) ?? 0) + rawAssertions.length,
+    );
+    executedAssertionCountByFile.set(
+      rel,
+      (executedAssertionCountByFile.get(rel) ?? 0) + executedCount,
+    );
   }
 
   const errors: Array<string> = [];
   if (!success || numFailedTests > 0) {
     errors.push(`Vitest reported failure (success=${String(success)}, failed=${numFailedTests}).`);
+  }
+  for (const failedFile of [...failedFiles].sort()) {
+    errors.push(`Vitest reported suite failure for ${failedFile}`);
   }
   if (expectedFiles.length > 0 && totalTests <= 0) {
     errors.push(
@@ -957,11 +1366,16 @@ export function verifyVitestJsonReport(
   }
 
   for (const expected of expectedFiles.map(normalizeRepoPath)) {
-    const count = assertionCountByFile.get(expected);
-    if (count === undefined) {
+    const totalCount = totalAssertionCountByFile.get(expected);
+    const executedCount = executedAssertionCountByFile.get(expected) ?? 0;
+    if (totalCount === undefined) {
       errors.push(`Selected test file was not executed by Vitest: ${expected}`);
-    } else if (count === 0) {
+    } else if (totalCount === 0) {
       errors.push(`Selected test file executed 0 test cases: ${expected}`);
+    } else if (executedCount === 0) {
+      errors.push(
+        `Selected test file executed 0 assertions (all ${totalCount} skipped/pending/todo): ${expected}`,
+      );
     }
   }
 
@@ -969,6 +1383,6 @@ export function verifyVitestJsonReport(
     ok: errors.length === 0,
     errors,
     totalTests,
-    executedFiles: [...assertionCountByFile.keys()].sort(),
+    executedFiles: [...totalAssertionCountByFile.keys()].sort(),
   };
 }

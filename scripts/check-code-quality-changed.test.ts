@@ -9,6 +9,7 @@ import {
   deriveQualityConfig,
   evaluateChangedCodeQuality,
   extractExactMovedBlockExemptions,
+  isBinaryUnifiedDiff,
   matchesIgnorePatterns,
   parseUnifiedDiffHunks,
   type DiffHunk,
@@ -397,6 +398,390 @@ describe("check:code-quality:changed", () => {
       );
       expect(movedExact.status, movedExact.stdout + movedExact.stderr).toBe(0);
       expect(movedExact.stdout).toContain("1 exact moved block(s) exempted");
+
+      // --base flag works identically to positional ref, and passing both fails clearly.
+      const withBaseFlag = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-code-quality-changed.ts", "--base", "HEAD"],
+        { cwd: temp, encoding: "utf8", env: gitEnv },
+      );
+      expect(withBaseFlag.status, withBaseFlag.stdout + withBaseFlag.stderr).toBe(0);
+      expect(withBaseFlag.stdout).toContain("check:code-quality:changed: ok");
+
+      const bothRefs = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-code-quality-changed.ts", "--base", "HEAD", "HEAD"],
+        { cwd: temp, encoding: "utf8", env: gitEnv },
+      );
+      expect(bothRefs.status).toBe(1);
+      expect(bothRefs.stderr).toContain("not both");
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  // R2-A2: unified diff hunk stepping must not truncate on `+++ ` / `--- ` source lines.
+  it("steps unified diff hunks by line counts so +++ and --- source lines never truncate hunks", () => {
+    const diff = [
+      "diff --git a/src/tricky.ts b/src/tricky.ts",
+      "index 1111111..2222222 100644",
+      "--- a/src/tricky.ts",
+      "+++ b/src/tricky.ts",
+      "@@ -1,1 +1,5 @@",
+      "--- old sql comment",
+      "+++ count;",
+      "+const note = `",
+      "+++ section",
+      "+`;",
+      "+// @ts-ignore",
+      "@@ -10 +14,2 @@",
+      "-const a = 1;",
+      "+const bad: any = 1;",
+      "+export { bad };",
+    ].join("\n");
+
+    const hunks = parseUnifiedDiffHunks(diff);
+    expect(hunks).toHaveLength(2);
+    expect(hunks[0]?.deletedLines).toEqual(["-- old sql comment"]);
+    expect(hunks[0]?.addedLines).toEqual([
+      { line: 1, text: "++ count;" },
+      { line: 2, text: "const note = `" },
+      { line: 3, text: "++ section" },
+      { line: 4, text: "`;" },
+      { line: 5, text: "// @ts-ignore" },
+    ]);
+    expect(hunks[1]?.addedLines).toEqual([
+      { line: 14, text: "const bad: any = 1;" },
+      { line: 15, text: "export { bad };" },
+    ]);
+
+    const config = deriveQualityConfig(REPO_ROOT);
+    const lines = Array.from({ length: 15 }, () => "");
+    lines[0] = "++ count;";
+    lines[1] = "const note = `";
+    lines[2] = "++ section";
+    lines[3] = "`;";
+    lines[4] = "// @ts-ignore";
+    lines[13] = "const bad: any = 1;";
+    lines[14] = "export { bad };";
+    const result = evaluateChangedCodeQuality({
+      fileHunks: new Map([["src/tricky.ts", hunks]]),
+      fileContents: new Map([["src/tricky.ts", lines.join("\n")]]),
+      config,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "5:banned-suppression-directive",
+      "14:explicit-any",
+    ]);
+  });
+
+  // R2-A3: stateful lexer catches multi-line block comments, multi-comment lines, blank-line drift, explicit-any, and plugin aliases.
+  it("catches multi-line block comment directives, multi-comment lines, and strict explaining-comment rules", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const lines = [
+      "/*",
+      " * @ts-ignore",
+      " * oxlint-disable",
+      " * @effect-diagnostics floatingEffect:off",
+      " * biome-ignore lint/suspicious/noExplicitAny: nope",
+      " * oxfmt-ignore",
+      " */",
+      "/* @ts-expect-error ok */ /* @ts-ignore */",
+      "/* oxlint-disable-next-line eslint/no-unused-vars -- ok */ /* oxlint-disable */",
+      "/* oxlint-disable-next-line eslint/no-unused-vars */ // -- fake reason in second comment",
+      "// explanation separated by blank line",
+      "",
+      "// oxlint-disable-next-line eslint/no-unused-vars",
+      "const a = 1;",
+      "//",
+      "// @ts-expect-error",
+      "const b = 2;",
+      "// immediately adjacent explanation",
+      "// @ts-expect-error",
+      "const c = 3;",
+      "// oxlint-disable-next-line @typescript-eslint/no-explicit-any -- valid alias",
+      "const allowedAlias: any = 4;",
+      "export { a, b, c, allowedAlias };",
+    ];
+    const result = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/comments.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/comments.ts", lines.join("\n")]]),
+      config,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "2:banned-suppression-directive",
+      "3:blanket-suppression-directive",
+      "3:unreasoned-suppression-directive",
+      "4:banned-suppression-directive",
+      "5:banned-suppression-directive",
+      "6:unreasoned-suppression-directive",
+      "8:banned-suppression-directive",
+      "9:blanket-suppression-directive",
+      "9:unreasoned-suppression-directive",
+      "10:unreasoned-suppression-directive",
+      "13:unreasoned-suppression-directive",
+      "16:unreasoned-suppression-directive",
+    ]);
+  });
+
+  // R2-A3: expanded explicit-any coverage, regex/template precision, and rule-specific suppression only.
+  it("flags expanded explicit-any forms, ignores regex/template text, and requires explicit no-explicit-any suppression", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const lines = [
+      "export type BadRec = Record<string, any>;",
+      "export type BadPromise = Promise<any | null>;",
+      "export type BadAlias = any;",
+      "export const badArr: any[] = [];",
+      "export const badInterp = `${badArr as any}`;",
+      "// oxlint-disable-next-line eslint/no-unused-vars -- unrelated rule must not exempt any",
+      "export const stillBad: any = 1;",
+      "export function returnsRegex() { return /as any/; }",
+      "export const multiLineTemplate = `",
+      "const fake: any = 1;",
+      "Record<string, any>",
+      "`;",
+      "// oxlint-disable-next-line typescript/no-explicit-any -- justified",
+      "export const justified: Record<string, any> = {};",
+    ];
+    const result = evaluateChangedCodeQuality({
+      fileHunks: new Map([
+        [
+          "src/any-cases.ts",
+          [
+            {
+              deletedLines: [],
+              addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+            },
+          ],
+        ],
+      ]),
+      fileContents: new Map([["src/any-cases.ts", lines.join("\n")]]),
+      config,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((v) => `${v.line}:${v.rule}`)).toEqual([
+      "1:explicit-any",
+      "2:explicit-any",
+      "3:explicit-any",
+      "4:explicit-any",
+      "5:explicit-any",
+      "7:explicit-any",
+    ]);
+  });
+
+  // R2-A4: deriveQualityConfig fails closed on missing/broken vite.config.ts and strips comments + handles array severities.
+  it("fails closed when vite.config.ts is missing, broken, or has no active plugins, and ignores commented lint blocks", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r2a4-config-"));
+    try {
+      // Missing vite.config.ts -> throw.
+      expect(() => deriveQualityConfig(temp)).toThrow(/missing vite\.config\.ts/i);
+
+      // Broken / missing lint block -> throw.
+      NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), "export default { fmt: {} };\n");
+      expect(() => deriveQualityConfig(temp)).toThrow(/lint/i);
+
+      // Empty plugins -> throw.
+      NodeFS.writeFileSync(
+        NodePath.join(temp, "vite.config.ts"),
+        "export default { lint: { plugins: [], rules: {} } };\n",
+      );
+      expect(() => deriveQualityConfig(temp)).toThrow(/0 active lint plugins/i);
+
+      // Earlier comment `lint: {` and array severity `["error", ...]` -> parsed cleanly.
+      NodeFS.writeFileSync(
+        NodePath.join(temp, "vite.config.ts"),
+        `// lint: { plugins: ["decoy"], options: { typeCheck: false } }
+        const fake = "lint: { plugins: ['stringDecoy'] }";
+        export default {
+          lint: {
+            plugins: ["eslint", "typescript"],
+            rules: {
+              // "n9code/require-suppression-reason": "off",
+              "n9code/require-suppression-reason": ["error", { strict: true }],
+            },
+            options: { typeCheck: true },
+          },
+        };`,
+      );
+      const parsed = deriveQualityConfig(temp);
+      expect(parsed.activePlugins).toEqual(["eslint", "n9code", "typescript"]);
+      expect(parsed.requireSuppressionReason).toBe(true);
+      expect(parsed.typeCheckEnabled).toBe(true);
+      expect(parsed.bannedDirectives).toContain("@ts-ignore");
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  // R2-A5 + R2-A1: ignored/test moved-block laundering blocked, CRLF/LF not exact move, missing fileContents & binary diff fail closed.
+  it("blocks ignored/test moved-block laundering, preserves CR differences, and fails closed on missing content or binary diffs", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+
+    // 1. Deleted block in ignored generated file must not exempt production file.
+    const ignoredLaunder = evaluateChangedCodeQuality({
+      fileHunks: new Map<string, Array<DiffHunk>>([
+        ["packages/foo/bar.generated.ts", [{ deletedLines: ["// @ts-ignore"], addedLines: [] }]],
+        [
+          "packages/foo/prod.ts",
+          [{ deletedLines: [], addedLines: [{ line: 1, text: "// @ts-ignore" }] }],
+        ],
+      ]),
+      fileContents: new Map([["packages/foo/prod.ts", "// @ts-ignore\n"]]),
+      config,
+    });
+    expect(ignoredLaunder.ok).toBe(false);
+    expect(ignoredLaunder.violations.map((v) => v.rule)).toEqual(["banned-suppression-directive"]);
+
+    // 2. Deleted block in test file must not exempt explicit-any in non-test production file.
+    const testLaunder = evaluateChangedCodeQuality({
+      fileHunks: new Map<string, Array<DiffHunk>>([
+        [
+          "src/helper.test.ts",
+          [{ deletedLines: ["export const leaked: any = 1;"], addedLines: [] }],
+        ],
+        [
+          "src/prod.ts",
+          [{ deletedLines: [], addedLines: [{ line: 1, text: "export const leaked: any = 1;" }] }],
+        ],
+      ]),
+      fileContents: new Map([["src/prod.ts", "export const leaked: any = 1;\n"]]),
+      config,
+    });
+    expect(testLaunder.ok).toBe(false);
+    expect(testLaunder.violations.map((v) => v.rule)).toEqual(["explicit-any"]);
+
+    // 3. CRLF vs LF conversion is not an exact moved block.
+    const crlfDiff = [
+      "diff --git a/src/crlf.ts b/src/crlf.ts",
+      "--- a/src/crlf.ts",
+      "+++ b/src/crlf.ts",
+      "@@ -1,1 +1,1 @@",
+      "-// @ts-ignore",
+      "+// @ts-ignore\r",
+    ].join("\n");
+    const crlfHunks = parseUnifiedDiffHunks(crlfDiff);
+    const crlfResult = evaluateChangedCodeQuality({
+      fileHunks: new Map([["src/crlf.ts", crlfHunks]]),
+      fileContents: new Map([["src/crlf.ts", "// @ts-ignore\r\n"]]),
+      config,
+    });
+    expect(crlfResult.ok).toBe(false);
+    expect(crlfResult.exactMovedBlockCount).toBe(0);
+    expect(crlfResult.violations.map((v) => v.rule)).toEqual(["banned-suppression-directive"]);
+
+    // 4. Missing fileContents with added lines fails closed; pure deletion passes.
+    const missingContent = evaluateChangedCodeQuality({
+      fileHunks: new Map<string, Array<DiffHunk>>([
+        ["src/deleted-only.ts", [{ deletedLines: ["const x = 1;"], addedLines: [] }]],
+        [
+          "src/unreadable.ts",
+          [{ deletedLines: [], addedLines: [{ line: 3, text: "export const a = 1;" }] }],
+        ],
+      ]),
+      fileContents: new Map(),
+      config,
+    });
+    expect(missingContent.ok).toBe(false);
+    expect(missingContent.violations).toEqual([
+      expect.objectContaining({ file: "src/unreadable.ts", line: 3, rule: "missing-file-content" }),
+    ]);
+
+    // 5. Binary diff detection fails closed.
+    expect(isBinaryUnifiedDiff("Binary files a/src/bin.ts and b/src/bin.ts differ\n")).toBe(true);
+    const binaryResult = evaluateChangedCodeQuality({
+      fileHunks: new Map([["src/bin.ts", []]]),
+      fileContents: new Map(),
+      binaryFiles: new Set(["src/bin.ts"]),
+      config,
+    });
+    expect(binaryResult.ok).toBe(false);
+    expect(binaryResult.violations[0]).toMatchObject({
+      file: "src/bin.ts",
+      rule: "binary-code-file",
+    });
+  });
+
+  // R2-A1: color.ui=always / color.diff=always / color.grep=always and literal pathspecs (e.g. [a].ts) work end-to-end.
+  it("handles git color.ui/diff/grep=always, literal pathspec characters, and binary diffs end-to-end", () => {
+    const temp = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r2a1-color-")),
+    );
+    try {
+      const write = (rel: string, content: string | Buffer) => {
+        const abs = NodePath.join(temp, rel);
+        NodeFS.mkdirSync(NodePath.dirname(abs), { recursive: true });
+        NodeFS.writeFileSync(abs, content);
+      };
+      for (const file of [
+        "scripts/check-code-quality-changed.ts",
+        "scripts/check-changed-helpers.ts",
+      ]) {
+        write(file, NodeFS.readFileSync(NodePath.join(REPO_ROOT, file), "utf8"));
+      }
+      write(
+        "vite.config.ts",
+        `export default { lint: { ignorePatterns: [], plugins: ["eslint", "typescript"], rules: { "n9code/require-suppression-reason": "error" }, options: { typeCheck: true } } };`,
+      );
+      write("package.json", JSON.stringify({ type: "module" }));
+      write("src/[a].ts", "export const ok = 1;\n");
+      for (const dep of ["effect", "@effect/platform-node"]) {
+        const dest = NodePath.join(temp, "node_modules", dep);
+        NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
+        NodeFS.symlinkSync(
+          NodeFS.realpathSync(NodePath.join(import.meta.dirname, "node_modules", dep)),
+          dest,
+          "junction",
+        );
+      }
+
+      const colorConfigPath = NodePath.join(temp, ".color.gitconfig");
+      NodeFS.writeFileSync(
+        colorConfigPath,
+        "[color]\n\tui = always\n\tdiff = always\n\tgrep = always\n",
+      );
+      const colorGitEnv = {
+        ...gitEnv,
+        GIT_CONFIG_GLOBAL: colorConfigPath,
+      };
+      const git = (...args: Array<string>) =>
+        NodeChildProcess.execFileSync("git", args, { cwd: temp, stdio: "pipe", env: colorGitEnv });
+      git("init");
+      git("add", ".");
+      git("-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "commit", "-m", "base");
+
+      // Introduce a banned directive inside `[a].ts` while git color.*=always is active.
+      write("src/[a].ts", "// @ts-ignore\nexport const ok = 2;\n");
+      const flagged = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-code-quality-changed.ts", "--base", "HEAD"],
+        { cwd: temp, encoding: "utf8", env: colorGitEnv },
+      );
+      expect(flagged.status, flagged.stdout + flagged.stderr).toBe(1);
+      expect(flagged.stdout).toContain("src/[a].ts:1 [banned-suppression-directive]");
+
+      // Replace with binary payload -> must fail closed as binary-code-file.
+      write("src/[a].ts", Buffer.from([0x00, 0x01, 0x02, 0xff]));
+      const binaryFail = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-code-quality-changed.ts", "--base", "HEAD"],
+        { cwd: temp, encoding: "utf8", env: colorGitEnv },
+      );
+      expect(binaryFail.status, binaryFail.stdout + binaryFail.stderr).toBe(1);
+      expect(binaryFail.stdout).toContain("src/[a].ts:1 [binary-code-file]");
     } finally {
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }

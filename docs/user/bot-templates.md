@@ -22,7 +22,7 @@ Each template defines:
 - **Default model.** Provider instance and model used by members created from this template.
 - **Runtime mode limit.** Default maximum permission mode for members instantiated from this template.
 - **Allow MCP tools.** Default MCP setting (`Allowed` or `Blocked`) inherited by new members unless overridden in a room.
-- **Optional fields.** System prompt, specialty, avatar, allowed tools list, attached skills, and **seed notes** (copied into a member's instance notes when it is first added to a room, and never overwritten during template upgrades).
+- **Optional fields.** System prompt, specialty, avatar, allowed tools list, attached skills, and **seed notes** (copied into a member's room-local notes by default only when you add a member through the **Add member** dialog, not on the legacy `@` summon path, and never overwritten during template upgrades).
 
 Saving edits to an existing template creates a new numbered version (`v1`, `v2`, ...) with an optional change note. Older versions stay immutable and can be inspected at any time under **Versions**.
 
@@ -35,11 +35,11 @@ Choose **Clone** on an active template to create a new independent template with
 Choosing **Delete** on a template performs a soft delete:
 
 - The template is hidden from the default list. Enable **Show deleted** to view soft-deleted templates.
-- Soft-deleted templates cannot be added to rooms, cloned, or used as an upgrade target.
+- Soft-deleted templates hide **Clone** in the UI, and the server rejects instantiating them into rooms or using them as an upgrade target.
 - Existing room member instances created from that template continue running normally from their pinned baseline snapshot.
 - Templates still referenced by any room member history (including removed members) cannot be hard-deleted.
 
-Choose **Restore** on a soft-deleted template to make it active again. If another active template already uses the same name, N9 prompts you to provide a new name during restore.
+Choose **Restore** on a soft-deleted template to make it active again. The **Restore** dialog always provides an optional **New name** field so you can avoid a name collision with an active template.
 
 ## Import and export directories
 

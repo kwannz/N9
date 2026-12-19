@@ -1,6 +1,6 @@
 # Rooms
 
-Rooms are multi-agent group chats where you and several bots share one timeline, while each bot works in threads of its own. Turn on **N9 Bots** in **Settings -> Labs** to use rooms and [Bot templates](./bot-templates.md).
+Rooms are multi-agent group chats where you and several bots share one timeline, while each bot works in threads of its own. Turn on **Rooms** in **Settings -> Labs** to unlock rooms (listed as **N9 Bots** in the sidebar) and [Bot templates](./bot-templates.md).
 
 ## Start a room
 
@@ -17,8 +17,8 @@ A room can mount zero, one, or many project folders, each with its own access mo
 
 - **Chat-only rooms (zero folders).** A room does not need a project folder. With no folders mounted, members run in isolated per-thread scratch directories with read-only workspace restrictions and cannot access host projects.
 - **Mounting and access modes.** Mount folders when creating the room or later from **Folders** in the **Context** panel. Each mounted folder is either **Read-only** or **Read-write**, and you can change that access mode at any time. Narrowing a folder to **Read-only** immediately clamps member runs and MCP access for that folder.
-- **Removing folders.** Any mounted folder can be removed, including the last folder on a standalone room to return it to a chat-only room. Removal is refused while work for that folder is still queued: stop the room or wait for active work to finish first. Removing a folder leaves the bots' existing threads intact as ordinary threads, and mounting the folder again reconnects them.
-- **Host-bound rooms.** A room created by summoning from an existing thread, or a migrated room attached to a host thread, locks its Home folder so it cannot be removed while the room stays bound to that thread.
+- **Removing folders.** Removal is refused while work for that folder is still queued: stop the room or wait for active work to finish first. Removing a folder detaches and tombstones the old folder thread bindings while leaving the existing threads intact as ordinary threads; mounting that folder again starts a new thread on later deliveries instead of reconnecting old threads.
+- **Home folder lock.** Any room created with one or more folders (whether standalone via **New room**, summoned from a thread, or migrated) binds a host thread and locks its primary Home folder so it cannot be removed. Only a chat-only room created with zero folders has no bound host thread, so folders mounted onto it later can all be removed to return it to zero folders.
 - **Per-folder threads.** A bot picks which mounted folder to work in on each request or handoff, and reuses one thread per folder. In a multi-folder room, the member list shows where each bot works and lets you open its thread in each folder.
 
 ## Member instances and upgrades
@@ -40,10 +40,10 @@ When a template publishes a newer version, members pinned to an older version ke
 
 1. Open the member's settings and choose **Upgrade**.
 2. N9 computes a 3-way diff comparing the member's pinned baseline, your local overrides, and the target template version across upgradeable fields (persona, default model, runtime mode limit, avatar, system prompt, specialty, MCP default, and allowed tools).
-3. Fields you did not override locally update automatically. Fields where both the template and your local overrides changed appear as conflicts and require an explicit choice: **Keep local** or **Take template**.
+3. Fields you did not override locally update automatically. Fields where both the template and your local overrides changed appear as conflicts and require an explicit choice: **Keep local override** or **Take template**.
 4. The preview flags whether applying the upgrade will clamp active thread runtime modes or revoke MCP access.
 
-Template seed notes are copied only when a member is first added and are never overwritten during an upgrade.
+Template seed notes are copied into the member's room-local notes by default only when you instantiate a member through the **Add member** dialog, and are never overwritten during an upgrade. The legacy `@` summon path does not copy seed notes automatically.
 
 ### Removing a member
 
@@ -70,9 +70,11 @@ Group engine runs bounded multi-turn discussion rounds whenever you post a messa
 
 - **Free form.** Active room members respond within the round's turn budget.
 - **Round robin.** Active room members take turns in sequence up to the turn budget.
-- **Moderated.** Pick an active room member as **Moderator**. On each step, the moderator runs in an isolated read-only session with MCP disabled and returns one of three decisions: select the next speaker (with an optional instruction), pause to ask you a question (**needs user**), or end the round with a conclusion summary. When the turn budget reaches zero, the moderator makes a final decision to either conclude with a summary or ask you for input rather than dispatching another speaker.
+- **Moderated.** Pick an active room member as **Moderator**. The moderator member must currently use a certified **Claude** provider and model; other providers are rejected fail-closed. On each step, the moderator runs in an isolated reply-only session with all tools and MCP disabled, returning one of three decisions: select the next speaker (with an optional instruction), pause to ask you a question (**needs user**), or end the round with a conclusion summary. When the turn budget reaches zero, the moderator makes a final decision to either conclude with a summary or ask you for input rather than dispatching another speaker.
 
-Changing orchestration, stopping the room, removing a member, archiving, or deleting cancels any active round cleanly.
+Changing orchestration, stopping the room, archiving, or deleting cancels any active round cleanly. Removing a member cancels an active round only when that member is the current moderator or the current speaker.
+
+Heartbeats, router proposals (bot-proposed pins and member notes), and questions with a deadline (`room.ask`/`room.tell`) are available only in **Router** mode and are unavailable or rejected while a room uses **Group engine** mode.
 
 ## Archive and delete
 
@@ -88,9 +90,9 @@ Bots can post short status updates to the timeline, such as progress, a finding,
 
 ## Heartbeat and member health
 
-Each active member in the member list shows its health: **idle**, **working**, **stalled** (no activity for a while during a run), or **crashed** (the last run failed). Stalled and crashed members show their last active time; open the member's thread to inspect what happened.
+Each active member in the member list shows its health: **idle**, **working**, **waiting** (shown in the UI as **Needs attention**), **stalled** (no activity for a while during a run), or **crashed** (the last run failed). Stalled and crashed members show their last active time; open the member's thread to inspect what happened.
 
-A **heartbeat** lets a member check in on the room on a schedule. Configure it under **Heartbeat** in the **Context** panel by picking an interval (every 4 hours, every 2 hours, twice a day, or every morning), whether it runs on weekdays only, and optionally what to check first. Members with a heartbeat show a heart icon with the next check-in time on hover.
+A **heartbeat** lets a member check in on the room on a schedule. Heartbeats apply only in **Router** orchestration mode (they are unavailable in **Group engine** mode). Configure a heartbeat under **Heartbeat** in the **Context** panel by picking an interval (every 4 hours, every 2 hours, twice a day, or every morning), whether it runs on weekdays only, and optionally what to check first. Members with a heartbeat show a heart icon with the next check-in time on hover.
 
 - Heartbeats follow the server's clock and are configured per member.
 - A check-in runs only while the room is running and the member is free. Missed check-ins are skipped rather than queued.
@@ -98,7 +100,7 @@ A **heartbeat** lets a member check in on the room on a schedule. Configure it u
 
 ## Questions with a deadline
 
-When one bot asks another a question, it carries a deadline (30 minutes by default unless the bot sets another). Halfway to the deadline, an unanswered bot receives a reminder. If the deadline expires, the timeline records it, the asking bot is told to continue or ask again, and late answers are dropped.
+In **Router** mode, when one bot asks another a question (`room.ask`/`room.tell`), it carries a deadline (30 minutes by default unless the bot sets another). Halfway to the deadline, an unanswered bot receives a reminder. If the deadline expires, the timeline records it, the asking bot is told to continue or ask again, and late answers are dropped. Questions with a deadline are rejected in **Group engine** mode.
 
 ## Scheduled tasks in a room
 
@@ -111,11 +113,11 @@ Choose **Context** in the room header to inspect and manage room state beside th
 - **Folders.** View mounted folders, switch individual folders between **Read-only** and **Read-write**, add folders, or remove folders.
 - **Orchestration.** Switch between **Router** and **Group engine** and edit their parameters.
 - **Rolling summary.** Four fixed sections: goal and status, settled conclusions, open questions, and current member activity. Structured handoff fields feed the conclusions deterministically.
-- **Watermark.** Shows the message count and last message covered by the stored summary.
+- **Watermark.** Displays `Watermark: <lastMessageId>` for the last message covered by the stored summary.
 - **Source.** Expand a conclusion or open question to inspect its excerpt and jump to **Open source message** in the timeline or member thread.
-- **Pinned notes.** A shared room-level board visible to all members. People add and remove pins; bots can propose pins from handoffs. Count and byte limits appear above the list.
+- **Pinned notes.** A shared room-level board visible to all members. People add and remove pins; in **Router** mode, bots can propose pins from handoffs (router proposals are not available in **Group engine** mode). Count and byte limits appear above the list.
 - **Unfinished work.** Per-member ledger of owed answers, pending questions, and unanswered handoffs derived from routing state.
-- **Member notes.** Server-managed notes isolated to each member instance inside this room (not shared across other rooms). People can add, edit, or delete notes; bots can only propose them. Duplicate notes (by trimmed text) are rejected, and each note is limited to 2,000 characters.
+- **Member notes.** Server-managed notes isolated to each member instance inside this room (not shared across other rooms). People can add, edit, or delete notes; in **Router** mode, bots can propose notes (router proposals are not available in **Group engine** mode). Duplicate notes (by trimmed text) are rejected, and each note is limited to 2,000 characters.
 - **Session rotation.** Use **Rotate session** on a member to start a fresh provider session while keeping the member's pinned template, overrides, unfinished work, pins, and instance notes.
 
 ## Permissions and MCP isolation
