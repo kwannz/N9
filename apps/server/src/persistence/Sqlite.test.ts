@@ -921,23 +921,28 @@ it.effect(
           )
         `;
 
-        // 6. CHECK constraints: budget_state='moderator_final_decision' forbidden for non-moderated;
-        //    unpaired lease_owner/lease_expires_at and heartbeat without lease_owner rejected.
-        const badBudget = yield* Effect.exit(
-          sql`
-            INSERT INTO room_rounds (
-              round_id, room_id, trigger_utterance_number, engine_mode,
-              max_turns, turns_used, status, budget_state, route_generation, epoch,
-              created_at, updated_at
-            ) VALUES (
-              'rnd-bad-budget', 'room-f018', 99, 'free_form',
-              2, 2, 'completed', 'moderator_final_decision', 0, 0, ${ts}, ${ts}
-            )
-          `,
-        );
-        assert.isTrue(Exit.isFailure(badBudget));
+        // 6. CHECK constraints: budget_state='moderator_final_decision' forbidden for free_form & round_robin;
+        //    both directions of unpaired lease_owner/lease_expires_at and heartbeat without lease_owner rejected.
+        for (const nonModeratedMode of ["free_form", "round_robin"] as const) {
+          const badBudget = yield* Effect.exit(
+            sql`
+              INSERT INTO room_rounds (
+                round_id, room_id, trigger_utterance_number, engine_mode,
+                max_turns, turns_used, status, budget_state, route_generation, epoch,
+                created_at, updated_at
+              ) VALUES (
+                ${`rnd-bad-budget-${nonModeratedMode}`}, 'room-f018', ${nonModeratedMode === "free_form" ? 99 : 98}, ${nonModeratedMode},
+                2, 2, 'completed', 'moderator_final_decision', 0, 0, ${ts}, ${ts}
+              )
+            `,
+          );
+          assert.isTrue(
+            Exit.isFailure(badBudget),
+            `${nonModeratedMode} must reject moderator_final_decision`,
+          );
+        }
 
-        const badLease = yield* Effect.exit(
+        const badLeaseOwnerOnly = yield* Effect.exit(
           sql`
             INSERT INTO room_rounds (
               round_id, room_id, trigger_utterance_number, engine_mode,
@@ -949,7 +954,24 @@ it.effect(
             )
           `,
         );
-        assert.isTrue(Exit.isFailure(badLease));
+        assert.isTrue(Exit.isFailure(badLeaseOwnerOnly));
+
+        const badLeaseExpiryOnly = yield* Effect.exit(
+          sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode,
+              max_turns, turns_used, status, budget_state, lease_expires_at, route_generation, epoch,
+              created_at, updated_at
+            ) VALUES (
+              'rnd-bad-lease-rev', 'room-f018', 102, 'free_form',
+              2, 0, 'completed', 'active', ${leaseExp}, 0, 0, ${ts}, ${ts}
+            )
+          `,
+        );
+        assert.isTrue(
+          Exit.isFailure(badLeaseExpiryOnly),
+          "lease_expires_at without lease_owner must be rejected",
+        );
 
         const badHeartbeat = yield* Effect.exit(
           sql`
@@ -989,10 +1011,61 @@ it.effect(
         );
         assert.isTrue(Exit.isFailure(dupAttemptKey));
 
-        // 8. Idempotent re-apply of F018.
+        // 8. Idempotent re-apply of F018 preserves existing rows and foreign key integrity.
+        const roundsBeforeReapply = yield* sql<{ readonly round_id: string }>`
+          SELECT round_id FROM room_rounds WHERE room_id = 'room-f018' ORDER BY round_id
+        `;
+        const turnsBeforeReapply = yield* sql<{ readonly turn_id: string }>`
+          SELECT turn_id FROM room_round_turns WHERE room_id = 'room-f018' ORDER BY turn_id
+        `;
         yield* f018Migration;
+        const roundsAfterReapply = yield* sql<{ readonly round_id: string }>`
+          SELECT round_id FROM room_rounds WHERE room_id = 'room-f018' ORDER BY round_id
+        `;
+        const turnsAfterReapply = yield* sql<{ readonly turn_id: string }>`
+          SELECT turn_id FROM room_round_turns WHERE room_id = 'room-f018' ORDER BY turn_id
+        `;
+        assert.deepStrictEqual(roundsAfterReapply, roundsBeforeReapply);
+        assert.deepStrictEqual(turnsAfterReapply, turnsBeforeReapply);
         const fkViolations = yield* sql`PRAGMA foreign_key_check`;
         assert.strictEqual(fkViolations.length, 0);
+
+        // 9. FK ON DELETE CASCADE: deleting a round cascades its turns; deleting a room cascades all rounds & turns.
+        yield* sql`
+          INSERT INTO room_rounds (
+            round_id, room_id, trigger_utterance_number, engine_mode,
+            max_turns, turns_used, status, budget_state, route_generation, epoch,
+            created_at, updated_at
+          ) VALUES (
+            'rnd-cascade-1', 'room-f018', 50, 'free_form',
+            2, 0, 'completed', 'active', 0, 0, ${ts}, ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO room_round_turns (
+            turn_id, round_id, room_id, ordinal, role, instance_id,
+            attempt, attempt_key, fencing_token, status, created_at, updated_at
+          ) VALUES (
+            'turn-cascade-1', 'rnd-cascade-1', 'room-f018', 0, 'speaker', 'rmi:alpha',
+            1, 'rr:rnd-cascade-1:0:speaker:rmi:alpha:1', 0, 'completed', ${ts}, ${ts}
+          )
+        `;
+        yield* sql`DELETE FROM room_rounds WHERE round_id = 'rnd-cascade-1'`;
+        const remainingRoundTurns = yield* sql<{ readonly turn_id: string }>`
+          SELECT turn_id FROM room_round_turns WHERE round_id = 'rnd-cascade-1'
+        `;
+        assert.strictEqual(remainingRoundTurns.length, 0);
+
+        yield* sql`DELETE FROM rooms WHERE room_id = 'room-f018'`;
+        const remainingRoomRounds = yield* sql<{ readonly round_id: string }>`
+          SELECT round_id FROM room_rounds WHERE room_id = 'room-f018'
+        `;
+        const remainingRoomTurns = yield* sql<{ readonly turn_id: string }>`
+          SELECT turn_id FROM room_round_turns WHERE room_id = 'room-f018'
+        `;
+        assert.strictEqual(remainingRoomRounds.length, 0);
+        assert.strictEqual(remainingRoomTurns.length, 0);
+        assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
       }).pipe(
         Effect.provide(
           SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),

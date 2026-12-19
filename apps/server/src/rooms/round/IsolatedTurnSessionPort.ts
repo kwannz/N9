@@ -2,6 +2,7 @@
 // 边界：位于 ProviderAdapterRegistryV2 之上，在 openSession/spawn/MCP 签发之前拒绝非法策略或未认证驱动；复用 ThreadAccessPolicyPort 路径包含校验。
 // 不变量：仅允许显式认证驱动（当前仅 claudeAgent 且 supportsIsolatedReadOnly === true）启动隔离会话；mcpAllowed 必须为字面量 false；越界/UNC/symlink 路径一律拒绝。
 // oxlint-disable effecttsgo/node-builtin-import -- Pure absolute path & containment validation before adapter launch.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
@@ -21,9 +22,12 @@ import {
   ThreadId,
 } from "@n9tools/contracts";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -96,16 +100,35 @@ export class IsolatedSessionExecutionError extends Schema.TaggedError<IsolatedSe
   }
 }
 
+export class IsolatedSessionInterruptedError extends Schema.TaggedError<IsolatedSessionInterruptedError>()(
+  "IsolatedSessionInterruptedError",
+  {
+    providerSessionId: ProviderSessionId,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 export type IsolatedTurnSessionError =
   | IsolatedSessionPolicyError
   | IsolatedSessionUnsupportedDriverError
+  | IsolatedSessionInterruptedError
   | IsolatedSessionExecutionError;
+
+const isWindowsDrivePrefix = (value: string): boolean => /^[a-zA-Z]:/u.test(value);
+
+const isWindowsDriveRelativePath = (value: string): boolean => /^[a-zA-Z]:(?![\\/])/u.test(value);
 
 const isWindowsDriveRelativeOrAbsolute = (value: string): boolean =>
   /^[a-zA-Z]:[\\/]/u.test(value) || value.startsWith("/") || value.startsWith("\\");
 
 const isAbsoluteLocalPath = (value: string): boolean =>
   NodePath.isAbsolute(value) || isWindowsDriveRelativeOrAbsolute(value);
+
+const isTildePath = (value: string): boolean => value.startsWith("~");
 
 const canonicalizeAllowedRootsOnly = (
   roots: ReadonlyArray<string>,
@@ -115,11 +138,18 @@ const canonicalizeAllowedRootsOnly = (
   const canonicalRoots: Array<string> = [];
   const seen = new Set<string>();
   for (const rawRoot of roots) {
-    if (typeof rawRoot !== "string" || rawRoot.trim().length === 0) {
+    if (
+      typeof rawRoot !== "string" ||
+      rawRoot.length === 0 ||
+      rawRoot !== rawRoot.trim() ||
+      rawRoot.includes("\0") ||
+      isTildePath(rawRoot) ||
+      isWindowsDriveRelativePath(rawRoot)
+    ) {
       return {
         ok: false,
         rootPath: String(rawRoot),
-        detail: "Isolated read-only root must be a non-empty local path.",
+        detail: "Isolated read-only root must be a clean non-empty local path.",
       };
     }
     if (isUncOrNetworkPath(rawRoot)) {
@@ -296,24 +326,182 @@ const assertDriverSupportsIsolatedSession = (input: {
 const hasTraversalSegment = (pattern: string): boolean =>
   pattern.split(/[\\/]+/u).some((segment) => segment === "..");
 
-const extractIsolatedToolPath = (
-  toolName: string,
-  toolInput: Readonly<Record<string, unknown>>,
-): string | null => {
-  const candidates =
-    toolName === "Read"
-      ? [toolInput.file_path, toolInput.path]
-      : [toolInput.path, toolInput.file_path];
-  for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) {
-      return candidate.trim();
+const MAX_SYMLINK_SCAN_ENTRIES = 4096;
+const MAX_SYMLINK_SCAN_DEPTH = 8;
+
+const validateRawPathArgument = (
+  raw: unknown,
+  label: string,
+):
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly reason: string } => {
+  if (typeof raw !== "string" || raw.length === 0) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session requires a non-empty ${label}.`,
+    };
+  }
+  if (raw !== raw.trim()) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked ${label} with leading or trailing whitespace.`,
+    };
+  }
+  if (raw.includes("\0")) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked ${label} containing null byte.`,
+    };
+  }
+  if (isTildePath(raw)) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked home-relative (~) ${label}: ${raw}`,
+    };
+  }
+  if (isWindowsDriveRelativePath(raw)) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked drive-relative ${label}: ${raw}`,
+    };
+  }
+  if (isUncOrNetworkPath(raw)) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked UNC/network ${label}: ${raw}`,
+    };
+  }
+  if (hasTraversalSegment(raw)) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked traversal (..) in ${label}: ${raw}`,
+    };
+  }
+  return { ok: true, value: raw };
+};
+
+const validateRelativeGlobExpression = (
+  raw: unknown,
+  label: string,
+):
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly reason: string } => {
+  if (typeof raw !== "string" || raw.length === 0) {
+    return { ok: false, reason: `Isolated read_only_scoped session blocked invalid ${label}.` };
+  }
+  if (raw !== raw.trim()) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked ${label} with leading or trailing whitespace.`,
+    };
+  }
+  if (raw.includes("\0")) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked ${label} containing null byte.`,
+    };
+  }
+  if (
+    isTildePath(raw) ||
+    isWindowsDrivePrefix(raw) ||
+    isUncOrNetworkPath(raw) ||
+    isAbsoluteLocalPath(raw) ||
+    hasTraversalSegment(raw)
+  ) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked unsafe ${label}: ${raw}`,
+    };
+  }
+  return { ok: true, value: raw };
+};
+
+const extractStaticGlobPrefix = (pattern: string): string | null => {
+  const segments = pattern.split(/[\\/]+/u);
+  const staticSegments: Array<string> = [];
+  for (const segment of segments) {
+    if (segment.length === 0 || /[*?[\]{}]/u.test(segment)) break;
+    staticSegments.push(segment);
+  }
+  return staticSegments.length === 0 ? null : staticSegments.join(NodePath.sep);
+};
+
+const hasEscapingSymlinkInDirectory = (
+  targetPath: string,
+  allowedReadRoots: ReadonlyArray<string>,
+): boolean => {
+  let stat: NodeFS.Stats;
+  try {
+    stat = NodeFS.lstatSync(targetPath);
+  } catch {
+    return false;
+  }
+  if (stat.isSymbolicLink()) {
+    return !allowedReadRoots.some((root) => isRealPathWithinRoot(targetPath, root));
+  }
+  if (!stat.isDirectory()) return false;
+
+  const queue: Array<{ readonly dir: string; readonly depth: number }> = [
+    { dir: targetPath, depth: 0 },
+  ];
+  let scanned = 0;
+  while (queue.length > 0 && scanned < MAX_SYMLINK_SCAN_ENTRIES) {
+    const current = queue.shift()!;
+    let entries: ReadonlyArray<NodeFS.Dirent>;
+    try {
+      entries = NodeFS.readdirSync(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      scanned += 1;
+      if (scanned > MAX_SYMLINK_SCAN_ENTRIES) break;
+      const entryPath = joinPhysical(current.dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        if (!allowedReadRoots.some((root) => isRealPathWithinRoot(entryPath, root))) {
+          return true;
+        }
+        continue;
+      }
+      if (entry.isDirectory() && current.depth < MAX_SYMLINK_SCAN_DEPTH) {
+        queue.push({ dir: entryPath, depth: current.depth + 1 });
+      }
     }
   }
-  return null;
+  return false;
+};
+
+const validateCertifiedCwd = (
+  cwd: string | null,
+  allowedReadRoots: ReadonlyArray<string>,
+):
+  | { readonly ok: true; readonly cwd: string }
+  | { readonly ok: false; readonly reason: string } => {
+  if (cwd === null) {
+    return {
+      ok: false,
+      reason: "Isolated read_only_scoped session requires a certified cwd inside allowedReadRoots.",
+    };
+  }
+  const checked = validateRawPathArgument(cwd, "cwd");
+  if (!checked.ok) return checked;
+  if (!isAbsoluteLocalPath(checked.value)) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked non-absolute cwd: ${checked.value}`,
+    };
+  }
+  if (!allowedReadRoots.some((root) => isRealPathWithinRoot(checked.value, root))) {
+    return {
+      ok: false,
+      reason: `Isolated read_only_scoped session blocked cwd outside allowedReadRoots: ${checked.value}`,
+    };
+  }
+  return { ok: true, cwd: checked.value };
 };
 
 /**
- * Shared fail-closed tool-use gate for certified isolated sessions (invoked from Claude `canUseTool`).
+ * Shared fail-closed tool-use gate for certified isolated sessions (invoked from Claude `PreToolUse` and `canUseTool`).
  */
 export const evaluateIsolatedReadOnlyToolUse = (input: {
   readonly policy: IsolatedReadOnlyPolicy;
@@ -343,50 +531,73 @@ export const evaluateIsolatedReadOnlyToolUse = (input: {
     };
   }
 
-  const rawPath = extractIsolatedToolPath(input.toolName, input.toolInput);
-  if (rawPath === null) {
-    return {
-      allowed: false,
-      reason: `Isolated read_only_scoped session requires an explicit path for ${input.toolName}.`,
-    };
-  }
-  if (isUncOrNetworkPath(rawPath)) {
-    return {
-      allowed: false,
-      reason: `Isolated read_only_scoped session blocked UNC/network path: ${rawPath}`,
-    };
-  }
-  if (input.toolName === "Glob" && typeof input.toolInput.pattern === "string") {
-    const pattern = input.toolInput.pattern.trim();
-    if (
-      isUncOrNetworkPath(pattern) ||
-      isAbsoluteLocalPath(pattern) ||
-      hasTraversalSegment(pattern)
-    ) {
-      return {
-        allowed: false,
-        reason: `Isolated read_only_scoped session blocked unsafe Glob pattern: ${pattern}`,
-      };
-    }
-  }
-
   let candidatePath: string;
-  if (isAbsoluteLocalPath(rawPath)) {
-    candidatePath = rawPath;
-  } else {
-    if (
-      input.cwd === null ||
-      input.cwd.trim().length === 0 ||
-      isUncOrNetworkPath(input.cwd) ||
-      !input.policy.allowedReadRoots.some((root) => isRealPathWithinRoot(input.cwd!, root))
-    ) {
-      return {
-        allowed: false,
-        reason: `Isolated read_only_scoped session blocked relative path without a certified cwd: ${rawPath}`,
-      };
+  if (input.toolName === "Read") {
+    const checkedPath = validateRawPathArgument(input.toolInput.file_path, "Read.file_path");
+    if (!checkedPath.ok) return { allowed: false, reason: checkedPath.reason };
+    if (isAbsoluteLocalPath(checkedPath.value)) {
+      candidatePath = checkedPath.value;
+    } else {
+      const validCwd = validateCertifiedCwd(input.cwd, input.policy.allowedReadRoots);
+      if (!validCwd.ok) return { allowed: false, reason: validCwd.reason };
+      candidatePath = joinPhysical(validCwd.cwd, checkedPath.value);
     }
-    // Preserve `..` after symlinks verbatim so isRealPathWithinRoot resolves symlinks in OS order.
-    candidatePath = joinPhysical(input.cwd, rawPath);
+  } else {
+    // Glob or Grep: validate explicit `path` when provided; otherwise validate default `cwd`.
+    if (input.toolInput.path !== undefined) {
+      const checkedPath = validateRawPathArgument(input.toolInput.path, `${input.toolName}.path`);
+      if (!checkedPath.ok) return { allowed: false, reason: checkedPath.reason };
+      if (isAbsoluteLocalPath(checkedPath.value)) {
+        candidatePath = checkedPath.value;
+      } else {
+        const validCwd = validateCertifiedCwd(input.cwd, input.policy.allowedReadRoots);
+        if (!validCwd.ok) return { allowed: false, reason: validCwd.reason };
+        candidatePath = joinPhysical(validCwd.cwd, checkedPath.value);
+      }
+    } else {
+      const validCwd = validateCertifiedCwd(input.cwd, input.policy.allowedReadRoots);
+      if (!validCwd.ok) return { allowed: false, reason: validCwd.reason };
+      candidatePath = validCwd.cwd;
+    }
+
+    if (input.toolName === "Glob") {
+      if (input.toolInput.pattern !== undefined) {
+        const checkedPattern = validateRelativeGlobExpression(
+          input.toolInput.pattern,
+          "Glob.pattern",
+        );
+        if (!checkedPattern.ok) return { allowed: false, reason: checkedPattern.reason };
+        const staticPrefix = extractStaticGlobPrefix(checkedPattern.value);
+        if (staticPrefix !== null) {
+          const prefixPath = joinPhysical(candidatePath, staticPrefix);
+          if (
+            !input.policy.allowedReadRoots.some((root) => isRealPathWithinRoot(prefixPath, root))
+          ) {
+            return {
+              allowed: false,
+              reason: `Isolated read_only_scoped session blocked Glob pattern resolving outside allowedReadRoots: ${checkedPattern.value}`,
+            };
+          }
+        }
+      }
+    } else if (input.toolName === "Grep") {
+      if (input.toolInput.glob !== undefined) {
+        const checkedGlob = validateRelativeGlobExpression(input.toolInput.glob, "Grep.glob");
+        if (!checkedGlob.ok) return { allowed: false, reason: checkedGlob.reason };
+        const staticPrefix = extractStaticGlobPrefix(checkedGlob.value);
+        if (staticPrefix !== null) {
+          const prefixPath = joinPhysical(candidatePath, staticPrefix);
+          if (
+            !input.policy.allowedReadRoots.some((root) => isRealPathWithinRoot(prefixPath, root))
+          ) {
+            return {
+              allowed: false,
+              reason: `Isolated read_only_scoped session blocked Grep glob resolving outside allowedReadRoots: ${checkedGlob.value}`,
+            };
+          }
+        }
+      }
+    }
   }
 
   const contained = input.policy.allowedReadRoots.some((root) =>
@@ -395,7 +606,17 @@ export const evaluateIsolatedReadOnlyToolUse = (input: {
   if (!contained) {
     return {
       allowed: false,
-      reason: `Isolated read_only_scoped session blocked path outside allowedReadRoots: ${rawPath}`,
+      reason: `Isolated read_only_scoped session blocked path outside allowedReadRoots: ${candidatePath}`,
+    };
+  }
+
+  if (
+    (input.toolName === "Glob" || input.toolName === "Grep") &&
+    hasEscapingSymlinkInDirectory(candidatePath, input.policy.allowedReadRoots)
+  ) {
+    return {
+      allowed: false,
+      reason: `Isolated read_only_scoped session blocked ${input.toolName} over directory containing escaping symlink: ${candidatePath}`,
     };
   }
   return { allowed: true };
@@ -411,6 +632,7 @@ export interface IsolatedTurnRequest {
   readonly prompt: string;
   readonly policy: IsolatedReadOnlyPolicy;
   readonly mountedReadRoots: ReadonlyArray<string>;
+  readonly expectedStopEpoch?: number;
 }
 
 export interface IsolatedTurnResult {
@@ -424,6 +646,7 @@ export interface IsolatedTurnSessionPortShape {
     request: IsolatedTurnRequest,
   ) => Effect.Effect<IsolatedTurnResult, IsolatedTurnSessionError>;
   readonly stopSessionsForRoom: (roomId: RoomId) => Effect.Effect<ReadonlyArray<ProviderSessionId>>;
+  readonly getRoomStopEpoch?: (roomId: RoomId) => Effect.Effect<number>;
 }
 
 export class IsolatedTurnSessionPort extends Context.Service<
@@ -434,13 +657,27 @@ export class IsolatedTurnSessionPort extends Context.Service<
 interface ActiveIsolatedSessionHandle {
   readonly roomId: RoomId;
   readonly providerSessionId: ProviderSessionId;
-  readonly fiber: Fiber.Fiber<IsolatedTurnResult, IsolatedTurnSessionError>;
+  readonly stoppedDeferred: Deferred.Deferred<void>;
+  cancelled: boolean;
+  fiber: Fiber.Fiber<IsolatedTurnResult, IsolatedTurnSessionError> | null;
+}
+
+interface IsolatedSessionPortState {
+  readonly stopEpochs: Map<string, number>;
+  readonly sessions: Map<string, ActiveIsolatedSessionHandle>;
 }
 
 export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.make")(function* (
   registry: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape,
 ) {
-  const activeSessions = yield* Ref.make(new Map<string, ActiveIsolatedSessionHandle>());
+  const stateRef = yield* Ref.make<IsolatedSessionPortState>({
+    stopEpochs: new Map(),
+    sessions: new Map(),
+  });
+
+  const getRoomStopEpoch: NonNullable<IsolatedTurnSessionPortShape["getRoomStopEpoch"]> = (
+    roomId,
+  ) => Ref.get(stateRef).pipe(Effect.map((state) => state.stopEpochs.get(roomId) ?? 0));
 
   const runIsolatedTurn: IsolatedTurnSessionPortShape["runIsolatedTurn"] = Effect.fn(
     "IsolatedTurnSessionPort.runIsolatedTurn",
@@ -451,7 +688,32 @@ export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.ma
       mountedReadRoots: request.mountedReadRoots,
     });
 
-    // 2. Lookup adapter and fail-closed on driver allowlist BEFORE openSession/spawn.
+    // 2. Check driver allowlist via metadata before instantiating adapter when available, then verify adapter certification.
+    if (registry.getMetadata !== undefined) {
+      const metadata = yield* registry.getMetadata(request.modelSelection.instanceId).pipe(
+        Effect.mapError((err) => {
+          if (err._tag === "ProviderAdapterRegistryLookupError") {
+            return new IsolatedSessionUnsupportedDriverError({
+              driver: ProviderDriverKind.make(request.modelSelection.instanceId),
+              instanceId: request.modelSelection.instanceId,
+              detail: `No certified provider adapter found for instance '${request.modelSelection.instanceId}'.`,
+            });
+          }
+          return new IsolatedSessionExecutionError({
+            detail: `Failed to resolve provider metadata for '${request.modelSelection.instanceId}': ${err.message}`,
+            cause: err,
+          });
+        }),
+      );
+      if (!CERTIFIED_ISOLATED_DRIVERS.has(metadata.driver)) {
+        return yield* new IsolatedSessionUnsupportedDriverError({
+          driver: metadata.driver,
+          instanceId: request.modelSelection.instanceId,
+          detail: `Provider driver '${metadata.driver}' (instance '${request.modelSelection.instanceId}') is not certified for launch-enforced isolated read-only sessions.`,
+        });
+      }
+    }
+
     const adapter = yield* registry.get(request.modelSelection.instanceId).pipe(
       Effect.mapError((err) => {
         if (err._tag === "ProviderAdapterRegistryLookupError") {
@@ -647,41 +909,109 @@ export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.ma
       }),
     );
 
-    const fiber = yield* Effect.forkDetach(executeEffect);
-    yield* Ref.update(activeSessions, (current) => {
-      const next = new Map(current);
-      next.set(providerSessionId, { roomId: request.roomId, providerSessionId, fiber });
-      return next;
-    });
+    const stoppedDeferred = yield* Deferred.make<void>();
+    const handle: ActiveIsolatedSessionHandle = {
+      roomId: request.roomId,
+      providerSessionId,
+      stoppedDeferred,
+      cancelled: false,
+      fiber: null,
+    };
 
-    return yield* Fiber.join(fiber).pipe(
-      Effect.ensuring(
-        Ref.update(activeSessions, (current) => {
-          const next = new Map(current);
-          next.delete(providerSessionId);
-          return next;
-        }),
-      ),
+    const cleanupHandle = Ref.update(stateRef, (current) => {
+      if (current.sessions.get(providerSessionId) !== handle) return current;
+      const nextSessions = new Map(current.sessions);
+      nextSessions.delete(providerSessionId);
+      return { ...current, sessions: nextSessions };
+    }).pipe(Effect.andThen(Deferred.succeed(stoppedDeferred, undefined).pipe(Effect.ignore)));
+
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        // Pre-register handle BEFORE openSession/fork and fence against room stopEpoch.
+        const registered = yield* Ref.modify(stateRef, (current) => {
+          const currentEpoch = current.stopEpochs.get(request.roomId) ?? 0;
+          if (
+            request.expectedStopEpoch !== undefined &&
+            currentEpoch !== request.expectedStopEpoch
+          ) {
+            return [false, current] as const;
+          }
+          const nextSessions = new Map(current.sessions);
+          nextSessions.set(providerSessionId, handle);
+          return [true, { ...current, sessions: nextSessions }] as const;
+        });
+        if (!registered) {
+          yield* Deferred.succeed(stoppedDeferred, undefined).pipe(Effect.ignore);
+          return yield* new IsolatedSessionInterruptedError({
+            providerSessionId,
+            detail: `Isolated session ${providerSessionId} was fenced by a room stop before launch.`,
+          });
+        }
+
+        const fiber = yield* Effect.forkDetach(executeEffect);
+        const cancelledBeforeAttach = yield* Ref.modify(stateRef, (current) => {
+          handle.fiber = fiber;
+          return [handle.cancelled, current] as const;
+        });
+        if (cancelledBeforeAttach) {
+          yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+          yield* cleanupHandle;
+          return yield* new IsolatedSessionInterruptedError({
+            providerSessionId,
+            detail: `Isolated session ${providerSessionId} was stopped before launch completed.`,
+          });
+        }
+
+        const exit = yield* restore(Fiber.await(fiber)).pipe(
+          Effect.onInterrupt(() => Fiber.interrupt(fiber).pipe(Effect.ignore)),
+          Effect.ensuring(cleanupHandle),
+        );
+
+        if (Exit.isSuccess(exit)) {
+          return exit.value;
+        }
+        if (Cause.hasInterruptsOnly(exit.cause) || handle.cancelled) {
+          return yield* new IsolatedSessionInterruptedError({
+            providerSessionId,
+            detail: `Isolated session ${providerSessionId} was interrupted by room stop.`,
+          });
+        }
+        return yield* Effect.failCause(exit.cause);
+      }),
     );
   });
 
   const stopSessionsForRoom: IsolatedTurnSessionPortShape["stopSessionsForRoom"] = Effect.fn(
     "IsolatedTurnSessionPort.stopSessionsForRoom",
   )(function* (roomId) {
-    const handles = yield* Ref.modify(activeSessions, (current) => {
+    // Advance stopEpoch atomically to fence any racing launches, and keep handles registered
+    // until each fiber is actually interrupted so a mid-stop interrupt cannot lose handles.
+    const handles = yield* Ref.modify(stateRef, (current) => {
+      const nextEpochs = new Map(current.stopEpochs);
+      nextEpochs.set(roomId, (nextEpochs.get(roomId) ?? 0) + 1);
       const matching: Array<ActiveIsolatedSessionHandle> = [];
-      const remaining = new Map(current);
-      for (const [key, handle] of current) {
+      for (const handle of current.sessions.values()) {
         if (handle.roomId === roomId) {
+          handle.cancelled = true;
           matching.push(handle);
-          remaining.delete(key);
         }
       }
-      return [matching, remaining] as const;
+      return [matching, { stopEpochs: nextEpochs, sessions: current.sessions }] as const;
     });
+
     const confirmed: Array<ProviderSessionId> = [];
     for (const handle of handles) {
-      yield* Fiber.interrupt(handle.fiber).pipe(Effect.ignore);
+      if (handle.fiber !== null) {
+        yield* Fiber.interrupt(handle.fiber).pipe(Effect.ignore);
+      } else {
+        yield* Deferred.await(handle.stoppedDeferred).pipe(Effect.ignore);
+      }
+      yield* Ref.update(stateRef, (current) => {
+        if (current.sessions.get(handle.providerSessionId) !== handle) return current;
+        const nextSessions = new Map(current.sessions);
+        nextSessions.delete(handle.providerSessionId);
+        return { ...current, sessions: nextSessions };
+      });
       confirmed.push(handle.providerSessionId);
     }
     return confirmed;
@@ -690,6 +1020,7 @@ export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.ma
   return IsolatedTurnSessionPort.of({
     runIsolatedTurn,
     stopSessionsForRoom,
+    getRoomStopEpoch,
   });
 });
 

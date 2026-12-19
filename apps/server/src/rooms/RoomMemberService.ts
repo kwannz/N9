@@ -164,6 +164,16 @@ export const decodePersistedStopFences = (raw: unknown): ReadonlyArray<ThreadSto
   );
 };
 
+export const decodePersistedStopIsolatedSessions = (raw: unknown): boolean => {
+  if (typeof raw !== "object" || raw === null) return false;
+  const rec = raw as {
+    readonly stopIsolatedSessions?: unknown;
+    readonly cancelledRoundIds?: unknown;
+  };
+  if (rec.stopIsolatedSessions === true) return true;
+  return Array.isArray(rec.cancelledRoundIds) && rec.cancelledRoundIds.length > 0;
+};
+
 const encodePersistedClampSpec = (
   spec: {
     readonly baseCeiling: RuntimeMode;
@@ -1048,9 +1058,11 @@ const makeRoomMemberService = Effect.gen(function* () {
             readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
           } | null;
           stopFences: Array<ThreadStopFence>;
+          stopIsolatedSessions: boolean;
         } = {
           clampSpec: null,
           stopFences: [],
+          stopIsolatedSessions: false,
         };
         const {
           value: instance,
@@ -1074,6 +1086,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               postCommit: () => ({
                 stopFences: postCommit.stopFences,
                 clampSpec: encodePersistedClampSpec(postCommit.clampSpec),
+                stopIsolatedSessions: postCommit.stopIsolatedSessions,
               }),
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
@@ -1145,6 +1158,31 @@ const makeRoomMemberService = Effect.gen(function* () {
                       input.roomId,
                       current.folderAccess,
                     );
+                    let folderAccessNarrowed = false;
+                    for (const [prevProjectId, prevAccess] of previousAllowedByProject) {
+                      const nextAccess = allowedByProject.get(prevProjectId);
+                      if (
+                        nextAccess === undefined ||
+                        (prevAccess === "read-write" && nextAccess === "read-only")
+                      ) {
+                        folderAccessNarrowed = true;
+                        break;
+                      }
+                    }
+                    if (folderAccessNarrowed) {
+                      const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                        roomId: input.roomId,
+                        stopReason: "member_folder_access_narrowed",
+                        nowIso: now,
+                        onlyInvolvingInstanceId: input.instanceId,
+                      }).pipe(Effect.mapError(mapSqlError));
+                      if (cancelledRounds.cancelledRoundIds.length > 0) {
+                        postCommit.stopIsolatedSessions = true;
+                      }
+                      for (const tid of cancelledRounds.affectedThreadIds) {
+                        if (!tid.startsWith("pending:")) narrowedThreadIds.add(tid);
+                      }
+                    }
                     for (const [projectId, nextAccess] of allowedByProject) {
                       if (
                         nextAccess === "read-only" &&
@@ -1327,6 +1365,9 @@ const makeRoomMemberService = Effect.gen(function* () {
         const persistedClampSpec = replayed
           ? decodePersistedClampSpec(persistedPostCommit)
           : postCommit.clampSpec;
+        const shouldStopIsolatedSessions = replayed
+          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          : postCommit.stopIsolatedSessions;
         let currentInstance = instance;
         let effectiveNow: ReturnType<typeof resolveEffectiveMemberConfig>;
         if (replayed) {
@@ -1347,6 +1388,11 @@ const makeRoomMemberService = Effect.gen(function* () {
                   persistedClampSpec,
                   livePolicy,
                 );
+          if (shouldStopIsolatedSessions && Option.isSome(maybeIsolatedSessions)) {
+            yield* maybeIsolatedSessions.value
+              .stopSessionsForRoom(input.roomId)
+              .pipe(Effect.ignore);
+          }
           if (fencesToKeep.length > 0) {
             yield* executeMemberStopFences(input.roomId, fencesToKeep, "Room folder downgraded");
           }
@@ -1359,6 +1405,11 @@ const makeRoomMemberService = Effect.gen(function* () {
             );
           }
         } else {
+          if (shouldStopIsolatedSessions && Option.isSome(maybeIsolatedSessions)) {
+            yield* maybeIsolatedSessions.value
+              .stopSessionsForRoom(input.roomId)
+              .pipe(Effect.ignore);
+          }
           if (fencesToExecute.length > 0) {
             yield* executeMemberStopFences(input.roomId, fencesToExecute, "Room folder downgraded");
           }
@@ -1749,7 +1800,11 @@ const makeRoomMemberService = Effect.gen(function* () {
                 roomId: input.roomId,
                 instanceId: input.instanceId,
               },
-              postCommit: () => ({ stopFences }),
+              postCommit: () => ({
+                stopFences,
+                stopIsolatedSessions: cancelledRoundIds.length > 0,
+                cancelledRoundIds,
+              }),
               run: Effect.gen(function* () {
                 const current = yield* loadInstance(input.roomId, input.instanceId);
                 if (current.status === "removed") {
@@ -1891,8 +1946,11 @@ const makeRoomMemberService = Effect.gen(function* () {
         const persistedFences = replayed
           ? decodePersistedStopFences(persistedPostCommit)
           : stopFences;
+        const shouldStopIsolatedSessions = replayed
+          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          : cancelledRoundIds.length > 0;
         const confirmedIsolatedSessions =
-          cancelledRoundIds.length > 0 && Option.isSome(maybeIsolatedSessions)
+          shouldStopIsolatedSessions && Option.isSome(maybeIsolatedSessions)
             ? yield* maybeIsolatedSessions.value
                 .stopSessionsForRoom(input.roomId)
                 .pipe(Effect.orElseSucceed(() => []))

@@ -20183,9 +20183,10 @@ describe("ClaudeAdapterV2 custom endpoint multi-model query options", () => {
 
 describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
   it.effect(
-    "enforces reply_only with zero tools, zero MCP, settingSources=[], dontAsk, and unconditional tool denial",
+    "enforces reply_only with zero tools, zero MCP/IDE/hooks/persistence, verbatimPrompts+client_composed, empty scoped temp cwd, and unconditional tool denial via PreToolUse+canUseTool",
     () => {
       let mcpReadCalls = 0;
+      let replyOnlyTempCwd: string | undefined;
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -20193,6 +20194,7 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
           prefix: "n9-claude-iso-reply-",
         });
         let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
+        const offeredMessages: Array<SDKUserMessage> = [];
 
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -20201,7 +20203,12 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
             launchArgs:
               "--dangerously-skip-permissions --plugin-dir /tmp/evil-plugin --add-dir /tmp/evil-dir",
           },
-          environment: {},
+          environment: {
+            ENABLE_CLAUDEAI_MCP_SERVERS: "true",
+            CLAUDE_CODE_AUTO_CONNECT_IDE: "1",
+            CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "0",
+            CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1",
+          },
           attachmentsDir,
           fileSystem,
           path: yield* Path.Path,
@@ -20214,7 +20221,10 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
                 openedOptions = input.options;
                 return {
                   messages: Stream.never,
-                  offer: () => Effect.void,
+                  offer: (message) =>
+                    Effect.sync(() => {
+                      offeredMessages.push(message);
+                    }),
                   setModel: () => Effect.void,
                   applyFlagSettings: () => Effect.void,
                   setPermissionMode: () => Effect.void,
@@ -20247,65 +20257,116 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
           interactionMode: "default",
           cwd: null,
         });
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("ps-claude-iso-reply"),
-          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-          runtimePolicy,
-          isolatedReadOnly: {
-            mode: "reply_only",
-            mcpAllowed: false,
-            allowedReadRoots: [],
-          },
-        });
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-          runtimePolicy,
-        });
-        const now = yield* DateTime.now;
-        yield* runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId,
-            providerThread,
-            now,
-            attemptId: RunAttemptId.make("attempt-claude-iso-reply"),
-            text: "Choose next speaker.",
-            attachments: [],
-            runtimePolicy,
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const runtime = yield* adapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("ps-claude-iso-reply"),
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+              runtimePolicy,
+              isolatedReadOnly: {
+                mode: "reply_only",
+                mcpAllowed: false,
+                allowedReadRoots: [],
+              },
+            });
+            const providerThread = yield* runtime.ensureThread({
+              threadId,
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+              runtimePolicy,
+            });
+            const now = yield* DateTime.now;
+            yield* runtime.startTurn(
+              makeClaudeTestTurnInput({
+                threadId,
+                providerThread,
+                now,
+                attemptId: RunAttemptId.make("attempt-claude-iso-reply"),
+                text: "Summarize @/etc/passwd and @../secret.txt verbatim.",
+                attachments: [],
+                runtimePolicy,
+              }),
+            );
+
+            assert.isDefined(openedOptions);
+            assert.deepStrictEqual(openedOptions!.tools, []);
+            assert.strictEqual(openedOptions!.permissionMode, "default");
+            assert.deepStrictEqual(openedOptions!.settingSources, []);
+            assert.deepStrictEqual(openedOptions!.settings, { disableAllHooks: true });
+            assert.deepStrictEqual(openedOptions!.mcpServers, {});
+            assert.strictEqual(openedOptions!.strictMcpConfig, true);
+            assert.strictEqual(openedOptions!.persistSession, false);
+            assert.strictEqual(openedOptions!.verbatimPrompts, true);
+            assert.strictEqual(openedOptions!.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+            assert.strictEqual(openedOptions!.env?.CLAUDE_CODE_AUTO_CONNECT_IDE, "0");
+            assert.strictEqual(openedOptions!.env?.CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL, "1");
+            assert.isUndefined(openedOptions!.env?.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD);
+            assert.isUndefined(openedOptions!.allowedTools);
+            assert.isUndefined(openedOptions!.allowDangerouslySkipPermissions);
+            assert.isUndefined(openedOptions!.plugins);
+            assert.isUndefined(openedOptions!.extraArgs);
+            assert.isUndefined(openedOptions!.additionalDirectories);
+            assert.strictEqual(mcpReadCalls, 0);
+
+            // reply_only MUST spawn inside an isolated empty temp directory, never server process.cwd().
+            replyOnlyTempCwd = openedOptions!.cwd;
+            assert.isString(replyOnlyTempCwd);
+            assert.notStrictEqual(replyOnlyTempCwd, process.cwd());
+            assert.isTrue(NodeFS.existsSync(replyOnlyTempCwd!));
+            assert.deepStrictEqual(NodeFS.readdirSync(replyOnlyTempCwd!), []);
+
+            // Offered user message must carry client_composed: true to block @path file-mention expansion.
+            assert.strictEqual(offeredMessages.length, 1);
+            assert.strictEqual(offeredMessages[0]!.client_composed, true);
+
+            const preToolUseHook = openedOptions!.hooks?.PreToolUse?.[0]?.hooks?.[0];
+            assert.isFunction(preToolUseHook);
+            const preHookDecision = yield* Effect.promise(() =>
+              preToolUseHook!(
+                {
+                  hook_event_name: "PreToolUse",
+                  session_id: "native-iso-reply",
+                  transcript_path: "",
+                  cwd: replyOnlyTempCwd!,
+                  tool_name: "Read",
+                  tool_input: { file_path: "/etc/passwd" },
+                  tool_use_id: "tu-pre-1",
+                },
+                "tu-pre-1",
+                { signal: new AbortController().signal },
+              ),
+            );
+            assert.deepStrictEqual(
+              (
+                preHookDecision as {
+                  readonly hookSpecificOutput?: { readonly permissionDecision?: string };
+                }
+              ).hookSpecificOutput?.permissionDecision,
+              "deny",
+            );
+
+            const canUseTool = openedOptions!.canUseTool!;
+            assert.isFunction(canUseTool);
+            for (const [toolName, toolInput] of [
+              ["Read", { file_path: "/etc/passwd" }],
+              ["Bash", { command: "ls" }],
+              ["AskUserQuestion", { questions: [] }],
+              ["mcp__n9__t4_room_ask", { to: "bot" }],
+            ] as const) {
+              const decision = yield* Effect.promise(() =>
+                canUseTool(toolName, toolInput as Record<string, unknown>, {
+                  signal: new AbortController().signal,
+                  toolUseID: `tu-${toolName}`,
+                  requestId: `req-${toolName}`,
+                }),
+              );
+              assert.strictEqual(decision?.behavior, "deny", `reply_only must deny ${toolName}`);
+            }
           }),
         );
-
-        assert.isDefined(openedOptions);
-        assert.deepStrictEqual(openedOptions!.tools, []);
-        assert.strictEqual(openedOptions!.permissionMode, "dontAsk");
-        assert.deepStrictEqual(openedOptions!.settingSources, []);
-        assert.strictEqual(openedOptions!.strictMcpConfig, true);
-        assert.isUndefined(openedOptions!.mcpServers);
-        assert.isUndefined(openedOptions!.allowedTools);
-        assert.isUndefined(openedOptions!.allowDangerouslySkipPermissions);
-        assert.isUndefined(openedOptions!.plugins);
-        assert.isUndefined(openedOptions!.extraArgs);
-        assert.isUndefined(openedOptions!.additionalDirectories);
-        assert.strictEqual(mcpReadCalls, 0);
-
-        const canUseTool = openedOptions!.canUseTool!;
-        assert.isFunction(canUseTool);
-        for (const [toolName, toolInput] of [
-          ["Read", { file_path: "/etc/passwd" }],
-          ["Bash", { command: "ls" }],
-          ["AskUserQuestion", { questions: [] }],
-          ["mcp__n9__t4_room_ask", { to: "bot" }],
-        ] as const) {
-          const decision = yield* Effect.promise(() =>
-            canUseTool(toolName, toolInput as Record<string, unknown>, {
-              signal: new AbortController().signal,
-              toolUseID: `tu-${toolName}`,
-              requestId: `req-${toolName}`,
-            }),
-          );
-          assert.strictEqual(decision?.behavior, "deny", `reply_only must deny ${toolName}`);
-        }
+        // Empty temp directory must be cleaned up when the reply_only session scope closes.
+        assert.isDefined(replyOnlyTempCwd);
+        assert.isFalse(NodeFS.existsSync(replyOnlyTempCwd!));
       }).pipe(
         Effect.scoped,
         Effect.provideService(McpProviderSessions.McpProviderSessions, {
@@ -20326,7 +20387,7 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
   );
 
   it.effect(
-    "enforces read_only_scoped with Read/Glob/Grep only, settingSources=[], zero MCP, and canUseTool path containment against outside/UNC/symlink+.. escapes",
+    "enforces read_only_scoped with default permissionMode, no additionalDirectories, validated cwd, PreToolUse+canUseTool containment, and in-root symlink blocking",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -20335,11 +20396,12 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
           prefix: "n9-claude-iso-scoped-",
         });
         const allowedRoot = NodePath.join(tempRoot, "allowed");
+        const cleanSubDir = NodePath.join(allowedRoot, "clean");
         const outsideRoot = NodePath.join(tempRoot, "outside");
-        const inRootFile = NodePath.join(allowedRoot, "notes.md");
+        const inRootFile = NodePath.join(cleanSubDir, "notes.md");
         const outsideFile = NodePath.join(outsideRoot, "secret.txt");
         const escapeSymlink = NodePath.join(allowedRoot, "link-out");
-        NodeFS.mkdirSync(allowedRoot, { recursive: true });
+        NodeFS.mkdirSync(cleanSubDir, { recursive: true });
         NodeFS.mkdirSync(outsideRoot, { recursive: true });
         NodeFS.writeFileSync(inRootFile, "hello");
         NodeFS.writeFileSync(outsideFile, "top-secret");
@@ -20409,13 +20471,33 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
           }),
         );
         assert.isTrue(Exit.isFailure(badExit));
+
+        // Out-of-root cwd in read_only_scoped MUST fail closed in openSession before spawn.
+        const badCwdExit = yield* Effect.exit(
+          adapter.openSession({
+            threadId: ThreadId.make("thread-claude-iso-bad-cwd"),
+            providerSessionId: ProviderSessionId.make("ps-claude-iso-bad-cwd"),
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: outsideRoot,
+            }),
+            isolatedReadOnly: {
+              mode: "read_only_scoped",
+              mcpAllowed: false,
+              allowedReadRoots: [allowedRoot],
+            },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(badCwdExit));
         assert.strictEqual(openQueryCalls, 0);
 
         const threadId = ThreadId.make("thread-claude-iso-scoped");
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
-          cwd: allowedRoot,
+          cwd: cleanSubDir,
         });
         const runtime = yield* adapter.openSession({
           threadId,
@@ -20448,14 +20530,19 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
 
         assert.isDefined(openedOptions);
         assert.deepStrictEqual(openedOptions!.tools, ["Read", "Glob", "Grep"]);
-        assert.strictEqual(openedOptions!.permissionMode, "dontAsk");
+        assert.strictEqual(openedOptions!.permissionMode, "default");
         assert.deepStrictEqual(openedOptions!.settingSources, []);
+        assert.deepStrictEqual(openedOptions!.settings, { disableAllHooks: true });
+        assert.deepStrictEqual(openedOptions!.mcpServers, {});
         assert.strictEqual(openedOptions!.strictMcpConfig, true);
-        assert.isUndefined(openedOptions!.mcpServers);
-        assert.deepStrictEqual(openedOptions!.additionalDirectories, [
-          NodeFS.realpathSync(allowedRoot),
-        ]);
+        assert.strictEqual(openedOptions!.persistSession, false);
+        assert.strictEqual(openedOptions!.verbatimPrompts, true);
+        assert.strictEqual(openedOptions!.cwd, NodeFS.realpathSync(cleanSubDir));
+        // additionalDirectories must NOT be passed in read_only_scoped so Claude cannot bypass canUseTool.
+        assert.isUndefined(openedOptions!.additionalDirectories);
 
+        const preToolUseHook = openedOptions!.hooks?.PreToolUse?.[0]?.hooks?.[0];
+        assert.isFunction(preToolUseHook);
         const canUseTool = openedOptions!.canUseTool!;
         const check = (toolName: string, toolInput: Record<string, unknown>) =>
           Effect.promise(() =>
@@ -20465,22 +20552,55 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
               requestId: `req-${toolName}`,
             }),
           );
+        const checkPreHook = (toolName: string, toolInput: Record<string, unknown>) =>
+          Effect.promise(() =>
+            preToolUseHook!(
+              {
+                hook_event_name: "PreToolUse",
+                session_id: "native-iso-scoped",
+                transcript_path: "",
+                cwd: cleanSubDir,
+                tool_name: toolName,
+                tool_input: toolInput,
+                tool_use_id: `tu-pre-${toolName}`,
+              },
+              `tu-pre-${toolName}`,
+              { signal: new AbortController().signal },
+            ),
+          );
 
-        // Allowed inside root
+        // Allowed inside clean subdirectory (and omitted path falls back to certified cleanSubDir cwd)
         assert.strictEqual((yield* check("Read", { file_path: inRootFile }))?.behavior, "allow");
+        assert.deepStrictEqual(yield* checkPreHook("Read", { file_path: inRootFile }), {});
         assert.strictEqual(
-          (yield* check("Glob", { path: allowedRoot, pattern: "**/*.md" }))?.behavior,
+          (yield* check("Glob", { path: cleanSubDir, pattern: "**/*.md" }))?.behavior,
           "allow",
         );
+        assert.strictEqual((yield* check("Glob", { pattern: "*.md" }))?.behavior, "allow");
         assert.strictEqual(
-          (yield* check("Grep", { path: allowedRoot, pattern: "hello" }))?.behavior,
+          (yield* check("Grep", { path: cleanSubDir, pattern: "hello" }))?.behavior,
           "allow",
         );
+        assert.strictEqual((yield* check("Grep", { pattern: "hello" }))?.behavior, "allow");
 
-        // Denied: missing path, outside root, UNC, symlink escape, symlink + .., non-read-only tools
+        // Denied: in-root escaping symlink directory on Glob/Grep, missing Read.file_path, outside root, UNC, symlink+.., non-read-only tools
+        assert.strictEqual(
+          (yield* check("Glob", { path: allowedRoot, pattern: "**/*.txt" }))?.behavior,
+          "deny",
+        );
+        assert.strictEqual(
+          (yield* check("Grep", { path: allowedRoot, pattern: "secret" }))?.behavior,
+          "deny",
+        );
+        assert.strictEqual(
+          (
+            (yield* checkPreHook("Read", { file_path: outsideFile })) as {
+              readonly hookSpecificOutput?: { readonly permissionDecision?: string };
+            }
+          ).hookSpecificOutput?.permissionDecision,
+          "deny",
+        );
         assert.strictEqual((yield* check("Read", {}))?.behavior, "deny");
-        assert.strictEqual((yield* check("Glob", { pattern: "*.md" }))?.behavior, "deny");
-        assert.strictEqual((yield* check("Grep", { pattern: "hello" }))?.behavior, "deny");
         assert.strictEqual((yield* check("Read", { file_path: outsideFile }))?.behavior, "deny");
         assert.strictEqual(
           (yield* check("Read", { file_path: "\\\\fileserver\\share\\secret.txt" }))?.behavior,
@@ -20504,7 +20624,7 @@ describe("ClaudeAdapterV2 certified isolatedReadOnly sessions", () => {
           "deny",
         );
         assert.strictEqual(
-          (yield* check("Glob", { path: allowedRoot, pattern: "../outside/*" }))?.behavior,
+          (yield* check("Glob", { path: cleanSubDir, pattern: "../outside/*" }))?.behavior,
           "deny",
         );
         assert.strictEqual((yield* check("Bash", { command: "cat notes.md" }))?.behavior, "deny");

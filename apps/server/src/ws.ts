@@ -361,6 +361,7 @@ import { authorizeRoomAction, CurrentCaller } from "./rooms/access/RoomManagemen
 import * as RoomMemberService from "./rooms/RoomMemberService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
 import * as RoomWriteLock from "./rooms/RoomWriteLock.ts";
+import * as IsolatedTurnSessionPort from "./rooms/round/IsolatedTurnSessionPort.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -5843,6 +5844,9 @@ export const layer = Layer.unwrap(
     const rooms = yield* RoomService.RoomService;
     const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
     const roomWriteLockOption = yield* Effect.serviceOption(RoomWriteLock.RoomWriteLock);
+    const isolatedTurnSessionsOption = yield* Effect.serviceOption(
+      IsolatedTurnSessionPort.IsolatedTurnSessionPort,
+    );
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
@@ -5856,15 +5860,24 @@ export const layer = Layer.unwrap(
     const sharedRoomWriteLock = Option.getOrElse(roomWriteLockOption, () =>
       RoomWriteLock.makeRoomWriteLock(),
     );
+    const roomMembersBaseDeps = Layer.mergeAll(
+      Layer.succeed(SqlClient.SqlClient, sql),
+      Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+      Layer.succeed(RoomWriteLock.RoomWriteLock, sharedRoomWriteLock),
+    );
     const roomMembersLayer = Option.isSome(roomMembersOption)
       ? Layer.succeed(RoomMemberService.RoomMemberService, roomMembersOption.value)
       : RoomMemberService.layer.pipe(
           Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(SqlClient.SqlClient, sql),
-              Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
-              Layer.succeed(RoomWriteLock.RoomWriteLock, sharedRoomWriteLock),
-            ),
+            Option.isSome(isolatedTurnSessionsOption)
+              ? Layer.merge(
+                  roomMembersBaseDeps,
+                  Layer.succeed(
+                    IsolatedTurnSessionPort.IsolatedTurnSessionPort,
+                    isolatedTurnSessionsOption.value,
+                  ),
+                )
+              : roomMembersBaseDeps,
           ),
         );
     return HttpRouter.add(

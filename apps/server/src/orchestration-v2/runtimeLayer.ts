@@ -348,6 +348,10 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerRoomSharedInfrastructure = Layer.mergeAll(
+  RoomWriteLock.layer,
+  IsolatedTurnSessionPort.layerFromAdapterRegistry,
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -356,8 +360,17 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       ProcessRunner.layer,
-      // The same memoized reference layerRoomRouter starts, so room tasks post into that instance.
-      RoomService.layer.pipe(Layer.provide(layerThreadManagementProvided)),
+      // The same memoized reference layerRoomRouter starts, so room tasks post into that instance
+      // while sharing the single memoized RoomWriteLock and IsolatedTurnSessionPort.
+      RoomService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerRoomSharedInfrastructure,
+            layerManagedProjectFoldersProvided,
+            layerThreadManagementProvided,
+          ),
+        ),
+      ),
     ),
   ),
 );
@@ -470,8 +483,7 @@ const layerRoomRouter = Layer.effectDiscard(
 ).pipe(
   Layer.provideMerge(RoomService.layer),
   Layer.provideMerge(RoomMemberService.layer),
-  Layer.provideMerge(RoomWriteLock.layer),
-  Layer.provide(IsolatedTurnSessionPort.layerFromAdapterRegistry),
+  Layer.provideMerge(layerRoomSharedInfrastructure),
   Layer.provide(layerManagedProjectFoldersProvided),
   Layer.provideMerge(RoomAccessPolicy.layer),
   // The room service reads threads; provide its dependency here so the server layer's own
@@ -505,6 +517,7 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(layerRoomRouter),
   Layer.provideMerge(RoomAccessPolicy.layer),
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  Layer.provideMerge(layerRoomSharedInfrastructure),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),

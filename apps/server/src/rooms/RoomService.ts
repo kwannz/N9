@@ -114,6 +114,7 @@ import {
 import {
   DEFAULT_MEMBER_CAPABILITIES,
   decodePersistedStopFences,
+  decodePersistedStopIsolatedSessions,
   executeWithRoomReceipt,
   executeWithRoomReceiptDetailed,
 } from "./RoomMemberService.ts";
@@ -3227,6 +3228,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Room ask/tell tools are only available in router mode; this room uses group_engine orchestration.",
+          );
+        }
         // Any of the member's folder threads speaks for it, not only its current one.
         const author = loaded.routeMembers.find(
           (member) => member.memberId === membership.member_id,
@@ -3696,6 +3703,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const now = yield* nowIso;
         let fences: ReadonlyArray<ThreadStopFence> = [];
+        let cancelledRoundIds: ReadonlyArray<string> = [];
         const { replayed, postCommit: persistedPostCommit } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -3707,7 +3715,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 roomId: input.roomId,
                 projectId: input.projectId,
               },
-              postCommit: () => ({ stopFences: fences }),
+              postCommit: () => ({
+                stopFences: fences,
+                stopIsolatedSessions: cancelledRoundIds.length > 0,
+                cancelledRoundIds,
+              }),
               run: Effect.gen(function* () {
                 // Stopping bumps the epoch, so only current-epoch entries can still be delivered there.
                 if (!loaded.room.folders.includes(input.projectId)) return { ok: true };
@@ -3735,9 +3747,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   WHERE room_id = ${input.roomId}
                     AND project_id = ${input.projectId}
                 `.pipe(Effect.mapError(toRoomError("list threads to detach for removed folder")));
-                const fenceThreadIds = folderBindings
-                  .map((row) => row.thread_id)
-                  .filter((threadId) => !isPendingSyntheticThreadId(threadId));
+                const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                  roomId: input.roomId,
+                  stopReason: "room_folder_removed",
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("cancel room rounds on folder removal")));
+                cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+                const fenceThreadIds = [
+                  ...new Set([
+                    ...folderBindings.map((row) => row.thread_id),
+                    ...cancelledRounds.affectedThreadIds,
+                  ]),
+                ].filter((threadId) => !isPendingSyntheticThreadId(threadId));
                 yield* sql`
                   UPDATE room_instance_threads
                   SET binding_status = 'detached'
@@ -3795,8 +3816,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("unmount a room folder")(e))),
           );
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
-        if (fencesToExecute.length > 0) {
-          yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder unmounted");
+        const shouldStopIsolated = replayed
+          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          : cancelledRoundIds.length > 0;
+        if (fencesToExecute.length > 0 || shouldStopIsolated) {
+          yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder unmounted", {
+            stopIsolatedSessions: shouldStopIsolated,
+          });
         }
         return yield* getRoom(input.roomId);
       }),
@@ -3817,6 +3843,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         )?.access;
         const now = yield* nowIso;
         let fences: ReadonlyArray<ThreadStopFence> = [];
+        let cancelledRoundIds: ReadonlyArray<string> = [];
         const { replayed, postCommit: persistedPostCommit } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
@@ -3829,7 +3856,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 projectId: input.projectId,
                 access: input.access,
               },
-              postCommit: () => ({ stopFences: fences }),
+              postCommit: () => ({
+                stopFences: fences,
+                stopIsolatedSessions: cancelledRoundIds.length > 0,
+                cancelledRoundIds,
+              }),
               run: Effect.gen(function* () {
                 if (!loaded.room.folders.includes(input.projectId)) return { ok: true };
                 yield* sql`
@@ -3843,6 +3874,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   WHERE room_id = ${input.roomId}
                 `.pipe(Effect.mapError(toRoomError("bump room route generation")));
                 if (input.access === "read-only" && previousAccess !== "read-only") {
+                  const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                    roomId: input.roomId,
+                    stopReason: "room_folder_access_downgraded",
+                    nowIso: now,
+                  }).pipe(Effect.mapError(toRoomError("cancel room rounds on folder downgrade")));
+                  cancelledRoundIds = cancelledRounds.cancelledRoundIds;
                   const roomStateRows = yield* sql<{
                     readonly epoch: number;
                     readonly route_generation: number;
@@ -3857,11 +3894,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                       AND project_id = ${input.projectId}
                       AND binding_status IN ('active', 'detached')
                   `.pipe(Effect.orElseSucceed(() => []));
+                  const allThreadIds = [
+                    ...new Set([
+                      ...activeThreads.map((row) => row.thread_id),
+                      ...cancelledRounds.affectedThreadIds,
+                    ]),
+                  ].filter((tid) => !isPendingSyntheticThreadId(tid));
                   fences = yield* captureRoomThreadFences(
                     input.roomId,
                     roomStateRows[0]?.epoch ?? loaded.state.epoch,
                     roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
-                    activeThreads.map((row) => row.thread_id),
+                    allThreadIds,
                   );
                   yield* persistRoomStopFences(fences, now, "Room folder downgraded");
                 }
@@ -3881,8 +3924,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         `.pipe(Effect.orElseSucceed(() => []));
         const currentAccess = currentFolderRows[0]?.access;
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
-        if (fencesToExecute.length > 0 && (!replayed || currentAccess === "read-only")) {
-          yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder downgraded");
+        const shouldStopIsolated = replayed
+          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          : cancelledRoundIds.length > 0;
+        if (
+          (fencesToExecute.length > 0 || shouldStopIsolated) &&
+          (!replayed || currentAccess === "read-only")
+        ) {
+          yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder downgraded", {
+            stopIsolatedSessions: shouldStopIsolated,
+          });
         }
         if (currentAccess === "read-only") {
           yield* clampRoomThreadsToCeiling(input.roomId, "approval-required", input.projectId);
@@ -3927,7 +3978,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 orchestration: input.orchestration,
                 runtimeModeCeiling: nextCeiling,
               },
-              postCommit: () => ({ stopFences: fences }),
+              postCommit: () => ({
+                stopFences: fences,
+                stopIsolatedSessions: cancelledRoundIds.length > 0,
+                cancelledRoundIds,
+              }),
               run: Effect.gen(function* () {
                 yield* sql`
                   UPDATE rooms
@@ -4025,16 +4080,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           () => "approval-required" as const,
         );
         const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
+        const shouldStopIsolated = replayed
+          ? decodePersistedStopIsolatedSessions(persistedPostCommit)
+          : cancelledRoundIds.length > 0;
         const replayCeilingUpgraded = replayed && isRuntimeModeAbove(currentCeiling, nextCeiling);
-        if (
-          (fencesToExecute.length > 0 && !replayCeilingUpgraded) ||
-          cancelledRoundIds.length > 0
-        ) {
+        if ((fencesToExecute.length > 0 && !replayCeilingUpgraded) || shouldStopIsolated) {
           yield* executeRoomStopFences(
             input.roomId,
             replayCeilingUpgraded ? [] : fencesToExecute,
             loweringCeiling ? "Room runtime mode ceiling lowered" : "Room orchestration updated",
-            { stopIsolatedSessions: cancelledRoundIds.length > 0 },
+            { stopIsolatedSessions: shouldStopIsolated },
           );
         }
         if (input.runtimeModeCeiling !== undefined) {
@@ -4934,9 +4989,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const projectRows = yield* readProjects(mountedFolders.map((f) => f.projectId)).pipe(
           Effect.orElseSucceed(() => []),
         );
-        const mountedReadRoots = projectRows
-          .map((project) => project.workspace_root)
-          .filter((root) => root.trim().length > 0);
+        const projectRootById = new Map<string, string>();
+        for (const project of projectRows) {
+          if (project.workspace_root.trim().length > 0) {
+            projectRootById.set(project.project_id, project.workspace_root);
+          }
+        }
+        const mountedReadRoots = [...projectRootById.values()];
         const activeMembers: Array<RoundActiveMember> = [];
         for (const member of loaded.members) {
           if (member.kind !== "bot") continue;
@@ -4951,13 +5010,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const folderAccess = effectiveCfg?.folderAccess ??
             member.folderAccess ?? { kind: "all_mounted" };
           const effectiveFolders = effectiveInstanceFolders(mountedFolders, folderAccess);
+          const memberAllowedReadRoots = effectiveFolders
+            .map((folder) => projectRootById.get(folder.projectId as string))
+            .filter((root): root is string => typeof root === "string" && root.trim().length > 0);
           activeMembers.push({
             instanceId: RoomMemberInstanceId.make(member.memberId),
             displayName: member.name,
             specialty: effectiveCfg?.effective.specialty ?? null,
             modelSelection,
             joinedAt: member.joinedAt,
-            hasReadFolderAccess: effectiveFolders.length > 0,
+            hasReadFolderAccess: memberAllowedReadRoots.length > 0,
+            allowedReadRoots: memberAllowedReadRoots,
           });
         }
         return {
@@ -5036,9 +5099,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const loaded = yield* loadRoom(turnInput.roomId).pipe(
           Effect.mapError((err) => new RoomRoundError({ code: "internal", message: err.message })),
         );
+        if (loaded.room.archivedAt !== null || loaded.state.paused) {
+          return yield* new RoomRoundError({
+            code: "invalid_request",
+            message: `Room '${turnInput.roomId}' is archived or stopped.`,
+          });
+        }
         const publicMember = loaded.members.find(
           (candidate) =>
-            candidate.kind === "bot" && candidate.memberId === (turnInput.instanceId as string),
+            candidate.kind === "bot" &&
+            candidate.memberId === (turnInput.instanceId as string) &&
+            (candidate.status === undefined || candidate.status === "active"),
         );
         if (publicMember === undefined) {
           return yield* new RoomRoundError({
@@ -5086,6 +5157,60 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           threadId: placement.threadId,
           runId: runRows[0]?.run_id ?? null,
         };
+      }),
+      resolveSpeakerThreadId: Effect.fn("RoomService.roundResolveSpeakerThreadId")(function* ({
+        roomId,
+        instanceId,
+      }) {
+        const instanceRows = yield* sql<{ readonly current_thread_id: string | null }>`
+          SELECT current_thread_id FROM room_member_instances
+          WHERE room_id = ${roomId} AND instance_id = ${instanceId} AND status = 'active'
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const currentThreadId = instanceRows[0]?.current_thread_id;
+        if (
+          typeof currentThreadId === "string" &&
+          currentThreadId.length > 0 &&
+          !isPendingSyntheticThreadId(currentThreadId)
+        ) {
+          return ThreadId.make(currentThreadId);
+        }
+        const boundRows = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM room_instance_threads
+          WHERE room_id = ${roomId}
+            AND instance_id = ${instanceId}
+            AND binding_status = 'active'
+          ORDER BY created_at ASC
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const boundThreadId = boundRows[0]?.thread_id;
+        return typeof boundThreadId === "string" &&
+          boundThreadId.length > 0 &&
+          !isPendingSyntheticThreadId(boundThreadId)
+          ? ThreadId.make(boundThreadId)
+          : null;
+      }),
+      stopOrphanedSpeakerRun: Effect.fn("RoomService.roundStopOrphanedSpeakerRun")(function* ({
+        roomId,
+        threadId,
+      }) {
+        const roomStateRows = yield* sql<{
+          readonly epoch: number;
+          readonly route_generation: number;
+        }>`
+          SELECT epoch, route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const fences = yield* captureRoomThreadFences(
+          roomId,
+          roomStateRows[0]?.epoch ?? 0,
+          roomStateRows[0]?.route_generation ?? 0,
+          [threadId],
+        ).pipe(Effect.orElseSucceed(() => []));
+        if (fences.length > 0) {
+          yield* executeRoomStopFences(roomId, fences, "Round fenced during speaker dispatch").pipe(
+            Effect.ignore,
+          );
+        }
       }),
       readRunStatus: ({ threadId, runId }) =>
         threads.getThreadRecords(threadId, ["runs"]).pipe(
@@ -5182,15 +5307,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const eventSequence = yield* currentEventSequence;
 
         if (loaded.room.orchestration?.mode === "group_engine") {
-          const activeRound = yield* roundEngine
-            .getActiveRound(input.roomId)
-            .pipe(Effect.mapError(mapRoundError));
-          if (activeRound !== null && activeRound.status === "active") {
-            return yield* fail(
-              "conflict",
-              `Room '${input.roomId}' already has an active round (${activeRound.roundId}). Stop the room or wait for it to finish.`,
-            );
-          }
           const routed = applyHumanUtterance(loaded.state, {
             roomName: loaded.room.name,
             text: input.text,
@@ -5212,14 +5328,37 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               } satisfies RoomPostMessageResult,
             };
           }
-          yield* saveRouteState(routed.state, createdAt);
           const mentionedRecipientIds = humanRecipients("mentions", mentioned, loaded.routeMembers);
+          // Atomically persist human utterance, commandId receipt, and initial room_rounds plan in
+          // one lock + one SQLite transaction so any startRound validation/conflict failure rolls
+          // everything back without leaving orphaned utterances or burning commandId receipts.
+          const planned = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* saveRouteState(routed.state, createdAt);
+                return yield* roundEngine
+                  .planRoundInTransaction({
+                    roomId: input.roomId,
+                    triggerUtteranceNumber: routed.state.humanUtteranceCount,
+                    triggerMessageId: messageId,
+                    triggerAuthorName: authorName,
+                    triggerText: input.text,
+                    mentionedInstanceIds: mentionedRecipientIds.map((id) =>
+                      RoomMemberInstanceId.make(id),
+                    ),
+                  })
+                  .pipe(Effect.mapError(mapRoundError));
+              }),
+            )
+            .pipe(
+              Effect.mapError((e) =>
+                isRoomError(e) ? e : toRoomError("plan group-engine round for human post")(e),
+              ),
+            );
           return {
             kind: "group_engine" as const,
             utteranceNumber: routed.state.humanUtteranceCount,
-            messageId,
-            authorName,
-            mentionedInstanceIds: mentionedRecipientIds.map((id) => RoomMemberInstanceId.make(id)),
+            planned,
           };
         }
 
@@ -5281,14 +5420,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     }
 
     const started = yield* roundEngine
-      .startRound({
-        roomId: input.roomId,
-        triggerUtteranceNumber: prepared.utteranceNumber,
-        triggerMessageId: prepared.messageId,
-        triggerAuthorName: prepared.authorName,
-        triggerText: input.text,
-        mentionedInstanceIds: prepared.mentionedInstanceIds,
-      })
+      .executePlannedAction(prepared.planned)
       .pipe(Effect.mapError(mapRoundError));
 
     const speakerRecipients = [
@@ -5484,7 +5616,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const next = resumeRoom(loaded.state);
         // Resume changes the stored summary's status line even when no new message arrived.
         yield* ensureSummaryBeforeDelivery({ ...loaded, state: next }, { force: true });
-        yield* drainRoom({ ...loaded, state: next }, now);
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          yield* saveRouteState(next, now);
+        } else {
+          yield* drainRoom({ ...loaded, state: next }, now);
+        }
         return yield* getRoom(roomId);
       }),
     );
@@ -5495,6 +5631,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Router proposals are not supported in group_engine mode.",
+          );
+        }
         const proposal = loaded.state.pending.find(
           (entry) => entry.deliveryId === input.deliveryId && entry.status === "proposal",
         );
@@ -5654,6 +5796,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Member heartbeats are not supported in group_engine mode.",
+          );
+        }
         const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
         if (member === undefined) {
           return yield* fail("not_found", "That member is not in this room.");
@@ -5682,6 +5830,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Member heartbeats are not supported in group_engine mode.",
+          );
+        }
         const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
         if (member === undefined) {
           return yield* fail("not_found", "That member is not in this room.");
@@ -5809,6 +5963,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const nowMs = DateTime.toEpochMillis(now);
     const loaded = yield* loadRoom(roomId);
     if (loaded.room.archivedAt !== null || loaded.state.paused) return;
+    if (loaded.room.orchestration?.mode === "group_engine") return;
     if (yield* homeDeleted(loaded.room)) return;
     const createdAt = DateTime.formatIso(now);
     const publicMember = (memberId: RoomMemberId) =>
@@ -6311,6 +6466,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         roomId,
         Effect.gen(function* () {
           const loaded = yield* loadRoom(roomId);
+          if (loaded.room.orchestration?.mode === "group_engine") return;
           if (input.type === "run_terminal") {
             const now = yield* nowIso;
             yield* drainRoom(loaded, now);
@@ -6412,6 +6568,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             roomId: targetRoomId,
             threadId: input.threadId,
             runId,
+            instanceId: RoomMemberInstanceId.make(row.member_id),
             ...(input.status === undefined ? {} : { status: input.status }),
           })
           .pipe(Effect.mapError(mapRoundError));
@@ -6485,14 +6642,29 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   });
 
   const start = Effect.fn("RoomService.start")(function* () {
-    // GE-01 & r2-w1-01: recover pending group-engine rounds before draining rooms.
-    yield* roundEngine.recoverPendingRounds().pipe(Effect.ignore);
+    // GE-01 & r2-w1-01: run synchronous SQLite-only recovery BEFORE draining rooms or subscribing;
+    // execute deferred live LLM/dispatch actions asynchronously AFTER the event stream is live.
+    const recoveryPlan = yield* roundEngine.recoverPendingRoundsDb({ coldStartup: true }).pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Room round DB recovery failed", { message: error.message }),
+      ),
+      Effect.orElseSucceed(() => ({
+        summary: {
+          cancelledZeroTurnRounds: [],
+          recoveredFinalDecisionRounds: [],
+          recoveredActiveRounds: [],
+          cancelledStaleRounds: [],
+        },
+        deferredActions: [],
+      })),
+    );
     const roomRows = yield* sql<{ readonly room_id: string }>`SELECT room_id FROM rooms`.pipe(
       Effect.mapError(toRoomError("list rooms for recovery")),
     );
     for (const row of roomRows) {
       const loaded = yield* loadRoom(RoomId.make(row.room_id)).pipe(Effect.option);
       if (Option.isNone(loaded)) continue;
+      if (loaded.value.room.orchestration?.mode === "group_engine") continue;
       yield* recoverOpenAsks(loaded.value).pipe(Effect.ignore);
       // Recovery routes answers and may pause the room; draining the pre-recovery snapshot would
       // save it back over that state (I20). Reload after every recovery pass.
@@ -6532,6 +6704,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       ),
       Effect.forkScoped,
     );
+    if (recoveryPlan.deferredActions.length > 0) {
+      yield* Effect.yieldNow.pipe(
+        Effect.andThen(roundEngine.executeDeferredRecoveryActions(recoveryPlan.deferredActions)),
+        Effect.forkIn(serviceScope),
+      );
+    }
   });
 
   const getActiveRound = (roomId: RoomId) =>

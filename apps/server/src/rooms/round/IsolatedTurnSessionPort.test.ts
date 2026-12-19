@@ -30,9 +30,11 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
+  IsolatedSessionInterruptedError,
   IsolatedSessionPolicyError,
   IsolatedSessionUnsupportedDriverError,
   type IsolatedTurnRequest,
+  evaluateIsolatedReadOnlyToolUse,
   makeIsolatedTurnSessionPort,
 } from "./IsolatedTurnSessionPort.ts";
 
@@ -420,6 +422,216 @@ describe("IsolatedTurnSessionPort fail-closed admission (GE-05 / GE-07)", () => 
         ]);
         const exit = yield* Fiber.await(turnFiber);
         assert.isTrue(Exit.isFailure(exit));
+        // Must surface as a typed IsolatedSessionInterruptedError failure, NOT an uncaught fiber Interrupt.
+        if (Exit.isFailure(exit)) {
+          assert.strictEqual(exit.cause.reasons[0]?._tag, "Fail");
+          if (exit.cause.reasons[0]?._tag === "Fail") {
+            assert.instanceOf(exit.cause.reasons[0].error, IsolatedSessionInterruptedError);
+          }
+        }
+      }),
+  );
+
+  it.effect(
+    "evaluateIsolatedReadOnlyToolUse blocks whitespace-padded, null-byte, tilde, drive-relative, Grep.glob, missing-cwd, and in-root escaping symlink inputs",
+    () =>
+      Effect.sync(() => {
+        const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-iso-tool-gate-"));
+        const rootDir = NodePath.join(tempDir, "root");
+        const cleanDir = NodePath.join(rootDir, "clean");
+        const outsideDir = NodePath.join(tempDir, "outside");
+        const fileInClean = NodePath.join(cleanDir, "readme.md");
+        const escapeLink = NodePath.join(rootDir, "link-out");
+        NodeFS.mkdirSync(cleanDir, { recursive: true });
+        NodeFS.mkdirSync(outsideDir, { recursive: true });
+        NodeFS.writeFileSync(fileInClean, "hello");
+        NodeFS.writeFileSync(NodePath.join(outsideDir, "secret.txt"), "top-secret");
+        NodeFS.symlinkSync(outsideDir, escapeLink);
+
+        try {
+          const canonicalRoot = NodeFS.realpathSync(rootDir);
+          const canonicalClean = NodeFS.realpathSync(cleanDir);
+          const policy: IsolatedReadOnlyPolicy = {
+            mode: "read_only_scoped",
+            mcpAllowed: false,
+            allowedReadRoots: [canonicalRoot],
+          };
+
+          // Valid calls
+          assert.isTrue(
+            evaluateIsolatedReadOnlyToolUse({
+              policy,
+              toolName: "Read",
+              toolInput: { file_path: fileInClean },
+              cwd: canonicalClean,
+            }).allowed,
+          );
+          assert.isTrue(
+            evaluateIsolatedReadOnlyToolUse({
+              policy,
+              toolName: "Glob",
+              toolInput: { pattern: "**/*.md" },
+              cwd: canonicalClean,
+            }).allowed,
+          );
+          assert.isTrue(
+            evaluateIsolatedReadOnlyToolUse({
+              policy,
+              toolName: "Grep",
+              toolInput: { pattern: "hello", glob: "*.md" },
+              cwd: canonicalClean,
+            }).allowed,
+          );
+
+          // Denied calls: leading/trailing whitespace, null byte, tilde, Windows drive-relative,
+          // Read missing file_path, omitted path with null/outside cwd, unsafe Grep.glob,
+          // unsafe Glob.pattern, and in-root escaping symlink directory traversal.
+          const deniedCases: ReadonlyArray<
+            readonly [string, string, Record<string, unknown>, string | null]
+          > = [
+            ["trailing space", "Read", { file_path: `${fileInClean} ` }, canonicalClean],
+            ["leading space", "Read", { file_path: ` ${fileInClean}` }, canonicalClean],
+            ["null byte", "Read", { file_path: `${fileInClean}\0` }, canonicalClean],
+            ["tilde home", "Read", { file_path: "~/.ssh/id_rsa" }, canonicalClean],
+            ["bare tilde", "Read", { file_path: "~" }, canonicalClean],
+            ["windows drive-relative", "Read", { file_path: "C:secret.txt" }, canonicalClean],
+            ["Read only path field", "Read", { path: fileInClean }, canonicalClean],
+            ["Glob omitted path null cwd", "Glob", { pattern: "*.md" }, null],
+            ["Glob omitted path outside cwd", "Glob", { pattern: "*.md" }, outsideDir],
+            ["Grep omitted path null cwd", "Grep", { pattern: "hello" }, null],
+            ["Grep omitted path outside cwd", "Grep", { pattern: "hello" }, outsideDir],
+            [
+              "Grep.glob traversal",
+              "Grep",
+              { path: cleanDir, pattern: "x", glob: "../outside/*" },
+              canonicalClean,
+            ],
+            [
+              "Grep.glob tilde",
+              "Grep",
+              { path: cleanDir, pattern: "x", glob: "~/.ssh/*" },
+              canonicalClean,
+            ],
+            [
+              "Grep.glob absolute",
+              "Grep",
+              { path: cleanDir, pattern: "x", glob: "/etc/*" },
+              canonicalClean,
+            ],
+            [
+              "Grep.glob drive prefix",
+              "Grep",
+              { path: cleanDir, pattern: "x", glob: "C:foo" },
+              canonicalClean,
+            ],
+            ["Glob.pattern tilde", "Glob", { path: cleanDir, pattern: "~/*" }, canonicalClean],
+            [
+              "Glob.pattern drive prefix",
+              "Glob",
+              { path: cleanDir, pattern: "C:*.md" },
+              canonicalClean,
+            ],
+            [
+              "Glob in-root escaping symlink",
+              "Glob",
+              { path: rootDir, pattern: "**/*" },
+              canonicalRoot,
+            ],
+            [
+              "Grep in-root escaping symlink",
+              "Grep",
+              { path: rootDir, pattern: "secret" },
+              canonicalRoot,
+            ],
+          ];
+          for (const [label, toolName, toolInput, cwd] of deniedCases) {
+            const verdict = evaluateIsolatedReadOnlyToolUse({
+              policy,
+              toolName,
+              toolInput,
+              cwd,
+            });
+            assert.isFalse(verdict.allowed, `expected deny for ${label}`);
+          }
+        } finally {
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "fences raced launches via expectedStopEpoch before openSession and cleans up child sessions on caller interruption",
+    () =>
+      Effect.gen(function* () {
+        let openSessionCalls = 0;
+        const openedDeferred = yield* Deferred.make<void>();
+        const cleanedUpDeferred = yield* Deferred.make<void>();
+
+        const adapter = ProviderAdapter.ProviderAdapterV2.of({
+          ...makeStubAdapter({
+            driver: "claudeAgent",
+            supportsIsolatedReadOnly: true,
+            hangUntilInterrupted: true,
+          }),
+          openSession: (openInput) =>
+            Effect.gen(function* () {
+              openSessionCalls += 1;
+              yield* Effect.addFinalizer(() =>
+                Deferred.succeed(cleanedUpDeferred, undefined).pipe(Effect.ignore),
+              );
+              yield* Deferred.succeed(openedDeferred, undefined);
+              const stub = makeStubAdapter({
+                driver: "claudeAgent",
+                supportsIsolatedReadOnly: true,
+                hangUntilInterrupted: true,
+              });
+              return yield* stub.openSession(openInput);
+            }),
+        });
+
+        const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2.pipe(
+          Effect.provide(ProviderAdapterRegistry.layerFromAdapters([adapter])),
+        );
+        const port = yield* makeIsolatedTurnSessionPort(registry);
+        const roomId = RoomId.make("room-iso-epoch");
+
+        // 1. Capture stopEpoch, advance it via stopSessionsForRoom, then attempt launch with stale epoch.
+        const staleEpoch = yield* port.getRoomStopEpoch!(roomId);
+        yield* port.stopSessionsForRoom(roomId);
+        const fencedExit = yield* Effect.exit(
+          port.runIsolatedTurn(
+            makeRequest({
+              roomId,
+              attemptKey: "rr:rnd-epoch:0:moderator_decision:rmi:mod:1",
+              expectedStopEpoch: staleEpoch,
+            }),
+          ),
+        );
+        assert.isTrue(Exit.isFailure(fencedExit));
+        if (Exit.isFailure(fencedExit) && fencedExit.cause.reasons[0]?._tag === "Fail") {
+          assert.instanceOf(fencedExit.cause.reasons[0].error, IsolatedSessionInterruptedError);
+        }
+        assert.strictEqual(
+          openSessionCalls,
+          0,
+          "stale stopEpoch must block launch before openSession",
+        );
+
+        // 2. External caller interruption MUST interrupt the child fiber and run openSession finalizer (no orphan!).
+        const freshEpoch = yield* port.getRoomStopEpoch!(roomId);
+        const callerFiber = yield* Effect.forkChild(
+          port.runIsolatedTurn(
+            makeRequest({
+              roomId,
+              attemptKey: "rr:rnd-orphan:0:moderator_decision:rmi:mod:1",
+              expectedStopEpoch: freshEpoch,
+            }),
+          ),
+        );
+        yield* Deferred.await(openedDeferred);
+        yield* Fiber.interrupt(callerFiber);
+        yield* Deferred.await(cleanedUpDeferred);
+        assert.strictEqual(openSessionCalls, 1);
       }),
   );
 });
