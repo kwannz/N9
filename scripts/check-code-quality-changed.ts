@@ -137,6 +137,7 @@ interface CodeToken {
   readonly statementStart?: boolean;
   readonly braceKind?: BraceKind;
   readonly raw?: string;
+  readonly forOfKeyword?: boolean;
 }
 
 interface LexedFile {
@@ -911,6 +912,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   let afterDot = false;
   let canStartRegex = true;
   let pendingFunctionContext: "declaration" | "expression" | null = null;
+  let pendingFunctionAngleDepth = 0;
   let pendingFunctionExportDefault = false;
   const pendingClassContexts: Array<PendingClassContextState> = [];
   let lastClosedParen: ParenFrame | null = null;
@@ -1280,7 +1282,11 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     value: string,
     lineNum: number,
     logicalLineNum = logicalLine,
-    meta?: { readonly braceKind?: BraceKind; readonly raw?: string },
+    meta?: {
+      readonly braceKind?: BraceKind;
+      readonly raw?: string;
+      readonly forOfKeyword?: boolean;
+    },
   ) => {
     const statementStart = mode === "code" && pendingStatementStart;
     const token: CodeToken = {
@@ -1291,6 +1297,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       ...(statementStart ? { statementStart: true } : {}),
       ...(meta?.braceKind !== undefined ? { braceKind: meta.braceKind } : {}),
       ...(meta?.raw !== undefined ? { raw: meta.raw } : {}),
+      ...(meta?.forOfKeyword ? { forOfKeyword: true } : {}),
     };
     tokens.push(token);
     if (mode === "code") {
@@ -1774,21 +1781,25 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       const tokLine = line;
       const prev = tokens[tokens.length - 1];
       const prev2 = tokens[tokens.length - 2];
+      const consumesPendingFunction =
+        pendingFunctionContext !== null && pendingFunctionAngleDepth === 0;
       const anonymousFunction =
-        pendingFunctionContext !== null &&
+        consumesPendingFunction &&
         ((prev?.kind === "ident" && prev.value === "function") ||
           (prev?.value === "*" && prev2?.kind === "ident" && prev2.value === "function"));
       parenStack.push({
         controlKeyword: controlHeaderKeyword,
-        isFunctionParams: pendingFunctionContext !== null,
+        isFunctionParams: consumesPendingFunction,
         functionIsExpression:
-          pendingFunctionContext === "expression" ||
-          (anonymousFunction && !pendingFunctionExportDefault),
+          consumesPendingFunction &&
+          (pendingFunctionContext === "expression" ||
+            (anonymousFunction && !pendingFunctionExportDefault)),
         forOfKeywordSeen: false,
       });
-      if (pendingFunctionContext !== null) {
+      if (consumesPendingFunction) {
         pendingFunctionContext = null;
         pendingFunctionExportDefault = false;
+        pendingFunctionAngleDepth = 0;
       }
       controlHeaderKeyword = null;
       afterDot = false;
@@ -2053,16 +2064,23 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         advanceCodePoint();
       }
       const word = content.slice(wordStart, i);
-      pushToken("ident", word, wordLine);
+      const topParen = parenStack[parenStack.length - 1];
+      const isForOfKeyword = !afterDot && isForOfKeywordToken(word, topParen, prevToken);
+      pushToken(
+        "ident",
+        word,
+        wordLine,
+        logicalLine,
+        isForOfKeyword ? { forOfKeyword: true } : undefined,
+      );
       if (afterDot) {
         canStartRegex = false;
         controlHeaderKeyword = null;
       } else {
-        const topParen = parenStack[parenStack.length - 1];
         const prevIsExport = prevToken?.kind === "ident" && prevToken.value === "export";
         canStartRegex =
           REGEX_PRECEDING_KEYWORDS.has(word) ||
-          isForOfKeywordToken(word, topParen, prevToken) ||
+          isForOfKeyword ||
           (word === "default" && prevIsExport);
         if (CONTROL_HEADER_KEYWORDS.has(word)) {
           controlHeaderKeyword = word;
@@ -2078,6 +2096,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         pendingFunctionContext = isDeclarationContextAt(tokens, contextEnd, atLineStart)
           ? "declaration"
           : "expression";
+        pendingFunctionAngleDepth = 0;
         pendingFunctionExportDefault = isExportDefaultContextAt(tokens, contextEnd);
       }
       if (word === "class" && !afterDot && isClassKeywordAt(content, i)) {
@@ -2211,6 +2230,10 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       continue;
     }
 
+    if (pendingFunctionContext !== null) {
+      if (ch === "<") pendingFunctionAngleDepth += 1;
+      else if (ch === ">" && pendingFunctionAngleDepth > 0) pendingFunctionAngleDepth -= 1;
+    }
     pushToken("punct", ch, punctLine);
     advanceChar();
     afterDot = ch === ".";
@@ -5522,7 +5545,6 @@ const NON_MEMBER_ACCESS_KEYWORDS = new Set([
   "instanceof",
   "let",
   "new",
-  "of",
   "return",
   "switch",
   "throw",
@@ -5583,9 +5605,11 @@ const isBracketKeyContext = (tokens: ReadonlyArray<CodeToken>, bracketIdx: numbe
     const propertyAccess =
       beforePrev?.kind === "punct" && (beforePrev.value === "." || beforePrev.value === "?.");
     if (propertyAccess) return true;
+    if (before.value === "of" && before.forOfKeyword === true) return false;
     if (
       TYPE_OPERATOR_KEYWORDS.has(before.value) &&
       beforePrev !== undefined &&
+      before.logicalLine === beforePrev.logicalLine &&
       (beforePrev.kind === "number" ||
         beforePrev.kind === "string" ||
         beforePrev.kind === "template" ||
@@ -5625,6 +5649,124 @@ const findMatchingBracketTokenIndex = (
   return -1;
 };
 
+const TYPE_ALIAS_TRAILING_INCOMPLETE_IDENTS = new Set([
+  "extends",
+  "keyof",
+  "typeof",
+  "readonly",
+  "infer",
+  "unique",
+  "new",
+  "abstract",
+  "import",
+  "namespace",
+  "module",
+  "out",
+  "is",
+  "in",
+  "as",
+  "satisfies",
+  "asserts",
+  "function",
+  "class",
+  "implements",
+]);
+
+const typeAliasTokenCanEnd = (token: CodeToken): boolean => {
+  if (token.kind === "ident") return !TYPE_ALIAS_TRAILING_INCOMPLETE_IDENTS.has(token.value);
+  if (token.kind === "number" || token.kind === "string" || token.kind === "template") {
+    return true;
+  }
+  return token.kind === "punct" && [")", "]", "}", ">"].includes(token.value);
+};
+
+const isTypeAliasLineContinuation = (token: CodeToken): boolean => {
+  if (token.kind === "punct") {
+    return ["|", "&", "?", ":", ".", "=>", "<", "["].includes(token.value);
+  }
+  return token.kind === "ident" && ["extends", "is", "in"].includes(token.value);
+};
+
+const findMatchingBraceTokenIndex = (tokens: ReadonlyArray<CodeToken>, openIdx: number): number => {
+  let depth = 0;
+  for (let k = openIdx; k < tokens.length; k += 1) {
+    const token = tokens[k]!;
+    if (token.kind !== "punct") continue;
+    if (token.value === "{") depth += 1;
+    else if (token.value === "}") {
+      depth -= 1;
+      if (depth === 0) return k;
+    }
+  }
+  return -1;
+};
+
+const findInterfaceBodyBraceTokenIndex = (
+  tokens: ReadonlyArray<CodeToken>,
+  interfaceIdx: number,
+): number => {
+  let p = interfaceIdx + 1;
+  if (tokens[p]?.kind !== "ident") return -1;
+  p += 1;
+  if (tokens[p]?.kind === "punct" && tokens[p]!.value === "<") {
+    let angleDepth = 1;
+    p += 1;
+    while (p < tokens.length && angleDepth > 0) {
+      const token = tokens[p]!;
+      if (token.kind === "punct") {
+        if (token.value === "<") angleDepth += 1;
+        else if (token.value === ">") angleDepth -= 1;
+      }
+      p += 1;
+    }
+    if (angleDepth !== 0) return -1;
+  }
+  if (tokens[p]?.kind === "ident" && tokens[p]!.value === "extends") {
+    p += 1;
+    let expectType = true;
+    let angleDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    while (p < tokens.length) {
+      const token = tokens[p]!;
+      if (token.kind === "punct") {
+        if (token.value === "<") {
+          angleDepth += 1;
+        } else if (token.value === ">" && angleDepth > 0) {
+          angleDepth -= 1;
+        } else if (token.value === "(") {
+          if (angleDepth === 0 && parenDepth === 0 && bracketDepth === 0) expectType = false;
+          parenDepth += 1;
+        } else if (token.value === ")" && parenDepth > 0) {
+          parenDepth -= 1;
+        } else if (token.value === "[") {
+          if (angleDepth === 0 && parenDepth === 0 && bracketDepth === 0) expectType = false;
+          bracketDepth += 1;
+        } else if (token.value === "]" && bracketDepth > 0) {
+          bracketDepth -= 1;
+        } else if (angleDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+          if (token.value === "{") {
+            if (!expectType) return p;
+            const close = findMatchingBraceTokenIndex(tokens, p);
+            if (close < 0) return -1;
+            p = close;
+            expectType = false;
+          } else if (token.value === "," || token.value === "&" || token.value === "|") {
+            expectType = true;
+          } else if (token.value === "=>") {
+            expectType = false;
+          }
+        }
+      } else if (angleDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+        expectType = false;
+      }
+      p += 1;
+    }
+    return -1;
+  }
+  return tokens[p]?.kind === "punct" && tokens[p]!.value === "{" ? p : -1;
+};
+
 const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<number> => {
   const indices = new Set<number>();
   for (let i = 0; i < tokens.length; i += 1) {
@@ -5650,6 +5792,7 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
       let braceDepth = 0;
       let parenDepth = 0;
       let bracketDepth = 0;
+      let angleDepth = 0;
       indices.add(i);
       for (let q = p + 1; q < tokens.length; q += 1) {
         const cur = tokens[q]!;
@@ -5666,14 +5809,15 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
           else if (cur.value === "]") {
             if (bracketDepth === 0) break;
             bracketDepth -= 1;
-          }
+          } else if (cur.value === "<") angleDepth += 1;
+          else if (cur.value === ">" && angleDepth > 0) angleDepth -= 1;
         }
-        if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+        const before = tokens[q - 1]!;
+        if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && angleDepth === 0) {
           if (cur.kind === "punct" && cur.value === ";") {
             indices.add(q);
             break;
           }
-          const before = tokens[q - 1]!;
           if (
             cur.kind === "ident" &&
             before.logicalLine < cur.logicalLine &&
@@ -5694,22 +5838,20 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
           ) {
             break;
           }
+          if (
+            typeAliasTokenCanEnd(before) &&
+            !isTypeAliasLineContinuation(cur) &&
+            !(cur.kind === "punct" && [")", "]", "}", ">"].includes(cur.value))
+          ) {
+            break;
+          }
         }
         indices.add(q);
       }
       continue;
     }
-    let p = i + 1;
-    if (tokens[p]?.kind !== "ident") continue;
-    p += 1;
-    while (p < tokens.length && !(tokens[p]!.kind === "punct" && tokens[p]!.value === "{")) {
-      if (tokens[p]!.kind === "punct" && (tokens[p]!.value === ";" || tokens[p]!.value === "=")) {
-        p = -1;
-        break;
-      }
-      p += 1;
-    }
-    if (p < 0 || p >= tokens.length) continue;
+    const p = findInterfaceBodyBraceTokenIndex(tokens, i);
+    if (p < 0) continue;
     let braceDepth = 0;
     for (let q = i; q < tokens.length; q += 1) {
       indices.add(q);
@@ -5731,7 +5873,13 @@ const sourceHasForbiddenConfigSyntax = (source: string): boolean => {
   for (let idx = 0; idx < tokens.length; idx += 1) {
     const token = tokens[idx]!;
     if (token.kind === "punct" && token.value === "\\") return true;
-    if (token.kind === "ident" && FORBIDDEN_CONFIG_IDENTIFIERS.has(token.value)) return true;
+    if (
+      token.kind === "ident" &&
+      !typeOnlyIndices.has(idx) &&
+      FORBIDDEN_CONFIG_IDENTIFIERS.has(token.value)
+    ) {
+      return true;
+    }
     if (token.kind !== "punct" || token.value !== "[") continue;
     if (!isBracketKeyContext(tokens, idx)) continue;
     if (typeOnlyIndices.has(idx)) continue;

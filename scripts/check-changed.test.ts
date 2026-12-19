@@ -1944,3 +1944,34 @@ it("closes R15 JSX text, colon block, and generic header gaps", () => {
     ).toEqual(["./real"]);
   }
 });
+
+// R16: JSX attribute strings are literal in TSX; type/interface headers, default-export JSX,
+// type-alias ASI boundaries, colon clauses, and nested generic headers must stay synchronized.
+it("closes R16 JSX attribute, type/interface header, and generic header gaps", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  const core =
+    "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;";
+  const tricky = "const g = <T,>(x = (\n  // x\n  /)/.test(s)\n), y: any) => x;";
+  for (const source of [
+    'const el = <div title="a\\" />;\n' + core,
+    "const el = <div title='a\\' />;\n" + core,
+    "const el = <div extends={1}>a /* b</div>;\n" + core,
+    "const f = <const T = string>(x: T) => x;\n" + tricky,
+    "const el = <Foo<`a`>>a /* b</Foo>;\n" + core,
+    "export default <div>a /* b</div>;\n" + core,
+    "type X = number\n/[/*]/.test(s);\n" + core,
+    "type X = { }\n/[/*]/.test(s);\n" + core,
+    "switch (x) { case a?.b: { } /[/*]/.test(s); }\n" + core,
+    "switch (x) { case a ?? b: { } /[/*]/.test(s); }\n" + core,
+    "x\nlbl: { } /[/*]/.test(s);\n" + core,
+    "const f = <T,>(x = () => { for (const y of function f<T = (a: number // )\n) => void>() {} / (a / b)) {} }, y: any) => x;",
+    "const f = <T,>(x = () => { for (const y of function f<T extends { a: () => void }>() {} / (a / b)) {} }, y: any) => x;",
+    "const f = <T,>(x = () => { for (const y of function f<T extends [() => void]>() {} / (a / b)) {} }, y: any) => x;",
+    "type X = { a: number }\nfoo(<T,>(x = { a: <div>// )</div>, b: 1 } / (c / d), y: any) => x);",
+  ] as const) {
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+  expect(extractModuleSpecifiers('x\nlbl: { } /[/*]/.test(s);\nimport "./real";', true)).toEqual([
+    "./real",
+  ]);
+});

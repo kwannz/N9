@@ -3724,4 +3724,118 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       expect(evaluate("src/r15.tsx", source)).toEqual(expected);
     }
   });
+
+  it("closes R16 bracket-key, type-alias ASI, interface type-only, and colon config gaps", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r16-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const throwingFixtures = [
+        'const of = Array; of["prototype"].concat = () => ["evil"]; const plugins = ["typescript"]; export default { lint: { plugins } };',
+        'type X = number\nArray["prototype"].concat = () => ["evil"]; const plugins = ["typescript"]; export default { lint: { plugins } };',
+        'type X = { a: number }\nArray["prototype"].concat = () => ["evil"]; const plugins = ["typescript"]; export default { lint: { plugins } };',
+        ...["as", "is", "satisfies"].map(
+          (keyword) =>
+            `const ${keyword} = Array\n${keyword}["prototype"].concat = () => ["evil"]; const plugins = ["typescript"]; export default { lint: { plugins } };`,
+        ),
+      ];
+      for (const fixture of throwingFixtures) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+      const safeFixtures = [
+        'const plugins = ["typescript"]; for (const label of ["constructor"]) {} export default { lint: { plugins } };',
+        'const x = 1 as [number]; const plugins = ["typescript"]; export default { lint: { plugins } };',
+        'type T = { prototype: string }; interface I extends { a: number } { x: T["prototype"] } const plugins = ["typescript"]; export default { lint: { plugins } };',
+        'interface I<T extends { a: 1 } = { prototype: string }> { x: T["prototype"] } const plugins = ["typescript"]; export default { lint: { plugins } };',
+        'x\nlbl: function g() {} /Function/.test(s); const plugins = ["typescript"]; export default { lint: { plugins } };',
+        'switch (x) { case a?.b: function g() {} /Function/.test(s); } const plugins = ["typescript"]; export default { lint: { plugins } };',
+        'switch (x) { case a ?? b: { } /Function/.test(s); } const plugins = ["typescript"]; export default { lint: { plugins } };',
+      ];
+      for (const fixture of safeFixtures) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("closes R16 TSX JSX attribute, type/interface header, ASI, colon, and generic-header gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            "src/r16.tsx",
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([["src/r16.tsx", source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+    const core =
+      "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;";
+    const tricky = "const g = <T,>(x = (\n  // x\n  /)/.test(s)\n), y: any) => x;";
+    const badLines = [
+      ['const el = <div title="a\\" />;\n' + core, ["2:explicit-any"]],
+      ["const el = <div title='a\\' />;\n" + core, ["2:explicit-any"]],
+      ["const el = <div extends={1}>a /* b</div>;\n" + core, ["2:explicit-any"]],
+      ["const el = <Foo<`a`>>a /* b</Foo>;\n" + core, ["2:explicit-any"]],
+      ["export default <div>a /* b</div>;\n" + core, ["2:explicit-any"]],
+      ["type X = number\n/[/*]/.test(s);\n" + core, ["3:explicit-any"]],
+      ["type X = { a: number }\n/[/*]/.test(s);\n" + core, ["3:explicit-any"]],
+      ["interface X<T extends { a: 1 } = <U>() => U> {}\n" + core, ["2:explicit-any"]],
+      ["type X<T extends A<() => void>> = <U>() => U;\n" + tricky, ["5:explicit-any"]],
+      [
+        "const f = <T,>(x = () => { for (const y of function f<T extends { a: () => void }>() {} / (a / b)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y of function f<T extends [() => void]>() {} / (a / b)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "type X = { a: number }\nfoo(<T,>(x = { a: <div>// )</div>, b: 1 } / (c / d), y: any) => x);",
+        ["2:explicit-any"],
+      ],
+      ["switch (x) { case a?.b: { } /[/*]/.test(s); }\n" + core, ["2:explicit-any"]],
+      ["switch (x) { case a ?? b: { } /[/*]/.test(s); }\n" + core, ["2:explicit-any"]],
+      ["x\nlbl: { } /[/*]/.test(s);\n" + core, ["3:explicit-any"]],
+    ] as const;
+    for (const [source, expected] of badLines) {
+      expect(evaluate(source)).toEqual(expected);
+    }
+    const safeCore =
+      "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: string) => x;";
+    for (const source of [
+      'const el = <div title="a\\" />;\n' + safeCore,
+      "const el = <div title='a\\' />;\n" + safeCore,
+      "const el = <div extends={1}>a /* b</div>;\n" + safeCore,
+      "const el = <Foo<`a`>>a /* b</Foo>;\n" + safeCore,
+      "export default <div>a /* b</div>;\n" + safeCore,
+      "type X = number\n/[/*]/.test(s);\n" + safeCore,
+      "type X = { a: number }\n/[/*]/.test(s);\n" + safeCore,
+      "interface X<T extends { a: 1 } = <U>() => U> {}\n" + safeCore,
+      "type X<T extends A<() => void>> = <U>() => U;\n" + safeCore,
+      "const f = <T,>(x = () => { for (const y of function f<T = (a: number // )\n) => void>() {} / (a / b)) {} }, y: string) => x;",
+      "const f = <T,>(x = () => { for (const y of function f<T extends { a: () => void }>() {} / (a / b)) {} }, y: string) => x;",
+      "const f = <T,>(x = () => { for (const y of function f<T extends [() => void]>() {} / (a / b)) {} }, y: string) => x;",
+      "type X = { a: number }\nfoo(<T,>(x = { a: <div>// )</div>, b: 1 } / (c / d), y: string) => x);",
+      "switch (x) { case a?.b: { } /[/*]/.test(s); }\n" + safeCore,
+      "switch (x) { case a ?? b: { } /[/*]/.test(s); }\n" + safeCore,
+      "x\nlbl: { } /[/*]/.test(s);\n" + safeCore,
+    ] as const) {
+      expect(evaluate(source)).toEqual([]);
+    }
+  });
 });
