@@ -1267,40 +1267,40 @@ const sourceCoversLegacyRow = (
 const nullOriginOwnerKeys = (
   group: SkillRefreshGroup,
   historyByConfig: SkillSourceHistoryMap,
+  observedByConfig: SkillSourceObservedMap,
   sourcePath: string,
 ): Set<string> => {
   const owners = new Set<string>();
-  const matches = (
-    configuredDirectory: string,
-    physicalRootDirs: Iterable<string | null>,
-    physicalDirectories: Iterable<string | null>,
-    extraDirectories: ReadonlyArray<string | null>,
-  ): boolean =>
-    [configuredDirectory, ...physicalRootDirs, ...physicalDirectories, ...extraDirectories].some(
-      (directory) => {
-        const normalized = normalizedPathForComparison(directory);
-        return normalized !== null && isPathAtOrInsideDirectory(sourcePath, normalized);
-      },
-    );
+  const matches = (directories: ReadonlyArray<string | null>): boolean =>
+    directories.some((directory) => {
+      const normalized = normalizedPathForComparison(directory);
+      return normalized !== null && isPathAtOrInsideDirectory(sourcePath, normalized);
+    });
   for (const [configKey, entry] of historyByConfig) {
+    if (matches([entry.configuredDirectory, ...entry.physicalDirectories])) {
+      owners.add(configKey);
+    }
+  }
+  const groupConfigKeys = new Set<string>();
+  for (const sourceInfo of group.sources) {
+    const configKey = sourceConfigKeyForSource(sourceInfo);
+    groupConfigKeys.add(configKey);
     if (
-      matches(entry.configuredDirectory, entry.physicalRootDirs, entry.physicalDirectories, [
-        entry.configuredRootDir,
+      matches([
+        sourceInfo.payload.configuredDirectory,
+        sourceInfo.payload.directory,
+        sourceInfo.canonicalDirectory,
+        sourceInfo.physicalDirectory,
       ])
     ) {
       owners.add(configKey);
     }
   }
-  for (const sourceInfo of group.sources) {
-    if (
-      matches(
-        sourceInfo.payload.configuredDirectory,
-        [sourceInfo.payload.allowedRoot, sourceInfo.payload.rootDir],
-        [sourceInfo.payload.directory, sourceInfo.canonicalDirectory, sourceInfo.physicalDirectory],
-        [sourceInfo.payload.configuredRootDir],
-      )
-    ) {
-      owners.add(sourceConfigKeyForSource(sourceInfo));
+  // Configured root/parent paths are shared by unregistered siblings, so only a
+  // registered non-refreshed source that observed the exact path may co-own it.
+  for (const [configKey, observedPaths] of observedByConfig) {
+    if (!groupConfigKeys.has(configKey) && observedPaths.has(sourcePath)) {
+      owners.add(configKey);
     }
   }
   return owners;
@@ -1311,17 +1311,23 @@ const rawOriginBelongsToObservedSource = (
   historyByConfig: SkillSourceHistoryMap,
   source: SkillRefreshSource,
   rawOrigin: string,
-  sourcePath: string,
 ): boolean => {
   const ownConfigKey = sourceConfigKeyForSource(source);
   const owners = rawOriginOwnerKeys(group, historyByConfig, rawOrigin);
   if (owners.size !== 1 || !owners.has(ownConfigKey)) return false;
-  if (rawOriginMatchesSource(source, rawOrigin)) return true;
-  const candidate = normalizedPathForComparison(rawOrigin);
-  if (candidate === null || !isPathAtOrInsideDirectory(sourcePath, candidate)) return false;
-  const historyContext = historyContextForRow(historyByConfig, source, sourcePath);
-  if (historyContext.ambiguous) return false;
-  return historyContext.history?.physicalDirectories.has(candidate) === true;
+  // History can retain a pre-repoint physical directory; only provenance that still
+  // belongs to the refreshed source may mark a raw row as observed.
+  if (
+    !sourceRowOriginBelongsToConfig(
+      source.payload.configuredRootDir,
+      source.payload.configuredDirectory,
+      rawOrigin,
+      sourceDirectoriesForRawOrigin(source),
+    )
+  ) {
+    return false;
+  }
+  return rawOriginMatchesSource(source, rawOrigin);
 };
 
 const observedSourceOwnsRow = (
@@ -1345,9 +1351,9 @@ const observedSourceOwnsRow = (
     );
   }
   if (rawOrigin !== null) {
-    return rawOriginBelongsToObservedSource(group, historyByConfig, source, rawOrigin, sourcePath);
+    return rawOriginBelongsToObservedSource(group, historyByConfig, source, rawOrigin);
   }
-  const owners = nullOriginOwnerKeys(group, historyByConfig, sourcePath);
+  const owners = nullOriginOwnerKeys(group, historyByConfig, observedByConfig, sourcePath);
   return owners.size === 1 && owners.has(sourceConfigKeyForSource(source));
 };
 
