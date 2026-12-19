@@ -24459,5 +24459,11 @@
     ")"
   ],
   "20063ecb121ef8b8": "Votre solde ne suffit pas pour cette requête. Rechargez, puis relancez le tour.",
-  "6a99cc9f64fcd4e8": "Recharger"
+  "6a99cc9f64fcd4e8": "Recharger",
+  "e4a933cf0afa2043": ["Ce mois-ci ", ["amount"]],
+  "1cce06ad8191b7e9": [
+    "Votre solde ",
+    ["label"],
+    " est faible. Rechargez-le pour continuer à utiliser ses modèles."
+  ]
 }

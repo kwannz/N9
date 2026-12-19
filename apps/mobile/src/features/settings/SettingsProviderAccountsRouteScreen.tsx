@@ -47,7 +47,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { LocalAgentsDetected, ProviderInstanceSwitches } from "./LocalAgentsDetected";
-import { GatewayAccountSection } from "./GatewayAccountSection";
+import { GatewayAccountSection } from "./NoexpAccountSection";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 

@@ -144,7 +144,7 @@ export const pl: Messages = {
           },
           {
             q: "Ile kosztuje N9?",
-            a: "Samo N9 jest darmowe. Dalej płacisz swojemu dostawcy agenta lub modelu albo doładowujesz przedpłacone konto Berserk pod api.berserkapi.com:20898.",
+            a: "Samo N9 jest darmowe. Dalej płacisz swojemu dostawcy agenta lub modelu albo doładowujesz przedpłacone konto Berserk pod api.berserkapi.com.",
           },
           {
             q: "Po co N9 zamiast własnej aplikacji agenta?",
@@ -157,7 +157,7 @@ export const pl: Messages = {
         items: [
           {
             q: "Czym jest Berserk?",
-            a: "Zalecany sposób na modele w N9: przedpłacona bramka modeli pod api.berserkapi.com:20898. Zaloguj się w Settings → Providers, a N9 skonfiguruje Claude Code, Codex i N9 Harness dla każdej grupy na Twoim koncie i użyje Berserk w nowych wątkach. Doładowaniami i rozliczeniami zajmuje się Berserk.",
+            a: "Zalecany sposób na modele w N9: przedpłacona bramka modeli pod api.berserkapi.com. Zaloguj się w Settings → Providers, a N9 skonfiguruje Claude Code, Codex i N9 Harness dla każdej grupy na Twoim koncie i użyje Berserk w nowych wątkach. Doładowaniami i rozliczeniami zajmuje się Berserk.",
           },
           {
             q: "Czy mogę używać subskrypcji Claude Code lub Codex?",

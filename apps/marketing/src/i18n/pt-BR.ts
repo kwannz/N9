@@ -143,7 +143,7 @@ export const ptBR: Messages = {
           },
           {
             q: "Quanto custa o N9?",
-            a: "O N9 é gratuito. Continue pagando o seu próprio provedor de agente ou de modelo, ou recarregue uma conta pré-paga do Berserk em api.berserkapi.com:20898.",
+            a: "O N9 é gratuito. Continue pagando o seu próprio provedor de agente ou de modelo, ou recarregue uma conta pré-paga do Berserk em api.berserkapi.com.",
           },
           {
             q: "Por que usar o N9 em vez do app do próprio agente?",
@@ -156,7 +156,7 @@ export const ptBR: Messages = {
         items: [
           {
             q: "O que é o Berserk?",
-            a: "A forma recomendada de obter modelos no N9: um gateway de modelos pré-pago em api.berserkapi.com:20898. Entre em Settings → Providers e o N9 configura Claude Code, Codex e N9 Harness para cada grupo da sua conta e usa o Berserk nas novas threads. Recargas e cobrança ficam por conta do Berserk.",
+            a: "A forma recomendada de obter modelos no N9: um gateway de modelos pré-pago em api.berserkapi.com. Entre em Settings → Providers e o N9 configura Claude Code, Codex e N9 Harness para cada grupo da sua conta e usa o Berserk nas novas threads. Recargas e cobrança ficam por conta do Berserk.",
           },
           {
             q: "Posso usar minha assinatura do Claude Code ou do Codex?",

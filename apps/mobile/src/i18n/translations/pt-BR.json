@@ -14357,5 +14357,13 @@
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "189fdfe4f0f7d0d4": "Create an account"
+  "189fdfe4f0f7d0d4": "Create an account",
+  "e4a933cf0afa2043": ["Este mês ", ["amount"]],
+  "99f293492aa4dc4c": [
+    "Seu saldo no ",
+    ["label"],
+    " está baixo. Recarregue para continuar usando os modelos do ",
+    ["label"],
+    "."
+  ]
 }

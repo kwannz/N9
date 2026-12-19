@@ -24353,5 +24353,11 @@
     ")"
   ],
   "20063ecb121ef8b8": "Seu saldo não é suficiente para esta solicitação. Recarregue e tente o turno de novo.",
-  "6a99cc9f64fcd4e8": "Recarregar"
+  "6a99cc9f64fcd4e8": "Recarregar",
+  "e4a933cf0afa2043": ["Este mês ", ["amount"]],
+  "1cce06ad8191b7e9": [
+    "Seu saldo no ",
+    ["label"],
+    " está baixo. Recarregue para continuar usando os modelos."
+  ]
 }

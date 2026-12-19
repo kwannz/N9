@@ -47,7 +47,7 @@ export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
 export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
   (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
 
-// Gateway account instances (Berserk) share Claude Code's and Codex's drivers but are set
+// Gateway account instances (NOEXP, Berserk) share Claude Code's and Codex's drivers but are set
 // up by signing in, not here.
 const firstClassAgents = (providers: ReadonlyArray<ServerProvider>) => {
   const allowed = providers.filter((provider) => !isGatewayInstanceId(provider.instanceId));

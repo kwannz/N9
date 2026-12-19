@@ -143,7 +143,7 @@ export const fr: Messages = {
           },
           {
             q: "Combien coûte N9 ?",
-            a: "N9 est gratuit. Continuez à payer votre propre fournisseur d'agent ou de modèle, ou rechargez un compte Berserk prépayé sur api.berserkapi.com:20898.",
+            a: "N9 est gratuit. Continuez à payer votre propre fournisseur d'agent ou de modèle, ou rechargez un compte Berserk prépayé sur api.berserkapi.com.",
           },
           {
             q: "Pourquoi utiliser N9 plutôt que l'app de l'agent ?",
@@ -156,7 +156,7 @@ export const fr: Messages = {
         items: [
           {
             q: "Qu'est-ce que Berserk ?",
-            a: "La façon recommandée d'accéder aux modèles dans N9 : une passerelle de modèles prépayée sur api.berserkapi.com:20898. Connectez-vous dans Settings → Providers et N9 configure Claude Code, Codex et N9 Harness pour chaque groupe de votre compte, puis utilise Berserk pour les nouveaux fils. Les recharges et la facturation sont gérées par Berserk.",
+            a: "La façon recommandée d'accéder aux modèles dans N9 : une passerelle de modèles prépayée sur api.berserkapi.com. Connectez-vous dans Settings → Providers et N9 configure Claude Code, Codex et N9 Harness pour chaque groupe de votre compte, puis utilise Berserk pour les nouveaux fils. Les recharges et la facturation sont gérées par Berserk.",
           },
           {
             q: "Puis-je utiliser mon abonnement Claude Code ou Codex ?",

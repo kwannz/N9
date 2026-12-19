@@ -24192,5 +24192,11 @@
     ")"
   ],
   "20063ecb121ef8b8": "Ditt saldo räcker inte för den här begäran. Fyll på och försök sedan igen.",
-  "6a99cc9f64fcd4e8": "Fyll på"
+  "6a99cc9f64fcd4e8": "Fyll på",
+  "e4a933cf0afa2043": ["Den här månaden ", ["amount"]],
+  "1cce06ad8191b7e9": [
+    "Ditt ",
+    ["label"],
+    "-saldo är lågt. Fyll på för att fortsätta använda dess modeller."
+  ]
 }

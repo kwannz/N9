@@ -1,21 +1,24 @@
 // 职责：网关 HTTP 402 → 充值页（`/purchase`）的判定与"每个错误只自动跳一次"的会话内认领，供 web/desktop/mobile/mobile-nitro 共用。
 // 边界：纯客户端逻辑；402 文本判定与充值地址取自 @n9tools/contracts，打开浏览器由各端自己做。
-// 不变量：只有网关实例（`berserk-*`）的失败回合才给出充值地址；同一 (地址, 错误) 本会话至多认领一次。
+// 不变量：只有 402 时要去充值的网关（Berserk，`berserk-*`）的失败回合才给出充值地址，NOEXP 不跳；同一 (地址, 错误) 本会话至多认领一次。
 import {
+  GATEWAY_ACCOUNTS,
   gatewayOfInstanceId,
   gatewayTopUpUrl,
   isGatewayPaymentRequired,
   type ProviderInstanceId,
 } from "@n9tools/contracts";
 
-/** The purchase page for a gateway instance's HTTP 402 error; null for any other instance or error. */
+/** The purchase page for an HTTP 402 on a gateway that sends it there; null for anything else. */
 export function gatewayPurchaseUrlFor(
   instanceId: ProviderInstanceId | string | null | undefined,
   error: string | null | undefined,
 ): string | null {
   if (instanceId == null || !isGatewayPaymentRequired(error)) return null;
   const gateway = gatewayOfInstanceId(instanceId);
-  return gateway === undefined ? null : gatewayTopUpUrl(gateway);
+  return gateway === undefined || !GATEWAY_ACCOUNTS[gateway].topUpOnPaymentRequired
+    ? null
+    : gatewayTopUpUrl(gateway);
 }
 
 /** A failed run's purchase page, from the thread's runtime summary. */

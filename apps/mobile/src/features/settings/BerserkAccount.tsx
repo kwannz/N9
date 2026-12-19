@@ -32,7 +32,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { GatewayAccountIcon, gatewaySignedIn } from "./GatewayAccountSection";
+import { GatewayAccountIcon, gatewaySignedIn } from "./NoexpAccountSection";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
 const GATEWAY = REQUIRED_GATEWAY_ACCOUNT;

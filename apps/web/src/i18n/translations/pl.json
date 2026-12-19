@@ -25986,5 +25986,11 @@
     ")"
   ],
   "20063ecb121ef8b8": "Saldo nie wystarcza na to żądanie. Doładuj, a potem ponów turę.",
-  "6a99cc9f64fcd4e8": "Doładuj"
+  "6a99cc9f64fcd4e8": "Doładuj",
+  "e4a933cf0afa2043": ["W tym miesiącu ", ["amount"]],
+  "1cce06ad8191b7e9": [
+    "Saldo ",
+    ["label"],
+    " jest niskie. Doładuj je, aby dalej korzystać z jego modeli."
+  ]
 }

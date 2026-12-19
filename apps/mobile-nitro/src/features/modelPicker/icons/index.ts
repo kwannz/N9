@@ -17,6 +17,8 @@ import kiroLight from "./kiro-light.svg";
 import kiroDark from "./kiro-dark.svg";
 import museLight from "./muse-light.svg";
 import museDark from "./muse-dark.svg";
+import noexpLight from "./noexp-light.svg";
+import noexpDark from "./noexp-dark.svg";
 import opencodeLight from "./opencode-light.svg";
 import opencodeDark from "./opencode-dark.svg";
 import openrouterLight from "./openrouter-light.svg";
@@ -36,6 +38,7 @@ export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoad
   fx: { light: fxLight, dark: fxDark },
   kiro: { light: kiroLight, dark: kiroDark },
   muse: { light: museLight, dark: museDark },
+  noexp: { light: noexpLight, dark: noexpDark },
   opencode: { light: opencodeLight, dark: opencodeDark },
   openrouter: { light: openrouterLight, dark: openrouterDark },
   pi: { light: piLight, dark: piDark },

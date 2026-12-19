@@ -19,7 +19,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { GatewayAccountIcon, GatewayAccountSection } from "../settings/GatewayAccountSection";
+import { GatewayAccountIcon, GatewayAccountSection } from "../settings/NoexpAccountSection";
 import type { SettingsTarget } from "../settings/settings-environment-filter";
 
 /**

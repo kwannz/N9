@@ -2,9 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
   type GatewayAccountId,
-  type GatewayGroupStatus,
+  type NoexpGroupStatus,
 } from "@n9tools/contracts";
-import { plural, useGT } from "gt-react";
+import { formatGatewayAccountBalance } from "@n9tools/shared/usageFormat";
+import { plural, useGT, useLocale } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -28,7 +29,7 @@ export function GatewayGroupModels({
 }: {
   readonly environmentId: EnvironmentId;
   readonly gateway: GatewayAccountId;
-  readonly groups: ReadonlyArray<GatewayGroupStatus>;
+  readonly groups: ReadonlyArray<NoexpGroupStatus>;
   readonly refreshing: boolean;
   readonly onChanged: () => void;
 }) {
@@ -63,12 +64,13 @@ function GatewayGroupRow({
 }: {
   readonly environmentId: EnvironmentId;
   readonly gateway: GatewayAccountId;
-  readonly group: GatewayGroupStatus;
+  readonly group: NoexpGroupStatus;
   readonly canEdit: boolean;
   readonly refreshing: boolean;
   readonly onChanged: () => void;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const setCustomModels = useAtomCommand(serverEnvironment.gatewaySetCustomModels, {
     reportFailure: false,
   });
@@ -126,6 +128,11 @@ function GatewayGroupRow({
           <Badge variant="warning" size="sm">
             {gt({ context: "gateway key state" })`Unavailable`}
           </Badge>
+        ) : null}
+        {group.monthSpend !== null ? (
+          <span className="text-muted-foreground">
+            {gt`This month ${{ amount: formatGatewayAccountBalance(gateway, group.monthSpend, locale) }}`}
+          </span>
         ) : null}
         <span className="text-muted-foreground">
           {gt`${{ count: models.length }} ${plural({ count: models.length }, { one: "model", other: "models" })}`}

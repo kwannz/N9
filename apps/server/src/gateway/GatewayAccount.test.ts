@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   type CustomModelSetting,
   type GatewayLoginInput,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfig,
 } from "@n9tools/contracts";
@@ -38,6 +39,7 @@ import {
 } from "./gatewayInstances.ts";
 
 const ORIGIN = "https://berserk.test";
+const BERSERK = { gateway: "berserk" } as const;
 const PASSWORD = "hunter2-password";
 const JWT = "bearer-session-token-value";
 const TOTP = "123456";
@@ -590,7 +592,7 @@ describe("GatewayAccount", () => {
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.flip(account.login(input())),
       );
-      assert.equal(result._tag === "GatewayLoginError" && result.reason, "gateway_error");
+      assert.equal(result._tag === "NoexpLoginError" && result.reason, "gateway_error");
       assert.equal(gateway.keys().length, 1);
       assert.isFalse(gateway.recorded.some((request) => request.method === "DELETE"));
       assert.deepEqual(enabledIds(settings.providerInstances), []);
@@ -663,7 +665,7 @@ describe("GatewayAccount", () => {
           const wrong = yield* Effect.flip(
             account.login(input({ tempToken: first.tempToken, totpCode: "000000" })),
           );
-          assert.equal(wrong._tag === "GatewayLoginError" && wrong.reason, "invalid_totp");
+          assert.equal(wrong._tag === "NoexpLoginError" && wrong.reason, "invalid_totp");
           // A code without the marker is ignored, so the gateway asks for it again.
           const unmarked = yield* account.login(input({ totpCode: TOTP }));
           assert.equal(unmarked._tag, "needs_2fa");
@@ -687,7 +689,7 @@ describe("GatewayAccount", () => {
       const gateway = fakeBerserk({ userExists: false });
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
-          assert.deepEqual(yield* account.registerOptions({}), {
+          assert.deepEqual(yield* account.registerOptions(BERSERK), {
             registrationEnabled: true,
             emailVerifyRequired: false,
             invitationCodeRequired: false,
@@ -834,7 +836,7 @@ describe("GatewayAccount", () => {
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.flip(account.login(input({ password: Redacted.make("wrong") }))),
       );
-      assert.equal(result._tag === "GatewayLoginError" && result.reason, "invalid_credentials");
+      assert.equal(result._tag === "NoexpLoginError" && result.reason, "invalid_credentials");
       assert.deepEqual(enabledIds(settings.providerInstances), []);
       assert.equal(gateway.created(), 0);
     }),
@@ -845,7 +847,7 @@ describe("GatewayAccount", () => {
       const gateway = fakeBerserk({ device: "approve" });
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
-          const started = yield* account.deviceStart({});
+          const started = yield* account.deviceStart(BERSERK);
           assert.deepEqual(started, {
             deviceCode: "dev-1",
             userCode: "WDJB-MJHT",
@@ -853,7 +855,7 @@ describe("GatewayAccount", () => {
             expiresInSeconds: 600,
             intervalSeconds: 5,
           });
-          const poll = () => account.devicePoll({ deviceCode: started.deviceCode });
+          const poll = () => account.devicePoll({ ...BERSERK, deviceCode: started.deviceCode });
           assert.deepEqual(yield* poll(), { _tag: "pending", intervalSeconds: 7 });
           const done = yield* poll();
           assert.deepEqual(yield* poll(), { _tag: "expired" });
@@ -869,17 +871,19 @@ describe("GatewayAccount", () => {
 
   it.effect("browser sign-in: unsupported gateway, foreign page and a denial write nothing", () =>
     Effect.gen(function* () {
-      const without = yield* run(fakeBerserk(), (account) => Effect.flip(account.deviceStart({})));
+      const without = yield* run(fakeBerserk(), (account) =>
+        Effect.flip(account.deviceStart(BERSERK)),
+      );
       assert.equal(without.result.reason, "unsupported");
       const foreign = yield* run(fakeBerserk({ device: "foreign-page" }), (account) =>
-        Effect.flip(account.deviceStart({})),
+        Effect.flip(account.deviceStart(BERSERK)),
       );
       assert.equal(foreign.result.reason, "gateway_error");
       const denied = yield* run(fakeBerserk({ device: "deny" }), (account) =>
         Effect.gen(function* () {
-          const started = yield* account.deviceStart({});
-          yield* account.devicePoll({ deviceCode: started.deviceCode });
-          return yield* account.devicePoll({ deviceCode: started.deviceCode });
+          const started = yield* account.deviceStart(BERSERK);
+          yield* account.devicePoll({ ...BERSERK, deviceCode: started.deviceCode });
+          return yield* account.devicePoll({ ...BERSERK, deviceCode: started.deviceCode });
         }),
       );
       assert.deepEqual(denied.result, { _tag: "denied" });
@@ -892,18 +896,18 @@ describe("GatewayAccount", () => {
       const gateway = fakeBerserk({ userExists: false, publicSettings: { emailVerify: true } });
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
-          assert.deepEqual(yield* account.registerOptions({}), {
+          assert.deepEqual(yield* account.registerOptions(BERSERK), {
             registrationEnabled: true,
             emailVerifyRequired: true,
             invitationCodeRequired: false,
             captchaRequired: false,
             registerUrl: `${ORIGIN}/register`,
           });
-          assert.deepEqual(yield* account.sendVerifyCode({ email: "u@x.com" }), {
+          assert.deepEqual(yield* account.sendVerifyCode({ ...BERSERK, email: "u@x.com" }), {
             countdownSeconds: 60,
           });
           const wrong = yield* Effect.flip(account.register({ ...input(), verifyCode: "000000" }));
-          assert.equal(wrong._tag === "GatewayLoginError" && wrong.message, "invalid verify code");
+          assert.equal(wrong._tag === "NoexpLoginError" && wrong.message, "invalid verify code");
           return yield* account.register({ ...input(), verifyCode: "246810" });
         }),
       );
@@ -918,7 +922,7 @@ describe("GatewayAccount", () => {
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.flip(account.register(input())),
       );
-      assert.equal(result._tag === "GatewayLoginError" && result.reason, "register_unavailable");
+      assert.equal(result._tag === "NoexpLoginError" && result.reason, "register_unavailable");
       assert.isFalse(gateway.recorded.some((request) => request.path === "/api/v1/auth/register"));
       assert.deepEqual(enabledIds(settings.providerInstances), []);
     }),
@@ -930,14 +934,14 @@ describe("GatewayAccount", () => {
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           const rejected = yield* Effect.flip(
-            account.keyLogin({ apiKey: Redacted.make(REJECTED_KEY) }),
+            account.keyLogin({ ...BERSERK, apiKey: Redacted.make(REJECTED_KEY) }),
           );
           assert.equal(
-            rejected._tag === "GatewayLoginError" && rejected.reason,
+            rejected._tag === "NoexpLoginError" && rejected.reason,
             "invalid_credentials",
           );
           yield* account.login(input());
-          return yield* account.keyLogin({ apiKey: Redacted.make(" sk-pasted ") });
+          return yield* account.keyLogin({ ...BERSERK, apiKey: Redacted.make(" sk-pasted ") });
         }),
       );
       assert.equal(result._tag, "done");
@@ -955,7 +959,7 @@ describe("GatewayAccount", () => {
         Effect.gen(function* () {
           yield* account.login(input());
           yield* account.login(input({ origin: "https://custom-berserk.test:20898" }));
-          return yield* account.logout();
+          return yield* account.logout("berserk");
         }),
       );
       assert.deepEqual(result.disabled.map(String), ["berserk-n9-1"]);
@@ -1011,7 +1015,7 @@ describe("GatewayAccount.status", () => {
       const { result } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           yield* account.login(input());
-          return yield* account.status();
+          return yield* account.status("berserk");
         }),
       );
       assert.equal(result.account?.balance, 0.123456789);
@@ -1030,13 +1034,13 @@ describe("GatewayAccount.status", () => {
       const { result } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           yield* account.login(input());
-          const first = yield* account.status();
-          assert.deepEqual(yield* account.status(), first);
+          const first = yield* account.status("berserk");
+          assert.deepEqual(yield* account.status("berserk"), first);
           const usageCalls = () =>
             gateway.recorded.filter((request) => request.path === "/v1/usage").length;
           assert.equal(usageCalls(), 1);
           yield* TestClock.adjust("61 seconds");
-          yield* account.status();
+          yield* account.status("berserk");
           assert.equal(usageCalls(), 2);
           return first;
         }),
@@ -1045,13 +1049,26 @@ describe("GatewayAccount.status", () => {
       assert.isNotNull(account);
       if (account === null) return;
       assert.equal(account.balance, 12.5);
+      // Balance only: the spend and warning fields old clients decode stay empty.
       assert.deepEqual(Object.keys(account).sort(), [
         "balance",
+        "currency",
         "email",
         "fetchedAt",
         "groups",
+        "lowBalance",
+        "monthSpend",
         "origin",
       ]);
+      assert.equal(account.currency, "CNY");
+      assert.isFalse(account.lowBalance);
+      assert.isNull(account.monthSpend);
+      assert.isTrue(account.groups.every((group) => group.monthSpend === null));
+      assert.isTrue(
+        gateway.recorded
+          .filter((request) => request.path.startsWith("/v1/usage"))
+          .every((request) => request.path === "/v1/usage"),
+      );
       assert.deepEqual(
         account.groups.map((group) => [group.groupId, group.state]),
         [[1, "active"]],
@@ -1074,9 +1091,9 @@ describe("GatewayAccount.status", () => {
       const { result } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           yield* account.login(input());
-          const signedIn = yield* account.status();
-          yield* account.logout();
-          return { signedIn, signedOut: yield* account.status() };
+          const signedIn = yield* account.status("berserk");
+          yield* account.logout("berserk");
+          return { signedIn, signedOut: yield* account.status("berserk") };
         }),
       );
       assert.deepEqual(
@@ -1134,14 +1151,18 @@ describe("GatewayAccount.refreshModels", () => {
       const { result, settings } = yield* run(gateway, (account) =>
         Effect.gen(function* () {
           yield* account.login(input());
-          const set = yield* account.setCustomModels({ groupId: 1, models: ["my-model"] });
+          const set = yield* account.setCustomModels({
+            ...BERSERK,
+            groupId: 1,
+            models: ["my-model"],
+          });
           gateway.setModels(["model-b"]);
           yield* account.refreshModels;
           yield* account.login(input());
-          const listed = (yield* account.status()).account?.groups.find(
+          const listed = (yield* account.status("berserk")).account?.groups.find(
             (group) => group.groupId === 1,
           );
-          yield* account.setCustomModels({ groupId: 1, models: [] });
+          yield* account.setCustomModels({ ...BERSERK, groupId: 1, models: [] });
           return { set, listed };
         }),
       );
@@ -1152,6 +1173,351 @@ describe("GatewayAccount.refreshModels", () => {
         | { readonly customModels?: unknown }
         | undefined;
       assert.deepEqual(config?.customModels, ["model-b"]);
+    }),
+  );
+});
+
+const NOEXP_JWT = "jwt-access-token-value";
+const NOEXP_REFRESH = "jwt-refresh-token-value";
+
+/**
+ * NOEXP as sub2api serves it: top-level `reason` errors, `/auth/login/2fa` temp tokens, groups at
+ * `/api/v1/groups/available`, keys listed per group with their plaintext, `/v1/usage` with spends.
+ */
+const fakeNoexp = (
+  options: {
+    readonly totp?: boolean;
+    readonly existingKeys?: ReadonlyArray<{ key: string; name: string; group_id: number }>;
+    readonly usage?: (apiKey: string) => Response;
+    readonly publicSettings?: { readonly emailVerify?: boolean; readonly captcha?: boolean };
+  } = {},
+) => {
+  const recorded: Recorded[] = [];
+  const keys = [...(options.existingKeys ?? [])];
+  let created = 0;
+  const reply = (data: unknown, status = 200) =>
+    new Response(JSON.stringify(status === 200 ? { code: 0, message: "success", data } : data), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  const session = () =>
+    reply({ access_token: NOEXP_JWT, refresh_token: NOEXP_REFRESH, user: { email: "u@x.com" } });
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input.toString());
+    const headers = new Headers(init?.headers);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const method = init?.method ?? "GET";
+    recorded.push({
+      origin: url.origin,
+      method,
+      path: `${url.pathname}${url.search}`,
+      body,
+      authorization: headers.get("authorization"),
+    });
+    switch (`${method} ${url.pathname}`) {
+      case "POST /api/v1/auth/login":
+        if (body.password !== PASSWORD) {
+          return reply({ code: 401, message: "invalid email or password" }, 401);
+        }
+        return options.totp
+          ? reply({ requires_2fa: true, temp_token: "temp-1", user_email_masked: "u***@x.com" })
+          : session();
+      case "POST /api/v1/auth/login/2fa":
+        return body.totp_code === TOTP && body.temp_token === "temp-1"
+          ? session()
+          : body.temp_token === "temp-1"
+            ? reply({ code: 400, message: "invalid totp code", reason: "TOTP_INVALID_CODE" }, 400)
+            : reply({ code: 400, message: "Invalid or expired 2FA session" }, 400);
+      case "POST /api/v1/auth/register":
+        return body.session_mode === undefined ? session() : reply({ code: 400 }, 400);
+      case "GET /api/v1/settings/public":
+        return reply({
+          registration_enabled: true,
+          email_verify_enabled: options.publicSettings?.emailVerify ?? false,
+          invitation_code_enabled: false,
+          turnstile_enabled: options.publicSettings?.captcha ?? false,
+        });
+      case "POST /api/v1/auth/logout":
+        return reply({ message: "ok" });
+      case "GET /api/v1/groups/available":
+        return reply([
+          { id: 1, name: "Claude", platform: "anthropic" },
+          { id: 2, name: "GPT", platform: "openai" },
+          { id: 3, name: "Gemini", platform: "gemini" },
+        ]);
+      case "GET /api/v1/keys": {
+        const groupId = Number(url.searchParams.get("group_id"));
+        return reply({
+          items: keys
+            .filter((key) => key.group_id === groupId)
+            .map((key) => ({ ...key, status: "active" })),
+          total: 0,
+        });
+      }
+      case "POST /api/v1/keys": {
+        created += 1;
+        const key = {
+          key: `sk-created-${body.group_id}`,
+          name: body.name,
+          group_id: body.group_id,
+        };
+        keys.push(key);
+        return reply(key);
+      }
+      case "DELETE /api/v1/keys":
+        return reply({ code: 500 }, 500);
+      case "GET /v1/models":
+        return new Response(JSON.stringify({ data: [{ id: "model-a" }, { id: "model-b" }] }), {
+          status: 200,
+        });
+      case "GET /v1/usage":
+        if (options.usage) {
+          return options.usage(headers.get("authorization")?.replace(/^Bearer /u, "") ?? "");
+        }
+    }
+    return reply({ code: 404, message: "not found" }, 404);
+  };
+  return { fetch, recorded, created: () => created, keys: () => keys };
+};
+
+const noexpInput = (overrides: Partial<GatewayLoginInput> = {}): GatewayLoginInput => ({
+  ...input(overrides),
+  gateway: "noexp",
+});
+const prefixed = (instances: Readonly<Record<string, ProviderInstanceConfig>>, prefix: string) =>
+  Object.entries(instances)
+    .filter(([id, instance]) => id.startsWith(prefix) && instance.enabled !== false)
+    .map(([id]) => id)
+    .sort();
+
+describe("GatewayAccount: NOEXP (sub2api)", () => {
+  it.effect("configures every supported group, reusing a matching key and creating the rest", () =>
+    Effect.gen(function* () {
+      const gateway = fakeNoexp({
+        existingKeys: [
+          { key: "sk-other-name", name: "mine", group_id: 1 },
+          { key: "sk-reused-1", name: "N9 · Claude", group_id: 1 },
+        ],
+      });
+      const { result, settings } = yield* run(gateway, (account) => account.login(noexpInput()));
+      assert.equal(result._tag, "done");
+      if (result._tag !== "done") return;
+      assert.deepEqual(
+        result.configured.map((group) => group.instances.map((instance) => instance.instanceId)),
+        [
+          ["noexp-claude-1", "noexp-n9-1"],
+          ["noexp-codex-2", "noexp-n9-2"],
+        ],
+      );
+      assert.deepEqual(result.skipped, [
+        { groupName: "Gemini", platform: "gemini", reason: "unsupported_platform" },
+      ]);
+      // Reuse, never delete: one key created for GPT, the user's keys and the reused one stay.
+      assert.equal(gateway.created(), 1);
+      assert.isFalse(gateway.recorded.some((request) => request.method === "DELETE"));
+      assert.deepEqual(
+        gateway.keys().map((key) => key.key),
+        ["sk-other-name", "sk-reused-1", "sk-created-2"],
+      );
+      const claude = settings.providerInstances[ProviderInstanceId.make("noexp-claude-1")];
+      assert.equal(claude?.driver, ProviderDriverKind.make("claudeAgent"));
+      assert.include(JSON.stringify(claude), "sk-reused-1");
+      const signIn = gateway.recorded.find((request) => request.path === "/api/v1/auth/login");
+      assert.deepEqual(signIn?.body, { email: "u@x.com", password: PASSWORD });
+      const logout = gateway.recorded.find((request) => request.path === "/api/v1/auth/logout");
+      assert.equal(logout?.authorization, `Bearer ${NOEXP_JWT}`);
+      assert.deepEqual(logout?.body, { refresh_token: NOEXP_REFRESH });
+      const persisted = JSON.stringify(settings);
+      for (const leaked of [PASSWORD, NOEXP_JWT, NOEXP_REFRESH])
+        assert.notInclude(persisted, leaked);
+      // NOEXP is not the gateway that seeds role models.
+      assert.isNull(settings.defaultModelSelection);
+    }),
+  );
+
+  it.effect("a request without `gateway`, as older clients send it, means NOEXP", () =>
+    Effect.gen(function* () {
+      const gateway = fakeNoexp();
+      const { gateway: _omit, ...legacy } = noexpInput();
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(legacy);
+          const status = yield* account.status();
+          yield* account.logout();
+          return status;
+        }),
+      );
+      assert.equal(result.account?.currency, "USD");
+      assert.deepEqual(prefixed(settings.providerInstances, "noexp-"), []);
+      assert.deepEqual(prefixed(settings.providerInstances, "berserk-"), []);
+      assert.isTrue(
+        gateway.recorded.some((request) => request.path === "/api/v1/groups/available"),
+      );
+    }),
+  );
+
+  it.effect("asks for a 2FA code with the gateway's temp token, then finishes with it", () =>
+    Effect.gen(function* () {
+      const gateway = fakeNoexp({ totp: true });
+      const { result } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const first = yield* account.login(noexpInput());
+          assert.deepEqual(first, {
+            _tag: "needs_2fa",
+            tempToken: "temp-1",
+            emailMasked: "u***@x.com",
+          });
+          const wrong = yield* Effect.flip(
+            account.login(noexpInput({ tempToken: "temp-1", totpCode: "000000" })),
+          );
+          assert.equal(wrong._tag === "NoexpLoginError" && wrong.reason, "invalid_totp");
+          const expired = yield* Effect.flip(
+            account.login(noexpInput({ tempToken: "temp-gone", totpCode: TOTP })),
+          );
+          assert.equal(expired._tag === "NoexpLoginError" && expired.reason, "gateway_error");
+          return yield* account.login(noexpInput({ tempToken: "temp-1", totpCode: TOTP }));
+        }),
+      );
+      assert.equal(result._tag, "done");
+      assert.deepEqual(
+        gateway.recorded
+          .filter((request) => request.path === "/api/v1/auth/login/2fa")
+          .map((request) => (request.body as { totp_code?: string }).totp_code),
+        ["000000", TOTP, TOTP],
+      );
+    }),
+  );
+
+  it.effect("rejects a wrong password without writing anything", () =>
+    Effect.gen(function* () {
+      const { result, settings } = yield* run(fakeNoexp(), (account) =>
+        Effect.flip(account.login(noexpInput({ password: Redacted.make("wrong") }))),
+      );
+      assert.equal(result._tag === "NoexpLoginError" && result.reason, "invalid_credentials");
+      assert.deepEqual(prefixed(settings.providerInstances, "noexp-"), []);
+    }),
+  );
+
+  it.effect("reads its own sign-up fields and registers without a session mode", () =>
+    Effect.gen(function* () {
+      const gateway = fakeNoexp({ publicSettings: { emailVerify: true } });
+      const { result } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          assert.deepEqual(yield* account.registerOptions({ gateway: "noexp" }), {
+            registrationEnabled: true,
+            emailVerifyRequired: true,
+            invitationCodeRequired: false,
+            captchaRequired: false,
+            registerUrl: `${ORIGIN}/register`,
+          });
+          return yield* account.register({ ...noexpInput(), verifyCode: "246810" });
+        }),
+      );
+      assert.equal(result._tag, "done");
+      const register = gateway.recorded.find((request) => request.path === "/api/v1/auth/register");
+      assert.deepEqual(register?.body, {
+        email: "u@x.com",
+        password: PASSWORD,
+        verify_code: "246810",
+      });
+      const captcha = yield* run(fakeNoexp({ publicSettings: { captcha: true } }), (account) =>
+        Effect.flip(account.register(noexpInput())),
+      );
+      assert.equal(
+        captcha.result._tag === "NoexpLoginError" && captcha.result.reason,
+        "register_unavailable",
+      );
+    }),
+  );
+
+  it.effect("reports balance in USD with spends and the $2 low-balance line", () =>
+    Effect.gen(function* () {
+      const gateway = fakeNoexp({
+        usage: (apiKey) =>
+          apiKey === "sk-created-2"
+            ? usageJson({ code: "INVALID_API_KEY", message: "Invalid API key" }, 401)
+            : usageJson({
+                isValid: true,
+                balance: "1.50",
+                unit: "USD",
+                daily_usage: [
+                  { date: "1969-12-31", actual_cost: 9 },
+                  { date: "1970-01-01", actual_cost: 0.25 },
+                ],
+              }),
+      });
+      const { result } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(noexpInput());
+          return yield* account.status("noexp");
+        }),
+      );
+      const account = result.account;
+      assert.isNotNull(account);
+      if (account === null) return;
+      assert.equal(account.balance, 1.5);
+      assert.equal(account.currency, "USD");
+      assert.isTrue(account.lowBalance);
+      assert.equal(account.monthSpend, 0.25);
+      assert.equal(account.todaySpend, 0.25);
+      assert.deepEqual(
+        account.groups.map((group) => [group.groupId, group.state, group.monthSpend]),
+        [
+          [1, "active", 0.25],
+          [2, "invalid", null],
+        ],
+      );
+      assert.notInclude(JSON.stringify(result), "sk-");
+      // NOEXP asks for this month's days in UTC.
+      assert.isTrue(
+        gateway.recorded
+          .filter((request) => request.path.startsWith("/v1/usage"))
+          .every((request) => request.path === "/v1/usage?days=1&timezone=UTC"),
+      );
+    }),
+  );
+
+  it.effect("both gateways sign in side by side, each with its own instances and status", () =>
+    Effect.gen(function* () {
+      const berserkOrigin = "https://berserk-side.test";
+      const noexp = fakeNoexp({ usage: () => usageJson({ isValid: true, balance: 5 }) });
+      const berserk = fakeBerserk({ usage: () => usageJson({ isValid: true, balance: "7.5" }) });
+      const fetch: typeof globalThis.fetch = (url, init) =>
+        new URL(typeof url === "string" ? url : url.toString()).origin === berserkOrigin
+          ? berserk.fetch(url, init)
+          : noexp.fetch(url, init);
+      const { result, settings } = yield* run({ fetch }, (account) =>
+        Effect.gen(function* () {
+          yield* account.login(noexpInput());
+          yield* account.login(input({ origin: berserkOrigin }));
+          const both = {
+            noexp: yield* account.status("noexp"),
+            berserk: yield* account.status("berserk"),
+          };
+          const disabled = yield* account.logout("berserk");
+          return { both, disabled };
+        }),
+      );
+      assert.deepEqual(
+        [result.both.noexp.account?.balance, result.both.noexp.account?.currency],
+        [5, "USD"],
+      );
+      assert.deepEqual(
+        [result.both.berserk.account?.balance, result.both.berserk.account?.currency],
+        [7.5, "CNY"],
+      );
+      assert.deepEqual(result.disabled.disabled.map(String), ["berserk-n9-1"]);
+      // Signing out of one leaves the other signed in.
+      assert.deepEqual(prefixed(settings.providerInstances, "noexp-"), [
+        "noexp-claude-1",
+        "noexp-codex-2",
+        "noexp-n9-1",
+        "noexp-n9-2",
+      ]);
+      assert.deepEqual(prefixed(settings.providerInstances, "berserk-"), []);
+      // Berserk seeded the role models even with NOEXP signed in first.
+      assert.equal(settings.defaultModelSelection?.instanceId, "berserk-n9-1");
+      assert.isFalse(noexp.recorded.some((request) => request.method === "DELETE"));
     }),
   );
 });

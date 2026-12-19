@@ -457,20 +457,17 @@ describe("quick third-party preset switching across claudeAgent and n9", () => {
     expect(applyRelayPresetBaseUrl("", deepseek, "n9")).toBe("https://api.deepseek.com");
     expect(applyRelayPresetBaseUrl("https://api.deepseek.com", newapi, "n9")).toBe("");
     const berserk = presetById("berserk");
-    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe(
-      "https://api.berserkapi.com:20898",
-    );
-    expect(applyRelayPresetBaseUrl("", berserk, "n9")).toBe("https://api.berserkapi.com:20898/v1");
-    expect(applyRelayPresetBaseUrl("https://api.berserkapi.com:20898", newapi, "claudeAgent")).toBe(
-      "",
-    );
+    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe("https://api.berserkapi.com");
+    expect(applyRelayPresetBaseUrl("", berserk, "n9")).toBe("https://api.berserkapi.com/v1");
+    expect(applyRelayPresetBaseUrl("https://api.berserkapi.com", newapi, "claudeAgent")).toBe("");
   });
 
   it("derives auto display names from hostname only while the label is untouched", () => {
     expect(relayLabelFromBaseUrl("https://api.deepseek.com/anthropic")).toBe("DeepSeek");
     expect(relayLabelFromBaseUrl("https://openrouter.ai/api")).toBe("OpenRouter");
     expect(relayLabelFromBaseUrl("https://api.siliconflow.cn/anthropic")).toBe("SiliconFlow");
-    expect(relayLabelFromBaseUrl("https://api.berserkapi.com:20898/v1")).toBe("Berserk");
+    expect(relayLabelFromBaseUrl("https://ai.noexp.net/v1")).toBe("NOEXP");
+    expect(relayLabelFromBaseUrl("https://api.berserkapi.com/v1")).toBe("Berserk");
     expect(relayLabelFromBaseUrl("https://my-relay.example.com")).toBe("my-relay.example.com");
     expect(relayLabelFromBaseUrl("not a url")).toBeNull();
     expect(

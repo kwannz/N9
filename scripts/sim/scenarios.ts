@@ -781,7 +781,7 @@ const f1 = Effect.fn("sim.F1")(function* (ctx: LaneContext) {
       apiKey: Redacted.make("sk-sim-invalid-key"),
     }),
   );
-  yield* check(badKey.startsWith("GatewayLoginError"), `An invalid key failed as ${badKey}.`);
+  yield* check(badKey.startsWith("NoexpLoginError"), `An invalid key failed as ${badKey}.`);
   yield* failingTurn(ctx, "f1-room", { windowMs: 90_000, expectHealth: ["crashed"] });
 });
 

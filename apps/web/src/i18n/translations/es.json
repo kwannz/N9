@@ -24341,5 +24341,11 @@
     ")"
   ],
   "20063ecb121ef8b8": "Tu saldo no alcanza para esta solicitud. Recarga y vuelve a intentar el turno.",
-  "6a99cc9f64fcd4e8": "Recargar"
+  "6a99cc9f64fcd4e8": "Recargar",
+  "e4a933cf0afa2043": ["Este mes ", ["amount"]],
+  "1cce06ad8191b7e9": [
+    "Tu saldo de ",
+    ["label"],
+    " es bajo. Recarga para seguir usando sus modelos."
+  ]
 }

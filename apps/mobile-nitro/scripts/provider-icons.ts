@@ -54,6 +54,7 @@ const icons = new Map<string, Icon>([
   ["codex", OPENAI],
   ["claudeAgent", CLAUDE],
   ["openrouter", openRouterIcon],
+  ["noexp", gatewayAccountIcons.noexp],
   ["berserk", gatewayAccountIcons.berserk],
 ]);
 for (const client of providerClients.definitions) {

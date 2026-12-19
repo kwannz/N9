@@ -1,5 +1,8 @@
 // oxlint-disable effecttsgo/global-date -- Usage windows are calendar days in the viewer's zone, derived from wall-clock "now" via Intl.
 import {
+  formatGatewayBalance,
+  GATEWAY_ACCOUNTS,
+  type GatewayAccountId,
   UsageDay,
   type UsageResolution,
   type UsageSource,
@@ -81,6 +84,36 @@ export function usageSourceMessages(
   );
   if (malformedRecords > 0) messages.add(malformedWarning(malformedRecords));
   return [...messages];
+}
+
+const currencyFormatters = new Map<string, Intl.NumberFormat>();
+
+/** Narrow symbol, so yuan reads ¥12.30 in every locale rather than CN¥12.30. */
+function formatCurrency(value: number, currency: string, locale?: string): string {
+  const resolved = formatLocale(locale);
+  const key = `${resolved}:${currency}`;
+  let formatter = currencyFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(resolved, {
+      style: "currency",
+      currency,
+      currencyDisplay: "narrowSymbol",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    currencyFormatters.set(key, formatter);
+  }
+  return formatter.format(value);
+}
+
+/** A gateway balance as its clients show it: Berserk a bare two-decimal number, NOEXP its currency. */
+export function formatGatewayAccountBalance(
+  gateway: GatewayAccountId,
+  value: number,
+  locale?: string,
+): string {
+  const { balanceOnly, currency } = GATEWAY_ACCOUNTS[gateway];
+  return balanceOnly ? formatGatewayBalance(value) : formatCurrency(value, currency, locale);
 }
 
 export function formatUsd(value: number, locale?: string): string {

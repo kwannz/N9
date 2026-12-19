@@ -14234,5 +14234,13 @@
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
   "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "189fdfe4f0f7d0d4": "Create an account"
+  "189fdfe4f0f7d0d4": "Create an account",
+  "e4a933cf0afa2043": ["Den här månaden ", ["amount"]],
+  "99f293492aa4dc4c": [
+    "Ditt ",
+    ["label"],
+    "-saldo är lågt. Fyll på för att fortsätta använda ",
+    ["label"],
+    "-modeller."
+  ]
 }

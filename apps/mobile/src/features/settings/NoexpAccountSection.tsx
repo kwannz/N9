@@ -1,4 +1,4 @@
-// 职责：设置 › 提供方里的Berserk 网关账号卡片：浏览器登录/注册（网关不支持时退回账号密码）或粘贴 API 密钥登录、可改网关地址、余额数字、各分组模型 ID 与自定义模型、退出。
+// 职责：设置 › 提供方里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册（网关不支持时退回账号密码）或粘贴 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
 // 边界：只调用 serverEnvironment.gatewayDeviceStart/gatewayDevicePoll/gatewayLogin/gatewayKeyLogin/gatewayLogout/gatewaySetCustomModels/gatewayStatus；网关、密钥与实例写入全在服务端。
 // 不变量：密码与 API 密钥只在内存草稿里，以 Redacted 发送；登录成功或退出后立即清空，从不持久化。
 import { useAtomValue } from "@effect/atom-react";
@@ -10,7 +10,6 @@ import {
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
 import {
-  formatGatewayBalance,
   GATEWAY_ACCOUNTS,
   gatewayTopUpUrl,
   GatewayOrigin,
@@ -18,12 +17,13 @@ import {
   hasGatewayAccount,
   type GatewayAccountId,
   type GatewayDeviceStartResult,
-  GatewayLoginError,
-  type GatewayGroupStatus,
+  NoexpLoginError,
+  type NoexpGroupStatus,
 } from "@n9tools/contracts";
+import { formatGatewayAccountBalance } from "@n9tools/shared/usageFormat";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import { Path, Svg } from "react-native-svg";
@@ -37,7 +37,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import type { SettingsTarget } from "./settings-environment-filter";
 
-const isGatewayLoginError = Schema.is(GatewayLoginError);
+const isNoexpLoginError = Schema.is(NoexpLoginError);
 const isGatewayOrigin = Schema.is(GatewayOrigin);
 
 const INPUT_CLASS = "rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground";
@@ -113,6 +113,7 @@ export function GatewayAccountSection({
   const [pending, setPending] = useState(false);
   const [reauthenticating, setReauthenticating] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const locale = useLocale();
   const canManage = useAtomValue(serverEnvironment.gatewayLogin.permissionAtom(environmentId));
   const instances = environment.serverConfig.settings.providerInstances;
   const signedIn = accountOnly
@@ -124,10 +125,18 @@ export function GatewayAccountSection({
       : null,
   );
   const account = signedIn ? (status.data?.account ?? null) : null;
-  const balanceLine =
-    account && account.balance !== null
-      ? gt`Balance ${{ amount: formatGatewayBalance(account.balance) }}`
-      : "";
+  const balanceLine = account
+    ? [
+        account.balance === null
+          ? null
+          : gt`Balance ${{ amount: formatGatewayAccountBalance(gateway, account.balance, locale) }}`,
+        account.monthSpend === null
+          ? null
+          : gt`This month ${{ amount: formatGatewayAccountBalance(gateway, account.monthSpend, locale) }}`,
+      ]
+        .filter((part) => part !== null)
+        .join(" · ")
+    : "";
   const origin = originDraft ?? account?.origin ?? info.origin;
   const trimmedOrigin = origin.trim().replace(/\/+$/u, "");
   const originValid = isGatewayOrigin(trimmedOrigin);
@@ -135,7 +144,7 @@ export function GatewayAccountSection({
   const showSignIn = !signedIn || reauthenticating;
 
   function failureText(failure: unknown, withKey: boolean) {
-    if (isGatewayLoginError(failure)) {
+    if (isNoexpLoginError(failure)) {
       switch (failure.reason) {
         case "invalid_credentials":
           return withKey ? gt`Wrong API key.` : gt`Wrong email, username or password.`;
@@ -187,7 +196,7 @@ export function GatewayAccountSection({
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       // A rejected code keeps the 2FA step; anything else starts over.
-      if (!(isGatewayLoginError(failure) && failure.reason === "invalid_totp")) {
+      if (!(isNoexpLoginError(failure) && failure.reason === "invalid_totp")) {
         setTempToken(null);
         setTotpCode("");
       }
@@ -204,7 +213,7 @@ export function GatewayAccountSection({
       setPending(false);
       if (isAtomCommandInterrupted(started)) return;
       const failure = squashAtomCommandFailure(started);
-      if (isGatewayLoginError(failure) && failure.reason === "unsupported") setPasswordForm(true);
+      if (isNoexpLoginError(failure) && failure.reason === "unsupported") setPasswordForm(true);
       setMessage({ text: failureText(failure, false), error: true });
       return;
     }
@@ -327,7 +336,10 @@ export function GatewayAccountSection({
       {account ? (
         <View className="flex-row flex-wrap items-center gap-2">
           {balanceLine ? (
-            <Text textRole="footnote" className="text-foreground-muted">
+            <Text
+              textRole="footnote"
+              className={account.lowBalance ? "text-warning-foreground" : "text-foreground-muted"}
+            >
               {balanceLine}
             </Text>
           ) : null}
@@ -337,6 +349,11 @@ export function GatewayAccountSection({
             onPress={() => void tryOpenExternalUrl(gatewayTopUpUrl(gateway, account.origin))}
           />
         </View>
+      ) : null}
+      {account?.lowBalance ? (
+        <Text textRole="footnote" className="text-warning-foreground">
+          {gt`Your ${{ label }} balance is low. Top up to keep using ${{ label }} models.`}
+        </Text>
       ) : null}
       {account?.groups.map((group) => (
         <GatewayGroupModels
@@ -532,7 +549,7 @@ function GatewayGroupModels({
   canManage,
   onSave,
 }: {
-  readonly group: GatewayGroupStatus;
+  readonly group: NoexpGroupStatus;
   readonly canManage: boolean;
   readonly onSave: (models: ReadonlyArray<string>) => Promise<string | null>;
 }) {

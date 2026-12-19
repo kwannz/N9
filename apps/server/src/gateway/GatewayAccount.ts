@@ -1,7 +1,7 @@
-// 职责：Berserk 网关账号密码登录、邮箱注册、浏览器设备授权或粘贴密钥配置 `berserk-*` 实例、退出停用、读余额、重列模型。
-// 边界：网关 HTTP 只在这里，路由与载荷以 rust/controlplane/src/routes 为准；映射与合并规则在 gatewayInstances.ts。
-// 不变量：密码/会话令牌只活在本次调用内存、结束必注销；登录先建新钥、落盘成功后才删同名旧钥（落盘失败撤销新钥）；
-// 新钥只进设置的密钥字段（落 secret store），返回值与日志里从不出现 API 密钥；余额状态只有一个数字。
+// 职责：NOEXP 与 Berserk 两个网关账号的密码登录、邮箱注册、浏览器设备授权或粘贴密钥配置 `<网关>-*` 实例、退出停用、读余额、重列模型。
+// 边界：网关 HTTP 只在这里；NOEXP 说 sub2api（多分组、明文密钥复用），Berserk 说 rust/controlplane（唯一隐式分组、密钥轮换）；映射与合并规则在 gatewayInstances.ts。
+// 不变量：密码/会话令牌只活在本次调用内存、结束必注销；NOEXP 只复用或新建、从不删密钥；Berserk 先建新钥、落盘成功后才删同名旧钥
+// （落盘失败撤销新钥），只删本机名下的钥；新钥只进设置的密钥字段，返回值与日志里从不出现 API 密钥。
 import {
   CustomModelSetting,
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
@@ -69,6 +69,7 @@ import {
   gatewayOriginOf,
   keyPlatformOf,
   mergeGatewayCustomModels,
+  noexpMonthSpend,
   gatewayGroupsOf,
   gatewayKeyName,
   staleGatewayKeyIds,
@@ -89,19 +90,48 @@ const API_KEY_GROUP_NAME = "API key";
 const Envelope = Schema.Struct({
   code: Schema.optionalKey(Schema.Number),
   message: Schema.optionalKey(Schema.String),
+  /** sub2api（NOEXP）把机器可读原因放在顶层。 */
+  reason: Schema.optionalKey(Schema.String),
   data: Schema.optionalKey(Schema.Unknown),
 });
-/** 控制面错误信封把机器可读原因放在 `data.reason`。 */
+/** 控制面（Berserk）错误信封把机器可读原因放在 `data.reason`。 */
 const ErrorData = Schema.Struct({ reason: Schema.optionalKey(Schema.String) });
 const decodeErrorData = Schema.decodeUnknownOption(ErrorData);
-/** `session_mode: "bearer"` 的登录/注册响应：令牌只在响应体出现一次。 */
-const Session = Schema.Struct({
-  token: Schema.String,
-  user: Schema.optionalKey(Schema.Struct({ email: Schema.optionalKey(Schema.String) })),
+const SessionUser = Schema.optionalKey(Schema.Struct({ email: Schema.optionalKey(Schema.String) }));
+/** 控制面 `session_mode: "bearer"` 的登录/注册响应：令牌只在响应体出现一次。 */
+const BearerSession = Schema.Struct({ token: Schema.String, user: SessionUser });
+const Sub2apiSession = Schema.Struct({
+  access_token: Schema.String,
+  refresh_token: Schema.optionalKey(Schema.String),
+  user: SessionUser,
+});
+/** sub2api 开了 TOTP 时先回一个临时令牌，第二步走 `/auth/login/2fa`。 */
+const Sub2apiAuth = Schema.Union([
+  Schema.Struct({
+    requires_2fa: Schema.Literal(true),
+    temp_token: Schema.String,
+    user_email_masked: Schema.optionalKey(Schema.String),
+  }),
+  Sub2apiSession,
+]);
+/** 两种协议的会话收成一个形状：令牌、可选的刷新令牌（注销时带上）与邮箱。 */
+interface GatewaySession {
+  readonly token: string;
+  readonly refreshToken?: string;
+  readonly email?: string;
+}
+const fromBearer = (session: typeof BearerSession.Type): GatewaySession => ({
+  token: session.token,
+  ...(session.user?.email === undefined ? {} : { email: session.user.email }),
+});
+const fromSub2api = (session: typeof Sub2apiSession.Type): GatewaySession => ({
+  token: session.access_token,
+  ...(session.refresh_token === undefined ? {} : { refreshToken: session.refresh_token }),
+  ...(session.user?.email === undefined ? {} : { email: session.user.email }),
 });
 /** 控制面开了 TOTP 时缺码/错码的 `data.reason`；没有临时令牌，第二步带同一组口令加 `totp_code` 重登。 */
 const TOTP_REASONS = { TOTP_REQUIRED: "invalid_totp", TOTP_INVALID: "invalid_totp" } as const;
-/** Device authorization (`/api/v1/auth/device/*`); the controlplane answers 404 until it ships. */
+/** Device authorization (`/api/v1/auth/device/*`); both gateways answer 404 until it ships. */
 const DeviceCode = Schema.Struct({
   device_code: Schema.String,
   user_code: Schema.String,
@@ -116,7 +146,13 @@ const DeviceToken = Schema.Union([
     interval: Schema.optionalKey(Schema.Number),
   }),
   Schema.Struct({ status: Schema.Literals(["denied", "expired"]) }),
-  Schema.Struct({ status: Schema.Literal("approved"), ...Session.fields }),
+  Schema.Struct({
+    status: Schema.Literal("approved"),
+    token: Schema.optionalKey(Schema.String),
+    access_token: Schema.optionalKey(Schema.String),
+    refresh_token: Schema.optionalKey(Schema.String),
+    user: SessionUser,
+  }),
 ]);
 const DEFAULT_DEVICE_INTERVAL_SECONDS = 5;
 const deviceIntervalOf = (interval: number | undefined) =>
@@ -128,12 +164,32 @@ const ApiKeyPage = Schema.Struct({ items: Schema.NullOr(Schema.Array(ApiKeySumma
 const CreatedApiKey = Schema.Struct({ id: Schema.Number, key: Schema.String });
 /** berserkserver 没有分组：唯一隐式 OpenAI 兼容分组，只提供 deepseek-v4.1-flash。 */
 const IMPLICIT_GROUP = { id: 1, name: "DeepSeek", platform: "deepseek" } as const;
+/** sub2api 的分组（`GET /api/v1/groups/available`）。 */
+const Groups = Schema.Array(
+  Schema.Struct({ id: Schema.Number, name: Schema.String, platform: Schema.String }),
+);
+/** The sub2api list echoes each key in plaintext, so a sign-in reuses the stable-named one. */
+const Sub2apiKey = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  group_id: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  status: Schema.optionalKey(Schema.String),
+});
+const Sub2apiKeyPage = Schema.Struct({ items: Schema.NullOr(Schema.Array(Sub2apiKey)) });
+/** NOEXP 每个分组一把复用的密钥：`N9 · <分组名>`。 */
+const SUB2API_KEY_PREFIX = "N9 · ";
 /**
- * `GET /api/v1/settings/public` (controlplane envelope) fields the sign-up form depends on;
- * absent means off; `turnstile_site_key` is not read, since N9 cannot show a Turnstile widget. A controlplane without the route (404) means open sign-up, nothing extra.
+ * `GET /api/v1/settings/public` fields the sign-up form depends on; absent means off. sub2api
+ * (NOEXP) and the controlplane (Berserk) name them differently. A controlplane without the route
+ * (404) means open sign-up; `turnstile_site_key` is not read, since N9 cannot show the widget.
  */
 const PublicSettings = Schema.Struct({
   registration_enabled: Schema.optionalKey(Schema.Boolean),
+  email_verify_enabled: Schema.optionalKey(Schema.Boolean),
+  invitation_code_enabled: Schema.optionalKey(Schema.Boolean),
+  turnstile_enabled: Schema.optionalKey(Schema.Boolean),
+  tencent_captcha_enabled: Schema.optionalKey(Schema.Boolean),
+  aliyun_captcha_enabled: Schema.optionalKey(Schema.Boolean),
   email_verification_required: Schema.optionalKey(Schema.Boolean),
   turnstile_required: Schema.optionalKey(Schema.Boolean),
 });
@@ -142,13 +198,16 @@ const SentVerifyCode = Schema.Struct({ countdown: Schema.optionalKey(Schema.Numb
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Envelope));
 
 /**
- * `GET /v1/usage`（CC Switch 兼容，非信封格式）里本模块用到的字段；数据面没有这条路由时（404）
- * 视为 `unavailable`、余额为空。
+ * `GET /v1/usage`（CC Switch 兼容，非信封格式）里本模块用到的字段；没有这条路由时（404）
+ * 视为 `unavailable`、余额为空。逐日花费只有 NOEXP 给。
  */
 const UsageBody = Schema.Struct({
   isValid: Schema.optionalKey(Schema.Boolean),
-  /** 人民币余额（元）：JSON 数字或十进制字符串，读法见 `parseUsageBalance`。 */
+  /** JSON 数字或十进制字符串，读法见 `parseUsageBalance`。 */
   balance: Schema.optionalKey(Schema.Unknown),
+  daily_usage: Schema.optionalKey(
+    Schema.NullOr(Schema.Array(Schema.Struct({ date: Schema.String, actual_cost: Schema.Number }))),
+  ),
 });
 const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(UsageBody));
 
@@ -174,6 +233,8 @@ const isKeyLimit = (value: unknown): value is typeof KEY_LIMIT => value === KEY_
 interface KeyReading {
   readonly state: GatewayKeyState;
   readonly balance?: number;
+  readonly monthSpend: number | null;
+  readonly todaySpend?: number;
 }
 
 /** 一次登录打交道的网关：哪个账号、哪个地址。 */
@@ -248,6 +309,11 @@ export class GatewayAccount extends Context.Service<
   }
 >()("n9/gateway/GatewayAccount") {}
 
+/** A request without `gateway` comes from a client built before Berserk joined: it meant NOEXP. */
+const DEFAULT_GATEWAY: GatewayAccountId = "noexp";
+const isControlplane = (gateway: GatewayAccountId) =>
+  GATEWAY_ACCOUNTS[gateway].protocol === "controlplane";
+
 const fail = (reason: GatewayLoginFailureReason, message: string) =>
   new GatewayLoginError({ reason, message: redactRelayCredentials(message) });
 
@@ -271,7 +337,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     readonly gateway?: GatewayAccountId;
     readonly origin?: string;
   }): Target => {
-    const gateway = input.gateway ?? REQUIRED_GATEWAY_ACCOUNT;
+    const gateway = input.gateway ?? DEFAULT_GATEWAY;
     return {
       gateway,
       origin: input.origin ?? defaultOrigin(gateway),
@@ -336,7 +402,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         const userError =
           response.status >= 400 && response.status < 500 && response.status !== 429;
         const data = envelope._tag === "Some" ? decodeErrorData(envelope.value.data) : undefined;
-        const reason = data?._tag === "Some" ? data.value.reason : undefined;
+        const reason =
+          (data?._tag === "Some" ? data.value.reason : undefined) ??
+          (envelope._tag === "Some" ? envelope.value.reason : undefined);
         if (
           reason !== undefined &&
           init.recover !== undefined &&
@@ -345,7 +413,12 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
           return init.recover[reason]!;
         }
         const mapped = reason === undefined ? undefined : init.reasons?.[reason];
-        return yield* fail(mapped ?? (userError && rejected ? rejected : "gateway_error"), message);
+        // sub2api: only a wrong code keeps the 2FA step; an expired 2FA session restarts from the password.
+        const expired2fa = rejected === "invalid_totp" && reason !== "TOTP_INVALID_CODE";
+        return yield* fail(
+          mapped ?? (userError && rejected && !expired2fa ? rejected : "gateway_error"),
+          message,
+        );
       }
       if (envelope._tag === "None") {
         return yield* fail(
@@ -519,16 +592,15 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     });
   });
 
-  const configure = Effect.fn("GatewayAccount.configure")(function* (
+  /** Lists one group's models with its key; a group without models is skipped, not an error. */
+  const discoverGroup = Effect.fn("GatewayAccount.discoverGroup")(function* (
     target: Target,
-    token: string,
+    group: { readonly id: number; readonly name: string; readonly platform: string },
+    apiKey: string,
+    skipped: GatewaySkippedGroup[],
   ) {
-    const group = IMPLICIT_GROUP;
     const plan = gatewayPlatformPlan(group.platform);
-    const skipped: GatewaySkippedGroup[] = [];
-    if (plan === undefined) return { accesses: [], skipped, rotated: undefined };
-    const rotated = yield* rotateKey(target, token);
-    const apiKey = rotated.key;
+    if (plan === undefined) return [];
     const discovered = yield* discoverProviderModels(
       { protocol: plan.protocol, baseUrl: gatewayBaseUrl(target.origin, plan.protocol), apiKey },
       discoveryOptions,
@@ -539,28 +611,131 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         platform: group.platform,
         reason: discovered._tag === "None" ? "model_discovery_failed" : "no_models",
       });
-      return { accesses: [], skipped, rotated };
+      return [];
     }
-    const access: GatewayGroupAccess = {
-      groupId: group.id,
-      groupName: group.name,
-      platform: group.platform,
-      apiKey,
-      models: discovered.value.models,
-    };
-    return { accesses: [access], skipped, rotated };
+    return [
+      {
+        groupId: group.id,
+        groupName: group.name,
+        platform: group.platform,
+        apiKey,
+        models: discovered.value.models,
+      } satisfies GatewayGroupAccess,
+    ];
   });
 
+  /** NOEXP: the group's `N9 · <group>` key when the gateway still lists it, else a new one. */
+  const sub2apiKeyFor = Effect.fn("GatewayAccount.sub2apiKeyFor")(function* (
+    target: Target,
+    token: string,
+    group: { readonly id: number; readonly name: string },
+  ) {
+    const name = `${SUB2API_KEY_PREFIX}${group.name}`;
+    const page = yield* call(
+      target,
+      Sub2apiKeyPage,
+      `/api/v1/keys?page=1&page_size=100&group_id=${group.id}`,
+      { token },
+    );
+    const existing = (page.items ?? []).find(
+      (key) =>
+        key.name === name &&
+        key.group_id === group.id &&
+        (key.status ?? "active") === "active" &&
+        key.key.length > 0,
+    );
+    if (existing !== undefined) return existing.key;
+    const created = yield* call(target, Sub2apiKey, "/api/v1/keys", {
+      method: "POST",
+      token,
+      body: { name, group_id: group.id },
+    });
+    return created.key;
+  });
+
+  /** NOEXP: every available group with a supported platform, each with its reused key. */
+  const configureSub2api = Effect.fn("GatewayAccount.configureSub2api")(function* (
+    target: Target,
+    token: string,
+  ) {
+    const groups = yield* call(target, Groups, "/api/v1/groups/available", { token });
+    const skipped: GatewaySkippedGroup[] = [];
+    const accesses = yield* Effect.forEach(
+      groups,
+      (group) =>
+        Effect.gen(function* () {
+          if (gatewayPlatformPlan(group.platform) === undefined) {
+            skipped.push({
+              groupName: group.name,
+              platform: group.platform,
+              reason: "unsupported_platform",
+            });
+            return [];
+          }
+          const apiKey = yield* sub2apiKeyFor(target, token, group);
+          return yield* discoverGroup(target, group, apiKey, skipped);
+        }),
+      { concurrency: 4 },
+    );
+    return { accesses: accesses.flat(), skipped, rotated: undefined };
+  });
+
+  /** Berserk: the one implicit group with a freshly rotated key. */
+  const configureControlplane = Effect.fn("GatewayAccount.configureControlplane")(function* (
+    target: Target,
+    token: string,
+  ) {
+    const skipped: GatewaySkippedGroup[] = [];
+    const rotated = yield* rotateKey(target, token);
+    const accesses = yield* discoverGroup(target, IMPLICIT_GROUP, rotated.key, skipped);
+    return { accesses, skipped, rotated };
+  });
+
+  const configure = (target: Target, token: string) =>
+    isControlplane(target.gateway)
+      ? configureControlplane(target, token)
+      : configureSub2api(target, token);
+
   /**
-   * 控制面登录不发临时令牌：缺码时答 401 `TOTP_REQUIRED`，第二步带同一组口令加 `totp_code` 重登。
-   * 返回给客户端的 `tempToken` 只是一次性标记，不含任何凭据。
+   * NOEXP (sub2api) answers a TOTP account with a temp token for `/auth/login/2fa`. The
+   * controlplane has none: it answers 401 `TOTP_REQUIRED` and the second step signs in again with
+   * the same credentials plus `totp_code`, so the `tempToken` sent to clients is an opaque marker.
    */
   const login = Effect.fn("GatewayAccount.login")(function* (input: GatewayLoginInput) {
     const target = targetOf(input);
+    if (!isControlplane(target.gateway)) {
+      const auth =
+        input.tempToken !== undefined && input.totpCode !== undefined
+          ? yield* call(
+              target,
+              Sub2apiAuth,
+              "/api/v1/auth/login/2fa",
+              { method: "POST", body: { temp_token: input.tempToken, totp_code: input.totpCode } },
+              "invalid_totp",
+            )
+          : yield* call(
+              target,
+              Sub2apiAuth,
+              "/api/v1/auth/login",
+              {
+                method: "POST",
+                body: { email: input.email, password: Redacted.value(input.password) },
+              },
+              "invalid_credentials",
+            );
+      if ("requires_2fa" in auth) {
+        return {
+          _tag: "needs_2fa",
+          tempToken: auth.temp_token,
+          emailMasked: auth.user_email_masked ?? "",
+        } as const;
+      }
+      return yield* signedIn(target, fromSub2api(auth), input.email);
+    }
     const totpCode = input.tempToken === undefined ? undefined : input.totpCode;
     const session = yield* call(
       target,
-      Session,
+      BearerSession,
       "/api/v1/auth/login",
       {
         method: "POST",
@@ -574,7 +749,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
       },
       "invalid_credentials",
     ).pipe(Effect.result);
-    if (session._tag === "Success") return yield* signedIn(target, session.success, input.email);
+    if (session._tag === "Success") {
+      return yield* signedIn(target, fromBearer(session.success), input.email);
+    }
     if (totpCode === undefined && session.failure.reason === "invalid_totp") {
       return {
         _tag: "needs_2fa",
@@ -588,18 +765,23 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
   /** A gateway session from any sign-in: configure the groups, then always end the session. */
   const signedIn = Effect.fn("GatewayAccount.signedIn")(function* (
     target: Target,
-    session: typeof Session.Type,
+    session: GatewaySession,
     fallbackEmail: string,
   ) {
     const revoke = call(target, Schema.Unknown, "/api/v1/auth/logout", {
       method: "POST",
       token: session.token,
+      ...(isControlplane(target.gateway)
+        ? {}
+        : {
+            body: session.refreshToken === undefined ? {} : { refresh_token: session.refreshToken },
+          }),
     }).pipe(Effect.ignore);
-    const email = session.user?.email ?? fallbackEmail;
+    const email = session.email ?? fallbackEmail;
     const { configured, skipped } = yield* Effect.gen(function* () {
       const { accesses, skipped, rotated } = yield* configure(target, session.token);
-      // Fail closed: a key that never reached settings (secret store refused it) is revoked
-      // again, and the old keys stay until a new one is saved.
+      // Fail closed: a Berserk key that never reached settings (secret store refused it) is
+      // revoked again, and the old keys stay until a new one is saved.
       const configured = yield* persist(target, accesses, "account", email).pipe(
         Effect.tapError(() =>
           rotated === undefined
@@ -667,23 +849,52 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         ? ({ _tag: "denied" } as const)
         : ({ _tag: "expired" } as const);
     }
-    return yield* signedIn(target, token, "");
+    const sessionToken = token.token ?? token.access_token;
+    if (sessionToken === undefined) {
+      return yield* fail(
+        "gateway_error",
+        `${target.label} approved the sign-in without a session.`,
+      );
+    }
+    return yield* signedIn(
+      target,
+      {
+        token: sessionToken,
+        ...(token.refresh_token === undefined ? {} : { refreshToken: token.refresh_token }),
+        ...(token.user?.email === undefined ? {} : { email: token.user.email }),
+      },
+      "",
+    );
   });
 
   const registerOptions = Effect.fn("GatewayAccount.registerOptions")(function* (
     input: GatewayRegisterOptionsInput,
   ) {
     const target = targetOf(input);
-    const settings = yield* call(target, PublicSettings, "/api/v1/settings/public", {
-      missing: { registration_enabled: true },
-    });
+    const registerUrl = `${target.origin}/register`;
+    if (isControlplane(target.gateway)) {
+      const settings = yield* call(target, PublicSettings, "/api/v1/settings/public", {
+        missing: { registration_enabled: true },
+      });
+      return {
+        registrationEnabled: settings.registration_enabled === true,
+        emailVerifyRequired: settings.email_verification_required === true,
+        // The controlplane has no invitation codes.
+        invitationCodeRequired: false,
+        captchaRequired: settings.turnstile_required === true,
+        registerUrl,
+      } satisfies GatewayRegisterOptions;
+    }
+    const settings = yield* call(target, PublicSettings, "/api/v1/settings/public", {});
     return {
       registrationEnabled: settings.registration_enabled === true,
-      emailVerifyRequired: settings.email_verification_required === true,
-      // The controlplane has no invitation codes.
-      invitationCodeRequired: false,
-      captchaRequired: settings.turnstile_required === true,
-      registerUrl: `${target.origin}/register`,
+      emailVerifyRequired: settings.email_verify_enabled === true,
+      invitationCodeRequired: settings.invitation_code_enabled === true,
+      captchaRequired:
+        settings.turnstile_enabled === true ||
+        settings.tencent_captcha_enabled === true ||
+        settings.aliyun_captcha_enabled === true,
+      registerUrl,
     } satisfies GatewayRegisterOptions;
   });
 
@@ -717,16 +928,22 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
   const register = Effect.fn("GatewayAccount.register")(function* (input: GatewayRegisterInput) {
     yield* requireOpenRegistration(input);
     const target = targetOf(input);
-    const session = yield* call(target, Session, "/api/v1/auth/register", {
-      method: "POST",
-      body: {
-        email: input.email,
-        password: Redacted.value(input.password),
-        session_mode: "bearer",
-        ...(input.verifyCode === undefined ? {} : { verify_code: input.verifyCode }),
-        ...(input.invitationCode === undefined ? {} : { invitation_code: input.invitationCode }),
-      },
-    });
+    const body = {
+      email: input.email,
+      password: Redacted.value(input.password),
+      ...(input.verifyCode === undefined ? {} : { verify_code: input.verifyCode }),
+      ...(input.invitationCode === undefined ? {} : { invitation_code: input.invitationCode }),
+    };
+    const session = isControlplane(target.gateway)
+      ? fromBearer(
+          yield* call(target, BearerSession, "/api/v1/auth/register", {
+            method: "POST",
+            body: { ...body, session_mode: "bearer" },
+          }),
+        )
+      : fromSub2api(
+          yield* call(target, Sub2apiSession, "/api/v1/auth/register", { method: "POST", body }),
+        );
     return yield* signedIn(target, session, input.email);
   });
 
@@ -781,7 +998,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
   });
 
   const logout = Effect.fn("GatewayAccount.logout")(function* (
-    gateway: GatewayAccountId = REQUIRED_GATEWAY_ACCOUNT,
+    gateway: GatewayAccountId = DEFAULT_GATEWAY,
   ) {
     const current = (yield* settings.getSettings).providerInstances;
     return { disabled: yield* disable(gatewayInstancesToDisable(gateway, current)) };
@@ -814,11 +1031,22 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     );
   };
 
-  /** 用这把密钥读账号余额（`GET /v1/usage`）；401/403 视为密钥失效，其余失败视为暂不可读。 */
-  const readUsage = (origin: string, apiKey: string): Effect.Effect<KeyReading> =>
-    Effect.tryPromise({
+  /**
+   * 用这把密钥读账号余额（`GET /v1/usage`）；401/403 视为密钥失效，其余失败视为暂不可读。
+   * NOEXP 另按本月天数要逐日花费；Berserk 只读余额。
+   */
+  const readUsage = (
+    gateway: GatewayAccountId,
+    origin: string,
+    apiKey: string,
+    now: DateTime.Utc,
+  ): Effect.Effect<KeyReading> => {
+    const today = DateTime.formatIso(now);
+    const spends = !GATEWAY_ACCOUNTS[gateway].balanceOnly;
+    const query = spends ? `?days=${Number(today.slice(8, 10))}&timezone=UTC` : "";
+    return Effect.tryPromise({
       try: async (signal) => {
-        const response = await fetchFn(`${origin}/v1/usage`, {
+        const response = await fetchFn(`${origin}/v1/usage${query}`, {
           method: "GET",
           redirect: "error",
           signal,
@@ -833,18 +1061,28 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         orElse: () => Effect.fail("unreachable" as const),
       }),
       Effect.map((response): KeyReading => {
-        if (response.status === 401 || response.status === 403) return { state: "invalid" };
+        if (response.status === 401 || response.status === 403) {
+          return { state: "invalid", monthSpend: null };
+        }
         const body = response.ok ? decodeUsage(response.text) : undefined;
-        if (body === undefined || body._tag === "None") return { state: "unavailable" };
+        if (body === undefined || body._tag === "None") {
+          return { state: "unavailable", monthSpend: null };
+        }
         const usage = body.value;
         const balance = parseUsageBalance(usage.balance);
+        const daily = spends ? (usage.daily_usage ?? undefined) : undefined;
         return {
           state: usage.isValid === false ? "invalid" : "active",
           ...(balance === undefined ? {} : { balance }),
+          monthSpend: noexpMonthSpend(daily, today.slice(0, 7)),
+          ...(daily === undefined
+            ? {}
+            : { todaySpend: noexpMonthSpend(daily, today.slice(0, 10)) ?? 0 }),
         };
       }),
-      Effect.orElseSucceed((): KeyReading => ({ state: "unavailable" })),
+      Effect.orElseSucceed((): KeyReading => ({ state: "unavailable", monthSpend: null })),
     );
+  };
 
   const statusCache = yield* Ref.make<
     ReadonlyMap<
@@ -855,7 +1093,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
   const statusLock = yield* Semaphore.make(1);
 
   const status = Effect.fn("GatewayAccount.status")(function* (
-    gateway: GatewayAccountId = REQUIRED_GATEWAY_ACCOUNT,
+    gateway: GatewayAccountId = DEFAULT_GATEWAY,
   ) {
     const groups = gatewayGroupsOf(gateway, (yield* settings.getSettings).providerInstances).filter(
       (group) => group.enabled,
@@ -889,12 +1127,19 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
       yield* Effect.forEach(
         [...distinct.entries()],
         ([id, { origin, key }]) =>
-          Effect.map(readUsage(origin, key), (reading) => [id, reading] as const),
+          Effect.map(readUsage(gateway, origin, key, now), (reading) => [id, reading] as const),
         { concurrency: 4 },
       ),
     );
     const withBalance = [...readings.values()].find((reading) => reading.balance !== undefined);
     const balance = withBalance?.balance ?? null;
+    const spends = [...readings.values()].flatMap((reading) =>
+      reading.monthSpend === null ? [] : [reading.monthSpend],
+    );
+    const todaySpends = [...readings.values()].flatMap((reading) =>
+      reading.todaySpend === undefined ? [] : [reading.todaySpend],
+    );
+    const { currency, lowBalance } = GATEWAY_ACCOUNTS[gateway];
     const accountEmail = groups
       .filter((group) => group.groupId !== GATEWAY_API_KEY_GROUP_ID)
       .flatMap((group) => group.instances)
@@ -903,6 +1148,12 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     const value: GatewayStatusResult = {
       account: {
         balance,
+        currency,
+        lowBalance: lowBalance !== null && balance !== null && balance < lowBalance,
+        monthSpend: spends.length === 0 ? null : spends.reduce((sum, spend) => sum + spend, 0),
+        ...(todaySpends.length === 0
+          ? {}
+          : { todaySpend: todaySpends.reduce((sum, spend) => sum + spend, 0) }),
         ...(accountEmail === undefined ? {} : { email: accountEmail }),
         groups: groups.map((group, index): GatewayGroupStatus => {
           const id = readingKey(index);
@@ -916,6 +1167,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
             label: group.label,
             instanceIds: group.instances.map(([instanceId]) => instanceId),
             state: reading?.state ?? "invalid",
+            monthSpend: reading?.monthSpend ?? null,
             models: (stored ?? []).map((model) => (typeof model === "string" ? model : model.slug)),
             customModels: gatewayCustomModelsOf(harness?.config),
           };
@@ -991,7 +1243,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
   const setCustomModels = Effect.fn("GatewayAccount.setCustomModels")(function* (
     input: GatewaySetCustomModelsInput,
   ) {
-    const gateway = input.gateway ?? REQUIRED_GATEWAY_ACCOUNT;
+    const gateway = input.gateway ?? DEFAULT_GATEWAY;
     const custom = [...new Set(input.models.map((slug) => slug.trim()))];
     const group = gatewayGroupsOf(gateway, (yield* settings.getSettings).providerInstances).find(
       (candidate) => candidate.groupId === input.groupId,

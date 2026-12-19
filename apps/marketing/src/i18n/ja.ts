@@ -143,7 +143,7 @@ export const ja: Messages = {
           },
           {
             q: "N9 の料金は？",
-            a: "N9 自体は無料です。料金はこれまでどおりエージェントやモデルのプロバイダに支払うか、api.berserkapi.com:20898 でプリペイドの Berserk アカウントにチャージします。",
+            a: "N9 自体は無料です。料金はこれまでどおりエージェントやモデルのプロバイダに支払うか、api.berserkapi.com でプリペイドの Berserk アカウントにチャージします。",
           },
           {
             q: "エージェント純正のアプリではなく N9 を使う理由は？",
@@ -156,7 +156,7 @@ export const ja: Messages = {
         items: [
           {
             q: "Berserk とは？",
-            a: "N9 でモデルを使うためのおすすめの方法で、api.berserkapi.com:20898 のプリペイド型モデルゲートウェイです。Settings → Providers でサインインすると、アカウントのグループごとに Claude Code、Codex、N9 Harness を N9 が設定し、新しいスレッドでは Berserk を使います。チャージと請求は Berserk が扱います。",
+            a: "N9 でモデルを使うためのおすすめの方法で、api.berserkapi.com のプリペイド型モデルゲートウェイです。Settings → Providers でサインインすると、アカウントのグループごとに Claude Code、Codex、N9 Harness を N9 が設定し、新しいスレッドでは Berserk を使います。チャージと請求は Berserk が扱います。",
           },
           {
             q: "Claude Code や Codex のサブスクリプションを使えますか？",

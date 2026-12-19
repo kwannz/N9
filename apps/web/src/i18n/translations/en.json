@@ -24042,5 +24042,7 @@
     ")"
   ],
   "20063ecb121ef8b8": "Your balance is not enough for this request. Top up, then retry the turn.",
-  "6a99cc9f64fcd4e8": "Top up"
+  "6a99cc9f64fcd4e8": "Top up",
+  "e4a933cf0afa2043": ["This month ", ["amount"]],
+  "1cce06ad8191b7e9": ["Your ", ["label"], " balance is low. Top up to keep using its models."]
 }

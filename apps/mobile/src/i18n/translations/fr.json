@@ -14417,5 +14417,13 @@
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
   "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "189fdfe4f0f7d0d4": "Create an account"
+  "189fdfe4f0f7d0d4": "Create an account",
+  "e4a933cf0afa2043": ["Ce mois-ci ", ["amount"]],
+  "99f293492aa4dc4c": [
+    "Votre solde ",
+    ["label"],
+    " est faible. Rechargez-le pour continuer à utiliser les modèles ",
+    ["label"],
+    "."
+  ]
 }

@@ -1,6 +1,6 @@
-// 职责：把 Berserk 网关的「分组 + API 密钥 + 模型」纯映射成提供方实例配置，给出合并与停用规则，以及密钥轮换的命名与清理规则。
+// 职责：把网关（NOEXP、Berserk）的「分组 + API 密钥 + 模型」纯映射成提供方实例配置，给出合并与停用规则、逐日花费合计，以及 Berserk 密钥轮换的命名与清理规则。
 // 边界：纯函数，不触网络与设置存储；GatewayAccount 负责取数与落盘。
-// 不变量：实例 id 只由网关、平台对应驱动与分组 id 决定（`berserk-*`，与用户自建 id 不相交）；
+// 不变量：实例 id 只由网关、平台对应驱动与分组 id 决定（`noexp-*`/`berserk-*`，与用户自建 id 不相交）；
 // 重复合并幂等；配置里唯一的密钥是该分组的 API 密钥；轮换只删同名旧钥、永不删刚建的那把。
 import {
   type CustomModelSetting,
@@ -405,4 +405,15 @@ export function oldestGatewayKeyId(
 ): number | undefined {
   const ids = staleGatewayKeyIds(keys, name, Number.NaN);
   return ids.length === 0 ? undefined : Math.min(...ids);
+}
+
+/** 网关 `daily_usage` 中 `month`（`YYYY-MM`，或 `YYYY-MM-DD` 取一天）的实际扣费合计；没有逐日数据时为 null。 */
+export function noexpMonthSpend(
+  daily: ReadonlyArray<{ readonly date: string; readonly actual_cost: number }> | undefined,
+  month: string,
+): number | null {
+  if (daily === undefined) return null;
+  return daily
+    .filter((day) => day.date.startsWith(month) && Number.isFinite(day.actual_cost))
+    .reduce((sum, day) => sum + day.actual_cost, 0);
 }

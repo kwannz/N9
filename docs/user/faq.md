@@ -19,7 +19,7 @@ Yes.
 
 ## How much does N9 cost?
 
-N9 itself is free. You pay your own model/agent providers, or top up a prepaid [Berserk](./berserk.md) account. N9 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+N9 itself is free. You pay your own model/agent providers, or top up a prepaid [Berserk](./berserk.md) account (or a [NOEXP](./noexp.md) one). N9 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
 
 ## Can I fork or redistribute N9?
 
@@ -55,7 +55,7 @@ N9 intentionally does not include an automatic multi-account switcher to avoid r
 
 ## What if I don't have a subscription?
 
-[Sign in to Berserk](./berserk.md) in **Settings → Providers** and top up on [Berserk's purchase page](https://api.berserkapi.com:20898/purchase). N9 sets up an N9 Harness instance for Berserk and uses it for new threads.
+[Sign in to Berserk](./berserk.md) in **Settings → Providers** and top up on [Berserk's purchase page](https://api.berserkapi.com/purchase). N9 sets up a Berserk N9 Harness provider and uses Berserk for new threads. [NOEXP](./noexp.md) is an alternative you can sign in to next to it.
 
 ## Can I use an API key or OpenRouter instead of a subscription?
 

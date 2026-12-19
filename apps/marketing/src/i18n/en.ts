@@ -140,7 +140,7 @@ export const en = {
           },
           {
             q: "How much does N9 cost?",
-            a: "N9 itself is free. Keep paying your own agent or model provider, or top up a prepaid Berserk account at api.berserkapi.com:20898.",
+            a: "N9 itself is free. Keep paying your own agent or model provider, or top up a prepaid Berserk account at api.berserkapi.com.",
           },
           {
             q: "Why use N9 instead of the agent's own app?",
@@ -153,7 +153,7 @@ export const en = {
         items: [
           {
             q: "What is Berserk?",
-            a: "The recommended way to get models in N9: a prepaid model gateway at api.berserkapi.com:20898. Sign in under Settings → Providers and N9 sets up Claude Code, Codex, and N9 Harness for each group on your account and uses Berserk for new threads. Top-ups and billing are handled by Berserk.",
+            a: "The recommended way to get models in N9: a prepaid model gateway at api.berserkapi.com. Sign in under Settings → Providers and N9 sets up Claude Code, Codex, and N9 Harness for each group on your account and uses Berserk for new threads. Top-ups and billing are handled by Berserk.",
           },
           {
             q: "Can I use my Claude Code or Codex subscription?",

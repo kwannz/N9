@@ -1,4 +1,4 @@
-// 职责：智能体提供方设置顶部的Berserk 网关账号卡片：浏览器登录/注册（设备授权，网关不支持时退回账号密码与按需两步验证）、邮箱注册（验证码冷却，网关要人机验证时改开它自己的注册页）或粘贴 API 密钥、可改网关地址、余额数字、各分组模型 id 与自定义模型、配置结果、退出。
+// 职责：智能体提供方设置顶部的网关账号卡片（Berserk、NOEXP）：浏览器登录/注册（设备授权，网关不支持时退回账号密码与按需两步验证）、邮箱注册（验证码冷却，网关要人机验证时改开它自己的注册页）或粘贴 API 密钥、可改网关地址、余额与当月花费、各分组模型 id 与自定义模型、配置结果、退出。
 // 边界：只调用 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayRegisterOptions / gatewaySendVerifyCode / gatewayRegister / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewayStatus / gatewaySetCustomModels；网关、密钥与实例写入全在服务端。
 // 不变量：密码与 API 密钥只在内存表单中、以 Redacted 提交，成功或退出后立即清空，从不落盘。
 import { useAtomValue } from "@effect/atom-react";
@@ -6,7 +6,6 @@ import { pollGatewayDeviceLogin } from "@n9tools/client-runtime/gateway-device-l
 import { gatewayAccountIcons } from "@n9tools/client-runtime/provider-clients";
 import {
   resolveProviderInstanceEnabled,
-  formatGatewayBalance,
   GATEWAY_ACCOUNTS,
   gatewayTopUpUrl,
   GatewayOrigin,
@@ -15,16 +14,17 @@ import {
   type GatewayAccountId,
   type GatewayDeviceStartResult,
   type GatewayDeviceStartInput,
-  type GatewayAccountStatus,
-  type GatewayConfiguredGroup,
-  type GatewayLoginFailureReason,
+  type NoexpAccountStatus,
+  type NoexpConfiguredGroup,
+  type NoexpLoginFailureReason,
   type ProviderInstanceId,
   type UnifiedSettings,
 } from "@n9tools/contracts";
+import { formatGatewayAccountBalance } from "@n9tools/shared/usageFormat";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { plural, useGT } from "gt-react";
+import { plural, useGT, useLocale } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -49,21 +49,21 @@ const loginError = (cause: Cause.Cause<unknown>) => {
   return typeof error === "object" &&
     error !== null &&
     "_tag" in error &&
-    error._tag === "GatewayLoginError" &&
+    error._tag === "NoexpLoginError" &&
     "message" in error &&
     typeof error.message === "string"
     ? error.message
     : null;
 };
 
-const failureReason = (cause: Cause.Cause<unknown>): GatewayLoginFailureReason | null => {
+const failureReason = (cause: Cause.Cause<unknown>): NoexpLoginFailureReason | null => {
   const error = Cause.squash(cause);
   return typeof error === "object" &&
     error !== null &&
     "_tag" in error &&
-    error._tag === "GatewayLoginError" &&
+    error._tag === "NoexpLoginError" &&
     "reason" in error
-    ? (error.reason as GatewayLoginFailureReason)
+    ? (error.reason as NoexpLoginFailureReason)
     : null;
 };
 
@@ -136,18 +136,22 @@ export function GatewayBalanceSummary({
   account,
 }: {
   readonly gateway: GatewayAccountId;
-  readonly account: GatewayAccountStatus;
+  readonly account: NoexpAccountStatus;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const { label } = GATEWAY_ACCOUNTS[gateway];
   const rejected = account.groups.filter((group) => group.state === "invalid");
   return (
     <div className="space-y-1 text-xs">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
         {account.balance !== null ? (
-          <span className="text-foreground tabular-nums">
-            {gt`Balance ${{ amount: formatGatewayBalance(account.balance) }}`}
+          <span className={account.lowBalance ? "text-warning" : "text-foreground"}>
+            {gt`Balance ${{ amount: formatGatewayAccountBalance(gateway, account.balance, locale) }}`}
           </span>
+        ) : null}
+        {account.monthSpend !== null ? (
+          <span>{gt`This month ${{ amount: formatGatewayAccountBalance(gateway, account.monthSpend, locale) }}`}</span>
         ) : null}
         <a
           className="text-primary hover:underline"
@@ -158,6 +162,11 @@ export function GatewayBalanceSummary({
           {gt`Top up`}
         </a>
       </div>
+      {account.lowBalance ? (
+        <div className="text-warning">
+          {gt`Your ${{ label }} balance is low. Top up to keep using its models.`}
+        </div>
+      ) : null}
       {rejected.length > 0 ? (
         <div className="text-destructive">
           {gt`${{ label }} rejected the key for ${{ groups: rejected.map((group) => group.label).join(", ") }}. Sign in again to replace it.`}
@@ -209,7 +218,7 @@ export function GatewayAccountCard({
   const [tempToken, setTempToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [configured, setConfigured] = useState<ReadonlyArray<GatewayConfiguredGroup> | null>(null);
+  const [configured, setConfigured] = useState<ReadonlyArray<NoexpConfiguredGroup> | null>(null);
   // Signed in, the forms stay hidden until the user asks to sign in again.
   const [reopened, setReopened] = useState(false);
   const showForms = accountOnly || !active || reopened;
@@ -218,7 +227,7 @@ export function GatewayAccountCard({
   const originValid = isGatewayOrigin(normalizedOrigin);
   const originInput = normalizedOrigin === defaultOrigin ? {} : { origin: normalizedOrigin };
 
-  const errorText = (reason: GatewayLoginFailureReason | null) => {
+  const errorText = (reason: NoexpLoginFailureReason | null) => {
     switch (reason) {
       case "invalid_credentials":
         return mode === "key"
@@ -235,7 +244,7 @@ export function GatewayAccountCard({
     }
   };
 
-  const finish = (groups: ReadonlyArray<GatewayConfiguredGroup>) => {
+  const finish = (groups: ReadonlyArray<NoexpConfiguredGroup>) => {
     setPassword("");
     setApiKey("");
     setTotpCode("");
@@ -616,7 +625,7 @@ function GatewayRegisterForm({
   /** Null while the gateway address is invalid. */
   readonly target: GatewayDeviceStartInput | null;
   readonly registerUrl: string;
-  readonly onDone: (groups: ReadonlyArray<GatewayConfiguredGroup>) => void;
+  readonly onDone: (groups: ReadonlyArray<NoexpConfiguredGroup>) => void;
   readonly onSignIn: () => void;
 }) {
   const gt = useGT();

@@ -762,6 +762,12 @@ export const WS_METHODS = {
   serverSetAcpRegistryProvider: "server.setAcpRegistryProvider",
   serverDisableAcpRegistryProvider: "server.disableAcpRegistryProvider",
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
+  // Names from before the gateway rename; shipped clients still call them.
+  serverNoexpLogin: "server.noexpLogin",
+  serverNoexpKeyLogin: "server.noexpKeyLogin",
+  serverNoexpSetCustomModels: "server.noexpSetCustomModels",
+  serverNoexpLogout: "server.noexpLogout",
+  serverNoexpStatus: "server.noexpStatus",
   serverGatewayLogin: "server.gatewayLogin",
   serverGatewayKeyLogin: "server.gatewayKeyLogin",
   serverGatewaySetCustomModels: "server.gatewaySetCustomModels",
@@ -1428,6 +1434,36 @@ const WsServerGatewayLoginRpc = Rpc.make(WS_METHODS.serverGatewayLogin, {
   payload: GatewayLoginInput,
   success: GatewayLoginResult,
   error: Schema.Union([GatewayLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpLoginRpc = Rpc.make(WS_METHODS.serverNoexpLogin, {
+  payload: GatewayLoginInput,
+  success: GatewayLoginResult,
+  error: Schema.Union([GatewayLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpKeyLoginRpc = Rpc.make(WS_METHODS.serverNoexpKeyLogin, {
+  payload: GatewayKeyLoginInput,
+  success: GatewayLoginResult,
+  error: Schema.Union([GatewayLoginError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpSetCustomModelsRpc = Rpc.make(WS_METHODS.serverNoexpSetCustomModels, {
+  payload: GatewaySetCustomModelsInput,
+  success: GatewaySetCustomModelsResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpLogoutRpc = Rpc.make(WS_METHODS.serverNoexpLogout, {
+  payload: GatewaySelector,
+  success: GatewayLogoutResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerNoexpStatusRpc = Rpc.make(WS_METHODS.serverNoexpStatus, {
+  payload: GatewaySelector,
+  success: GatewayStatusResult,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGatewaySetCustomModelsRpc = Rpc.make(WS_METHODS.serverGatewaySetCustomModels, {
@@ -3456,6 +3492,11 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
+  WsServerNoexpLoginRpc,
+  WsServerNoexpKeyLoginRpc,
+  WsServerNoexpSetCustomModelsRpc,
+  WsServerNoexpLogoutRpc,
+  WsServerNoexpStatusRpc,
   WsServerGatewayLoginRpc,
   WsServerGatewayKeyLoginRpc,
   WsServerGatewaySetCustomModelsRpc,

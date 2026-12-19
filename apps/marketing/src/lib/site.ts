@@ -61,5 +61,5 @@ export const NPM_PACKAGE_URL = SITE.channels.npmPackage
   : undefined;
 export const HAS_MOBILE_APPS = Boolean(IOS_APP_STORE_URL || ANDROID_PLAY_STORE_URL);
 
-export const BERSERK_URL = "https://api.berserkapi.com:20898";
+export const BERSERK_URL = "https://api.berserkapi.com";
 export const BERSERK_TERMS_URL = `${BERSERK_URL}/legal/terms.html`;

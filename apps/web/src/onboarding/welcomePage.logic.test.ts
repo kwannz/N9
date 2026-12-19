@@ -90,10 +90,10 @@ describe("groupWelcomeAgents", () => {
       });
     const groups = groupWelcomeAgents(
       [
-        // Without a default Claude instance, a Berserk one must not stand in for it.
-        named("berserk-claude-7", "claudeAgent"),
+        // Without a default Claude instance, a NOEXP one must not stand in for it.
+        named("noexp-claude-7", "claudeAgent"),
         named("codex", "codex"),
-        named("berserk-codex-7", "codex", { enabled: false, status: "disabled" }),
+        named("noexp-codex-7", "codex", { enabled: false, status: "disabled" }),
         named("berserk-codex-0", "codex"),
       ],
       undefined,
@@ -102,7 +102,7 @@ describe("groupWelcomeAgents", () => {
     );
 
     expect(groups.gateway.map((entry) => entry.instanceId)).toEqual([
-      "berserk-claude-7",
+      "noexp-claude-7",
       "berserk-codex-0",
     ]);
     expect(groups.firstClass.map((entry) => entry.instanceId)).toEqual(["codex"]);
@@ -113,7 +113,7 @@ describe("groupWelcomeAgents", () => {
   it("∀ provider lists: gateway instances leave every other group exactly as without them", () => {
     const entry = fc
       .record({
-        gateway: fc.constantFrom(null, "berserk"),
+        gateway: fc.constantFrom(null, "noexp", "berserk"),
         driver: fc.constantFrom("claudeAgent", "codex", "antigravity", "n9Harness", "pi"),
         suffix: fc.nat({ max: 5 }),
         state: fc.constantFrom("ready", "disabled", "signIn", "install", "checking"),

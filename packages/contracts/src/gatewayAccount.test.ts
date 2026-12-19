@@ -1,15 +1,22 @@
-// 职责：以属性测试固化 Berserk 网关纯函数：充值链接跟随网关地址并指向 /purchase、余额只显示一个数字、HTTP 402 识别。
-// 边界：只测 contracts 纯函数，不触达网关或客户端。
-// 不变量：合法 origin → 以该 origin 开头、以 /purchase 结尾；非法/缺省 → 恒为默认地址；余额两位小数可回读；402 只认独立 token。
+// 职责：以属性测试固化两个网关（NOEXP、Berserk）的纯函数：充值链接跟随网关地址、额度条、余额只显示一个数字、HTTP 402 识别，以及旧名兼容。
+// 边界：只测 contracts 纯函数与 schema，不触达网关或客户端。
+// 不变量：合法 origin → 以该 origin 开头、以网关路径结尾；非法/缺省 → 恒为默认地址；Berserk 只显示余额数字、NOEXP 有 $2 低余额线；402 只认独立 token。
 import { describe, expect, it } from "vite-plus/test";
 import * as fc from "fast-check";
+
+import * as Schema from "effect/Schema";
 
 import {
   formatGatewayBalance,
   GATEWAY_ACCOUNT_IDS,
   GATEWAY_ACCOUNTS,
+  GatewayLoginError,
+  gatewayOfInstanceId,
+  gatewayQuotaFraction,
   gatewayTopUpUrl,
   isGatewayPaymentRequired,
+  NoexpLoginError,
+  NoexpStatusResult,
 } from "./gatewayAccount.ts";
 
 const gatewayArb = fc.constantFrom(...GATEWAY_ACCOUNT_IDS);
@@ -29,7 +36,11 @@ describe("gatewayTopUpUrl", () => {
     expect(gatewayTopUpUrl("berserk", "https://api.berserkapi.com")).toBe(
       "https://api.berserkapi.com/purchase",
     );
-    expect(gatewayTopUpUrl("berserk")).toBe("https://api.berserkapi.com:20898/purchase");
+    expect(gatewayTopUpUrl("berserk")).toBe("https://api.berserkapi.com/purchase");
+    expect(gatewayTopUpUrl("noexp")).toBe("https://ai.noexp.net/");
+    expect(gatewayTopUpUrl("noexp", "https://mirror.noexp.test")).toBe(
+      "https://mirror.noexp.test/",
+    );
   });
 
   it("joins any valid origin with the gateway's path", () => {
@@ -135,5 +146,70 @@ describe("isGatewayPaymentRequired", () => {
         expect(isGatewayPaymentRequired(`API Error: ${token} status`)).toBe(false);
       }),
     );
+  });
+});
+
+describe("dual gateways", () => {
+  it("keeps NOEXP and Berserk side by side with their own money rules", () => {
+    expect([...GATEWAY_ACCOUNT_IDS].sort()).toEqual(["berserk", "noexp"]);
+    expect(GATEWAY_ACCOUNTS.noexp).toMatchObject({
+      origin: "https://ai.noexp.net",
+      currency: "USD",
+      lowBalance: 2,
+      balanceOnly: false,
+      topUpOnPaymentRequired: false,
+    });
+    expect(GATEWAY_ACCOUNTS.berserk).toMatchObject({
+      origin: "https://api.berserkapi.com",
+      currency: "CNY",
+      lowBalance: null,
+      balanceOnly: true,
+      topUpOnPaymentRequired: true,
+      textGenerationModel: "deepseek-v4.1-flash",
+    });
+    expect(gatewayOfInstanceId("noexp-claude-1")).toBe("noexp");
+    expect(gatewayOfInstanceId("berserk-n9-1")).toBe("berserk");
+    expect(gatewayOfInstanceId("codex")).toBeUndefined();
+  });
+
+  it("draws a quota bar only for a gateway with a low-balance line", () => {
+    expect(gatewayQuotaFraction("noexp", 5)).toBe(0.5);
+    fc.assert(
+      fc.property(fc.double({ min: -1e6, max: 1e6, noNaN: true }), (balance) => {
+        expect(gatewayQuotaFraction("berserk", balance)).toBeNull();
+        const fraction = gatewayQuotaFraction("noexp", balance);
+        expect(fraction).not.toBeNull();
+        expect(fraction!).toBeGreaterThanOrEqual(0);
+        expect(fraction!).toBeLessThanOrEqual(1);
+      }),
+    );
+  });
+
+  it("speaks the pre-rename wire: one error class tagged NoexpLoginError, old status shape", () => {
+    expect(NoexpLoginError).toBe(GatewayLoginError);
+    expect(new GatewayLoginError({ reason: "gateway_error", message: "x" })._tag).toBe(
+      "NoexpLoginError",
+    );
+    // A status from a client built before the rename still decodes, for either gateway.
+    const decode = Schema.decodeUnknownSync(NoexpStatusResult);
+    for (const [currency, lowBalance, monthSpend] of [
+      ["USD", true, 0.25],
+      ["CNY", false, null],
+    ] as const) {
+      expect(
+        decode({
+          account: {
+            balance: 1.5,
+            currency,
+            lowBalance,
+            monthSpend,
+            groups: [
+              { groupId: 1, label: "G", instanceIds: [], state: "active", monthSpend: null },
+            ],
+            fetchedAt: "2026-12-19T00:00:00.000Z",
+          },
+        }).account?.currency,
+      ).toBe(currency);
+    }
   });
 });

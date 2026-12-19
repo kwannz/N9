@@ -4224,6 +4224,12 @@ export const layerWsRpc = (
             "provider.instance_id": input.instanceId,
             "project.id": input.projectId,
           }).pipe(Effect.andThen(disableAcpRegistryProvider(input))),
+        // Pre-rename names that shipped clients still call; same service, same NOEXP default.
+        [WS_METHODS.serverNoexpLogin]: (input) => gatewayAccount.login(input),
+        [WS_METHODS.serverNoexpKeyLogin]: (input) => gatewayAccount.keyLogin(input),
+        [WS_METHODS.serverNoexpSetCustomModels]: (input) => gatewayAccount.setCustomModels(input),
+        [WS_METHODS.serverNoexpLogout]: (input) => gatewayAccount.logout(input.gateway),
+        [WS_METHODS.serverNoexpStatus]: (input) => gatewayAccount.status(input.gateway),
         [WS_METHODS.serverGatewayLogin]: (input) => gatewayAccount.login(input),
         [WS_METHODS.serverGatewayKeyLogin]: (input) => gatewayAccount.keyLogin(input),
         [WS_METHODS.serverGatewaySetCustomModels]: (input) => gatewayAccount.setCustomModels(input),

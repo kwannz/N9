@@ -38,7 +38,7 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, useSettingsTarget } from "./EnvironmentPicker.tsx";
-import { gatewaySignedIn } from "./GatewayAccountSection.tsx";
+import { gatewaySignedIn } from "./NoexpAccountSection.tsx";
 
 const GATEWAY = REQUIRED_GATEWAY_ACCOUNT;
 const NO_STATUS = Atom.make(AsyncResult.initial<GatewayStatusResult>());

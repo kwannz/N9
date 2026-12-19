@@ -97,6 +97,7 @@ import {
   AuthTerminalOperateScope,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
+  GATEWAY_ACCOUNTS,
   gatewayOfInstanceId,
   gatewayTopUpUrl,
   type AssistantCitation,
@@ -1663,11 +1664,13 @@ export default function ChatView(props: ChatViewProps) {
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
-  // A Berserk instance's HTTP 402 sends the user to the gateway's purchase page.
+  // A Berserk instance's HTTP 402 sends the user to the gateway's purchase page; NOEXP does not.
   const activeGateway =
     activeProviderInstanceId === null ? undefined : gatewayOfInstanceId(activeProviderInstanceId);
   const threadErrorPurchaseUrl =
-    activeGateway === undefined ? null : gatewayTopUpUrl(activeGateway);
+    activeGateway === undefined || !GATEWAY_ACCOUNTS[activeGateway].topUpOnPaymentRequired
+      ? null
+      : gatewayTopUpUrl(activeGateway);
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const activeUsageModel =
     [

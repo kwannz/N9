@@ -111,6 +111,7 @@ const RPC_REQUIRED_SCOPES_ALL = {
   // Query tags cannot be client-guarded; clients gate this read with the write's permissionAtom.
   [WS_METHODS.serverGetGlobalInstructions]: AuthProvidersManageScope,
   // The balance belongs to whoever signed in to Berserk on this host.
+  [WS_METHODS.serverNoexpStatus]: AuthProvidersManageScope,
   [WS_METHODS.serverGatewayStatus]: AuthProvidersManageScope,
   // Only whoever may sign this host in to a gateway needs its sign-up form.
   [WS_METHODS.serverGatewayRegisterOptions]: AuthProvidersManageScope,

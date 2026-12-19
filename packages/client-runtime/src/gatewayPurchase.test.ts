@@ -10,9 +10,10 @@ import {
   threadGatewayPurchaseUrl,
 } from "./gatewayPurchase.ts";
 
-const PURCHASE = "https://api.berserkapi.com:20898/purchase";
+const PURCHASE = "https://api.berserkapi.com/purchase";
 const instanceArb = fc.oneof(
   fc.constantFrom("berserk-n9-1", "berserk-codex-0", "berserk-claude-7"),
+  fc.constantFrom("noexp-n9-1", "noexp-claude-1", "noexp-codex-2"),
   fc.constantFrom("codex", "claudeAgent", "berserkish", "n9-berserk-1"),
 );
 
@@ -22,6 +23,8 @@ describe("gatewayPurchaseUrlFor", () => {
       PURCHASE,
     );
     expect(gatewayPurchaseUrlFor("codex", "API Error: 402 insufficient balance")).toBeNull();
+    // NOEXP keeps its own flow: a 402 there never jumps to a purchase page.
+    expect(gatewayPurchaseUrlFor("noexp-n9-1", "API Error: 402 insufficient balance")).toBeNull();
     expect(gatewayPurchaseUrlFor("berserk-n9-1", "API Error: 500 upstream")).toBeNull();
     expect(gatewayPurchaseUrlFor(null, "API Error: 402 insufficient balance")).toBeNull();
     fc.assert(

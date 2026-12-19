@@ -1,4 +1,4 @@
-// 职责：Nitro 设置「智能体提供方」里的Berserk 网关账号卡片：浏览器登录/注册、账号密码（含两步验证）或 API 密钥登录、可改网关地址、余额数字、各分组模型 ID 与自定义模型、退出。
+// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
 // 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewaySetCustomModels / gatewayStatus；网关调用与实例写入都在服务端。
 // 不变量：账号、密码与 API 密钥只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态；只有网关地址留在状态里。
 import { useAtomValue } from "@effect/atom-react";
@@ -11,7 +11,6 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
-  formatGatewayBalance,
   GATEWAY_ACCOUNTS,
   gatewayTopUpUrl,
   GatewayOrigin,
@@ -19,19 +18,20 @@ import {
   hasGatewayAccount,
   type GatewayAccountId,
   type GatewayDeviceStartResult,
-  type GatewayAccountStatus,
-  type GatewayGroupStatus,
-  GatewayLoginError,
-  type GatewayLoginInput,
-  type GatewayStatusResult,
+  type NoexpAccountStatus,
+  type NoexpGroupStatus,
+  NoexpLoginError,
+  type NoexpLoginInput,
+  type NoexpStatusResult,
 } from "@n9tools/contracts";
+import { formatGatewayAccountBalance } from "@n9tools/shared/usageFormat";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -42,10 +42,10 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ActionRow, ConfirmRow, TextBlock } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
-const isGatewayLoginError = Schema.is(GatewayLoginError);
+const isNoexpLoginError = Schema.is(NoexpLoginError);
 const isGatewayOrigin = Schema.is(GatewayOrigin);
 const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
-const NO_STATUS = Atom.make(AsyncResult.initial<GatewayStatusResult>());
+const NO_STATUS = Atom.make(AsyncResult.initial<NoexpStatusResult>());
 
 /** Signed in with an account or a pasted key: some enabled instance came from this gateway. */
 export function gatewaySignedIn(
@@ -94,7 +94,7 @@ export function GatewayAccountSection(props: {
   const originInput = origin === info.origin ? {} : { origin };
 
   const failureText = (failure: unknown, withKey: boolean) => {
-    if (isGatewayLoginError(failure)) {
+    if (isNoexpLoginError(failure)) {
       if (failure.reason === "invalid_credentials")
         return withKey ? m(msg("Wrong API key.")) : m(msg("Wrong email, username or password."));
       if (failure.reason === "invalid_totp") return m(msg("Wrong two-factor code."));
@@ -111,7 +111,7 @@ export function GatewayAccountSection(props: {
       : m(msg("The settings update failed."));
   };
 
-  const login = (input: GatewayLoginInput) =>
+  const login = (input: NoexpLoginInput) =>
     runAtomCommand(
       appAtomRegistry,
       serverEnvironment.gatewayLogin,
@@ -369,7 +369,7 @@ export function GatewayAccountSection(props: {
 const COLLAPSED_MODEL_COUNT = 8;
 
 function GatewayGroupModelRows(props: {
-  readonly group: GatewayGroupStatus;
+  readonly group: NoexpGroupStatus;
   readonly canManage: boolean;
   readonly pending: boolean;
   readonly onSave: (models: ReadonlyArray<string>) => void;
@@ -433,20 +433,47 @@ function GatewayGroupModelRows(props: {
 }
 
 function GatewayBalanceRows(props: {
-  readonly account: GatewayAccountStatus;
+  readonly account: NoexpAccountStatus;
   readonly gateway: GatewayAccountId;
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const theme = useTheme();
   const { account } = props;
+  const info = GATEWAY_ACCOUNTS[props.gateway];
+  const label = info.label;
+  const detail = [
+    account.balance === null
+      ? null
+      : m(
+          msg`Balance ${{ amount: formatGatewayAccountBalance(props.gateway, account.balance, locale) }}`,
+        ),
+    account.monthSpend === null
+      ? null
+      : m(
+          msg`This month ${{ amount: formatGatewayAccountBalance(props.gateway, account.monthSpend, locale) }}`,
+        ),
+  ]
+    .filter((part) => part !== null)
+    .join(" · ");
   return (
-    <GroupedRow
-      icon="creditcard"
-      title={m(msg("Top up"))}
-      {...(account.balance === null
-        ? {}
-        : { subtitle: m(msg`Balance ${{ amount: formatGatewayBalance(account.balance) }}`) })}
-      chevron
-      onPress={() => openUrl(gatewayTopUpUrl(props.gateway, account.origin))}
-    />
+    <>
+      <GroupedRow
+        icon="creditcard"
+        title={m(msg("Top up"))}
+        {...(detail === "" ? {} : { subtitle: detail })}
+        {...(account.lowBalance ? { tint: theme.danger } : {})}
+        chevron
+        onPress={() => openUrl(gatewayTopUpUrl(props.gateway, account.origin))}
+      />
+      {account.lowBalance ? (
+        <TextBlock
+          lines={[
+            m(msg`Your ${{ label }} balance is low. Top up to keep using ${{ label }} models.`),
+          ]}
+          tone="danger"
+        />
+      ) : null}
+    </>
   );
 }

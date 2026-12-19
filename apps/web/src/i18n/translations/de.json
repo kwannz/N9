@@ -24405,5 +24405,11 @@
     ")"
   ],
   "20063ecb121ef8b8": "Dein Guthaben reicht für diese Anfrage nicht aus. Lade auf und wiederhole dann den Turn.",
-  "6a99cc9f64fcd4e8": "Aufladen"
+  "6a99cc9f64fcd4e8": "Aufladen",
+  "e4a933cf0afa2043": ["Diesen Monat ", ["amount"]],
+  "1cce06ad8191b7e9": [
+    "Dein ",
+    ["label"],
+    "-Guthaben ist niedrig. Lade es auf, um die Modelle weiter zu nutzen."
+  ]
 }

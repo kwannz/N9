@@ -1,13 +1,16 @@
-// 职责：Berserk 网关账号的线路契约：登录/注册输入、两步验证/完成结果、注册选项与邮箱验证码、失败原因、退出结果、余额状态与 402 充值跳转。
-// 边界：只描述报文与纯函数；网关调用、密钥轮换与实例写入都在服务端完成。
-// 不变量：密码只以 Redacted 形态解码；结果（含余额状态）里不出现密码、JWT 或 API 密钥；
-// 余额状态只有一个人民币数字（无币种换算、无花费统计）；HTTP 402 恒指向网关 `/purchase`。
+// 职责：两个网关账号（NOEXP、Berserk）并存的线路契约：登录/注册输入、两步验证/完成结果、注册选项与邮箱验证码、失败原因、退出结果、余额状态与 402 充值跳转。
+// 边界：只描述报文与纯函数；网关调用、密钥复用/轮换与实例写入都在服务端完成。旧名 `Noexp*` 是同一 schema 的兼容别名。
+// 不变量：密码只以 Redacted 形态解码；结果（含余额状态）里不出现密码、JWT 或 API 密钥；错误线上标签保持 "NoexpLoginError"，
+// 老客户端照常解码；Berserk 的余额只显示一个两位小数数字，HTTP 402 指向它的 `/purchase`；NOEXP 保留币种、花费与低余额提醒。
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
-/** 唯一网关：berserkserver 控制面（`{code,message,data}` 信封，密钥只存 SHA-256）。 */
-export const GatewayAccountId = Schema.Literals(["berserk"]);
+/**
+ * NOEXP 是 sub2api 网关（多分组、明文密钥可复用）；Berserk 是 berserkserver 控制面
+ * （`{code,message,data}` 信封、唯一隐式分组、密钥只存 SHA-256）。
+ */
+export const GatewayAccountId = Schema.Literals(["noexp", "berserk"]);
 export type GatewayAccountId = typeof GatewayAccountId.Type;
 
 export interface GatewayAccountInfo {
@@ -17,21 +20,53 @@ export interface GatewayAccountInfo {
   readonly origin: string;
   /** 充值页路径；`gatewayTopUpUrl` 把它拼到实际使用的地址上。 */
   readonly topUpPath: `/${string}`;
+  /** 服务端说的协议：`sub2api`（NOEXP）或 `controlplane`（berserkserver）。 */
+  readonly protocol: "sub2api" | "controlplane";
+  /** ISO currency the gateway shows its balance in; the amount is used as reported, not converted. */
+  readonly currency: "CNY" | "USD";
+  /** Below this balance clients warn; null when the gateway shows only a balance number. */
+  readonly lowBalance: number | null;
+  /** Clients show only the balance as a bare two-decimal number: no currency, spend or quota bar. */
+  readonly balanceOnly: boolean;
+  /** A turn's HTTP 402 on this gateway opens its top-up page. */
+  readonly topUpOnPaymentRequired: boolean;
   /** Model a sign-in picks for titles and other short text, matched loosely against the gateway's ids. */
   readonly textGenerationModel?: string;
 }
 
 export const GATEWAY_ACCOUNTS: Readonly<Record<GatewayAccountId, GatewayAccountInfo>> = {
+  noexp: {
+    id: "noexp",
+    label: "NOEXP",
+    origin: "https://ai.noexp.net",
+    topUpPath: "/",
+    protocol: "sub2api",
+    currency: "USD",
+    lowBalance: 2,
+    balanceOnly: false,
+    topUpOnPaymentRequired: false,
+  },
   berserk: {
     id: "berserk",
     label: "Berserk",
-    origin: "https://api.berserkapi.com:20898",
+    origin: "https://api.berserkapi.com",
     topUpPath: "/purchase",
+    protocol: "controlplane",
+    currency: "CNY",
+    lowBalance: null,
+    balanceOnly: true,
+    topUpOnPaymentRequired: true,
     textGenerationModel: "deepseek-v4.1-flash",
   },
 };
 
-export const GATEWAY_ACCOUNT_IDS: ReadonlyArray<GatewayAccountId> = ["berserk"];
+export const GATEWAY_ACCOUNT_IDS: ReadonlyArray<GatewayAccountId> = ["berserk", "noexp"];
+
+/** A full quota bar starts at five times the warning line; null for a balance-only gateway. */
+export const gatewayQuotaFraction = (gateway: GatewayAccountId, balance: number): number | null => {
+  const { lowBalance } = GATEWAY_ACCOUNTS[gateway];
+  return lowBalance === null ? null : Math.min(1, Math.max(0, balance / (lowBalance * 5)));
+};
 
 const GATEWAY_ORIGIN_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/u;
 
@@ -69,7 +104,7 @@ export const isGatewayPaymentRequired = (message: string | null | undefined): bo
   /(?:^|[^0-9A-Za-z.])402(?![0-9A-Za-z.])/u.test(message) &&
   /(?:status|http|error|code|payment|balance|insufficient|余额|402\s*payment)/iu.test(message);
 
-/** 登录与登出、状态共用的网关选择；缺省为唯一网关 Berserk。 */
+/** 登录与登出、状态共用的网关选择；缺省为 NOEXP，兼容不带 `gateway` 的老客户端。 */
 const gatewayFields = {
   gateway: Schema.optionalKey(GatewayAccountId),
   origin: Schema.optionalKey(GatewayOrigin),
@@ -217,14 +252,12 @@ export const GatewayLoginFailureReason = Schema.Literals([
 ]);
 export type GatewayLoginFailureReason = typeof GatewayLoginFailureReason.Type;
 
-export class GatewayLoginError extends Schema.TaggedError<GatewayLoginError>()(
-  "GatewayLoginError",
-  {
-    reason: GatewayLoginFailureReason,
-    /** 网关原话（已脱敏），供界面直接展示。 */
-    message: Schema.String,
-  },
-) {}
+/** The wire tag stays "NoexpLoginError" so clients built before the rename still decode it. */
+export class GatewayLoginError extends Schema.TaggedError<GatewayLoginError>()("NoexpLoginError", {
+  reason: GatewayLoginFailureReason,
+  /** 网关原话（已脱敏），供界面直接展示。 */
+  message: Schema.String,
+}) {}
 
 /** Replaces a group's user-added model ids; they survive re-sign-in and model refreshes. */
 export const GatewaySetCustomModelsInput = Schema.Struct({
@@ -254,6 +287,8 @@ export const GatewayGroupStatus = Schema.Struct({
   label: Schema.String,
   instanceIds: Schema.Array(ProviderInstanceId),
   state: GatewayKeyState,
+  /** Spend on this group's key since the first of the month (UTC); always null on a balance-only gateway. */
+  monthSpend: Schema.NullOr(Schema.Number),
   /** Model ids the group's instances offer: the gateway's list plus `customModels`. */
   models: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Model ids the user added that the gateway does not list. */
@@ -262,8 +297,15 @@ export const GatewayGroupStatus = Schema.Struct({
 export type GatewayGroupStatus = typeof GatewayGroupStatus.Type;
 
 export const GatewayAccountStatus = Schema.Struct({
-  /** 账号人民币余额（元），所有密钥共用；读不到时为 null。界面只显示这一个数字。 */
+  /** Wallet balance shared by every key of the account; null when no key could read it. */
   balance: Schema.NullOr(Schema.Number),
+  currency: Schema.String,
+  /** Always false on a balance-only gateway. */
+  lowBalance: Schema.Boolean,
+  /** Always null on a balance-only gateway. */
+  monthSpend: Schema.NullOr(Schema.Number),
+  /** Spend since midnight UTC across the account's keys; absent when unreadable or balance-only. */
+  todaySpend: Schema.optionalKey(Schema.Number),
   /** The signed-in account's email, masked (`ab***@example.com`); absent for a pasted key. */
   email: Schema.optionalKey(Schema.String),
   groups: Schema.Array(GatewayGroupStatus),
@@ -273,12 +315,12 @@ export const GatewayAccountStatus = Schema.Struct({
 });
 export type GatewayAccountStatus = typeof GatewayAccountStatus.Type;
 
-/** Enabled `berserk-*` instances all come from one sign-in, so there is at most one account. */
+/** Enabled `<gateway>-*` instances all come from one sign-in, so there is at most one account per gateway. */
 export const GatewayStatusResult = Schema.Struct({ account: Schema.NullOr(GatewayAccountStatus) });
 export type GatewayStatusResult = typeof GatewayStatusResult.Type;
 
 export const gatewayInstancePrefix = (gateway: GatewayAccountId): string => `${gateway}-`;
-/** 由某个网关账号登录写出的实例（`berserk-*`）。 */
+/** 由某个网关账号登录写出的实例（`noexp-*`、`berserk-*`）。 */
 export const gatewayOfInstanceId = (id: string): GatewayAccountId | undefined =>
   GATEWAY_ACCOUNT_IDS.find((gateway) => id.startsWith(gatewayInstancePrefix(gateway)));
 export const isGatewayInstanceId = (id: string): boolean => gatewayOfInstanceId(id) !== undefined;
@@ -302,4 +344,23 @@ export const hasGatewayAccount = (
       instance.enabled !== false
     );
   });
+};
+
+// Compatibility names from before the gateway rename; each is the same schema or class.
+export {
+  GatewayKeyLoginInput as NoexpKeyLoginInput,
+  GatewayLoginInput as NoexpLoginInput,
+  GatewayConfiguredGroup as NoexpConfiguredGroup,
+  GatewaySkippedReason as NoexpSkippedReason,
+  GatewaySkippedGroup as NoexpSkippedGroup,
+  GatewayLoginResult as NoexpLoginResult,
+  GatewayLoginFailureReason as NoexpLoginFailureReason,
+  GatewayLoginError as NoexpLoginError,
+  GatewaySetCustomModelsInput as NoexpSetCustomModelsInput,
+  GatewaySetCustomModelsResult as NoexpSetCustomModelsResult,
+  GatewayLogoutResult as NoexpLogoutResult,
+  GatewayKeyState as NoexpKeyState,
+  GatewayGroupStatus as NoexpGroupStatus,
+  GatewayAccountStatus as NoexpAccountStatus,
+  GatewayStatusResult as NoexpStatusResult,
 };
