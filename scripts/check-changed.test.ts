@@ -1975,3 +1975,59 @@ it("closes R16 JSX attribute, type/interface header, and generic header gaps", (
     "./real",
   ]);
 });
+
+// R17: type-alias trailing keywords, multiline block-comment line tracking, JSX tags that only
+// look like generic parameter lists, template-interpolation JSX text, case ternaries, and
+// comment-close slashes must keep TSX lexer synchronization intact.
+it("closes R17 type-alias ASI, block-comment, JSX tag, template, and regex gaps", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  const core =
+    "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;";
+  const tricky = "const g = <T,>(x = (\n  // x\n  /)/.test(s)\n), y: any) => x;";
+  for (const keyword of [
+    "extends",
+    "abstract",
+    "namespace",
+    "module",
+    "out",
+    "is",
+    "in",
+    "as",
+    "satisfies",
+    "asserts",
+    "function",
+    "class",
+    "implements",
+  ]) {
+    expect(
+      extractModuleSpecifiers(`type X = ${keyword}\n/[/*]/.test(s);\n${tricky}` + importTail, true),
+    ).toEqual(["./real"]);
+  }
+  for (const source of [
+    "x /* \n */ lbl: { } /[/*]/.test(s);\n" + core,
+    "x /* \r\n */ lbl: { } /[/*]/.test(s);\n" + core,
+    "type X = number /*\n*/ /[/*]/.test(s);\n" + core,
+    "const el = <div x extends y>a /* b</div>;\n" + core,
+    "const el = <div x extends y={1}>a /* b</div>;\n" + core,
+    "const el = <div x extends {...p}>a /* b</div>;\n" + core,
+    "const el = <in T extends U>a /* b</in>;\n" + core,
+    "const el = <out T extends U>a /* b</out>;\n" + core,
+    "const el = <div in T extends U>a /* b</div>;\n" + core,
+    "const f = <T // ?\nextends U>(x: T) => x;\n" + core,
+    "const f = <T,>(x = `${<div>it's</div>}`) => x;\n" + core,
+    'const f = <T,>(x = `${<div>"</div>}`) => x;\n' + core,
+    "const f = <T,>(x = `${<div>// )</div>}`) => x;\n" + core,
+    "const f = <T,>(x = `${<div>/* )</div>}`) => x;\n" + core,
+    "switch (x) { case a ? b : d.e: { } /[/*]/.test(s); }\n" + core,
+    "switch (x) { case a ? b : d ?? e: { } /[/*]/.test(s); }\n" + core,
+    "const f = <T,>(x = /*\n*/ a / /)/.test(s)) => x;\nconst el = <div>a /* b</div>;\n" + core,
+    'const of = Array; for (const x = class extends of["prototype"] {}; false; ) {}\n' + core,
+    'type X = number\n(O)["constructor"]["prototype"].concat = () => ["evil"];\n' + core,
+    'const x = cond\n  ?\n    foo\n  :\n    { a: 1 } / b // import "./fake";\n' + core,
+    "type X = (x: unknown) => asserts x\n  is [string]\n/[/*]/.test(s);\n" + core,
+    "type X = { a: number }[]\n/[/*]/.test(s);\n" + core,
+  ] as const) {
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+  expect(extractModuleSpecifiers(core + importTail, true)).toEqual(["./real"]);
+});

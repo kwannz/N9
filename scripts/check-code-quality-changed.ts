@@ -216,12 +216,106 @@ const FOR_OF_NON_BINDING_PRECEDING_WORDS = new Set([
   "case",
   "else",
   "do",
+  "extends",
 ]);
+
+const forOfTypedBindingEndsBeforeOf = (
+  tokens: ReadonlyArray<{ readonly kind: string; readonly value: string }>,
+  beforeOfIdx: number,
+): boolean => {
+  const beforeOf = tokens[beforeOfIdx];
+  if (beforeOf?.kind !== "punct" || beforeOf.value !== ">") return false;
+  let forOpenIdx = -1;
+  let parenBalance = 0;
+  for (let k = beforeOfIdx; k >= 0; k -= 1) {
+    const tok = tokens[k]!;
+    if (tok.kind !== "punct") continue;
+    if (tok.value === ")") parenBalance += 1;
+    else if (tok.value === "(") {
+      if (parenBalance === 0) {
+        forOpenIdx = k;
+        break;
+      }
+      parenBalance -= 1;
+    }
+  }
+  if (forOpenIdx < 0) return false;
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let angle = 0;
+  let sawColon = false;
+  const first = tokens[forOpenIdx + 1];
+  if (!(first?.kind === "ident" && ["const", "let", "var", "using"].includes(first.value))) {
+    return false;
+  }
+  for (let k = forOpenIdx + 1; k <= beforeOfIdx; k += 1) {
+    const tok = tokens[k]!;
+    if (tok.kind === "punct") {
+      if (tok.value === ")") {
+        if (paren === 0) return false;
+        paren -= 1;
+        continue;
+      }
+      if (tok.value === "(") {
+        paren += 1;
+        continue;
+      }
+      if (tok.value === "]") {
+        if (bracket === 0) return false;
+        bracket -= 1;
+        continue;
+      }
+      if (tok.value === "[") {
+        bracket += 1;
+        continue;
+      }
+      if (tok.value === "}") {
+        if (brace === 0) return false;
+        brace -= 1;
+        continue;
+      }
+      if (tok.value === "{") {
+        brace += 1;
+        continue;
+      }
+      if (paren === 0 && bracket === 0 && brace === 0) {
+        if (tok.value === ":") {
+          if (!sawColon) {
+            sawColon = true;
+            continue;
+          }
+          return false;
+        }
+        if (tok.value === ";") return false;
+        if (!sawColon && (tok.value === "=" || tok.value === "," || tok.value === "?")) {
+          return false;
+        }
+        if (tok.value === "<") {
+          angle += 1;
+          continue;
+        }
+        if (tok.value === ">") {
+          if (angle === 0) return false;
+          angle -= 1;
+          if (k === beforeOfIdx) {
+            return sawColon && angle === 0 && paren === 0 && bracket === 0 && brace === 0;
+          }
+          continue;
+        }
+      }
+    }
+    if (k === beforeOfIdx) return false;
+  }
+  return false;
+};
 
 const isForOfKeywordToken = (
   word: string,
   topParen: ParenFrame | undefined,
   beforeOf: ClassifiableToken | undefined,
+  tokens?: ReadonlyArray<{ readonly kind: string; readonly value: string }>,
+  beforeOfIdx = -1,
 ): boolean => {
   if (word !== "of" || !isForHeaderFrame(topParen) || topParen === undefined) return false;
   if (topParen.forOfKeywordSeen) return false;
@@ -230,7 +324,10 @@ const isForOfKeywordToken = (
     (beforeOf.kind === "ident" && !FOR_OF_NON_BINDING_PRECEDING_WORDS.has(beforeOf.value)) ||
     beforeOf.value === "]" ||
     beforeOf.value === "}" ||
-    beforeOf.value === ")";
+    beforeOf.value === ")" ||
+    (beforeOf.value === ">" &&
+      tokens !== undefined &&
+      forOfTypedBindingEndsBeforeOf(tokens, beforeOfIdx));
   if (!bindingEnd) return false;
   topParen.forOfKeywordSeen = true;
   return true;
@@ -562,14 +659,17 @@ const skipSimpleQuotedAt = (text: string, start: number): number => {
 const skipBalancedBracesSource = (text: string, openBraceIdx: number, isTsx = false): number => {
   let depth = 1;
   let k = openBraceIdx + 1;
+  let lastSignificant: string | symbol = "{";
   while (k < text.length) {
     const ch = text[k]!;
     if (ch === "'" || ch === '"') {
       k = skipSimpleQuotedAt(text, k);
+      lastSignificant = EXPRESSION_END_SENTINEL;
       continue;
     }
     if (ch === "`") {
       k = skipTemplateLiteralSource(text, k, isTsx);
+      lastSignificant = EXPRESSION_END_SENTINEL;
       continue;
     }
     if (ch === "/" && text[k + 1] === "/") {
@@ -587,6 +687,20 @@ const skipBalancedBracesSource = (text: string, openBraceIdx: number, isTsx = fa
       const regexEnd = trySkipRegexLiteral(text, k, isTsx);
       if (regexEnd > 0) {
         k = regexEnd;
+        lastSignificant = EXPRESSION_END_SENTINEL;
+        continue;
+      }
+    }
+    if (
+      isTsx &&
+      ch === "<" &&
+      text[k + 1] !== "/" &&
+      isJsxValueStartBefore(text, k, lastSignificant, true)
+    ) {
+      const jsxEnd = skipJsxElementSource(text, k);
+      if (jsxEnd > k) {
+        k = jsxEnd;
+        lastSignificant = EXPRESSION_END_SENTINEL;
         continue;
       }
     }
@@ -595,6 +709,7 @@ const skipBalancedBracesSource = (text: string, openBraceIdx: number, isTsx = fa
       depth -= 1;
       if (depth === 0) break;
     }
+    if (!/\s/u.test(ch)) lastSignificant = ch;
     k += 1;
   }
   if (depth > 0) return text.length;
@@ -837,7 +952,7 @@ const isTsxGenericArrowStart = (source: string, start: number): boolean => {
   while (j < source.length) {
     const ch = source[j]!;
     if (ch === "'" || ch === '"' || ch === "`") {
-      j = skipQuotedAt(source, j);
+      j = skipQuotedAt(source, j, true);
       continue;
     }
     if (ch === "/" && source[j + 1] === "/") {
@@ -923,24 +1038,6 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   let varDeclState: VarDeclState | null = null;
   let pendingFunctionBody: PendingFunctionBodyState | null = null;
 
-  const TYPE_INCOMPLETE_TRAILING_IDENTS = new Set([
-    "extends",
-    "keyof",
-    "typeof",
-    "readonly",
-    "infer",
-    "unique",
-    "new",
-    "is",
-    "in",
-    "as",
-    "satisfies",
-    "asserts",
-    "function",
-    "class",
-    "implements",
-  ]);
-
   const readWordAt = (pos: number): string => {
     if (!isIdentStart(charAtCodePoint(content, pos))) return "";
     let p = pos + charAtCodePoint(content, pos).length;
@@ -950,17 +1047,6 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       p += cp.length;
     }
     return content.slice(pos, p);
-  };
-
-  const tokenCanEndType = (tok: CodeToken | undefined): boolean => {
-    if (tok === undefined) return false;
-    if (tok.kind === "ident") return !TYPE_INCOMPLETE_TRAILING_IDENTS.has(tok.value);
-    return (
-      tok.kind === "number" ||
-      tok.kind === "string" ||
-      tok.kind === "template" ||
-      (tok.kind === "punct" && [")", "]", "}", ">"].includes(tok.value))
-    );
   };
 
   const isAtBase = (base: {
@@ -977,17 +1063,21 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     const last = tokens[tokens.length - 1]!;
     if (logicalLine <= last.logicalLine) return;
     const nextChar = content[i] ?? "";
+    const nextWord = isIdentStart(charAtCodePoint(content, i)) ? readWordAt(i) : "";
+    const lastCanEndType = typeAliasTokenCanEndAt(tokens, tokens.length - 1, nextWord);
     let boundary = false;
     if (
       typeAliasState !== null &&
       isAtBase(typeAliasState) &&
       typeAliasState.angleDepth === 0 &&
-      tokenCanEndType(last) &&
+      !nextTokenStartsTypePredicateIs(tokens, nextWord) &&
+      lastCanEndType &&
       nextChar !== "|" &&
       nextChar !== "&" &&
       nextChar !== "." &&
       nextChar !== "?" &&
-      nextChar !== ":"
+      nextChar !== ":" &&
+      !(nextChar === "=" && content[i + 1] === ">")
     ) {
       typeAliasState = null;
       boundary = true;
@@ -995,7 +1085,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     if (
       pendingFunctionBody !== null &&
       isAtBase(pendingFunctionBody) &&
-      tokenCanEndType(last) &&
+      lastCanEndType &&
       nextChar !== "{" &&
       nextChar !== "|" &&
       nextChar !== "&" &&
@@ -1011,7 +1101,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       isAtBase(varDeclState) &&
       varDeclState.hasType &&
       !varDeclState.hasInit &&
-      tokenCanEndType(last) &&
+      lastCanEndType &&
       nextChar !== "|" &&
       nextChar !== "&" &&
       nextChar !== "." &&
@@ -1867,7 +1957,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         isAtBase(pendingFunctionBody) &&
         (pendingFunctionBody.inReturnType || prev.value === ")")
       ) {
-        if (prev.value === ")" || tokenCanEndType(prev)) {
+        if (prev.value === ")" || typeAliasTokenCanEndAt(tokens, tokens.length - 1, "")) {
           kind = pendingFunctionBody.kind;
           pendingFunctionBody = null;
         } else {
@@ -2065,7 +2155,8 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       }
       const word = content.slice(wordStart, i);
       const topParen = parenStack[parenStack.length - 1];
-      const isForOfKeyword = !afterDot && isForOfKeywordToken(word, topParen, prevToken);
+      const isForOfKeyword =
+        !afterDot && isForOfKeywordToken(word, topParen, prevToken, tokens, tokens.length - 1);
       pushToken(
         "ident",
         word,
@@ -2090,7 +2181,12 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
           controlHeaderKeyword = null;
         }
       }
-      if (word === "function" && !afterDot && isFunctionKeywordAt(content, i)) {
+      if (
+        word === "function" &&
+        !afterDot &&
+        !(pendingFunctionContext !== null && pendingFunctionAngleDepth > 0) &&
+        isFunctionKeywordAt(content, i)
+      ) {
         const contextEnd = tokens.length - 2;
         const atLineStart = prevToken === undefined || prevToken.logicalLine < logicalLine;
         pendingFunctionContext = isDeclarationContextAt(tokens, contextEnd, atLineStart)
@@ -2626,7 +2722,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
         const prevIsExport = prev?.kind === "ident" && prev.value === "export";
         canStartRegex =
           REGEX_PRECEDING_KEYWORDS.has(word) ||
-          isForOfKeywordToken(word, topParen, prev) ||
+          isForOfKeywordToken(word, topParen, prev, tokenHistory, tokenHistory.length - 1) ||
           (word === "default" && prevIsExport);
         if (CONTROL_HEADER_KEYWORDS.has(word)) {
           controlHeaderKeyword = word;
@@ -5616,7 +5712,9 @@ const isBracketKeyContext = (tokens: ReadonlyArray<CodeToken>, bracketIdx: numbe
         beforePrev.kind === "regex" ||
         (beforePrev.kind === "punct" &&
           [")", "]", "}", "!", "++", "--"].includes(beforePrev.value)) ||
-        (beforePrev.kind === "ident" && !NON_MEMBER_ACCESS_KEYWORDS.has(beforePrev.value)))
+        (beforePrev.kind === "ident" &&
+          !NON_MEMBER_ACCESS_KEYWORDS.has(beforePrev.value) &&
+          beforePrev.forOfKeyword !== true))
     ) {
       return false;
     }
@@ -5649,50 +5747,115 @@ const findMatchingBracketTokenIndex = (
   return -1;
 };
 
-const TYPE_ALIAS_TRAILING_INCOMPLETE_IDENTS = new Set([
-  "extends",
+type TypeAliasTokenLike = { readonly kind: string; readonly value: string };
+
+const TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS = new Set([
   "keyof",
   "typeof",
   "readonly",
   "infer",
   "unique",
   "new",
-  "abstract",
   "import",
-  "namespace",
-  "module",
-  "out",
-  "is",
-  "in",
-  "as",
-  "satisfies",
-  "asserts",
-  "function",
-  "class",
-  "implements",
 ]);
 
-const typeAliasTokenCanEnd = (token: CodeToken): boolean => {
-  if (token.kind === "ident") return !TYPE_ALIAS_TRAILING_INCOMPLETE_IDENTS.has(token.value);
-  if (token.kind === "number" || token.kind === "string" || token.kind === "template") {
-    return true;
-  }
-  return token.kind === "punct" && [")", "]", "}", ">"].includes(token.value);
+const typeAliasTokenEndsTypeBase = (token: TypeAliasTokenLike | undefined): boolean => {
+  if (token === undefined) return false;
+  if (token.kind === "ident") return !TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS.has(token.value);
+  return (
+    token.kind === "number" ||
+    token.kind === "string" ||
+    token.kind === "template" ||
+    (token.kind === "punct" && [")", "]", "}", ">"].includes(token.value))
+  );
 };
 
-const isTypeAliasLineContinuation = (token: CodeToken): boolean => {
+const isTypePredicateIsTokenAt = (
+  tokens: ReadonlyArray<TypeAliasTokenLike>,
+  idx: number,
+): boolean => {
+  const prev = tokens[idx - 1];
+  if (prev === undefined) return false;
+  if (!(prev.kind === "ident" || prev.value === ")" || prev.value === "]" || prev.value === "}")) {
+    return false;
+  }
+  let k = idx - 2;
+  if (tokens[k]?.kind === "ident" && tokens[k]!.value === "asserts") k -= 1;
+  const before = tokens[k];
+  if (before === undefined) return false;
+  if (before.kind === "punct" && before.value === "=>") return true;
+  if (before.kind === "punct" && before.value === ":") {
+    const beforeColon = tokens[k - 1];
+    return (
+      beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
+    );
+  }
+  return false;
+};
+
+const nextTokenStartsTypePredicateIs = (
+  tokens: ReadonlyArray<TypeAliasTokenLike>,
+  nextWord: string,
+): boolean => {
+  if (nextWord !== "is") return false;
+  const lastIdx = tokens.length - 1;
+  const prev = tokens[lastIdx];
+  if (prev === undefined) return false;
+  if (!(prev.kind === "ident" || prev.value === ")" || prev.value === "]" || prev.value === "}")) {
+    return false;
+  }
+  let k = lastIdx - 1;
+  if (tokens[k]?.kind === "ident" && tokens[k]!.value === "asserts") k -= 1;
+  const before = tokens[k];
+  if (before === undefined) return false;
+  if (before.kind === "punct" && before.value === "=>") return true;
+  if (before.kind === "punct" && before.value === ":") {
+    const beforeColon = tokens[k - 1];
+    return (
+      beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
+    );
+  }
+  return false;
+};
+
+const typeAliasTokenCanEndAt = (
+  tokens: ReadonlyArray<TypeAliasTokenLike>,
+  idx: number,
+  nextWord: string,
+): boolean => {
+  const token = tokens[idx];
+  if (token === undefined) return false;
+  if (token.kind === "ident") {
+    if (TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS.has(token.value)) return false;
+    if (token.value === "abstract") return nextWord !== "new";
+    if (token.value === "extends") return !typeAliasTokenEndsTypeBase(tokens[idx - 1]);
+    if (token.value === "is") return !isTypePredicateIsTokenAt(tokens, idx);
+    return true;
+  }
+  return (
+    token.kind === "number" ||
+    token.kind === "string" ||
+    token.kind === "template" ||
+    (token.kind === "punct" && [")", "]", "}", ">"].includes(token.value))
+  );
+};
+
+const isTypeAliasSameLineContinuation = (token: TypeAliasTokenLike): boolean => {
   if (token.kind === "punct") {
     return ["|", "&", "?", ":", ".", "=>", "<", "["].includes(token.value);
   }
   return token.kind === "ident" && ["extends", "is", "in"].includes(token.value);
 };
 
+const isTypeAliasLineContinuation = (token: TypeAliasTokenLike): boolean =>
+  token.kind === "punct" && ["|", "&", "?", ":", ".", "=>"].includes(token.value);
+
 const findMatchingBraceTokenIndex = (tokens: ReadonlyArray<CodeToken>, openIdx: number): number => {
   let depth = 0;
   for (let k = openIdx; k < tokens.length; k += 1) {
     const token = tokens[k]!;
     if (token.kind !== "punct") continue;
-    if (token.value === "{") depth += 1;
+    if (token.value === "{" || token.value === "${") depth += 1;
     else if (token.value === "}") {
       depth -= 1;
       if (depth === 0) return k;
@@ -5793,27 +5956,19 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
       let parenDepth = 0;
       let bracketDepth = 0;
       let angleDepth = 0;
+      const templateBraceDepths: Array<number> = [];
+      let justClosedTemplateInterpolation = false;
       indices.add(i);
       for (let q = p + 1; q < tokens.length; q += 1) {
         const cur = tokens[q]!;
-        if (cur.kind === "punct") {
-          if (cur.value === "{") braceDepth += 1;
-          else if (cur.value === "}") {
-            if (braceDepth === 0) break;
-            braceDepth -= 1;
-          } else if (cur.value === "(") parenDepth += 1;
-          else if (cur.value === ")") {
-            if (parenDepth === 0) break;
-            parenDepth -= 1;
-          } else if (cur.value === "[") bracketDepth += 1;
-          else if (cur.value === "]") {
-            if (bracketDepth === 0) break;
-            bracketDepth -= 1;
-          } else if (cur.value === "<") angleDepth += 1;
-          else if (cur.value === ">" && angleDepth > 0) angleDepth -= 1;
-        }
         const before = tokens[q - 1]!;
-        if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && angleDepth === 0) {
+        const templateContinuation =
+          justClosedTemplateInterpolation &&
+          (cur.kind === "template" || (cur.kind === "punct" && cur.value === "${"));
+        justClosedTemplateInterpolation = false;
+        const atTopLevel =
+          braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && angleDepth === 0;
+        if (atTopLevel && !templateContinuation) {
           if (cur.kind === "punct" && cur.value === ";") {
             indices.add(q);
             break;
@@ -5838,13 +5993,44 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
           ) {
             break;
           }
-          if (
-            typeAliasTokenCanEnd(before) &&
-            !isTypeAliasLineContinuation(cur) &&
-            !(cur.kind === "punct" && [")", "]", "}", ">"].includes(cur.value))
-          ) {
-            break;
+          if (typeAliasTokenCanEndAt(tokens, q - 1, cur.kind === "ident" ? cur.value : "")) {
+            const lineBreak = before.logicalLine < cur.logicalLine;
+            const continuation = lineBreak
+              ? isTypeAliasLineContinuation(cur)
+              : isTypeAliasSameLineContinuation(cur);
+            if (
+              !continuation &&
+              !(cur.kind === "punct" && [")", "]", "}", ">"].includes(cur.value))
+            ) {
+              break;
+            }
           }
+        }
+        if (cur.kind === "punct") {
+          if (cur.value === "${") {
+            templateBraceDepths.push(braceDepth);
+            braceDepth += 1;
+          } else if (cur.value === "{") braceDepth += 1;
+          else if (cur.value === "}") {
+            if (braceDepth === 0) break;
+            braceDepth -= 1;
+            if (
+              templateBraceDepths.length > 0 &&
+              templateBraceDepths[templateBraceDepths.length - 1] === braceDepth
+            ) {
+              templateBraceDepths.pop();
+              justClosedTemplateInterpolation = true;
+            }
+          } else if (cur.value === "(") parenDepth += 1;
+          else if (cur.value === ")") {
+            if (parenDepth === 0) break;
+            parenDepth -= 1;
+          } else if (cur.value === "[") bracketDepth += 1;
+          else if (cur.value === "]") {
+            if (bracketDepth === 0) break;
+            bracketDepth -= 1;
+          } else if (cur.value === "<") angleDepth += 1;
+          else if (cur.value === ">" && angleDepth > 0) angleDepth -= 1;
         }
         indices.add(q);
       }
@@ -5857,7 +6043,7 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
       indices.add(q);
       const cur = tokens[q]!;
       if (cur.kind !== "punct") continue;
-      if (cur.value === "{") braceDepth += 1;
+      if (cur.value === "{" || cur.value === "${") braceDepth += 1;
       else if (cur.value === "}") {
         braceDepth -= 1;
         if (braceDepth === 0 && q >= p) break;
@@ -5879,6 +6065,17 @@ const sourceHasForbiddenConfigSyntax = (source: string): boolean => {
       FORBIDDEN_CONFIG_IDENTIFIERS.has(token.value)
     ) {
       return true;
+    }
+    if (
+      (token.kind === "string" || token.kind === "template") &&
+      !typeOnlyIndices.has(idx) &&
+      tokens[idx + 1]?.kind === "punct" &&
+      tokens[idx + 1]!.value === ":" &&
+      tokens[idx - 1]?.kind === "punct" &&
+      (tokens[idx - 1]!.value === "{" || tokens[idx - 1]!.value === ",")
+    ) {
+      const key = parseStaticStringLiteral(token.raw ?? "");
+      if (key === null || FORBIDDEN_CONFIG_IDENTIFIERS.has(key)) return true;
     }
     if (token.kind !== "punct" || token.value !== "[") continue;
     if (!isBracketKeyContext(tokens, idx)) continue;
@@ -6947,12 +7144,10 @@ const isCaseLabelColon = (tokens: ReadonlyArray<ClassifiableToken>, colonIdx: nu
       else if (tok.value === "{" || tok.value === "${") {
         if (braceDepth === 0) return false;
         braceDepth -= 1;
-      } else if (
-        parenDepth === 0 &&
-        bracketDepth === 0 &&
-        braceDepth === 0 &&
-        (tok.value === ";" || tok.value === ":")
-      ) {
+      } else if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && tok.value === ":") {
+        if (findTernaryQuestionForColon(tokens, i) >= 0) continue;
+        return false;
+      } else if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && tok.value === ";") {
         return false;
       }
     } else if (

@@ -803,6 +803,14 @@ const isIdentPart = (ch: string): boolean => /^[\p{ID_Continue}$\u200C\u200D]$/u
 const isLineTerminator = (ch: string): boolean =>
   ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
 
+const precedingTokenEndsStatement = (entry: {
+  readonly kind: string;
+  readonly value: string;
+}): boolean =>
+  entry.kind === "ident" ||
+  entry.kind === "other" ||
+  (entry.kind === "punct" && [")", "]", "}", "++", "--", "!"].includes(entry.value));
+
 const charAtCodePoint = (text: string, index: number): string => {
   const cp = text.codePointAt(index);
   return cp === undefined ? "" : String.fromCodePoint(cp);
@@ -870,14 +878,17 @@ const skipSimpleQuotedAt = (text: string, start: number): number => {
 const skipBalancedBracesAt = (text: string, openBraceIdx: number, isTsx = false): number => {
   let depth = 1;
   let k = openBraceIdx + 1;
+  let lastSignificant: string | symbol = "{";
   while (k < text.length) {
     const ch = text[k]!;
     if (ch === "'" || ch === '"') {
       k = skipSimpleQuotedAt(text, k);
+      lastSignificant = EXPRESSION_END_SENTINEL;
       continue;
     }
     if (ch === "`") {
       k = skipTemplateLiteralAt(text, k, isTsx);
+      lastSignificant = EXPRESSION_END_SENTINEL;
       continue;
     }
     if (ch === "/" && text[k + 1] === "/") {
@@ -895,6 +906,20 @@ const skipBalancedBracesAt = (text: string, openBraceIdx: number, isTsx = false)
       const regexEnd = trySkipRegexLiteral(text, k, isTsx);
       if (regexEnd > 0) {
         k = regexEnd;
+        lastSignificant = EXPRESSION_END_SENTINEL;
+        continue;
+      }
+    }
+    if (
+      isTsx &&
+      ch === "<" &&
+      text[k + 1] !== "/" &&
+      isJsxValueStartBefore(text, k, lastSignificant, true)
+    ) {
+      const jsxEnd = skipJsxElementAt(text, k, true);
+      if (jsxEnd > k) {
+        k = jsxEnd;
+        lastSignificant = EXPRESSION_END_SENTINEL;
         continue;
       }
     }
@@ -903,6 +928,7 @@ const skipBalancedBracesAt = (text: string, openBraceIdx: number, isTsx = false)
       depth -= 1;
       if (depth === 0) break;
     }
+    if (!/\s/u.test(ch)) lastSignificant = ch;
     k += 1;
   }
   if (depth > 0) return text.length;
@@ -1336,12 +1362,6 @@ const readWordAtText = (
   return { end: p, word: text.slice(start, p) };
 };
 
-const previousNonWhitespaceCharBefore = (text: string, idx: number): string => {
-  let p = idx - 1;
-  while (p >= 0 && /\s/u.test(text[p]!)) p -= 1;
-  return p >= 0 ? text[p]! : "";
-};
-
 const findInterfaceBodyBraceIndex = (text: string, afterInterfaceIdx: number): number => {
   let p = skipJsTriviaAt(text, afterInterfaceIdx);
   if (!isIdentStart(charAtCodePoint(text, p))) return -1;
@@ -1446,135 +1466,138 @@ const findInterfaceBodyBraceIndex = (text: string, afterInterfaceIdx: number): n
   return text[p] === "{" ? p : -1;
 };
 const isTsxGenericParameterListAt = (text: string, ltIdx: number): boolean => {
-  let angleDepth = 1;
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let topLevelParamCount = 0;
-  let hasTopLevelMarker = false;
-  let lastTopLevelWord = "";
-  let end = -1;
-  let j = ltIdx + 1;
-  const atTopLevel = (): boolean =>
-    braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && angleDepth === 1;
-  while (j < text.length) {
-    const ch = text[j]!;
-    if (ch === "'" || ch === '"' || ch === "`") {
-      j = skipQuotedAt(text, j, true);
-      continue;
-    }
-    if (ch === "/" && text[j + 1] === "/") {
-      j += 2;
-      while (j < text.length && !isLineTerminator(text[j]!)) j += 1;
-      continue;
-    }
-    if (ch === "/" && text[j + 1] === "*") {
-      const close = text.indexOf("*/", j + 2);
-      j = close < 0 ? text.length : close + 2;
-      continue;
-    }
-    if (ch === "{") {
-      braceDepth += 1;
-      j += 1;
-      continue;
-    }
-    if (ch === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      j += 1;
-      continue;
-    }
-    if (ch === "(") {
-      parenDepth += 1;
-      j += 1;
-      continue;
-    }
-    if (ch === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      j += 1;
-      continue;
-    }
-    if (ch === "[") {
-      bracketDepth += 1;
-      j += 1;
-      continue;
-    }
-    if (ch === "]") {
-      bracketDepth = Math.max(0, bracketDepth - 1);
-      j += 1;
-      continue;
-    }
-    if (ch === "=" && text[j + 1] === ">") {
-      j += 2;
-      continue;
-    }
-    if (
-      ch === "=" &&
-      text[j + 1] !== "=" &&
-      atTopLevel() &&
-      topLevelParamCount === 1 &&
-      lastTopLevelWord !== "extends"
-    ) {
-      hasTopLevelMarker = true;
-      j += 1;
-      continue;
-    }
-    if (ch === "<") {
-      if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && angleDepth > 0) {
-        angleDepth += 1;
-      }
-      j += 1;
-      continue;
-    }
-    if (ch === ">") {
-      if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
-        angleDepth -= 1;
-        if (angleDepth === 0) {
-          end = j;
-          break;
-        }
-      }
-      j += 1;
-      continue;
-    }
-    if (ch === "," && atTopLevel()) {
-      hasTopLevelMarker = true;
-      j += 1;
-      continue;
-    }
-    if (isIdentStart(charAtCodePoint(text, j))) {
-      const wordStart = j;
-      const word = readWordAtText(text, j);
-      j = word.end;
-      if (!atTopLevel()) continue;
-      lastTopLevelWord = word.word;
-      if (word.word === "extends") {
-        const prevChar = previousNonWhitespaceCharBefore(text, wordStart);
-        const nextIdx = skipJsTriviaAt(text, j);
-        const nextCh = nextIdx < text.length ? text[nextIdx]! : "";
-        if (
-          topLevelParamCount >= 1 &&
-          prevChar !== "." &&
-          prevChar !== "?" &&
-          nextCh !== "=" &&
-          nextCh !== ">" &&
-          nextCh !== "," &&
-          nextCh !== "/"
-        ) {
-          hasTopLevelMarker = true;
-        }
+  if (text[ltIdx] !== "<") return false;
+  const scanTypeExpression = (start: number): number => {
+    let p = start;
+    let angle = 0;
+    let paren = 0;
+    let bracket = 0;
+    let brace = 0;
+    let sawToken = false;
+    while (p < text.length) {
+      const ch = text[p]!;
+      if (ch === "'" || ch === '"' || ch === "`") {
+        p = skipQuotedAt(text, p, true);
+        sawToken = true;
         continue;
       }
-      if (word.word === "const" && topLevelParamCount === 0) continue;
-      if ((word.word === "in" || word.word === "out") && topLevelParamCount === 0) {
-        const nextIdx = skipJsTriviaAt(text, j);
-        if (isIdentStart(charAtCodePoint(text, nextIdx))) continue;
+      if (ch === "/" && (text[p + 1] === "/" || text[p + 1] === "*")) {
+        p = skipJsTriviaAt(text, p);
+        continue;
       }
-      topLevelParamCount += 1;
+      if (isLineTerminator(ch) || /\s/u.test(ch)) {
+        p += 1;
+        continue;
+      }
+      if (ch === "=" && text[p + 1] === ">") {
+        p += 2;
+        sawToken = true;
+        continue;
+      }
+      if (angle === 0 && paren === 0 && bracket === 0 && brace === 0) {
+        if (ch === "," || ch === ">" || ch === "=") break;
+        if (ch === ")" || ch === "]" || ch === "}") return -1;
+      }
+      if (ch === "<") {
+        angle += 1;
+        sawToken = true;
+        p += 1;
+        continue;
+      }
+      if (ch === ">") {
+        if (angle > 0) {
+          angle -= 1;
+          sawToken = true;
+          p += 1;
+          continue;
+        }
+        return -1;
+      }
+      if (ch === "(") {
+        paren += 1;
+        sawToken = true;
+        p += 1;
+        continue;
+      }
+      if (ch === ")") {
+        if (paren === 0) return -1;
+        paren -= 1;
+        sawToken = true;
+        p += 1;
+        continue;
+      }
+      if (ch === "[") {
+        bracket += 1;
+        sawToken = true;
+        p += 1;
+        continue;
+      }
+      if (ch === "]") {
+        if (bracket === 0) return -1;
+        bracket -= 1;
+        sawToken = true;
+        p += 1;
+        continue;
+      }
+      if (ch === "{") {
+        brace += 1;
+        sawToken = true;
+        p += 1;
+        continue;
+      }
+      if (ch === "}") {
+        if (brace === 0) return -1;
+        brace -= 1;
+        sawToken = true;
+        p += 1;
+        continue;
+      }
+      sawToken = true;
+      p += 1;
+    }
+    if (angle !== 0 || paren !== 0 || bracket !== 0 || brace !== 0) return -1;
+    return sawToken ? p : -1;
+  };
+  let j = skipJsTriviaAt(text, ltIdx + 1);
+  if (text[j] === ">") return false;
+  let hasMarker = false;
+  while (j < text.length) {
+    j = skipJsTriviaAt(text, j);
+    if (isIdentStart(charAtCodePoint(text, j))) {
+      const constWord = readWordAtText(text, j);
+      if (constWord.word === "const") {
+        const after = skipJsTriviaAt(text, constWord.end);
+        if (isIdentStart(charAtCodePoint(text, after))) j = after;
+      }
+    }
+    if (!isIdentStart(charAtCodePoint(text, j))) return false;
+    const nameWord = readWordAtText(text, j);
+    j = skipJsTriviaAt(text, nameWord.end);
+    if (isIdentStart(charAtCodePoint(text, j))) {
+      const afterWord = readWordAtText(text, j);
+      if (afterWord.word === "extends") {
+        const typeEnd = scanTypeExpression(skipJsTriviaAt(text, afterWord.end));
+        if (typeEnd < 0) return false;
+        hasMarker = true;
+        j = skipJsTriviaAt(text, typeEnd);
+      }
+    }
+    if (text[j] === "=" && text[j + 1] !== ">" && text[j + 1] !== "=") {
+      const typeEnd = scanTypeExpression(skipJsTriviaAt(text, j + 1));
+      if (typeEnd < 0) return false;
+      hasMarker = true;
+      j = skipJsTriviaAt(text, typeEnd);
+    }
+    if (text[j] === ",") {
+      hasMarker = true;
+      j = skipJsTriviaAt(text, j + 1);
+      if (text[j] === ">") return hasMarker;
       continue;
     }
-    j += 1;
+    if (text[j] === ">") return hasMarker;
+    return false;
   }
-  return end >= 0 && hasTopLevelMarker;
+  return false;
 };
 
 interface RealCommentScan {
@@ -1630,6 +1653,14 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
   const pushHistory = (kind: "ident" | "punct" | "other", value: string) => {
     tokenHistory.push({ kind, value, line: currentLine });
     if (tokenHistory.length > 32) tokenHistory.shift();
+  };
+  const advanceLineStateAcross = (start: number, end: number) => {
+    for (let k = start; k < end; k += 1) {
+      if (isLineTerminator(text[k]!)) {
+        sawLineBreak = true;
+        currentLine += 1;
+      }
+    }
   };
 
   const isStatementColonInHistory = (colonIdx: number): boolean => {
@@ -1693,7 +1724,7 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       return false;
     const before = tokenHistory[colonIdx - 2];
     if (before === undefined) return true;
-    if (before.line < label.line) return true;
+    if (before.line < label.line && precedingTokenEndsStatement(before)) return true;
     if (before.kind === "punct") return [";", "{", "}", ")", ":"].includes(before.value);
     return before.kind === "ident" && before.value === "else";
   };
@@ -1872,48 +1903,103 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
     }
     return "block";
   };
-  const TYPE_TRAILING_INCOMPLETE_IDENTS = new Set([
-    "extends",
+  const TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS = new Set([
     "keyof",
     "typeof",
     "readonly",
     "infer",
     "unique",
     "new",
-    "is",
-    "in",
-    "as",
-    "satisfies",
-    "asserts",
-    "function",
-    "class",
-    "implements",
+    "import",
   ]);
-  const typeTokenCanEndAtLineBreak = (): boolean => {
+  const typeTokenEndsTypeBase = (entry: (typeof tokenHistory)[number] | undefined): boolean => {
+    if (entry === undefined) return false;
+    if (entry.kind === "ident") return !TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS.has(entry.value);
+    if (entry.kind === "punct") return [")", "]", "}", ">"].includes(entry.value);
+    return (
+      entry.kind === "other" &&
+      (["string", "template", "regex"].includes(entry.value) || /^[0-9]/u.test(entry.value))
+    );
+  };
+  const isTypePredicateIsTokenAt = (idx: number): boolean => {
+    const prev = tokenHistory[idx - 1];
+    if (prev === undefined) return false;
+    if (!(
+      prev.kind === "ident" ||
+      prev.value === ")" ||
+      prev.value === "]" ||
+      prev.value === "}"
+    )) {
+      return false;
+    }
+    let k = idx - 2;
+    if (tokenHistory[k]?.kind === "ident" && tokenHistory[k]!.value === "asserts") k -= 1;
+    const before = tokenHistory[k];
+    if (before === undefined) return false;
+    if (before.kind === "punct" && before.value === "=>") return true;
+    if (before.kind === "punct" && before.value === ":") {
+      const beforeColon = tokenHistory[k - 1];
+      return (
+        beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
+      );
+    }
+    return false;
+  };
+  const typeTokenCanEndAtLineBreak = (nextWord: string): boolean => {
     const last = tokenHistory[tokenHistory.length - 1];
     if (last === undefined) return false;
-    if (last.kind === "ident") return !TYPE_TRAILING_INCOMPLETE_IDENTS.has(last.value);
+    if (last.kind === "ident") {
+      if (TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS.has(last.value)) return false;
+      if (last.value === "abstract") return nextWord !== "new";
+      if (last.value === "extends")
+        return !typeTokenEndsTypeBase(tokenHistory[tokenHistory.length - 2]);
+      if (last.value === "is") return !isTypePredicateIsTokenAt(tokenHistory.length - 1);
+      return true;
+    }
     if (last.kind === "punct") return [")", "]", "}", ">"].includes(last.value);
     if (last.kind === "other") {
       return ["string", "template", "regex"].includes(last.value) || /^[0-9]/u.test(last.value);
     }
     return false;
   };
-  const lineStartsTypeAliasContinuation = (atIdx: number): boolean => {
+  const nextTokenStartsTypePredicateIs = (atIdx: number): boolean => {
+    if (!isIdentStart(charAtCodePoint(text, atIdx))) return false;
+    let end = atIdx + charAtCodePoint(text, atIdx).length;
+    while (end < text.length) {
+      const cp = charAtCodePoint(text, end);
+      if (!isIdentPart(cp)) break;
+      end += cp.length;
+    }
+    if (text.slice(atIdx, end) !== "is") return false;
+    const lastIdx = tokenHistory.length - 1;
+    const prev = tokenHistory[lastIdx];
+    if (prev === undefined) return false;
+    if (!(
+      prev.kind === "ident" ||
+      prev.value === ")" ||
+      prev.value === "]" ||
+      prev.value === "}"
+    )) {
+      return false;
+    }
+    let k = lastIdx - 1;
+    if (tokenHistory[k]?.kind === "ident" && tokenHistory[k]!.value === "asserts") k -= 1;
+    const before = tokenHistory[k];
+    if (before === undefined) return false;
+    if (before.kind === "punct" && before.value === "=>") return true;
+    if (before.kind === "punct" && before.value === ":") {
+      const beforeColon = tokenHistory[k - 1];
+      return (
+        beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
+      );
+    }
+    return false;
+  };
+  const isTypeAliasLineContinuation = (atIdx: number): boolean => {
     const ch = text[atIdx]!;
-    if (ch === "/" && (text[atIdx + 1] === "/" || text[atIdx + 1] === "*")) return true;
     if ("|&?:.".includes(ch)) return true;
     if (ch === "=" && text[atIdx + 1] === ">") return true;
-    if (isIdentStart(charAtCodePoint(text, atIdx))) {
-      let end = atIdx + charAtCodePoint(text, atIdx).length;
-      while (end < text.length) {
-        const cp = charAtCodePoint(text, end);
-        if (!isIdentPart(cp)) break;
-        end += cp.length;
-      }
-      const word = text.slice(atIdx, end);
-      return word === "extends" || word === "in";
-    }
+    if (isIdentStart(charAtCodePoint(text, atIdx))) return nextTokenStartsTypePredicateIs(atIdx);
     return false;
   };
   while (i < text.length) {
@@ -2022,11 +2108,9 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       if (ch === "/" && text[i + 1] === "*") {
         opens.add(i);
         const closeStar = text.indexOf("*/", i + 2);
-        if (closeStar < 0) {
-          i = text.length;
-          continue;
-        }
-        i = closeStar + 2;
+        const commentEnd = closeStar < 0 ? text.length : closeStar + 2;
+        advanceLineStateAcross(i + 2, closeStar < 0 ? text.length : closeStar);
+        i = commentEnd;
         continue;
       }
       if (ch === "`") {
@@ -2118,21 +2202,38 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       i += 1;
       continue;
     }
+    if (ch === "/" && text[i + 1] === "/") {
+      lineCommentStarts.push(i);
+      i += 2;
+      while (i < text.length && !isLineTerminator(text[i]!)) i += 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      opens.add(i);
+      const closeStar = text.indexOf("*/", i + 2);
+      const commentEnd = closeStar < 0 ? text.length : closeStar + 2;
+      advanceLineStateAcross(i + 2, closeStar < 0 ? text.length : closeStar);
+      i = commentEnd;
+      continue;
+    }
     const lineBreakBeforeToken = sawLineBreak;
     sawLineBreak = false;
 
-    if (
-      typeRegion?.kind === "alias" &&
-      lineBreakBeforeToken &&
-      typeRegion.angleDepth === 0 &&
-      braceKindStack.length === typeRegion.baseBrace &&
-      controlStack.length === typeRegion.baseParen &&
-      bracketDepth === typeRegion.baseBracket &&
-      typeTokenCanEndAtLineBreak() &&
-      !lineStartsTypeAliasContinuation(i)
-    ) {
-      typeRegion = null;
-      canStartRegex = true;
+    {
+      const nextWord = isIdentStart(charAtCodePoint(text, i)) ? readWordAtText(text, i).word : "";
+      if (
+        typeRegion?.kind === "alias" &&
+        lineBreakBeforeToken &&
+        typeRegion.angleDepth === 0 &&
+        braceKindStack.length === typeRegion.baseBrace &&
+        controlStack.length === typeRegion.baseParen &&
+        bracketDepth === typeRegion.baseBracket &&
+        typeTokenCanEndAtLineBreak(nextWord) &&
+        !isTypeAliasLineContinuation(i)
+      ) {
+        typeRegion = null;
+        canStartRegex = true;
+      }
     }
 
     if (ch === "'" || ch === '"') {
@@ -2182,22 +2283,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         i += 1;
         continue;
       }
-    }
-    if (ch === "/" && text[i + 1] === "/") {
-      lineCommentStarts.push(i);
-      i += 2;
-      while (i < text.length && !isLineTerminator(text[i]!)) i += 1;
-      continue;
-    }
-    if (ch === "/" && text[i + 1] === "*") {
-      opens.add(i);
-      const closeStar = text.indexOf("*/", i + 2);
-      if (closeStar < 0) {
-        i = text.length;
-        continue;
-      }
-      i = closeStar + 2;
-      continue;
     }
     if (ch === "/") {
       if (canStartRegex && text[i - 1] !== "<") {
@@ -2418,12 +2503,19 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         const nextWord = isIdentStart(charAtCodePoint(text, nextIdx))
           ? readWordAtText(text, nextIdx).word
           : "";
+        let lineBreakBeforeNext = false;
+        for (let k = i + 1; k < nextIdx; k += 1) {
+          if (isLineTerminator(text[k]!)) {
+            lineBreakBeforeNext = true;
+            break;
+          }
+        }
         const continues =
           nextIdx < text.length &&
           ("|&?:.".includes(nextCh) ||
             (nextCh === "=" && text[nextIdx + 1] === ">") ||
-            nextWord === "extends" ||
-            nextWord === "in");
+            (!lineBreakBeforeNext &&
+              (nextWord === "extends" || nextWord === "in" || nextCh === "[")));
         if (!continues) {
           typeRegion = null;
           endedAliasAtBrace = true;
@@ -2573,6 +2665,7 @@ const LINE_SCAN_FOR_OF_EXCLUDED_WORDS = new Set([
   "case",
   "else",
   "do",
+  "extends",
 ]);
 
 const isForOfBindingEndForLineScan = (
@@ -3514,6 +3607,11 @@ const findRegexLiteralOpeningBefore = (
     let lineStart = closeSlashIdx;
     while (lineStart > 0 && !isLineTerminator(text[lineStart - 1]!)) lineStart -= 1;
     let q = lineStart;
+    const leadingClose = text.indexOf("*/", lineStart);
+    if (leadingClose >= 0 && leadingClose + 1 < closeSlashIdx) {
+      const open = findBlockCommentOpenBefore(text, leadingClose + 1, isTsx);
+      if (open >= 0 && open < lineStart) q = leadingClose + 2;
+    }
     while (q < closeSlashIdx) {
       const ch = text[q]!;
       if (ch === "'" || ch === '"') {
@@ -3566,6 +3664,7 @@ const FOR_OF_EXCLUDED_PRECEDING_WORDS = new Set([
   "case",
   "else",
   "do",
+  "extends",
 ]);
 
 const isForOfBindingEndInText = (text: string, idx: number): boolean => {
@@ -3691,6 +3790,9 @@ const slashMayStartRegexInText = (
 ): boolean => {
   if (text[start] !== "/" || text[start + 1] === "/" || text[start + 1] === "*") return false;
   if (start > 0 && text[start - 1] === "<") return false;
+  if (start > 0 && text[start - 1] === "*" && findBlockCommentOpenBefore(text, start, isTsx) >= 0) {
+    return false;
+  }
   const p = previousSignificantTextIndex(text, start, isTsx);
   if (p < 0) return true;
   const previous = charBeforeCodePoint(text, p);
@@ -3879,6 +3981,7 @@ const FOR_OF_NON_BINDING_PRECEDING_WORDS = new Set([
   "case",
   "else",
   "do",
+  "extends",
 ]);
 
 const isForOfKeywordToken = (
@@ -4032,29 +4135,87 @@ const stripJsComments = (source: string, isTsx = false): string => {
     parenStack.length === base.baseParen &&
     bracketDepth === base.baseBracket;
 
-  const TYPE_INCOMPLETE_TRAILING_IDENTS = new Set([
-    "extends",
+  const TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS = new Set([
     "keyof",
     "typeof",
     "readonly",
     "infer",
     "unique",
     "new",
-    "is",
-    "in",
-    "as",
-    "satisfies",
-    "asserts",
-    "function",
-    "class",
-    "implements",
+    "import",
   ]);
 
-  const tokenCanEndType = (entry: (typeof tokenHistory)[number] | undefined): boolean => {
+  const typeTokenEndsTypeBase = (entry: (typeof tokenHistory)[number] | undefined): boolean => {
     if (entry === undefined) return false;
-    if (entry.kind === "ident") return !TYPE_INCOMPLETE_TRAILING_IDENTS.has(entry.value);
+    if (entry.kind === "ident") return !TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS.has(entry.value);
     if (entry.kind === "punct") return [")", "]", "}", ">"].includes(entry.value);
     return entry.kind === "other" && ["number", "string", "template"].includes(entry.value);
+  };
+
+  const isTypePredicateIsTokenAt = (idx: number): boolean => {
+    const prev = tokenHistory[idx - 1];
+    if (prev === undefined) return false;
+    if (!(
+      prev.kind === "ident" ||
+      prev.value === ")" ||
+      prev.value === "]" ||
+      prev.value === "}"
+    )) {
+      return false;
+    }
+    let k = idx - 2;
+    if (tokenHistory[k]?.kind === "ident" && tokenHistory[k]!.value === "asserts") k -= 1;
+    const before = tokenHistory[k];
+    if (before === undefined) return false;
+    if (before.kind === "punct" && before.value === "=>") return true;
+    if (before.kind === "punct" && before.value === ":") {
+      const beforeColon = tokenHistory[k - 1];
+      return (
+        beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
+      );
+    }
+    return false;
+  };
+
+  const tokenCanEndTypeAt = (idx: number, nextWord: string): boolean => {
+    const entry = tokenHistory[idx];
+    if (entry === undefined) return false;
+    if (entry.kind === "ident") {
+      if (TYPE_ALIAS_INCOMPLETE_PREFIX_IDENTS.has(entry.value)) return false;
+      if (entry.value === "abstract") return nextWord !== "new";
+      if (entry.value === "extends") return !typeTokenEndsTypeBase(tokenHistory[idx - 1]);
+      if (entry.value === "is") return !isTypePredicateIsTokenAt(idx);
+      return true;
+    }
+    if (entry.kind === "punct") return [")", "]", "}", ">"].includes(entry.value);
+    return entry.kind === "other" && ["number", "string", "template"].includes(entry.value);
+  };
+
+  const nextTokenStartsTypePredicateIs = (nextWord: string): boolean => {
+    if (nextWord !== "is") return false;
+    const lastIdx = tokenHistory.length - 1;
+    const prev = tokenHistory[lastIdx];
+    if (prev === undefined) return false;
+    if (!(
+      prev.kind === "ident" ||
+      prev.value === ")" ||
+      prev.value === "]" ||
+      prev.value === "}"
+    )) {
+      return false;
+    }
+    let k = lastIdx - 1;
+    if (tokenHistory[k]?.kind === "ident" && tokenHistory[k]!.value === "asserts") k -= 1;
+    const before = tokenHistory[k];
+    if (before === undefined) return false;
+    if (before.kind === "punct" && before.value === "=>") return true;
+    if (before.kind === "punct" && before.value === ":") {
+      const beforeColon = tokenHistory[k - 1];
+      return (
+        beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
+      );
+    }
+    return false;
   };
 
   const trackHistoryEntry = (entry: (typeof tokenHistory)[number]) => {
@@ -4263,7 +4424,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
       return false;
     const before = tokenHistory[colonIdx - 2];
     if (before === undefined) return true;
-    if (before.line < label.line) return true;
+    if (before.line < label.line && precedingTokenEndsStatement(before)) return true;
     if (before.kind === "punct") {
       return [";", "{", "}", ")", ":"].includes(before.value);
     }
@@ -4347,7 +4508,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
           const before = tokenHistory[tokenHistory.length - 4];
           return (
             before === undefined ||
-            before.line < label.line ||
+            (before.line < label.line && precedingTokenEndsStatement(before)) ||
             (before.kind === "ident" && before.value === "else") ||
             (before.kind === "punct" && [";", "{", "}", ")", ":"].includes(before.value))
           );
@@ -4840,17 +5001,20 @@ const stripJsComments = (source: string, isTsx = false): string => {
     const last = tokenHistory[tokenHistory.length - 1]!;
     if (currentLine <= last.line) return;
     const nextChar = source[i] ?? "";
+    const nextWord = isIdentStart(charAtCodePoint(source, i)) ? readWordAt(i) : "";
     let boundary = false;
     if (
       typeAliasState !== null &&
       isAtBase(typeAliasState) &&
       typeAliasState.angleDepth === 0 &&
-      tokenCanEndType(last) &&
+      !nextTokenStartsTypePredicateIs(nextWord) &&
+      tokenCanEndTypeAt(tokenHistory.length - 1, nextWord) &&
       nextChar !== "|" &&
       nextChar !== "&" &&
       nextChar !== "." &&
       nextChar !== "?" &&
-      nextChar !== ":"
+      nextChar !== ":" &&
+      !(nextChar === "=" && source[i + 1] === ">")
     ) {
       typeAliasState = null;
       boundary = true;
@@ -4858,7 +5022,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
     if (
       pendingFunctionBody !== null &&
       isAtBase(pendingFunctionBody) &&
-      tokenCanEndType(last) &&
+      tokenCanEndTypeAt(tokenHistory.length - 1, nextWord) &&
       nextChar !== "{" &&
       nextChar !== "|" &&
       nextChar !== "&" &&
@@ -4874,7 +5038,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
       isAtBase(varDeclState) &&
       varDeclState.hasType &&
       !varDeclState.hasInit &&
-      tokenCanEndType(last) &&
+      tokenCanEndTypeAt(tokenHistory.length - 1, nextWord) &&
       nextChar !== "|" &&
       nextChar !== "&" &&
       nextChar !== "." &&
@@ -5313,7 +5477,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
         isAtBase(pendingFunctionBody) &&
         (pendingFunctionBody.inReturnType || prev.value === ")")
       ) {
-        if (prev.value === ")" || tokenCanEndType(prev)) {
+        if (prev.value === ")" || tokenCanEndTypeAt(tokenHistory.length - 1, "")) {
           kind = pendingFunctionBody.kind;
           pendingFunctionBody = null;
         } else {
