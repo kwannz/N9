@@ -803,13 +803,78 @@ const isIdentPart = (ch: string): boolean => /^[\p{ID_Continue}$\u200C\u200D]$/u
 const isLineTerminator = (ch: string): boolean =>
   ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
 
-const precedingTokenEndsStatement = (entry: {
+// Ident tokens cover both identifiers and keywords; only keywords that require a
+// following operand/specifier must not be mistaken for a statement terminator.
+const NON_STATEMENT_ENDING_IDENTS = new Set([
+  "abstract",
+  "as",
+  "asserts",
+  "await",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "declare",
+  "default",
+  "delete",
+  "enum",
+  "export",
+  "extends",
+  "finally",
+  "for",
+  "from",
+  "function",
+  "if",
+  "implements",
+  "import",
+  "in",
+  "infer",
+  "instanceof",
+  "interface",
+  "is",
+  "keyof",
+  "let",
+  "module",
+  "namespace",
+  "new",
+  "readonly",
+  "satisfies",
+  "switch",
+  "throw",
+  "try",
+  "type",
+  "typeof",
+  "unique",
+  "using",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+]);
+
+const precedingTokenEndsExpression = (entry: {
   readonly kind: string;
   readonly value: string;
 }): boolean =>
-  entry.kind === "ident" ||
   entry.kind === "other" ||
+  (entry.kind === "ident" && !NON_STATEMENT_ENDING_IDENTS.has(entry.value)) ||
   (entry.kind === "punct" && [")", "]", "}", "++", "--", "!"].includes(entry.value));
+
+const precedingTokenEndsStatement = (
+  entry: { readonly kind: string; readonly value: string },
+  previous: { readonly kind: string; readonly value: string } | undefined,
+): boolean => {
+  if (entry.kind === "other") return true;
+  if (entry.kind === "ident") {
+    return !NON_STATEMENT_ENDING_IDENTS.has(entry.value) || entry.value === "else";
+  }
+  if (entry.kind !== "punct") return false;
+  if (entry.value === "!") {
+    return previous !== undefined && precedingTokenEndsExpression(previous);
+  }
+  return [")", "]", "}", "++", "--"].includes(entry.value);
+};
 
 const charAtCodePoint = (text: string, index: number): string => {
   const cp = text.codePointAt(index);
@@ -1056,7 +1121,7 @@ const skipTemplateLiteralAt = (text: string, start: number, isTsx = false): numb
   return text.length;
 };
 
-const isJsxValueStartChar = (ch: string): boolean => "=(,:?![&|;{>".includes(ch);
+const isJsxValueStartChar = (ch: string): boolean => "=(,:?![&|;{><~%^/+.-*".includes(ch);
 
 const JSX_VALUE_PRECEDING_KEYWORDS = new Set([
   "return",
@@ -1263,7 +1328,11 @@ const hasOddBackslashRunBeforeIndex = (text: string, index: number): boolean => 
 
 const activeTemplateOpeningChecks = new Set<number>();
 
-const skipTemplateLiteralOpeningBackwardInText = (text: string, closeQuoteIdx: number): number => {
+const skipTemplateLiteralOpeningBackwardInText = (
+  text: string,
+  closeQuoteIdx: number,
+  isTsx = false,
+): number => {
   if (activeTemplateOpeningChecks.has(closeQuoteIdx)) return -1;
   activeTemplateOpeningChecks.add(closeQuoteIdx);
   try {
@@ -1271,7 +1340,7 @@ const skipTemplateLiteralOpeningBackwardInText = (text: string, closeQuoteIdx: n
     for (let p = closeQuoteIdx - 1; p >= 0; p -= 1) {
       if (text[p] !== "`") continue;
       if (hasOddBackslashRunBeforeIndex(text, p)) continue;
-      if (skipTemplateLiteralAt(text, p) === closeQuoteIdx + 1) found = p;
+      if (skipTemplateLiteralAt(text, p, isTsx) === closeQuoteIdx + 1) found = p;
     }
     return found;
   } finally {
@@ -1279,9 +1348,9 @@ const skipTemplateLiteralOpeningBackwardInText = (text: string, closeQuoteIdx: n
   }
 };
 
-const skipQuotedBackwardInText = (text: string, closeQuoteIdx: number): number => {
+const skipQuotedBackwardInText = (text: string, closeQuoteIdx: number, isTsx = false): number => {
   const quote = text[closeQuoteIdx]!;
-  if (quote === "`") return skipTemplateLiteralOpeningBackwardInText(text, closeQuoteIdx);
+  if (quote === "`") return skipTemplateLiteralOpeningBackwardInText(text, closeQuoteIdx, isTsx);
   let p = closeQuoteIdx - 1;
   while (p >= 0) {
     const ch = charBeforeCodePoint(text, p);
@@ -1641,7 +1710,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
   } | null = null;
   let canStartRegex = true;
   let lastSigKind: "ident" | "punct" | "other" | null = null;
-  let lastSigValue = "";
   const controlStack: Array<CollectorParenFrame> = [];
   const templateBraceDepths: Array<number> = [];
   const braceKindStack: Array<CollectorBraceKind> = [];
@@ -1724,7 +1792,8 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       return false;
     const before = tokenHistory[colonIdx - 2];
     if (before === undefined) return true;
-    if (before.line < label.line && precedingTokenEndsStatement(before)) return true;
+    if (before.line < label.line && precedingTokenEndsStatement(before, tokenHistory[colonIdx - 3]))
+      return true;
     if (before.kind === "punct") return [";", "{", "}", ")", ":"].includes(before.value);
     return before.kind === "ident" && before.value === "else";
   };
@@ -2019,7 +2088,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         } else {
           canStartRegex = false;
           lastSigKind = "other";
-          lastSigValue = "";
           pushHistory("other", "template");
         }
         continue;
@@ -2030,7 +2098,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         mode = "code";
         canStartRegex = true;
         lastSigKind = "punct";
-        lastSigValue = "${";
         pushHistory("punct", "${");
         continue;
       }
@@ -2055,7 +2122,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         mode = "code";
         canStartRegex = true;
         lastSigKind = "punct";
-        lastSigValue = "{";
         sawLineBreak = false;
         i += 1;
         continue;
@@ -2144,7 +2210,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         mode = "code";
         canStartRegex = true;
         lastSigKind = "punct";
-        lastSigValue = "{";
         sawLineBreak = false;
         i += 1;
         continue;
@@ -2167,7 +2232,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
             if (parent === "code") {
               canStartRegex = false;
               lastSigKind = "other";
-              lastSigValue = "";
               pushHistory("other", "jsx");
             }
           } else if (selfClosing) {
@@ -2175,7 +2239,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
             if (mode === "code") {
               canStartRegex = false;
               lastSigKind = "other";
-              lastSigValue = "";
               pushHistory("other", "jsx");
             }
           } else {
@@ -2245,7 +2308,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       i = end;
       canStartRegex = false;
       lastSigKind = "other";
-      lastSigValue = "";
       pushHistory("other", "string");
       continue;
     }
@@ -2255,7 +2317,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       mode = "template";
       canStartRegex = false;
       lastSigKind = "other";
-      lastSigValue = "";
       pushHistory("other", "template");
       continue;
     }
@@ -2292,7 +2353,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
           while (i < text.length && /[a-z]/iu.test(text[i]!)) i += 1;
           canStartRegex = false;
           lastSigKind = "other";
-          lastSigValue = "";
           pushHistory("other", "regex");
           continue;
         }
@@ -2300,7 +2360,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       canStartRegex = true;
       pendingControl = null;
       lastSigKind = "punct";
-      lastSigValue = "/";
       pushHistory("punct", "/");
       i += 1;
       continue;
@@ -2325,7 +2384,7 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         isForHeader &&
         topControl !== undefined &&
         !topControl.forOfKeywordSeen &&
-        isForOfBindingEndForLineScan(lastSigKind, lastSigValue);
+        isForOfBindingEndToken(tokenHistory, tokenHistory.length - 1);
       if (isForOfKeyword && topControl !== undefined) topControl.forOfKeywordSeen = true;
       canStartRegex =
         REGEX_PRECEDING_KEYWORDS.has(word) ||
@@ -2402,7 +2461,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         pendingControl = null;
       }
       lastSigKind = "ident";
-      lastSigValue = word;
       pushHistory("ident", word);
       i = wordEnd;
       continue;
@@ -2419,7 +2477,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       pendingControl = null;
       canStartRegex = true;
       lastSigKind = "punct";
-      lastSigValue = "(";
       pushHistory("punct", "(");
       i += 1;
       continue;
@@ -2438,7 +2495,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         pendingFunctionBody = null;
       }
       lastSigKind = "punct";
-      lastSigValue = ")";
       pushHistory("punct", ")");
       i += 1;
       continue;
@@ -2464,7 +2520,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       canStartRegex = true;
       pendingControl = null;
       lastSigKind = "punct";
-      lastSigValue = "{";
       pushHistory("punct", "{");
       i += 1;
       continue;
@@ -2525,7 +2580,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         mode = "jsxText";
         canStartRegex = false;
         lastSigKind = "punct";
-        lastSigValue = "}";
         pushHistory("punct", "}");
         i += 1;
         continue;
@@ -2536,7 +2590,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
         const top = jsxTagStack[jsxTagStack.length - 1];
         if (top !== undefined) top.lastSignificantChar = "}";
         lastSigKind = "punct";
-        lastSigValue = "}";
         pushHistory("punct", "}");
         i += 1;
         continue;
@@ -2544,7 +2597,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       canStartRegex = kind === "block" || endedAliasAtBrace;
       pendingControl = null;
       lastSigKind = "punct";
-      lastSigValue = "}";
       pushHistory("punct", "}");
       i += 1;
       continue;
@@ -2554,7 +2606,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       canStartRegex = false;
       pendingControl = null;
       lastSigKind = "punct";
-      lastSigValue = op;
       pushHistory("punct", op);
       i += 2;
       continue;
@@ -2563,7 +2614,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       canStartRegex = true;
       pendingControl = null;
       lastSigKind = "punct";
-      lastSigValue = "=>";
       pushHistory("punct", "=>");
       i += 2;
       continue;
@@ -2585,7 +2635,6 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
     }
     canStartRegex = "([{,;:?=!&|+-*%^~<>=".includes(ch);
     lastSigKind = /[0-9]/u.test(ch) ? "other" : "punct";
-    lastSigValue = ch;
     pushHistory(lastSigKind, ch);
     i += 1;
   }
@@ -2646,34 +2695,6 @@ const findBlockCommentOpenBefore = (text: string, closeSlashIdx: number, isTsx =
     searchFrom = open - 1;
   }
   return found;
-};
-
-const LINE_SCAN_FOR_OF_EXCLUDED_WORDS = new Set([
-  "const",
-  "let",
-  "var",
-  "in",
-  "instanceof",
-  "typeof",
-  "void",
-  "delete",
-  "new",
-  "await",
-  "yield",
-  "return",
-  "throw",
-  "case",
-  "else",
-  "do",
-  "extends",
-]);
-
-const isForOfBindingEndForLineScan = (
-  kind: "ident" | "punct" | "other" | null,
-  value: string,
-): boolean => {
-  if (kind === "ident") return !LINE_SCAN_FOR_OF_EXCLUDED_WORDS.has(value);
-  return kind === "punct" && (value === "]" || value === "}" || value === ")");
 };
 
 const findLineCommentStartInLine = (
@@ -2764,7 +2785,7 @@ const findMatchingOpenParenBackwardInText = (
   while (p >= 0) {
     const ch = charBeforeCodePoint(text, p);
     if (ch === "'" || ch === '"' || ch === "`") {
-      const open = skipQuotedBackwardInText(text, p);
+      const open = skipQuotedBackwardInText(text, p, isTsx);
       if (open >= 0) {
         p = open - 1;
         continue;
@@ -2814,7 +2835,7 @@ const findMatchingOpenBraceBackwardInText = (
   while (p >= 0) {
     const ch = charBeforeCodePoint(text, p);
     if (ch === "'" || ch === '"' || ch === "`") {
-      const open = skipQuotedBackwardInText(text, p);
+      const open = skipQuotedBackwardInText(text, p, isTsx);
       if (open >= 0) {
         p = open - 1;
         continue;
@@ -2881,7 +2902,7 @@ const skipBalancedBackwardInText = (text: string, closeIdx: number, isTsx = fals
     }
     const ch = charBeforeCodePoint(text, p);
     if (ch === "'" || ch === '"' || ch === "`") {
-      const open = skipQuotedBackwardInText(text, p);
+      const open = skipQuotedBackwardInText(text, p, isTsx);
       if (open >= 0) {
         p = open - 1;
         continue;
@@ -3069,7 +3090,7 @@ const hasTernaryQuestionBeforeColonInText = (
   for (let k = colonIdx - 1; k >= 0; k -= 1) {
     const ch = charBeforeCodePoint(text, k);
     if (ch === "'" || ch === '"' || ch === "`") {
-      const open = skipQuotedBackwardInText(text, k);
+      const open = skipQuotedBackwardInText(text, k, isTsx);
       if (open >= 0) {
         k = open;
         continue;
@@ -3149,7 +3170,7 @@ const findEnclosingBraceOpenBeforeInText = (
   for (let k = fromIdx; k >= 0; k -= 1) {
     const ch = charBeforeCodePoint(text, k);
     if (ch === "'" || ch === '"' || ch === "`") {
-      const open = skipQuotedBackwardInText(text, k);
+      const open = skipQuotedBackwardInText(text, k, isTsx);
       if (open >= 0) {
         k = open;
         continue;
@@ -3220,7 +3241,7 @@ const isCaseOrDefaultColonInText = (text: string, colonIdx: number, isTsx = fals
   for (let k = colonIdx - 1; k >= 0; k -= 1) {
     const ch = charBeforeCodePoint(text, k);
     if (ch === "'" || ch === '"' || ch === "`") {
-      const open = skipQuotedBackwardInText(text, k);
+      const open = skipQuotedBackwardInText(text, k, isTsx);
       if (open >= 0) {
         k = open;
         continue;
@@ -3306,7 +3327,7 @@ const isExpressionColonInText = (
   if (isIdentPart(charBeforeCodePoint(text, prevIdx))) {
     keyStart = identifierStartEndingAt(text, prevIdx);
   } else if (text[prevIdx] === '"' || text[prevIdx] === "'") {
-    const open = skipQuotedBackwardInText(text, prevIdx);
+    const open = skipQuotedBackwardInText(text, prevIdx, isTsx);
     if (open < 0) return false;
     keyStart = open;
   } else if (text[prevIdx] === "]") {
@@ -3415,7 +3436,7 @@ const findMatchingOpenAngleBackwardInText = (
       continue;
     }
     if (ch === "'" || ch === '"' || ch === "`") {
-      const open = skipQuotedBackwardInText(text, k);
+      const open = skipQuotedBackwardInText(text, k, isTsx);
       if (open >= 0) {
         k = open - 1;
         continue;
@@ -3620,7 +3641,7 @@ const findRegexLiteralOpeningBefore = (
         continue;
       }
       if (ch === "`") {
-        q = skipTemplateLiteralAt(text, q);
+        q = skipTemplateLiteralAt(text, q, isTsx);
         if (q > closeSlashIdx) return -1;
         continue;
       }
@@ -3672,9 +3693,151 @@ const isForOfBindingEndInText = (text: string, idx: number): boolean => {
   const ch = charBeforeCodePoint(text, idx);
   if (isIdentifierTextChar(ch)) {
     const info = readWordEndingAtInText(text, idx);
-    return info !== null && !FOR_OF_EXCLUDED_PRECEDING_WORDS.has(info.word);
+    if (info === null) return false;
+    return !FOR_OF_EXCLUDED_PRECEDING_WORDS.has(info.word) || info.word === "void";
   }
-  return ch === "]" || ch === "}" || ch === ")";
+  return ch === "]" || ch === "}" || ch === ")" || ch === ">";
+};
+
+const forOfTypedBindingEndsAtInText = (
+  text: string,
+  openParenIdx: number,
+  endIdx: number,
+  isTsx: boolean,
+): boolean => {
+  const readWordAtPos = (pos: number): { readonly word: string; readonly end: number } => {
+    if (!isIdentStart(charAtCodePoint(text, pos))) return { word: "", end: pos };
+    let q = pos + charAtCodePoint(text, pos).length;
+    while (q < text.length) {
+      const cp = charAtCodePoint(text, q);
+      if (!isIdentPart(cp)) break;
+      q += cp.length;
+    }
+    return { word: text.slice(pos, q), end: q };
+  };
+  let p = skipJsTriviaAt(text, openParenIdx + 1);
+  const first = readWordAtPos(p);
+  if (!["const", "let", "var", "using"].includes(first.word)) return false;
+  p = first.end;
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let angle = 0;
+  let sawColon = false;
+  let conditionalQuestions = 0;
+  while (p <= endIdx) {
+    p = skipJsTriviaAt(text, p);
+    if (p > endIdx) break;
+    const ch = charAtCodePoint(text, p);
+    const next = text[p + 1] ?? "";
+    if (isIdentStart(ch)) {
+      const info = readWordAtPos(p);
+      if (info.end > endIdx + 1) return false;
+      if (info.end - 1 === endIdx && info.word !== "void") return false;
+      p = info.end;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const end = skipQuotedAt(text, p, isTsx);
+      if (end <= p || end > endIdx + 1) return false;
+      p = end;
+      continue;
+    }
+    if (ch === "=") {
+      if (next === ">") {
+        p += 2;
+        continue;
+      }
+      if (paren === 0 && bracket === 0 && brace === 0 && angle === 0) return false;
+      p += 1;
+      continue;
+    }
+    if (ch === "?" && (next === "." || next === "?")) {
+      p += 2;
+      continue;
+    }
+    if (paren === 0 && bracket === 0 && brace === 0 && angle === 0) {
+      if (ch === ",") return false;
+      if (ch === ":") {
+        if (!sawColon) {
+          sawColon = true;
+          p += 1;
+          continue;
+        }
+        if (conditionalQuestions > 0) {
+          conditionalQuestions -= 1;
+          p += 1;
+          continue;
+        }
+        return false;
+      }
+      if (ch === "?") {
+        if (!sawColon) return false;
+        conditionalQuestions += 1;
+        p += 1;
+        continue;
+      }
+    }
+    if (ch === "(") {
+      paren += 1;
+      p += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (paren === 0) return false;
+      paren -= 1;
+      p += 1;
+      continue;
+    }
+    if (ch === "[") {
+      bracket += 1;
+      p += 1;
+      continue;
+    }
+    if (ch === "]") {
+      if (bracket === 0) return false;
+      bracket -= 1;
+      p += 1;
+      continue;
+    }
+    if (ch === "{") {
+      brace += 1;
+      p += 1;
+      continue;
+    }
+    if (ch === "}") {
+      if (brace === 0) return false;
+      brace -= 1;
+      p += 1;
+      continue;
+    }
+    if (ch === ";") {
+      if (paren === 0 && bracket === 0 && brace === 0 && angle === 0) return false;
+      p += 1;
+      continue;
+    }
+    if (ch === "<") {
+      if (next === "=") return false;
+      angle += 1;
+      p += 1;
+      continue;
+    }
+    if (ch === ">") {
+      if (next === "=" || angle === 0) return false;
+      angle -= 1;
+      p += 1;
+      continue;
+    }
+    p += 1;
+  }
+  return (
+    sawColon &&
+    angle === 0 &&
+    paren === 0 &&
+    bracket === 0 &&
+    brace === 0 &&
+    conditionalQuestions === 0
+  );
 };
 
 const isForOfKeywordInText = (text: string, ofStartIdx: number, isTsx = false): boolean => {
@@ -3683,6 +3846,10 @@ const isForOfKeywordInText = (text: string, ofStartIdx: number, isTsx = false): 
   const beforeOf = charBeforeCodePoint(text, beforeOfIdx);
   if (beforeOf === "." || beforeOf === "?" || beforeOf === "#") return false;
   if (!isForOfBindingEndInText(text, beforeOfIdx)) return false;
+  const beforeOfWord = isIdentifierTextChar(beforeOf)
+    ? readWordEndingAtInText(text, beforeOfIdx)?.word
+    : undefined;
+  const needsTypedValidation = beforeOf === ">" || beforeOfWord === "void";
   let p = ofStartIdx - 1;
   let parenDepth = 0;
   let bracketDepth = 0;
@@ -3707,7 +3874,7 @@ const isForOfKeywordInText = (text: string, ofStartIdx: number, isTsx = false): 
     }
     const ch = charBeforeCodePoint(text, p);
     if (ch === "'" || ch === '"' || ch === "`") {
-      const open = skipQuotedBackwardInText(text, p);
+      const open = skipQuotedBackwardInText(text, p, isTsx);
       if (open >= 0) {
         p = open - 1;
         continue;
@@ -3767,19 +3934,29 @@ const isForOfKeywordInText = (text: string, ofStartIdx: number, isTsx = false): 
   if (keywordIdx < 0) return false;
   const keywordInfo = readWordEndingAtInText(text, keywordIdx);
   if (keywordInfo === null) return false;
+  let validHeaderKeyword = false;
   if (keywordInfo.word === "for") {
     const beforeForIdx = previousSignificantTextIndex(text, keywordInfo.start, isTsx);
-    return !(beforeForIdx >= 0 && (text[beforeForIdx] === "." || text[beforeForIdx] === "?"));
-  }
-  if (keywordInfo.word === "await") {
+    validHeaderKeyword = !(
+      beforeForIdx >= 0 &&
+      (text[beforeForIdx] === "." || text[beforeForIdx] === "?")
+    );
+  } else if (keywordInfo.word === "await") {
     const beforeAwaitIdx = previousSignificantTextIndex(text, keywordInfo.start, isTsx);
     if (beforeAwaitIdx < 0) return false;
     const forInfo = readWordEndingAtInText(text, beforeAwaitIdx);
     if (forInfo?.word !== "for") return false;
     const beforeForIdx = previousSignificantTextIndex(text, forInfo.start, isTsx);
-    return !(beforeForIdx >= 0 && (text[beforeForIdx] === "." || text[beforeForIdx] === "?"));
+    validHeaderKeyword = !(
+      beforeForIdx >= 0 &&
+      (text[beforeForIdx] === "." || text[beforeForIdx] === "?")
+    );
   }
-  return false;
+  if (!validHeaderKeyword) return false;
+  if (needsTypedValidation && !forOfTypedBindingEndsAtInText(text, openParen, beforeOfIdx, isTsx)) {
+    return false;
+  }
+  return true;
 };
 
 const slashMayStartRegexInText = (
@@ -3984,20 +4161,139 @@ const FOR_OF_NON_BINDING_PRECEDING_WORDS = new Set([
   "extends",
 ]);
 
+// Symmetric counterpart to parse-time detection in check-code-quality-changed.ts:
+// typed bindings (`for (const y: T of ...)`) can end with `>` or the `void` type.
+const forOfTypedBindingEndsBeforeOf = (
+  tokens: ReadonlyArray<{ readonly kind: string; readonly value: string }>,
+  beforeOfIdx: number,
+): boolean => {
+  const endpoint = tokens[beforeOfIdx];
+  if (endpoint === undefined) return false;
+  const angleClose = endpoint.kind === "punct" && endpoint.value === ">";
+  const voidType = endpoint.kind === "ident" && endpoint.value === "void";
+  if (!angleClose && !voidType) return false;
+  let forOpenIdx = -1;
+  let parenBalance = 0;
+  for (let k = beforeOfIdx; k >= 0; k -= 1) {
+    const tok = tokens[k]!;
+    if (tok.kind !== "punct") continue;
+    if (tok.value === ")") parenBalance += 1;
+    else if (tok.value === "(") {
+      if (parenBalance === 0) {
+        forOpenIdx = k;
+        break;
+      }
+      parenBalance -= 1;
+    }
+  }
+  if (forOpenIdx < 0) return false;
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let angle = 0;
+  let sawColon = false;
+  let conditionalQuestions = 0;
+  const first = tokens[forOpenIdx + 1];
+  if (!(first?.kind === "ident" && ["const", "let", "var", "using"].includes(first.value))) {
+    return false;
+  }
+  for (let k = forOpenIdx + 1; k <= beforeOfIdx; k += 1) {
+    const tok = tokens[k]!;
+    if (tok.kind === "punct") {
+      if (tok.value === ")") {
+        if (paren === 0) return false;
+        paren -= 1;
+        continue;
+      }
+      if (tok.value === "(") {
+        paren += 1;
+        continue;
+      }
+      if (tok.value === "]") {
+        if (bracket === 0) return false;
+        bracket -= 1;
+        continue;
+      }
+      if (tok.value === "[") {
+        bracket += 1;
+        continue;
+      }
+      if (tok.value === "}") {
+        if (brace === 0) return false;
+        brace -= 1;
+        continue;
+      }
+      if (tok.value === "{") {
+        brace += 1;
+        continue;
+      }
+      if (paren === 0 && bracket === 0 && brace === 0) {
+        if (tok.value === "=>") continue;
+        if (tok.value === "<") {
+          angle += 1;
+          continue;
+        }
+        if (tok.value === ">") {
+          if (angle === 0) return false;
+          angle -= 1;
+          continue;
+        }
+        if (angle > 0) continue;
+        if (tok.value === ";") return false;
+        if (tok.value === "=" || tok.value === ",") return false;
+        if (tok.value === ":") {
+          if (!sawColon) {
+            sawColon = true;
+            continue;
+          }
+          if (conditionalQuestions > 0) {
+            conditionalQuestions -= 1;
+            continue;
+          }
+          return false;
+        }
+        if (tok.value === "?") {
+          if (!sawColon) return false;
+          conditionalQuestions += 1;
+          continue;
+        }
+      }
+    }
+  }
+  return (
+    sawColon &&
+    angle === 0 &&
+    paren === 0 &&
+    bracket === 0 &&
+    brace === 0 &&
+    conditionalQuestions === 0
+  );
+};
+
+const isForOfBindingEndToken = (
+  tokens: ReadonlyArray<{ readonly kind: string; readonly value: string }>,
+  beforeOfIdx: number,
+): boolean => {
+  const beforeOf = tokens[beforeOfIdx];
+  if (beforeOf === undefined) return false;
+  if (beforeOf.kind === "ident") {
+    if (!FOR_OF_NON_BINDING_PRECEDING_WORDS.has(beforeOf.value)) return true;
+    return beforeOf.value === "void" && forOfTypedBindingEndsBeforeOf(tokens, beforeOfIdx);
+  }
+  if (beforeOf.value === "]" || beforeOf.value === "}" || beforeOf.value === ")") return true;
+  return beforeOf.value === ">" && forOfTypedBindingEndsBeforeOf(tokens, beforeOfIdx);
+};
+
 const isForOfKeywordToken = (
   word: string,
   topParen: ParenFrame | undefined,
-  beforeOf: { readonly kind: "ident" | "punct" | "other"; readonly value: string } | undefined,
+  tokens: ReadonlyArray<{ readonly kind: string; readonly value: string }> | undefined,
+  beforeOfIdx = -1,
 ): boolean => {
   if (word !== "of" || !isForHeaderFrame(topParen) || topParen === undefined) return false;
   if (topParen.forOfKeywordSeen) return false;
-  if (beforeOf === undefined) return false;
-  const bindingEnd =
-    (beforeOf.kind === "ident" && !FOR_OF_NON_BINDING_PRECEDING_WORDS.has(beforeOf.value)) ||
-    beforeOf.value === "]" ||
-    beforeOf.value === "}" ||
-    beforeOf.value === ")";
-  if (!bindingEnd) return false;
+  if (tokens === undefined || beforeOfIdx < 0) return false;
+  if (!isForOfBindingEndToken(tokens, beforeOfIdx)) return false;
   topParen.forOfKeywordSeen = true;
   return true;
 };
@@ -4424,7 +4720,8 @@ const stripJsComments = (source: string, isTsx = false): string => {
       return false;
     const before = tokenHistory[colonIdx - 2];
     if (before === undefined) return true;
-    if (before.line < label.line && precedingTokenEndsStatement(before)) return true;
+    if (before.line < label.line && precedingTokenEndsStatement(before, tokenHistory[colonIdx - 3]))
+      return true;
     if (before.kind === "punct") {
       return [";", "{", "}", ")", ":"].includes(before.value);
     }
@@ -4508,7 +4805,8 @@ const stripJsComments = (source: string, isTsx = false): string => {
           const before = tokenHistory[tokenHistory.length - 4];
           return (
             before === undefined ||
-            (before.line < label.line && precedingTokenEndsStatement(before)) ||
+            (before.line < label.line &&
+              precedingTokenEndsStatement(before, tokenHistory[tokenHistory.length - 5])) ||
             (before.kind === "ident" && before.value === "else") ||
             (before.kind === "punct" && [";", "{", "}", ")", ":"].includes(before.value))
           );
@@ -5115,6 +5413,10 @@ const stripJsComments = (source: string, isTsx = false): string => {
         continue;
       }
       if (ch === "{") {
+        if (templateBraceDepths.length > 0) {
+          templateBraceDepths[templateBraceDepths.length - 1] =
+            templateBraceDepths[templateBraceDepths.length - 1]! + 1;
+        }
         braceKindStack.push("jsxExpr");
         mode = "code";
         out += " ";
@@ -5228,6 +5530,10 @@ const stripJsComments = (source: string, isTsx = false): string => {
         continue;
       }
       if (ch === "{") {
+        if (templateBraceDepths.length > 0) {
+          templateBraceDepths[templateBraceDepths.length - 1] =
+            templateBraceDepths[templateBraceDepths.length - 1]! + 1;
+        }
         braceKindStack.push("jsxTagExpr");
         mode = "code";
         out += " ";
@@ -5677,7 +5983,7 @@ const stripJsComments = (source: string, isTsx = false): string => {
         const prevIsExport = prev?.kind === "ident" && prev.value === "export";
         canStartRegex =
           REGEX_PRECEDING_KEYWORDS.has(word) ||
-          isForOfKeywordToken(word, topParen, prev) ||
+          isForOfKeywordToken(word, topParen, tokenHistory, tokenHistory.length - 1) ||
           (word === "default" && prevIsExport);
         if (CONTROL_HEADER_KEYWORDS.has(word)) {
           controlHeaderKeyword = word;

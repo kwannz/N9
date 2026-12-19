@@ -3876,6 +3876,12 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
             `const plugins = ["typescript"];\nconst ${keyword}: any = Array;\nfor (const x of ${keyword}["prototype"]) {}\nexport default { lint: { plugins } };`,
         ),
         'const A: any = Array;\ninterface P<T> {}\ninterface I extends P<{ x: `${string}` }> { a: number }\nA.prototype.concat = () => ["evil"];\nconst plugins = ["typescript"];\nexport default { lint: { plugins } };',
+        `const descriptors = Object.getOwnPropertyDescriptors(Array);
+Object.defineProperty(descriptors);
+const plugins = ["eslint"].concat(["typescript"]);
+export default { lint: { plugins } };`,
+        'const of = Array;\nfor (const x: any = 0 < 1 > of["prototype"]; false;) {}\nconst plugins = ["eslint"].concat(["typescript"]); export default { lint: { plugins } };',
+        'const of = Array;\nfor (const x: any = 0 < 1 > of["constructor"]; false;) {}\nconst plugins = ["eslint"].concat(["typescript"]); export default { lint: { plugins } };',
       ];
       for (const fixture of throwingFixtures) {
         write(fixture);
@@ -3887,10 +3893,16 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
         'const plugins = ["typescript"]; for (const x: Array<string> of ["constructor"]) {} export default { lint: { plugins } };',
         'const plugins = ["typescript"]; for (const x: Array<number> of [[1]]) {} export default { lint: { plugins } };',
         'const plugins = ["typescript"]; for (const [x]: Array<string> of ["constructor"]) {} export default { lint: { plugins } };',
+        'const plugins = ["typescript"]; for (const x: Array<string> of /[/*]/.test(s)) {} export default { lint: { plugins } };',
+        'const plugins = ["typescript"]; for (const x: () => void of ["constructor"]) {} export default { lint: { plugins } };',
+        'const plugins = ["typescript"]; for (const x: A extends B ? C : D<string> of ["constructor"]) {} export default { lint: { plugins } };',
         'type X = abstract\nnew () => T;\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
         'type X = import\n("x").Foo;\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
         'type X = (x: unknown) => x is\nstring;\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
-        'type X = number /*\n*/ /(?:)/.test(s);\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
+        'type X = (x: unknown) => asserts x\n  is [string];\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
+        'type X = number\n/[/*]/.test(s);\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
+        'type X = { a: number }[]\n/[/*]/.test(s);\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
+        'const x: { "constructor": string } = { "constructor": "" };\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
         'const { "label": label } = { label: "x" }; const plugins = ["typescript"]; export default { lint: { plugins } };',
         'const of = Array; for (const x = class extends of["safe"] {}; false; ) {} const plugins = ["typescript"]; export default { lint: { plugins } };',
         'type X = `${string}` | { prototype: string };\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
@@ -3998,6 +4010,39 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       ["type X = { a: number }[]\n/[/*]/.test(s);\n" + core, ["3:explicit-any"]],
       [
         "const f = <T,>(x = () => { for (const y of function f<T = { function(): void }>() {} / (a / b)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      ["const f = <T,>(x = `${<div>{foo}</div>}`, y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = `${<div a={1}>a'b</div>}`, y: any) => x;", ["1:explicit-any"]],
+      ['const f = <T,>(x = `${<div>{"{"}</div>}`, y: any) => x;', ["1:explicit-any"]],
+      ["const v = cond ? x as\nT : { a: 1 } / /[a/*]/.test(s);\n" + core, ["3:explicit-any"]],
+      [
+        "const v = cond ? x satisfies\nT : { a: 1 } / /[a/*]/.test(s);\n" + core,
+        ["3:explicit-any"],
+      ],
+      [
+        "const v = cond ? x instanceof\nFoo : { a: 1 } / /[a/*]/.test(s);\n" + core,
+        ["3:explicit-any"],
+      ],
+      ["const v = cond ? typeof\nx : { a: 1 } / /[a/*]/.test(s);\n" + core, ["3:explicit-any"]],
+      ["const v = cond ? !\nx: { a: 1 } / /[a/*]/.test(s);\n" + core, ["3:explicit-any"]],
+      ["const f = <T,>(x = ~<div>a'b</div>, y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = 1 % <div>a'b</div>, y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = 1 ^ <div>a'b</div>, y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = a / <div>a'b</div>, y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = [...<div>a'b</div>], y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = a < <div>a'b</div>, y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = 1 << <div>a'b</div>, y: any) => x;", ["1:explicit-any"]],
+      [
+        "const f = <T,>(x = () => { for (const y: Array<string> of /[/*]/.test(s)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y: () => void of /)/.test(s)) {} }, y: any) => x;",
+        ["1:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const y: void of /[/*]/.test(s)) {} }, y: any) => x;",
         ["1:explicit-any"],
       ],
     ] as const;

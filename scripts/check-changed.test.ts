@@ -2029,5 +2029,25 @@ it("closes R17 type-alias ASI, block-comment, JSX tag, template, and regex gaps"
   ] as const) {
     expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
   }
+  for (const source of [
+    "const f = <T,>(x = `${<div>{foo}</div>}`, y: any) => x;",
+    "const f = <T,>(x = `${<div a={1}>a'b</div>}`, y: any) => x;",
+    'const f = <T,>(x = `${<div>{foo} import "./fake-text"</div>}`, y: any) => x;',
+    "const f = <T,>(x = ~<div>a'b</div>, y: any) => x;",
+    "const f = <T,>(x = 1 % <div>a'b</div>, y: any) => x;",
+    "const f = <T,>(x = 1 ^ <div>a'b</div>, y: any) => x;",
+    "const f = <T,>(x = a / <div>a'b</div>, y: any) => x;",
+    "const f = <T,>(x = [...<div>a'b</div>], y: any) => x;",
+    "const f = <T,>(x = `${[...<div>a'b</div>]}`, y: any) => x;",
+    "const f = <T,>(x = `${a < <div>a'b</div>}`, y: any) => x;",
+    "const f = <T,>(x = `${1 << <div>a'b</div>}`, y: any) => x;",
+    "const v = cond ? x as\nT : { a: 1 } / /[a/*]/.test(s);\n" + core,
+    "const v = cond ? x satisfies\nT : { a: 1 } / /[a/*]/.test(s);\n" + core,
+    "const v = cond ? x instanceof\nFoo : { a: 1 } / /[a/*]/.test(s);\n" + core,
+    "const v = cond ? typeof\nx : { a: 1 } / /[a/*]/.test(s);\n" + core,
+    "const v = cond ? !\nx: { a: 1 } / /[a/*]/.test(s);\n" + core,
+  ] as const) {
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
   expect(extractModuleSpecifiers(core + importTail, true)).toEqual(["./real"]);
 });
