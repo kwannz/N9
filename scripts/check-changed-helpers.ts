@@ -916,7 +916,8 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
         continue;
       }
     }
-    if (ch === "<" && isJsxValueStartChar(lastSignificant)) {
+    if (ch === "<" && source[k + 1] === "/") return false;
+    if (ch === "<" && isJsxValueStartBefore(source, k, lastSignificant)) {
       const jsxEnd = skipJsxElementAt(source, k);
       if (jsxEnd > k) {
         k = jsxEnd;
@@ -1006,6 +1007,60 @@ const skipTemplateLiteralAt = (text: string, start: number): number => {
 };
 
 const isJsxValueStartChar = (ch: string): boolean => "=(,:?![&|;{>".includes(ch);
+
+const JSX_VALUE_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "yield",
+  "typeof",
+  "void",
+  "delete",
+  "await",
+  "new",
+  "in",
+  "instanceof",
+  "case",
+  "of",
+  "else",
+  "do",
+  "default",
+  "as",
+  "satisfies",
+]);
+
+const isJsxValueStartBefore = (source: string, idx: number, lastSignificant: string): boolean => {
+  if (isJsxValueStartChar(lastSignificant)) return true;
+  let p = idx - 1;
+  while (p >= 0 && /\s/u.test(source[p]!)) p -= 1;
+  if (p < 0) return false;
+  const previous = source[p]!;
+  if (previous === "'" || previous === '"' || previous === "`") return false;
+  if (isIdentPart(previous)) {
+    let start = p;
+    while (start >= 0 && isIdentPart(source[start]!)) start -= 1;
+    const word = source.slice(start + 1, p + 1);
+    return JSX_VALUE_PRECEDING_KEYWORDS.has(word);
+  }
+  if (previous === ">") return p > 0 && source[p - 1] === "=";
+  if (previous === ")") {
+    let depth = 1;
+    let open = p - 1;
+    while (open >= 0 && depth > 0) {
+      if (source[open] === ")") depth += 1;
+      else if (source[open] === "(") depth -= 1;
+      open -= 1;
+    }
+    if (open < 0) return false;
+    let q = open - 1;
+    while (q >= 0 && /\s/u.test(source[q]!)) q -= 1;
+    if (q < 0 || !isIdentPart(source[q]!)) return false;
+    let s = q;
+    while (s >= 0 && isIdentPart(source[s]!)) s -= 1;
+    const word = source.slice(s + 1, q + 1);
+    return ["if", "while", "for", "with"].includes(word);
+  }
+  return false;
+};
 
 const skipJsxQuotedAt = (source: string, start: number): number => {
   const quote = source[start]!;
@@ -1116,30 +1171,90 @@ const skipQuotedAt = (text: string, start: number): number => {
   return skipSimpleQuotedAt(text, start);
 };
 
-const trySkipRegexLiteral = (text: string, start: number): number => {
-  if (text[start] !== "/" || text[start + 1] === "/" || text[start + 1] === "*") return -1;
+const previousSignificantTextIndex = (text: string, start: number): number => {
   let p = start - 1;
   while (p >= 0 && /\s/u.test(text[p]!)) p -= 1;
-  if (p >= 0) {
-    const previous = text[p]!;
-    if (/[A-Za-z0-9_$)\]]/u.test(previous)) {
-      if (previous === ")") {
-        let depth = 1;
-        let open = p - 1;
-        while (open >= 0 && depth > 0) {
-          if (text[open] === ")") depth += 1;
-          else if (text[open] === "(") depth -= 1;
-          open -= 1;
-        }
-        const beforeOpen = open >= 0 ? text.slice(Math.max(0, open - 24), open) : "";
-        if (!/\b(?:if|while|for|with|catch|switch)\s*$/u.test(beforeOpen)) return -1;
-      } else {
-        let q = p;
-        while (q >= 0 && isIdentPart(text[q]!)) q -= 1;
-        const word = text.slice(q + 1, p + 1);
-        if (!REGEX_PRECEDING_KEYWORDS.has(word)) return -1;
-      }
+  return p;
+};
+
+const isPostfixBangInText = (
+  text: string,
+  bangIdx: number,
+  precedingKeywords: ReadonlySet<string>,
+): boolean => {
+  let q = bangIdx - 1;
+  while (q >= 0 && /\s/u.test(text[q]!)) q -= 1;
+  if (q < 0) return false;
+  const ch = text[q]!;
+  if (ch === "'" || ch === '"' || ch === "`" || ch === ")" || ch === "]" || ch === "}") {
+    return true;
+  }
+  if ((ch === "+" || ch === "-") && text[q - 1] === ch) return true;
+  if (!isIdentPart(ch)) return false;
+  let s = q;
+  while (s >= 0 && isIdentPart(text[s]!)) s -= 1;
+  return !precedingKeywords.has(text.slice(s + 1, q + 1));
+};
+
+const isExpressionClosingBraceInText = (
+  text: string,
+  closeIdx: number,
+  precedingKeywords: ReadonlySet<string>,
+): boolean => {
+  let depth = 0;
+  let open = closeIdx;
+  while (open >= 0) {
+    const ch = text[open]!;
+    if (ch === "}") depth += 1;
+    else if (ch === "{") {
+      depth -= 1;
+      if (depth === 0) break;
     }
+    open -= 1;
+  }
+  if (open < 0) return false;
+  let beforeIdx = open - 1;
+  while (beforeIdx >= 0 && /\s/u.test(text[beforeIdx]!)) beforeIdx -= 1;
+  if (beforeIdx < 0) return false;
+  const before = text[beforeIdx]!;
+  if (before === ">") return beforeIdx > 0 && text[beforeIdx - 1] === "=";
+  if ("=([,?&|+-*/%^~<!".includes(before)) return true;
+  if (!isIdentPart(before)) return false;
+  let start = beforeIdx;
+  while (start >= 0 && isIdentPart(text[start]!)) start -= 1;
+  const word = text.slice(start + 1, beforeIdx + 1);
+  if (word === "else" || word === "do" || word === "case" || word === "of") return false;
+  if (!precedingKeywords.has(word)) return false;
+  let beforeWord = start;
+  while (beforeWord >= 0 && /\s/u.test(text[beforeWord]!)) beforeWord -= 1;
+  return !(beforeWord >= 0 && text[beforeWord] === ":");
+};
+const trySkipRegexLiteral = (text: string, start: number): number => {
+  if (text[start] !== "/" || text[start + 1] === "/" || text[start + 1] === "*") return -1;
+  const p = previousSignificantTextIndex(text, start);
+  if (p < 0) return tryScanRegexLiteral(text, start, false);
+  const previous = text[p]!;
+  if (previous === "'" || previous === '"' || previous === "`") return -1;
+  if (previous === "!") {
+    if (isPostfixBangInText(text, p, REGEX_PRECEDING_KEYWORDS)) return -1;
+  } else if (previous === "}") {
+    if (isExpressionClosingBraceInText(text, p, REGEX_PRECEDING_KEYWORDS)) return -1;
+  } else if (previous === ")") {
+    let depth = 1;
+    let open = p - 1;
+    while (open >= 0 && depth > 0) {
+      if (text[open] === ")") depth += 1;
+      else if (text[open] === "(") depth -= 1;
+      open -= 1;
+    }
+    const beforeOpen = open >= 0 ? text.slice(Math.max(0, open - 24), open) : "";
+    if (!/\b(?:if|while|for|with|catch|switch)\s*$/u.test(beforeOpen)) return -1;
+  } else if (/[A-Za-z0-9_$)\]]/u.test(previous)) {
+    let q = p;
+    while (q >= 0 && isIdentPart(text[q]!)) q -= 1;
+    if (!REGEX_PRECEDING_KEYWORDS.has(text.slice(q + 1, p + 1))) return -1;
+  } else if (previous === "+" || previous === "-") {
+    if (text[p - 1] === previous) return -1;
   }
   return tryScanRegexLiteral(text, start, false);
 };
@@ -1477,7 +1592,8 @@ const stripJsComments = (source: string, isTsx = false): string => {
     }
     if (
       entry.kind === "ident" &&
-      (entry.value === "break" || entry.value === "continue" || entry.value === "debugger")
+      (entry.value === "break" || entry.value === "continue" || entry.value === "debugger") &&
+      isStatementKeywordPosition(entry)
     ) {
       keywordStmtActive = true;
     }
@@ -1622,8 +1738,104 @@ const stripJsComments = (source: string, isTsx = false): string => {
     return before.kind === "ident" && before.value === "else";
   };
 
-  const isDeclarationContext = (atLineStart = false): boolean => {
-    let idx = tokenHistory.length - 1;
+  const findDecoratorPrefixInHistory = (
+    endIdx: number,
+  ): { readonly beforeIdx: number; readonly firstDecoratorIdx: number } | null => {
+    if (endIdx < 0) return null;
+    let idx = endIdx;
+    let firstDecoratorIdx = -1;
+    while (idx >= 0) {
+      const tok = tokenHistory[idx]!;
+      if (tok.kind === "ident") {
+        idx -= 1;
+        continue;
+      }
+      if (tok.kind !== "punct") break;
+      if (tok.value === "." || tok.value === "?.") {
+        idx -= 1;
+        continue;
+      }
+      if (tok.value === "@") {
+        firstDecoratorIdx = idx;
+        idx -= 1;
+        continue;
+      }
+      if (tok.value === ")" || tok.value === "]") {
+        const closeVal = tok.value;
+        const openVal = closeVal === ")" ? "(" : "[";
+        let depth = 0;
+        let cursor = idx;
+        while (cursor >= 0) {
+          const t = tokenHistory[cursor]!;
+          if (t.kind === "punct") {
+            if (t.value === closeVal) depth += 1;
+            else if (t.value === openVal) {
+              depth -= 1;
+              if (depth === 0) break;
+            }
+          }
+          cursor -= 1;
+        }
+        if (cursor < 0) break;
+        idx = cursor - 1;
+        continue;
+      }
+      break;
+    }
+    if (firstDecoratorIdx < 0) return null;
+    return { beforeIdx: firstDecoratorIdx - 1, firstDecoratorIdx };
+  };
+
+  const isStatementKeywordPosition = (entry: (typeof tokenHistory)[number]): boolean => {
+    const prev = tokenHistory[tokenHistory.length - 2];
+    if (prev === undefined) return true;
+    if (prev.kind === "punct") {
+      if (prev.value === ";") return true;
+      if (prev.value === "{") return prev.braceKind === "block";
+      if (prev.value === "}") return prev.braceKind === "block" || prev.braceKind === "type";
+      if (prev.value === ":") {
+        const topKind = braceKindStack[braceKindStack.length - 1];
+        if (topKind === "expression" || topKind === "type") return false;
+        for (let k = tokenHistory.length - 3; k >= 0; k -= 1) {
+          const t = tokenHistory[k]!;
+          if (t.kind === "ident" && t.value === "case") return true;
+          if (
+            t.kind === "punct" &&
+            (t.value === ";" ||
+              t.value === ":" ||
+              t.value === "{" ||
+              t.value === "}" ||
+              t.value === "?")
+          ) {
+            break;
+          }
+        }
+        const label = tokenHistory[tokenHistory.length - 3];
+        if (label?.kind === "ident") {
+          const before = tokenHistory[tokenHistory.length - 4];
+          return (
+            before === undefined ||
+            before.line < label.line ||
+            (before.kind === "ident" && before.value === "else") ||
+            (before.kind === "punct" && [";", "{", "}", ")", ":"].includes(before.value))
+          );
+        }
+        return false;
+      }
+      return false;
+    }
+    if (entry.kind === "ident" && (prev.value === "else" || prev.value === "do")) return true;
+    if (entry.line > prev.line) {
+      const topKind = braceKindStack[braceKindStack.length - 1];
+      return (
+        topKind !== "expression" && topKind !== "type" && prev.value !== "." && prev.value !== "?."
+      );
+    }
+    return false;
+  };
+
+  const isDeclarationContext = (atLineStart = false, endIdx = tokenHistory.length - 1): boolean => {
+    let idx = endIdx;
     while (idx >= 0) {
       const tok = tokenHistory[idx]!;
       if (
@@ -1658,8 +1870,8 @@ const stripJsComments = (source: string, isTsx = false): string => {
     return true;
   };
 
-  const isExportDefaultContext = (): boolean => {
-    let idx = tokenHistory.length - 1;
+  const isExportDefaultContext = (endIdx = tokenHistory.length - 1): boolean => {
+    let idx = endIdx;
     while (idx >= 0) {
       const tok = tokenHistory[idx]!;
       if (
@@ -2099,7 +2311,9 @@ const stripJsComments = (source: string, isTsx = false): string => {
       tokenCanEndType(last) &&
       nextChar !== "|" &&
       nextChar !== "&" &&
-      nextChar !== "."
+      nextChar !== "." &&
+      nextChar !== "?" &&
+      nextChar !== ":"
     ) {
       typeAliasState = null;
       boundary = true;
@@ -2111,7 +2325,9 @@ const stripJsComments = (source: string, isTsx = false): string => {
       nextChar !== "{" &&
       nextChar !== "|" &&
       nextChar !== "&" &&
-      nextChar !== "."
+      nextChar !== "." &&
+      nextChar !== "?" &&
+      nextChar !== ":"
     ) {
       pendingFunctionBody = null;
       boundary = true;
@@ -2124,7 +2340,9 @@ const stripJsComments = (source: string, isTsx = false): string => {
       tokenCanEndType(last) &&
       nextChar !== "|" &&
       nextChar !== "&" &&
-      nextChar !== "."
+      nextChar !== "." &&
+      nextChar !== "?" &&
+      nextChar !== ":"
     ) {
       varDeclState = null;
       boundary = true;
@@ -2647,6 +2865,17 @@ const stripJsComments = (source: string, isTsx = false): string => {
                             prev.value === "&&" ||
                             prev.value === "||" ||
                             prev.value === "??" ||
+                            prev.value === "|" ||
+                            prev.value === "&" ||
+                            prev.value === "^" ||
+                            prev.value === "==" ||
+                            prev.value === "===" ||
+                            prev.value === "!=" ||
+                            prev.value === "!==" ||
+                            prev.value === "<" ||
+                            prev.value === ">" ||
+                            prev.value === "<=" ||
+                            prev.value === ">=" ||
                             prev.value === "!" ||
                             prev.value === "~" ||
                             prev.value === "+" ||
@@ -2751,10 +2980,23 @@ const stripJsComments = (source: string, isTsx = false): string => {
         pendingFunctionExportDefault = isExportDefaultContext();
       }
       if (word === "class" && !wasAfterDot && isClassKeywordAt(source, i)) {
+        const contextEnd = tokenHistory.length - 1;
+        const decoratorPrefix = findDecoratorPrefixInHistory(contextEnd);
+        const declarationContextIdx = decoratorPrefix?.beforeIdx ?? contextEnd;
+        const declarationAtLineStart =
+          decoratorPrefix === null
+            ? atLineStart
+            : decoratorPrefix.beforeIdx < 0 ||
+              tokenHistory[decoratorPrefix.beforeIdx]!.line <
+                tokenHistory[decoratorPrefix.firstDecoratorIdx]!.line;
+        const exportDefaultContext =
+          isExportDefaultContext(contextEnd) ||
+          (decoratorPrefix !== null && isExportDefaultContext(decoratorPrefix.beforeIdx));
         pendingClassContexts.push({
           kind:
-            isExportDefaultContext() ||
-            (isDeclarationContext(atLineStart) && !isAnonymousClassAheadInSource(source, i))
+            exportDefaultContext ||
+            (isDeclarationContext(declarationAtLineStart, declarationContextIdx) &&
+              !isAnonymousClassAheadInSource(source, i))
               ? "declaration"
               : "expression",
           baseBrace: braceKindStack.length,

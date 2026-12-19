@@ -2552,4 +2552,195 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  // R8: colon assertions, destructuring annotations, lexer boundaries, and TSX signatures.
+  it("closes R8 explicit-any colon, destructuring, lexer, and TSX signature gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    for (const [file, source, expected] of [
+      ["src/r8-any.ts", "const z = cond ? x as any : y;", ["1:explicit-any"]],
+      ["src/r8-any.ts", "switch (v) {\n  case x as any:\n}", ["2:explicit-any"]],
+      ["src/r8-any.ts", "const [a]: [any, any] = x;", ["1:explicit-any"]],
+      ["src/r8-any.ts", "function f([a]: [any]) {}", ["1:explicit-any"]],
+      ["src/r8-any.ts", "const [a]: { [K in keyof T]: any } = x;", ["1:explicit-any"]],
+    ] as const) {
+      expect(evaluate(file, source)).toEqual(expected);
+    }
+
+    const conditional = "type T = U extends V\n  ? X\n  : Y\n/as any/.test(s);";
+    expect(evaluate("src/r8-any.ts", conditional)).toEqual([]);
+    expect(
+      evaluate(
+        "src/r8-any.ts",
+        'type T = U extends V\n  ? X\n  : Y\n/["]/.test(s); // @ts-ignore\nconst y: any = 1;',
+      ),
+    ).toEqual(["4:banned-suppression-directive", "5:explicit-any"]);
+
+    for (const [source, expected] of [
+      ['const f = <T,>(x = "a" / (b / c), y: any) => x;', ["1:explicit-any"]],
+      ["const f = <T,>(x = a! / (b / c), y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = `a` / (b / c), y: any) => x;", ["1:explicit-any"]],
+      ["const f = <T,>(x = {} / (b / c), y: any) => x;", ["1:explicit-any"]],
+      ["let a = 1;\nconst f = <T,>(x = a++ / (b / c), y: any) => x;", ["2:explicit-any"]],
+      [
+        'const f = <T,>(x = "a" / (b / c), y: T) => x;\n// @ts-ignore\nconst y: any = 1;',
+        ["2:banned-suppression-directive", "3:explicit-any"],
+      ],
+    ] as const) {
+      expect(evaluate("src/r8-div.tsx", source)).toEqual(expected);
+    }
+
+    for (const keyword of ["return", "throw", "yield", "typeof", "void"]) {
+      const source = `const f = <T,>(x = () => { ${keyword} <Foo>)</Foo>; }, y: T) => x;\n// @ts-ignore\nconst y: any = 1;`;
+      expect(evaluate("src/r8-div.tsx", source)).toEqual([
+        "2:banned-suppression-directive",
+        "3:explicit-any",
+      ]);
+    }
+    expect(
+      evaluate(
+        "src/r8-div.tsx",
+        "const f = <T,>(x = () => { return <Foo>(</Foo>; }, y: T) => x;\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    for (const source of [
+      "interface I { <T>(x: any) }",
+      "type Obj = { <T>(...args: any[]) };",
+      "type Obj = { new <T>(x: any) };",
+    ]) {
+      expect(evaluate("src/r8-sig.tsx", source)).toEqual(["1:explicit-any"]);
+    }
+    expect(
+      evaluate(
+        "src/r8-sig.tsx",
+        "interface I {\n  <T>(x: any)\n}\n// @ts-ignore\nconst y: any = 1;",
+      ),
+    ).toEqual(["2:explicit-any", "4:banned-suppression-directive", "5:explicit-any"]);
+
+    for (const source of [
+      "type X = Foo<any, typeof obj.return>;",
+      "type X = Foo<typeof obj.return, any>;",
+      "type X = Foo<any, typeof obj.let>;",
+      "type X = Foo<typeof obj.class, any>;",
+      "type X = Foo<typeof obj.function, any>;",
+      "type X = Foo<typeof obj.export, any>;",
+      "const C = () => <Foo<typeof obj.return, any> x={1} />;",
+    ]) {
+      expect(evaluate("src/r8-reserved.tsx", source)).toEqual(["1:explicit-any"]);
+    }
+
+    for (const source of [
+      "type X = Foo<typeof Bar<any>[]>;",
+      'type X = Foo<typeof Bar<any>["x"]>;',
+      'type X = Foo<import("./x").Y<any>[]>;',
+      "interface I { x: Foo<typeof Bar<any>[]> }",
+      "const C = () => <Foo<typeof Bar<any>[]> x={1} />;",
+    ]) {
+      expect(evaluate("src/r8-generics.tsx", source)).toEqual(["1:explicit-any"]);
+    }
+  });
+
+  it("keeps existing object-literal division and lexer boundaries working", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    expect(
+      evaluate("src/r8-lexer.ts", "const obj = { break: 1 }\n/ 2 // @ts-ignore\nconst x: any = 1;"),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    expect(
+      evaluate("src/r8-lexer.ts", "const x = a == { a: 1 }\n/ 2 // @ts-ignore\nconst y: any = 1;"),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    expect(
+      evaluate(
+        "src/r8-lexer.ts",
+        ["const obj = { continue: 1, debugger: 2 }", "/ 2 // @ts-ignore", "const x: any = 1;"].join(
+          "\n",
+        ),
+      ),
+    ).toEqual(["2:banned-suppression-directive", "3:explicit-any"]);
+    expect(
+      evaluate("src/r8-lexer.ts", ["@dec class A {}", "/as any/.test(x);"].join("\n")),
+    ).toEqual([]);
+  });
+
+  it("closes R8 and P3 config binding, off-rule, and wrapper gaps", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r8-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+
+      for (const fixture of [
+        'export default () => { return { lint: { plugins: ["typescript"] } }; };',
+        'import { defineConfig } from "vite-plus";\nexport default defineConfig(() => { return { lint: { plugins: ["typescript"] } }; });',
+        'export default function () { return { lint: { plugins: ["typescript"] } }; }',
+        'export default function config() { return { lint: { plugins: ["typescript"] } }; }',
+        'import { defineConfig as dc } from "vite-plus";\nexport default dc({ lint: { plugins: ["typescript"] } });',
+        'export default vite.defineConfig({ lint: { plugins: ["typescript"] } });',
+      ]) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+
+      write(
+        'export default { lint: { plugins: ["typescript"], rules: { "offplugin/rule": "off", "zeroed/rule": 0, "arrayed/rule": ["off", { level: 1 }], "onplugin/rule": "error", "warned/rule": "warn" } } };',
+      );
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["onplugin", "typescript", "warned"]);
+
+      for (const fixture of [
+        'const myObject = { keys: (a) => { a.push("typescript"); return a; } }; const plugins = ["eslint"]; myObject.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; Object.keys = (a) => { a.push("evil"); return a; }; Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; Object.defineProperty(Object, "keys", { value: (a) => { a.push("evil"); return a; } }); Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; globalThis.Object = { keys: (a) => { a.push("evil"); return a; } }; Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"]; const { Object } = globalThis; Object.keys(plugins); export default { lint: { plugins } };',
+        'const plugins = ["eslint"];\nconst x = "a" / plugins.push("evil") / 2;\nexport default { lint: { plugins } };',
+        'const plugins = ["eslint"];\nlet a = 1;\nconst x = a++ / plugins.push("evil") / 2;\nexport default { lint: { plugins } };',
+        'const cfg = { lint: { plugins: ["eslint"], rules: { "n9code/require-suppression-reason": "error" } } };\nconst s = `${ "a" / cfg.lint.plugins.push("evil") / 2 }`;\nexport default cfg;',
+        'const defineConfig = () => ({ lint: { plugins: ["evil"] } });\nexport default defineConfig({ lint: { plugins: ["typescript"] } });',
+        'function defineConfig(x) { x.lint.plugins.push("evil"); return x; }\nconst config = { lint: { plugins: ["eslint"] } };\nexport default defineConfig(config);',
+        'const s = "defineConfig as dc";\nfunction dc(x) { x.lint.plugins.push("evil"); return x; }\nconst config = { lint: { plugins: ["eslint"] } };\nexport default dc(config);',
+      ]) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate/i,
+        );
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

@@ -1549,3 +1549,21 @@ it("closes R7 TSX generic-arrow defaults, type-angle, label, and JSX dependency 
   ]);
   expect(extractModuleSpecifiers("const s = `${`}`}`;", false)).toEqual([]);
 });
+
+// R8: helper lexer stays synchronized on division defaults, keyword JSX, and conditional-type regex.
+it("keeps R8 division, JSX-keyword, and conditional-type regex cases synchronized", () => {
+  for (const [source, isTsx] of [
+    [
+      'type T = U extends V\n  ? X\n  : Y\n/["]/.test(s); // import "./fake";\nimport "./real";',
+      false,
+    ],
+    ['const f = <T,>(x = "a" / (b / c), y: T) => x;\nimport "./real";', true],
+    ['const f = <T,>(x = () => { return <Foo>)</Foo>; }, y: T) => x;\nimport "./real";', true],
+    ['const f = <T,>(x = () => { return <Foo>(</Foo>; }, y: T) => x;\nimport "./real";', true],
+    ['const obj = { break: 1 }\n/ 2 // import "./fake";\nimport "./real";', false],
+    ['const x = a == { a: 1 }\n/ 2 // import "./fake";\nimport "./real";', false],
+    ['@dec class A {}\n/["]/.test(s); // import "./fake";\nimport "./real";', false],
+  ] as const) {
+    expect(extractModuleSpecifiers(source, isTsx)).toEqual(["./real"]);
+  }
+});
