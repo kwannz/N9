@@ -2081,3 +2081,17 @@ it("closes R19 literal for-of, spread generic arrow, bang ternary, and type-alia
     expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
   }
 });
+
+// R20: trailing-dot numeric types and contextual keyword type endpoints in typed for-of,
+// plus parenthesized/function predicate types after a multiline `is`.
+it("closes R20 typed for-of endpoints and multiline type predicates", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  for (const type of ["5.", "let", "const", "await", "yield", "var", "in"]) {
+    const source = `const f = <T,>(x = () => { for (const y: ${type} of /[/*]/.test(s)) {} }, y: string) => x;`;
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+  for (const predicate of ["(string)", "`a=b`", "() => Function"]) {
+    const source = `type X = (x: unknown) => asserts x\n is ${predicate}\n/[/*]/.test(s);\nconst bad: any = 1;`;
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+});

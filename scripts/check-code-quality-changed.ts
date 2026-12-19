@@ -226,10 +226,10 @@ const forOfTypedBindingEndsBeforeOf = (
   const endpoint = tokens[beforeOfIdx];
   if (endpoint === undefined) return false;
   const angleClose = endpoint.kind === "punct" && endpoint.value === ">";
-  const voidType = endpoint.kind === "ident" && endpoint.value === "void";
+  const identType = endpoint.kind === "ident";
   const literalType =
     endpoint.kind === "string" || endpoint.kind === "number" || endpoint.kind === "template";
-  if (!angleClose && !voidType && !literalType) return false;
+  if (!angleClose && !identType && !literalType) return false;
   let forOpenIdx = -1;
   let parenBalance = 0;
   for (let k = beforeOfIdx; k >= 0; k -= 1) {
@@ -336,7 +336,9 @@ const isForOfKeywordToken = (
   if (topParen.forOfKeywordSeen) return false;
   if (beforeOf === undefined) return false;
   const bindingEnd =
-    (beforeOf.kind === "ident" && !FOR_OF_NON_BINDING_PRECEDING_WORDS.has(beforeOf.value)) ||
+    (beforeOf.kind === "ident" &&
+      (!FOR_OF_NON_BINDING_PRECEDING_WORDS.has(beforeOf.value) ||
+        (tokens !== undefined && forOfTypedBindingEndsBeforeOf(tokens, beforeOfIdx)))) ||
     beforeOf.value === "]" ||
     beforeOf.value === "}" ||
     beforeOf.value === ")" ||
@@ -6129,27 +6131,160 @@ const typeAliasTokenEndsTypeBase = (token: TypeAliasTokenLike | undefined): bool
   );
 };
 
-const isTypePredicateIsTokenAt = (
+const TYPE_PREDICATE_PARAM_MODIFIERS = new Set([
+  "public",
+  "private",
+  "protected",
+  "readonly",
+  "override",
+  "accessor",
+  "declare",
+  "abstract",
+]);
+
+const findMatchingOpenParenIndex = (
   tokens: ReadonlyArray<TypeAliasTokenLike>,
-  idx: number,
-): boolean => {
-  const prev = tokens[idx - 1];
-  if (prev === undefined) return false;
-  if (!(prev.kind === "ident" || prev.value === ")" || prev.value === "]" || prev.value === "}")) {
-    return false;
+  closeIdx: number,
+): number => {
+  let depth = 0;
+  for (let i = closeIdx; i >= 0; i -= 1) {
+    const tok = tokens[i]!;
+    if (tok.kind !== "punct") continue;
+    if (tok.value === ")") depth += 1;
+    else if (tok.value === "(") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
   }
-  let k = idx - 2;
+  return -1;
+};
+
+const parameterSegmentBindsIdentifier = (
+  tokens: ReadonlyArray<TypeAliasTokenLike>,
+  start: number,
+  end: number,
+  name: string,
+): boolean => {
+  let i = start;
+  while (i < end) {
+    const tok = tokens[i]!;
+    if (tok.kind === "ident" && TYPE_PREDICATE_PARAM_MODIFIERS.has(tok.value)) {
+      i += 1;
+      continue;
+    }
+    if (tok.kind === "punct" && (tok.value === "..." || tok.value === "@")) {
+      i += tok.value === "@" ? 2 : 1;
+      continue;
+    }
+    break;
+  }
+  if (i >= end) return false;
+  const first = tokens[i]!;
+  if (first.kind === "ident") {
+    if (first.value !== name) return false;
+    const next = tokens[i + 1];
+    return (
+      i + 1 >= end ||
+      (next?.kind === "punct" && (next.value === ":" || next.value === "?" || next.value === "="))
+    );
+  }
+  if (first.kind === "punct" && (first.value === "{" || first.value === "[")) {
+    let depth = 0;
+    for (let k = i; k < end; k += 1) {
+      const tok = tokens[k]!;
+      if (tok.kind === "punct") {
+        if (tok.value === "{" || tok.value === "${" || tok.value === "[" || tok.value === "(") {
+          depth += 1;
+        } else if (tok.value === "}" || tok.value === "]" || tok.value === ")") {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+        continue;
+      }
+      if (depth > 0 && tok.kind === "ident" && tok.value === name) {
+        const next = tokens[k + 1];
+        if (!(next?.kind === "punct" && next.value === ":")) return true;
+      }
+    }
+  }
+  return false;
+};
+
+const typePredicateSubjectIsBound = (
+  tokens: ReadonlyArray<TypeAliasTokenLike>,
+  subjectIdx: number,
+): boolean => {
+  const subject = tokens[subjectIdx];
+  if (subject?.kind !== "ident") return false;
+  let k = subjectIdx - 1;
   if (tokens[k]?.kind === "ident" && tokens[k]!.value === "asserts") k -= 1;
   const before = tokens[k];
   if (before === undefined) return false;
-  if (before.kind === "punct" && before.value === "=>") return true;
+  if (before.kind === "punct" && before.value === "=>") {
+    const paramEnd = tokens[k - 1];
+    if (paramEnd?.kind === "punct" && paramEnd.value === ")") {
+      const openIdx = findMatchingOpenParenIndex(tokens, k - 1);
+      return openIdx >= 0 && parameterListBindsIdentifier(tokens, openIdx, k - 1, subject.value);
+    }
+    return paramEnd?.kind === "ident" && paramEnd.value === subject.value;
+  }
   if (before.kind === "punct" && before.value === ":") {
     const beforeColon = tokens[k - 1];
-    return (
-      beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
-    );
+    if (beforeColon?.kind !== "punct" || beforeColon.value !== ")") return false;
+    const openIdx = findMatchingOpenParenIndex(tokens, k - 1);
+    return openIdx >= 0 && parameterListBindsIdentifier(tokens, openIdx, k - 1, subject.value);
   }
   return false;
+};
+
+const parameterListBindsIdentifier = (
+  tokens: ReadonlyArray<TypeAliasTokenLike>,
+  openIdx: number,
+  closeIdx: number,
+  name: string,
+): boolean => {
+  let depth = 0;
+  let segmentStart = openIdx + 1;
+  for (let i = openIdx + 1; i <= closeIdx; i += 1) {
+    const tok = tokens[i];
+    if (i === closeIdx || (depth === 0 && tok?.kind === "punct" && tok.value === ",")) {
+      if (parameterSegmentBindsIdentifier(tokens, segmentStart, i, name)) return true;
+      segmentStart = i + 1;
+      continue;
+    }
+    if (tok?.kind === "punct") {
+      if (
+        tok.value === "(" ||
+        tok.value === "[" ||
+        tok.value === "{" ||
+        tok.value === "${" ||
+        tok.value === "<"
+      ) {
+        depth += 1;
+      } else if (tok.value === ")" || tok.value === "]" || tok.value === "}" || tok.value === ">") {
+        if (depth > 0) depth -= 1;
+      }
+    }
+  }
+  return false;
+};
+
+const isTypePredicateIsTokenAt = (
+  tokens: ReadonlyArray<TypeAliasTokenLike>,
+  idx: number,
+): boolean => typePredicateSubjectIsBound(tokens, idx - 1);
+
+const nextTokenStartsTypePredicateIs = (
+  tokens: ReadonlyArray<TypeAliasTokenLike>,
+  nextWord: string,
+  lastIdx = tokens.length - 1,
+): boolean => {
+  if (nextWord !== "is") return false;
+  const subject = tokens[lastIdx];
+  if (subject?.kind !== "ident") return false;
+  const asserts = tokens[lastIdx - 1];
+  if (!(asserts?.kind === "ident" && asserts.value === "asserts")) return false;
+  return typePredicateSubjectIsBound(tokens, lastIdx);
 };
 
 const isTypePredicateAssertsTokenAt = (
@@ -6161,31 +6296,6 @@ const isTypePredicateAssertsTokenAt = (
   if (prev.kind === "punct" && prev.value === "=>") return true;
   if (prev.kind === "punct" && prev.value === ":") {
     const beforeColon = tokens[idx - 2];
-    return (
-      beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
-    );
-  }
-  return false;
-};
-
-const nextTokenStartsTypePredicateIs = (
-  tokens: ReadonlyArray<TypeAliasTokenLike>,
-  nextWord: string,
-  lastIdx = tokens.length - 1,
-): boolean => {
-  if (nextWord !== "is") return false;
-  const prev = tokens[lastIdx];
-  if (prev === undefined) return false;
-  if (!(prev.kind === "ident" || prev.value === ")" || prev.value === "]" || prev.value === "}")) {
-    return false;
-  }
-  let k = lastIdx - 1;
-  if (tokens[k]?.kind === "ident" && tokens[k]!.value === "asserts") k -= 1;
-  const before = tokens[k];
-  if (before === undefined) return false;
-  if (before.kind === "punct" && before.value === "=>") return true;
-  if (before.kind === "punct" && before.value === ":") {
-    const beforeColon = tokens[k - 1];
     return (
       beforeColon?.kind === "punct" && (beforeColon.value === ")" || beforeColon.value === ">")
     );
@@ -6233,14 +6343,14 @@ const isTypePredicateTypeStartToken = (token: TypeAliasTokenLike | undefined): b
   ) {
     return true;
   }
-  return token.kind === "punct" && ["[", "{", "-"].includes(token.value);
+  return token.kind === "punct" && ["[", "{", "-", "("].includes(token.value);
 };
 
 const typePredicateIsFollowedByTypeInText = (source: string, afterIsIdx: number): boolean => {
   const nextIdx = skipJsTriviaAt(source, afterIsIdx);
   if (nextIdx >= source.length) return false;
   const ch = charAtCodePoint(source, nextIdx);
-  if (ch === "(") return false;
+  if (ch === "(") return true;
   if (ch === "-") {
     const afterMinus = skipJsTriviaAt(source, nextIdx + 1);
     return afterMinus < source.length && /[0-9]/u.test(source[afterMinus]!);
@@ -6248,25 +6358,98 @@ const typePredicateIsFollowedByTypeInText = (source: string, afterIsIdx: number)
   if (ch === "'" || ch === '"') return true;
   if (ch === "`") {
     const end = skipQuotedAt(source, nextIdx, true);
-    return !/[=(]|\+\+|--/u.test(source.slice(nextIdx, end));
+    const raw = source.slice(nextIdx, end);
+    return end > nextIdx && raw.endsWith("`") && !raw.includes("${") && !raw.includes("\\");
   }
   if (ch === "[" || ch === "{") return nextIdx > afterIsIdx;
   const cp = charAtCodePoint(source, nextIdx);
   return isIdentStart(cp) || /[0-9]/u.test(cp);
 };
 
+const TYPE_PREDICATE_PREFIX_IDENTS = new Set([
+  "keyof",
+  "typeof",
+  "infer",
+  "readonly",
+  "unique",
+  "extends",
+  "is",
+  "asserts",
+  "in",
+  "as",
+  "satisfies",
+]);
+
+const isTypePredicateParenTypeStart = (
+  tokens: ReadonlyArray<CodeToken>,
+  openIdx: number,
+): boolean => {
+  const closeIdx = findMatchingCloseToken(tokens, openIdx);
+  if (closeIdx < 0) return false;
+  if (closeIdx === openIdx + 1) {
+    const after = tokens[closeIdx + 1];
+    return after?.kind === "punct" && after.value === "=>";
+  }
+  let depth = 0;
+  let hasTopLevelComma = false;
+  const segments: Array<{ readonly start: number; readonly end: number }> = [];
+  let segmentStart = openIdx + 1;
+  for (let i = openIdx + 1; i < closeIdx; i += 1) {
+    const tok = tokens[i]!;
+    if (tok.kind !== "punct") continue;
+    const v = tok.value;
+    if (v === "(" || v === "[" || v === "{" || v === "${" || v === "<") depth += 1;
+    else if (v === ")" || v === "]" || v === "}" || v === ">") {
+      if (depth > 0) depth -= 1;
+    } else if (depth === 0 && v === ",") {
+      hasTopLevelComma = true;
+      segments.push({ start: segmentStart, end: i });
+      segmentStart = i + 1;
+    }
+  }
+  if (!hasTopLevelComma) return true;
+  const after = tokens[closeIdx + 1];
+  if (after?.kind !== "punct" || after.value !== "=>") return false;
+  segments.push({ start: segmentStart, end: closeIdx });
+  for (const segment of segments) {
+    if (segment.start >= segment.end) return false;
+    const first = tokens[segment.start]!;
+    if (
+      first.kind === "punct" &&
+      (first.value === "{" || first.value === "[" || first.value === "...")
+    ) {
+      continue;
+    }
+    if (first.kind !== "ident") return false;
+    const next = tokens[segment.start + 1];
+    if (segment.start + 1 < segment.end) {
+      if (!(
+        next?.kind === "punct" &&
+        (next.value === ":" || next.value === "?" || next.value === "=")
+      )) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
 const isPlausibleTypePredicateContinuationTokens = (
   tokens: ReadonlyArray<CodeToken>,
   isIdx: number,
 ): boolean => {
-  if (!nextTokenStartsTypePredicateIs(tokens, "is", isIdx - 1)) return false;
+  const subjectIdx = isIdx - 1;
+  const subject = tokens[subjectIdx];
+  if (subject?.kind !== "ident") return false;
+  if (!typePredicateSubjectIsBound(tokens, subjectIdx)) return false;
+  if (tokens[isIdx]!.logicalLine > subject.logicalLine) {
+    const asserts = tokens[subjectIdx - 1];
+    if (!(asserts?.kind === "ident" && asserts.value === "asserts")) return false;
+  }
   const first = tokens[isIdx + 1];
   if (first === undefined || !isTypePredicateTypeStartToken(first)) return false;
   if (first.kind === "punct" && first.value === "-") {
     if (tokens[isIdx + 2]?.kind !== "number") return false;
-  }
-  if (first.kind === "template" && /[=(]|\+\+|--/u.test(first.raw ?? "")) {
-    return false;
   }
   let paren = 0;
   let bracket = 0;
@@ -6289,7 +6472,13 @@ const isPlausibleTypePredicateContinuationTokens = (
     }
     if (tok.kind === "punct") {
       const v = tok.value;
+      if (v === "?.") return false;
       if (v === "(") {
+        if (k === isIdx + 1) {
+          if (!isTypePredicateParenTypeStart(tokens, k)) return false;
+          paren += 1;
+          continue;
+        }
         if (
           (prev.kind === "ident" &&
             !["import", "new", "typeof", "keyof", "infer", "asserts"].includes(prev.value)) ||
@@ -6358,14 +6547,19 @@ const isPlausibleTypePredicateContinuationTokens = (
       }
     } else if (tok.kind === "regex") {
       return false;
+    } else if (tok.kind === "template") {
+      if (k > isIdx + 1) {
+        const allowed =
+          (prev.kind === "ident" && TYPE_PREDICATE_PREFIX_IDENTS.has(prev.value)) ||
+          (prev.kind === "punct" && ![")", "]", "}", ">"].includes(prev.value));
+        if (!allowed) return false;
+      }
     } else if (
       tok.kind === "ident" &&
       ["delete", "await", "yield", "return", "throw", "function", "class"].includes(tok.value)
     ) {
       const next = tokens[k + 1];
       if (!next || !["?", ":", "(", "["].includes(next.value)) return false;
-    } else if (tok.kind === "template" && /[=(]|\+\+|--/u.test(tok.raw ?? "")) {
-      return false;
     }
   }
   return true;
@@ -6454,6 +6648,9 @@ const findInterfaceBodyBraceTokenIndex = (
   return tokens[p]?.kind === "punct" && tokens[p]!.value === "{" ? p : -1;
 };
 
+const isMemberAccessDot = (token: CodeToken | undefined): boolean =>
+  token?.kind === "punct" && (token.value === "." || token.value === "?.");
+
 const isFunctionParamsHeaderBeforeParen = (
   tokens: ReadonlyArray<CodeToken>,
   openIdx: number,
@@ -6471,7 +6668,9 @@ const isFunctionParamsHeaderBeforeParen = (
     if (angleDepth !== 0) return false;
   }
   const nameTok = tokens[p];
-  if (nameTok?.kind === "ident" && nameTok.value === "function") return true;
+  if (nameTok?.kind === "ident" && nameTok.value === "function") {
+    return !isMemberAccessDot(tokens[p - 1]);
+  }
   if (nameTok?.kind === "ident") p -= 1;
   if (tokens[p]?.value === "*") p -= 1;
   return tokens[p]?.kind === "ident" && tokens[p]!.value === "function";
@@ -6482,10 +6681,10 @@ const isCallLikeParenBefore = (tokens: ReadonlyArray<CodeToken>, openIdx: number
   const before = tokens[openIdx - 1];
   if (before === undefined) return false;
   if (before.kind === "ident") {
-    if (before.value === "function" || before.value === "async") return false;
-    if (NON_MEMBER_ACCESS_KEYWORDS.has(before.value)) return false;
     const prev = tokens[openIdx - 2];
     if (prev?.kind === "punct" && (prev.value === "." || prev.value === "?.")) return true;
+    if (before.value === "function" || before.value === "async") return false;
+    if (NON_MEMBER_ACCESS_KEYWORDS.has(before.value)) return false;
     if (prev?.kind === "ident" && prev.value === "function") return false;
     if (
       prev?.kind === "punct" &&
@@ -6508,12 +6707,34 @@ const isCallLikeParenBefore = (tokens: ReadonlyArray<CodeToken>, openIdx: number
     if (angleDepth !== 0) return false;
     const beforeAngle = tokens[p];
     if (beforeAngle?.kind === "ident") {
-      if (beforeAngle.value === "function" || beforeAngle.value === "async") return false;
+      if (isMemberAccessDot(tokens[p - 1])) return true;
+      if (
+        [
+          "function",
+          "async",
+          "return",
+          "await",
+          "yield",
+          "throw",
+          "void",
+          "typeof",
+          "delete",
+        ].includes(beforeAngle.value)
+      ) {
+        return false;
+      }
       if (tokens[p - 1]?.kind === "ident" && tokens[p - 1]!.value === "function") return false;
+      return true;
+    }
+    if (
+      beforeAngle?.kind === "punct" &&
+      (beforeAngle.value === "." || beforeAngle.value === "?.")
+    ) {
       return true;
     }
     return false;
   }
+  if (before.kind === "punct" && [")", "]", "?.", "!"].includes(before.value)) return true;
   return false;
 };
 
@@ -6570,7 +6791,14 @@ const colonStartsArrowReturnType = (
         continue;
       }
       if (angle !== 0) continue;
-      if (tok.value === "=>") return sawTypeToken;
+      if (tok.value === "=>") {
+        if (!sawTypeToken) return false;
+        if (tokens[i - 1]?.kind === "punct" && tokens[i - 1]!.value === ")") {
+          sawTypeToken = false;
+          continue;
+        }
+        return true;
+      }
       if (tok.value === ";" || tok.value === "," || tok.value === "=") {
         return false;
       }
@@ -6581,6 +6809,63 @@ const colonStartsArrowReturnType = (
   return false;
 };
 
+const MEMBER_DECLARATION_PREFIX_KEYWORDS = new Set([
+  "public",
+  "private",
+  "protected",
+  "static",
+  "readonly",
+  "override",
+  "abstract",
+  "async",
+  "get",
+  "set",
+  "accessor",
+  "declare",
+]);
+
+const isMethodDeclarationParamsHeader = (
+  tokens: ReadonlyArray<CodeToken>,
+  openIdx: number,
+): boolean => {
+  let p = openIdx - 1;
+  if (tokens[p]?.value === "?") p -= 1;
+  if (tokens[p]?.value === ">") {
+    let angleDepth = 1;
+    p -= 1;
+    while (p >= 0 && angleDepth > 0) {
+      if (tokens[p]?.value === ">") angleDepth += 1;
+      else if (tokens[p]?.value === "<") angleDepth -= 1;
+      p -= 1;
+    }
+    if (angleDepth !== 0) return false;
+  }
+  const nameTok = tokens[p];
+  if (!nameTok || !(nameTok.kind === "ident" || nameTok.value === "]")) return false;
+  p -= 1;
+  while (p >= 0) {
+    const t = tokens[p]!;
+    if (t.kind === "ident" && MEMBER_DECLARATION_PREFIX_KEYWORDS.has(t.value)) {
+      p -= 1;
+      continue;
+    }
+    if (t.kind === "punct" && t.value === "*") {
+      p -= 1;
+      continue;
+    }
+    break;
+  }
+  const before = p >= 0 ? tokens[p] : undefined;
+  if (!before || before.kind !== "punct" || !["{", "}", ";", ","].includes(before.value)) {
+    return false;
+  }
+  const enclosing = findEnclosingGroupOpen(tokens, openIdx);
+  if (enclosing < 0) return false;
+  const enclosingTok = tokens[enclosing];
+  if (enclosingTok?.kind !== "punct" || enclosingTok.value !== "{") return false;
+  return isInterfaceOrClassBodyBrace(tokens, enclosing);
+};
+
 const isParameterListParenToken = (tokens: ReadonlyArray<CodeToken>, openIdx: number): boolean => {
   const before = tokens[openIdx - 1];
   if (before?.kind === "ident" && ["if", "while", "for", "with", "switch"].includes(before.value)) {
@@ -6589,18 +6874,37 @@ const isParameterListParenToken = (tokens: ReadonlyArray<CodeToken>, openIdx: nu
   const closeIdx = findMatchingCloseToken(tokens, openIdx);
   if (closeIdx < 0) return false;
   const after = tokens[closeIdx + 1];
-  if (!(
-    after?.kind === "punct" &&
-    (after.value === "=>" || after.value === "{" || after.value === ":")
-  )) {
-    return false;
+  if (after?.kind !== "punct") return false;
+  if (after.value === ";") {
+    return (
+      isFunctionParamsHeaderBeforeParen(tokens, openIdx) ||
+      isMethodDeclarationParamsHeader(tokens, openIdx)
+    );
   }
+  if (!["=>", "{", ":"].includes(after.value)) return false;
   if (after.value !== ":") return true;
   const colonIdx = closeIdx + 1;
+  if (isCaseLabelColon(tokens, colonIdx) || isLabelColonTokens(tokens, colonIdx)) return false;
   if (findTernaryQuestionForColon(tokens, colonIdx) < 0) return true;
   if (isFunctionParamsHeaderBeforeParen(tokens, openIdx)) return true;
   if (isCallLikeParenBefore(tokens, openIdx)) return false;
   return colonStartsArrowReturnType(tokens, colonIdx);
+};
+
+const isForOfBindingPatternOpenToken = (
+  tokens: ReadonlyArray<CodeToken>,
+  openIdx: number,
+): boolean => {
+  const enclosing = findEnclosingGroupOpen(tokens, openIdx);
+  if (enclosing < 0 || tokens[enclosing]?.value !== "(") return false;
+  const beforeParen = tokens[enclosing - 1];
+  if (beforeParen?.kind === "ident" && beforeParen.value === "for") return true;
+  return (
+    beforeParen?.kind === "ident" &&
+    beforeParen.value === "await" &&
+    tokens[enclosing - 2]?.kind === "ident" &&
+    tokens[enclosing - 2]!.value === "for"
+  );
 };
 
 const isDestructuringPatternOpenToken = (
@@ -6627,6 +6931,13 @@ const isDestructuringPatternOpenToken = (
   }
   const closeIdx = findMatchingCloseToken(tokens, openIdx);
   const after = closeIdx >= 0 ? tokens[closeIdx + 1] : undefined;
+  if (
+    after?.kind === "ident" &&
+    after.value === "of" &&
+    isForOfBindingPatternOpenToken(tokens, openIdx)
+  ) {
+    return true;
+  }
   if (after?.kind === "punct" && after.value === "=") return true;
   if (
     prev?.kind === "punct" &&
@@ -6717,7 +7028,9 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
                 (cur.kind === "ident" &&
                   cur.value === "is" &&
                   isPlausibleTypePredicateContinuationTokens(tokens, q))
-              : isTypeAliasSameLineContinuation(cur);
+              : cur.kind === "ident" && cur.value === "is"
+                ? isPlausibleTypePredicateContinuationTokens(tokens, q)
+                : isTypeAliasSameLineContinuation(cur);
             if (
               !continuation &&
               !(cur.kind === "punct" && [")", "]", "}", ">"].includes(cur.value))
@@ -7801,6 +8114,63 @@ const hasExtendsBeforeQuestionMark = (tokens: ReadonlyArray<CodeToken>, qIdx: nu
   return false;
 };
 
+const isOptionalMemberQuestionMark = (
+  tokens: ReadonlyArray<ClassifiableToken>,
+  qIdx: number,
+): boolean => {
+  const q = tokens[qIdx];
+  if (q?.kind !== "punct" || q.value !== "?") return false;
+  const next = tokens[qIdx + 1];
+  if (next?.kind !== "punct" || (next.value !== "<" && next.value !== "(")) return false;
+  const name = tokens[qIdx - 1];
+  if (name?.kind !== "ident") return false;
+  let p = qIdx - 2;
+  while (p >= 0) {
+    const t = tokens[p]!;
+    if (t.kind === "ident" && MEMBER_DECLARATION_PREFIX_KEYWORDS.has(t.value)) {
+      p -= 1;
+      continue;
+    }
+    if (t.kind === "punct" && t.value === "*") {
+      p -= 1;
+      continue;
+    }
+    break;
+  }
+  const before = p >= 0 ? tokens[p] : undefined;
+  if (!before || before.kind !== "punct" || !["{", ";", "}", ","].includes(before.value)) {
+    return false;
+  }
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let enclosing = -1;
+  for (let i = qIdx - 1; i >= 0; i -= 1) {
+    const t = tokens[i]!;
+    if (t.kind !== "punct") continue;
+    if (t.value === ")") parenDepth += 1;
+    else if (t.value === "(") {
+      if (parenDepth === 0) return false;
+      parenDepth -= 1;
+    } else if (t.value === "]") bracketDepth += 1;
+    else if (t.value === "[") {
+      if (bracketDepth === 0) return false;
+      bracketDepth -= 1;
+    } else if (t.value === "}") braceDepth += 1;
+    else if (t.value === "{" || t.value === "${") {
+      if (braceDepth === 0) {
+        enclosing = i;
+        break;
+      }
+      braceDepth -= 1;
+    }
+  }
+  if (enclosing < 0) return false;
+  const enclosingTok = tokens[enclosing];
+  if (enclosingTok?.kind !== "punct" || enclosingTok.value !== "{") return false;
+  return enclosingTok.braceKind === "type" || isInterfaceOrClassBodyBrace(tokens, enclosing);
+};
+
 const findTernaryQuestionForColon = (
   tokens: ReadonlyArray<ClassifiableToken>,
   colonIdx: number,
@@ -7834,8 +8204,10 @@ const findTernaryQuestionForColon = (
       } else if (tok.value === ":") {
         if (angleDepth === 0) nestedColons += 1;
       } else if (tok.value === "?") {
+        if (angleDepth !== 0) continue;
         if (i === colonIdx - 1) continue;
         if (tokens[i + 1]?.value === ":") continue;
+        if (isOptionalMemberQuestionMark(tokens, i)) continue;
         if (nestedColons > 0) {
           nestedColons -= 1;
         } else {
@@ -7950,7 +8322,7 @@ const isImportOrExportClauseBrace = (
 };
 
 const isInterfaceOrClassBodyBrace = (
-  tokens: ReadonlyArray<CodeToken>,
+  tokens: ReadonlyArray<ClassifiableToken>,
   braceIdx: number,
 ): boolean => {
   let parenDepth = 0;

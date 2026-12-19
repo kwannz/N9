@@ -1332,7 +1332,7 @@ const isTypePredicateTypeStartInText = (text: string, afterIsIdx: number): boole
   const nextIdx = skipJsTriviaAt(text, afterIsIdx);
   if (nextIdx >= text.length) return false;
   const ch = charAtCodePoint(text, nextIdx);
-  if (ch === "(") return false;
+  if (ch === "(") return true;
   if (ch === "-") {
     const afterMinus = skipJsTriviaAt(text, nextIdx + 1);
     return afterMinus < text.length && /[0-9]/u.test(text[afterMinus]!);
@@ -1340,7 +1340,8 @@ const isTypePredicateTypeStartInText = (text: string, afterIsIdx: number): boole
   if (ch === "'" || ch === '"') return true;
   if (ch === "`") {
     const end = skipTemplateLiteralAt(text, nextIdx, true);
-    return !/[=(]|\+\+|--/u.test(text.slice(nextIdx, end));
+    const raw = text.slice(nextIdx, end);
+    return end > nextIdx && raw.endsWith("`") && !raw.includes("${") && !raw.includes("\\");
   }
   if (ch === "[" || ch === "{") return nextIdx > afterIsIdx;
   return isIdentStart(ch) || /[0-9]/u.test(ch);
@@ -2083,7 +2084,8 @@ const collectRealComments = (text: string, isTsx = false): RealCommentScan => {
       return false;
     }
     let k = lastIdx - 1;
-    if (tokenHistory[k]?.kind === "ident" && tokenHistory[k]!.value === "asserts") k -= 1;
+    if (!(tokenHistory[k]?.kind === "ident" && tokenHistory[k]!.value === "asserts")) return false;
+    k -= 1;
     const before = tokenHistory[k];
     if (before === undefined) return false;
     if (before.kind === "punct" && before.value === "=>") return true;
@@ -3727,6 +3729,12 @@ const isForOfLiteralTypedEndpointInText = (text: string, idx: number, isTsx = fa
   if (ch === "'" || ch === '"' || ch === "`") {
     return skipQuotedBackwardInText(text, idx, isTsx) >= 0;
   }
+  if (ch === ".") {
+    let p = idx - 1;
+    if (p < 0 || !/[0-9_]/u.test(text[p]!)) return false;
+    while (p >= 0 && /[0-9_]/u.test(text[p]!)) p -= 1;
+    return p < 0 || !isIdentifierTextChar(text[p]!);
+  }
   if (isIdentifierTextChar(ch)) {
     const info = readWordEndingAtInText(text, idx);
     return info !== null && /^[0-9]/u.test(info.word);
@@ -3739,6 +3747,12 @@ const isForOfBindingEndInText = (text: string, idx: number, isTsx = false): bool
   const ch = charBeforeCodePoint(text, idx);
   if (ch === "'" || ch === '"' || ch === "`") {
     return skipQuotedBackwardInText(text, idx, isTsx) >= 0;
+  }
+  if (ch === ".") {
+    let p = idx - 1;
+    if (p < 0 || !/[0-9_]/u.test(text[p]!)) return false;
+    while (p >= 0 && /[0-9_]/u.test(text[p]!)) p -= 1;
+    return p < 0 || !isIdentifierTextChar(text[p]!);
   }
   if (isIdentifierTextChar(ch)) {
     const info = readWordEndingAtInText(text, idx);
@@ -3782,7 +3796,7 @@ const forOfTypedBindingEndsAtInText = (
     if (isIdentStart(ch)) {
       const info = readWordAtPos(p);
       if (info.end > endIdx + 1) return false;
-      if (info.end - 1 === endIdx && info.word !== "void") return false;
+      if (info.end - 1 === endIdx && !sawColon && info.word !== "void") return false;
       p = info.end;
       continue;
     }
@@ -3910,15 +3924,24 @@ const isForOfKeywordInText = (text: string, ofStartIdx: number, isTsx = false): 
   const beforeOfIdx = previousSignificantTextIndex(text, ofStartIdx, isTsx);
   if (beforeOfIdx < 0) return false;
   const beforeOf = charBeforeCodePoint(text, beforeOfIdx);
-  if (beforeOf === "." || beforeOf === "?" || beforeOf === "#") return false;
-  if (!isForOfBindingEndInText(text, beforeOfIdx, isTsx)) return false;
+  const literalTypedEndpoint = isForOfLiteralTypedEndpointInText(text, beforeOfIdx, isTsx);
+  if (beforeOf === "?" || beforeOf === "#") return false;
+  if (beforeOf === "." && !literalTypedEndpoint) return false;
   const beforeOfWord = isIdentifierTextChar(beforeOf)
     ? readWordEndingAtInText(text, beforeOfIdx)?.word
     : undefined;
+  const excludedWord =
+    beforeOfWord !== undefined && FOR_OF_EXCLUDED_PRECEDING_WORDS.has(beforeOfWord);
+  const bindingEnd =
+    literalTypedEndpoint ||
+    beforeOfWord !== undefined ||
+    beforeOf === "]" ||
+    beforeOf === "}" ||
+    beforeOf === ")" ||
+    beforeOf === ">";
+  if (!bindingEnd) return false;
   const needsTypedValidation =
-    beforeOf === ">" ||
-    beforeOfWord === "void" ||
-    isForOfLiteralTypedEndpointInText(text, beforeOfIdx, isTsx);
+    literalTypedEndpoint || beforeOf === ">" || beforeOfWord === "void" || excludedWord;
   let p = ofStartIdx - 1;
   let parenDepth = 0;
   let bracketDepth = 0;
@@ -4251,8 +4274,8 @@ const forOfTypedBindingEndsBeforeOf = (
   if (endpoint === undefined) return false;
   if (!isForOfLiteralTypeToken(endpoint)) {
     const angleClose = endpoint.kind === "punct" && endpoint.value === ">";
-    const voidType = endpoint.kind === "ident" && endpoint.value === "void";
-    if (!angleClose && !voidType) return false;
+    const identType = endpoint.kind === "ident";
+    if (!angleClose && !identType) return false;
   }
   let forOpenIdx = -1;
   let parenBalance = 0;
@@ -4361,7 +4384,7 @@ const isForOfBindingEndToken = (
   if (beforeOf.kind === "ident") {
     if (/^[0-9]/u.test(beforeOf.value)) return forOfTypedBindingEndsBeforeOf(tokens, beforeOfIdx);
     if (!FOR_OF_NON_BINDING_PRECEDING_WORDS.has(beforeOf.value)) return true;
-    return beforeOf.value === "void" && forOfTypedBindingEndsBeforeOf(tokens, beforeOfIdx);
+    return forOfTypedBindingEndsBeforeOf(tokens, beforeOfIdx);
   }
   if (
     beforeOf.kind === "string" ||
@@ -4594,7 +4617,8 @@ const stripJsComments = (source: string, isTsx = false): string => {
       return false;
     }
     let k = lastIdx - 1;
-    if (tokenHistory[k]?.kind === "ident" && tokenHistory[k]!.value === "asserts") k -= 1;
+    if (!(tokenHistory[k]?.kind === "ident" && tokenHistory[k]!.value === "asserts")) return false;
+    k -= 1;
     const before = tokenHistory[k];
     if (before === undefined) return false;
     if (before.kind === "punct" && before.value === "=>") return true;
