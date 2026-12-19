@@ -1819,3 +1819,28 @@ it("closes R12 for-of comment/of, line-comment char-class, and JSX close-tag gap
     extractModuleSpecifiers("for (const y /* ) */ of /)/.test(s)) {}" + importTail, false),
   ).toEqual(["./real"]);
 });
+
+// R13: cross-line for-of header continuation, nested templates, line continuations, and block-comment raw-open poisoning.
+it("closes R13 cross-line for-of, nested template, continuation, and block-comment gaps", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  for (const source of [
+    "const f = <T,>(x = function () { for (const y\n of /[//]/.test(s)) {} } / (b / c), y: any) => x;",
+    "const f = <T,>(x = class { m() { for (const y\n of /[//]/.test(s)) {} } } / (b / c), y: any) => x;",
+    "const f = <T,>(x = { m() { for (const y\n of /[//]/.test(s)) {} } } / (b / c), y: any) => x;",
+    "const f = <T,>(x = () => { for (\n  const y of /[//]/.test(s)) {} }, y: any) => x;",
+    "const f = <T,>(x = () => { for (const y of { x: 1 } / (a / b)) {} }, y: any) => x;",
+    "const f = <T,>(x = () => { for (const [a = `x ${`)`} z`] of /)/.test(s)) {} }, y: any) => x;",
+    "const f = <T,>(x = () => { for (const [a = `x ${`(`} z`] of /)/.test(s)) {} }, y: any) => x;",
+    "const f = <T,>(x = () => { for (const [a = `x ${`{`} z`] of /)/.test(s)) {} }, y: any) => x;",
+    'const f = <T,>(x = () => { for (const [a = `x ${"`"} z`] of /)/.test(s)) {} }, y: any) => x;',
+    "const f = <T,>(x = () => { for (const [a = `x\n`] // )\n of /)/.test(s)) {} }, y: any) => x;",
+    'const f = <T,>(x = () => { for (const [a = "x\\\n)"] of /)/.test(s)) {} }, y: any) => x;',
+    'const s = "/*";\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;',
+    "const s = `/*`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+    "const r = /[/*]/;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+    "// /*\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+    'const f = <T,>(x = () => { for (const [a = "/*"] /* ) */ of /)/.test(s)) {} }, y: any) => x;',
+  ] as const) {
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+});

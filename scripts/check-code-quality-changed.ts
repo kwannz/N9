@@ -5430,6 +5430,99 @@ const resolveConfigObjectExpression = (
   return expr;
 };
 
+const FORBIDDEN_CONFIG_IDENTIFIERS = new Set([
+  "Function",
+  "eval",
+  "constructor",
+  "__proto__",
+  "prototype",
+  "getOwnPropertyDescriptor",
+]);
+
+const sourceHasForbiddenConfigSyntax = (source: string): boolean => {
+  const scanRange = (rangeStart: number, rangeEnd: number): boolean => {
+    let i = rangeStart;
+    let canStartRegex = true;
+    while (i < rangeEnd) {
+      const ch = source[i]!;
+      if (isLineTerminator(ch) || /\s/u.test(ch)) {
+        i += 1;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        i = Math.min(skipSimpleQuotedAt(source, i), rangeEnd);
+        canStartRegex = false;
+        continue;
+      }
+      if (ch === "`") {
+        i += 1;
+        while (i < rangeEnd) {
+          const c = source[i]!;
+          if (c === "\\") {
+            i += 2;
+            continue;
+          }
+          if (c === "`") {
+            i += 1;
+            break;
+          }
+          if (c === "$" && source[i + 1] === "{") {
+            const afterClose = skipBalancedBracesSource(source, i + 1);
+            const closeIdx = Math.min(afterClose - 1, rangeEnd);
+            if (closeIdx > i + 1 && scanRange(i + 2, closeIdx)) return true;
+            i = Math.min(afterClose, rangeEnd);
+            continue;
+          }
+          i += 1;
+        }
+        canStartRegex = false;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "/") {
+        i += 2;
+        while (i < rangeEnd && !isLineTerminator(source[i]!)) i += 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        const closeComment = source.indexOf("*/", i + 2);
+        if (closeComment < 0 || closeComment + 2 > rangeEnd) return false;
+        i = closeComment + 2;
+        continue;
+      }
+      if (ch === "\\" && source[i + 1] === "u") return true;
+      if (ch === "/" && canStartRegex) {
+        const regexEnd = tryScanRegexLiteral(source, i);
+        if (regexEnd > 0) {
+          i = Math.min(regexEnd, rangeEnd);
+          canStartRegex = false;
+          continue;
+        }
+      }
+      if (isIdentStart(charAtCodePoint(source, i))) {
+        const wordStart = i;
+        i += charAtCodePoint(source, i).length;
+        while (i < rangeEnd) {
+          const cp = charAtCodePoint(source, i);
+          if (!isIdentPart(cp)) break;
+          i += cp.length;
+        }
+        const word = source.slice(wordStart, i);
+        if (FORBIDDEN_CONFIG_IDENTIFIERS.has(word)) return true;
+        canStartRegex = REGEX_PRECEDING_WORDS.has(word) || word === "of";
+        continue;
+      }
+      if ((ch === "+" || ch === "-") && source[i + 1] === ch) {
+        i += 2;
+        canStartRegex = false;
+        continue;
+      }
+      canStartRegex = "([{,;:?=!&|+-*%^~<>=".includes(ch);
+      i += 1;
+    }
+    return false;
+  };
+  return scanRange(0, source.length);
+};
 export function deriveQualityConfig(root: string): DerivedQualityConfig {
   const configSources: Array<string> = [];
   const activePlugins = new Set<string>();
@@ -5455,6 +5548,11 @@ export function deriveQualityConfig(root: string): DerivedQualityConfig {
     );
   }
 
+  if (sourceHasForbiddenConfigSyntax(source)) {
+    throw new Error(
+      "check:code-quality:changed: vite.config.ts contains dynamic, escaped, or builtin-prototype code constructs; refusing to fail open.",
+    );
+  }
   configSources.push("vite.config.ts");
   const cleaned = stripJsCommentsPreservingStrings(source);
   const exportExpr = extractExportDefaultExpression(cleaned);
