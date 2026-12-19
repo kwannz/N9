@@ -6,7 +6,14 @@ import { describe, expect, it } from "@effect/vitest";
 import { symlinksSupported } from "@n9tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
 
-import { canonicalizeExistingLocalPath, isRealPathWithinRoot } from "./ThreadAccessPolicyPort.ts";
+import {
+  appendMissingSuffix,
+  canonicalizeExistingLocalPath,
+  isRealPathWithinRoot,
+  joinPhysical,
+  normalizePhysicalRoot,
+  resolveExistingLocalPath,
+} from "./ThreadAccessPolicyPort.ts";
 
 describe("ThreadAccessPolicyPort isRealPathWithinRoot network guard", () => {
   it("rejects UNC and network paths before touching the filesystem", () => {
@@ -44,13 +51,13 @@ describe("ThreadAccessPolicyPort isRealPathWithinRoot network guard", () => {
         const file = NodePath.join(allowed, "ok.png");
         NodeFS.writeFileSync(file, "");
         const forwardLink = NodePath.join(allowed, "forward.png");
-        NodeFS.symlinkSync("//attacker/share/leak.png", forwardLink);
+        NodeFS.symlinkSync("//attacker/share/leak.png", forwardLink, "file");
         const backslashLink = NodePath.join(allowed, "backslash.png");
-        NodeFS.symlinkSync("\\\\attacker\\share\\leak.png", backslashLink);
+        NodeFS.symlinkSync("\\\\attacker\\share\\leak.png", backslashLink, "file");
         const mixedLink = NodePath.join(allowed, "mixed.png");
-        NodeFS.symlinkSync("/\\attacker/share/leak.png", mixedLink);
+        NodeFS.symlinkSync("/\\attacker/share/leak.png", mixedLink, "file");
         const rootLink = NodePath.join(allowed, "root-link");
-        NodeFS.symlinkSync("//attacker/share/root", rootLink);
+        NodeFS.symlinkSync("//attacker/share/root", rootLink, "file");
         const realpathNative = vi.spyOn(NodeFS.realpathSync, "native");
         try {
           expect(isRealPathWithinRoot(forwardLink, allowed)).toBe(false);
@@ -106,9 +113,9 @@ describe("ThreadAccessPolicyPort isRealPathWithinRoot network guard", () => {
         NodeFS.writeFileSync(target, "");
         const expectedTarget = NodeFS.realpathSync(target);
         const forwardLink = NodePath.join(allowed, "forward.png");
-        NodeFS.symlinkSync("//attacker/share/leak.png", forwardLink);
+        NodeFS.symlinkSync("//attacker/share/leak.png", forwardLink, "file");
         const backslashLink = NodePath.join(allowed, "backslash.png");
-        NodeFS.symlinkSync("\\\\attacker\\share\\leak.png", backslashLink);
+        NodeFS.symlinkSync("\\\\attacker\\share\\leak.png", backslashLink, "file");
         const realpathNative = vi.spyOn(NodeFS.realpathSync, "native");
         try {
           expect(canonicalizeExistingLocalPath(forwardLink)).toBe(null);
@@ -119,6 +126,101 @@ describe("ThreadAccessPolicyPort isRealPathWithinRoot network guard", () => {
         } finally {
           realpathNative.mockRestore();
         }
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe("ThreadAccessPolicyPort physical path resolution", () => {
+  it("only treats backslash as a separator for Windows paths", () => {
+    expect(normalizePhysicalRoot("/", "\\")).toBe("\\");
+    expect(joinPhysical("/", "attacker", "\\")).toBe("\\attacker");
+    expect(joinPhysical("\\", "attacker", "\\")).toBe("\\attacker");
+    expect(joinPhysical("/", "attacker", "\\")).not.toContain("/\\attacker");
+    expect(joinPhysical("/root/evil\\", "secret", "/")).toBe("/root/evil\\/secret");
+    expect(appendMissingSuffix("/root", "\\evil", "/")).toBe("/root/\\evil");
+    expect(appendMissingSuffix("/root", "/evil\\/ok.txt", "/")).toBe("/root/evil\\/ok.txt");
+    expect(appendMissingSuffix("C:\\root", "\\tail", "\\")).toBe("C:\\root\\tail");
+  });
+
+  it.skipIf(!symlinksSupported || NodePath.sep !== "/")(
+    "treats a trailing backslash directory name on POSIX as a literal filename",
+    () => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-backslash-dir-"));
+      try {
+        const root = NodePath.join(directory, "root");
+        const backslashDir = NodePath.join(root, "evil\\");
+        const outside = NodePath.join(directory, "outside");
+        NodeFS.mkdirSync(backslashDir, { recursive: true });
+        NodeFS.mkdirSync(outside);
+        const outsideTarget = NodePath.join(outside, "secret.txt");
+        NodeFS.writeFileSync(outsideTarget, "secret");
+        const realOutsideTarget = NodeFS.realpathSync(outsideTarget);
+        const secretLink = NodePath.join(backslashDir, "secret");
+        NodeFS.symlinkSync(outsideTarget, secretLink, "file");
+        const okFile = NodePath.join(backslashDir, "ok.txt");
+        NodeFS.writeFileSync(okFile, "ok");
+        const realOkFile = NodeFS.realpathSync(okFile);
+        expect(isRealPathWithinRoot(secretLink, root)).toBe(false);
+        expect(canonicalizeExistingLocalPath(secretLink)).toBe(realOutsideTarget);
+        expect(resolveExistingLocalPath(secretLink)).toEqual({
+          kind: "found",
+          path: realOutsideTarget,
+        });
+        expect(isRealPathWithinRoot(okFile, root)).toBe(true);
+        expect(canonicalizeExistingLocalPath(okFile)).toBe(realOkFile);
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("reports missing for missing ancestry, non-directory traversal, trailing dot, and trailing slash", () => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-resolve-"));
+    try {
+      const root = NodePath.join(directory, "root");
+      NodeFS.mkdirSync(root);
+      const page = NodePath.join(root, "page.html");
+      const file = NodePath.join(root, "file.txt");
+      NodeFS.writeFileSync(page, "<p>page</p>");
+      NodeFS.writeFileSync(file, "file");
+      const realPage = NodeFS.realpathSync(page);
+      const realRoot = NodeFS.realpathSync(root);
+      const sep = NodePath.sep;
+      expect(resolveExistingLocalPath(page)).toEqual({ kind: "found", path: realPage });
+      expect(resolveExistingLocalPath(`${root}${sep}`)).toEqual({
+        kind: "found",
+        path: realRoot,
+      });
+      for (const candidate of [
+        `${root}${sep}missing${sep}..${sep}page.html`,
+        `${root}${sep}file.txt${sep}..${sep}page.html`,
+        `${root}${sep}file.txt${sep}.`,
+        `${page}${sep}`,
+      ]) {
+        expect(resolveExistingLocalPath(candidate)).toEqual({ kind: "missing" });
+        expect(canonicalizeExistingLocalPath(candidate)).toBe(null);
+      }
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!symlinksSupported)(
+    "reports missing when a symlink target traverses a missing component",
+    () => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-symlink-missing-"));
+      try {
+        const root = NodePath.join(directory, "root");
+        NodeFS.mkdirSync(root);
+        const page = NodePath.join(root, "page.html");
+        NodeFS.writeFileSync(page, "<p>page</p>");
+        const link = NodePath.join(root, "link.html");
+        NodeFS.symlinkSync(`nope${NodePath.sep}..${NodePath.sep}page.html`, link, "file");
+        expect(resolveExistingLocalPath(link)).toEqual({ kind: "missing" });
+        expect(canonicalizeExistingLocalPath(link)).toBe(null);
       } finally {
         NodeFS.rmSync(directory, { recursive: true, force: true });
       }

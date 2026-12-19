@@ -83,7 +83,7 @@ const getErrnoCode = (error: unknown): string | undefined =>
       : undefined
     : undefined;
 
-const normalizePhysicalRoot = (root: string, sep = NodePath.sep): string =>
+export const normalizePhysicalRoot = (root: string, sep = NodePath.sep): string =>
   sep === "\\" && root === "/" ? "\\" : root;
 
 const splitAbsolutePath = (input: string) => {
@@ -98,20 +98,26 @@ const splitAbsolutePath = (input: string) => {
   };
 };
 
-const joinPhysical = (base: string, component: string, sep = NodePath.sep) =>
-  base.endsWith("/") || base.endsWith("\\") ? `${base}${component}` : `${base}${sep}${component}`;
+export const joinPhysical = (base: string, component: string, sep = NodePath.sep): string => {
+  if (sep === "\\") {
+    // Windows accepts "/" as a root prefix; keep it from becoming a mixed "/\" UNC path.
+    if (base === "/") return `\\${component}`;
+    return base.endsWith("/") || base.endsWith("\\")
+      ? `${base}${component}`
+      : `${base}${sep}${component}`;
+  }
+  return base.endsWith(sep) ? `${base}${component}` : `${base}${sep}${component}`;
+};
 
 const parentPhysical = (value: string, root: string) => {
   const parent = NodePath.dirname(value);
   return parent.length === 0 || parent === value ? root : parent;
 };
 
-const appendMissingSuffix = (base: string, suffix: string): string => {
-  const trimmed = suffix.replace(/^[\\/]+/u, "");
+export const appendMissingSuffix = (base: string, suffix: string, sep = NodePath.sep): string => {
+  const trimmed = suffix.replace(sep === "\\" ? /^[\\/]+/u : /^\/+/u, "");
   if (trimmed.length === 0) return base;
-  return base.endsWith("/") || base.endsWith("\\")
-    ? `${base}${trimmed}`
-    : `${base}${NodePath.sep}${trimmed}`;
+  return joinPhysical(base, trimmed, sep);
 };
 
 export type LocalPathResolution =
@@ -120,7 +126,13 @@ export type LocalPathResolution =
   | { readonly kind: "denied" };
 
 type PhysicalPathResolution =
-  | { readonly kind: "resolved"; readonly path: string; readonly existed: boolean }
+  | {
+      readonly kind: "resolved";
+      readonly path: string;
+      readonly existed: boolean;
+      readonly sawMissing: boolean;
+      readonly sawNonDir: boolean;
+    }
   | { readonly kind: "denied" };
 
 /**
@@ -136,6 +148,10 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
   const absolute = NodePath.isAbsolute(targetPath)
     ? targetPath
     : `${process.cwd()}${NodePath.sep}${targetPath}`;
+  const trailingSeparator =
+    NodePath.sep === "\\"
+      ? absolute.endsWith("/") || absolute.endsWith("\\")
+      : absolute.endsWith("/");
   const initial = splitAbsolutePath(absolute);
   let root = normalizePhysicalRoot(initial.root);
   if (isUncOrNetworkPath(root)) return { kind: "denied" };
@@ -143,6 +159,8 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
   let existingPrefix = root;
   const pending = initial.components.toReversed();
   let hops = 0;
+  let sawMissing = false;
+  let sawNonDir = false;
 
   while (pending.length > 0) {
     const component = pending.pop()!;
@@ -162,6 +180,7 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
     } catch (lstatErr) {
       const lstatCode = getErrnoCode(lstatErr);
       if (lstatCode === "ENOENT") {
+        sawMissing = true;
         // Nothing deeper can be a symlink until a later `..` returns to an existing parent.
         resolved = candidate;
         continue;
@@ -201,6 +220,9 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
       }
       continue;
     }
+    if (!lstat.isDirectory() && (pending.length > 0 || trailingSeparator)) {
+      sawNonDir = true;
+    }
     resolved = candidate;
     existingPrefix = resolved;
   }
@@ -216,7 +238,13 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
     }
   }
   if (isUncOrNetworkPath(canonical)) return { kind: "denied" };
-  return { kind: "resolved", path: canonical, existed: existingPrefix === resolved };
+  return {
+    kind: "resolved",
+    path: canonical,
+    existed: existingPrefix === resolved,
+    sawMissing,
+    sawNonDir,
+  };
 };
 
 const canonicalizeWithExistingAncestor = (targetPath: string): string | null => {
@@ -238,8 +266,8 @@ export const isRealPathWithinRoot = (candidatePath: string, rootPath: string): b
 export const resolveExistingLocalPath = (filePath: string): LocalPathResolution => {
   const resolved = resolvePhysicalPath(filePath);
   if (resolved.kind === "denied") return { kind: "denied" };
-  if (!resolved.existed) return { kind: "missing" };
   if (isUncOrNetworkPath(resolved.path)) return { kind: "denied" };
+  if (resolved.sawMissing || resolved.sawNonDir || !resolved.existed) return { kind: "missing" };
   try {
     const info = NodeFS.lstatSync(resolved.path);
     if (info.isSymbolicLink()) return { kind: "denied" };
