@@ -2095,3 +2095,28 @@ it("closes R20 typed for-of endpoints and multiline type predicates", () => {
     expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
   }
 });
+
+// R21: multiline asserts predicates accept angle, union, intersection, negative-number, and
+// template type starts (including interpolation and escapes).
+it("closes R21 multiline predicate type starts and config for-in bypass gaps", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  const predicates = [
+    "<T>(x: T) => T",
+    "| string",
+    "& string",
+    ".5",
+    "-.5",
+    "`a${string}`",
+    "`a\\`b`",
+  ];
+  for (const predicate of predicates) {
+    const helperSource = `type X = (x: unknown) => asserts x\n is ${predicate}\n/[/*]/.test(s);`;
+    expect(extractModuleSpecifiers(helperSource + importTail, true)).toEqual(["./real"]);
+  }
+  expect(
+    extractModuleSpecifiers(
+      `const as: any = Array;\nfor (const x: any in of / 2 / 3) {}\n// import "./fake";\nimport "./real";`,
+      true,
+    ),
+  ).toEqual(["./real"]);
+});

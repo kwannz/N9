@@ -4244,4 +4244,121 @@ export default { lint: { plugins } };`,
       expect(evaluate(source)).toEqual(["4:explicit-any"]);
     }
   });
+
+  it("closes R21 config predicate type starts, for-in typed headers, and optional method signatures", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r21-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail =
+        'const plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };';
+      const predicates = [
+        "<T>(x: T) => T",
+        "| string",
+        "& string",
+        ".5",
+        "-.5",
+        "`a${string}`",
+        "`a\\`b`",
+      ];
+      const throwingFixtures = [
+        `const as: any = Array;\nfor (const x: any in of["prototype"]) {}\n${tail}`,
+        `for (const x: "constructor" of arr["constructor"]) {}\n${tail}`,
+        `for (const { "constructor": c } of []) {}\n${tail}`,
+        `declare class C { foo?<T>({ "constructor": c }: any); }\n${tail}`,
+        `declare class C { ["foo"]({ "constructor": c }: any); }\n${tail}`,
+        `declare class C { "foo"({ "constructor": c }: any); }\n${tail}`,
+        `declare class C { 123({ "constructor": c }: any); }\n${tail}`,
+        `class C { ["foo"]?<T>({ "constructor": c }: any): void {} }\n${tail}`,
+        `class C { "m"?({ "constructor": c }: any): number { return 0; } }\n${tail}`,
+        `class C { ["m"]?({ "constructor": c }: any): number { return 0; } }\n${tail}`,
+        `class C { 1?({ "constructor": c }: any): number { return 0; } }\n${tail}`,
+        'class C { [`m`]?({ "constructor": c }: any): number { return 0; } }\n' + tail,
+        `class C { @dec m?({ "constructor": c }: any): number { return 0; } }\n${tail}`,
+        'const plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };\ntype X = (x: any) => asserts x\n is `a${string}`\n/[/*]/.test("");\nArray["prototype"].concat = () => ["evil"];',
+      ];
+      for (const fixture of throwingFixtures) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+      const safeFixtures = [
+        ...predicates.map(
+          (predicate) =>
+            `type X = (x: unknown) => asserts x\n is ${predicate}\n/[/*]/.test(s);\n${tail}`,
+        ),
+        `const cond = true; const foo = 1; const bar = (x: any) => 0; const x = cond ? foo > bar({ "constructor": 1 }) : 0;\n${tail}`,
+        `const cond = true; const foo = 1; const bar = (x: any) => 0; const x = cond ? foo >> bar({ "constructor": 1 }) : 0;\n${tail}`,
+        `const cond = true; const foo = 1; const bar = (x: any) => 0; const x = cond ? foo < bar({ "constructor": 1 }) : 0;\n${tail}`,
+        `const cond = true; const foo = 1; const bar = (x: any) => 0; const x = cond ? foo >= bar({ "constructor": 1 }) : 0;\n${tail}`,
+        `for (const x: "constructor" of ["constructor"]) {}\n${tail}`,
+        `for (const x: "prototype" of []) {}\n${tail}`,
+        `type X = (x: unknown) => asserts x\n is <T>(x: T) => Function;\n${tail}`,
+      ];
+      for (const fixture of safeFixtures) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            "src/r21.tsx",
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([["src/r21.tsx", source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+    const predicates = [
+      "<T>(x: T) => T",
+      "| string",
+      "& string",
+      ".5",
+      "-.5",
+      "`a${string}`",
+      "`a\\`b`",
+    ];
+    for (const predicate of predicates) {
+      for (const shape of [
+        `type X = (x: unknown) => asserts x\n is ${predicate}\n/[/*]/.test(s);\nconst bad: any = 1;`,
+        `type X = (x: unknown) => x is\n${predicate}\n/[/*]/.test(s);\nconst bad: any = 1;`,
+      ]) {
+        expect(evaluate(shape)).toEqual(["4:explicit-any"]);
+      }
+      const safe = `type X = (x: unknown) => asserts x\n is ${predicate}\n/[/*]/.test(s);\nconst ok: string = "ok";`;
+      expect(evaluate(safe)).toEqual([]);
+    }
+    for (const source of [
+      `for (const x: "constructor" of ["constructor"]) {}`,
+      `for (const x: "prototype" of []) {}`,
+    ]) {
+      expect(evaluate(source)).toEqual([]);
+    }
+    expect(
+      evaluate(
+        `const cond = true; const foo = 1; const bar = (x: any) => 0; const x = cond ? foo > bar({ "constructor": 1 }) : 0;`,
+      ),
+    ).toEqual(["1:explicit-any"]);
+    expect(
+      evaluate(
+        `const cond = true; const foo = 1; const bar = () => 0; const x = cond ? foo > bar({ "constructor": 1 }) : 0;`,
+      ),
+    ).toEqual([]);
+  });
 });

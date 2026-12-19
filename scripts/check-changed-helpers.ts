@@ -1335,15 +1335,17 @@ const isTypePredicateTypeStartInText = (text: string, afterIsIdx: number): boole
   if (ch === "(") return true;
   if (ch === "-") {
     const afterMinus = skipJsTriviaAt(text, nextIdx + 1);
-    return afterMinus < text.length && /[0-9]/u.test(text[afterMinus]!);
+    if (afterMinus >= text.length) return false;
+    if (/[0-9]/u.test(text[afterMinus]!)) return true;
+    return text[afterMinus] === "." && /[0-9]/u.test(text[afterMinus + 1] ?? "");
   }
   if (ch === "'" || ch === '"') return true;
   if (ch === "`") {
     const end = skipTemplateLiteralAt(text, nextIdx, true);
-    const raw = text.slice(nextIdx, end);
-    return end > nextIdx && raw.endsWith("`") && !raw.includes("${") && !raw.includes("\\");
+    return end > nextIdx + 1 && text[end - 1] === "`";
   }
   if (ch === "[" || ch === "{") return nextIdx > afterIsIdx;
+  if (ch === "<" || ch === "|" || ch === "&" || ch === ".") return true;
   return isIdentStart(ch) || /[0-9]/u.test(ch);
 };
 
@@ -4266,6 +4268,18 @@ const isForOfLiteralTypeToken = (token: {
     ["string", "number", "template", "template-start"].includes(token.value)) ||
   (token.kind === "ident" && /^[0-9]/u.test(token.value));
 
+const FOR_HEADER_TYPE_PREFIX_IDENTS = new Set(["keyof", "typeof", "readonly", "unique"]);
+
+const forHeaderTokenCanStartType = (
+  token: { readonly kind: string; readonly value: string } | undefined,
+): boolean => {
+  if (token === undefined) return true;
+  if (token.kind === "punct") {
+    return [":", "|", "&", "?", "<", ",", "=>", "=", "(", "[", "{"].includes(token.value);
+  }
+  return token.kind === "ident" ? FOR_HEADER_TYPE_PREFIX_IDENTS.has(token.value) : false;
+};
+
 const forOfTypedBindingEndsBeforeOf = (
   tokens: ReadonlyArray<{ readonly kind: string; readonly value: string }>,
   beforeOfIdx: number,
@@ -4304,6 +4318,18 @@ const forOfTypedBindingEndsBeforeOf = (
   }
   for (let k = forOpenIdx + 1; k <= beforeOfIdx; k += 1) {
     const tok = tokens[k]!;
+    if (
+      tok.kind === "ident" &&
+      tok.value === "in" &&
+      paren === 0 &&
+      bracket === 0 &&
+      brace === 0 &&
+      angle === 0 &&
+      sawColon &&
+      !forHeaderTokenCanStartType(tokens[k - 1])
+    ) {
+      return false;
+    }
     if (tok.kind === "punct") {
       if (tok.value === ")") {
         if (paren === 0) return false;
