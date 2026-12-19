@@ -126,6 +126,16 @@ const REQUIRES_READ_WRITE = new Set([
   ...PREVIEW_WRITE_TOOLS,
   ...HOST_WRITE_TOOLS,
 ]);
+const CONTEXT_HUB_TOOLS = new Set([
+  "ctx_put",
+  "ctx_get",
+  "ctx_index",
+  "ctx_search",
+  "ctx_ssot_get",
+  "ctx_ssot_patch",
+  "skill_search",
+  "skill_get",
+]);
 
 const failClosedTombstoned = () => Effect.succeed({ kind: "tombstoned" as const });
 
@@ -142,6 +152,8 @@ const toRoomAccess = (
   ...(access.scratchDir === undefined ? {} : { scratchDir: access.scratchDir }),
   allowMcp: access.allowMcp,
   ...(access.allowedTools === undefined ? {} : { allowedTools: access.allowedTools }),
+  ...(access.capabilities === undefined ? {} : { capabilities: access.capabilities }),
+  ...(access.orchestration === undefined ? {} : { orchestration: access.orchestration }),
 });
 
 export const resolveRoomPrincipalForThreadWithPort = Effect.fn(
@@ -587,6 +599,10 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
     ) {
       return roomDenied("Room members cannot target another environment.");
     }
+  }
+  if (CONTEXT_HUB_TOOLS.has(name)) {
+    // Context Hub tools bind to the caller's live room principal, not a tool argument.
+    return undefined;
   }
   if (THREAD_ESCAPE_TOOLS.has(name)) {
     return roomDenied(`Tool '${name}' is not available to room members.`);

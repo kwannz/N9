@@ -61,6 +61,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as BotTemplateService from "../bots/BotTemplateService.ts";
 import * as RoomAccessPolicy from "../rooms/access/RoomAccessPolicy.ts";
+import * as ContextHubService from "../contextHub/ContextHubService.ts";
 import * as RoomMemberService from "../rooms/RoomMemberService.ts";
 import { reconcileRoomRuntimeModes } from "../rooms/RoomRuntimeModeReconciler.ts";
 import * as RoomService from "../rooms/RoomService.ts";
@@ -516,6 +517,7 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(BotTemplateService.layer),
   Layer.provideMerge(layerRoomRouter),
   Layer.provideMerge(RoomAccessPolicy.layer),
+  Layer.provideMerge(ContextHubService.layer),
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerRoomSharedInfrastructure),
   Layer.provideMerge(layerLeaves),

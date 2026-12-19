@@ -14,6 +14,7 @@ import F009_OrchHotPathIndexes from "./ForkMigrations/F009_OrchHotPathIndexes.ts
 import F010_RoomTimelineSourceMessageId from "./ForkMigrations/F010_RoomTimelineSourceMessageId.ts";
 import F011_RoomFoldersAdminBots from "./ForkMigrations/F011_RoomFoldersAdminBots.ts";
 import F016_BotTemplates from "./ForkMigrations/F016_BotTemplates.ts";
+import F019_ContextHub from "./ForkMigrations/F019_ContextHub.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -46,6 +47,11 @@ const rollbackToPreF017 = Effect.fn("ForkMigrationsTest.rollbackToPreF017")(func
   sql: SqlClient.SqlClient,
 ) {
   yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+  yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+  yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+  yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+  yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+  yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
   yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
   yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
   yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
@@ -90,6 +96,7 @@ describe("fork migrations", () => {
         [16, "F016_BotTemplates"],
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
         [18, "F018_RoomRoundsWave1"],
+        [19, "F019_ContextHub"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -249,6 +256,7 @@ describe("fork migrations", () => {
         [16, "F016_BotTemplates"],
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
         [18, "F018_RoomRoundsWave1"],
+        [19, "F019_ContextHub"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -337,6 +345,7 @@ describe("fork migrations", () => {
         [16, "F016_BotTemplates"],
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
         [18, "F018_RoomRoundsWave1"],
+        [19, "F019_ContextHub"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -831,4 +840,87 @@ describe("fork migrations", () => {
       assert.strictEqual(Number(name.slice(1, 4)), id);
     }
   });
+
+  it.effect(
+    "applies F019 Context Hub tables, FTS5 sync triggers, and room cascade idempotently",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA foreign_keys = ON`;
+        yield* runMigrations();
+        const ts = "2026-03-01T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO rooms (
+            room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+            runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+            metadata_version, paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-f019', 'Context Room', 'User', NULL, 'mentions', 8,
+            'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+            0, 0, 0, 0, NULL, ${ts}, ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_entries (
+            room_id, owner, scope, key, title, summary, content, sections_json,
+            char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+          ) VALUES (
+            'room-f019', '', 'shared', 'entry', 'Alpha title', 'alpha summary',
+            'alpha body', '[]', 10, 'rmi:f019', NULL, NULL, ${ts}, ${ts}
+          )
+        `;
+        const before = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_entries_fts WHERE context_hub_entries_fts MATCH 'alpha'
+        `;
+        assert.strictEqual(before.length, 1);
+        yield* sql`
+          DELETE FROM context_hub_entries WHERE room_id = 'room-f019'
+        `;
+        const after = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_entries_fts WHERE context_hub_entries_fts MATCH 'alpha'
+        `;
+        assert.strictEqual(after.length, 0);
+
+        // Re-apply F019 idempotently.
+        yield* F019_ContextHub;
+        yield* F019_ContextHub;
+        yield* sql`
+          INSERT INTO context_hub_ssot (
+            room_id, scope, version, record_json, updated_by_instance_id, updated_at
+          ) VALUES (
+            'room-f019', 'main', 1,
+            '{"scope":"main","goal":"ship","decisions":[],"constraints":[],"open_questions":[]}',
+            'rmi:f019', ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path, updated_at
+          ) VALUES (
+            'room-f019', 'session', 'rmi:f019', 'skill-f019', 'skill-one',
+            'desc', 'skill body', '[]', 10, NULL, ${ts}
+          )
+        `;
+        const skillHits = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_skills_fts WHERE context_hub_skills_fts MATCH 'skill'
+        `;
+        assert.strictEqual(skillHits.length, 1);
+
+        yield* sql`DELETE FROM rooms WHERE room_id = 'room-f019'`;
+        const remainingEntries = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_entries WHERE room_id = 'room-f019'
+        `;
+        const remainingSsot = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_ssot WHERE room_id = 'room-f019'
+        `;
+        const remainingSkills = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_skills_index WHERE room_id = 'room-f019'
+        `;
+        assert.strictEqual(Number(remainingEntries[0]!.count), 0);
+        assert.strictEqual(Number(remainingSsot[0]!.count), 0);
+        assert.strictEqual(Number(remainingSkills[0]!.count), 0);
+        assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });

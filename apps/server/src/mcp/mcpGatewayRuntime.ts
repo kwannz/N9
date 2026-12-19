@@ -5,6 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as RoomAccessPolicy from "../rooms/access/RoomAccessPolicy.ts";
+import * as ContextHubService from "../contextHub/ContextHubService.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 
@@ -12,6 +13,7 @@ const layerMcpGateway = <EP, RP>(persistence: Layer.Layer<SqlClient.SqlClient, E
   McpGateway.layer.pipe(
     Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
     Layer.provide(RoomAccessPolicy.layer.pipe(Layer.provide(persistence))),
+    Layer.provideMerge(ContextHubService.layer.pipe(Layer.provide(persistence))),
   );
 
 export const layerRuntimeWithMcpGateway = <A, E, R, EP, RP>(

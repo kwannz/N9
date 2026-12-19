@@ -68,6 +68,7 @@ import { correctionPrompt } from "../dynamicWorkflows/agentPort.ts";
 import { workflowPermissionReminder } from "../dynamicWorkflows/permissionReminder.ts";
 import { resultEnvelope } from "../dynamicWorkflows/projection.ts";
 import { RoomService } from "../rooms/RoomService.ts";
+import { ContextHubService } from "../contextHub/ContextHubService.ts";
 import { renderRoomContextBlock, type RoomContextBlockInput } from "../rooms/roomContextBlock.ts";
 import { buildRoomSummary } from "../rooms/roomSummary.ts";
 import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
@@ -288,6 +289,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(WorkspaceFolders)({}),
   Layer.mock(IssueService)({}),
   Layer.mock(RoomService)({}),
+  Layer.mock(ContextHubService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
   ThreadViewers.layer,

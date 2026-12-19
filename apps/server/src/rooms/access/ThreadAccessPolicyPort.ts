@@ -9,6 +9,7 @@ import type {
   RoomFolderAccessMode,
   RoomId,
   RoomMemberInstanceId,
+  RoomOrchestrationPolicy,
   RuntimeMode,
   ThreadId,
 } from "@n9tools/contracts";
@@ -38,6 +39,8 @@ export type ThreadAccessResolution =
       readonly scratchDir?: string;
       readonly allowMcp: boolean;
       readonly allowedTools?: ReadonlyArray<string> | null;
+      readonly capabilities?: ReadonlyArray<string>;
+      readonly orchestration?: RoomOrchestrationPolicy | undefined;
     };
 
 export interface ThreadAccessPolicyPortShape {

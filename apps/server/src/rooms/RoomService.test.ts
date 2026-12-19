@@ -4977,4 +4977,65 @@ describe("Phase 2.4 ordered stop and MCP revocation", () => {
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
+
+  it.effect("deleteRoom cascades Context Hub entries, SSOT, skills and their FTS rows", () => {
+    const db = tempDatabase();
+    const ts = "2026-01-01T00:00:00.000Z";
+    return withHarness(db.file, (harness) =>
+      Effect.gen(function* () {
+        const { roomId } = yield* seed(harness.rooms, 4);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO context_hub_entries (
+            room_id, owner, scope, key, title, summary, content, sections_json,
+            char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+          ) VALUES (
+            ${roomId}, '', 'shared', 'entry', 'Cascade', 'cascade summary',
+            'alpha cascade body', '[]', 18, 'rmi:test', NULL, NULL, ${ts}, ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_ssot (
+            room_id, scope, version, record_json, updated_by_instance_id, updated_at
+          ) VALUES (
+            ${roomId}, 'main', 1,
+            '{"scope":"main","goal":"cascade","decisions":[],"constraints":[],"open_questions":[]}',
+            'rmi:test', ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path, updated_at
+          ) VALUES (
+            ${roomId}, 'session', 'rmi:test', 'skill-cascade', 'skill-cascade',
+            'desc', 'skill cascade body', '[]', 18, NULL, ${ts}
+          )
+        `;
+        yield* harness.rooms.deleteRoom(roomId);
+        const entries = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_entries WHERE room_id = ${roomId}
+        `;
+        const ssot = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_ssot WHERE room_id = ${roomId}
+        `;
+        const skills = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_skills_index WHERE room_id = ${roomId}
+        `;
+        const entryFts = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_entries_fts WHERE context_hub_entries_fts MATCH 'alpha'
+        `;
+        const skillFts = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_skills_fts WHERE context_hub_skills_fts MATCH 'skill'
+        `;
+        assert.strictEqual(Number(entries[0]!.count), 0);
+        assert.strictEqual(Number(ssot[0]!.count), 0);
+        assert.strictEqual(Number(skills[0]!.count), 0);
+        assert.strictEqual(entryFts.length, 0);
+        assert.strictEqual(skillFts.length, 0);
+      }),
+    ).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(db.dir, { recursive: true, force: true }))),
+    );
+  });
 });

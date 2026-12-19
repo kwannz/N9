@@ -22,6 +22,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import f017Migration from "./ForkMigrations/F017_RoomMemberInstancesAndZeroFolder.ts";
 import f018Migration from "./ForkMigrations/F018_RoomRoundsWave1.ts";
+import f019Migration from "./ForkMigrations/F019_ContextHub.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -242,6 +243,11 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
         yield* sql`DROP TABLE IF EXISTS room_member_instances`;
         yield* sql`DROP TABLE IF EXISTS room_folders`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
         yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
         yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
@@ -336,6 +342,11 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
         yield* sql`DROP TABLE IF EXISTS room_member_instances`;
         yield* sql`DROP TABLE IF EXISTS room_folders`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
         yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
         yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
@@ -632,6 +643,11 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
         yield* sql`DROP TABLE IF EXISTS room_member_instances`;
         yield* sql`DROP TABLE IF EXISTS room_folders`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
         yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
         yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
@@ -1065,6 +1081,110 @@ it.effect(
         `;
         assert.strictEqual(remainingRoomRounds.length, 0);
         assert.strictEqual(remainingRoomTurns.length, 0);
+        assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  },
+);
+
+it.effect(
+  "automatically executes F019 on a DB at BUILD_MIGRATION_HEAD + F018 and enforces FTS5 triggers and room cascade",
+  () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-sqlite-fork-f019-"));
+    const dbPath = NodePath.join(tempDir, "state.sqlite");
+    const ts = "2026-03-01T00:00:00.000Z";
+
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        yield* runMigrations();
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+        yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
+        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 19`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepStrictEqual(
+          (yield* sql<{ readonly migration_id: number; readonly name: string }>`
+            SELECT migration_id, name FROM ${sql(FORK_MIGRATIONS_TABLE)} ORDER BY migration_id
+          `).map((row) => [Number(row.migration_id), row.name] as const),
+          forkMigrationManifest,
+        );
+        yield* sql`PRAGMA foreign_keys = ON;`;
+        yield* f019Migration;
+        yield* f019Migration;
+
+        yield* sql`
+          INSERT INTO rooms (
+            room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+            runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+            metadata_version, paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-f019', 'Context Room', 'User', NULL, 'mentions', 8,
+            'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+            0, 0, 0, 0, NULL, ${ts}, ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_entries (
+            room_id, owner, scope, key, title, summary, content, sections_json,
+            char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+          ) VALUES (
+            'room-f019', '', 'shared', 'entry', 'Alpha title', 'alpha summary',
+            'alpha body', '[]', 10, 'rmi:f019', NULL, NULL, ${ts}, ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path, updated_at
+          ) VALUES (
+            'room-f019', 'session', 'rmi:f019', 'skill-1', 'skill-one',
+            'desc', 'skill body', '[]', 10, NULL, ${ts}
+          )
+        `;
+
+        const entryHits = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_entries_fts WHERE context_hub_entries_fts MATCH '"alpha"'
+        `;
+        assert.strictEqual(entryHits.length, 1);
+        yield* sql`
+          INSERT INTO context_hub_ssot (
+            room_id, scope, version, record_json, updated_by_instance_id, updated_at
+          ) VALUES (
+            'room-f019', 'main', 1, '{"scope":"main","goal":"ship","decisions":[],"constraints":[],"open_questions":[]}',
+            'rmi:f019', ${ts}
+          )
+        `;
+        const skillHits = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_skills_fts WHERE context_hub_skills_fts MATCH '"skill"'
+        `;
+        assert.strictEqual(skillHits.length, 1);
+
+        yield* sql`DELETE FROM rooms WHERE room_id = 'room-f019'`;
+        const remainingEntries = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_entries WHERE room_id = 'room-f019'
+        `;
+        const remainingSsot = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_ssot WHERE room_id = 'room-f019'
+        `;
+        const remainingSkills = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_skills_index WHERE room_id = 'room-f019'
+        `;
+        assert.strictEqual(Number(remainingEntries[0]!.count), 0);
+        assert.strictEqual(Number(remainingSsot[0]!.count), 0);
+        assert.strictEqual(Number(remainingSkills[0]!.count), 0);
         assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
       }).pipe(
         Effect.provide(

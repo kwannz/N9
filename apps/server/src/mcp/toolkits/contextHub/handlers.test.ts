@@ -1,0 +1,1121 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Tests create real temporary directories for skill discovery.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { assert, describe, expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  RoomId,
+  RoomMemberInstanceId,
+  ThreadId,
+} from "@n9tools/contracts";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import { McpSchema, McpServer } from "effect/ai";
+
+import * as ContextHubService from "../../../contextHub/ContextHubService.ts";
+import {
+  formatLargeTextPointer,
+  storeLargeTextPointer,
+} from "../../../contextHub/largeTextPointer.ts";
+import { scanSkillDirectory } from "../../../contextHub/skillIndex.ts";
+import * as RoomAccessPolicy from "../../../rooms/access/RoomAccessPolicy.ts";
+import { ThreadAccessPolicyPort } from "../../../rooms/access/ThreadAccessPolicyPort.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as ContextHubHandlers from "./handlers.ts";
+import { ContextHubToolkit } from "./tools.ts";
+
+const ts = "2026-01-01T00:00:00.000Z";
+const client = McpSchema.McpServerClient.of({
+  clientId: 1,
+  clientCapabilities: {},
+  clientInfo: { name: "ctx-test", version: "1.0.0" },
+  protocolVersion: "2025-06-18",
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "ctx-test", version: "1.0.0" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+const sqlite = SqlitePersistence.layerMemory;
+const layerTest = McpHttpServer.toolkitRegistration(
+  ContextHubToolkit,
+  ContextHubHandlers.layer,
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      McpHttpServer.layerInProcessMcpServer,
+      ContextHubService.layer,
+      RoomAccessPolicy.layer,
+      McpToolAccessTestkit.liveThreadsLayer,
+    ),
+  ),
+  Layer.provideMerge(sqlite),
+);
+
+const roomA = RoomId.make("room:ctx-a");
+const roomB = RoomId.make("room:ctx-b");
+const threadA = ThreadId.make("thread:ctx-a");
+const threadB = ThreadId.make("thread:ctx-b");
+const instanceA = RoomMemberInstanceId.make("rmi:ctx-a");
+const instanceB = RoomMemberInstanceId.make("rmi:ctx-b");
+const instanceMod = RoomMemberInstanceId.make("rmi:ctx-mod");
+
+const invocationFor = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
+  environmentId: EnvironmentId.make("environment:ctx-test"),
+  requestNamespace: "provider-session:ctx-test",
+  thread: {
+    threadId,
+    providerSessionId: "provider-session:ctx-test",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 1,
+  roomMember: true,
+});
+
+const callTool = (name: string, args: Record<string, unknown>, threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    return yield* server
+      .callTool({ name, arguments: args })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocationFor(threadId)),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+  });
+
+const seedRoomWithMember = Effect.fn("contextHub.test.seed")(function* (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly roomId: string;
+    readonly instanceId: string;
+    readonly threadId: string;
+    readonly capabilities?: ReadonlyArray<string> | undefined;
+    readonly allowMcp?: boolean | undefined;
+    readonly allowedTools?: ReadonlyArray<string> | null | undefined;
+  },
+) {
+  const baseline = {
+    persona: "Test persona",
+    defaultModel: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+    runtimeModeLimit: "full-access",
+    allowMcp: input.allowMcp ?? true,
+    ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
+    skills: [],
+    seedNotes: [],
+  } as const;
+  const baselineJson = JSON.stringify(baseline);
+  yield* sql`
+    INSERT OR IGNORE INTO bot_templates (
+      template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+    ) VALUES (
+      ${"tpl:" + input.instanceId}, ${input.instanceId}, ${input.instanceId.toLowerCase()}, 'active', 1,
+      '{"kind":"manual"}', ${ts}, ${ts}, NULL
+    )
+  `;
+  yield* sql`
+    INSERT OR IGNORE INTO bot_template_versions (
+      template_id, version, spec_json, content_hash, change_note, created_at
+    ) VALUES (
+      ${"tpl:" + input.instanceId}, 1, ${baselineJson}, ${"hash:" + input.instanceId}, NULL, ${ts}
+    )
+  `;
+  yield* sql`
+    INSERT OR IGNORE INTO rooms (
+      room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+      runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+      paused, archived_at, created_at, updated_at
+    ) VALUES (
+      ${input.roomId}, ${input.roomId}, 'User', NULL, 'mentions', 8,
+      'full-access', '{"mode":"group_engine","engineMode":"moderated","moderatorInstanceId":"rmi:ctx-mod","maxTurnsPerRound":3}',
+      0, 0, 0, 0, NULL, ${ts}, ${ts}
+    )
+  `;
+  yield* sql`
+    INSERT OR IGNORE INTO room_member_instances (
+      instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+      display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+      current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+      created_at, updated_at
+    ) VALUES (
+      ${input.instanceId}, ${input.roomId}, NULL, ${"tpl:" + input.instanceId}, 1, 'active',
+      ${input.instanceId}, ${baselineJson}, '{}', '{"kind":"none"}',
+      ${JSON.stringify(input.capabilities ?? ["room.read_timeline", "room.ask", "room.tell", "room.pin.write", "room.note.write"])},
+      ${input.threadId}, NULL, ${ts}, NULL, NULL, ${ts}, ${ts}
+    )
+  `;
+  yield* sql`
+    INSERT OR IGNORE INTO room_instance_threads (
+      room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+    ) VALUES (
+      ${input.roomId}, ${input.instanceId}, ${"proj:" + input.instanceId}, 'scratch', 'active',
+      ${input.threadId}, NULL, ${ts}
+    )
+  `;
+});
+
+it.effect("service ctxPut/ctxGet/ctxIndex/ctxSearch end-to-end", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const service = yield* ContextHubService.ContextHubService;
+    yield* seedRoomWithMember(sql, {
+      roomId: roomA,
+      instanceId: instanceA,
+      threadId: threadA,
+      capabilities: ["ssot:write"],
+    });
+    yield* seedRoomWithMember(sql, {
+      roomId: roomB,
+      instanceId: instanceB,
+      threadId: threadB,
+    });
+    yield* seedRoomWithMember(sql, {
+      roomId: roomA,
+      instanceId: instanceMod,
+      threadId: ThreadId.make("thread:ctx-mod"),
+    });
+    const put = yield* service.ctxPut(
+      { roomId: roomA, instanceId: instanceA },
+      {
+        scope: "notes",
+        key: "plan",
+        title: "Plan",
+        summary: "The plan",
+        content: "# Heading\nbody text",
+      },
+    );
+    expect(put.handle).toBe("ctx://notes/plan");
+    const got = yield* service.ctxGet(
+      { roomId: roomA, instanceId: instanceA },
+      {
+        handle: "ctx://notes/plan",
+      },
+    );
+    expect(got.text).toContain("body text");
+    expect(got.sections.length).toBeGreaterThan(0);
+    const indexed = yield* service.ctxIndex({ roomId: roomA, instanceId: instanceA });
+    expect(indexed.entries.map((entry) => entry.handle)).toEqual(["ctx://notes/plan"]);
+    const searched = yield* service.ctxSearch(
+      { roomId: roomA, instanceId: instanceA },
+      {
+        query: "body",
+      },
+    );
+    expect(searched.hits.length).toBe(1);
+    const ssot = yield* service.ctxSsotPatch(
+      { roomId: roomA, instanceId: instanceMod },
+      {
+        scope: "main",
+        expected_version: 0,
+        goal: "Ship Wave 2",
+        add_decisions: ["use F019"],
+        add_open_questions: ["none"],
+      },
+    );
+    expect(ssot.version).toBe(1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+interface ToolResultView {
+  readonly isError?: boolean;
+  readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+  readonly structuredContent?: Record<string, unknown>;
+}
+
+const asView = (result: unknown) => result as ToolResultView;
+const callView = (name: string, args: Record<string, unknown>, threadId: ThreadId) =>
+  callTool(name, args, threadId).pipe(Effect.map(asView));
+const roundTrip = (view: ToolResultView) =>
+  view.content?.map((part) => part.text ?? "").join("") ?? "";
+
+describe("ContextHubToolkit ACL", () => {
+  it.effect(
+    "keeps room A data invisible and immutable from room B and rejects unmanaged threads",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: instanceA,
+          threadId: threadA,
+          capabilities: ["ssot:write"],
+        });
+        yield* seedRoomWithMember(sql, {
+          roomId: roomB,
+          instanceId: instanceB,
+          threadId: threadB,
+        });
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: instanceMod,
+          threadId: ThreadId.make("thread:ctx-mod"),
+        });
+
+        const written = roundTrip(
+          yield* callView(
+            "ctx_put",
+            {
+              scope: "shared",
+              key: "secret",
+              title: "Secret",
+              summary: "A secret",
+              content: "# Session\nbody from A",
+            },
+            threadA,
+          ),
+        );
+        assert.match(written, /ctx:\/\/shared\/secret/);
+
+        const indexedA = yield* service.ctxIndex({ roomId: roomA, instanceId: instanceA });
+        assert.deepStrictEqual(
+          indexedA.entries.map((entry) => entry.handle),
+          ["ctx://shared/secret"],
+        );
+
+        const indexedB = yield* service.ctxIndex({ roomId: roomB, instanceId: instanceB });
+        assert.deepStrictEqual(indexedB.entries, []);
+
+        const searchedB = yield* service.ctxSearch(
+          { roomId: roomB, instanceId: instanceB },
+          {
+            query: "body",
+          },
+        );
+        assert.deepStrictEqual(searchedB.hits, []);
+
+        const ssotA = yield* service.ctxSsotPatch(
+          { roomId: roomA, instanceId: instanceMod },
+          {
+            scope: "main",
+            expected_version: 0,
+            goal: "Ship Wave 2",
+            add_decisions: ["use F019"],
+          },
+        );
+        assert.strictEqual(ssotA.version, 1);
+        const ssotB = yield* service.ctxSsotGet(
+          { roomId: roomB, instanceId: instanceB },
+          {
+            scope: "main",
+          },
+        );
+        assert.strictEqual(ssotB.version, 0);
+
+        // Tool-level failure for an unmanaged thread: cannot read room A's entry.
+        const unmanaged = yield* callTool(
+          "ctx_get",
+          { handle: "ctx://shared/secret" },
+          ThreadId.make("thread:unmanaged"),
+        );
+        assert.isTrue(unmanaged.isError === true);
+      }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHubService SSOT CAS", () => {
+  it.effect(
+    "restricts SSOT writers to moderator or explicit capability and rejects stale versions",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: instanceA,
+          threadId: threadA,
+          capabilities: ["ssot:write"],
+        });
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: instanceMod,
+          threadId: ThreadId.make("thread:ctx-mod"),
+        });
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: RoomMemberInstanceId.make("rmi:ctx-unauth"),
+          threadId: ThreadId.make("thread:ctx-unauth"),
+        });
+        yield* seedRoomWithMember(sql, {
+          roomId: roomB,
+          instanceId: instanceB,
+          threadId: threadB,
+          capabilities: ["context:ssot:write"],
+        });
+        yield* sql`
+        UPDATE rooms SET orchestration_json = '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}'
+        WHERE room_id = ${roomB}
+      `;
+        const principalA = { roomId: roomA, instanceId: instanceA };
+        const principalMod = { roomId: roomA, instanceId: instanceMod };
+        const principalUnauth = {
+          roomId: roomA,
+          instanceId: RoomMemberInstanceId.make("rmi:ctx-unauth"),
+        };
+
+        // Unauthorized member cannot patch.
+        const forbidden = yield* service
+          .ctxSsotPatch(principalUnauth, { scope: "main", expected_version: 0, goal: "nope" })
+          .pipe(Effect.flip);
+        assert.strictEqual(forbidden.code, "SSOT_WRITE_FORBIDDEN");
+
+        // Moderator can write without an explicit capability.
+        const byModerator = yield* service.ctxSsotPatch(principalMod, {
+          scope: "main",
+          expected_version: 0,
+          goal: "moderated",
+        });
+        assert.strictEqual(byModerator.version, 1);
+
+        // Explicit ssot:write capability can write.
+        const byCapability = yield* service.ctxSsotPatch(principalA, {
+          scope: "main",
+          expected_version: 1,
+          add_decisions: ["capability write"],
+        });
+        assert.strictEqual(byCapability.version, 2);
+
+        // Concurrent CAS: exactly one writer wins for the same expected_version.
+        const outcomes = yield* Effect.all(
+          [
+            service
+              .ctxSsotPatch(principalA, { scope: "main", expected_version: 2, goal: "one" })
+              .pipe(Effect.result),
+            service
+              .ctxSsotPatch(principalA, { scope: "main", expected_version: 2, goal: "two" })
+              .pipe(Effect.result),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const successes = outcomes.filter(Result.isSuccess);
+        const failures = outcomes.filter(Result.isFailure);
+        assert.strictEqual(successes.length, 1);
+        assert.strictEqual(failures.length, 1);
+        assert.strictEqual(successes[0]!.success.version, 3);
+        assert.strictEqual(failures[0]!.failure.code, "VERSION_CONFLICT");
+        assert.strictEqual(failures[0]!.failure.details?.current_version, 3);
+
+        // Non-group room requires explicit ssot:write capability; a member named 'lead' has no magic.
+        yield* seedRoomWithMember(sql, {
+          roomId: roomB,
+          instanceId: RoomMemberInstanceId.make("rmi:ctx-b-default"),
+          threadId: ThreadId.make("thread:ctx-b-default"),
+        });
+        const noExplicit = yield* service
+          .ctxSsotPatch(
+            { roomId: roomB, instanceId: RoomMemberInstanceId.make("rmi:ctx-b-default") },
+            { scope: "main", expected_version: 0, goal: "nope" },
+          )
+          .pipe(Effect.flip);
+        assert.strictEqual(noExplicit.code, "SSOT_WRITE_FORBIDDEN");
+        const explicit = yield* service.ctxSsotPatch(
+          { roomId: roomB, instanceId: instanceB },
+          { scope: "main", expected_version: 0, goal: "explicit writer" },
+        );
+        assert.strictEqual(explicit.version, 1);
+        assert.strictEqual(explicit.goal, "explicit writer");
+
+        // Tombstoned and allowMcp=false callers are refused inside the write transaction.
+        yield* sql`
+          UPDATE room_member_instances SET status = 'removed'
+          WHERE room_id = ${roomA} AND instance_id = ${instanceA}
+        `;
+        const revoked = yield* service
+          .ctxSsotPatch(principalA, { scope: "main", expected_version: 3, goal: "late" })
+          .pipe(Effect.flip);
+        assert.strictEqual(revoked.code, "room_member_revoked");
+        const disabledBaseline = JSON.stringify({
+          persona: "Test persona",
+          defaultModel: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+          runtimeModeLimit: "full-access",
+          allowMcp: false,
+          skills: [],
+          seedNotes: [],
+        });
+        yield* sql`
+          UPDATE room_member_instances
+          SET status = 'active', baseline_json = ${disabledBaseline}
+          WHERE room_id = ${roomA} AND instance_id = ${instanceA}
+        `;
+        const mcpDisabled = yield* service
+          .ctxSsotPatch(principalA, { scope: "main", expected_version: 3, goal: "late" })
+          .pipe(Effect.flip);
+        assert.strictEqual(mcpDisabled.code, "room_mcp_disabled");
+      }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHubToolkit realtime ACL", () => {
+  it.effect(
+    "allows zero-folder allowMcp members and revokes immediately when tombstoned or allowMcp=false",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const roomRT = RoomId.make("room:ctx-rt");
+        const threadRT = ThreadId.make("thread:ctx-rt");
+        const instanceRT = RoomMemberInstanceId.make("rmi:ctx-rt");
+        yield* seedRoomWithMember(sql, {
+          roomId: roomRT,
+          instanceId: instanceRT,
+          threadId: threadRT,
+          capabilities: [],
+        });
+        const principal = { roomId: roomRT, instanceId: instanceRT };
+        const put = yield* callView(
+          "ctx_put",
+          { scope: "notes", key: "one", title: "One", summary: "s", content: "zero folder body" },
+          threadRT,
+        );
+        assert.isFalse(put.isError === true);
+        const got = yield* callView("ctx_get", { handle: "ctx://notes/one" }, threadRT);
+        assert.isFalse(got.isError === true);
+
+        // Tombstone the member, then reuse the same thread scope: read must fail.
+        yield* sql`UPDATE room_member_instances SET status = 'removed' WHERE room_id = ${roomRT}`;
+        const afterRevoke = yield* callView("ctx_get", { handle: "ctx://notes/one" }, threadRT);
+        assert.isTrue(afterRevoke.isError === true);
+
+        // Restore active membership but disable MCP: read must still fail.
+        yield* sql`UPDATE room_member_instances SET status = 'active' WHERE room_id = ${roomRT}`;
+        const disabledBaseline = JSON.stringify({
+          persona: "Test persona",
+          defaultModel: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+          runtimeModeLimit: "full-access",
+          allowMcp: false,
+          skills: [],
+          seedNotes: [],
+        });
+        yield* sql`
+        UPDATE room_member_instances SET baseline_json = ${disabledBaseline}
+        WHERE room_id = ${roomRT}
+      `;
+        const disabled = yield* callView("ctx_get", { handle: "ctx://notes/one" }, threadRT);
+        assert.isTrue(disabled.isError === true);
+
+        // Re-enable MCP with a tool whitelist; allowed tool succeeds, others are refused.
+        const scopedBaseline = JSON.stringify({
+          persona: "Test persona",
+          defaultModel: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+          runtimeModeLimit: "full-access",
+          allowMcp: true,
+          allowedTools: ["ctx_get"],
+          skills: [],
+          seedNotes: [],
+        });
+        yield* sql`
+        UPDATE room_member_instances SET baseline_json = ${scopedBaseline}
+        WHERE room_id = ${roomRT}
+      `;
+        const scopedGet = yield* callView("ctx_get", { handle: "ctx://notes/one" }, threadRT);
+        assert.isFalse(scopedGet.isError === true);
+        const scopedPut = yield* callView(
+          "ctx_put",
+          { scope: "notes", key: "two", title: "Two", summary: "s", content: "blocked" },
+          threadRT,
+        );
+        assert.isTrue(scopedPut.isError === true);
+        assert.isDefined(principal);
+      }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHubToolkit cross-room operations", () => {
+  it.effect("binds every tool to the caller's room and refuses unmanaged threads", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      yield* seedRoomWithMember(sql, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+        capabilities: ["ssot:write"],
+      });
+      yield* seedRoomWithMember(sql, {
+        roomId: roomB,
+        instanceId: instanceB,
+        threadId: threadB,
+      });
+      const principalA = { roomId: roomA, instanceId: instanceA };
+      const principalB = { roomId: roomB, instanceId: instanceB };
+      const port = yield* ThreadAccessPolicyPort;
+      assert.isDefined(port);
+      const resolution = port === undefined ? undefined : yield* port.resolveThreadAccess(threadA);
+      assert.strictEqual(resolution?.kind, "active_room_member");
+      if (resolution?.kind === "active_room_member") {
+        assert.include(resolution.capabilities ?? [], "ssot:write");
+        assert.strictEqual(
+          resolution.orchestration?.mode === "group_engine"
+            ? resolution.orchestration.moderatorInstanceId
+            : null,
+          "rmi:ctx-mod",
+        );
+      }
+
+      const putA = yield* callView(
+        "ctx_put",
+        {
+          scope: "shared",
+          key: "secret",
+          title: "A title",
+          summary: "A summary",
+          content: "body from A",
+        },
+        threadA,
+      );
+      assert.isFalse(putA.isError === true);
+      assert.strictEqual(putA.structuredContent?.handle, "ctx://shared/secret");
+
+      const getB = yield* callView("ctx_get", { handle: "ctx://shared/secret" }, threadB);
+      assert.isTrue(getB.isError === true);
+      const forged = yield* Effect.flip(
+        callTool("ctx_get", { handle: "ctx://shared/secret", room_id: roomB }, threadA),
+      );
+      assert.include(forged.message, 'Unknown argument "room_id"');
+      const scopedB = yield* service
+        .ctxGet(principalB, { scope: "shared", key: "secret" })
+        .pipe(Effect.flip);
+      assert.strictEqual(scopedB.code, "NOT_FOUND");
+      const indexB = yield* callView("ctx_index", {}, threadB);
+      assert.isFalse(indexB.isError === true);
+      assert.deepStrictEqual(indexB.structuredContent?.entries, []);
+      const searchB = yield* callView("ctx_search", { query: "A" }, threadB);
+      assert.isFalse(searchB.isError === true);
+      assert.deepStrictEqual(searchB.structuredContent?.hits, []);
+
+      // Same scope/key in room B writes only room B's namespace.
+      const putB = yield* callView(
+        "ctx_put",
+        {
+          scope: "shared",
+          key: "secret",
+          title: "B title",
+          summary: "B summary",
+          content: "body from B",
+        },
+        threadB,
+      );
+      assert.isFalse(putB.isError === true);
+      const fromA = yield* service.ctxGet(principalA, { handle: "ctx://shared/secret" });
+      assert.include(fromA.text, "body from A");
+      const fromB = yield* service.ctxGet(principalB, { handle: "ctx://shared/secret" });
+      assert.include(fromB.text, "body from B");
+
+      // SSOT cannot be read or patched across rooms.
+      const patchB = yield* callView(
+        "ctx_ssot_patch",
+        { scope: "main", expected_version: 0, goal: "B goal" },
+        threadB,
+      );
+      assert.isTrue(patchB.isError === true);
+      assert.include(roundTrip(patchB), "SSOT_WRITE_FORBIDDEN");
+      const ssotB = yield* callView("ctx_ssot_get", { scope: "main" }, threadB);
+      assert.isFalse(ssotB.isError === true);
+      assert.strictEqual(ssotB.structuredContent?.version, 0);
+
+      // Session skills stay private to (room, instance).
+      const sessionScope = `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`;
+      const putSession = yield* callView(
+        "ctx_put",
+        {
+          scope: sessionScope,
+          key: "sess",
+          title: "Session skill",
+          summary: "session summary",
+          content:
+            "---\nname: session-only\ndescription: private skill\n---\n# Session\nprivate body",
+        },
+        threadA,
+      );
+      assert.isFalse(putSession.isError === true);
+      const sessionSearchA = yield* service.skillSearch(principalA, { query: "session-only" });
+      assert.strictEqual(sessionSearchA.skills.length, 1);
+      const sessionSkillId = sessionSearchA.skills[0]!.skill_id;
+      const sessionSearchB = yield* service.skillSearch(principalB, { query: "session-only" });
+      assert.strictEqual(sessionSearchB.skills.length, 0);
+      const sessionGetB = yield* service
+        .skillGet(principalB, { skill_id: sessionSkillId })
+        .pipe(Effect.flip);
+      assert.strictEqual(sessionGetB.code, "NOT_FOUND");
+
+      const unmanagedThread = ThreadId.make("thread:ctx-unmanaged");
+      const unmanagedCalls: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+        ["ctx_get", { handle: "ctx://shared/secret" }],
+        ["ctx_put", { scope: "x", key: "y", title: "T", summary: "s", content: "c" }],
+        ["ctx_index", {}],
+        ["ctx_search", { query: "anything" }],
+        ["ctx_ssot_get", { scope: "main" }],
+        ["ctx_ssot_patch", { scope: "main", expected_version: 0, goal: "g" }],
+        ["skill_search", { query: "anything" }],
+        ["skill_get", { skill_id: "missing" }],
+      ];
+      for (const [name, args] of unmanagedCalls) {
+        const result = yield* callView(name, args, unmanagedThread);
+        assert.isTrue(result.isError === true, `${name} should reject unmanaged threads`);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub large text pointers and TTL", () => {
+  it.effect("stores, overwrites, previews and prunes large text entries", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      yield* seedRoomWithMember(sql, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+        capabilities: [],
+      });
+
+      const longContent = `<script>alert("x")</script>` + "A".repeat(4500);
+      const pointer = yield* service.putLargeTextPointer(principal, {
+        messageId: "m1",
+        content: longContent,
+        expires_at: "2999-01-01T00:00:00.000Z",
+      });
+      expect(pointer).toContain("ctx://large-text/msg-m1");
+      const quoted = formatLargeTextPointer(
+        longContent,
+        {
+          handle: "ctx://large-text/msg-m1",
+          sections: [{ index: 1, level: 1, heading: "H", start: 0, end: 3, chars: 3 }],
+          total_sections: 1,
+        },
+        { history: true },
+      );
+      expect(quoted).toContain("quoted_history");
+      expect(quoted).toContain("\\u003c");
+      expect(pointer).toContain("\\u003c");
+      expect(pointer).not.toContain("<script>");
+
+      const overwritten = "<b>" + "B".repeat(5000);
+      yield* service.putLargeTextPointer(principal, {
+        messageId: "m1",
+        content: overwritten,
+        expires_at: "2999-01-01T00:00:00.000Z",
+      });
+      const got = yield* service.ctxGet(principal, { handle: "ctx://large-text/msg-m1" });
+      expect(got.char_count).toBe(overwritten.length);
+      expect(got.returned_chars).toBe(4_000);
+      expect(got.truncated).toBe(true);
+      const rest = yield* service.ctxGet(principal, {
+        handle: "ctx://large-text/msg-m1",
+        offset: got.next_offset!,
+      });
+      expect(rest.text).toBe(overwritten.slice(4_000));
+
+      // Large-document preview and UTF-8 hard cap.
+      const big = "# Big\n" + "x".repeat(20_000);
+      yield* service.ctxPut(principal, {
+        scope: "docs",
+        key: "big",
+        title: "Big doc",
+        summary: "big",
+        content: big,
+      });
+      const previewPage = yield* service.ctxGet(principal, { handle: "ctx://docs/big" });
+      expect(previewPage.preview).toBe(true);
+      expect(previewPage.returned_chars).toBeLessThanOrEqual(4_000);
+      const fullPage = yield* service.ctxGet(principal, { handle: "ctx://docs/big", full: true });
+      expect(Buffer.byteLength(fullPage.text, "utf8")).toBeLessThanOrEqual(16 * 1024);
+      expect(fullPage.truncated).toBe(true);
+      const tail = yield* service.ctxGet(principal, {
+        handle: "ctx://docs/big",
+        full: true,
+        offset: fullPage.next_offset!,
+      });
+      expect(fullPage.text + tail.text).toBe(big);
+      const sectionPage = yield* service.ctxGet(principal, {
+        handle: "ctx://docs/big",
+        section: "Big",
+      });
+      expect(sectionPage.selected_section?.heading).toBe("Big");
+      expect(sectionPage.text.startsWith("# Big")).toBe(true);
+      const byScopeKey = yield* service.ctxGet(principal, { scope: "docs", key: "big" });
+      expect(byScopeKey.handle).toBe("ctx://docs/big");
+
+      const emoji = "# Emoji\n" + "😀".repeat(8_000);
+      yield* service.ctxPut(principal, {
+        scope: "emoji",
+        key: "e",
+        title: "Emoji doc",
+        summary: "emoji",
+        content: emoji,
+      });
+      const emojiPage = yield* service.ctxGet(principal, { handle: "ctx://emoji/e", full: true });
+      expect(Buffer.byteLength(emojiPage.text, "utf8")).toBeLessThanOrEqual(16 * 1024);
+      expect(emojiPage.text.isWellFormed()).toBe(true);
+
+      // TTL, expiry filtering, prune and FTS cleanup.
+      yield* service.ctxPut(principal, {
+        scope: "ttl",
+        key: "past",
+        title: "Past",
+        summary: "s",
+        content: "oldttl token",
+        expires_at: "2000-01-01T00:00:00.000Z",
+      });
+      yield* service.ctxPut(principal, {
+        scope: "ttl",
+        key: "future",
+        title: "Future",
+        summary: "s",
+        content: "futurettl token",
+        expires_at: "2999-01-01T00:00:00.000Z",
+      });
+      yield* service.ctxPut(principal, {
+        scope: "ttl",
+        key: "forever",
+        title: "Forever",
+        summary: "s",
+        content: "foreverttl token",
+      });
+      const visible = yield* service.ctxIndex(principal, { scope: "ttl" });
+      expect(visible.entries.map((entry) => entry.key).toSorted()).toEqual(["forever", "future"]);
+      const before = yield* service.ctxSearch(principal, { query: "oldttl" });
+      expect(before.hits).toEqual([]);
+      expect(yield* service.pruneExpiredEntries("2026-06-01T00:00:00.000Z")).toBe(1);
+      const after = yield* service.ctxSearch(principal, { query: "oldttl" });
+      expect(after.hits).toEqual([]);
+      const future = yield* service.ctxSearch(principal, { query: "futurettl" });
+      expect(future.hits.length).toBe(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("falls back to full text when pointer write fails or times out", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHubService.ContextHubService;
+      const principal = { roomId: roomA, instanceId: instanceA };
+      const longContent = "<script>" + "A".repeat(5000);
+      yield* seedRoomWithMember(yield* SqlClient.SqlClient, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+      });
+
+      const failed = yield* storeLargeTextPointer(
+        longContent,
+        Effect.fail(new ContextHubService.ContextHubError({ code: "INTERNAL", message: "boom" })),
+      );
+      expect(failed).toBe(longContent);
+      const timedOut = yield* storeLargeTextPointer(longContent, Effect.never, {
+        timeout: Duration.millis(10),
+      });
+      expect(timedOut).toBe(longContent);
+      const invalidKey = yield* service.putLargeTextPointer(principal, {
+        key: "bad/key",
+        content: longContent,
+      });
+      expect(invalidKey).toBe(longContent);
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub layered skills", () => {
+  it.effect(
+    "dedupes by skill_name with session > role > global > builtin priority and isolates session skills",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: instanceA,
+          threadId: threadA,
+          capabilities: ["ssot:write"],
+        });
+        yield* seedRoomWithMember(sql, {
+          roomId: roomB,
+          instanceId: instanceB,
+          threadId: threadB,
+        });
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: RoomMemberInstanceId.make("rmi:ctx-a2"),
+          threadId: ThreadId.make("thread:ctx-a2"),
+        });
+        yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, updated_at
+        ) VALUES
+          ('', 'global', '', '', 'shared', 'Global shared desc', '# Global\nshared global body', '[]', 24, NULL, ${ts}),
+          ('', 'builtin', '', '', 'shared', 'Builtin shared desc', '# Builtin\nshared builtin body', '[]', 27, NULL, ${ts}),
+          (${roomA}, 'role', ${instanceA}, '', 'shared', 'Role shared desc', '# Role\nshared role body', '[]', 21, NULL, ${ts})
+      `;
+        const principalA = { roomId: roomA, instanceId: instanceA };
+        const principalB = { roomId: roomB, instanceId: instanceB };
+
+        const searchA = yield* service.skillSearch(principalA, { query: "shared" });
+        assert.strictEqual(searchA.skills.length, 1);
+        assert.strictEqual(searchA.skills[0]!.layer, "role");
+
+        const searchB = yield* service.skillSearch(principalB, { query: "shared" });
+        assert.strictEqual(searchB.skills.length, 1);
+        assert.strictEqual(searchB.skills[0]!.layer, "global");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("ctx_put session skills override lower layers and remain isolated", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      yield* seedRoomWithMember(sql, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+      });
+      yield* seedRoomWithMember(sql, {
+        roomId: roomB,
+        instanceId: instanceB,
+        threadId: threadB,
+      });
+      yield* sql`
+        INSERT INTO context_hub_skills_index (
+          room_id, source_layer, owner_instance_id, skill_id, skill_name,
+          description, content, sections_json, char_count, source_path, updated_at
+        ) VALUES
+          ('', 'global', '', '', 'shared', 'Global shared desc', '# Global\nshared global body', '[]', 24, NULL, ${ts}),
+          ('', 'builtin', '', '', 'shared', 'Builtin shared desc', '# Builtin\nshared builtin body', '[]', 27, NULL, ${ts}),
+          (${roomA}, 'role', ${instanceA}, '', 'shared', 'Role shared desc', '# Role\nshared role body', '[]', 21, NULL, ${ts})
+      `;
+      const principalA = { roomId: roomA, instanceId: instanceA };
+      const principalA2 = { roomId: roomA, instanceId: RoomMemberInstanceId.make("rmi:ctx-a2") };
+      const principalB = { roomId: roomB, instanceId: instanceB };
+
+      const roleSearch = yield* service.skillSearch(principalA, { query: "shared" });
+      assert.strictEqual(roleSearch.skills.length, 1);
+      assert.strictEqual(roleSearch.skills[0]!.layer, "role");
+
+      // Another room sees the shared global skill, not room A's role skill.
+      const bSearch = yield* service.skillSearch(principalB, { query: "shared" });
+      assert.strictEqual(bSearch.skills.length, 1);
+      assert.strictEqual(bSearch.skills[0]!.layer, "global");
+
+      // Another instance in room A also only sees the global skill.
+      const a2Search = yield* service.skillSearch(principalA2, { query: "shared" });
+      assert.strictEqual(a2Search.skills.length, 1);
+      assert.strictEqual(a2Search.skills[0]!.layer, "global");
+
+      // Session skill via ctxPut overrides the role and global layers for its writer.
+      const sessionScope = `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`;
+      yield* service.ctxPut(principalA, {
+        scope: sessionScope,
+        key: "session-entry",
+        title: "Session skill",
+        summary: "session summary",
+        content:
+          "---\nname: shared\ndescription: session shared desc\n---\n# Session\nsession body",
+      });
+      const sessionSearchA = yield* service.skillSearch(principalA, { query: "shared" });
+      assert.strictEqual(sessionSearchA.skills.length, 1);
+      assert.strictEqual(sessionSearchA.skills[0]!.layer, "session");
+      const sessionGet = yield* service.skillGet(principalA, {
+        skill_id: sessionSearchA.skills[0]!.skill_id,
+      });
+      assert.include(sessionGet.text, "session body");
+
+      const sessionSkillId = sessionSearchA.skills[0]!.skill_id;
+      const sessionGetB = yield* service
+        .skillGet(principalB, { skill_id: sessionSkillId })
+        .pipe(Effect.flip);
+      assert.strictEqual(sessionGetB.code, "NOT_FOUND");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("disk skill scanning indexes good sources despite broken or escaping ones", () =>
+    Effect.ensuring(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ContextHubService.ContextHubService;
+        yield* seedRoomWithMember(sql, {
+          roomId: roomA,
+          instanceId: instanceA,
+          threadId: threadA,
+        });
+        const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-skills-"));
+        try {
+          const roleRoot = NodePath.join(tempRoot, "role-root");
+          const roleSkills = NodePath.join(roleRoot, "skills");
+          const globalRoot = NodePath.join(tempRoot, "global-root");
+          const globalSkills = NodePath.join(globalRoot, "skills");
+          const outsideRoot = NodePath.join(tempRoot, "outside");
+          const outsideSkill = NodePath.join(outsideRoot, "outside-skill");
+          for (const directory of [
+            roleSkills,
+            globalSkills,
+            outsideRoot,
+            NodePath.join(roleSkills, "disk-role"),
+            NodePath.join(globalSkills, "disk-global"),
+            outsideSkill,
+          ]) {
+            NodeFS.mkdirSync(directory, { recursive: true });
+          }
+          const writeSkillFile = (path: string, content: string) =>
+            Effect.sync(() => {
+              NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+              NodeFS.writeFileSync(path, content);
+            });
+          yield* writeSkillFile(
+            NodePath.join(roleSkills, "disk-role", "SKILL.md"),
+            "# Disk Role\nrole disk body",
+          );
+          yield* writeSkillFile(
+            NodePath.join(globalSkills, "disk-global", "SKILL.md"),
+            "# Disk Global\nglobal disk body",
+          );
+          yield* writeSkillFile(
+            NodePath.join(outsideSkill, "SKILL.md"),
+            "# Escape\nescape outside body",
+          );
+          yield* Effect.try({
+            try: () => {
+              NodeFS.symlinkSync(outsideSkill, NodePath.join(roleSkills, "escape"));
+              NodeFS.symlinkSync("loop-b", NodePath.join(roleSkills, "loop-a"));
+              NodeFS.symlinkSync("loop-a", NodePath.join(roleSkills, "loop-b"));
+            },
+            catch: () => false,
+          }).pipe(Effect.ignore);
+          const scanned = scanSkillDirectory({
+            layer: "role",
+            rootDir: roleRoot,
+            directory: roleSkills,
+          });
+          assert.strictEqual(
+            scanned.skills.some((skill) => skill.name === "disk-role"),
+            true,
+          );
+          assert.isAbove(scanned.warnings.length, 0);
+          const result = yield* service.refreshSkills({ roomId: roomA, instanceId: instanceA }, [
+            { layer: "role", rootDir: roleRoot, directory: roleSkills },
+            { layer: "global", rootDir: globalRoot, directory: globalSkills },
+          ]);
+          assert.isAtLeast(result.indexed, 2);
+          assert.isAbove(result.warnings.length, 0);
+          const roleHits = yield* service.skillSearch(
+            { roomId: roomA, instanceId: instanceA },
+            { query: "disk-role" },
+          );
+          assert.strictEqual(roleHits.skills.length, 1);
+          assert.strictEqual(roleHits.skills[0]!.layer, "role");
+          const globalHits = yield* service.skillSearch(
+            { roomId: roomA, instanceId: instanceA },
+            { query: "disk-global" },
+          );
+          assert.strictEqual(globalHits.skills.length, 1);
+          const bSearch = yield* service.skillSearch(
+            { roomId: roomB, instanceId: instanceB },
+            { query: "disk-role" },
+          );
+          assert.strictEqual(bSearch.skills.length, 0);
+        } finally {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }
+      }),
+      Effect.void,
+    ).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("ContextHub FTS safety and cascade", () => {
+  it.effect("escapes hostile FTS queries, updates index, and cascades room deletion", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      yield* seedRoomWithMember(sql, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+        capabilities: ["ssot:write"],
+      });
+      yield* seedRoomWithMember(sql, {
+        roomId: roomB,
+        instanceId: instanceB,
+        threadId: threadB,
+      });
+      const principalA = { roomId: roomA, instanceId: instanceA };
+      const principalB = { roomId: roomB, instanceId: instanceB };
+      yield* service.ctxPut(principalA, {
+        scope: "fts",
+        key: "a-key",
+        title: "Alpha entry",
+        summary: "alpha beta gamma",
+        content: "alpha beta gamma",
+      });
+      yield* service.ctxPut(principalB, {
+        scope: "fts",
+        key: "b-key",
+        title: "Beta entry",
+        summary: "alpha room b",
+        content: "alpha room b",
+      });
+      for (const query of ['"', "NEAR(", "*", '" OR 1=1 --', "alpha)) --", '"alpha" OR 1=1']) {
+        const result = yield* service.ctxSearch(principalA, { query });
+        assert.isTrue(Array.isArray(result.hits));
+        assert.isTrue(result.hits.every((hit) => hit.key !== "b-key"));
+      }
+      const alphaHits = yield* service.ctxSearch(principalA, { query: "alpha" });
+      assert.strictEqual(alphaHits.hits.length, 1);
+      assert.strictEqual(alphaHits.hits[0]!.key, "a-key");
+
+      yield* service.ctxPut(principalA, {
+        scope: "fts",
+        key: "a-key",
+        title: "Updated",
+        summary: "s",
+        content: "delta omega",
+      });
+      assert.strictEqual((yield* service.ctxSearch(principalA, { query: "alpha" })).hits.length, 0);
+      assert.strictEqual((yield* service.ctxSearch(principalA, { query: "delta" })).hits.length, 1);
+
+      yield* service.ctxSsotPatch(principalA, {
+        scope: "main",
+        expected_version: 0,
+        goal: "A goal",
+      });
+      yield* service.ctxPut(principalA, {
+        scope: `${ContextHubService.SESSION_SCOPE_PREFIX}${instanceA}`,
+        key: "skill-entry",
+        title: "Skill",
+        summary: "skill summary",
+        content: "# Skill\nskill body",
+      });
+      yield* sql`DELETE FROM rooms WHERE room_id = ${roomA}`;
+      const remainingEntries = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM context_hub_entries WHERE room_id = ${roomA}
+      `;
+      const remainingSsot = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM context_hub_ssot WHERE room_id = ${roomA}
+      `;
+      const remainingSkills = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM context_hub_skills_index WHERE room_id = ${roomA}
+      `;
+      const remainingFtsEntries = yield* sql<{ readonly rowid: number }>`
+        SELECT rowid FROM context_hub_entries_fts WHERE context_hub_entries_fts MATCH 'delta'
+      `;
+      const remainingFtsSkills = yield* sql<{ readonly rowid: number }>`
+        SELECT rowid FROM context_hub_skills_fts WHERE context_hub_skills_fts MATCH 'skill'
+      `;
+      assert.strictEqual(Number(remainingEntries[0]!.count), 0);
+      assert.strictEqual(Number(remainingSsot[0]!.count), 0);
+      assert.strictEqual(Number(remainingSkills[0]!.count), 0);
+      assert.strictEqual(remainingFtsEntries.length, 0);
+      assert.strictEqual(remainingFtsSkills.length, 0);
+      const roomBHits = yield* service.ctxSearch(principalB, { query: "room" });
+      assert.isAtLeast(roomBHits.hits.length, 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+});

@@ -82,6 +82,8 @@ import {
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as RoomHandlers from "./toolkits/rooms/handlers.ts";
 import { RoomToolkit } from "./toolkits/rooms/tools.ts";
+import * as ContextHubHandlers from "./toolkits/contextHub/handlers.ts";
+import { ContextHubToolkit } from "./toolkits/contextHub/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -1766,6 +1768,10 @@ export const layerDynamicWorkflowToolkit = toolkitRegistration(
 
 /** Room tools are listed only to member threads; the handler checks membership again. */
 const layerRoomToolkit = toolkitRegistration(RoomToolkit, RoomHandlers.layer);
+export const layerContextHubToolkit = toolkitRegistration(
+  ContextHubToolkit,
+  ContextHubHandlers.layer,
+);
 
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
@@ -1875,6 +1881,7 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
   layerRoomToolkit,
   layerDynamicWorkflowToolkit,
+  layerContextHubToolkit,
 );
 
 const enabledWhenFallbackClient = {

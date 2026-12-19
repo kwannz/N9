@@ -9,6 +9,7 @@ import {
   RoomId,
   RoomMemberInstanceId,
   RoomMemberOverrides,
+  RoomOrchestrationPolicy,
   RuntimeMode,
   effectiveInstanceFolders,
   type ThreadId,
@@ -32,6 +33,7 @@ const decodeOverrides = Schema.decodeUnknownOption(RoomMemberOverrides);
 const decodeFolderAccess = Schema.decodeUnknownOption(MemberFolderAccess);
 const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeMode);
 const decodeFolderMode = Schema.decodeUnknownOption(RoomFolderAccessMode);
+const decodeOrchestration = Schema.decodeUnknownOption(RoomOrchestrationPolicy);
 
 interface ThreadBindingRow {
   readonly room_id: string;
@@ -46,6 +48,8 @@ interface ThreadBindingRow {
   readonly folder_access_json: string;
   readonly runtime_mode_ceiling: string;
   readonly archived_at: string | null;
+  readonly capabilities_json: string;
+  readonly orchestration_json: string;
 }
 
 interface DeletedTombstoneRow {
@@ -69,6 +73,12 @@ const parseJsonOrDefault = <A>(
   return Option.isSome(decoded) ? decoded.value : fallback;
 };
 
+const parseStringList = (raw: string): ReadonlyArray<string> => {
+  const parsed = decodeUnknownJson(raw);
+  if (Option.isNone(parsed) || !Array.isArray(parsed.value)) return [];
+  return parsed.value.filter((item): item is string => typeof item === "string");
+};
+
 const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
   const sql = yield* SqlClient.SqlClient;
 
@@ -87,8 +97,10 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         rmi.baseline_json,
         rmi.overrides_json,
         rmi.folder_access_json,
+        rmi.capabilities_json,
         r.runtime_mode_ceiling,
-        r.archived_at
+        r.archived_at,
+        r.orchestration_json
       FROM room_instance_threads rit
       JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
       JOIN rooms r ON r.room_id = rit.room_id
@@ -173,6 +185,11 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       allowedTools = effective.allowedTools;
     }
 
+    const capabilities = parseStringList(row.capabilities_json);
+    const orchestration = Option.getOrUndefined(
+      decodeUnknownJson(row.orchestration_json).pipe(Option.flatMap(decodeOrchestration)),
+    );
+
     const isScratchZeroFolder =
       row.binding_kind === "scratch" || roomMounts.length === 0 || allowedFolders.size === 0;
     const trimmedScratchDir = row.scratch_dir?.trim();
@@ -190,6 +207,8 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         : {}),
       allowMcp,
       ...(allowedTools === null ? {} : { allowedTools }),
+      capabilities,
+      ...(orchestration === undefined ? {} : { orchestration }),
     } as const;
   }, Effect.orDie);
 

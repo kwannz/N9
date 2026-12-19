@@ -19,6 +19,7 @@ import * as Ref from "effect/Ref";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import { FetchHttpClient } from "effect/http";
+import { McpServer } from "effect/ai";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -35,6 +36,8 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as RoomService from "../rooms/RoomService.ts";
+import * as ContextHubService from "../contextHub/ContextHubService.ts";
+import * as McpHttpServer from "./McpHttpServer.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -201,6 +204,44 @@ it.effect(
 
         yield* sessions.clearMcpSession(unmanagedThread);
         assert.isFalse(yield* gateway.routes(unmanagedThread, "docs"));
+      }).pipe(Effect.provide(composed));
+    }),
+);
+
+it.effect(
+  "production composition provides ContextHubService and registers all 8 Context Hub tools",
+  () =>
+    Effect.gen(function* () {
+      const persistence = SqlitePersistence.layerMemory;
+      const runtime = McpHttpServer.layerContextHubToolkit.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            McpHttpServer.layerInProcessMcpServer,
+            Layer.succeed(ThreadManagementService.ThreadManagementService, {} as never),
+          ),
+        ),
+      );
+      const composed = McpGatewayRuntime.layerRuntimeWithMcpGateway(runtime, persistence).pipe(
+        Layer.provideMerge(ServerSecretStore.layer),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-context-hub-runtime-" })),
+        Layer.provide(
+          Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer, FetchHttpClient.layer),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ContextHubService.ContextHubService;
+        assert.isDefined(service);
+        const server = yield* McpServer.McpServer;
+        assert.deepStrictEqual(server.tools.map(({ tool }) => tool.name).toSorted(), [
+          "ctx_get",
+          "ctx_index",
+          "ctx_put",
+          "ctx_search",
+          "ctx_ssot_get",
+          "ctx_ssot_patch",
+          "skill_get",
+          "skill_search",
+        ]);
       }).pipe(Effect.provide(composed));
     }),
 );

@@ -14,6 +14,7 @@ import {
   type ProjectId,
   type RoomId,
   type RoomMemberInstanceId,
+  type RoomOrchestrationPolicy,
 } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -172,6 +173,8 @@ export interface McpRoomAccess {
   readonly scratchDir?: string | undefined;
   readonly allowMcp: boolean;
   readonly allowedTools?: ReadonlyArray<string> | null | undefined;
+  readonly capabilities?: ReadonlyArray<string> | undefined;
+  readonly orchestration?: RoomOrchestrationPolicy | undefined;
 }
 
 export interface McpInvocationScope {
