@@ -56,21 +56,23 @@ const DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = 
 };
 
 export const RELAY_STATION_PRESETS = [
+  // rust/dataplane serves only `/v1/chat/completions` (no `/v1/responses`, no `/v1/messages`),
+  // so Berserk runs on N9 Harness alone: no Claude Code, no Codex.
   {
     id: "berserk",
     displayName: "Berserk",
-    protocol: "openai-responses",
+    protocol: "openai-chat",
     baseUrlPlaceholder: "https://api.berserkapi.com/v1",
     defaultBaseUrl: "https://api.berserkapi.com/v1",
     binaryPath: "pi",
-    supportsClaudeCode: true,
-    claudeBaseUrl: "https://api.berserkapi.com",
+    supportsClaudeCode: false,
+    claudeBaseUrl: null,
     claudeBaseUrlPlaceholder: "https://api.berserkapi.com",
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
-    codexBaseUrl: "https://api.berserkapi.com/v1",
+    n9DefaultModels: ["deepseek-v4.1-flash"],
+    codexBaseUrl: null,
   },
   {
     id: "deepseek",

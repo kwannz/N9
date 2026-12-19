@@ -457,9 +457,9 @@ describe("quick third-party preset switching across claudeAgent and n9", () => {
     expect(applyRelayPresetBaseUrl("", deepseek, "n9")).toBe("https://api.deepseek.com");
     expect(applyRelayPresetBaseUrl("https://api.deepseek.com", newapi, "n9")).toBe("");
     const berserk = presetById("berserk");
-    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe("https://api.berserkapi.com");
+    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe("");
     expect(applyRelayPresetBaseUrl("", berserk, "n9")).toBe("https://api.berserkapi.com/v1");
-    expect(applyRelayPresetBaseUrl("https://api.berserkapi.com", newapi, "claudeAgent")).toBe("");
+    expect(applyRelayPresetBaseUrl("https://ai.noexp.net", newapi, "claudeAgent")).toBe("");
   });
 
   it("derives auto display names from hostname only while the label is untouched", () => {

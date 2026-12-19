@@ -557,18 +557,20 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
       defaultBaseUrl: "https://ai.noexp.net/v1",
       codexBaseUrl: "https://ai.noexp.net/v1",
     });
+    // rust/dataplane app.rs routes only Chat Completions: no Responses (Codex), no Messages (Claude).
     expect(presetById("berserk")).toMatchObject({
-      supportsClaudeCode: true,
-      claudeBaseUrl: "https://api.berserkapi.com",
-      protocol: "openai-responses",
+      supportsClaudeCode: false,
+      claudeBaseUrl: null,
+      protocol: "openai-chat",
       defaultBaseUrl: "https://api.berserkapi.com/v1",
-      codexBaseUrl: "https://api.berserkapi.com/v1",
+      codexBaseUrl: null,
+      n9DefaultModels: ["deepseek-v4.1-flash"],
     });
     expect(RELAY_STATION_PRESETS[0].id).toBe("berserk");
   });
 
   it("offers Codex only presets with a fixed Responses endpoint", () => {
-    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["berserk", "noexp"]);
+    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["noexp"]);
     fc.assert(
       fc.property(fc.constantFrom(...RELAY_STATION_PRESETS), (preset) => {
         const offered = codexRelayPresets().includes(preset);
