@@ -3,7 +3,7 @@
  * 边界：只渲染 rooms.context 读模型与传入的时间线；写入口只有受 canEdit 门控的删置顶。
  * 核心不变量：被移除成员的条目与失效指针不显示；无法解析出处的条目不给跳转；待删除的置顶先本地隐藏。
  */
-import { roomOrchestration } from "@n9tools/client-runtime/state/rooms";
+import { isPendingRoomThreadId, roomOrchestration } from "@n9tools/client-runtime/state/rooms";
 import type { Room, RoomContextOverview, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
 import { msg, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -62,12 +62,14 @@ export function RoomContextReadOnly(props: {
   const pins = (props.overview?.pins.pins ?? []).filter(
     (pin) => props.pendingRemovedPinIds?.has(pin.pinId) !== true,
   );
-  const reachable = (unit: SummaryUnit) =>
-    summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null;
-  const openSource = (unit: SummaryUnit) => {
+  const reachableTarget = (unit: SummaryUnit) => {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-    if (target === null) return;
-    props.onOpenThread(target.threadId);
+    return target !== null && !isPendingRoomThreadId(target.threadId) ? target : null;
+  };
+  const reachable = (unit: SummaryUnit) => reachableTarget(unit) !== null;
+  const openSource = (unit: SummaryUnit) => {
+    const target = reachableTarget(unit);
+    if (target !== null) props.onOpenThread(target.threadId);
   };
 
   return (
@@ -75,11 +77,11 @@ export function RoomContextReadOnly(props: {
       <Text className="font-n9-medium text-sm text-foreground">{m(msg("Room context"))}</Text>
       {orchestration === null ? null : (
         <View className="gap-0.5">
-          <Text className="text-xs text-muted-foreground">{m(msg("Orchestration"))}</Text>
+          <Text className="text-xs text-foreground-muted">{m(msg("Orchestration"))}</Text>
           {orchestration.mode === "router" ? (
             <>
-              <Text className="text-xs text-muted-foreground">{m(msg("Router"))}</Text>
-              <Text className="text-xs text-muted-foreground">
+              <Text className="text-xs text-foreground-muted">{m(msg("Router"))}</Text>
+              <Text className="text-xs text-foreground-muted">
                 {orchestration.replyPolicy === "mentions"
                   ? m(msg("Only @-mentioned bots"))
                   : m(msg("Every bot member"))}
@@ -87,17 +89,17 @@ export function RoomContextReadOnly(props: {
             </>
           ) : (
             <>
-              <Text className="text-xs text-muted-foreground">
+              <Text className="text-xs text-foreground-muted">
                 {`${m(msg("Group engine"))} · ${engineModeText(orchestration.engineMode, m)}`}
               </Text>
-              <Text className="text-xs text-muted-foreground">
+              <Text className="text-xs text-foreground-muted">
                 {orchestration.moderatorInstanceId === null
                   ? m(msg("No moderator"))
                   : m(
                       msg`Moderator: ${{ name: props.members.find((member) => member.instanceId === orchestration.moderatorInstanceId)?.name ?? orchestration.moderatorInstanceId }}`,
                     )}
               </Text>
-              <Text className="text-xs text-muted-foreground">
+              <Text className="text-xs text-foreground-muted">
                 {m(msg`Max turns per round: ${{ count: orchestration.maxTurnsPerRound }}`)}
               </Text>
             </>

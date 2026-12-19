@@ -3,7 +3,7 @@
  * 边界：只渲染 rooms.context 读模型与传入的时间线；写入口只有受 canEdit 门控的删置顶。
  * 核心不变量：被移除成员的条目与失效指针不显示；无法解析出处的条目不给跳转；待删除的置顶先本地隐藏。
  */
-import { roomOrchestration } from "@n9tools/client-runtime/state/rooms";
+import { isPendingRoomThreadId, roomOrchestration } from "@n9tools/client-runtime/state/rooms";
 import type { Room, RoomContextOverview, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -67,10 +67,14 @@ export function RoomContextReadOnly(props: {
   );
   const openSource = (unit: SummaryUnit) => {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-    if (target !== null) props.onOpenThread(target.threadId);
+    if (target !== null && !isPendingRoomThreadId(target.threadId)) {
+      props.onOpenThread(target.threadId);
+    }
   };
-  const reachable = (unit: SummaryUnit) =>
-    summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null;
+  const reachable = (unit: SummaryUnit) => {
+    const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
+    return target !== null && !isPendingRoomThreadId(target.threadId);
+  };
 
   return (
     <View

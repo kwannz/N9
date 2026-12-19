@@ -8,6 +8,7 @@ import {
   type RoomId,
   type RoomMember,
   type RoomMemberId,
+  type RoomMemberInstanceId,
   type RoomMessageAuthor,
   type RoomTellHandoff,
   type RoomTimelineItem,
@@ -147,6 +148,7 @@ export type RoomCoyoteAction =
       readonly kind: "removeMember";
       readonly roomId: RoomId;
       readonly memberId: RoomMemberId;
+      readonly instanceId: RoomMemberInstanceId;
       readonly name: string;
     }
   | { readonly kind: "stop"; readonly roomId: RoomId };
@@ -156,12 +158,18 @@ export type RoomCoyoteTarget =
       readonly kind: "removeMember";
       readonly roomId: RoomId;
       readonly memberId: RoomMemberId;
+      readonly instanceId: RoomMemberInstanceId;
     }
   | { readonly kind: "stop"; readonly roomId: RoomId };
 
 export function roomCoyoteTarget(action: RoomCoyoteAction): RoomCoyoteTarget {
   return action.kind === "removeMember"
-    ? { kind: action.kind, roomId: action.roomId, memberId: action.memberId }
+    ? {
+        kind: action.kind,
+        roomId: action.roomId,
+        memberId: action.memberId,
+        instanceId: action.instanceId,
+      }
     : { kind: action.kind, roomId: action.roomId };
 }
 

@@ -1,5 +1,5 @@
 // 职责：一个房间的完整视图：成员名册与线程状态、合流时间线、待审批提议、上下文面板、停止/恢复与归档/还原/删除；并跳转到成员线程或消息。
-// 边界：只消费 rooms 的读模型与 stop/resume/archive/unarchive/delete/acceptPending/removeMember 命令；上下文面板自带读写命令。
+// 边界：只消费 rooms 的读模型与 stop/resume/archive/unarchive/delete/acceptPending/removeMemberInstance 命令；上下文面板自带读写命令。
 // 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略；
 //         已归档房间只读，只能还原或删除。
 import {
@@ -8,14 +8,16 @@ import {
   type ProjectId,
   type RoomId,
   type RoomMember,
-  type RoomMemberId,
+  type RoomMemberInstanceId,
   type RoomTimeline,
   type RoomTimelineItem,
   type ScopedThreadRef,
   type ThreadId,
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
+  isPendingRoomThreadId,
   mergeRoomTimelineIncrement,
   roomMemberThreadState,
   roomMountedFolders,
@@ -82,6 +84,12 @@ import {
 import { RoomComposer } from "./RoomComposer";
 
 const HIGHLIGHT_MS = 1_400;
+
+const ALWAYS_ALLOWED = Atom.make(true);
+const permissionAtomFor = (
+  command: { readonly permissionAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean> },
+  environmentId: EnvironmentId,
+) => command.permissionAtom?.(environmentId) ?? ALWAYS_ALLOWED;
 
 /** The cursor pages fetched since the window loaded, with the room state the server sent. */
 interface RoomTimelineTail {
@@ -163,10 +171,25 @@ export function RoomView(props: {
   const unarchive = useAtomCommand(roomEnvironment.unarchive, { reportFailure: false });
   const deleteRoom = useAtomCommand(roomEnvironment.delete, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
-  const removeMember = useAtomCommand(roomEnvironment.removeMember, { reportFailure: false });
+  const removeMemberInstance = useAtomCommand(roomEnvironment.removeMemberInstance, {
+    reportFailure: false,
+  });
   const fetchIncrement = useAtomCommand(fetchTimelineIncrement, { reportFailure: false });
-  // 所有房间写操作共用一个作用域；只读客户端看得到界面，但按钮不可用。
+  // 操作类与成员管理类写操作分别按各自命令的 permissionAtom 门控。
   const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
+  const canInstantiate = useAtomValue(
+    permissionAtomFor(roomEnvironment.instantiateMember, props.environmentId),
+  );
+  const canArchive = useAtomValue(permissionAtomFor(roomEnvironment.archive, props.environmentId));
+  const canUnarchive = useAtomValue(
+    permissionAtomFor(roomEnvironment.unarchive, props.environmentId),
+  );
+  const canDeleteRoom = useAtomValue(
+    permissionAtomFor(roomEnvironment.delete, props.environmentId),
+  );
+  const canRemoveMember = useAtomValue(
+    permissionAtomFor(roomEnvironment.removeMemberInstance, props.environmentId),
+  );
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [showIgnored, setShowIgnored] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
@@ -320,11 +343,11 @@ export function RoomView(props: {
     return failure === null;
   };
 
-  const removeMemberNow = async (roomId: RoomId, memberId: RoomMemberId) => {
+  const removeMemberNow = async (roomId: RoomId, instanceId: RoomMemberInstanceId) => {
     await run(() =>
-      removeMember({
+      removeMemberInstance({
         environmentId: props.environmentId,
-        input: { roomId, memberId },
+        input: { roomId, instanceId },
       }),
     );
   };
@@ -334,7 +357,7 @@ export function RoomView(props: {
   const coyote = useCoyoteUndo<RoomCoyoteAction>((action) => {
     const target = roomCoyoteTarget(action);
     if (target.kind === "stop") void stopNow(target.roomId);
-    else void removeMemberNow(target.roomId, target.memberId);
+    else void removeMemberNow(target.roomId, target.instanceId);
   });
   const discardPendingPinRemoval = useRef<((roomId: RoomId) => (() => void) | null) | null>(null);
   const armedAction = coyote.state.status === "armed" ? coyote.state.action : null;
@@ -413,6 +436,7 @@ export function RoomView(props: {
   const memberName = (memberId: string) =>
     members.find((member) => member.memberId === memberId)?.name ?? memberId;
   const openThread = (threadId: string) => {
+    if (isPendingRoomThreadId(threadId)) return;
     if (props.hostPanelRef !== undefined) {
       useRightPanelStore.getState().openThread(props.hostPanelRef, threadId as ThreadId);
       return;
@@ -548,7 +572,7 @@ export function RoomView(props: {
             <>
               <Button
                 size="compact"
-                disabled={!canOperate}
+                disabled={!canUnarchive}
                 onClick={() =>
                   void run(() =>
                     unarchive({
@@ -564,7 +588,7 @@ export function RoomView(props: {
               <Button
                 size="compact"
                 variant="destructive-outline"
-                disabled={!canOperate}
+                disabled={!canDeleteRoom}
                 onClick={() => void deleteNow()}
               >
                 <Trash2Icon aria-hidden />
@@ -576,7 +600,7 @@ export function RoomView(props: {
               <Button
                 size="compact"
                 variant="outline"
-                disabled={!canOperate}
+                disabled={!canInstantiate}
                 onClick={props.onAddMember}
               >
                 <PlusIcon aria-hidden />
@@ -613,7 +637,7 @@ export function RoomView(props: {
                 size="compact"
                 variant="outline"
                 aria-label={gt`Archive room`}
-                disabled={!canOperate}
+                disabled={!canArchive}
                 onClick={() => {
                   // Archiving stops the room itself, and an archived room refuses member and pin changes.
                   const dropped = pendingAction !== null ? coyote.undo() : null;
@@ -643,7 +667,7 @@ export function RoomView(props: {
           {orchestration.mode === "router" ? (
             <span>
               <T>Router</T> ·{" "}
-              {room.replyPolicy === "mentions" ? (
+              {orchestration.replyPolicy === "mentions" ? (
                 <T>Only @-mentioned bots reply</T>
               ) : (
                 <T>Every bot member replies</T>
@@ -685,48 +709,61 @@ export function RoomView(props: {
           aria-label={gt`Room members`}
           className={props.compact ? "flex flex-wrap gap-1" : "flex flex-wrap gap-1.5"}
         >
-          {visibleMembers.map((member) => (
-            <li key={member.memberId}>
-              <MemberChip
-                member={member}
-                pinnedVersion={member.pinnedVersion}
-                updateAvailable={
-                  member.templateId !== undefined &&
-                  member.pinnedVersion !== undefined &&
-                  (templateHeadById.get(member.templateId) ?? 0) > member.pinnedVersion
-                }
-                currentFolder={
-                  folderCount > 1 && member.kind === "bot"
-                    ? folderName(roomMemberCurrentFolder(member, room))
-                    : null
-                }
-                folderThreads={member.threads.map((thread) => ({
-                  threadId: thread.threadId,
-                  folder: folderName(thread.projectId),
-                }))}
-                onOpenFolderThread={openThread}
-                threadTitle={threadTitle(member.threadId)}
-                threadState={roomMemberThreadState(snapshot, member)}
-                currentHost={
-                  props.compact === true &&
-                  props.hostPanelRef !== undefined &&
-                  member.threadId === props.hostPanelRef.threadId
-                }
-                onOpenThread={() => openThread(member.threadId)}
-                onRemove={
-                  member.kind === "bot" && canChange
-                    ? () =>
-                        coyote.arm({
-                          kind: "removeMember",
-                          roomId: props.roomId,
-                          memberId: member.memberId,
-                          name: member.name,
-                        })
-                    : null
-                }
-              />
-            </li>
-          ))}
+          {visibleMembers.map((member) => {
+            const folderThreads = member.threads
+              .filter((thread) => !isPendingRoomThreadId(thread.threadId))
+              .map((thread) => ({
+                threadId: thread.threadId,
+                folder: folderName(thread.projectId),
+              }));
+            const primaryThreadId = !isPendingRoomThreadId(member.threadId)
+              ? member.threadId
+              : (folderThreads[0]?.threadId ?? null);
+            const instanceId = member.instanceId;
+            return (
+              <li key={member.memberId}>
+                <MemberChip
+                  member={member}
+                  pinnedVersion={member.pinnedVersion}
+                  updateAvailable={
+                    member.templateId !== undefined &&
+                    member.pinnedVersion !== undefined &&
+                    (templateHeadById.get(member.templateId) ?? 0) > member.pinnedVersion
+                  }
+                  currentFolder={
+                    folderCount > 1 && member.kind === "bot"
+                      ? folderName(roomMemberCurrentFolder(member, room))
+                      : null
+                  }
+                  folderThreads={folderThreads}
+                  onOpenFolderThread={openThread}
+                  threadTitle={primaryThreadId === null ? null : threadTitle(primaryThreadId)}
+                  threadState={roomMemberThreadState(snapshot, member)}
+                  currentHost={
+                    props.compact === true &&
+                    props.hostPanelRef !== undefined &&
+                    member.threadId === props.hostPanelRef.threadId
+                  }
+                  onOpenThread={primaryThreadId === null ? null : () => openThread(primaryThreadId)}
+                  onRemove={
+                    member.kind === "bot" &&
+                    canRemoveMember &&
+                    !archived &&
+                    instanceId !== undefined
+                      ? () =>
+                          coyote.arm({
+                            kind: "removeMember",
+                            roomId: props.roomId,
+                            memberId: member.memberId,
+                            instanceId,
+                            name: member.name,
+                          })
+                      : null
+                  }
+                />
+              </li>
+            );
+          })}
         </ul>
         {pendingAction === null ? null : (
           <CoyoteUndoBanner graceMs={COYOTE_UNDO_GRACE_MS} onUndo={() => coyote.undo()}>
@@ -835,7 +872,7 @@ export function RoomView(props: {
                   room={room}
                   members={visibleMembers}
                   items={items}
-                  canEdit={canChange}
+                  canEdit={!archived}
                   discardPendingPinRemoval={discardPendingPinRemoval}
                   compact
                   onClose={() => setContextOpen(false)}
@@ -851,7 +888,7 @@ export function RoomView(props: {
               room={room}
               members={visibleMembers}
               items={items}
-              canEdit={canChange}
+              canEdit={!archived}
               discardPendingPinRemoval={discardPendingPinRemoval}
               onClose={() => setContextOpen(false)}
               onJumpToTimeline={jumpToMessage}
@@ -875,7 +912,7 @@ function MemberChip(props: {
   readonly threadTitle: string | null;
   readonly threadState: RoomMemberThreadState | null;
   readonly currentHost?: boolean;
-  readonly onOpenThread: () => void;
+  readonly onOpenThread: (() => void) | null;
   readonly onRemove: (() => void) | null;
 }) {
   const gt = useGT();
@@ -985,14 +1022,18 @@ function MemberChip(props: {
   }
   return (
     <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs">
-      <button
-        type="button"
-        className="inline-flex min-w-0 cursor-pointer items-center gap-1 text-start"
-        aria-label={gt`Open member thread`}
-        onClick={props.onOpenThread}
-      >
-        {label}
-      </button>
+      {props.onOpenThread === null ? (
+        <span className="inline-flex min-w-0 items-center gap-1">{label}</span>
+      ) : (
+        <button
+          type="button"
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1 text-start"
+          aria-label={gt`Open member thread`}
+          onClick={props.onOpenThread}
+        >
+          {label}
+        </button>
+      )}
       {props.folderThreads.length > 1 ? (
         <Menu>
           <MenuTrigger
@@ -1013,7 +1054,7 @@ function MemberChip(props: {
             ))}
           </MenuPopup>
         </Menu>
-      ) : (
+      ) : props.onOpenThread === null ? null : (
         <button
           type="button"
           className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
@@ -1139,14 +1180,16 @@ function TimelineRow(props: {
         )}
         <span className="font-medium text-foreground">{item.author.name}</span>
         <RelativeTime timestamp={item.createdAt} />
-        <button
-          type="button"
-          className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-muted-foreground hover:text-foreground"
-          onClick={() => props.onOpenThread(item.threadId)}
-        >
-          <T>Open thread</T>
-          <ArrowUpRightIcon className="size-3" aria-hidden />
-        </button>
+        {isPendingRoomThreadId(item.threadId) ? null : (
+          <button
+            type="button"
+            className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-muted-foreground hover:text-foreground"
+            onClick={() => props.onOpenThread(item.threadId)}
+          >
+            <T>Open thread</T>
+            <ArrowUpRightIcon className="size-3" aria-hidden />
+          </button>
+        )}
         <span className="sr-only">{gt`Room timeline message`}</span>
       </div>
       <p

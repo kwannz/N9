@@ -7,6 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   calls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
+  canUpdate: true,
 }));
 
 vi.mock(
@@ -16,7 +17,7 @@ vi.mock(
       roomEnvironment: {
         updateOrchestration: {
           __key: "updateOrchestration",
-          permissionAtom: () => Atom.make(true),
+          permissionAtom: () => Atom.make(state.canUpdate),
         },
       },
     }) as never,
@@ -54,6 +55,7 @@ const red = {
 describe("RoomOrchestrationSection", () => {
   it("saves a group_engine orchestration policy from the editor", async () => {
     state.calls = [];
+    state.canUpdate = true;
     await using screen = await render(
       <RoomOrchestrationSection
         environmentId={environmentId}
@@ -75,6 +77,79 @@ describe("RoomOrchestrationSection", () => {
     const maxTurns = page.getByRole("spinbutton", { name: "Max turns per round" });
     await userEvent.clear(maxTurns);
     await userEvent.type(maxTurns, "6");
+    const save = page.getByRole("button", { name: "Save orchestration" });
+    await expect.element(save).toBeEnabled();
+    await userEvent.click(save);
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId,
+          orchestration: {
+            mode: "group_engine",
+            engineMode: "moderated",
+            moderatorInstanceId: "rmi:red",
+            maxTurnsPerRound: 6,
+          },
+        },
+      });
+  });
+
+  it("disables editing when the orchestration permission is missing", async () => {
+    state.calls = [];
+    state.canUpdate = false;
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByRole("combobox", { name: "Orchestration mode" })).toBeDisabled();
+    await expect.element(page.getByRole("spinbutton", { name: "Handoff limit" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Save orchestration" })).toBeDisabled();
+    state.canUpdate = true;
+  });
+
+  it("blocks a removed moderator until an active member is selected", async () => {
+    state.calls = [];
+    state.canUpdate = true;
+    const removedRoom = {
+      id: roomId,
+      replyPolicy: "mentions" as const,
+      handoffLimit: 8,
+      orchestration: {
+        mode: "group_engine" as const,
+        engineMode: "moderated" as const,
+        moderatorInstanceId: "rmi:gone" as never,
+        maxTurnsPerRound: 4,
+      },
+    };
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={removedRoom}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByText("Removed member")).toBeVisible();
+    await expect.element(page.getByText("No moderator")).not.toBeInTheDocument();
+    const maxTurns = page.getByRole("spinbutton", { name: "Max turns per round" });
+    await userEvent.clear(maxTurns);
+    await userEvent.type(maxTurns, "6");
+    await expect.element(page.getByRole("button", { name: "Save orchestration" })).toBeDisabled();
+    await userEvent.click(page.getByRole("combobox", { name: "Moderator" }));
+    await expect.element(page.getByRole("option", { name: "red", exact: true })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "red", exact: true })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "red", exact: true }));
+    await expect
+      .element(page.getByRole("combobox", { name: "Moderator" }))
+      .toHaveTextContent("red");
     await userEvent.click(page.getByRole("button", { name: "Save orchestration" }));
     await expect
       .poll(() => state.calls[0])
@@ -90,5 +165,135 @@ describe("RoomOrchestrationSection", () => {
           },
         },
       });
+  });
+
+  it("clears the moderator when leaving moderated mode", async () => {
+    state.calls = [];
+    state.canUpdate = true;
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          orchestration: {
+            mode: "group_engine",
+            engineMode: "moderated",
+            moderatorInstanceId: "rmi:red" as never,
+            maxTurnsPerRound: 4,
+          },
+        }}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Engine mode" }));
+    await userEvent.click(page.getByRole("option", { name: "Free form" }));
+    await userEvent.click(page.getByRole("button", { name: "Save orchestration" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId,
+          orchestration: {
+            mode: "group_engine",
+            engineMode: "free_form",
+            moderatorInstanceId: null,
+            maxTurnsPerRound: 4,
+          },
+        },
+      });
+  });
+
+  it("validates only active mode fields and clears draft after save", async () => {
+    state.calls = [];
+    state.canUpdate = true;
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Orchestration mode" }));
+    await userEvent.click(page.getByRole("option", { name: "Group engine" }));
+    const maxTurns = page.getByRole("spinbutton", { name: "Max turns per round" });
+    await userEvent.clear(maxTurns);
+    const save = page.getByRole("button", { name: "Save orchestration" });
+    await expect.element(save).toBeDisabled();
+    await userEvent.click(page.getByRole("combobox", { name: "Orchestration mode" }));
+    await userEvent.click(page.getByRole("option", { name: "Router" }));
+    await expect.element(save).toBeEnabled();
+    await userEvent.click(save);
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId,
+          orchestration: {
+            mode: "router",
+            replyPolicy: "mentions",
+            handoffLimit: 8,
+          },
+        },
+      });
+    await expect.element(save).toBeDisabled();
+  });
+
+  it("rejects malformed handoff limits", async () => {
+    state.calls = [];
+    state.canUpdate = true;
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    const handoff = page.getByRole("spinbutton", { name: "Handoff limit" });
+    await userEvent.clear(handoff);
+    await userEvent.type(handoff, "1.5");
+    await expect.element(page.getByRole("button", { name: "Save orchestration" })).toBeDisabled();
+  });
+
+  it("clears dirty state after a successful router save", async () => {
+    state.calls = [];
+    state.canUpdate = true;
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    const handoff = page.getByRole("spinbutton", { name: "Handoff limit" });
+    await userEvent.clear(handoff);
+    await userEvent.type(handoff, "12");
+    const save = page.getByRole("button", { name: "Save orchestration" });
+    await userEvent.click(save);
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId,
+          orchestration: {
+            mode: "router",
+            replyPolicy: "mentions",
+            handoffLimit: 12,
+          },
+        },
+      });
+    await expect.element(save).toBeDisabled();
   });
 });

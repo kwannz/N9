@@ -45,11 +45,13 @@ const deletedTemplate: BotTemplate = {
 const state = vi.hoisted(() => ({
   templates: [] as ReadonlyArray<BotTemplate>,
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
+  search: {} as { readonly env?: string | undefined; readonly new?: string | undefined },
+  canCreate: true,
 }));
 
 vi.mock(import("@tanstack/react-router"), async (original) => {
   const actual = await original<typeof import("@tanstack/react-router")>();
-  return { ...actual, useNavigate: () => () => {}, useSearch: () => ({}) } as never;
+  return { ...actual, useNavigate: () => () => {}, useSearch: () => state.search } as never;
 });
 
 vi.mock(
@@ -99,7 +101,7 @@ vi.mock(
       botTemplateEnvironment: {
         list: () => ({ __key: "templates" }),
         listVersions: () => ({ __key: "versions" }),
-        create: { __key: "create", permissionAtom: () => Atom.make(true) },
+        create: { __key: "create", permissionAtom: () => Atom.make(state.canCreate) },
         update: { __key: "update", permissionAtom: () => Atom.make(true) },
         clone: { __key: "clone", permissionAtom: () => Atom.make(true) },
         remove: { __key: "remove", permissionAtom: () => Atom.make(true) },
@@ -160,5 +162,41 @@ describe("BotTemplatesPage", () => {
         environmentId,
         input: { templateId: "tpl:reviewer", mode: "soft" },
       });
+  });
+
+  it("omits a blank clone version and rejects malformed versions without RPC", async () => {
+    state.templates = [activeTemplate];
+    state.calls = [];
+    state.search = {};
+    state.canCreate = true;
+    await using screen = await render(<BotTemplatesPage />);
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("button", { name: "Clone" }));
+    const dialog = page.getByRole("dialog");
+    await userEvent.clear(dialog.getByRole("textbox", { name: "Source version" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Clone" }));
+    await expect
+      .poll(() => state.calls.find((call) => call.command === "clone")?.value)
+      .toEqual({
+        environmentId,
+        input: { sourceTemplateId: "tpl:reviewer", name: "Reviewer copy" },
+      });
+
+    await userEvent.click(page.getByRole("button", { name: "Clone" }));
+    const invalid = page.getByRole("dialog");
+    await userEvent.clear(invalid.getByRole("textbox", { name: "Source version" }));
+    await userEvent.type(invalid.getByRole("textbox", { name: "Source version" }), "1e3");
+    await expect.element(invalid.getByRole("button", { name: "Clone" })).toBeDisabled();
+    expect(state.calls.filter((call) => call.command === "clone")).toHaveLength(1);
+  });
+
+  it("opens ?new=1 only when the create permission is granted", async () => {
+    state.search = { new: "1" };
+    state.canCreate = false;
+    await using screen = await render(<BotTemplatesPage />);
+    expect(screen).toBeDefined();
+    expect(page.getByRole("dialog").elements()).toHaveLength(0);
+    state.search = {};
+    state.canCreate = true;
   });
 });

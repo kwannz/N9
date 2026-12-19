@@ -8,7 +8,6 @@ import {
   type OrchestrationV2ShellSnapshot,
   type ProviderDriverKind,
   type Room,
-  type RoomBot,
   type RoomMember,
   type RoomPendingDelivery,
   type RoomSummary,
@@ -350,7 +349,11 @@ export function roomBotActivityStatus(
 const CORE_N9_BOT_NAMES: ReadonlyArray<string> = ["规划师", "多并行开发者", "规划者和监督者"];
 
 export function defaultSelectedBotIds(
-  bots: ReadonlyArray<Pick<RoomBot, "id" | "name" | "sourceDir">>,
+  bots: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly sourceDir?: string | null | undefined;
+  }>,
 ): ReadonlySet<string> {
   const selected = new Set<string>();
   for (const name of CORE_N9_BOT_NAMES) {

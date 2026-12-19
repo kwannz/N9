@@ -41,6 +41,22 @@ const FIELD_LABELS = {
   allowedTools: msg("Allowed tools"),
 } as const;
 
+interface UpgradeState {
+  readonly preview: RoomMemberUpgradePreview | null;
+  readonly resolutions: Partial<Record<RoomMemberUpgradeField, RoomMemberUpgradeResolutionChoice>>;
+  readonly loading: boolean;
+  readonly applying: boolean;
+  readonly error: string | null;
+}
+
+const EMPTY_STATE: UpgradeState = {
+  preview: null,
+  resolutions: {},
+  loading: true,
+  applying: false,
+  error: null,
+};
+
 export function MemberUpgradeDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
@@ -53,13 +69,18 @@ export function MemberUpgradeDialog(props: {
   readonly canUpgrade: boolean;
 }) {
   const m = useMessages();
-  const [preview, setPreview] = useState<RoomMemberUpgradePreview | null>(null);
-  const [resolutions, setResolutions] = useState<
-    Partial<Record<RoomMemberUpgradeField, RoomMemberUpgradeResolutionChoice>>
-  >({});
-  const [loading, setLoading] = useState(true);
-  const [applying, setApplying] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const scopeKey = `${props.open ? "open" : "closed"}:${props.environmentId}:${props.roomId}:${props.instanceId}:${props.template.headVersion}:${props.pinnedVersion}`;
+  const [stored, setStored] = useState<{
+    readonly key: string;
+    readonly state: UpgradeState;
+  }>(() => ({ key: "", state: EMPTY_STATE }));
+  const [previousOpen, setPreviousOpen] = useState(props.open);
+  if (previousOpen !== props.open) {
+    setPreviousOpen(props.open);
+    if (props.open) setStored({ key: "", state: EMPTY_STATE });
+  }
+  const current = stored.key === scopeKey ? stored.state : EMPTY_STATE;
+  const { preview, resolutions, loading, applying, error } = current;
   const runPreview = useAtomCommand(roomEnvironment.previewMemberUpgrade, {
     reportFailure: false,
   });
@@ -79,23 +100,38 @@ export function MemberUpgradeDialog(props: {
   useEffect(() => {
     if (!props.open) return;
     let cancelled = false;
+    const key = `${props.open ? "open" : "closed"}:${props.environmentId}:${props.roomId}:${props.instanceId}:${props.template.headVersion}:${props.pinnedVersion}`;
     void runPreview({
       environmentId: props.environmentId,
-      input: { roomId: props.roomId, instanceId: props.instanceId },
+      input: {
+        roomId: props.roomId,
+        instanceId: props.instanceId,
+        targetVersion: props.template.headVersion,
+      },
     }).then((result) => {
       if (cancelled) return;
-      setLoading(false);
       const failure = roomCommandFailure(result);
-      if (failure !== null) {
-        setError(failure);
-        return;
-      }
-      if (result._tag === "Success") setPreview(result.value);
+      setStored((existing) => {
+        const base = existing.key === key ? existing.state : EMPTY_STATE;
+        return failure !== null
+          ? { key, state: { ...base, loading: false, error: failure } }
+          : result._tag === "Success"
+            ? { key, state: { ...base, loading: false, preview: result.value, error: null } }
+            : { key, state: { ...base, loading: false } };
+      });
     });
     return () => {
       cancelled = true;
     };
-  }, [props.open, props.environmentId, props.roomId, props.instanceId, runPreview]);
+  }, [
+    props.open,
+    props.environmentId,
+    props.roomId,
+    props.instanceId,
+    props.template.headVersion,
+    props.pinnedVersion,
+    runPreview,
+  ]);
 
   const targetVersion = props.template.headVersion;
   const unresolved =
@@ -105,8 +141,12 @@ export function MemberUpgradeDialog(props: {
 
   const apply = async () => {
     if (!props.canUpgrade || preview === null || unresolved > 0 || applying) return;
-    setApplying(true);
-    setError(null);
+    const key = scopeKey;
+    setStored((existing) =>
+      existing.key === key
+        ? { key, state: { ...existing.state, applying: true, error: null } }
+        : { key, state: { ...EMPTY_STATE, applying: true, error: null } },
+    );
     const payload: ReadonlyArray<RoomMemberUpgradeResolution> = preview.conflicts.map(
       (conflict) => ({
         field: conflict.field,
@@ -123,12 +163,13 @@ export function MemberUpgradeDialog(props: {
         ...(payload.length === 0 ? {} : { resolutions: payload }),
       },
     });
-    setApplying(false);
     const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      setError(failure);
-      return;
-    }
+    setStored((existing) =>
+      existing.key === key
+        ? { key, state: { ...existing.state, applying: false, error: failure } }
+        : existing,
+    );
+    if (failure !== null) return;
     props.onOpenChange(false);
   };
 
@@ -159,13 +200,14 @@ export function MemberUpgradeDialog(props: {
             <p className="text-sm text-muted-foreground">
               {m(msg`Template head version: v${{ version: props.template.headVersion }}`)}
             </p>
+            {error === null ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
             {loading ? (
               <p role="status" className="text-xs text-muted-foreground">
                 <T>Loading the upgrade preview…</T>
-              </p>
-            ) : error !== null ? (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
               </p>
             ) : preview === null ? null : (
               <div className="flex flex-col gap-2">
@@ -200,11 +242,22 @@ export function MemberUpgradeDialog(props: {
                                 type="radio"
                                 name={`upgrade-resolution-${field}`}
                                 checked={resolutions[field] === "keep_local"}
+                                disabled={applying}
                                 onChange={() =>
-                                  setResolutions((current) => ({
-                                    ...current,
-                                    [field]: "keep_local",
-                                  }))
+                                  setStored((existing) =>
+                                    existing.key === scopeKey
+                                      ? {
+                                          key: scopeKey,
+                                          state: {
+                                            ...existing.state,
+                                            resolutions: {
+                                              ...existing.state.resolutions,
+                                              [field]: "keep_local",
+                                            },
+                                          },
+                                        }
+                                      : existing,
+                                  )
                                 }
                               />
                               <T>Keep local override</T>
@@ -214,11 +267,22 @@ export function MemberUpgradeDialog(props: {
                                 type="radio"
                                 name={`upgrade-resolution-${field}`}
                                 checked={resolutions[field] === "take_template"}
+                                disabled={applying}
                                 onChange={() =>
-                                  setResolutions((current) => ({
-                                    ...current,
-                                    [field]: "take_template",
-                                  }))
+                                  setStored((existing) =>
+                                    existing.key === scopeKey
+                                      ? {
+                                          key: scopeKey,
+                                          state: {
+                                            ...existing.state,
+                                            resolutions: {
+                                              ...existing.state.resolutions,
+                                              [field]: "take_template",
+                                            },
+                                          },
+                                        }
+                                      : existing,
+                                  )
                                 }
                               />
                               <T>Take template</T>

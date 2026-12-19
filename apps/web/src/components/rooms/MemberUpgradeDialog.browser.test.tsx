@@ -11,6 +11,7 @@ import {
   type BotTemplateSpec,
   type RoomMemberUpgradePreview,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -42,7 +43,6 @@ const template: BotTemplate = {
   updatedAt: "2026-01-02T00:00:00.000Z",
   deletedAt: null,
 };
-
 const preview: RoomMemberUpgradePreview = {
   changedFields: ["persona", "allowMcp"],
   autoAppliedFields: ["allowMcp"],
@@ -61,6 +61,7 @@ const preview: RoomMemberUpgradePreview = {
 const state = vi.hoisted(() => ({
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   preview: null as RoomMemberUpgradePreview | null,
+  upgradeFailure: null as string | null,
 }));
 
 vi.mock(
@@ -83,7 +84,7 @@ vi.mock(
 vi.mock(import("../../state/use-atom-command"), () => {
   const commands = new Map<
     string,
-    (value: unknown) => Promise<AsyncResult.AsyncResult<unknown, never>>
+    (value: unknown) => Promise<AsyncResult.AsyncResult<unknown, unknown>>
   >();
   return {
     useAtomCommand: (command: { readonly __key: string }) => {
@@ -91,6 +92,11 @@ vi.mock(import("../../state/use-atom-command"), () => {
       if (fn === undefined) {
         fn = (value: unknown) => {
           state.calls.push({ command: command.__key, value });
+          if (command.__key === "upgradeMemberInstance" && state.upgradeFailure !== null) {
+            return Promise.resolve(
+              AsyncResult.failure(Cause.fail(new Error(state.upgradeFailure) as never)),
+            );
+          }
           return Promise.resolve(
             AsyncResult.success(
               command.__key === "previewMemberUpgrade" ? state.preview : undefined,
@@ -124,11 +130,13 @@ import { MemberUpgradeDialog } from "./MemberUpgradeDialog";
 const environmentId = EnvironmentId.make("env");
 const roomId = RoomId.make("room:1");
 const instanceId = RoomMemberInstanceId.make("rmi:member");
+const otherInstanceId = RoomMemberInstanceId.make("rmi:other");
 
 describe("MemberUpgradeDialog", () => {
   it("shows the field-by-field diff, warnings, and requires conflict resolutions", async () => {
     state.calls = [];
     state.preview = preview;
+    state.upgradeFailure = null;
     await using screen = await render(
       <MemberUpgradeDialog
         environmentId={environmentId}
@@ -147,7 +155,7 @@ describe("MemberUpgradeDialog", () => {
       .poll(() => state.calls.find((call) => call.command === "previewMemberUpgrade")?.value)
       .toEqual({
         environmentId,
-        input: { roomId, instanceId },
+        input: { roomId, instanceId, targetVersion: 2 },
       });
 
     const personaField = document.querySelector('[data-upgrade-field="persona"]');
@@ -182,5 +190,80 @@ describe("MemberUpgradeDialog", () => {
           resolutions: [{ field: "persona", choice: "keep_local" }],
         },
       });
+  });
+
+  it("keeps the diff and conflict controls visible when apply fails", async () => {
+    state.calls = [];
+    state.preview = preview;
+    state.upgradeFailure = "apply failed";
+    await using screen = await render(
+      <MemberUpgradeDialog
+        environmentId={environmentId}
+        roomId={roomId}
+        instanceId={instanceId}
+        memberName="red"
+        pinnedVersion={1}
+        template={template}
+        open
+        onOpenChange={() => {}}
+        canUpgrade
+      />,
+    );
+    expect(screen).toBeDefined();
+    const personaField = document.querySelector('[data-upgrade-field="persona"]');
+    const apply = page.getByRole("button", { name: "Apply upgrade" });
+    await expect.element(apply).toBeDisabled();
+    await userEvent.click(personaField!.querySelector("input[type=radio]")!);
+    await expect.element(apply).toBeEnabled();
+    await userEvent.click(apply);
+    await expect.element(page.getByText("apply failed")).toBeVisible();
+    await expect
+      .element(page.getByRole("dialog").getByText("old persona → new persona"))
+      .toBeVisible();
+    expect(personaField!.querySelector("input[type=radio]")).not.toBeNull();
+  });
+
+  it("resets preview state when the member changes or the dialog is reopened", async () => {
+    const renderDialog = (id: RoomMemberInstanceId, open: boolean) => (
+      <MemberUpgradeDialog
+        environmentId={environmentId}
+        roomId={roomId}
+        instanceId={id}
+        memberName="red"
+        pinnedVersion={1}
+        template={template}
+        open={open}
+        onOpenChange={() => {}}
+        canUpgrade
+      />
+    );
+    state.calls = [];
+    state.preview = preview;
+    state.upgradeFailure = null;
+    await using screen = await render(renderDialog(instanceId, true));
+    expect(screen).toBeDefined();
+    const personaField = document.querySelector('[data-upgrade-field="persona"]');
+    const apply = page.getByRole("button", { name: "Apply upgrade" });
+    await expect.element(apply).toBeDisabled();
+    await userEvent.click(personaField!.querySelector("input[type=radio]")!);
+    await expect.element(apply).toBeEnabled();
+
+    state.calls = [];
+    await screen.rerender(renderDialog(otherInstanceId, true));
+    await expect
+      .poll(() => state.calls.find((call) => call.command === "previewMemberUpgrade")?.value)
+      .toEqual({
+        environmentId,
+        input: { roomId, instanceId: otherInstanceId, targetVersion: 2 },
+      });
+    await expect.element(apply).toBeDisabled();
+
+    state.preview = preview;
+    await screen.rerender(renderDialog(otherInstanceId, false));
+    await screen.rerender(renderDialog(otherInstanceId, true));
+    await expect
+      .poll(() => state.calls.filter((call) => call.command === "previewMemberUpgrade"))
+      .toHaveLength(2);
+    await expect.element(apply).toBeDisabled();
   });
 });

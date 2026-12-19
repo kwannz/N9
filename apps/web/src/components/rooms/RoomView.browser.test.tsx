@@ -1,0 +1,432 @@
+// oxlint-disable n9code/no-mock-soup-in-tests -- 本切片要求验证组件在最小 query/command 原子替身下的布局、载荷与门控，隔离 WebSocket 运行时。
+// 职责：验证 RoomView 的操作/管理权限门控、成员移除命令与待建线程占位链接。
+// 边界：以最小 query/command 替身隔离 WebSocket 运行时。
+import {
+  BotId,
+  BotTemplateId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RoomId,
+  RoomMemberId,
+  RoomMemberInstanceId,
+  ThreadId,
+  type RoomMember,
+  type RoomSummary,
+  type RoomTimelineItem,
+} from "@n9tools/contracts";
+import { Atom, AsyncResult } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+vi.mock(
+  import("../../hooks/useCoyoteUndo"),
+  () =>
+    ({
+      COYOTE_UNDO_GRACE_MS: 4_000,
+      useCoyoteUndo: (onCommit: (action: unknown) => void) => ({
+        state: { status: "idle" as const, action: null },
+        arm: (action: unknown) => {
+          state.armed.push(action);
+          onCommit(action);
+        },
+        undo: () => null,
+        restore: () => {},
+      }),
+    }) as never,
+);
+
+const state = vi.hoisted(() => ({
+  canOperate: false,
+  canManage: false,
+  calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
+  armed: [] as Array<unknown>,
+  room: null as unknown,
+  members: [] as ReadonlyArray<RoomMember>,
+  routeState: null as unknown,
+  items: [] as ReadonlyArray<RoomTimelineItem>,
+}));
+
+vi.mock(
+  import("../../state/query"),
+  () =>
+    ({
+      useEnvironmentQuery: (atom: { readonly __key?: string } | null) => {
+        const kind = atom?.__key;
+        const data =
+          kind === "timeline"
+            ? {
+                room: state.room,
+                members: state.members,
+                state: state.routeState,
+                items: state.items,
+              }
+            : kind === "get"
+              ? { room: state.room, members: state.members, state: state.routeState }
+              : kind === "templates"
+                ? { templates: [] }
+                : null;
+        return {
+          data,
+          dataUpdatedAt: 0,
+          error: null,
+          failure: null,
+          isPending: false,
+          isSuccess: data !== null,
+          refresh: () => {},
+        };
+      },
+    }) as never,
+);
+
+vi.mock(
+  import("../../hooks/useSettings"),
+  () =>
+    ({
+      useClientSettings: (selector?: (settings: { readonly timestampFormat: string }) => unknown) =>
+        selector?.({ timestampFormat: "relative" }),
+    }) as never,
+);
+
+vi.mock(
+  import("../../hooks/useRoomSnapshotRefresh"),
+  () =>
+    ({
+      useRoomSnapshotRefresh: () => {},
+    }) as never,
+);
+
+vi.mock(
+  import("../../hooks/useRelativeTimeState"),
+  () =>
+    ({
+      useRelativeTimeState: () => ({ status: "relative", label: "now" }),
+    }) as never,
+);
+
+vi.mock(
+  import("../../confirmDialog"),
+  () =>
+    ({
+      requestConfirmDialog: async () => true,
+    }) as never,
+);
+
+vi.mock(
+  import("./roomDismissedProposals"),
+  () =>
+    ({
+      useDismissedRoomProposals: () => ({
+        dismissed: new Set<string>(),
+        dismiss: () => {},
+        restore: () => {},
+      }),
+    }) as never,
+);
+
+vi.mock(
+  import("./RoomContextPanel"),
+  () =>
+    ({
+      RoomContextPanel: (props: { readonly canEdit?: boolean }) => (
+        <div data-testid="room-context-panel" data-can-edit={String(props.canEdit)} />
+      ),
+    }) as never,
+);
+
+vi.mock(
+  import("./RoomComposer"),
+  () =>
+    ({
+      RoomComposer: (props: { readonly canPost?: boolean }) => (
+        <div data-testid="room-composer" data-can-post={String(props.canPost)} />
+      ),
+    }) as never,
+);
+
+vi.mock(
+  import("./roomAtoms"),
+  () =>
+    ({
+      roomEnvironment: {
+        get: () => ({ __key: "get" }),
+        instantiateMember: { permissionAtom: () => Atom.make(state.canManage) },
+        timeline: () => ({ __key: "timeline" }),
+        stop: { __key: "stop" },
+        resume: { __key: "resume" },
+        archive: { __key: "archive", permissionAtom: () => Atom.make(state.canManage) },
+        unarchive: { __key: "unarchive", permissionAtom: () => Atom.make(state.canManage) },
+        delete: { __key: "delete", permissionAtom: () => Atom.make(state.canManage) },
+        acceptPending: { __key: "acceptPending" },
+        postMessage: { permissionAtom: () => Atom.make(state.canOperate) },
+        removeMemberInstance: {
+          __key: "removeMemberInstance",
+          permissionAtom: () => Atom.make(state.canManage),
+        },
+        list: () => ({ __key: "list" }),
+      },
+      botTemplateEnvironment: {
+        list: () => ({ __key: "templates" }),
+      },
+      fetchTimelineIncrement: { __key: "timelineIncrement" },
+    }) as never,
+);
+
+vi.mock(
+  import("../../state/use-atom-command"),
+  () =>
+    ({
+      useAtomCommand:
+        (command: { readonly __key: string }) =>
+        (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
+          state.calls.push({ command: command.__key, value });
+          return Promise.resolve(AsyncResult.success(undefined));
+        },
+    }) as never,
+);
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { RoomView } from "./RoomView";
+
+const environmentId = EnvironmentId.make("env");
+const home = ProjectId.make("project:home");
+const roomId = RoomId.make("room:1");
+
+function makeMember(threadId: string, overrides: Partial<RoomMember> = {}): RoomMember {
+  return {
+    roomId,
+    memberId: RoomMemberId.make("rmi:red"),
+    kind: "bot",
+    botId: BotId.make("tpl:reviewer"),
+    instanceId: RoomMemberInstanceId.make("rmi:red"),
+    templateId: BotTemplateId.make("tpl:reviewer"),
+    pinnedVersion: 1,
+    status: "active",
+    folderAccess: { kind: "all_mounted" },
+    threadId: ThreadId.make(threadId),
+    threads: [],
+    name: "red",
+    joinedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  } as RoomMember;
+}
+
+function makeSummary(archivedAt: string | null = null): RoomSummary {
+  return {
+    room: {
+      id: roomId,
+      name: "Room",
+      projectId: home,
+      folders: [home],
+      hostThreadId: ThreadId.make("thread:host"),
+      replyPolicy: "mentions",
+      handoffLimit: 8,
+      epoch: 0,
+      paused: false,
+      archivedAt,
+      mountedFolders: [
+        {
+          projectId: home,
+          access: "read-write",
+          mountedAt: "2026-01-01T00:00:00.000Z",
+          sortOrder: 0,
+        },
+      ],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    members: [],
+    state: {
+      roomId,
+      epoch: 0,
+      lastSequence: 0,
+      humanUtteranceCount: 0,
+      handoffCount: 0,
+      handoffLimit: 8,
+      paused: false,
+      stopReason: null,
+      watermarks: {},
+      pending: [],
+      openAsks: [],
+      humanUtterances: [],
+    },
+  } as unknown as RoomSummary;
+}
+
+function configure(
+  summary: RoomSummary,
+  members: ReadonlyArray<RoomMember>,
+  items: ReadonlyArray<RoomTimelineItem> = [],
+) {
+  state.room = summary.room;
+  state.members = members;
+  state.routeState = summary.state;
+  state.items = items;
+}
+
+function makeMessage(threadId: string, text = "hello"): RoomTimelineItem {
+  return {
+    type: "message",
+    order: 1,
+    eventSequence: 1,
+    messageId: MessageId.make("message:1"),
+    threadId: ThreadId.make(threadId),
+    role: "assistant",
+    author: {
+      kind: "bot",
+      instanceId: RoomMemberInstanceId.make("rmi:red"),
+      templateId: BotTemplateId.make("tpl:reviewer"),
+      name: "red",
+    },
+    text,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  } as unknown as RoomTimelineItem;
+}
+
+describe("RoomView permissions", () => {
+  it("keeps provider actions enabled for a manager without orchestration:operate", async () => {
+    state.canOperate = false;
+    state.canManage = true;
+    state.calls = [];
+    state.armed = [];
+    configure(makeSummary(), [makeMember("thread:red")]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByRole("button", { name: "Add member" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Archive room" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Stop" })).toBeDisabled();
+    const removeButton = page.getByRole("button", { name: "Remove member" });
+    await expect.element(removeButton).toBeEnabled();
+    await userEvent.click(removeButton);
+    await expect
+      .poll(() => state.calls.find((call) => call.command === "removeMemberInstance")?.value)
+      .toEqual({
+        environmentId,
+        input: { roomId, instanceId: "rmi:red" },
+      });
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    await expect
+      .element(page.getByTestId("room-context-panel"))
+      .toHaveAttribute("data-can-edit", "true");
+  });
+
+  it("disables provider actions for an operator without providers:manage", async () => {
+    state.canOperate = true;
+    state.canManage = false;
+    state.calls = [];
+    state.armed = [];
+    configure(makeSummary(), [makeMember("thread:red")]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByRole("button", { name: "Add member" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Archive room" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(page.getByRole("button", { name: "Remove member" }).elements()).toHaveLength(0);
+    expect(page.getByTestId("room-composer")).toHaveAttribute("data-can-post", "true");
+  });
+
+  it("keeps restore and delete available for an archived room", async () => {
+    state.canOperate = false;
+    state.canManage = true;
+    state.calls = [];
+    configure(makeSummary("2026-01-02T00:00:00.000Z"), [makeMember("thread:red")]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByRole("button", { name: "Restore" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Delete" })).toBeEnabled();
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    await expect
+      .element(page.getByTestId("room-context-panel"))
+      .toHaveAttribute("data-can-edit", "false");
+  });
+
+  it("never renders pending placeholder thread links as navigable", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    configure(
+      makeSummary(),
+      [
+        makeMember("pending:rmi:red", {
+          instanceId: RoomMemberInstanceId.make("rmi:red"),
+          threads: [{ projectId: home, threadId: ThreadId.make("pending:rmi:red") }],
+        }),
+      ],
+      [makeMessage("pending:rmi:red")],
+    );
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByText("hello")).toBeVisible();
+    expect(page.getByRole("button", { name: "Open member thread" }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Open thread" }).elements()).toHaveLength(0);
+  });
+
+  it("still renders links for real member threads", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    configure(makeSummary(), [makeMember("thread:red")], [makeMessage("thread:red")]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    expect(page.getByRole("button", { name: "Open member thread" }).elements()).not.toHaveLength(0);
+    expect(page.getByRole("button", { name: "Open thread" }).elements()).not.toHaveLength(0);
+  });
+
+  it("reads router metadata from roomOrchestration", async () => {
+    const base = makeSummary();
+    const summary = {
+      ...base,
+      room: {
+        ...base.room,
+        replyPolicy: "all",
+        orchestration: { mode: "router", replyPolicy: "mentions", handoffLimit: 8 },
+      },
+    } as RoomSummary;
+    configure(summary, [makeMember("thread:red")]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByText(/Only @-mentioned bots reply/)).toBeVisible();
+    expect(page.getByText(/Every bot member replies/).elements()).toHaveLength(0);
+  });
+});

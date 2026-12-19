@@ -53,8 +53,10 @@ const home = ProjectId.make("project:home");
 const api = ProjectId.make("project:api");
 
 function room(
-  overrides: Partial<Pick<Room, "mountedFolders" | "isZeroFolder">> = {},
-): Pick<Room, "id" | "projectId" | "folders" | "mountedFolders" | "isZeroFolder"> {
+  overrides: Partial<Pick<Room, "mountedFolders" | "isZeroFolder" | "hostThreadId">> = {},
+): Pick<Room, "id" | "projectId" | "folders" | "mountedFolders" | "isZeroFolder"> & {
+  readonly hostThreadId?: Room["hostThreadId"] | null;
+} {
   return {
     id: "room:1" as Room["id"],
     projectId: home,
@@ -74,6 +76,7 @@ function room(
       },
     ],
     isZeroFolder: false,
+    hostThreadId: null,
     ...overrides,
   };
 }
@@ -85,9 +88,10 @@ describe("RoomFoldersSection", () => {
       { id: api, title: "API" },
     ];
     state.calls = [];
-    await using _screen = await render(
+    await using screen = await render(
       <RoomFoldersSection environmentId={environmentId} room={room()} canEdit />,
     );
+    expect(screen).toBeDefined();
     await userEvent.click(page.getByRole("combobox", { name: "Folder access: Home app" }));
     await expect.element(page.getByRole("option", { name: "Read-write" })).toBeVisible();
     await userEvent.click(page.getByRole("option", { name: "Read-write" }));
@@ -114,6 +118,39 @@ describe("RoomFoldersSection", () => {
       )
       .toBeDefined();
     expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("button", { name: "Remove folder: API" }));
+    await expect
+      .poll(() => state.calls.filter((call) => call.command === "removeFolder"))
+      .toHaveLength(2);
+  });
+
+  it("disables removing the host-bound home folder but removes other folders", async () => {
+    state.projects = [
+      { id: home, title: "Home app" },
+      { id: api, title: "API" },
+    ];
+    state.calls = [];
+    await using screen = await render(
+      <RoomFoldersSection
+        environmentId={environmentId}
+        room={room({ hostThreadId: "thread:host" as Room["hostThreadId"] })}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    expect(page.getByRole("button", { name: "Remove folder: Home app" })).toBeDisabled();
+    expect(page.getByRole("button", { name: "Remove folder: API" })).toBeEnabled();
+    await userEvent.click(page.getByRole("button", { name: "Remove folder: API" }));
+    await expect
+      .poll(() =>
+        state.calls.find(
+          (call) =>
+            call.command === "removeFolder" &&
+            (call.value as { readonly input?: { readonly projectId?: string } }).input
+              ?.projectId === api,
+        ),
+      )
+      .toBeDefined();
   });
 
   it("shows the chat-only empty state and keeps Add folder available", async () => {
@@ -122,7 +159,7 @@ describe("RoomFoldersSection", () => {
       { id: api, title: "API" },
     ];
     state.calls = [];
-    await using _screen = await render(
+    await using screen = await render(
       <RoomFoldersSection
         environmentId={environmentId}
         room={{
@@ -135,9 +172,38 @@ describe("RoomFoldersSection", () => {
         canEdit
       />,
     );
+    expect(screen).toBeDefined();
     await expect
       .element(page.getByText("No folders mounted. This is a chat-only room."))
       .toBeVisible();
     await expect.element(page.getByRole("combobox", { name: "Add folder" })).toBeVisible();
+  });
+
+  it("toggles access for a single-folder room", async () => {
+    state.projects = [{ id: home, title: "Home app" }];
+    state.calls = [];
+    await using screen = await render(
+      <RoomFoldersSection
+        environmentId={environmentId}
+        room={{
+          id: "room:3" as Room["id"],
+          projectId: home,
+          folders: [home],
+          mountedFolders: [
+            {
+              projectId: home,
+              access: "read-only",
+              mountedAt: "2026-01-01T00:00:00.000Z",
+              sortOrder: 0,
+            },
+          ],
+          isZeroFolder: false,
+        }}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Folder access: Home app" }));
+    await expect.element(page.getByRole("option", { name: "Read-write" })).toBeVisible();
   });
 });

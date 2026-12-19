@@ -5,6 +5,7 @@
  */
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { roomHomeFolderLocked } from "@n9tools/client-runtime/state/rooms";
 import type { EnvironmentId, ProjectId, Room } from "@n9tools/contracts";
 import type { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -80,6 +81,9 @@ export function RoomFolders(props: {
       ) : (
         rows.map((row) => {
           const title = row.title ?? m(msg("Unavailable folder"));
+          const homeLocked = roomHomeFolderLocked(props.room, row.projectId);
+          const accessLabel =
+            row.access === "read-only" ? m(msg("Read-only")) : m(msg("Read-write"));
           return (
             <View
               key={row.projectId}
@@ -98,11 +102,15 @@ export function RoomFolders(props: {
                   }
                 >
                   <Text fontSize={12} fontWeight="medium" color={theme.muted}>
-                    {row.access === "read-only" ? m(msg("Read-only")) : m(msg("Read-write"))}
+                    {accessLabel}
                   </Text>
                 </Pressable>
-              ) : null}
-              {canRemove ? (
+              ) : (
+                <Text fontSize={12} fontWeight="medium" color={theme.muted}>
+                  {accessLabel}
+                </Text>
+              )}
+              {canRemove && !homeLocked ? (
                 <Pressable onPress={() => void remove(row.projectId)}>
                   <Text fontSize={12} color={theme.danger}>
                     {m(msg("Remove folder"))}

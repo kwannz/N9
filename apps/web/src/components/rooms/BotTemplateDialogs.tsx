@@ -29,6 +29,18 @@ import { Input } from "../ui/input";
 import { botTemplateEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
+type OptionalVersionParse =
+  | { readonly ok: true; readonly version: number | null }
+  | { readonly ok: false };
+
+function parseOptionalVersion(value: string): OptionalVersionParse {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return { ok: true, version: null };
+  if (!/^\d+$/u.test(trimmed)) return { ok: false };
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? { ok: true, version: parsed } : { ok: false };
+}
+
 export function BotTemplateVersionsDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly template: BotTemplate;
@@ -114,16 +126,19 @@ export function BotTemplateCloneDialog(props: {
   const cloneTemplate = useAtomCommand(botTemplateEnvironment.clone, { reportFailure: false });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const parsedVersion = parseOptionalVersion(version);
+  const valid = name.trim().length > 0 && parsedVersion.ok && !submitting;
   const submit = async () => {
-    if (submitting || name.trim().length === 0) return;
+    if (!valid || !parsedVersion.ok) return;
     setSubmitting(true);
     setError(null);
-    const parsedVersion = Number.parseInt(version, 10);
     const result = await cloneTemplate({
       environmentId: props.environmentId,
       input: {
         sourceTemplateId: props.template.templateId,
-        ...(parsedVersion !== props.template.headVersion ? { sourceVersion: parsedVersion } : {}),
+        ...(parsedVersion.version !== null && parsedVersion.version !== props.template.headVersion
+          ? { sourceVersion: parsedVersion.version }
+          : {}),
         name: name.trim(),
       },
     });
@@ -152,13 +167,22 @@ export function BotTemplateCloneDialog(props: {
             <span className="font-medium">
               <T>Name</T>
             </span>
-            <Input value={name} onChange={(event) => setName(event.currentTarget.value)} />
+            <Input
+              value={name}
+              disabled={submitting}
+              onChange={(event) => setName(event.currentTarget.value)}
+            />
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">
               <T>Source version</T>
             </span>
-            <Input value={version} onChange={(event) => setVersion(event.currentTarget.value)} />
+            <Input
+              value={version}
+              disabled={submitting}
+              aria-invalid={!parsedVersion.ok || undefined}
+              onChange={(event) => setVersion(event.currentTarget.value)}
+            />
           </label>
           {error === null ? null : (
             <p role="alert" className="text-sm text-destructive">
@@ -167,10 +191,10 @@ export function BotTemplateCloneDialog(props: {
           )}
         </DialogPanel>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={props.onClose}>
+          <Button type="button" variant="ghost" disabled={submitting} onClick={props.onClose}>
             <T>Cancel</T>
           </Button>
-          <Button type="button" onClick={() => void submit()}>
+          <Button type="button" disabled={!valid} onClick={() => void submit()}>
             <T>Clone</T>
           </Button>
         </DialogFooter>
@@ -188,8 +212,9 @@ export function BotTemplateRestoreDialog(props: {
   const restoreTemplate = useAtomCommand(botTemplateEnvironment.restore, { reportFailure: false });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const valid = !submitting;
   const submit = async () => {
-    if (submitting) return;
+    if (!valid) return;
     setSubmitting(true);
     setError(null);
     const result = await restoreTemplate({
@@ -224,7 +249,11 @@ export function BotTemplateRestoreDialog(props: {
             <span className="font-medium">
               <T>New name (optional)</T>
             </span>
-            <Input value={name} onChange={(event) => setName(event.currentTarget.value)} />
+            <Input
+              value={name}
+              disabled={submitting}
+              onChange={(event) => setName(event.currentTarget.value)}
+            />
           </label>
           {error === null ? null : (
             <p role="alert" className="text-sm text-destructive">
@@ -233,10 +262,10 @@ export function BotTemplateRestoreDialog(props: {
           )}
         </DialogPanel>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={props.onClose}>
+          <Button type="button" variant="ghost" disabled={submitting} onClick={props.onClose}>
             <T>Cancel</T>
           </Button>
-          <Button type="button" onClick={() => void submit()}>
+          <Button type="button" disabled={!valid} onClick={() => void submit()}>
             <T>Restore</T>
           </Button>
         </DialogFooter>
@@ -366,17 +395,18 @@ export function BotTemplateExportDialog(props: {
   const exportTemplate = useAtomCommand(botTemplateEnvironment.exportDirectory, {
     reportFailure: false,
   });
+  const parsedVersion = parseOptionalVersion(version);
+  const valid = canExport && !submitting && directoryPath.trim().length > 0 && parsedVersion.ok;
   const submit = async () => {
-    if (!canExport || submitting || directoryPath.trim().length === 0) return;
+    if (!valid || !parsedVersion.ok) return;
     setSubmitting(true);
     setError(null);
-    const parsedVersion = Number.parseInt(version, 10);
     const exported = await exportTemplate({
       environmentId: props.environmentId,
       input: {
         templateId: props.template.templateId,
-        ...(Number.isFinite(parsedVersion) && parsedVersion !== props.template.headVersion
-          ? { version: parsedVersion }
+        ...(parsedVersion.version !== null && parsedVersion.version !== props.template.headVersion
+          ? { version: parsedVersion.version }
           : {}),
         directoryPath: directoryPath.trim(),
         overwrite,
@@ -412,6 +442,7 @@ export function BotTemplateExportDialog(props: {
             </span>
             <Input
               value={directoryPath}
+              disabled={submitting}
               onChange={(event) => setDirectoryPath(event.currentTarget.value)}
             />
           </label>
@@ -419,11 +450,17 @@ export function BotTemplateExportDialog(props: {
             <span className="font-medium">
               <T>Version</T>
             </span>
-            <Input value={version} onChange={(event) => setVersion(event.currentTarget.value)} />
+            <Input
+              value={version}
+              disabled={submitting}
+              aria-invalid={!parsedVersion.ok || undefined}
+              onChange={(event) => setVersion(event.currentTarget.value)}
+            />
           </label>
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox
               checked={overwrite}
+              disabled={submitting}
               onCheckedChange={(checked) => setOverwrite(checked === true)}
             />
             <T>Overwrite existing files</T>
@@ -451,14 +488,10 @@ export function BotTemplateExportDialog(props: {
           )}
         </DialogPanel>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={props.onClose}>
+          <Button type="button" variant="ghost" disabled={submitting} onClick={props.onClose}>
             <T>Cancel</T>
           </Button>
-          <Button
-            type="button"
-            disabled={!canExport || submitting || directoryPath.trim().length === 0}
-            onClick={() => void submit()}
-          >
+          <Button type="button" disabled={!valid} onClick={() => void submit()}>
             <T>Export</T>
           </Button>
         </DialogFooter>

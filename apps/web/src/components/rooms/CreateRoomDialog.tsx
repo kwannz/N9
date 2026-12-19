@@ -301,12 +301,12 @@ export function CreateRoomDialog(props: {
                 <T>Bot-to-bot handoffs pause the room at this count.</T>
               </span>
             </label>
-            {error !== null ? (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            ) : null}
           </DialogPanel>
+          {error !== null ? (
+            <p role="alert" className="px-6 pb-2 text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>
               <T>Cancel</T>

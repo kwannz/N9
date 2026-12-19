@@ -78,7 +78,10 @@ export function MemberInstanceEditor(props: {
   const [error, setError] = useState<string | null>(null);
   const [rotateBusy, setRotateBusy] = useState(false);
   const [rotateError, setRotateError] = useState<string | null>(null);
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const memberScope = `${props.environmentId}:${props.roomId}:${props.member.memberId}`;
+  const [upgradeOpenFor, setUpgradeOpenFor] = useState<string | null>(null);
+  const upgradeOpen = upgradeOpenFor === memberScope;
+  const setUpgradeOpen = (open: boolean) => setUpgradeOpenFor(open ? memberScope : null);
 
   const saved = draftFromMember(props.member);
   const baselineKey = `${props.member.instanceId}:${JSON.stringify(props.member.overrides ?? {})}:${JSON.stringify(props.member.folderAccess ?? null)}`;

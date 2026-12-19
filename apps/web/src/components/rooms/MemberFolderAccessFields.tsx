@@ -26,6 +26,7 @@ export function MemberFolderAccessFields(props: {
 }) {
   const gt = useGT();
   const disabled = props.disabled === true;
+  const noMounts = props.mounts.length === 0;
   const setMode = (mode: MemberFolderAccess["kind"]) => {
     if (mode === "all_mounted") props.onChange({ kind: "all_mounted" });
     else if (mode === "none") props.onChange({ kind: "none" });
@@ -63,14 +64,20 @@ export function MemberFolderAccessFields(props: {
           <SelectItem value="none">
             <T>No folders</T>
           </SelectItem>
-          <SelectItem value="subset">
+          <SelectItem value="subset" disabled={noMounts}>
             <T>Selected folders</T>
           </SelectItem>
         </SelectPopup>
       </Select>
-      {props.value.kind === "subset"
-        ? props.mounts.map((mount) => {
+      {props.value.kind === "subset" ? (
+        noMounts ? (
+          <p className="text-xs text-muted-foreground">
+            <T>No folders mounted. This is a chat-only room.</T>
+          </p>
+        ) : (
+          props.mounts.map((mount) => {
             const grant = memberFolderAccessMode(props.value, mount.projectId);
+            const effectiveGrant = mount.access === "read-only" ? "read-only" : grant;
             return (
               <label
                 key={mount.projectId}
@@ -84,9 +91,9 @@ export function MemberFolderAccessFields(props: {
                   }
                 />
                 <span className="truncate">{mount.title}</span>
-                {grant === null ? null : (
+                {effectiveGrant === null ? null : (
                   <Select
-                    value={grant}
+                    value={effectiveGrant}
                     disabled={disabled}
                     onValueChange={(mode) => {
                       if (mode === "read-only" || mode === "read-write") {
@@ -96,23 +103,26 @@ export function MemberFolderAccessFields(props: {
                   >
                     <SelectTrigger aria-label={`${gt`Folder access`}: ${mount.title}`}>
                       <SelectValue>
-                        {grant === "read-only" ? <T>Read-only</T> : <T>Read-write</T>}
+                        {effectiveGrant === "read-only" ? <T>Read-only</T> : <T>Read-write</T>}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectPopup>
                       <SelectItem value="read-only">
                         <T>Read-only</T>
                       </SelectItem>
-                      <SelectItem value="read-write">
-                        <T>Read-write</T>
-                      </SelectItem>
+                      {mount.access === "read-only" ? null : (
+                        <SelectItem value="read-write">
+                          <T>Read-write</T>
+                        </SelectItem>
+                      )}
                     </SelectPopup>
                   </Select>
                 )}
               </label>
             );
           })
-        : null}
+        )
+      ) : null}
     </div>
   );
 }

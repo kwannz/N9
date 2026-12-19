@@ -340,13 +340,36 @@ export function roomMountedFolders(
   room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
 ): ReadonlyArray<RoomMountedFolderRow> {
   if (room.mountedFolders !== undefined) {
-    return room.mountedFolders.map(({ projectId, access }) => ({ projectId, access }));
+    return room.mountedFolders
+      .filter(({ projectId }) => projectId !== "__chat__")
+      .map(({ projectId, access }) => ({ projectId, access }));
   }
   if (room.isZeroFolder === true) return [];
   const legacy = room.folders.length > 0 ? roomFolderIds(room) : [room.projectId];
   return legacy
     .filter((projectId) => projectId !== "__chat__")
     .map((projectId) => ({ projectId, access: "read-write" as const }));
+}
+
+/** Thread ids the server reserves for member threads it has not created yet. */
+export function isPendingRoomThreadId(threadId: string | null | undefined): boolean {
+  return typeof threadId === "string" && threadId.startsWith("pending:");
+}
+
+export interface RoomHomeFolderInput {
+  readonly projectId: ProjectId;
+  readonly hostThreadId?: Room["hostThreadId"] | null;
+}
+
+/** Whether removing a folder is forbidden because it is the room's host-bound home folder. */
+export function roomHomeFolderLocked(room: RoomHomeFolderInput, projectId: ProjectId): boolean {
+  const hostThreadId = room.hostThreadId;
+  return (
+    projectId === room.projectId &&
+    hostThreadId !== undefined &&
+    hostThreadId !== null &&
+    !String(hostThreadId).startsWith("room-host:")
+  );
 }
 
 /** Current room orchestration policy, defaulting to router semantics for older servers. */

@@ -64,8 +64,7 @@ vi.mock(
     ({
       roomContextEnvironment: {
         context: () => ({ __key: "context" }),
-        botNotes: () => ({ __key: "botNotes" }),
-        rebuildSummary: { __key: "rebuildSummary" },
+        rebuildSummary: { __key: "rebuildSummary", permissionAtom: () => Atom.make(true) },
         rotateMemberSession: {
           __key: "rotateMemberSession",
           permissionAtom: () => Atom.make(true),

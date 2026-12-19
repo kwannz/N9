@@ -37,14 +37,6 @@ function modelKeyOf(selection: ModelSelection): string {
   return `${selection.instanceId}:${selection.model}`;
 }
 
-function initialModelKey(
-  selection: ModelSelection | null,
-  choices: ReadonlyArray<{ readonly key: string }>,
-): string {
-  if (selection !== null) return modelKeyOf(selection);
-  return choices[0]?.key ?? "";
-}
-
 export function BotTemplateEditorDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly template: BotTemplate | null;
@@ -56,7 +48,7 @@ export function BotTemplateEditorDialog(props: {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const modelChoices = botModelChoices(providerInstanceEntriesFor(providers, settings, null));
   const initialModel = props.template?.spec.defaultModel ?? null;
-  const selectedModelKey = initialModelKey(initialModel, modelChoices);
+  const selectedModelKey = initialModel === null ? "" : modelKeyOf(initialModel);
   const [name, setName] = useState(props.template?.name ?? "");
   const [persona, setPersona] = useState(props.template?.spec.persona ?? "");
   const [modelKey, setModelKey] = useState(selectedModelKey);
@@ -76,18 +68,32 @@ export function BotTemplateEditorDialog(props: {
   const [error, setError] = useState<string | null>(null);
   const createTemplate = useAtomCommand(botTemplateEnvironment.create, { reportFailure: false });
   const updateTemplate = useAtomCommand(botTemplateEnvironment.update, { reportFailure: false });
+  const canCreate = useAtomValue(botTemplateEnvironment.create.permissionAtom(props.environmentId));
+  const canUpdate = useAtomValue(botTemplateEnvironment.update.permissionAtom(props.environmentId));
+  const canSave = props.template === null ? canCreate : canUpdate;
 
-  const selectedChoice = modelChoices.find((choice) => choice.key === modelKey) ?? null;
+  const fallbackChoice =
+    initialModel === null && modelKey === "" ? (modelChoices[0] ?? null) : null;
+  const selectedChoice = modelChoices.find((choice) => choice.key === modelKey) ?? fallbackChoice;
   const selectedModel: ModelSelection | null =
     selectedChoice === null
-      ? initialModel
+      ? modelKey === "" || (initialModel !== null && modelKey === modelKeyOf(initialModel))
+        ? initialModel
+        : null
       : { instanceId: selectedChoice.instanceId, model: selectedChoice.model };
-  const valid = name.trim().length > 0 && selectedModel !== null && !submitting;
+  const valid = name.trim().length > 0 && selectedModel !== null && canSave && !submitting;
+  const displayedModelKey = selectedChoice === null ? modelKey : selectedChoice.key;
+  const selectedChoiceForDisplay =
+    selectedChoice ?? modelChoices.find((choice) => choice.key === displayedModelKey) ?? null;
 
   const submit = async () => {
     if (!valid || selectedModel === null) return;
     setSubmitting(true);
     setError(null);
+    const parsedTools = allowedTools
+      .split(",")
+      .map((tool) => tool.trim())
+      .filter((tool) => tool.length > 0);
     const spec: BotTemplateSpec = {
       persona: persona.trim(),
       defaultModel: selectedModel,
@@ -96,10 +102,7 @@ export function BotTemplateEditorDialog(props: {
       systemPrompt: systemPrompt.trim().length > 0 ? systemPrompt : null,
       specialty: specialty.trim().length > 0 ? specialty.trim() : null,
       allowMcp,
-      allowedTools: allowedTools
-        .split(",")
-        .map((tool) => tool.trim())
-        .filter((tool) => tool.length > 0),
+      allowedTools: parsedTools.length > 0 ? parsedTools : null,
       skills: props.template?.spec.skills ?? [],
       seedNotes: seedNotes
         .split("\n")
@@ -131,11 +134,6 @@ export function BotTemplateEditorDialog(props: {
     setError(roomCommandFailure(result));
     if (result._tag === "Success") props.onClose();
   };
-
-  const displayedModelKey =
-    modelKey !== "" ? modelKey : initialModel === null ? "" : modelKeyOf(initialModel);
-  const selectedChoiceForDisplay =
-    modelChoices.find((choice) => choice.key === displayedModelKey) ?? null;
 
   return (
     <Dialog
@@ -326,12 +324,12 @@ export function BotTemplateEditorDialog(props: {
                 onChange={(event) => setChangeNote(event.currentTarget.value)}
               />
             </label>
-            {error === null ? null : (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
           </DialogPanel>
+          {error === null ? null : (
+            <p role="alert" className="px-6 pb-2 text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={submitting} onClick={props.onClose}>
               <T>Cancel</T>

@@ -8,7 +8,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -44,13 +44,17 @@ export interface BotTemplatesSearch {
 }
 
 type DialogState =
-  | { readonly kind: "edit"; readonly template: BotTemplate | null }
-  | { readonly kind: "versions"; readonly template: BotTemplate }
-  | { readonly kind: "clone"; readonly template: BotTemplate }
-  | { readonly kind: "restore"; readonly template: BotTemplate }
-  | { readonly kind: "import" }
-  | { readonly kind: "export"; readonly template: BotTemplate }
-  | null;
+  | {
+      readonly kind: "edit";
+      readonly environmentId: EnvironmentIdType;
+      readonly templateId: string | null;
+    }
+  | {
+      readonly kind: "versions" | "clone" | "restore" | "export";
+      readonly environmentId: EnvironmentIdType;
+      readonly templateId: string;
+    }
+  | { readonly kind: "import"; readonly environmentId: EnvironmentIdType };
 
 export function BotTemplatesPage() {
   const gt = useGT();
@@ -62,10 +66,9 @@ export function BotTemplatesPage() {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [showDeleted, setShowDeleted] = useState(false);
-  const [dialog, setDialog] = useState<DialogState>(() =>
-    search.new === "1" ? { kind: "edit", template: null } : null,
-  );
+  const [dialog, setDialog] = useState<DialogState | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const autoOpenedRef = useRef(false);
   const removeTemplateCommand = useAtomCommand(botTemplateEnvironment.remove, {
     reportFailure: false,
   });
@@ -103,7 +106,23 @@ export function BotTemplatesPage() {
     botTemplateEnvironment.exportDirectory.permissionAtom(environmentId),
   );
 
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- opens the ?new=1 dialog once its environment and create permission are known, locking that environment
+  useEffect(() => {
+    if (search.new !== "1") {
+      autoOpenedRef.current = false;
+      return;
+    }
+    if (autoOpenedRef.current || environmentId === null || !canCreate) return;
+    autoOpenedRef.current = true;
+    setDialog({ kind: "edit", environmentId, templateId: null });
+  }, [search.new, environmentId, canCreate]);
+
   const templates = listQuery.data?.templates ?? [];
+  const activeDialog = dialog;
+  const dialogTemplate =
+    activeDialog === null || activeDialog.kind === "import" || activeDialog.templateId === null
+      ? null
+      : (templates.find((template) => template.templateId === activeDialog.templateId) ?? null);
   const visible = templates
     .filter((template) => showDeleted || template.status !== "deleted")
     .toSorted((left, right) => left.name.localeCompare(right.name));
@@ -146,6 +165,7 @@ export function BotTemplatesPage() {
           {connected.length > 1 && environmentId !== null ? (
             <Select
               value={environmentId}
+              disabled={activeDialog !== null}
               onValueChange={(value) => {
                 if (typeof value === "string") pickEnvironment(EnvironmentId.make(value));
               }}
@@ -165,7 +185,10 @@ export function BotTemplatesPage() {
           <Button
             type="button"
             disabled={environmentId === null || !canCreate}
-            onClick={() => setDialog({ kind: "edit", template: null })}
+            onClick={() => {
+              if (environmentId === null) return;
+              setDialog({ kind: "edit", environmentId, templateId: null });
+            }}
           >
             <T>New template</T>
           </Button>
@@ -195,7 +218,10 @@ export function BotTemplatesPage() {
               type="button"
               variant="outline"
               disabled={environmentId === null || !canImport}
-              onClick={() => setDialog({ kind: "import" })}
+              onClick={() => {
+                if (environmentId === null) return;
+                setDialog({ kind: "import", environmentId });
+              }}
             >
               <T>Import template</T>
             </Button>
@@ -241,7 +267,14 @@ export function BotTemplatesPage() {
                           type="button"
                           size="compact"
                           disabled={!canRestore}
-                          onClick={() => setDialog({ kind: "restore", template })}
+                          onClick={() => {
+                            if (environmentId === null) return;
+                            setDialog({
+                              kind: "restore",
+                              environmentId,
+                              templateId: template.templateId,
+                            });
+                          }}
                         >
                           <T>Restore</T>
                         </Button>
@@ -252,7 +285,14 @@ export function BotTemplatesPage() {
                             size="compact"
                             variant="outline"
                             disabled={!canUpdate}
-                            onClick={() => setDialog({ kind: "edit", template })}
+                            onClick={() => {
+                              if (environmentId === null) return;
+                              setDialog({
+                                kind: "edit",
+                                environmentId,
+                                templateId: template.templateId,
+                              });
+                            }}
                           >
                             <T>Edit</T>
                           </Button>
@@ -260,7 +300,14 @@ export function BotTemplatesPage() {
                             type="button"
                             size="compact"
                             variant="outline"
-                            onClick={() => setDialog({ kind: "versions", template })}
+                            onClick={() => {
+                              if (environmentId === null) return;
+                              setDialog({
+                                kind: "versions",
+                                environmentId,
+                                templateId: template.templateId,
+                              });
+                            }}
                           >
                             <T>Versions</T>
                           </Button>
@@ -269,7 +316,14 @@ export function BotTemplatesPage() {
                             size="compact"
                             variant="outline"
                             disabled={!canClone}
-                            onClick={() => setDialog({ kind: "clone", template })}
+                            onClick={() => {
+                              if (environmentId === null) return;
+                              setDialog({
+                                kind: "clone",
+                                environmentId,
+                                templateId: template.templateId,
+                              });
+                            }}
                           >
                             <T>Clone</T>
                           </Button>
@@ -278,7 +332,14 @@ export function BotTemplatesPage() {
                             size="compact"
                             variant="outline"
                             disabled={!canExport}
-                            onClick={() => setDialog({ kind: "export", template })}
+                            onClick={() => {
+                              if (environmentId === null) return;
+                              setDialog({
+                                kind: "export",
+                                environmentId,
+                                templateId: template.templateId,
+                              });
+                            }}
                           >
                             <T>Export</T>
                           </Button>
@@ -307,50 +368,62 @@ export function BotTemplatesPage() {
           )}
         </div>
       </div>
-      {dialog !== null && environmentId !== null ? (
-        dialog.kind === "edit" ? (
+      {activeDialog === null ? null : activeDialog.kind === "edit" ? (
+        activeDialog.templateId === null || dialogTemplate !== null ? (
           <BotTemplateEditorDialog
-            key={dialog.template?.templateId ?? "new"}
-            environmentId={environmentId}
-            template={dialog.template}
-            onClose={() => setDialog(null)}
-          />
-        ) : dialog.kind === "versions" ? (
-          <BotTemplateVersionsDialog
-            key={`versions:${dialog.template.templateId}`}
-            environmentId={environmentId}
-            template={dialog.template}
-            onClose={() => setDialog(null)}
-          />
-        ) : dialog.kind === "clone" ? (
-          <BotTemplateCloneDialog
-            key={`clone:${dialog.template.templateId}`}
-            environmentId={environmentId}
-            template={dialog.template}
-            onClose={() => setDialog(null)}
-          />
-        ) : dialog.kind === "restore" ? (
-          <BotTemplateRestoreDialog
-            key={`restore:${dialog.template.templateId}`}
-            environmentId={environmentId}
-            template={dialog.template}
-            onClose={() => setDialog(null)}
-          />
-        ) : dialog.kind === "import" ? (
-          <BotTemplateImportDialog
-            key="import"
-            environmentId={environmentId}
-            onClose={() => setDialog(null)}
-          />
-        ) : dialog.kind === "export" ? (
-          <BotTemplateExportDialog
-            key={`export:${dialog.template.templateId}`}
-            environmentId={environmentId}
-            template={dialog.template}
+            key={
+              activeDialog.templateId === null
+                ? `edit:new:${activeDialog.environmentId}`
+                : `edit:${activeDialog.templateId}`
+            }
+            environmentId={activeDialog.environmentId}
+            template={dialogTemplate}
             onClose={() => setDialog(null)}
           />
         ) : null
-      ) : null}
+      ) : activeDialog.kind === "versions" ? (
+        dialogTemplate === null ? null : (
+          <BotTemplateVersionsDialog
+            key={`versions:${activeDialog.templateId}`}
+            environmentId={activeDialog.environmentId}
+            template={dialogTemplate}
+            onClose={() => setDialog(null)}
+          />
+        )
+      ) : activeDialog.kind === "clone" ? (
+        dialogTemplate === null ? null : (
+          <BotTemplateCloneDialog
+            key={`clone:${activeDialog.templateId}`}
+            environmentId={activeDialog.environmentId}
+            template={dialogTemplate}
+            onClose={() => setDialog(null)}
+          />
+        )
+      ) : activeDialog.kind === "restore" ? (
+        dialogTemplate === null ? null : (
+          <BotTemplateRestoreDialog
+            key={`restore:${activeDialog.templateId}`}
+            environmentId={activeDialog.environmentId}
+            template={dialogTemplate}
+            onClose={() => setDialog(null)}
+          />
+        )
+      ) : activeDialog.kind === "export" ? (
+        dialogTemplate === null ? null : (
+          <BotTemplateExportDialog
+            key={`export:${activeDialog.templateId}`}
+            environmentId={activeDialog.environmentId}
+            template={dialogTemplate}
+            onClose={() => setDialog(null)}
+          />
+        )
+      ) : (
+        <BotTemplateImportDialog
+          key={`import:${activeDialog.environmentId}`}
+          environmentId={activeDialog.environmentId}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </SidebarInset>
   );
 }

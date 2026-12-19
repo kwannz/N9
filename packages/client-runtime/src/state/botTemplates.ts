@@ -70,6 +70,14 @@ export function createBotTemplateEnvironmentAtoms<R, E>(
     registry.refresh(list({ environmentId, input: {} }));
     registry.refresh(list({ environmentId, input: { includeDeleted: true } }));
   };
+  const refreshTemplate = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: Parameters<typeof list>[0]["environmentId"],
+    templateId: BotTemplateId,
+  ) => {
+    refresh(registry, environmentId);
+    registry.refresh(get({ environmentId, input: { templateId } }));
+  };
 
   return {
     list,
@@ -90,13 +98,7 @@ export function createBotTemplateEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: (target, registry) =>
         Effect.sync(() => {
-          refresh(registry, target.environmentId);
-          registry.refresh(
-            get({
-              environmentId: target.environmentId,
-              input: { templateId: target.input.templateId },
-            }),
-          );
+          refreshTemplate(registry, target.environmentId, target.input.templateId);
           registry.refresh(
             listVersions({
               environmentId: target.environmentId,
@@ -117,14 +119,16 @@ export function createBotTemplateEnvironmentAtoms<R, E>(
       tag: WS_METHODS.botTemplatesRemove,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSettled: (target, registry) => Effect.sync(() => refresh(registry, target.environmentId)),
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshTemplate(registry, target.environmentId, target.input.templateId)),
     }),
     restore: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bot-templates:restore",
       tag: WS_METHODS.botTemplatesRestore,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSettled: (target, registry) => Effect.sync(() => refresh(registry, target.environmentId)),
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshTemplate(registry, target.environmentId, target.input.templateId)),
     }),
     importDirectory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bot-templates:import-directory",

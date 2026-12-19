@@ -225,10 +225,69 @@ describe("AddMemberDialog", () => {
           roomId: "room:1",
           templateId: "tpl:reviewer",
           version: 1,
+          copySeedNotes: true,
           displayName: "Reviewer One",
           folderAccess: { kind: "subset", folders: [{ projectId: home, access: "read-write" }] },
           overrides: { allowMcp: { mode: "override", value: false } },
         },
       });
+  });
+
+  it("always sends the selected version explicitly and copies seed notes", async () => {
+    state.templates = [reviewerTemplate];
+    state.calls = [];
+    await using screen = await render(
+      <AddMemberDialog
+        environmentId={environmentId}
+        room={roomSummary()}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Template" }));
+    await expect.element(page.getByRole("option", { name: "Reviewer" })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Reviewer" }));
+    await userEvent.click(page.getByRole("button", { name: "Add member" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId: "room:1",
+          templateId: "tpl:reviewer",
+          version: 2,
+          copySeedNotes: true,
+          folderAccess: { kind: "all_mounted" },
+        },
+      });
+  });
+
+  it("scrolls the form in a constrained viewport without clipping the footer", async () => {
+    state.templates = [reviewerTemplate, oldTemplate];
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(900, 360);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    await using screen = await render(
+      <AddMemberDialog
+        environmentId={environmentId}
+        room={roomSummary()}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    const dialog = page.getByRole("dialog").element();
+    const viewport = dialog.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    expect(viewport).not.toBeNull();
+    expect(viewport!.scrollHeight).toBeGreaterThan(viewport!.clientHeight);
+    const footer = dialog.querySelector<HTMLElement>('[data-slot="dialog-footer"]');
+    expect(footer).not.toBeNull();
+    const rect = footer!.getBoundingClientRect();
+    expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(rect.top).toBeGreaterThanOrEqual(0);
+    await expect.element(page.getByRole("button", { name: "Add member" })).toBeVisible();
   });
 });

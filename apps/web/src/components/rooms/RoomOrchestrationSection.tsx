@@ -62,6 +62,12 @@ function sameDraft(left: OrchestrationDraft, right: OrchestrationDraft): boolean
   );
 }
 
+function parseInteger(value: string, min: number): number | null {
+  if (!/^\d+$/u.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= min ? parsed : null;
+}
+
 function engineModeLabel(
   mode: OrchestrationDraft["engineMode"],
   resolve: ReturnType<typeof useMessages>,
@@ -84,6 +90,7 @@ export function RoomOrchestrationSection(props: {
   const canUpdateOrchestration = useAtomValue(
     roomEnvironment.updateOrchestration.permissionAtom(props.environmentId),
   );
+  const canEdit = props.canEdit && canUpdateOrchestration;
   const saved = draftFromRoom(props.room);
   const key = JSON.stringify(saved);
   const [draftState, setDraftState] = useState<{
@@ -94,38 +101,44 @@ export function RoomOrchestrationSection(props: {
   const [error, setError] = useState<string | null>(null);
   const draft = draftState?.key === key ? draftState.draft : saved;
   const dirty = !sameDraft(draft, saved);
-  const handoffLimit = Number.parseInt(draft.handoffLimit, 10);
-  const maxTurnsPerRound = Number.parseInt(draft.maxTurnsPerRound, 10);
+  const handoffLimit = parseInteger(draft.handoffLimit, 0);
+  const maxTurnsPerRound = parseInteger(draft.maxTurnsPerRound, 1);
+  const moderatorActive =
+    draft.moderatorInstanceId !== null &&
+    props.members.some((member) => member.instanceId === draft.moderatorInstanceId);
+  const moderatorRemoved = draft.moderatorInstanceId !== null && !moderatorActive;
+  const moderated = draft.mode === "group_engine" && draft.engineMode === "moderated";
   const valid =
-    Number.isFinite(handoffLimit) &&
-    handoffLimit >= 0 &&
-    Number.isFinite(maxTurnsPerRound) &&
-    maxTurnsPerRound > 0 &&
-    !busy;
+    draft.mode === "router"
+      ? handoffLimit !== null
+      : maxTurnsPerRound !== null && (!moderated || moderatorActive);
 
   const updateDraft = (patch: Partial<OrchestrationDraft>) => {
     setDraftState({ key, draft: { ...draft, ...patch } });
   };
 
   const save = async () => {
-    if (!props.canEdit || !canUpdateOrchestration || busy || !valid) return;
+    if (!canEdit || busy || !valid) return;
     setBusy(true);
     setError(null);
     const orchestration: RoomOrchestrationPolicy =
       draft.mode === "router"
-        ? { mode: "router", replyPolicy: draft.replyPolicy, handoffLimit }
+        ? { mode: "router", replyPolicy: draft.replyPolicy, handoffLimit: handoffLimit ?? 0 }
         : {
             mode: "group_engine",
             engineMode: draft.engineMode,
-            moderatorInstanceId: draft.moderatorInstanceId,
-            maxTurnsPerRound,
+            moderatorInstanceId:
+              draft.engineMode === "moderated" ? draft.moderatorInstanceId : null,
+            maxTurnsPerRound: maxTurnsPerRound ?? 1,
           };
     const result = await updateOrchestration({
       environmentId: props.environmentId,
       input: { roomId: props.room.id, orchestration },
     });
     setBusy(false);
-    setError(roomCommandFailure(result));
+    const failure = roomCommandFailure(result);
+    setError(failure);
+    if (failure === null) setDraftState(null);
   };
 
   return (
@@ -138,7 +151,7 @@ export function RoomOrchestrationSection(props: {
       </h3>
       <Select
         value={draft.mode}
-        disabled={!props.canEdit || !canUpdateOrchestration || busy}
+        disabled={!canEdit || busy}
         onValueChange={(value) => {
           if (value === "router" || value === "group_engine") updateDraft({ mode: value });
         }}
@@ -161,7 +174,7 @@ export function RoomOrchestrationSection(props: {
         <>
           <Select
             value={draft.replyPolicy}
-            disabled={!props.canEdit || !canUpdateOrchestration || busy}
+            disabled={!canEdit || busy}
             onValueChange={(value) => {
               if (value === "mentions" || value === "all") updateDraft({ replyPolicy: value });
             }}
@@ -189,6 +202,7 @@ export function RoomOrchestrationSection(props: {
             <Input
               type="number"
               min={0}
+              disabled={!canEdit || busy}
               value={draft.handoffLimit}
               onChange={(event) => updateDraft({ handoffLimit: event.currentTarget.value })}
             />
@@ -198,10 +212,13 @@ export function RoomOrchestrationSection(props: {
         <>
           <Select
             value={draft.engineMode}
-            disabled={!props.canEdit || !canUpdateOrchestration || busy}
+            disabled={!canEdit || busy}
             onValueChange={(value) => {
               if (value === "free_form" || value === "moderated" || value === "round_robin") {
-                updateDraft({ engineMode: value });
+                updateDraft({
+                  engineMode: value,
+                  ...(value === "moderated" ? {} : { moderatorInstanceId: null }),
+                });
               }
             }}
           >
@@ -221,8 +238,8 @@ export function RoomOrchestrationSection(props: {
             </SelectPopup>
           </Select>
           <Select
-            value={draft.moderatorInstanceId ?? ""}
-            disabled={!props.canEdit || !canUpdateOrchestration || busy}
+            value={moderatorActive ? (draft.moderatorInstanceId ?? "") : ""}
+            disabled={!canEdit || busy}
             onValueChange={(value) => {
               updateDraft({
                 moderatorInstanceId:
@@ -234,10 +251,12 @@ export function RoomOrchestrationSection(props: {
           >
             <SelectTrigger aria-label={m(msg("Moderator"))}>
               <SelectValue>
-                {draft.moderatorInstanceId === null
-                  ? m(msg("None"))
-                  : (props.members.find((member) => member.instanceId === draft.moderatorInstanceId)
-                      ?.name ?? m(msg("None")))}
+                {moderatorActive
+                  ? (props.members.find((member) => member.instanceId === draft.moderatorInstanceId)
+                      ?.name ?? m(msg("None")))
+                  : moderatorRemoved
+                    ? m(msg("Removed member"))
+                    : m(msg("None"))}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup>
@@ -251,6 +270,15 @@ export function RoomOrchestrationSection(props: {
               ))}
             </SelectPopup>
           </Select>
+          {moderated && !moderatorActive ? (
+            <p role="alert" className="text-xs text-destructive">
+              {moderatorRemoved ? (
+                <T>The chosen moderator was removed from this room. Pick an active member.</T>
+              ) : (
+                <T>Pick an active room member as moderator.</T>
+              )}
+            </p>
+          ) : null}
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">
               <T>Max turns per round</T>
@@ -258,6 +286,7 @@ export function RoomOrchestrationSection(props: {
             <Input
               type="number"
               min={1}
+              disabled={!canEdit || busy}
               value={draft.maxTurnsPerRound}
               onChange={(event) => updateDraft({ maxTurnsPerRound: event.currentTarget.value })}
             />
@@ -277,7 +306,7 @@ export function RoomOrchestrationSection(props: {
         <Button
           type="button"
           size="compact"
-          disabled={!dirty || !valid}
+          disabled={!canEdit || !dirty || !valid || busy}
           onClick={() => void save()}
         >
           <T>Save orchestration</T>

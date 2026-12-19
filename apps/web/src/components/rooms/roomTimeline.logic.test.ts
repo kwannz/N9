@@ -6,6 +6,7 @@ import {
   MessageId,
   RoomId,
   RoomMemberId,
+  RoomMemberInstanceId,
   ThreadId,
   type RoomMember,
   type RoomPendingDelivery,
@@ -634,6 +635,7 @@ describe("roomCoyoteTarget", () => {
         fc.record({
           kind: fc.constantFrom("stop" as const, "removeMember" as const),
           memberId: fc.uuid(),
+          instanceId: fc.uuid(),
           name: fc.string({ minLength: 1, maxLength: 24 }),
         }),
         (actionRoomId, currentRoomId, payload) => {
@@ -644,6 +646,7 @@ describe("roomCoyoteTarget", () => {
                   kind: "removeMember",
                   roomId: actionRoomId,
                   memberId: RoomMemberId.make(payload.memberId),
+                  instanceId: RoomMemberInstanceId.make(`rmi:${payload.instanceId}`),
                   name: payload.name,
                 };
           const target = roomCoyoteTarget(action);
@@ -652,6 +655,7 @@ describe("roomCoyoteTarget", () => {
           expect(target.roomId === currentRoomId).toBe(actionRoomId === currentRoomId);
           if (target.kind === "removeMember" && action.kind === "removeMember") {
             expect(target.memberId).toBe(action.memberId);
+            expect(target.instanceId).toBe(action.instanceId);
           }
         },
       ),

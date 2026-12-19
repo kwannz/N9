@@ -3,6 +3,8 @@
 // 不变量：未加载成功不把空列表当成“没有置顶”也不允许写入；删除在 4 秒撤回期内零副作用；
 //         乐观置顶落库前不提供删除（它的 optimistic:* pinId 服务端不认）；提交失败保留草稿并显示原因。
 import type { EnvironmentId, RoomId, RoomPin, RoomPinBoard } from "@n9tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { msg, T, useMessages, Var } from "gt-react";
 import { useImperativeHandle, useState, type RefObject } from "react";
 
@@ -17,6 +19,7 @@ import { roomContextEnvironment } from "./roomContextAtoms";
 import { roomPinTextRejection, utf8ByteLength } from "./roomContext.logic";
 
 const OPTIMISTIC_PIN_PREFIX = "optimistic:";
+const ALWAYS_ALLOWED = Atom.make(true);
 
 type RoomPinCoyoteAction = {
   readonly kind: "removePin";
@@ -42,6 +45,14 @@ export function RoomPinsEditor(props: {
     | undefined;
 }) {
   const m = useMessages();
+  const canAddPin = useAtomValue(
+    roomContextEnvironment.addPin.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canRemovePin = useAtomValue(
+    roomContextEnvironment.removePin.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canAdd = props.canEdit && canAddPin;
+  const canRemove = props.canEdit && canRemovePin;
   const [draft, setDraft] = useState("");
   const [optimisticPins, setOptimisticPins] = useState<ReadonlyArray<RoomPin>>([]);
   const [confirmedPins, setConfirmedPins] = useState<ReadonlyArray<RoomPin>>([]);
@@ -62,11 +73,10 @@ export function RoomPinsEditor(props: {
   };
   // Losing edit rights mid-grace (the room was archived) drops the removal instead of sending it.
   const coyote = useCoyoteUndo<RoomPinCoyoteAction>((action) => {
-    if (props.canEdit) void removePinNow(action);
+    if (canRemove) void removePinNow(action);
   });
   const armedRemoval = coyote.state.status === "armed" ? coyote.state.action : null;
-  const pendingRemoval =
-    props.canEdit && armedRemoval?.roomId === props.roomId ? armedRemoval : null;
+  const pendingRemoval = canRemove && armedRemoval?.roomId === props.roomId ? armedRemoval : null;
   useImperativeHandle(props.discardPendingRemoval, () => (roomId: RoomId) => {
     if (coyote.state.status !== "armed" || coyote.state.action?.roomId !== roomId) return null;
     const dropped = coyote.undo();
@@ -93,7 +103,7 @@ export function RoomPinsEditor(props: {
       ? null
       : roomPinTextRejection(draft, limits.maxTextBytes);
   const canSubmit =
-    props.canEdit &&
+    canAdd &&
     loaded &&
     !busy &&
     draft.trim().length > 0 &&
@@ -103,8 +113,7 @@ export function RoomPinsEditor(props: {
 
   const submit = async () => {
     const text = draft.trim();
-    if (text.length === 0 || busy || !props.canEdit || !loaded || full || draftRejection !== null)
-      return;
+    if (text.length === 0 || busy || !canAdd || !loaded || full || draftRejection !== null) return;
     const previousPinIds = new Set(deliveredPins.map((candidate) => candidate.pinId));
     const pin: RoomPin = {
       pinId: `${OPTIMISTIC_PIN_PREFIX}${Date.now()}`,
@@ -189,7 +198,7 @@ export function RoomPinsEditor(props: {
                   {pin.author.kind === "bot" ? ` · ${m(msg("Bot"))}` : ""}
                 </span>
                 <RelativeTime timestamp={pin.createdAt} />
-                {props.canEdit && loaded && !pin.pinId.startsWith(OPTIMISTIC_PIN_PREFIX) ? (
+                {canRemove && loaded && !pin.pinId.startsWith(OPTIMISTIC_PIN_PREFIX) ? (
                   <button
                     type="button"
                     className="ms-auto cursor-pointer rounded-sm p-0.5 hover:text-destructive"
@@ -207,7 +216,7 @@ export function RoomPinsEditor(props: {
           ))}
         </ul>
       )}
-      {props.canEdit ? (
+      {canAdd ? (
         <div className="flex flex-col gap-1.5">
           <Textarea
             value={draft}

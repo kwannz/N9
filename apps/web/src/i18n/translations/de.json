@@ -24333,7 +24333,6 @@
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
   "44a2d72c8fec4624": "Open bot templates",
   "19b920719fa358ef": "Pick bots to join this room. Each one gets its own dedicated thread, capped by this thread's runtime mode.",
-  "301e479e3930525c": "No bots are available yet.",
   "5b57ff4f56001bdf": "Template default",
   "f9b2b1de6e5fba04": "Allowed",
   "c25ffb1bfcdc3a1b": "Template",
@@ -24449,5 +24448,9 @@
   "54618e7a269deb0c": ["Moderator: ", ["name"]],
   "bbbceadfa33b8dc3": ["Max turns per round: ", ["count"]],
   "8878d8ea25c8f211": "Update available",
-  "7907bcfcf572c8d3": "Bot templates"
+  "7907bcfcf572c8d3": "Bot templates",
+  "2783a1a828a11aab": "The chosen moderator was removed from this room. Pick an active member.",
+  "a99f9918acd28976": "Pick an active room member as moderator.",
+  "64abe930b92f9525": "Removed member",
+  "eaebfd18e55e392e": "A room's home folder cannot be removed."
 }

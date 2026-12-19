@@ -12,6 +12,7 @@ import {
   roomTimelineItemIdentity,
   roomTimelineSignature,
   roomMountedFolders,
+  isPendingRoomThreadId,
   shouldRefreshRoomTimeline,
 } from "@n9tools/client-runtime/state/rooms";
 import {
@@ -390,8 +391,11 @@ function RoomTimelineScreen(props: {
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
   const fetchIncrement = useAtomCommand(roomTimelineIncrement, { reportFailure: false });
-  // 房间的所有写操作共用一个作用域；只读客户端看得到界面，但按钮与输入框全部关闭。
+  // 操作类与成员管理类写操作分别按各自命令的 permissionAtom 门控。
   const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
+  const canRemoveMember = useAtomValue(
+    roomEnvironment.removeMember.permissionAtom(props.environmentId),
+  );
   const canEditPins = useAtomValue(
     roomContextEnvironment.removePin.permissionAtom(props.environmentId),
   );
@@ -589,6 +593,7 @@ function RoomTimelineScreen(props: {
   };
 
   const openThread = (threadId: string) => {
+    if (isPendingRoomThreadId(threadId)) return;
     openDetail({
       name: "Thread",
       params: {
@@ -635,56 +640,68 @@ function RoomTimelineScreen(props: {
           <Text className="text-xl font-n9-semibold text-foreground">{room.name}</Text>
           <Text className="text-xs text-foreground-muted">{meta}</Text>
           <View className="flex-row flex-wrap items-center gap-1.5">
-            {members.map((member) => (
-              <View
-                key={member.memberId}
-                className={cn(
-                  "flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2 py-0.5",
-                  member.memberId === pendingRemoveMemberId && "opacity-40",
-                )}
-              >
-                {member.threads.length > 1 ? (
-                  <Menu
-                    accessible
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Open ${{ name: member.name }}'s thread`}
-                    actions={member.threads.map((thread) => ({
-                      id: thread.threadId,
-                      title: m(msg`Open thread in ${{ folder: folderTitle(thread.projectId) }}`),
-                      state: thread.threadId === member.threadId ? "on" : "off",
-                    }))}
-                    onPressAction={({ nativeEvent }) => openThread(nativeEvent.event)}
-                  >
+            {members.map((member) => {
+              const openableThreads = member.threads.filter(
+                (thread) => !isPendingRoomThreadId(thread.threadId),
+              );
+              const primaryThreadId = !isPendingRoomThreadId(member.threadId)
+                ? member.threadId
+                : (openableThreads[0]?.threadId ?? null);
+              return (
+                <View
+                  key={member.memberId}
+                  className={cn(
+                    "flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2 py-0.5",
+                    member.memberId === pendingRemoveMemberId && "opacity-40",
+                  )}
+                >
+                  {openableThreads.length > 1 ? (
+                    <Menu
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Open ${{ name: member.name }}'s thread`}
+                      actions={openableThreads.map((thread) => ({
+                        id: thread.threadId,
+                        title: m(msg`Open thread in ${{ folder: folderTitle(thread.projectId) }}`),
+                        state: thread.threadId === member.threadId ? "on" : "off",
+                      }))}
+                      onPressAction={({ nativeEvent }) => openThread(nativeEvent.event)}
+                    >
+                      <Text className="text-xs font-n9-medium text-foreground">{member.name}</Text>
+                    </Menu>
+                  ) : primaryThreadId === null ? (
                     <Text className="text-xs font-n9-medium text-foreground">{member.name}</Text>
-                  </Menu>
-                ) : (
-                  <Pressable
-                    accessibilityRole="link"
-                    accessibilityLabel={gt`Open ${{ name: member.name }}'s thread`}
-                    onPress={() => openThread(member.threadId)}
-                    className="active:opacity-60"
-                  >
-                    <Text className="text-xs font-n9-medium text-foreground">{member.name}</Text>
-                  </Pressable>
-                )}
-                {multiFolder && member.kind === "bot" ? (
-                  <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                    {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
-                  </Text>
-                ) : null}
-                {member.kind === "bot" ? <MemberHealth member={member} /> : null}
-                {member.kind === "bot" && canChange ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Remove ${{ name: member.name }}`}
-                    onPress={() => undo.arm({ kind: "removeMember", id: member.memberId })}
-                    className="active:opacity-60"
-                  >
-                    <Text className="text-xs text-danger-foreground">×</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ))}
+                  ) : (
+                    <Pressable
+                      accessibilityRole="link"
+                      accessibilityLabel={gt`Open ${{ name: member.name }}'s thread`}
+                      onPress={() => openThread(primaryThreadId)}
+                      className="active:opacity-60"
+                    >
+                      <Text className="text-xs font-n9-medium text-foreground">{member.name}</Text>
+                    </Pressable>
+                  )}
+                  {multiFolder && member.kind === "bot" ? (
+                    <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                      {m(
+                        msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`,
+                      )}
+                    </Text>
+                  ) : null}
+                  {member.kind === "bot" ? <MemberHealth member={member} /> : null}
+                  {member.kind === "bot" && canRemoveMember && !archived ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Remove ${{ name: member.name }}`}
+                      onPress={() => undo.arm({ kind: "removeMember", id: member.memberId })}
+                      className="active:opacity-60"
+                    >
+                      <Text className="text-xs text-danger-foreground">×</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })}
           </View>
           {archived ? (
             <View className="flex-row items-center gap-3 pt-1">
@@ -765,7 +782,7 @@ function RoomTimelineScreen(props: {
               {m(msg("This room is archived and read-only. Restore it to continue."))}
             </Text>
           ) : null}
-          {canOperate ? null : (
+          {canOperate || lifecycle.canManage ? null : (
             <Text className="text-xs text-foreground-muted">
               {m(msg("Read-only connection: this room cannot be changed from here."))}
             </Text>
@@ -887,19 +904,28 @@ function RoomTimelineScreen(props: {
             return (
               <View key={key} className="gap-0.5">
                 <View className="flex-row items-center gap-2">
-                  <Pressable
-                    accessibilityRole="link"
-                    accessibilityLabel={gt`Open ${{ name: item.author.name }}'s thread`}
-                    onPress={() => openThread(item.threadId)}
-                    className="active:opacity-60"
-                  >
+                  {isPendingRoomThreadId(item.threadId) ? (
                     <Text
                       className="font-n9-medium text-xs text-foreground-muted"
                       numberOfLines={1}
                     >
                       {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
                     </Text>
-                  </Pressable>
+                  ) : (
+                    <Pressable
+                      accessibilityRole="link"
+                      accessibilityLabel={gt`Open ${{ name: item.author.name }}'s thread`}
+                      onPress={() => openThread(item.threadId)}
+                      className="active:opacity-60"
+                    >
+                      <Text
+                        className="font-n9-medium text-xs text-foreground-muted"
+                        numberOfLines={1}
+                      >
+                        {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
+                      </Text>
+                    </Pressable>
+                  )}
                   {unconfirmed.has(item.messageId) ? (
                     <Text className="text-xs text-foreground-muted">{m(msg("Sending…"))}</Text>
                   ) : null}

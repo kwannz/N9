@@ -10,6 +10,22 @@ const webRoot = NodePath.join(repoRoot, "apps/web");
 const LEGACY_COPY_KEYS = ["483f5bc160aa9d93", "95b0b1feb95a45cd"];
 const ADMIN_KEYS = ["3ee88d679d952748", "70ff09e025401e1c", "83d5f21bd2e8f44a"];
 
+function sourceFiles(root: string): ReadonlyArray<string> {
+  const files: Array<string> = [];
+  for (const entry of NodeFS.readdirSync(root, { withFileTypes: true })) {
+    const path = NodePath.join(root, entry.name);
+    if (entry.isDirectory()) files.push(...sourceFiles(path));
+    else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) files.push(path);
+  }
+  return files;
+}
+
+function expectNoAdminResidue(source: string): void {
+  expect(source).not.toContain(["Bot", "AdminBadge"].join(""));
+  expect(source).not.toContain(["bots", "admin"].join("."));
+  expect(source).not.toContain(["n9", "bots folder"].join("-"));
+}
+
 describe("bot admin UI cutover", () => {
   it("deletes BotAdminBadge.tsx", () => {
     expect(
@@ -17,7 +33,7 @@ describe("bot admin UI cutover", () => {
     ).toBe(false);
   });
 
-  it("has no legacy admin or n9-bots copy in web sources and locales", () => {
+  it("has no legacy admin or n9-bots residue across web, mobile, and Nitro sources", () => {
     const roomsDir = NodePath.join(webRoot, "src/components/rooms");
     const sources = [
       ...NodeFS.readdirSync(roomsDir)
@@ -30,18 +46,23 @@ describe("bot admin UI cutover", () => {
         "utf8",
       ),
     ];
-    for (const source of sources) {
-      expect(source).not.toContain(["Bot", "AdminBadge"].join(""));
-      expect(source).not.toContain(["bots", "admin"].join("."));
-      expect(source).not.toContain(["n9", "bots folder"].join("-"));
+    for (const source of sources) expectNoAdminResidue(source);
+
+    for (const app of ["apps/mobile/src", "apps/mobile-nitro/src"]) {
+      const root = NodePath.join(repoRoot, app);
+      for (const file of sourceFiles(root)) {
+        expectNoAdminResidue(NodeFS.readFileSync(file, "utf8"));
+      }
     }
 
-    const localeDir = NodePath.join(webRoot, "src/i18n/translations");
-    const localeFiles = NodeFS.readdirSync(localeDir).filter((name) => name.endsWith(".json"));
-    expect(localeFiles).toHaveLength(12);
-    for (const localeFile of localeFiles) {
+    const mobileLocaleDir = NodePath.join(repoRoot, "apps/mobile/src/i18n/translations");
+    const mobileLocales = NodeFS.readdirSync(mobileLocaleDir).filter((name) =>
+      name.endsWith(".json"),
+    );
+    expect(mobileLocales).toHaveLength(12);
+    for (const localeFile of mobileLocales) {
       const catalog = JSON.parse(
-        NodeFS.readFileSync(NodePath.join(localeDir, localeFile), "utf8"),
+        NodeFS.readFileSync(NodePath.join(mobileLocaleDir, localeFile), "utf8"),
       ) as Record<string, unknown>;
       for (const key of [...LEGACY_COPY_KEYS, ...ADMIN_KEYS]) {
         expect(catalog).not.toHaveProperty(key);

@@ -1,8 +1,10 @@
 // 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、投向本房间的定时任务、bot 心跳与记事编辑器、上下文块统计与会话轮换/摘要重建操作。
-// 边界：只读 rooms.context / rooms.botNotes / 定时任务订阅三个读模型与置顶、记事、心跳、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
-// 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作必须经 canEdit 门控。
+// 边界：只读 rooms.context / 定时任务订阅两个读模型与置顶、记事、心跳、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
+// 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作经 canEdit 与各自命令的 permissionAtom 门控。
 import type { EnvironmentId, Room, RoomId, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
-import { roomInstanceMembers } from "@n9tools/client-runtime/state/rooms";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { roomInstanceMembers, isPendingRoomThreadId } from "@n9tools/client-runtime/state/rooms";
 import { msg, T, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
@@ -57,7 +59,11 @@ export type RoomContextRoom = Pick<
   Room,
   "id" | "projectId" | "folders" | "replyPolicy" | "handoffLimit"
 > &
-  Partial<Pick<Room, "mountedFolders" | "isZeroFolder" | "orchestration">>;
+  Partial<Pick<Room, "mountedFolders" | "isZeroFolder" | "orchestration">> & {
+    readonly hostThreadId?: Room["hostThreadId"] | null;
+  };
+
+const ALWAYS_ALLOWED = Atom.make(true);
 
 export function RoomContextPanel(props: {
   readonly environmentId: EnvironmentId;
@@ -131,8 +137,12 @@ export function RoomContextPanel(props: {
     contextBlockBytes: overview?.contextBlockBytes,
     droppedItems: overview?.droppedItems,
   });
+  const canRebuildSummary = useAtomValue(
+    roomContextEnvironment.rebuildSummary.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canEditSummary = props.canEdit && canRebuildSummary;
   const rebuild = async () => {
-    if (!props.canEdit || rebuildBusy) return;
+    if (!canEditSummary || rebuildBusy) return;
     setRebuildBusy(true);
     setActionError(null);
     const result = await rebuildSummary({
@@ -162,13 +172,15 @@ export function RoomContextPanel(props: {
   const jumpableUnitIds = new Set<string>();
   for (const section of SECTION_ORDER) {
     for (const unit of visible.units[section]) {
-      if (summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null) {
+      const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
+      if (target !== null && !isPendingRoomThreadId(target.threadId)) {
         jumpableUnitIds.add(unit.id);
       }
     }
   }
   for (const unit of visible.units.excerpt) {
-    if (summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null) {
+    const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
+    if (target !== null && !isPendingRoomThreadId(target.threadId)) {
       jumpableUnitIds.add(unit.id);
     }
   }
@@ -183,7 +195,7 @@ export function RoomContextPanel(props: {
 
   const jump = (unit: SummaryUnit) => {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-    if (target === null) return;
+    if (target === null || isPendingRoomThreadId(target.threadId)) return;
     if (target.kind === "timeline") props.onJumpToTimeline(target.messageId);
     else props.onOpenThread(target.threadId);
   };
@@ -244,7 +256,7 @@ export function RoomContextPanel(props: {
         status={status}
         hasSummary={overview !== null && overview.summary !== null}
         blockMetrics={blockMetrics}
-        canEdit={props.canEdit}
+        canEdit={canEditSummary}
         rebuilding={rebuildBusy}
         onRebuild={() => void rebuild()}
         jump={jump}

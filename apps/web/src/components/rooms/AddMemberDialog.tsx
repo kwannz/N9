@@ -45,6 +45,13 @@ interface AddMemberFormState {
   readonly error: string | null;
 }
 
+function parseVersionNumber(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/u.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 const EMPTY_FORM: AddMemberFormState = {
   templateId: "",
   version: "",
@@ -120,7 +127,7 @@ export function AddMemberDialog(props: {
       ? null
       : version === ""
         ? selectedTemplate.headVersion
-        : Number.parseInt(version, 10);
+        : parseVersionNumber(version);
   const versionQuery = useEnvironmentQuery(
     selectedTemplate === null
       ? null
@@ -165,7 +172,8 @@ export function AddMemberDialog(props: {
       input: {
         roomId: props.room.room.id,
         templateId: selectedTemplate.templateId,
-        ...(selectedVersion !== selectedTemplate.headVersion ? { version: selectedVersion } : {}),
+        version: selectedVersion,
+        copySeedNotes: true,
         ...(displayName.trim().length > 0 ? { displayName: displayName.trim() } : {}),
         folderAccess,
         ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
@@ -217,6 +225,7 @@ export function AddMemberDialog(props: {
                 </span>
                 <Link
                   to="/bot-templates"
+                  search={{ env: props.environmentId, new: "1" }}
                   onClick={() => props.onOpenChange(false)}
                   className="text-xs text-primary hover:underline"
                 >
@@ -391,12 +400,12 @@ export function AddMemberDialog(props: {
               onChange={(next) => updateForm({ folderAccess: next })}
               disabled={submitting || selectedTemplate === null}
             />
-            {error !== null ? (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            ) : null}
           </DialogPanel>
+          {error !== null ? (
+            <p role="alert" className="px-6 pb-2 text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>
               <T>Cancel</T>

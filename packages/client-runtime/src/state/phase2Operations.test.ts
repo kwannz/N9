@@ -128,9 +128,26 @@ const harness = Effect.gen(function* () {
       rpcCalls.push({ method, input });
       return Effect.succeed(result(input));
     };
+  const note = {
+    noteId: "note-1",
+    roomId,
+    instanceId,
+    text: "note",
+    source: "person" as const,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
   const client = {
     [WS_METHODS.botTemplatesCreate]: record("botTemplates.create", () => template),
     [WS_METHODS.botTemplatesUpdate]: record("botTemplates.update", () => template),
+    [WS_METHODS.botTemplatesGet]: record("botTemplates.get", () => template),
+    [WS_METHODS.botTemplatesList]: record("botTemplates.list", () => ({ templates: [template] })),
+    [WS_METHODS.botTemplatesClone]: record("botTemplates.clone", () => template),
+    [WS_METHODS.botTemplatesRemove]: record("botTemplates.remove", () => ({
+      templateId: template.templateId,
+      mode: "soft" as const,
+      deletedAt: "2026-01-02T00:00:00.000Z",
+    })),
+    [WS_METHODS.botTemplatesRestore]: record("botTemplates.restore", () => template),
     [WS_METHODS.roomsSetFolderAccess]: record("rooms.setFolderAccess", () => ({}) as RoomSummary),
     [WS_METHODS.roomsUpdateOrchestration]: record(
       "rooms.updateOrchestration",
@@ -145,14 +162,15 @@ const harness = Effect.gen(function* () {
       willRevokeMcp: false,
     })),
     [WS_METHODS.roomsUpgradeMemberInstance]: record("rooms.upgradeMemberInstance", () => instance),
-    [WS_METHODS.roomsAddMemberNote]: record("rooms.addMemberNote", () => ({
-      noteId: "note-1",
-      roomId,
-      instanceId,
-      text: "note",
-      source: "person",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    })),
+    [WS_METHODS.roomsUpdateMemberInstance]: record("rooms.updateMemberInstance", () => instance),
+    [WS_METHODS.roomsRemoveMemberInstance]: record(
+      "rooms.removeMemberInstance",
+      () => ({}) as RoomSummary,
+    ),
+    [WS_METHODS.roomsListMemberNotes]: record("rooms.listMemberNotes", () => ({ notes: [] })),
+    [WS_METHODS.roomsAddMemberNote]: record("rooms.addMemberNote", () => note),
+    [WS_METHODS.roomsUpdateMemberNote]: record("rooms.updateMemberNote", () => note),
+    [WS_METHODS.roomsRemoveMemberNote]: record("rooms.removeMemberNote", () => true),
   };
   const rpcSession = { client } as unknown as RpcSession.RpcSession;
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>({
@@ -260,6 +278,92 @@ describe("phase 2 RPC operations", () => {
       expect(rpcCalls[1]?.input).toEqual({ roomId, orchestration });
       expect(rpcCalls[4]?.input).toEqual({ roomId, instanceId, expectedPinnedVersion: 1 });
       expect(rpcCalls[5]?.input).toEqual({ roomId, instanceId, text: "remember" });
+    }),
+  );
+  it.effect("calls botTemplates.clone/remove/restore and refreshes the detail cache", () =>
+    Effect.gen(function* () {
+      const { rpcCalls, registry, templates } = yield* harness;
+      const refresh = vi.spyOn(registry, "refresh");
+      const getAtom = templates.get({
+        environmentId,
+        input: { templateId: template.templateId },
+      });
+      yield* templates.clone.run(registry, {
+        environmentId,
+        input: {
+          sourceTemplateId: template.templateId,
+          sourceVersion: 1,
+          name: "Reviewer copy",
+        },
+      });
+      yield* templates.remove.run(registry, {
+        environmentId,
+        input: { templateId: template.templateId, mode: "soft" },
+      });
+      yield* templates.restore.run(registry, {
+        environmentId,
+        input: { templateId: template.templateId },
+      });
+      expect(rpcCalls.map((call) => call.method)).toEqual([
+        "botTemplates.clone",
+        "botTemplates.remove",
+        "botTemplates.restore",
+      ]);
+      expect(rpcCalls[0]?.input).toEqual({
+        sourceTemplateId: template.templateId,
+        sourceVersion: 1,
+        name: "Reviewer copy",
+      });
+      expect(rpcCalls[1]?.input).toEqual({ templateId: template.templateId, mode: "soft" });
+      expect(rpcCalls[2]?.input).toEqual({ templateId: template.templateId });
+      expect(refresh).toHaveBeenCalledWith(getAtom);
+      refresh.mockRestore();
+    }),
+  );
+
+  it.effect("calls member instance update, remove, and note update/remove operations", () =>
+    Effect.gen(function* () {
+      const { rpcCalls, registry, rooms } = yield* harness;
+      yield* rooms.updateMemberInstance.run(registry, {
+        environmentId,
+        input: {
+          roomId,
+          instanceId,
+          displayName: "Reviewer Two",
+          folderAccess: { kind: "none" },
+          overrides: { allowMcp: { mode: "override", value: true } },
+        },
+      });
+      yield* rooms.removeMemberInstance.run(registry, {
+        environmentId,
+        input: { roomId, instanceId },
+      });
+      yield* rooms.updateMemberNote.run(registry, {
+        environmentId,
+        input: { roomId, instanceId, noteId: "note-1", text: "updated" },
+      });
+      yield* rooms.removeMemberNote.run(registry, {
+        environmentId,
+        input: { roomId, instanceId, noteId: "note-1" },
+      });
+      expect(rpcCalls.map((call) => call.method)).toEqual([
+        "rooms.updateMemberInstance",
+        "rooms.removeMemberInstance",
+        "rooms.updateMemberNote",
+        "rooms.removeMemberNote",
+      ]);
+    }),
+  );
+
+  it.effect("lists member notes through the RPC query atom", () =>
+    Effect.gen(function* () {
+      const { rpcCalls, registry, rooms } = yield* harness;
+      const atom = rooms.memberNotes({
+        environmentId,
+        input: { roomId, instanceId },
+      });
+      yield* AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+      expect(rpcCalls.map((call) => call.method)).toContain("rooms.listMemberNotes");
     }),
   );
 });

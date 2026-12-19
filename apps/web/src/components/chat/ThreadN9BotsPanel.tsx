@@ -1,6 +1,7 @@
 // 职责：右侧面板内嵌的 N9 Bots 侧聊天框：房间切换、全屏入口、新建群聊引导卡与紧凑 RoomView。
-// 边界：只消费 roomEnvironment 的读模型与 create/addMember 命令；宿主线程固定为当前右侧面板所属 threadRef。
-// 不变量：无房间或点击新建时展示 Bot 引导卡；创建时先 create 再逐个 instantiateMember（省略版本时由服务端解析模板头版本）。
+// 边界：只消费 rooms 读模型、create 命令、botTemplates.list 与 rooms.instantiateMember；宿主线程固定为当前右侧面板所属 threadRef。
+// 不变量：无房间或点击新建时展示模板引导卡；创建时先 create 再逐个 instantiateMember（省略版本时由服务端解析模板头版本）。
+import { activeBotTemplates } from "@n9tools/client-runtime/state/bot-templates";
 import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import {
   partitionArchivedRooms,
@@ -28,7 +29,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { AddMemberDialog } from "../rooms/AddMemberDialog";
 import { RoomView } from "../rooms/RoomView";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
-import { roomEnvironment } from "../rooms/roomAtoms";
+import { botTemplateEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { roomCommandFailure } from "../rooms/roomCommandResult";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -55,11 +56,13 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(threadRef.environmentId)) ?? [];
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(threadRef.environmentId));
-  const canAddMember = useAtomValue(
-    roomEnvironment.addMember.permissionAtom(threadRef.environmentId),
+  const canInstantiate = useAtomValue(
+    roomEnvironment.instantiateMember.permissionAtom(threadRef.environmentId),
   );
   const createRoom = useAtomCommand(roomEnvironment.create, { reportFailure: false });
-  const addMember = useAtomCommand(roomEnvironment.addMember, { reportFailure: false });
+  const instantiateMember = useAtomCommand(roomEnvironment.instantiateMember, {
+    reportFailure: false,
+  });
   const listQuery = useEnvironmentQuery(
     roomsLabsEnabled
       ? roomEnvironment.list({ environmentId: threadRef.environmentId, input: {} })
@@ -122,20 +125,25 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const firstLoadFailed = listQuery.error !== null && !roomsResolved;
   const listLoading = !creating && !roomsResolved && listQuery.error === null;
   const showCard = creating || (roomsResolved && activeRoom === null);
-  const botsQuery = useEnvironmentQuery(
+  const templatesQuery = useEnvironmentQuery(
     roomsLabsEnabled && showCard && roomsResolved
-      ? roomEnvironment.bots({ environmentId: threadRef.environmentId, input: {} })
+      ? botTemplateEnvironment.list({ environmentId: threadRef.environmentId, input: {} })
       : null,
   );
-  const bots = botsQuery.data?.bots ?? [];
+  const templates = activeBotTemplates(templatesQuery.data?.templates ?? []);
   const modelChoices = botModelChoices(providerInstanceEntriesFor(providers, settings, projectId));
   const botOverrides = botOverridesState.threadKey === threadKey ? botOverridesState.overrides : {};
   const modelOverrides =
     modelOverridesState.threadKey === threadKey ? modelOverridesState.byBotId : {};
   const roomName = roomNameState.threadKey === threadKey ? roomNameState.value : "";
-  const defaultChecked = defaultSelectedBotIds(bots);
-  const isChecked = (botId: string) => botOverrides[botId] ?? defaultChecked.has(botId);
-  const checkedBots = bots.filter((bot) => isChecked(bot.id));
+  const templateChoices = templates.map((template) => ({
+    id: template.templateId,
+    name: template.name,
+  }));
+  const defaultChecked = defaultSelectedBotIds(templateChoices);
+  const isChecked = (templateId: string) =>
+    botOverrides[templateId] ?? defaultChecked.has(templateId);
+  const checkedTemplates = templates.filter((template) => isChecked(template.templateId));
   const productName = messages(msg("N9 Bots"));
   const defaultRoomName = shell === null ? productName : `${shell.title} · ${productName}`;
   const roomNameValue = roomName.trim().length > 0 ? roomName.trim() : defaultRoomName;
@@ -174,10 +182,10 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
       !roomsLabsEnabled ||
       shell === null ||
       submitting ||
-      checkedBots.length === 0 ||
+      checkedTemplates.length === 0 ||
       modelChoices.length === 0 ||
       !canCreate ||
-      !canAddMember
+      !canInstantiate
     )
       return;
     setSubmitting(true);
@@ -203,31 +211,40 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
     setCreatedRoom({ threadKey, summary: created.value });
     rememberPreferredRoom(threadKey, roomId);
     const failures: Array<string> = [];
-    for (const bot of checkedBots) {
-      const preferred = selectPreferredBotModel(bot, modelChoices, null);
-      const overrideKey = modelOverrides[bot.id];
+    for (const template of checkedTemplates) {
+      const preferred = selectPreferredBotModel(
+        { defaultModel: template.spec.defaultModel },
+        modelChoices,
+        null,
+      );
+      const overrideKey = modelOverrides[template.templateId];
       const overrideChoice =
         overrideKey === undefined
           ? null
           : (modelChoices.find((choice) => choice.key === overrideKey) ?? null);
       const selectedChoice = overrideChoice ?? preferred;
-      const added = await addMember({
+      const added = await instantiateMember({
         environmentId: threadRef.environmentId,
         input: {
           roomId,
-          botId: bot.id,
+          templateId: template.templateId,
           ...(selectedChoice === null
             ? {}
             : {
-                modelSelection: {
-                  instanceId: selectedChoice.instanceId,
-                  model: selectedChoice.model,
+                overrides: {
+                  defaultModel: {
+                    mode: "override" as const,
+                    value: {
+                      instanceId: selectedChoice.instanceId,
+                      model: selectedChoice.model,
+                    },
+                  },
                 },
               }),
         },
       });
       const failure = roomCommandFailure(added);
-      if (failure !== null) failures.push(`${bot.name}: ${failure}`);
+      if (failure !== null) failures.push(`${template.name}: ${failure}`);
     }
     setSubmitting(false);
     updateSelection({ roomId, creating: false });
@@ -346,40 +363,44 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               </T>
             </p>
           </div>
-          {botsQuery.error === null ? null : (
+          {templatesQuery.error === null ? null : (
             <p role="alert" className="text-destructive text-xs">
-              {botsQuery.error}
+              {templatesQuery.error}
             </p>
           )}
-          {botsQuery.error !== null ? null : botsQuery.data === null ? (
+          {templatesQuery.error !== null ? null : templatesQuery.data === null ? (
             <p role="status" className="text-muted-foreground text-xs">
               <T>Loading N9 Bots…</T>
             </p>
-          ) : bots.length === 0 ? (
+          ) : templates.length === 0 ? (
             <p className="text-muted-foreground text-xs">
-              <T>No bots are available yet.</T>
+              <T>No active templates yet. Create one first.</T>
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
-              {bots.map((bot) => {
-                const preferred = selectPreferredBotModel(bot, modelChoices, null);
-                const overrideKey = modelOverrides[bot.id];
+              {templates.map((template) => {
+                const preferred = selectPreferredBotModel(
+                  { defaultModel: template.spec.defaultModel },
+                  modelChoices,
+                  null,
+                );
+                const overrideKey = modelOverrides[template.templateId];
                 const overrideChoice =
                   overrideKey === undefined
                     ? null
                     : (modelChoices.find((choice) => choice.key === overrideKey) ?? null);
                 const selectedKey = (overrideChoice ?? preferred)?.key ?? "";
-                const preview = bot.persona.trim().slice(0, 140);
+                const preview = template.spec.persona.trim().slice(0, 140);
                 return (
                   <li
-                    key={bot.id}
+                    key={template.templateId}
                     className="flex flex-col gap-2 rounded-md border border-border/60 bg-muted/20 p-2.5"
                   >
                     <div className="flex items-start gap-2">
                       <Checkbox
                         className="mt-0.5"
-                        checked={isChecked(bot.id)}
-                        aria-label={bot.name}
+                        checked={isChecked(template.templateId)}
+                        aria-label={template.name}
                         onCheckedChange={(checked) =>
                           setBotOverridesState((current) => {
                             const base =
@@ -388,7 +409,7 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
                                 : ({} as Readonly<Record<string, boolean>>);
                             return {
                               threadKey,
-                              overrides: { ...base, [bot.id]: checked === true },
+                              overrides: { ...base, [template.templateId]: checked === true },
                             };
                           })
                         }
@@ -399,12 +420,7 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground"
                           />
-                          <span className="truncate font-medium text-sm">{bot.name}</span>
-                          {bot.agentHint === undefined ? null : (
-                            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
-                              {bot.agentHint}
-                            </span>
-                          )}
+                          <span className="truncate font-medium text-sm">{template.name}</span>
                         </span>
                         {preview.length === 0 ? null : (
                           <p className="line-clamp-2 whitespace-pre-wrap text-muted-foreground text-xs">
@@ -422,14 +438,14 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
                             current.threadKey === threadKey
                               ? current.byBotId
                               : ({} as Readonly<Record<string, string>>);
-                          return { threadKey, byBotId: { ...base, [bot.id]: value } };
+                          return { threadKey, byBotId: { ...base, [template.templateId]: value } };
                         });
                       }}
                     >
                       <SelectTrigger
                         size="sm"
                         className="w-full min-w-0"
-                        aria-label={`${bot.name}: ${messages(msg("Model"))}`}
+                        aria-label={`${template.name}: ${messages(msg("Model"))}`}
                       >
                         <SelectValue>
                           {modelChoices.find((choice) => choice.key === selectedKey)?.label ?? (
@@ -491,10 +507,10 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               disabled={
                 submitting ||
                 shell === null ||
-                checkedBots.length === 0 ||
+                checkedTemplates.length === 0 ||
                 modelChoices.length === 0 ||
                 !canCreate ||
-                !canAddMember
+                !canInstantiate
               }
               onClick={() => void createGroupChat()}
             >

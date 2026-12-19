@@ -4,6 +4,7 @@
  * 核心不变量：任意已挂载目录都可移除（包括最后一个目录回到 0 目录）；已删除项目显示为不可用。
  */
 import { useAtomValue } from "@effect/atom-react";
+import { roomHomeFolderLocked } from "@n9tools/client-runtime/state/rooms";
 import type { EnvironmentId, ProjectId, Room } from "@n9tools/contracts";
 import type { AsyncResult } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
@@ -76,6 +77,7 @@ export function RoomFolders(props: {
       ) : (
         rows.map((row) => {
           const title = row.title ?? m(msg("Unavailable folder"));
+          const homeLocked = roomHomeFolderLocked(props.room, row.projectId);
           return (
             <View key={row.projectId} className="flex-row items-center gap-2">
               <Text className="min-w-0 flex-1 text-xs text-foreground-secondary" numberOfLines={1}>
@@ -84,6 +86,7 @@ export function RoomFolders(props: {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={m(msg("Folder access"))}
+                accessibilityState={{ disabled: !canChangeAccess }}
                 disabled={!canChangeAccess}
                 onPress={() =>
                   void changeAccess(
@@ -100,7 +103,8 @@ export function RoomFolders(props: {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`${m(msg("Remove folder"))}: ${title}`}
-                disabled={!canRemove}
+                accessibilityState={{ disabled: !canRemove || homeLocked }}
+                disabled={!canRemove || homeLocked}
                 onPress={() => void remove(row.projectId)}
               >
                 <Text className="text-xs text-danger-foreground">×</Text>

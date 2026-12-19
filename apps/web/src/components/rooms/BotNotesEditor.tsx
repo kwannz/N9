@@ -8,8 +8,10 @@ import type {
   RoomMemberInstanceId,
   RoomId,
 } from "@n9tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { msg, T, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -20,11 +22,27 @@ import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { BOT_NOTE_MAX_CHARS, noteAddRejection, type NoteAddRejection } from "./roomContext.logic";
 
+const ALWAYS_ALLOWED = Atom.make(true);
+
 function rejectionMessage(rejection: NoteAddRejection, m: ReturnType<typeof useMessages>): string {
   if (rejection === "empty") return m(msg("A note needs some text."));
   if (rejection === "duplicate") return m(msg("This note is already saved."));
   return m(msg`Notes are limited to ${{ limit: BOT_NOTE_MAX_CHARS }} characters.`);
 }
+
+interface NotesState {
+  readonly draft: string;
+  readonly editing: { readonly noteId: string; readonly text: string } | null;
+  readonly busy: boolean;
+  readonly error: string | null;
+}
+
+const EMPTY_STATE: NotesState = {
+  draft: "",
+  editing: null,
+  busy: false,
+  error: null,
+};
 
 export function BotNotesEditor(props: {
   readonly environmentId: EnvironmentId;
@@ -42,12 +60,16 @@ export function BotNotesEditor(props: {
   const notes = notesResult.data?.notes ?? [];
   // An empty array is a loaded, empty list; null is a read still in flight or one that failed.
   const loaded = notesResult.data !== null;
-  const [draft, setDraft] = useState("");
-  const [editing, setEditing] = useState<{ readonly noteId: string; readonly text: string } | null>(
-    null,
+  const canAdd = useAtomValue(
+    roomEnvironment.addMemberNote.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const canUpdate = useAtomValue(
+    roomEnvironment.updateMemberNote.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canRemove = useAtomValue(
+    roomEnvironment.removeMemberNote.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canEdit = props.canEdit && canAdd && canUpdate && canRemove;
   const addNote = useAtomCommand(roomEnvironment.addMemberNote, { reportFailure: false });
   const updateNote = useAtomCommand(roomEnvironment.updateMemberNote, {
     reportFailure: false,
@@ -55,27 +77,43 @@ export function BotNotesEditor(props: {
   const removeNote = useAtomCommand(roomEnvironment.removeMemberNote, {
     reportFailure: false,
   });
+  const scopeKey = `${props.environmentId}:${props.roomId}:${props.instanceId}`;
+  const [stored, setStored] = useState<{
+    readonly scope: string;
+    readonly state: NotesState;
+  }>(() => ({ scope: scopeKey, state: EMPTY_STATE }));
+  const local = stored.scope === scopeKey ? stored.state : EMPTY_STATE;
+  const { draft, editing, busy, error } = local;
+  const activeScopeRef = useRef(scopeKey);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores async note results after the editor switches member
+  useEffect(() => {
+    activeScopeRef.current = scopeKey;
+  }, [scopeKey]);
+
+  const update = (patch: Partial<NotesState>) => {
+    setStored((current) => {
+      const base = current.scope === scopeKey ? current.state : EMPTY_STATE;
+      return { scope: scopeKey, state: { ...base, ...patch } };
+    });
+  };
 
   const run = async (
     operation: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
   ): Promise<boolean> => {
-    setBusy(true);
-    setError(null);
+    const submitScope = scopeKey;
+    update({ busy: true, error: null });
     const result = await operation();
-    setBusy(false);
+    if (activeScopeRef.current !== submitScope) return false;
     const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      setError(failure);
-      return false;
-    }
-    return true;
+    update({ busy: false, error: failure });
+    return failure === null;
   };
 
   const add = async () => {
-    if (!props.canEdit || busy || !loaded) return;
+    if (!canEdit || busy || !loaded) return;
     const rejection = noteAddRejection(notes, draft);
     if (rejection !== null) {
-      setError(rejectionMessage(rejection, m));
+      update({ error: rejectionMessage(rejection, m) });
       return;
     }
     const text = draft.trim();
@@ -85,20 +123,20 @@ export function BotNotesEditor(props: {
         input: { roomId: props.roomId, instanceId: props.instanceId, text },
       }),
     );
-    if (ok) setDraft("");
+    if (ok) update({ draft: "" });
   };
 
   const saveEdit = async () => {
-    if (editing === null || busy || !props.canEdit || !loaded) return;
+    if (editing === null || busy || !canEdit || !loaded) return;
     const rejection = noteAddRejection(
       notes.filter((note) => note.noteId !== editing.noteId),
       editing.text,
     );
     if (rejection !== null) {
-      setError(rejectionMessage(rejection, m));
+      update({ error: rejectionMessage(rejection, m) });
       return;
     }
-    await run(() =>
+    const ok = await run(() =>
       updateNote({
         environmentId: props.environmentId,
         input: {
@@ -109,10 +147,11 @@ export function BotNotesEditor(props: {
         },
       }),
     );
+    if (ok) update({ editing: null });
   };
 
   const remove = async (noteId: string) => {
-    if (!props.canEdit || busy || !loaded) return;
+    if (!canEdit || busy || !loaded) return;
     await run(() =>
       removeNote({
         environmentId: props.environmentId,
@@ -167,13 +206,23 @@ export function BotNotesEditor(props: {
             <BotNoteRow
               key={note.noteId}
               note={note}
-              canEdit={props.canEdit && loaded}
+              canEdit={canEdit && loaded}
               busy={busy}
               editing={editing}
-              onStartEdit={() => setEditing({ noteId: note.noteId, text: note.text })}
-              onCancelEdit={() => setEditing(null)}
+              onStartEdit={() => update({ editing: { noteId: note.noteId, text: note.text } })}
+              onCancelEdit={() => update({ editing: null })}
               onChangeEdit={(text) =>
-                setEditing((current) => (current === null ? current : { ...current, text }))
+                setStored((current) =>
+                  current.scope === scopeKey && current.state.editing !== null
+                    ? {
+                        scope: scopeKey,
+                        state: {
+                          ...current.state,
+                          editing: { ...current.state.editing, text },
+                        },
+                      }
+                    : current,
+                )
               }
               onSaveEdit={() => void saveEdit()}
               onRemove={() => void remove(note.noteId)}
@@ -181,11 +230,11 @@ export function BotNotesEditor(props: {
           ))}
         </ul>
       )}
-      {props.canEdit ? (
+      {canEdit ? (
         <div className="flex flex-col gap-1.5">
           <Textarea
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => update({ draft: event.target.value })}
             placeholder={m(msg("Add a note this bot should remember."))}
             aria-label={m(msg`New note for ${{ name: props.name }}`)}
             size="sm"
