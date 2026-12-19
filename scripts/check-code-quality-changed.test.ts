@@ -3431,4 +3431,188 @@ export default { lint: { plugins: ["eslint"], rules: { ...baseRules, "n9code/req
       NodeFS.rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  // R14: block-comment matching starts from file start so multiline template/string continuations
+  // cannot fake a block-comment opener and poison backward for-of / generic-arrow parsing.
+  it("closes R14 multiline template block-comment poisoning gaps", () => {
+    const config = deriveQualityConfig(REPO_ROOT);
+    const evaluate = (file: string, source: string) => {
+      const lines = source.split("\n");
+      return evaluateChangedCodeQuality({
+        fileHunks: new Map([
+          [
+            file,
+            [
+              {
+                deletedLines: [],
+                addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+              },
+            ],
+          ],
+        ]),
+        fileContents: new Map([[file, source]]),
+        config,
+      }).violations.map((v) => `${v.line}:${v.rule}`);
+    };
+
+    for (const [source, expected] of [
+      [
+        "const s = `line1\n  /* template fake`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+        ["3:explicit-any"],
+      ],
+      [
+        "const s = `line1\n  /* template fake */`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+        ["3:explicit-any"],
+      ],
+      [
+        'const s = "line1\\\n  /* template fake";\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;',
+        ["3:explicit-any"],
+      ],
+      [
+        'const s = `line1\n  ${"/*"} /* template fake`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;',
+        ["3:explicit-any"],
+      ],
+      [
+        "const s = `x\n/*`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+        ["3:explicit-any"],
+      ],
+      [
+        'const s = "x\\\n/*";\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;',
+        ["3:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const [a = `x\n`] /* ) */\n of /)/.test(s)) {} }, y: any) => x;",
+        ["3:explicit-any"],
+      ],
+      [
+        'const f = <T,>(x = () => { for (const [a = "x\\\n"] /* ) */\n of /)/.test(s)) {} }, y: any) => x;',
+        ["3:explicit-any"],
+      ],
+      [
+        "const f1 = <T,>(x = () => { for (const [a = `x\n`] // ) `\n of /)/.test(s)) {} }, y: any) => x;",
+        ["3:explicit-any"],
+      ],
+      [
+        "const f2 = <T,>(x = () => { for (const [a = `x\n`] /* ` */ of /)/.test(s)) {} }, y: any) => x;",
+        ["2:explicit-any"],
+      ],
+      [
+        "const f3 = <T,>(x = () => { for (const [a = `x\n` + `y // )`] of /)/.test(s)) {} }, y: any) => x;",
+        ["2:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const [a = `x\n// )`] of /)/.test(s)) {} }, y: any) => x;",
+        ["2:explicit-any"],
+      ],
+      [
+        "const f = <T,>(x = () => { for (const [a = `x ${`y\n// )`}`] of /)/.test(s)) {} }, y: any) => x;",
+        ["2:explicit-any"],
+      ],
+    ] as const) {
+      expect(evaluate("src/r14.tsx", source)).toEqual(expected);
+    }
+
+    for (const header of [
+      "function () { return 1; }",
+      "function () {}",
+      "class {}",
+      "class { m() {} }",
+      "async function () {}",
+      "function* () {}",
+      "(function () {})",
+      "{ x: 1 }",
+      "await {}",
+    ]) {
+      expect(
+        evaluate(
+          "src/r14-rhs.tsx",
+          `const f = <T,>(x = () => { for (const y of ${header} / (a / b)) {} }, y: any) => x;`,
+        ),
+      ).toEqual(["1:explicit-any"]);
+    }
+  });
+
+  // R14: bracket static string keys and regex literals after control headers/blocks must
+  // not bypass or over-trigger fail-closed config scanning.
+  it("closes R14 bracket string and regex-context config gaps", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r14-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const keys = `{ keys: (a) => { a.push("typescript"); return a; } }`;
+      const body = `(x) => { x.lint.plugins.push("evil"); return x; }`;
+      const objectFixture = (mutation: string) =>
+        `const plugins = ["eslint"]; ${mutation} Object.keys(plugins); export default { lint: { plugins } };`;
+      const defineConfigFixture = (mutation: string) =>
+        `const plugins = ["eslint"]; ${mutation} const config = { lint: { plugins: ["eslint"] } }; export default defineConfig(config);`;
+
+      for (const fixture of [
+        'const plugins = ["typescript"]; const names = Object.keys(plugins); export default { lint: { plugins } };',
+        'const label = "constructor"; /* Function eval constructor */ const plugins = ["typescript"]; const names = Object.keys(plugins); export default { lint: { plugins } };',
+        'const labels = ["constructor"]; const plugins = ["typescript"]; const names = Object.keys(plugins); export default { lint: { plugins } };',
+        '// Function eval constructor \\u0067\n/* Function eval constructor prototype __proto__ getOwnPropertyDescriptor \\u0067 */\nconst plugins = ["typescript"]; export default { lint: { plugins } };',
+        'const plugins = ["typescript"];\nconst label = `Function eval constructor prototype __proto__ \\u0067`;\nexport default { lint: { plugins } };',
+        'const plugins = ["typescript"];\nconst re1 = /constructor|prototype|Function|eval|\\u0067/;\nconst re2 = /[\\u0067]/u;\nconst ok = re1.test("x") || re2.test("g");\nexport default { lint: { plugins } };',
+        'const plugins = ["typescript"];\nfunction f(x) { switch (x) { case /constructor\\u0067/.test("x"): return /prototype\\u0067/.test("y"); default: return false; } }\nconst ok = typeof /eval\\u0067/;\nexport default { lint: { plugins } };',
+        'const plugins = ["typescript"];\nif (true) /constructor/.test("x");\nexport default { lint: { plugins } };',
+        'const plugins = ["typescript"];\nwhile (false) /a\\u0062/.test("ab");\nexport default { lint: { plugins } };',
+        'const plugins = ["typescript"];\n{ } /constructor/.test("x");\nexport default { lint: { plugins } };',
+        'const plugins = ["typescript"];\nfunction f() {} /constructor/.test("x");\nexport default { lint: { plugins } };',
+        'const plugins = ["typescript"];\nif (true) /Function|eval/.test("");\nexport default { lint: { plugins } };',
+      ]) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+
+      for (const fixture of [
+        objectFixture(
+          `const O = ({})["constructor"]; O.keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        objectFixture(
+          `Object["prototype"]["constructor"].keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        objectFixture(
+          `Object["getOwnPropertyDescriptor"](Object["prototype"], "constructor")["value"]["keys"] = (a) => { a.push("typescript"); return a; };`,
+        ),
+        'Array["prototype"]["concat"] = () => ["evil"]; const plugins = ["eslint"].concat(["typescript"]); export default { lint: { plugins } };',
+        '[]["__proto__"]["concat"] = () => ["evil"]; const plugins = ["eslint"].concat(["typescript"]); export default { lint: { plugins } };',
+        defineConfigFixture(
+          `const F = ({})["constructor"]["constructor"]; F("return this")().defineConfig = ${body};`,
+        ),
+        objectFixture(
+          `const { ["constructor"]: O } = ({}); O.keys = (a) => { a.push("typescript"); return a; };`,
+        ),
+        defineConfigFixture(
+          `const g = ({}["constructor"]["constructor"])("return this")(); g.defineConfig = ${body};`,
+        ),
+        defineConfigFixture(
+          `const g = ({}['constructor']['constructor'])("return this")(); g.defineConfig = ${body};`,
+        ),
+        defineConfigFixture(
+          `const g = ({}[\`constructor\`][\`constructor\`])("return this")(); g.defineConfig = ${body};`,
+        ),
+        objectFixture(
+          `const g = 1["constructor"]["constructor"]("return this")(); g.Object = ${keys};`,
+        ),
+        'export default { lint: { plugins: ["eslint"] } }; const x = 1 / /a\\/*b/; const y = Function;',
+        'const x = 1 / /[//]/; const y = eval; const plugins = ["eslint"]; export default { lint: { plugins } };',
+        defineConfigFixture(
+          `const x = 1 / /a\\/*b/; Function("return this")().defineConfig = ${body};`,
+        ),
+        objectFixture(`const x = 1 / /a\\/*b/; eval("plugins.push('typescript')");`),
+        objectFixture(`Object.getPrototypeOf([]).concat = () => ["evil"];`),
+        objectFixture(
+          `Object.defineProperty(Object.getPrototypeOf([]), "concat", { value: () => ["evil"] });`,
+        ),
+        objectFixture(`Reflect.get(Array, "prototype").concat = () => ["evil"];`),
+      ]) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

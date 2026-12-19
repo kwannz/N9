@@ -1844,3 +1844,61 @@ it("closes R13 cross-line for-of, nested template, continuation, and block-comme
     expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
   }
 });
+
+// R14: block-comment matching starts from file start so multiline template/string continuations
+// cannot fake a block-comment opener and poison backward for-of / generic-arrow parsing.
+it("closes R14 multiline template block-comment poisoning gaps", () => {
+  const importTail = '\n// import "./fake";\nimport "./real";';
+  for (const source of [
+    "const s = `line1\n  /* template fake`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+    "const s = `line1\n  /* template fake */`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+    'const s = "line1\\\n  /* template fake";\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;',
+    'const s = `line1\n  ${"/*"} /* template fake`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;',
+    "const s = `x\n/*`;\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+    'const s = "x\\\n/*";\nconst f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;',
+    "const s = `line1\n  /* template fake`;\nfor (const y /* ) */ of /)/.test(s)) {}\nconst f = <T,>(x = 0, y: any) => x;",
+    "const f = <T,>(x = () => { for (const y /* ) */ of /)/.test(s)) {} }, y: any) => x;",
+    "const f1 = <T,>(x = () => { for (const [a = `x\n`] // ) `\n of /)/.test(s)) {} }, y: any) => x;",
+    "const f2 = <T,>(x = () => { for (const [a = `x\n`] /* ` */ of /)/.test(s)) {} }, y: any) => x;",
+    "const f3 = <T,>(x = () => { for (const [a = `x\n` + `y // )`] of /)/.test(s)) {} }, y: any) => x;",
+    "const f = <T,>(x = () => { for (const [a = `x\n// )`] of /)/.test(s)) {} }, y: any) => x;",
+    "const f = <T,>(x = () => { for (const [a = `x ${`y\n// )`}`] of /)/.test(s)) {} }, y: any) => x;",
+  ]) {
+    expect(extractModuleSpecifiers(source + importTail, true)).toEqual(["./real"]);
+  }
+  // F1 canonical: multiline template/string closing at line start, with same-line real block comment.
+  expect(
+    extractModuleSpecifiers(
+      "const f = <T,>(x = () => { for (const [a = `x\n`] /* ) */\n of /)/.test(s)) {} }, y: any) => x;" +
+        importTail,
+      true,
+    ),
+  ).toEqual(["./real"]);
+  expect(
+    extractModuleSpecifiers(
+      'const f = <T,>(x = () => { for (const [a = "x\\\n"] /* ) */\n of /)/.test(s)) {} }, y: any) => x;' +
+        importTail,
+      true,
+    ),
+  ).toEqual(["./real"]);
+  // F3: function/class expressions on the for-of RHS use division after their closing brace.
+  for (const header of [
+    "function () { return 1; }",
+    "function () {}",
+    "class {}",
+    "class { m() {} }",
+    "async function () {}",
+    "function* () {}",
+    "(function () {})",
+    "{ x: 1 }",
+    "await {}",
+  ]) {
+    expect(
+      extractModuleSpecifiers(
+        `const f = <T,>(x = () => { for (const y of ${header} / (a / b)) {} }, y: any) => x;` +
+          importTail,
+        true,
+      ),
+    ).toEqual(["./real"]);
+  }
+});

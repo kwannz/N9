@@ -136,6 +136,7 @@ interface CodeToken {
   readonly logicalLine: number;
   readonly statementStart?: boolean;
   readonly braceKind?: BraceKind;
+  readonly raw?: string;
 }
 
 interface LexedFile {
@@ -871,6 +872,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   let mode: "code" | "template" | "jsxText" | "jsxTag" = "code";
   const templateBraceDepths: Array<number> = [];
   const templateReturnModes: Array<"code" | "jsxTag"> = [];
+  const templateStartStack: Array<number> = [];
   const parenStack: Array<ParenFrame> = [];
   const braceKindStack: Array<BraceKind> = [];
   const jsxTagStack: Array<{
@@ -1253,7 +1255,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     value: string,
     lineNum: number,
     logicalLineNum = logicalLine,
-    meta?: { readonly braceKind?: BraceKind },
+    meta?: { readonly braceKind?: BraceKind; readonly raw?: string },
   ) => {
     const statementStart = mode === "code" && pendingStatementStart;
     const token: CodeToken = {
@@ -1263,6 +1265,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       logicalLine: logicalLineNum,
       ...(statementStart ? { statementStart: true } : {}),
       ...(meta?.braceKind !== undefined ? { braceKind: meta.braceKind } : {}),
+      ...(meta?.raw !== undefined ? { raw: meta.raw } : {}),
     };
     tokens.push(token);
     if (mode === "code") {
@@ -1336,8 +1339,16 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       }
       if (ch === "`") {
         const endLine = line;
+        const endLogicalLine = logicalLine;
+        const rawStart = templateStartStack.pop();
         advanceChar();
-        pushToken("template", "``", endLine);
+        pushToken(
+          "template",
+          "``",
+          endLine,
+          endLogicalLine,
+          rawStart !== undefined ? { raw: content.slice(rawStart, i) } : undefined,
+        );
         mode = templateReturnModes.pop() ?? "code";
         if (mode === "code") {
           canStartRegex = false;
@@ -1474,8 +1485,10 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         continue;
       }
       if (ch === "`") {
+        const templateStart = i;
         advanceChar();
         templateReturnModes.push("jsxTag");
+        templateStartStack.push(templateStart);
         mode = "template";
         continue;
       }
@@ -1483,6 +1496,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         const quote = ch;
         const stringLine = line;
         const startLogicalLine = logicalLine;
+        const stringStart = i;
         advanceChar();
         while (i < content.length) {
           const cur = content[i]!;
@@ -1492,7 +1506,9 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
           }
           advanceChar();
         }
-        pushToken("string", '""', stringLine, startLogicalLine);
+        pushToken("string", '""', stringLine, startLogicalLine, {
+          raw: content.slice(stringStart, i),
+        });
         top.lastSignificantChar = quote;
         continue;
       }
@@ -1647,6 +1663,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       const quote = ch;
       const startLine = line;
       const startLogicalLine = logicalLine;
+      const stringStart = i;
       advanceChar();
       while (i < content.length) {
         const cur = content[i]!;
@@ -1666,7 +1683,9 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         if (cur === "\n" || cur === "\r") break;
         advanceChar();
       }
-      pushToken("string", '""', startLine, startLogicalLine);
+      pushToken("string", '""', startLine, startLogicalLine, {
+        raw: content.slice(stringStart, i),
+      });
       canStartRegex = false;
       controlHeaderKeyword = null;
       afterDot = false;
@@ -1675,8 +1694,9 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
 
     // Template literal start
     if (ch === "`") {
-      advanceChar();
       templateReturnModes.push("code");
+      templateStartStack.push(i);
+      advanceChar();
       mode = "template";
       controlHeaderKeyword = null;
       afterDot = false;
@@ -5437,91 +5457,132 @@ const FORBIDDEN_CONFIG_IDENTIFIERS = new Set([
   "__proto__",
   "prototype",
   "getOwnPropertyDescriptor",
+  "getPrototypeOf",
+  "setPrototypeOf",
 ]);
 
-const sourceHasForbiddenConfigSyntax = (source: string): boolean => {
-  const scanRange = (rangeStart: number, rangeEnd: number): boolean => {
-    let i = rangeStart;
-    let canStartRegex = true;
-    while (i < rangeEnd) {
-      const ch = source[i]!;
-      if (isLineTerminator(ch) || /\s/u.test(ch)) {
-        i += 1;
-        continue;
-      }
-      if (ch === "'" || ch === '"') {
-        i = Math.min(skipSimpleQuotedAt(source, i), rangeEnd);
-        canStartRegex = false;
-        continue;
-      }
-      if (ch === "`") {
-        i += 1;
-        while (i < rangeEnd) {
-          const c = source[i]!;
-          if (c === "\\") {
-            i += 2;
-            continue;
-          }
-          if (c === "`") {
-            i += 1;
-            break;
-          }
-          if (c === "$" && source[i + 1] === "{") {
-            const afterClose = skipBalancedBracesSource(source, i + 1);
-            const closeIdx = Math.min(afterClose - 1, rangeEnd);
-            if (closeIdx > i + 1 && scanRange(i + 2, closeIdx)) return true;
-            i = Math.min(afterClose, rangeEnd);
-            continue;
-          }
-          i += 1;
-        }
-        canStartRegex = false;
-        continue;
-      }
-      if (ch === "/" && source[i + 1] === "/") {
-        i += 2;
-        while (i < rangeEnd && !isLineTerminator(source[i]!)) i += 1;
-        continue;
-      }
-      if (ch === "/" && source[i + 1] === "*") {
-        const closeComment = source.indexOf("*/", i + 2);
-        if (closeComment < 0 || closeComment + 2 > rangeEnd) return false;
-        i = closeComment + 2;
-        continue;
-      }
-      if (ch === "\\" && source[i + 1] === "u") return true;
-      if (ch === "/" && canStartRegex) {
-        const regexEnd = tryScanRegexLiteral(source, i);
-        if (regexEnd > 0) {
-          i = Math.min(regexEnd, rangeEnd);
-          canStartRegex = false;
-          continue;
-        }
-      }
-      if (isIdentStart(charAtCodePoint(source, i))) {
-        const wordStart = i;
-        i += charAtCodePoint(source, i).length;
-        while (i < rangeEnd) {
-          const cp = charAtCodePoint(source, i);
-          if (!isIdentPart(cp)) break;
-          i += cp.length;
-        }
-        const word = source.slice(wordStart, i);
-        if (FORBIDDEN_CONFIG_IDENTIFIERS.has(word)) return true;
-        canStartRegex = REGEX_PRECEDING_WORDS.has(word) || word === "of";
-        continue;
-      }
-      if ((ch === "+" || ch === "-") && source[i + 1] === ch) {
-        i += 2;
-        canStartRegex = false;
-        continue;
-      }
-      canStartRegex = "([{,;:?=!&|+-*%^~<>=".includes(ch);
-      i += 1;
+const NON_MEMBER_ACCESS_KEYWORDS = new Set([
+  "abstract",
+  "as",
+  "asserts",
+  "await",
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "declare",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "export",
+  "extends",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "implements",
+  "import",
+  "in",
+  "infer",
+  "instanceof",
+  "interface",
+  "is",
+  "keyof",
+  "let",
+  "namespace",
+  "new",
+  "readonly",
+  "return",
+  "satisfies",
+  "switch",
+  "throw",
+  "try",
+  "type",
+  "typeof",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+]);
+
+const nearestEnclosingOpenerIsBrace = (
+  tokens: ReadonlyArray<CodeToken>,
+  fromIdx: number,
+): boolean => {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  for (let k = fromIdx; k >= 0; k -= 1) {
+    const tok = tokens[k]!;
+    if (tok.kind !== "punct") continue;
+    if (tok.value === ")") parenDepth += 1;
+    else if (tok.value === "(") {
+      if (parenDepth === 0) return false;
+      parenDepth -= 1;
+    } else if (tok.value === "]") bracketDepth += 1;
+    else if (tok.value === "[") {
+      if (bracketDepth === 0) return false;
+      bracketDepth -= 1;
+    } else if (tok.value === "}") braceDepth += 1;
+    else if (tok.value === "{") {
+      if (braceDepth === 0) return true;
+      braceDepth -= 1;
+    } else if (tok.value === "${") {
+      if (braceDepth === 0) return false;
+      braceDepth -= 1;
     }
+  }
+  return false;
+};
+
+const isBracketKeyContext = (tokens: ReadonlyArray<CodeToken>, bracketIdx: number): boolean => {
+  const before = tokens[bracketIdx - 1];
+  const keyToken = tokens[bracketIdx + 1];
+  if (keyToken === undefined || (keyToken.kind !== "string" && keyToken.kind !== "template")) {
     return false;
-  };
-  return scanRange(0, source.length);
+  }
+  if (before === undefined) return false;
+  if (
+    before.kind === "number" ||
+    before.kind === "string" ||
+    before.kind === "template" ||
+    before.kind === "regex"
+  ) {
+    return true;
+  }
+  if (before.kind === "ident") {
+    const beforePrev = tokens[bracketIdx - 2];
+    const propertyAccess =
+      beforePrev?.kind === "punct" && (beforePrev.value === "." || beforePrev.value === "?.");
+    if (propertyAccess || !NON_MEMBER_ACCESS_KEYWORDS.has(before.value)) return true;
+  }
+  if (before.kind === "punct" && [")", "]", "}", "!", "++", "--", "?."].includes(before.value)) {
+    return true;
+  }
+  if (before.kind === "punct" && (before.value === "{" || before.value === ",")) {
+    return nearestEnclosingOpenerIsBrace(tokens, bracketIdx - 1);
+  }
+  return false;
+};
+
+const sourceHasForbiddenConfigSyntax = (source: string): boolean => {
+  const { tokens } = lexJsTsFile(source, false);
+  for (let idx = 0; idx < tokens.length; idx += 1) {
+    const token = tokens[idx]!;
+    if (token.kind === "punct" && token.value === "\\") return true;
+    if (token.kind === "ident" && FORBIDDEN_CONFIG_IDENTIFIERS.has(token.value)) return true;
+    if (token.kind !== "punct" || token.value !== "[") continue;
+    if (!isBracketKeyContext(tokens, idx)) continue;
+    const key = parseStaticStringLiteral(tokens[idx + 1]!.raw ?? "");
+    if (key !== null && FORBIDDEN_CONFIG_IDENTIFIERS.has(key)) return true;
+  }
+  return false;
 };
 export function deriveQualityConfig(root: string): DerivedQualityConfig {
   const configSources: Array<string> = [];

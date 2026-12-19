@@ -1265,96 +1265,276 @@ const skipQuotedBackwardInText = (text: string, closeQuoteIdx: number): number =
   return -1;
 };
 
-const isRealBlockCommentOpenAt = (text: string, openSlashIdx: number): boolean => {
-  const lineStart = findLineStartInText(text, openSlashIdx);
-  let i = lineStart;
+interface RealCommentScan {
+  readonly blockCommentOpens: Set<number>;
+  readonly lineCommentStarts: Array<number>;
+}
+
+type CollectorBraceKind = "block" | "expression";
+
+interface CollectorParenFrame {
+  readonly control: string | null;
+  readonly isFunctionParams: boolean;
+  readonly functionIsExpression: boolean;
+  forOfKeywordSeen: boolean;
+}
+
+const collectRealComments = (text: string): RealCommentScan => {
+  const opens = new Set<number>();
+  const lineCommentStarts: Array<number> = [];
+  let i = 0;
+  let mode: "code" | "template" = "code";
   let canStartRegex = true;
   let lastSigKind: "ident" | "punct" | "other" | null = null;
   let lastSigValue = "";
-  const controlStack: Array<{ control: string | null; forOfKeywordSeen: boolean }> = [];
+  const controlStack: Array<CollectorParenFrame> = [];
+  const templateBraceDepths: Array<number> = [];
+  const braceKindStack: Array<CollectorBraceKind> = [];
+  const tokenHistory: Array<{
+    readonly kind: "ident" | "punct" | "other";
+    readonly value: string;
+  }> = [];
+  const pushHistory = (kind: "ident" | "punct" | "other", value: string) => {
+    tokenHistory.push({ kind, value });
+    if (tokenHistory.length > 32) tokenHistory.shift();
+  };
+  const pendingClassContexts: Array<{
+    readonly kind: CollectorBraceKind;
+    readonly baseBrace: number;
+    readonly baseParen: number;
+  }> = [];
   let pendingControl: string | null = null;
-  while (i < openSlashIdx) {
+  let pendingFunctionIsExpression: boolean | null = null;
+  let pendingFunctionBody: {
+    readonly kind: CollectorBraceKind;
+    readonly baseBrace: number;
+    readonly baseParen: number;
+  } | null = null;
+
+  const isDeclarationContextFromHistory = (): boolean => {
+    let idx = tokenHistory.length - 1;
+    while (idx >= 0) {
+      const tok = tokenHistory[idx]!;
+      if (
+        tok.kind === "ident" &&
+        (tok.value === "async" || tok.value === "declare" || tok.value === "abstract")
+      ) {
+        idx -= 1;
+        continue;
+      }
+      if (tok.kind === "ident" && (tok.value === "export" || tok.value === "default")) {
+        return true;
+      }
+      if (tok.kind === "punct") {
+        return tok.value === ";" || tok.value === "{" || tok.value === "}" || tok.value === ")";
+      }
+      if (tok.kind === "ident") {
+        return tok.value === "else" || tok.value === "do";
+      }
+      return false;
+    }
+    return true;
+  };
+  const classifyOpenBrace = (): CollectorBraceKind => {
+    const prev = tokenHistory[tokenHistory.length - 1];
+    if (
+      pendingFunctionBody !== null &&
+      braceKindStack.length === pendingFunctionBody.baseBrace &&
+      controlStack.length === pendingFunctionBody.baseParen
+    ) {
+      const kind = pendingFunctionBody.kind;
+      pendingFunctionBody = null;
+      return kind;
+    }
+    if (pendingFunctionBody !== null && braceKindStack.length < pendingFunctionBody.baseBrace) {
+      pendingFunctionBody = null;
+    }
+    while (pendingClassContexts.length > 0) {
+      const ctx = pendingClassContexts[pendingClassContexts.length - 1]!;
+      if (braceKindStack.length < ctx.baseBrace || controlStack.length < ctx.baseParen) {
+        pendingClassContexts.pop();
+        continue;
+      }
+      if (braceKindStack.length !== ctx.baseBrace || controlStack.length !== ctx.baseParen) {
+        break;
+      }
+      const prevCompleteClassHeader =
+        prev === undefined
+          ? false
+          : prev.kind === "ident"
+            ? prev.value === "class" ||
+              !["extends", "implements", "new", "typeof", "keyof"].includes(prev.value)
+            : prev.kind === "punct" && [">", "]", ")", "}"].includes(prev.value);
+      if (prevCompleteClassHeader) {
+        pendingClassContexts.pop();
+        return ctx.kind === "expression" ? "expression" : "block";
+      }
+      break;
+    }
+    if (prev === undefined) return "block";
+    if (prev.kind === "ident") {
+      if (
+        [
+          "else",
+          "do",
+          "try",
+          "finally",
+          "catch",
+          "switch",
+          "interface",
+          "enum",
+          "namespace",
+          "module",
+        ].includes(prev.value)
+      ) {
+        return "block";
+      }
+      if (
+        [
+          "const",
+          "let",
+          "var",
+          "return",
+          "throw",
+          "yield",
+          "await",
+          "typeof",
+          "void",
+          "delete",
+          "new",
+          "in",
+          "instanceof",
+          "case",
+          "of",
+          "default",
+        ].includes(prev.value)
+      ) {
+        return "expression";
+      }
+      return "block";
+    }
+    if (prev.kind === "punct") {
+      if (
+        prev.value === "=>" ||
+        prev.value === ")" ||
+        prev.value === ";" ||
+        prev.value === "{" ||
+        prev.value === "}" ||
+        prev.value === "]"
+      ) {
+        return "block";
+      }
+      if (
+        [
+          "=",
+          "(",
+          "[",
+          ",",
+          ":",
+          "?",
+          "${",
+          "&&",
+          "||",
+          "??",
+          "|",
+          "&",
+          "^",
+          "==",
+          "===",
+          "!=",
+          "!==",
+          "<",
+          ">",
+          "<=",
+          ">=",
+          "!",
+          "~",
+          "+",
+          "-",
+          "*",
+          "/",
+          "%",
+          "...",
+          ".",
+          "?.",
+        ].includes(prev.value)
+      ) {
+        return "expression";
+      }
+      return "block";
+    }
+    return "block";
+  };
+  while (i < text.length) {
+    if (mode === "template") {
+      const ch = text[i]!;
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        i += 1;
+        mode = "code";
+        canStartRegex = false;
+        lastSigKind = "other";
+        lastSigValue = "";
+        pushHistory("other", "template");
+        continue;
+      }
+      if (ch === "$" && text[i + 1] === "{") {
+        i += 2;
+        templateBraceDepths.push(0);
+        mode = "code";
+        canStartRegex = true;
+        lastSigKind = "punct";
+        lastSigValue = "${";
+        pushHistory("punct", "${");
+        continue;
+      }
+      i += 1;
+      continue;
+    }
     const ch = text[i]!;
-    if (ch === " " || ch === "\t" || ch === "\r") {
+    if (isLineTerminator(ch) || ch === " " || ch === "\t") {
       i += 1;
       continue;
     }
     if (ch === "'" || ch === '"') {
       const end = skipSimpleQuotedAt(text, i);
-      if (end <= i || end > openSlashIdx) return false;
+      if (end <= i) {
+        i += 1;
+        continue;
+      }
       i = end;
       canStartRegex = false;
       lastSigKind = "other";
       lastSigValue = "";
+      pushHistory("other", "string");
       continue;
     }
     if (ch === "`") {
-      const end = skipTemplateLiteralAt(text, i);
-      if (end <= i || end > openSlashIdx) return false;
-      i = end;
+      i += 1;
+      mode = "template";
       canStartRegex = false;
       lastSigKind = "other";
       lastSigValue = "";
+      pushHistory("other", "template");
       continue;
     }
-    if (ch === "/" && text[i + 1] === "/") return false;
-    if (ch === "/" && text[i + 1] === "*") {
-      const close = text.indexOf("*/", i + 2);
-      if (close < 0 || close + 1 >= openSlashIdx) return false;
-      i = close + 2;
-      continue;
-    }
-    if (isIdentifierTextChar(charAtCodePoint(text, i))) {
-      let wordEnd = i;
-      const start = i;
-      while (wordEnd < openSlashIdx) {
-        const cp = charAtCodePoint(text, wordEnd);
-        if (!isIdentifierTextChar(cp)) break;
-        wordEnd += cp.length;
-      }
-      const word = text.slice(start, wordEnd);
-      const topControl = controlStack[controlStack.length - 1];
-      const isForHeader =
-        topControl !== undefined &&
-        (topControl.control === "for" || topControl.control === "for-await");
-      const isForOfKeyword =
-        word === "of" &&
-        ((isForHeader &&
-          topControl !== undefined &&
-          !topControl.forOfKeywordSeen &&
-          isForOfBindingEndForLineScan(lastSigKind, lastSigValue)) ||
-          (!isForHeader && isForOfKeywordWithGuard(text, start)));
-      if (isForOfKeyword && topControl !== undefined) topControl.forOfKeywordSeen = true;
-      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word) || isForOfKeyword;
-      lastSigKind = "ident";
-      lastSigValue = word;
-      i = wordEnd;
-      continue;
-    }
-    if (ch === "(") {
-      controlStack.push({ control: pendingControl, forOfKeywordSeen: false });
-      pendingControl = null;
-      canStartRegex = true;
-      lastSigKind = "punct";
-      lastSigValue = "(";
-      i += 1;
-      continue;
-    }
-    if (ch === ")") {
-      const frame = controlStack.pop();
-      pendingControl = null;
-      canStartRegex = frame !== undefined && frame.control !== null;
-      lastSigKind = "punct";
-      lastSigValue = ")";
-      i += 1;
-      continue;
-    }
-    if ((ch === "+" || ch === "-") && text[i + 1] === ch) {
-      canStartRegex = false;
-      pendingControl = null;
-      lastSigKind = "punct";
-      lastSigValue = ch + ch;
+    if (ch === "/" && text[i + 1] === "/") {
+      lineCommentStarts.push(i);
       i += 2;
+      while (i < text.length && !isLineTerminator(text[i]!)) i += 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      opens.add(i);
+      const closeStar = text.indexOf("*/", i + 2);
+      if (closeStar < 0) {
+        i = text.length;
+        continue;
+      }
+      i = closeStar + 2;
       continue;
     }
     if (ch === "/") {
@@ -1362,31 +1542,189 @@ const isRealBlockCommentOpenAt = (text: string, openSlashIdx: number): boolean =
         const close = findRegexLiteralEndSlash(text, i);
         if (close > i) {
           i = close + 1;
-          while (i < openSlashIdx && /[a-z]/iu.test(text[i]!)) i += 1;
+          while (i < text.length && /[a-z]/iu.test(text[i]!)) i += 1;
           canStartRegex = false;
           lastSigKind = "other";
           lastSigValue = "";
+          pushHistory("other", "regex");
           continue;
         }
       }
       canStartRegex = true;
+      pendingControl = null;
       lastSigKind = "punct";
       lastSigValue = "/";
+      pushHistory("punct", "/");
       i += 1;
+      continue;
+    }
+    if (isIdentifierTextChar(charAtCodePoint(text, i))) {
+      const start = i;
+      let wordEnd = i;
+      while (wordEnd < text.length) {
+        const cp = charAtCodePoint(text, wordEnd);
+        if (!isIdentifierTextChar(cp)) break;
+        wordEnd += cp.length;
+      }
+      const word = text.slice(start, wordEnd);
+      const prevTokenValue = tokenHistory[tokenHistory.length - 1]?.value;
+      const afterDot = prevTokenValue === "." || prevTokenValue === "?.";
+      const topControl = controlStack[controlStack.length - 1];
+      const isForHeader =
+        topControl !== undefined &&
+        (topControl.control === "for" || topControl.control === "for-await");
+      const isForOfKeyword =
+        word === "of" &&
+        isForHeader &&
+        topControl !== undefined &&
+        !topControl.forOfKeywordSeen &&
+        isForOfBindingEndForLineScan(lastSigKind, lastSigValue);
+      if (isForOfKeyword && topControl !== undefined) topControl.forOfKeywordSeen = true;
+      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word) || isForOfKeyword;
+      if (!afterDot && word === "function") {
+        pendingFunctionIsExpression = !isDeclarationContextFromHistory();
+      }
+      if (!afterDot && word === "class") {
+        pendingClassContexts.push({
+          kind: isDeclarationContextFromHistory() ? "block" : "expression",
+          baseBrace: braceKindStack.length,
+          baseParen: controlStack.length,
+        });
+      }
+      if (CONTROL_HEADER_KEYWORDS.has(word) || word === "catch" || word === "switch") {
+        pendingControl = word;
+      } else if (word === "await" && pendingControl === "for") {
+        pendingControl = "for-await";
+      } else {
+        pendingControl = null;
+      }
+      lastSigKind = "ident";
+      lastSigValue = word;
+      pushHistory("ident", word);
+      i = wordEnd;
+      continue;
+    }
+    if (ch === "(") {
+      const isFunctionParams = pendingFunctionIsExpression !== null;
+      controlStack.push({
+        control: pendingControl,
+        isFunctionParams,
+        functionIsExpression: pendingFunctionIsExpression === true,
+        forOfKeywordSeen: false,
+      });
+      pendingFunctionIsExpression = null;
+      pendingControl = null;
+      canStartRegex = true;
+      lastSigKind = "punct";
+      lastSigValue = "(";
+      pushHistory("punct", "(");
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      const frame = controlStack.pop();
+      pendingControl = null;
+      canStartRegex = frame !== undefined && frame.control !== null;
+      if (frame?.isFunctionParams) {
+        pendingFunctionBody = {
+          kind: frame.functionIsExpression ? "expression" : "block",
+          baseBrace: braceKindStack.length,
+          baseParen: controlStack.length,
+        };
+      } else if (frame !== undefined && frame.control !== null) {
+        pendingFunctionBody = null;
+      }
+      lastSigKind = "punct";
+      lastSigValue = ")";
+      pushHistory("punct", ")");
+      i += 1;
+      continue;
+    }
+    if (ch === "{") {
+      if (templateBraceDepths.length > 0) {
+        const topIdx = templateBraceDepths.length - 1;
+        templateBraceDepths[topIdx] = (templateBraceDepths[topIdx] ?? 0) + 1;
+      }
+      const kind = classifyOpenBrace();
+      braceKindStack.push(kind);
+      canStartRegex = true;
+      pendingControl = null;
+      lastSigKind = "punct";
+      lastSigValue = "{";
+      pushHistory("punct", "{");
+      i += 1;
+      continue;
+    }
+    if (ch === "}") {
+      if (templateBraceDepths.length > 0) {
+        const topIdx = templateBraceDepths.length - 1;
+        const depth = templateBraceDepths[topIdx] ?? 0;
+        if (depth === 0) {
+          templateBraceDepths.pop();
+          mode = "template";
+          i += 1;
+          continue;
+        }
+        templateBraceDepths[topIdx] = depth - 1;
+      }
+      const kind = braceKindStack.pop() ?? "block";
+      canStartRegex = kind === "block";
+      pendingControl = null;
+      lastSigKind = "punct";
+      lastSigValue = "}";
+      pushHistory("punct", "}");
+      i += 1;
+      continue;
+    }
+    if ((ch === "+" || ch === "-") && text[i + 1] === ch) {
+      const op = ch + ch;
+      canStartRegex = false;
+      pendingControl = null;
+      lastSigKind = "punct";
+      lastSigValue = op;
+      pushHistory("punct", op);
+      i += 2;
+      continue;
+    }
+    if (ch === "=" && text[i + 1] === ">") {
+      canStartRegex = true;
+      pendingControl = null;
+      lastSigKind = "punct";
+      lastSigValue = "=>";
+      pushHistory("punct", "=>");
+      i += 2;
       continue;
     }
     canStartRegex = "([{,;:?=!&|+-*%^~<>=".includes(ch);
     lastSigKind = /[0-9]/u.test(ch) ? "other" : "punct";
     lastSigValue = ch;
+    pushHistory(lastSigKind, ch);
     i += 1;
   }
-  return i === openSlashIdx;
+  return { blockCommentOpens: opens, lineCommentStarts };
 };
 
-const findLineStartInText = (text: string, index: number): number => {
-  let p = index;
-  while (p > 0 && !isLineTerminator(text[p - 1]!)) p -= 1;
-  return p;
+let cachedRealCommentSource: string | null = null;
+let cachedRealComments: RealCommentScan = { blockCommentOpens: new Set(), lineCommentStarts: [] };
+
+const getRealCommentScan = (text: string): RealCommentScan => {
+  if (cachedRealCommentSource === text) return cachedRealComments;
+  const scan = collectRealComments(text);
+  cachedRealCommentSource = text;
+  cachedRealComments = scan;
+  return scan;
+};
+
+const isRealBlockCommentOpenAt = (text: string, openSlashIdx: number): boolean => {
+  if (
+    openSlashIdx < 0 ||
+    openSlashIdx + 1 >= text.length ||
+    text[openSlashIdx] !== "/" ||
+    text[openSlashIdx + 1] !== "*"
+  ) {
+    return false;
+  }
+  return getRealCommentScan(text).blockCommentOpens.has(openSlashIdx);
 };
 
 const activeForOfKeywordLookups = new Set<number>();
@@ -1445,189 +1783,22 @@ const isForOfBindingEndForLineScan = (
   return kind === "punct" && (value === "]" || value === "}" || value === ")");
 };
 
-const activeLineCommentChecks = new Set<string>();
-
 const findLineCommentStartInLine = (
   text: string,
   lineStart: number,
   endInclusive: number,
 ): number => {
-  const activeKey = `${lineStart}:${endInclusive}`;
-  if (activeLineCommentChecks.has(activeKey)) return -1;
-  activeLineCommentChecks.add(activeKey);
-  try {
-    let i = lineStart;
-    let canStartRegex = true;
-    let prevIdx = lineStart - 1;
-    while (prevIdx >= 0 && /\s/u.test(text[prevIdx]!)) prevIdx -= 1;
-    if (prevIdx >= 0) {
-      const prev = charBeforeCodePoint(text, prevIdx);
-      if (prev === ")") {
-        const openParenIdx = findMatchingOpenParenBackwardInText(text, prevIdx);
-        if (openParenIdx >= 0) {
-          const beforeOpenIdx = previousSignificantTextIndex(text, openParenIdx);
-          const info = beforeOpenIdx >= 0 ? readWordEndingAtInText(text, beforeOpenIdx) : null;
-          if (
-            info !== null &&
-            ["if", "while", "for", "with", "catch", "switch"].includes(info.word)
-          ) {
-            const beforeWordIdx = previousSignificantTextIndex(text, info.start);
-            canStartRegex = !(
-              beforeWordIdx >= 0 &&
-              (text[beforeWordIdx] === "." || text[beforeWordIdx] === "?")
-            );
-          } else {
-            canStartRegex = false;
-          }
-        } else {
-          canStartRegex = false;
-        }
-      } else if (prev === "}") {
-        canStartRegex = !isExpressionClosingBraceInText(text, prevIdx, REGEX_PRECEDING_KEYWORDS);
-      } else if (
-        prev === "'" ||
-        prev === '"' ||
-        prev === "`" ||
-        prev === "]" ||
-        /[0-9]/u.test(prev)
-      ) {
-        canStartRegex = false;
-      } else if (isIdentifierTextChar(prev)) {
-        const start = identifierStartEndingAt(text, prevIdx);
-        const word = text.slice(start, prevIdx + 1);
-        canStartRegex =
-          word === "of" ? isForOfKeywordWithGuard(text, start) : REGEX_PRECEDING_KEYWORDS.has(word);
-      }
-    }
-    const controlStack: Array<{ readonly control: string | null; forOfKeywordSeen: boolean }> = [];
-    let pendingControl: string | null = null;
-    let lastSigKind: "ident" | "punct" | "other" | null = null;
-    let lastSigValue = "";
-    while (i <= endInclusive) {
-      const ch = text[i]!;
-      if (ch === "'" || ch === '"') {
-        const end = skipSimpleQuotedAt(text, i);
-        if (end <= i || end > endInclusive + 1) return -1;
-        i = end;
-        canStartRegex = false;
-        lastSigKind = "other";
-        lastSigValue = "";
-        continue;
-      }
-      if (ch === "`") {
-        const end = skipTemplateLiteralAt(text, i);
-        if (end > i && end <= endInclusive + 1) {
-          i = end;
-          canStartRegex = false;
-          lastSigKind = "other";
-          lastSigValue = "";
-          continue;
-        }
-        if (skipQuotedBackwardInText(text, i) >= 0) {
-          i += 1;
-          canStartRegex = false;
-          lastSigKind = "other";
-          lastSigValue = "";
-          continue;
-        }
-        return -1;
-      }
-      if (ch === " " || ch === "\t" || ch === "\r") {
-        i += 1;
-        continue;
-      }
-      if (ch === "/" && text[i + 1] === "/") return i;
-      if (ch === "/" && text[i + 1] === "*") {
-        const close = text.indexOf("*/", i + 2);
-        if (close < 0 || close + 1 > endInclusive) return -1;
-        i = close + 2;
-        continue;
-      }
-      if (isIdentifierTextChar(charAtCodePoint(text, i))) {
-        const start = i;
-        while (i <= endInclusive) {
-          const cp = charAtCodePoint(text, i);
-          if (!isIdentifierTextChar(cp)) break;
-          i += cp.length;
-        }
-        const word = text.slice(start, i);
-        const topControl = controlStack[controlStack.length - 1];
-        const isForHeader =
-          topControl !== undefined &&
-          (topControl.control === "for" || topControl.control === "for-await");
-        const isForOfKeyword =
-          word === "of" &&
-          ((isForHeader &&
-            topControl !== undefined &&
-            !topControl.forOfKeywordSeen &&
-            isForOfBindingEndForLineScan(lastSigKind, lastSigValue)) ||
-            (!isForHeader && isForOfKeywordWithGuard(text, start)));
-        if (isForOfKeyword && topControl !== undefined) topControl.forOfKeywordSeen = true;
-        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word) || isForOfKeyword;
-        if (CONTROL_HEADER_KEYWORDS.has(word) || word === "catch" || word === "switch") {
-          pendingControl = word;
-        } else if (word === "await" && pendingControl === "for") {
-          pendingControl = "for-await";
-        } else {
-          pendingControl = null;
-        }
-        lastSigKind = "ident";
-        lastSigValue = word;
-        continue;
-      }
-      if (ch === "(") {
-        controlStack.push({ control: pendingControl, forOfKeywordSeen: false });
-        pendingControl = null;
-        canStartRegex = true;
-        lastSigKind = "punct";
-        lastSigValue = "(";
-        i += 1;
-        continue;
-      }
-      if (ch === ")") {
-        const frame = controlStack.pop();
-        pendingControl = null;
-        canStartRegex = frame !== undefined && frame.control !== null;
-        lastSigKind = "punct";
-        lastSigValue = ")";
-        i += 1;
-        continue;
-      }
-      if ((ch === "+" || ch === "-") && text[i + 1] === ch) {
-        canStartRegex = false;
-        pendingControl = null;
-        lastSigKind = "punct";
-        lastSigValue = ch + ch;
-        i += 2;
-        continue;
-      }
-      if (ch === "/") {
-        if (canStartRegex && text[i - 1] !== "<") {
-          const close = findRegexLiteralEndSlash(text, i);
-          if (close > i) {
-            i = close + 1;
-            while (i <= endInclusive && /[a-z]/iu.test(text[i]!)) i += 1;
-            canStartRegex = false;
-            lastSigKind = "other";
-            lastSigValue = "";
-            continue;
-          }
-        }
-        canStartRegex = true;
-        lastSigKind = "punct";
-        lastSigValue = "/";
-        i += 1;
-        continue;
-      }
-      canStartRegex = "([{,;:?=!&|+-*%^~<>=".includes(ch);
-      lastSigKind = /[0-9]/u.test(ch) ? "other" : "punct";
-      lastSigValue = ch;
-      i += 1;
-    }
-    return -1;
-  } finally {
-    activeLineCommentChecks.delete(activeKey);
+  if (endInclusive < lineStart) return -1;
+  const { lineCommentStarts } = getRealCommentScan(text);
+  let lo = 0;
+  let hi = lineCommentStarts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lineCommentStarts[mid]! < lineStart) lo = mid + 1;
+    else hi = mid;
   }
+  const start = lineCommentStarts[lo];
+  return start !== undefined && start <= endInclusive ? start : -1;
 };
 
 const findLineCommentStartAtOrBefore = (text: string, p: number): number => {
@@ -1874,12 +2045,10 @@ const isExpressionContextBeforeKeyword = (
       ) {
         return false;
       }
-      if (
-        info.word === "else" ||
-        info.word === "do" ||
-        info.word === "case" ||
-        info.word === "of"
-      ) {
+      if (info.word === "of") {
+        return isForOfKeywordWithGuard(text, info.start);
+      }
+      if (info.word === "else" || info.word === "do" || info.word === "case") {
         return false;
       }
       return precedingKeywords.has(info.word);
