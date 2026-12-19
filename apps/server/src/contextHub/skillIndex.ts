@@ -82,7 +82,6 @@ const collectSkippedSkillTargets = (
       recordUnvisitedSkillTarget(unvisitedTargets, NodePath.join(directoryPath, entry.name));
       continue;
     }
-    if (entry.name.startsWith(".")) continue;
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const child = NodePath.join(directoryPath, entry.name);
     const resolution = resolveLocalPathForScan(child);
@@ -111,12 +110,6 @@ const recordUnvisitedPath = (
   const unvisitedDirectory = unvisitedDirectoryPath(entryPath, allowedRoot);
   if (unvisitedDirectory === null) return;
   unvisitedPaths.push(unvisitedDirectory);
-  if (entry.name.startsWith(".")) {
-    // Hidden subtrees are skipped wholesale; checking only the direct SKILL.md avoids
-    // recursing through large hidden trees while still protecting a nested link target.
-    recordUnvisitedSkillTarget(unvisitedTargets, NodePath.join(entryPath, "SKILL.md"));
-    return;
-  }
   collectSkippedSkillTargets(
     unvisitedDirectory,
     allowedRoot,
@@ -809,7 +802,6 @@ interface SkillRefreshSource {
   readonly sourceState: SkillScanSourceState;
   readonly canonicalDirectory: string | null;
   readonly allowedRoot: string | null;
-  readonly physicalRootDir: string;
   readonly physicalDirectory: string;
 }
 
@@ -1087,9 +1079,6 @@ const sourceMatchesParsedIdentity = (
   const parsedDirectory = normalizedPathForComparison(parsed.directory);
   const parsedRoot = normalizedPathForComparison(parsed.allowedRoot);
   if (parsedDirectory === null || parsedRoot === null) return false;
-  if (!sourceOwnsRowPath(source, state, sourcePath, history, observedPaths)) {
-    return false;
-  }
   const sourceDirectories = new Set<string>();
   for (const candidate of [
     source.payload.directory,
@@ -1113,7 +1102,11 @@ const sourceMatchesParsedIdentity = (
     const normalized = normalizedPathForComparison(candidate);
     if (normalized !== null) sourceRoots.add(normalized);
   }
-  return sourceRoots.has(parsedRoot);
+  if (!sourceRoots.has(parsedRoot)) return false;
+  if (sourceOwnsRowPath(source, state, sourcePath, history, observedPaths)) return true;
+  // A missing source cannot prove row ownership from scanned paths; matching the parsed
+  // configured directory/root is the only remaining attribution for legacy identities.
+  return source.sourceState === "missing";
 };
 
 const sourceOwnsRowPath = (
@@ -1167,37 +1160,52 @@ const sourceCoversLegacyRow = (
   if (history !== undefined && !ambiguous) {
     for (const directory of history.physicalDirectories) directories.add(directory);
   }
-  if ([...directories].some((directory) => isPathAtOrInsideDirectory(sourcePath, directory))) {
-    return true;
+  return [...directories].some((directory) => isPathAtOrInsideDirectory(sourcePath, directory));
+};
+
+const observedSourceOwnsRow = (
+  group: SkillRefreshGroup,
+  observedByConfig: SkillSourceObservedMap,
+  historyByConfig: SkillSourceHistoryMap,
+  source: SkillRefreshSource,
+  parsedOrigin: ParsedSkillSourceIdentity | null,
+  rawOrigin: string | null,
+  sourcePath: string,
+): boolean => {
+  if (parsedOrigin !== null) {
+    const historyContext = historyContextForRow(historyByConfig, source, sourcePath);
+    return sourceMatchesParsedIdentity(
+      source,
+      parsedOrigin,
+      sourcePath,
+      group.origins.get(source.identity),
+      historyContext.ambiguous ? undefined : historyContext.history,
+      observedByConfig.get(sourceConfigKeyForSource(source)),
+    );
   }
-  const configuredDir = normalizedPathForComparison(source.payload.configuredDirectory);
-  const physicalDir = normalizedPathForComparison(source.physicalDirectory);
-  const configuredRoot = normalizedPathForComparison(source.payload.configuredRootDir);
-  const physicalRoot = normalizedPathForComparison(source.physicalRootDir);
-  if (
-    !ambiguous &&
-    ((configuredDir !== null && physicalDir !== null && configuredDir !== physicalDir) ||
-      (configuredRoot !== null && physicalRoot !== null && configuredRoot !== physicalRoot))
-  ) {
-    const roots = new Set<string>();
-    if (physicalRoot !== null) roots.add(physicalRoot);
-    if (configuredRoot !== null && configuredDir !== null && configuredRoot === configuredDir) {
-      const configuredParent = configuredPathApiFor(configuredDir).dirname(configuredDir);
-      if (
-        physicalDir !== null &&
-        configuredParent === configuredPathApiFor(physicalDir).dirname(physicalDir)
-      ) {
-        roots.add(configuredParent);
-      }
+  if (rawOrigin !== null) {
+    const candidate = normalizedPathForComparison(rawOrigin);
+    if (candidate === null) return false;
+    for (const directory of [
+      source.canonicalDirectory,
+      source.physicalDirectory,
+      source.payload.directory,
+      source.payload.configuredDirectory,
+    ]) {
+      const normalized = normalizedPathForComparison(directory);
+      if (normalized !== null && isPathAtOrInsideDirectory(candidate, normalized)) return true;
     }
-    return [...roots].some((root) => isPathAtOrInsideDirectory(sourcePath, root));
+    return false;
   }
-  return false;
+  return true;
 };
 
 const evaluateObservedRow = (
   group: SkillRefreshGroup,
   observedByConfig: SkillSourceObservedMap,
+  historyByConfig: SkillSourceHistoryMap,
+  parsedOrigin: ParsedSkillSourceIdentity | null,
+  rawOrigin: string | null,
   sourcePath: string,
   skillName: string,
 ): { readonly observed: boolean; readonly deleteAllowed: boolean } => {
@@ -1206,6 +1214,19 @@ const evaluateObservedRow = (
   for (const sourceInfo of group.sources) {
     const observedPaths = observedByConfig.get(sourceConfigKeyForSource(sourceInfo));
     if (observedPaths?.has(sourcePath) !== true) continue;
+    if (
+      !observedSourceOwnsRow(
+        group,
+        observedByConfig,
+        historyByConfig,
+        sourceInfo,
+        parsedOrigin,
+        rawOrigin,
+        sourcePath,
+      )
+    ) {
+      continue;
+    }
     observed = true;
     const state = group.origins.get(sourceInfo.identity);
     if (state !== undefined) {
@@ -1217,6 +1238,40 @@ const evaluateObservedRow = (
     }
   }
   return { observed, deleteAllowed: observed && !keep };
+};
+
+const sourceRowOriginBelongsToConfig = (
+  rawRoot: string,
+  rawDir: string,
+  rawOrigin: string | null,
+): boolean => {
+  if (rawOrigin === null) return true;
+  const parsed = parseSourceIdentity(rawOrigin);
+  if (parsed === null) return true;
+  if (parsed.kind === "current") {
+    return (
+      parsed.configuredRootDir === normalizeConfiguredPath(rawRoot) &&
+      parsed.configuredDirectory === normalizeConfiguredPath(rawDir)
+    );
+  }
+  const parsedDirectory = normalizedPathForComparison(parsed.directory);
+  const parsedRoot = normalizedPathForComparison(parsed.allowedRoot);
+  if (parsedDirectory === null || parsedRoot === null) return false;
+  const configuredRoot = normalizedPathForComparison(rawRoot);
+  const configuredDirectory = normalizedPathForComparison(rawDir);
+  const lexicalRoot = normalizedPathForComparison(resolveConfiguredLexically(rawRoot));
+  const lexicalDirectory = normalizedPathForComparison(resolveConfiguredLexically(rawDir));
+  const directoryMatches =
+    (configuredDirectory !== null &&
+      (isPathAtOrInsideDirectory(parsedDirectory, configuredDirectory) ||
+        isPathAtOrInsideDirectory(configuredDirectory, parsedDirectory))) ||
+    (lexicalDirectory !== null &&
+      (isPathAtOrInsideDirectory(parsedDirectory, lexicalDirectory) ||
+        isPathAtOrInsideDirectory(lexicalDirectory, parsedDirectory)));
+  const rootMatches =
+    (configuredRoot !== null && parsedRoot === configuredRoot) ||
+    (lexicalRoot !== null && parsedRoot === lexicalRoot);
+  return directoryMatches && rootMatches;
 };
 
 export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(function* (
@@ -1279,7 +1334,6 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
       sourceState: scanned.sourceState,
       canonicalDirectory: scanned.origin,
       allowedRoot: scanned.root,
-      physicalRootDir: identity.allowedRoot,
       physicalDirectory: identity.directory,
     });
     if (scanned.origin === null) {
@@ -1532,6 +1586,9 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               const observedResult = evaluateObservedRow(
                 group,
                 observedByConfig,
+                historyByConfig,
+                parsedOrigin,
+                rawOrigin,
                 sourcePath,
                 skillName,
               );
@@ -1596,17 +1653,17 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               `;
             }
           }
-          const remainingRows = yield* sql<{ readonly source_path: string | null }>`
-            SELECT source_path
+          const remainingRows = yield* sql<{
+            readonly source_path: string | null;
+            readonly source_origin: string | null;
+          }>`
+            SELECT source_path, source_origin
             FROM context_hub_skills_index
             WHERE source_layer = ${group.layer}
               AND room_id = ${group.roomId}
               AND owner_instance_id = ${group.ownerInstanceId}
               AND source_path IS NOT NULL
           `;
-          const remainingSourcePaths = new Set(
-            remainingRows.map((remainingRow) => String(remainingRow.source_path)),
-          );
           const observedRows = yield* sql<{
             readonly configured_root_dir: string;
             readonly configured_directory: string;
@@ -1619,15 +1676,27 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               AND owner_instance_id = ${group.ownerInstanceId}
           `;
           for (const observedRow of observedRows) {
-            if (remainingSourcePaths.has(String(observedRow.source_path))) continue;
+            const observedPath = String(observedRow.source_path);
+            const rawRoot = String(observedRow.configured_root_dir);
+            const rawDir = String(observedRow.configured_directory);
+            const stillReferenced = remainingRows.some(
+              (remainingRow) =>
+                String(remainingRow.source_path) === observedPath &&
+                sourceRowOriginBelongsToConfig(
+                  rawRoot,
+                  rawDir,
+                  remainingRow.source_origin === null ? null : String(remainingRow.source_origin),
+                ),
+            );
+            if (stillReferenced) continue;
             yield* sql`
               DELETE FROM context_hub_skill_source_paths
               WHERE source_layer = ${group.layer}
                 AND room_id = ${group.roomId}
                 AND owner_instance_id = ${group.ownerInstanceId}
-                AND configured_root_dir = ${String(observedRow.configured_root_dir)}
-                AND configured_directory = ${String(observedRow.configured_directory)}
-                AND source_path = ${String(observedRow.source_path)}
+                AND configured_root_dir = ${rawRoot}
+                AND configured_directory = ${rawDir}
+                AND source_path = ${observedPath}
             `;
           }
           const remainingHistoryRows = yield* sql<{
@@ -1642,7 +1711,6 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               AND room_id = ${group.roomId}
               AND owner_instance_id = ${group.ownerInstanceId}
           `;
-          const remainingPaths = [...remainingSourcePaths];
           for (const historyRow of remainingHistoryRows) {
             const rawRoot = String(historyRow.configured_root_dir);
             const rawDir = String(historyRow.configured_directory);
@@ -1656,10 +1724,15 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
                 normalizedPathForComparison(sourceInfo.payload.directory) === physicalDir
               );
             });
-            const isReferenced = remainingPaths.some(
-              (sourcePath) =>
-                (physicalDir !== null && isPathAtOrInsideDirectory(sourcePath, physicalDir)) ||
-                (physicalRoot !== null && isPathAtOrInsideDirectory(sourcePath, physicalRoot)),
+            const isReferenced = remainingRows.some(
+              (remainingRow) =>
+                physicalDir !== null &&
+                isPathAtOrInsideDirectory(String(remainingRow.source_path), physicalDir) &&
+                sourceRowOriginBelongsToConfig(
+                  rawRoot,
+                  rawDir,
+                  remainingRow.source_origin === null ? null : String(remainingRow.source_origin),
+                ),
             );
             if (isCurrent || isReferenced) continue;
             yield* sql`

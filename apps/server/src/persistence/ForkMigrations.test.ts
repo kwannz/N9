@@ -1629,4 +1629,29 @@ describe("fork migrations", () => {
         assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+  it.effect("F021 repairs source_origin missing on R3/R4 ledger databases", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 21`;
+      yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_sources_room_delete`;
+      yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_source_paths_room_delete`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_skill_source_paths`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_skill_sources`;
+      yield* sql`ALTER TABLE context_hub_skills_index DROP COLUMN source_origin`;
+      assert.isTrue(yield* hasPendingForkMigrations());
+      yield* runMigrations();
+      assert.isFalse(yield* hasPendingForkMigrations());
+      const columns = yield* sql<{ readonly name: string }>`
+        SELECT name FROM pragma_table_info('context_hub_skills_index')
+      `;
+      const names = columns.map((column) => String(column.name));
+      assert.include(names, "source_origin");
+      assert.include(names, "expires_at");
+      assert.include(names, "source_entry_id");
+      yield* F021_ContextHubSkillSources;
+      yield* sql`SELECT source_origin FROM context_hub_skills_index LIMIT 0`;
+      assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
