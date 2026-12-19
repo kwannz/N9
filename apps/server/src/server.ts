@@ -30,7 +30,6 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -259,6 +258,7 @@ import * as UsageService from "./usage/UsageService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ContextHubService from "./contextHub/ContextHubService.ts";
+import * as ContextHubPruneWorker from "./contextHub/pruneWorker.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -738,21 +738,7 @@ const layerThreadPullRequestWorker = Layer.effectDiscard(
   ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(layerPullRequestService));
 
-const CONTEXT_HUB_PRUNE_INTERVAL = Duration.minutes(5);
-const layerContextHubPruneWorker = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const contextHub = yield* ContextHubService.ContextHubService;
-    yield* contextHub.pruneExpiredEntries().pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterrupts(cause)
-          ? Effect.interrupt
-          : Effect.logWarning("[context-hub] Expired entry prune failed", { cause }),
-      ),
-      Effect.repeat(Schedule.spaced(CONTEXT_HUB_PRUNE_INTERVAL)),
-      Effect.forkScoped,
-    );
-  }),
-);
+const layerContextHubPruneWorker = ContextHubPruneWorker.layer;
 
 const layerProviderInstallationRefresh = Layer.effectDiscard(
   Effect.gen(function* () {

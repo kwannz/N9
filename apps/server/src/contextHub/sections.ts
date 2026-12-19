@@ -66,9 +66,31 @@ export function truncateCodeUnits(text: string, max: number): string {
   return text.slice(0, isHighSurrogate(last) ? max - 1 : max);
 }
 
+interface LineSlice {
+  readonly text: string;
+  readonly start: number;
+  readonly next: number;
+}
+
+function lineAt(content: string, start: number): LineSlice | undefined {
+  if (start >= content.length) return undefined;
+  let end = start;
+  while (end < content.length) {
+    const code = content.charCodeAt(end);
+    if (code === 0x0a || code === 0x0d) break;
+    end += 1;
+  }
+  let next = end;
+  if (next < content.length) {
+    next += content.charCodeAt(next) === 0x0d && content.charCodeAt(next + 1) === 0x0a ? 2 : 1;
+  }
+  return { text: content.slice(start, end), start, next };
+}
+
 function headingOfLine(
-  line: string,
+  rawLine: string,
 ): { readonly level: number; readonly heading: string } | undefined {
+  const line = rawLine.replace(/[\r\n]+$/u, "");
   const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*#*[ \t]*$/u.exec(line);
   if (match === null) return undefined;
   const content = match[2]?.trim() ?? "";
@@ -105,19 +127,26 @@ export function parseSections(
   let fence: { readonly marker: "`" | "~"; readonly length: number } | undefined;
   let frontmatterEnd = 0;
   if (options.frontmatter === true && content.startsWith("---")) {
-    const firstNewline = content.indexOf("\n");
-    if (firstNewline !== -1 && content.slice(0, firstNewline).trim() === "---") {
-      const closing = content.indexOf("\n---", firstNewline);
-      if (closing !== -1) frontmatterEnd = content.indexOf("\n", closing + 1) + 1 || content.length;
+    const firstLine = lineAt(content, 0);
+    if (firstLine !== undefined && firstLine.text.trim() === "---") {
+      let cursor = firstLine.next;
+      while (cursor < content.length) {
+        const line = lineAt(content, cursor);
+        if (line === undefined) break;
+        if (line.text.trim() === "---") {
+          frontmatterEnd = line.next;
+          break;
+        }
+        cursor = line.next;
+      }
     }
   }
   let lineStart = frontmatterEnd;
   let sawHeading = false;
   while (lineStart <= content.length) {
-    const newline = content.indexOf("\n", lineStart);
-    const lineEnd = newline === -1 ? content.length : newline;
-    const line = content.slice(lineStart, lineEnd);
-    const trimmed = line.trimStart();
+    const line = lineAt(content, lineStart);
+    if (line === undefined) break;
+    const trimmed = line.text.trimStart();
     const fenceMatch = /^(`{3,}|~{3,})/u.exec(trimmed);
     if (fenceMatch !== null) {
       const marker = fenceMatch[1]![0] as "`" | "~";
@@ -125,21 +154,21 @@ export function parseSections(
       if (fence === undefined) fence = { marker, length };
       else if (fence.marker === marker && length >= fence.length) fence = undefined;
     } else if (fence === undefined) {
-      const heading = headingOfLine(line);
+      const heading = headingOfLine(line.text);
       if (heading !== undefined) {
         if (
           !sawHeading &&
           lineStart > frontmatterEnd &&
           content.slice(frontmatterEnd, lineStart).trim().length > 0
         ) {
-          add("(preamble)", 0, 0);
+          add("(preamble)", 0, frontmatterEnd);
         }
         sawHeading = true;
         add(heading.heading, heading.level, lineStart);
       }
     }
-    if (newline === -1) break;
-    lineStart = newline + 1;
+    if (line.start >= content.length || line.next > content.length) break;
+    lineStart = line.next;
   }
   if (sections.length === 0) add("(full)", 0, 0);
   return sections;
@@ -174,10 +203,9 @@ export function resolveSection(
   }
   const text = selector.trim();
   if (text.length === 0) return undefined;
-  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+|Infinity|NaN)$/u.test(text)) {
+  if (/^[1-9]\d*$/u.test(text)) {
     const index = Number(text);
-    if (!Number.isSafeInteger(index) || index < 1) return undefined;
-    return sections[index - 1];
+    if (Number.isSafeInteger(index)) return sections[index - 1];
   }
   const lower = text.toLowerCase();
   return sections.find((section) => section.heading.toLowerCase().includes(lower));

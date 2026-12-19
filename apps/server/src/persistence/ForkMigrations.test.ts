@@ -15,6 +15,7 @@ import F010_RoomTimelineSourceMessageId from "./ForkMigrations/F010_RoomTimeline
 import F011_RoomFoldersAdminBots from "./ForkMigrations/F011_RoomFoldersAdminBots.ts";
 import F016_BotTemplates from "./ForkMigrations/F016_BotTemplates.ts";
 import F019_ContextHub from "./ForkMigrations/F019_ContextHub.ts";
+import F020_ContextHubSkillExpiry from "./ForkMigrations/F020_ContextHubSkillExpiry.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -97,6 +98,7 @@ describe("fork migrations", () => {
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
         [18, "F018_RoomRoundsWave1"],
         [19, "F019_ContextHub"],
+        [20, "F020_ContextHubSkillExpiry"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -257,6 +259,7 @@ describe("fork migrations", () => {
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
         [18, "F018_RoomRoundsWave1"],
         [19, "F019_ContextHub"],
+        [20, "F020_ContextHubSkillExpiry"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -346,6 +349,7 @@ describe("fork migrations", () => {
         [17, "F017_RoomMemberInstancesAndZeroFolder"],
         [18, "F018_RoomRoundsWave1"],
         [19, "F019_ContextHub"],
+        [20, "F020_ContextHubSkillExpiry"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -922,5 +926,164 @@ describe("fork migrations", () => {
         assert.strictEqual(Number(remainingSkills[0]!.count), 0);
         assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "F020 upgrades a fresh F019 schema with skill expiry columns and partial index idempotently",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        const columns = yield* sql<{ readonly name: string }>`
+          SELECT name FROM pragma_table_info('context_hub_skills_index')
+        `;
+        const names = columns.map((column) => column.name);
+        assert.include(names, "expires_at");
+        assert.include(names, "source_entry_id");
+        const indexes = yield* sql<{ readonly sql: string | null }>`
+          SELECT sql FROM sqlite_master
+          WHERE type = 'index' AND name = 'idx_context_hub_skills_expires'
+        `;
+        assert.lengthOf(indexes, 1);
+        assert.include(String(indexes[0]?.sql), "WHERE expires_at IS NOT NULL");
+        yield* F020_ContextHubSkillExpiry;
+        yield* F020_ContextHubSkillExpiry;
+        assert.lengthOf(
+          yield* sql<{ readonly name: string }>`
+            SELECT name FROM pragma_table_info('context_hub_skills_index')
+          `,
+          names.length,
+        );
+        assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("F020 backfills R1 session skill source links and clears dangling references", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
+      yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* F019_ContextHub;
+      const beforeColumns = yield* sql<{ readonly name: string }>`
+          SELECT name FROM pragma_table_info('context_hub_skills_index')
+        `;
+      const names = beforeColumns.map((column) => column.name);
+      assert.notInclude(names, "expires_at");
+      assert.notInclude(names, "source_entry_id");
+      const indexBefore = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'index' AND name = 'idx_context_hub_skills_expires'
+        `;
+      assert.lengthOf(indexBefore, 0);
+      const now = "2026-03-01T00:00:00.000Z";
+      yield* sql`
+          INSERT INTO rooms (
+            room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+            runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+            metadata_version, paused, archived_at, created_at, updated_at
+          ) VALUES (
+            'room-f020', 'Context Room', 'User', NULL, 'mentions', 8,
+            'approval-required', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+            0, 0, 0, 0, NULL, ${now}, ${now}
+          )
+        `;
+      const insertedEntry = yield* sql<{ readonly id: number }>`
+          INSERT INTO context_hub_entries (
+            room_id, owner, scope, key, title, summary, content, sections_json,
+            char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+          ) VALUES (
+            'room-f020', 'rmi:f020', 'skill:session:rmi:f020', 'skill-f020',
+            'Skill', 'skill summary', 'skill body', '[]', 10, 'rmi:f020', NULL,
+            '2999-01-01T00:00:00.000Z', ${now}, ${now}
+          )
+          RETURNING id
+        `;
+      const entryId = Number(insertedEntry[0]!.id);
+      yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path, updated_at
+          ) VALUES (
+            'room-f020', 'session', 'rmi:f020', 'skill-f020', 'skill-f020',
+            'desc', 'skill body', '[]', 10, NULL, ${now}
+          )
+        `;
+      yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path, updated_at
+          ) VALUES (
+            'room-f020', 'role', 'rmi:f020', 'skill-disk', 'disk-skill',
+            'desc', 'disk body', '[]', 9, '/tmp/disk/SKILL.md', ${now}
+          )
+        `;
+      yield* F020_ContextHubSkillExpiry;
+      yield* F020_ContextHubSkillExpiry;
+      const columns = yield* sql<{ readonly name: string }>`
+          SELECT name FROM pragma_table_info('context_hub_skills_index')
+        `;
+      const columnNames = columns.map((column) => column.name);
+      assert.include(columnNames, "expires_at");
+      assert.include(columnNames, "source_entry_id");
+      const indexes = yield* sql<{ readonly sql: string | null }>`
+          SELECT sql FROM sqlite_master
+          WHERE type = 'index' AND name = 'idx_context_hub_skills_expires'
+        `;
+      assert.lengthOf(indexes, 1);
+      assert.include(String(indexes[0]?.sql), "WHERE expires_at IS NOT NULL");
+      const sessionSkillRows = yield* sql<{
+        readonly id: number;
+        readonly source_entry_id: number | null;
+        readonly expires_at: string | null;
+      }>`
+          SELECT id, source_entry_id, expires_at
+          FROM context_hub_skills_index
+          WHERE skill_name = 'skill-f020'
+        `;
+      assert.deepStrictEqual(
+        sessionSkillRows.map((row) => ({
+          source_entry_id: Number(row.source_entry_id),
+          expires_at: row.expires_at === null ? null : String(row.expires_at),
+        })),
+        [{ source_entry_id: entryId, expires_at: "2999-01-01T00:00:00.000Z" }],
+      );
+      const diskSkillRows = yield* sql<{
+        readonly source_entry_id: number | null;
+        readonly expires_at: string | null;
+      }>`
+          SELECT source_entry_id, expires_at
+          FROM context_hub_skills_index
+          WHERE skill_name = 'disk-skill'
+        `;
+      assert.deepStrictEqual(diskSkillRows, [{ source_entry_id: null, expires_at: null }]);
+      yield* sql`PRAGMA foreign_keys = OFF`;
+      yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path, expires_at,
+            source_entry_id, updated_at
+          ) VALUES (
+            'room-f020', 'session', 'rmi:f020', 'skill-dangling', 'dangling',
+            'desc', 'dangling', '[]', 9, NULL, '2999-01-01T00:00:00.000Z', 9999, ${now}
+          )
+        `;
+      yield* F020_ContextHubSkillExpiry;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      const danglingRows = yield* sql<{
+        readonly source_entry_id: number | null;
+        readonly expires_at: string | null;
+      }>`
+          SELECT source_entry_id, expires_at
+          FROM context_hub_skills_index
+          WHERE skill_name = 'dangling'
+        `;
+      assert.deepStrictEqual(danglingRows, [{ source_entry_id: null, expires_at: null }]);
+      assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

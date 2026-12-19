@@ -25,10 +25,10 @@ import {
   getSkillRow,
   InvalidSkillSourceError,
   isSkillLayer,
-  parseSkillMetadata,
+  reconcileSessionSkillRows,
   refreshSkillIndex,
   searchSkillsIndex,
-  skillIdForSkill,
+  sessionSkillMetadata,
   type ContextHubPrincipal,
   type ContextHubSkillLayer,
   type ContextHubSkillSearchResult,
@@ -464,7 +464,7 @@ function parseStoredSections(raw: string, content: string): ReadonlyArray<Sectio
   } catch {
     // fall through
   }
-  return parseSections(content);
+  return parseSections(content, { frontmatter: true });
 }
 
 function entryMetadata(row: EntryRow): EntryMetadata {
@@ -764,24 +764,10 @@ const make = Effect.gen(function* () {
               itemRefRaw === undefined ? null : validateField(itemRefRaw, "item_ref", 1, 128);
             const expiresAt = normalizeExpiresAt(input.expires_at ?? input.expiresAt);
             const owner = scopeOwner(principal, scope);
-            const sections = parseSections(content);
+            const sections = parseSections(content, { frontmatter: true });
             const sessionSkill =
               owner === principal.instanceId
-                ? (() => {
-                    const metadata = parseSkillMetadata(content, key);
-                    const name = (metadata.name.trim() || key).slice(0, 256);
-                    const description = (metadata.description || input.summary).slice(0, 2000);
-                    return {
-                      name,
-                      description,
-                      skillId: skillIdForSkill(
-                        "session",
-                        principal.roomId,
-                        principal.instanceId,
-                        name,
-                      ),
-                    };
-                  })()
+                ? sessionSkillMetadata(content, key, input.summary)
                 : undefined;
             return {
               scope,
@@ -802,6 +788,28 @@ const make = Effect.gen(function* () {
         const now = yield* nowIso();
         const row = yield* sql.withTransaction(
           Effect.gen(function* () {
+            const previousNames = new Set<string>();
+            if (prepared.sessionSkill !== undefined) {
+              const previousRows = yield* sql<{
+                readonly content: string;
+                readonly key: string;
+                readonly summary: string;
+              }>`
+                SELECT content, key, summary
+                FROM context_hub_entries
+                WHERE room_id = ${principal.roomId}
+                  AND owner = ${prepared.owner}
+                  AND scope = ${prepared.scope}
+                  AND key = ${prepared.key}
+                LIMIT 1
+              `;
+              const previous = previousRows[0];
+              if (previous !== undefined) {
+                previousNames.add(
+                  sessionSkillMetadata(previous.content, previous.key, previous.summary).name,
+                );
+              }
+            }
             const inserted = yield* sql<EntryRow>`
               INSERT INTO context_hub_entries (
                 room_id, owner, scope, key, title, summary, content, sections_json, char_count,
@@ -829,36 +837,25 @@ const make = Effect.gen(function* () {
               return yield* hubError("INTERNAL", "Context Hub entry write failed.");
             }
             if (prepared.sessionSkill !== undefined) {
-              yield* sql`
-                INSERT INTO context_hub_skills_index (
-                  room_id, source_layer, owner_instance_id, skill_id, skill_name, description,
-                  content, sections_json, char_count, source_path, expires_at, source_entry_id,
-                  updated_at
-                ) VALUES (
-                  ${principal.roomId}, 'session', ${principal.instanceId},
-                  ${prepared.sessionSkill.skillId}, ${prepared.sessionSkill.name},
-                  ${prepared.sessionSkill.description}, ${prepared.content},
-                  ${encodeUnknownJson(prepared.sections)}, ${prepared.content.length}, NULL,
-                  ${prepared.expiresAt}, ${saved.id}, ${now}
-                )
-                ON CONFLICT (room_id, source_layer, owner_instance_id, skill_name) DO UPDATE SET
-                  skill_id = excluded.skill_id,
-                  description = excluded.description,
-                  content = excluded.content,
-                  sections_json = excluded.sections_json,
-                  char_count = excluded.char_count,
-                  source_path = excluded.source_path,
-                  expires_at = excluded.expires_at,
-                  source_entry_id = excluded.source_entry_id,
-                  updated_at = excluded.updated_at
-              `;
-              yield* sql`
-                DELETE FROM context_hub_skills_index
+              const attached = yield* sql<{ readonly skill_name: string }>`
+                SELECT skill_name
+                FROM context_hub_skills_index
                 WHERE room_id = ${principal.roomId}
                   AND source_layer = 'session'
+                  AND owner_instance_id = ${principal.instanceId}
                   AND source_entry_id = ${saved.id}
-                  AND skill_name <> ${prepared.sessionSkill.name}
               `;
+              const affected = new Set([
+                prepared.sessionSkill.name,
+                ...previousNames,
+                ...attached.map((attachedRow) => String(attachedRow.skill_name)),
+              ]);
+              yield* reconcileSessionSkillRows(sql, {
+                roomId: principal.roomId,
+                ownerInstanceId: principal.instanceId,
+                names: [...affected],
+                now,
+              });
             }
             return saved;
           }),
@@ -1560,16 +1557,73 @@ const make = Effect.gen(function* () {
               });
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const deletedEntries = yield* sql<{ readonly id: number }>`
+            const deletedEntries = yield* sql<{
+              readonly id: number;
+              readonly room_id: string;
+              readonly owner: string;
+              readonly scope: string;
+              readonly key: string;
+              readonly summary: string;
+              readonly content: string;
+            }>`
               DELETE FROM context_hub_entries
               WHERE expires_at IS NOT NULL AND expires_at <= ${cutoff}
-              RETURNING id
+              RETURNING id, room_id, owner, scope, key, summary, content
             `;
-            const deletedSkills = yield* sql<{ readonly id: number }>`
+            const deletedSkills = yield* sql<{
+              readonly id: number;
+              readonly room_id: string;
+              readonly owner_instance_id: string;
+              readonly skill_name: string;
+              readonly source_layer: string;
+            }>`
               DELETE FROM context_hub_skills_index
               WHERE expires_at IS NOT NULL AND expires_at <= ${cutoff}
-              RETURNING id
+              RETURNING id, room_id, owner_instance_id, skill_name, source_layer
             `;
+            const affected = new Map<
+              string,
+              {
+                readonly roomId: string;
+                readonly ownerInstanceId: string;
+                readonly names: Set<string>;
+              }
+            >();
+            const addAffected = (roomId: string, ownerInstanceId: string, name: string) => {
+              const key = `${roomId}\0${ownerInstanceId}`;
+              const group = affected.get(key) ?? {
+                roomId,
+                ownerInstanceId,
+                names: new Set<string>(),
+              };
+              group.names.add(name);
+              affected.set(key, group);
+            };
+            for (const entry of deletedEntries) {
+              if (!String(entry.scope).startsWith(SESSION_SCOPE_PREFIX)) continue;
+              const metadata = sessionSkillMetadata(
+                String(entry.content),
+                String(entry.key),
+                String(entry.summary),
+              );
+              addAffected(String(entry.room_id), String(entry.owner), metadata.name);
+            }
+            for (const skill of deletedSkills) {
+              if (String(skill.source_layer) !== "session") continue;
+              addAffected(
+                String(skill.room_id),
+                String(skill.owner_instance_id),
+                String(skill.skill_name),
+              );
+            }
+            for (const group of affected.values()) {
+              yield* reconcileSessionSkillRows(sql, {
+                roomId: group.roomId,
+                ownerInstanceId: group.ownerInstanceId,
+                names: [...group.names],
+                now: cutoff,
+              });
+            }
             return deletedEntries.length + deletedSkills.length;
           }),
         );

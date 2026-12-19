@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import type { RoomId, RoomMemberInstanceId } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -27,7 +28,19 @@ export class InvalidSkillSourceError extends Schema.TaggedError<InvalidSkillSour
 
 const isPathInsideDirectory = (filePath: string, directory: string): boolean => {
   const relative = NodePath.relative(directory, filePath);
-  return relative.length > 0 && !relative.startsWith("..") && !NodePath.isAbsolute(relative);
+  return (
+    relative.length > 0 &&
+    relative !== ".." &&
+    !relative.startsWith(`..${NodePath.sep}`) &&
+    !NodePath.isAbsolute(relative)
+  );
+};
+
+const isPathAtOrInsideDirectory = (filePath: string, directory: string): boolean => {
+  const relative = NodePath.relative(directory, filePath);
+  return (
+    relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative)
+  );
 };
 
 export type ContextHubSkillLayer = "session" | "role" | "global" | "builtin";
@@ -118,7 +131,7 @@ export function isSkillLayer(value: string): value is ContextHubSkillLayer {
   return (SKILL_LAYERS as ReadonlyArray<string>).includes(value);
 }
 
-export function skillIdForSkill(
+function skillIdForSkill(
   layer: ContextHubSkillLayer,
   roomId: string,
   ownerInstanceId: string,
@@ -145,7 +158,7 @@ function unquoteYamlScalar(raw: string): string {
   return value;
 }
 
-export function parseSkillMetadata(
+function parseSkillMetadata(
   content: string,
   fallbackName: string,
 ): { readonly name: string; readonly description: string } {
@@ -181,6 +194,18 @@ export function parseSkillMetadata(
   };
 }
 
+export function sessionSkillMetadata(
+  content: string,
+  key: string,
+  summary: string,
+): { readonly name: string; readonly description: string } {
+  const metadata = parseSkillMetadata(content, key);
+  return {
+    name: (metadata.name.trim() || key).slice(0, SKILL_NAME_MAX_CHARS),
+    description: (metadata.description || summary).slice(0, SKILL_DESCRIPTION_MAX_CHARS),
+  };
+}
+
 function collectSkillFiles(
   folder: string,
   allowedRoot: string,
@@ -188,6 +213,7 @@ function collectSkillFiles(
   visited: Set<string>,
   warnings: Array<string>,
   out: Array<ScannedSkill>,
+  failedPaths: Array<string>,
 ): void {
   let canonicalFolder: string | null;
   try {
@@ -200,10 +226,12 @@ function collectSkillFiles(
     if (warnings.every((warning) => !warning.includes(folder))) {
       warnings.push(`Skipping unavailable skill directory: ${folder}`);
     }
+    failedPaths.push(NodePath.resolve(folder));
     return;
   }
   if (!isRealPathWithinRoot(canonicalFolder, allowedRoot)) {
     warnings.push(`Skipping skill directory outside allowed root: ${folder}`);
+    failedPaths.push(NodePath.resolve(folder));
     return;
   }
   if (visited.has(canonicalFolder)) return;
@@ -215,6 +243,7 @@ function collectSkillFiles(
     warnings.push(
       `Skipping unreadable skill directory ${folder}: ${errorCode(error) ?? "unknown error"}`,
     );
+    failedPaths.push(canonicalFolder);
     return;
   }
   const hasSkillFile = entries.some((entry) => entry.name === "SKILL.md");
@@ -228,6 +257,12 @@ function collectSkillFiles(
       warnings.push(
         `Skipping unreadable skill file ${file}: ${errorCode(error) ?? "unknown error"}`,
       );
+      failedPaths.push(NodePath.resolve(file));
+    }
+    if (canonicalFile !== null && !isRealPathWithinRoot(canonicalFile, allowedRoot)) {
+      warnings.push(`Skipping skill file outside allowed root: ${file}`);
+      failedPaths.push(canonicalFile);
+      return;
     }
     if (canonicalFile !== null && isRealPathWithinRoot(canonicalFile, allowedRoot)) {
       try {
@@ -243,7 +278,7 @@ function collectSkillFiles(
               ),
               description: truncateCodeUnits(metadata.description, SKILL_DESCRIPTION_MAX_CHARS),
               content,
-              sections: parseSections(content),
+              sections: parseSections(content, { frontmatter: true }),
               sourcePath: canonicalFile,
             });
           }
@@ -252,6 +287,7 @@ function collectSkillFiles(
         warnings.push(
           `Skipping unreadable skill file ${file}: ${errorCode(error) ?? "unknown error"}`,
         );
+        failedPaths.push(canonicalFile);
       }
     }
     return;
@@ -268,10 +304,12 @@ function collectSkillFiles(
       warnings.push(
         `Skipping unreadable skill path ${child}: ${errorCode(error) ?? "unknown error"}`,
       );
+      failedPaths.push(NodePath.resolve(child));
       continue;
     }
     if (canonicalChild === null || !isRealPathWithinRoot(canonicalChild, allowedRoot)) {
       warnings.push(`Skipping skill entry outside allowed root: ${child}`);
+      failedPaths.push(canonicalChild ?? NodePath.resolve(child));
       continue;
     }
     let stat: NodeFS.Stats;
@@ -281,20 +319,25 @@ function collectSkillFiles(
       warnings.push(
         `Skipping unreadable skill path ${child}: ${errorCode(error) ?? "unknown error"}`,
       );
+      failedPaths.push(canonicalChild);
       continue;
     }
     if (!stat.isDirectory()) continue;
-    collectSkillFiles(canonicalChild, allowedRoot, depth - 1, visited, warnings, out);
+    collectSkillFiles(canonicalChild, allowedRoot, depth - 1, visited, warnings, out, failedPaths);
   }
 }
 
 export interface ScanSkillDirectoryResult {
   readonly skills: ReadonlyArray<ScannedSkill>;
   readonly warnings: ReadonlyArray<string>;
+  readonly scanned: boolean;
+  readonly root: string | null;
+  readonly failedPaths: ReadonlyArray<string>;
 }
 
 export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDirectoryResult {
   const warnings: Array<string> = [];
+  const failedPaths: Array<string> = [];
   const rootDir = input.rootDir ?? input.directory;
   let canonicalRoot: string | null;
   try {
@@ -305,7 +348,8 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
   }
   if (canonicalRoot === null) {
     if (warnings.length === 0) warnings.push(`Skipping unavailable skill root: ${rootDir}`);
-    return { skills: [], warnings };
+    failedPaths.push(NodePath.resolve(rootDir));
+    return { skills: [], warnings, scanned: false, root: null, failedPaths };
   }
   let canonicalDirectory: string | null;
   try {
@@ -319,11 +363,13 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
   if (canonicalDirectory === null) {
     if (warnings.length === 0)
       warnings.push(`Skipping unavailable skill directory: ${input.directory}`);
-    return { skills: [], warnings };
+    failedPaths.push(NodePath.resolve(input.directory));
+    return { skills: [], warnings, scanned: false, root: null, failedPaths };
   }
   if (!isRealPathWithinRoot(canonicalDirectory, canonicalRoot)) {
     warnings.push(`Skipping skill directory outside allowed root: ${input.directory}`);
-    return { skills: [], warnings };
+    failedPaths.push(canonicalDirectory);
+    return { skills: [], warnings, scanned: false, root: null, failedPaths };
   }
   const skills: Array<ScannedSkill> = [];
   collectSkillFiles(
@@ -333,8 +379,9 @@ export function scanSkillDirectory(input: ScanSkillDirectoryInput): ScanSkillDir
     new Set(),
     warnings,
     skills,
+    failedPaths,
   );
-  return { skills, warnings };
+  return { skills, warnings, scanned: true, root: canonicalRoot, failedPaths };
 }
 
 const SKILL_FILE_MAX_DEPTH = 6;
@@ -369,7 +416,7 @@ function parseStoredSections(raw: string, content: string): ReadonlyArray<Sectio
   } catch {
     // fall through
   }
-  return parseSections(content);
+  return parseSections(content, { frontmatter: true });
 }
 
 function fitRows<T>(rows: ReadonlyArray<T>, reserved: number): ReadonlyArray<T> {
@@ -392,52 +439,45 @@ function escapeFtsQuery(raw: string): string {
     .join(" ");
 }
 
-const buildSkillSearchQuery = (
-  principal: { readonly roomId: string; readonly instanceId: string },
-  input: ContextHubSkillSearchInput,
-  limit: number,
-  offset: number,
-  useFts: boolean,
-  now: string,
-) => {
-  const raw = input.query.trim();
-  const layer = input.layer ?? "all";
-  const params: Array<unknown> = visibilityParams(principal, now);
-  let matchesCte = "";
-  let join = "";
-  let filter = "";
-  if (useFts) {
-    matchesCte = `, matches AS MATERIALIZED (SELECT rowid FROM context_hub_skills_fts WHERE context_hub_skills_fts MATCH ?)`;
-    params.push(escapeFtsQuery(raw));
-    join = "LEFT JOIN matches m ON m.rowid = d.id";
-    filter =
-      "AND (m.rowid IS NOT NULL OR instr(lower(d.skill_name), lower(?)) > 0 OR instr(lower(d.description), lower(?)) > 0 OR instr(lower(d.content), lower(?)) > 0)";
-  } else {
-    filter =
-      "AND (instr(lower(d.skill_name), lower(?)) > 0 OR instr(lower(d.description), lower(?)) > 0 OR instr(lower(d.content), lower(?)) > 0)";
+const foldSkillName = (name: string): string => name.normalize("NFC").toLowerCase();
+const skillLayerRank = (layer: string): number =>
+  layer === "session" ? 0 : layer === "role" ? 1 : layer === "global" ? 2 : 3;
+const compareSkillRows = (left: SkillQueryRow, right: SkillQueryRow): number =>
+  skillLayerRank(String(left.source_layer)) - skillLayerRank(String(right.source_layer)) ||
+  (String(left.updated_at) < String(right.updated_at)
+    ? 1
+    : String(left.updated_at) > String(right.updated_at)
+      ? -1
+      : 0) ||
+  Number(right.id) - Number(left.id);
+
+function selectShadowedSkillRows(rows: ReadonlyArray<SkillQueryRow>): ReadonlyArray<SkillQueryRow> {
+  const seen = new Set<string>();
+  const winners: SkillQueryRow[] = [];
+  for (const row of rows) {
+    const key = foldSkillName(String(row.skill_name));
+    if (seen.has(key)) continue;
+    seen.add(key);
+    winners.push(row);
   }
-  params.push(principal.roomId);
-  params.push(layer, layer);
-  params.push(raw, raw, raw);
-  params.push(limit + 1, offset);
-  const query = `WITH visible AS (
-    SELECT s.*, CASE s.source_layer WHEN 'session' THEN 0 WHEN 'role' THEN 1 WHEN 'global' THEN 2 ELSE 3 END AS layer_rank
-    FROM context_hub_skills_index s
-    WHERE ${VISIBILITY_WHERE}
-  )${matchesCte}, ranked AS (
-    SELECT visible.*, ROW_NUMBER() OVER (
-      PARTITION BY lower(skill_name)
-      ORDER BY layer_rank ASC, CASE WHEN room_id = ? THEN 0 ELSE 1 END ASC, updated_at DESC, id DESC
-    ) AS priority
-    FROM visible
-  )
-  SELECT ${skillRowColumns} FROM ranked d ${join}
-  WHERE d.priority = 1
-    AND (? = 'all' OR d.source_layer = ?)
-    ${filter}
-  ORDER BY CASE d.source_layer WHEN 'session' THEN 0 WHEN 'role' THEN 1 WHEN 'global' THEN 2 ELSE 3 END, d.updated_at DESC, d.id DESC LIMIT ? OFFSET ?`;
-  return { query, params };
-};
+  return winners;
+}
+
+const loadVisibleSkillRows = (
+  sql: SqlClient.SqlClient,
+  principal: { readonly roomId: RoomId; readonly instanceId: RoomMemberInstanceId },
+  now: string,
+) =>
+  sql.unsafe<SkillQueryRow>(
+    `WITH visible AS (
+      SELECT s.*, CASE s.source_layer WHEN 'session' THEN 0 WHEN 'role' THEN 1 WHEN 'global' THEN 2 ELSE 3 END AS layer_rank
+      FROM context_hub_skills_index s
+      WHERE ${VISIBILITY_WHERE}
+    )
+    SELECT ${skillRowColumns} FROM visible d
+    ORDER BY d.layer_rank ASC, CASE WHEN d.room_id = ? THEN 0 ELSE 1 END ASC, d.updated_at DESC, d.id DESC`,
+    [...visibilityParams(principal, now), principal.roomId],
+  );
 
 export const searchSkillsIndex = Effect.fn("contextHub.skillIndex.search")(function* (
   sql: SqlClient.SqlClient,
@@ -451,14 +491,29 @@ export const searchSkillsIndex = Effect.fn("contextHub.skillIndex.search")(funct
   if (raw.length === 0) {
     return emptySkillSearchResult(input);
   }
-  const withFts = buildSkillSearchQuery(principal, input, limit, offset, true, now);
-  const literalPlan = buildSkillSearchQuery(principal, input, limit, offset, false, now);
-  const rows: ReadonlyArray<SkillQueryRow> = yield* sql
-    .unsafe<SkillQueryRow>(withFts.query, withFts.params)
-    .pipe(Effect.catch(() => sql.unsafe<SkillQueryRow>(literalPlan.query, literalPlan.params)));
-  const fetched: ReadonlyArray<SkillSearchHit> = rows.slice(0, limit).map(toSkillHit);
+  const layer = input.layer ?? "all";
+  const visible: ReadonlyArray<SkillQueryRow> = yield* loadVisibleSkillRows(sql, principal, now);
+  const ftsRows = yield* sql<{ readonly rowid: number }>`
+    SELECT rowid FROM context_hub_skills_fts WHERE context_hub_skills_fts MATCH ${escapeFtsQuery(raw)}
+  `.pipe(Effect.option);
+  const ftsMatches = Option.isSome(ftsRows)
+    ? new Set(ftsRows.value.map((row) => Number(row.rowid)))
+    : undefined;
+  const foldedQuery = foldSkillName(raw);
+  const matching = selectShadowedSkillRows(visible).filter(
+    (row) =>
+      (layer === "all" || String(row.source_layer) === layer) &&
+      (ftsMatches?.has(Number(row.id)) === true ||
+        foldSkillName(String(row.skill_name)).includes(foldedQuery) ||
+        foldSkillName(String(row.description)).includes(foldedQuery) ||
+        foldSkillName(String(row.content)).includes(foldedQuery)),
+  );
+  const page = matching
+    .toSorted((left, right) => compareSkillRows(left, right))
+    .slice(offset, offset + limit + 1);
+  const fetched: ReadonlyArray<SkillSearchHit> = page.slice(0, limit).map(toSkillHit);
   const skills: ReadonlyArray<SkillSearchHit> = fitRows(fetched, 256 + jsonByteLength(raw));
-  const truncated = rows.length > limit || skills.length < fetched.length;
+  const truncated = page.length > limit || skills.length < fetched.length;
   const advanced = skills.length > 0 ? skills.length : fetched.length > 0 ? 1 : 0;
   return {
     query: raw,
@@ -530,7 +585,8 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
       readonly roomId: string;
       readonly ownerInstanceId: string;
       readonly skillsByPath: Map<string, Set<string>>;
-      readonly directories: Set<string>;
+      readonly scannedRoots: Set<string>;
+      readonly failedPaths: Set<string>;
     }
   >();
   for (const source of sources) {
@@ -553,15 +609,17 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
         roomId,
         ownerInstanceId,
         skillsByPath: new Map(),
-        directories: new Set(),
+        scannedRoots: new Set(),
+        failedPaths: new Set(),
       };
       groups.set(groupKey, group);
     }
-    group.directories.add(
-      canonicalizeExistingLocalPath(source.directory) ?? NodePath.resolve(source.directory),
-    );
     const scanned = scanSkillDirectory(source);
     warnings.push(...scanned.warnings);
+    for (const failedPath of scanned.failedPaths) group.failedPaths.add(failedPath);
+    if (scanned.scanned) {
+      if (scanned.root !== null) group.scannedRoots.add(scanned.root);
+    }
     for (const skill of scanned.skills) {
       upserts.push({ source, roomId, ownerInstanceId, skill });
       const names = group.skillsByPath.get(skill.sourcePath) ?? new Set<string>();
@@ -601,6 +659,8 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
               sections_json = excluded.sections_json,
               char_count = excluded.char_count,
               source_path = excluded.source_path,
+              expires_at = NULL,
+              source_entry_id = NULL,
               updated_at = excluded.updated_at
           `;
         }
@@ -620,10 +680,14 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
           for (const row of existingRows) {
             const sourcePath = row.source_path;
             if (sourcePath === null) continue;
-            const inScannedDirectory = [...group.directories].some((directory) =>
-              isPathInsideDirectory(sourcePath, directory),
+            const inScannedRoot = [...group.scannedRoots].some((root) =>
+              isPathInsideDirectory(sourcePath, root),
             );
-            if (!inScannedDirectory) continue;
+            if (!inScannedRoot) continue;
+            if (
+              [...group.failedPaths].some((failed) => isPathAtOrInsideDirectory(sourcePath, failed))
+            )
+              continue;
             if (!group.skillsByPath.get(sourcePath)?.has(String(row.skill_name))) {
               yield* sql`DELETE FROM context_hub_skills_index WHERE id = ${row.id}`;
             }
@@ -633,6 +697,105 @@ export const refreshSkillIndex = Effect.fn("contextHub.skillIndex.refresh")(func
     );
   }
   return { indexed: upserts.length, warnings };
+});
+
+interface SessionSkillEntryRow {
+  readonly id: number;
+  readonly key: string;
+  readonly summary: string;
+  readonly content: string;
+  readonly expires_at: string | null;
+  readonly updated_at: string;
+}
+
+interface SessionSkillCandidate {
+  readonly row: SessionSkillEntryRow;
+  readonly name: string;
+  readonly description: string;
+  readonly live: boolean;
+}
+
+export const reconcileSessionSkillRows = Effect.fn(
+  "contextHub.skillIndex.reconcileSessionSkillRows",
+)(function* (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly roomId: string;
+    readonly ownerInstanceId: string;
+    readonly names: ReadonlyArray<string>;
+    readonly now: string;
+  },
+) {
+  const targets = new Set(input.names);
+  if (targets.size === 0) return;
+  const entries = yield* sql<SessionSkillEntryRow>`
+    SELECT id, key, summary, content, expires_at, updated_at
+    FROM context_hub_entries
+    WHERE room_id = ${input.roomId}
+      AND owner = ${input.ownerInstanceId}
+      AND scope LIKE 'skill:session:%'
+    ORDER BY updated_at DESC, id DESC
+  `;
+  const chosen = new Map<string, SessionSkillCandidate>();
+  for (const row of entries) {
+    const metadata = sessionSkillMetadata(row.content, row.key, row.summary);
+    if (!targets.has(metadata.name)) continue;
+    const live = row.expires_at === null || String(row.expires_at) > input.now;
+    const current = chosen.get(metadata.name);
+    if (current === undefined) {
+      chosen.set(metadata.name, {
+        row,
+        name: metadata.name,
+        description: metadata.description,
+        live,
+      });
+    } else if (!current.live && live) {
+      chosen.set(metadata.name, {
+        row,
+        name: metadata.name,
+        description: metadata.description,
+        live,
+      });
+    }
+  }
+  for (const name of targets) {
+    const candidate = chosen.get(name);
+    if (candidate === undefined) {
+      yield* sql`
+        DELETE FROM context_hub_skills_index
+        WHERE room_id = ${input.roomId}
+          AND source_layer = 'session'
+          AND owner_instance_id = ${input.ownerInstanceId}
+          AND skill_name = ${name}
+          AND source_entry_id IS NOT NULL
+      `;
+      continue;
+    }
+    const sections = parseSections(candidate.row.content, { frontmatter: true });
+    yield* sql`
+      INSERT INTO context_hub_skills_index (
+        room_id, source_layer, owner_instance_id, skill_id, skill_name,
+        description, content, sections_json, char_count, source_path, expires_at,
+        source_entry_id, updated_at
+      ) VALUES (
+        ${input.roomId}, 'session', ${input.ownerInstanceId},
+        ${skillIdForSkill("session", input.roomId, input.ownerInstanceId, candidate.name)},
+        ${candidate.name}, ${candidate.description}, ${candidate.row.content},
+        ${encodeUnknownJson(sections)}, ${candidate.row.content.length}, NULL,
+        ${candidate.row.expires_at}, ${candidate.row.id}, ${candidate.row.updated_at}
+      )
+      ON CONFLICT (room_id, source_layer, owner_instance_id, skill_name) DO UPDATE SET
+        skill_id = excluded.skill_id,
+        description = excluded.description,
+        content = excluded.content,
+        sections_json = excluded.sections_json,
+        char_count = excluded.char_count,
+        source_path = excluded.source_path,
+        expires_at = excluded.expires_at,
+        source_entry_id = excluded.source_entry_id,
+        updated_at = excluded.updated_at
+    `;
+  }
 });
 
 export interface SkillRecord {
@@ -651,29 +814,16 @@ export const getSkillRow = Effect.fn("contextHub.skillIndex.get")(function* (
   selector: string,
   now: string,
 ) {
-  const params: Array<unknown> = visibilityParams(principal, now);
-  params.push(principal.roomId);
-  params.push(selector, selector, selector);
-  const rows = yield* sql.unsafe<SkillQueryRow>(
-    `WITH visible AS (
-      SELECT s.*, CASE s.source_layer WHEN 'session' THEN 0 WHEN 'role' THEN 1 WHEN 'global' THEN 2 ELSE 3 END AS layer_rank
-      FROM context_hub_skills_index s
-      WHERE ${VISIBILITY_WHERE}
-    ), ranked AS (
-      SELECT visible.*, ROW_NUMBER() OVER (
-        PARTITION BY lower(skill_name)
-        ORDER BY layer_rank ASC, CASE WHEN room_id = ? THEN 0 ELSE 1 END ASC, updated_at DESC, id DESC
-      ) AS priority
-      FROM visible
+  const visible: ReadonlyArray<SkillQueryRow> = yield* loadVisibleSkillRows(sql, principal, now);
+  const selectorFold = foldSkillName(selector);
+  const row = selectShadowedSkillRows(visible)
+    .filter(
+      (candidate) =>
+        String(candidate.skill_id) === selector ||
+        foldSkillName(String(candidate.skill_name)) === selectorFold ||
+        String(candidate.skill_name) === selector,
     )
-    SELECT ${skillRowColumns} FROM ranked d
-    WHERE d.priority = 1
-      AND (d.skill_id = ? OR lower(d.skill_name) = lower(?) OR d.skill_name = ?)
-    ORDER BY CASE d.source_layer WHEN 'session' THEN 0 WHEN 'role' THEN 1 WHEN 'global' THEN 2 ELSE 3 END, d.updated_at DESC, d.id DESC
-    LIMIT 1`,
-    params,
-  );
-  const row = rows[0];
+    .toSorted((left, right) => compareSkillRows(left, right))[0];
   if (row === undefined) return undefined;
   const layer = isSkillLayer(row.source_layer) ? row.source_layer : "global";
   return {

@@ -102,8 +102,6 @@ export default Effect.gen(function* () {
       sections_json TEXT NOT NULL DEFAULT '[]',
       char_count INTEGER NOT NULL DEFAULT 0,
       source_path TEXT,
-      expires_at TEXT,
-      source_entry_id INTEGER REFERENCES context_hub_entries(id) ON DELETE CASCADE,
       updated_at TEXT NOT NULL DEFAULT '',
       UNIQUE (room_id, source_layer, owner_instance_id, skill_name),
       CHECK (room_id <> '' OR source_layer IN ('global', 'builtin'))
@@ -113,12 +111,6 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_context_hub_skills_room_layer
     ON context_hub_skills_index (room_id, source_layer)
-  `;
-
-  yield* sql`
-    CREATE INDEX IF NOT EXISTS idx_context_hub_skills_expires
-    ON context_hub_skills_index (expires_at)
-    WHERE expires_at IS NOT NULL
   `;
 
   yield* sql`

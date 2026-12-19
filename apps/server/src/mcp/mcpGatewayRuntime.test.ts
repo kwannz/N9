@@ -231,7 +231,7 @@ it.effect(
             yield* Ref.set(observedService, service);
           }),
         ),
-      );
+      ).pipe(Layer.provideMerge(ContextHubService.layer));
       const composed = McpGatewayRuntime.layerRuntimeWithMcpGateway(runtime, persistence).pipe(
         Layer.provideMerge(ServerSecretStore.layer),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-context-hub-runtime-" })),
