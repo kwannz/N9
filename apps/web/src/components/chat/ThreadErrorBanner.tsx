@@ -7,6 +7,7 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@n9tools/shared/usageLimits";
+import { claimPurchaseNavigation } from "@n9tools/client-runtime/gateway-purchase";
 import { msg, T, useGT } from "gt-react";
 import { memo, useEffect } from "react";
 import { m } from "../../i18n/messages";
@@ -110,20 +111,6 @@ export function dismissThreadErrorBannerForSession(bannerKey: string | null): vo
 
 export function isThreadErrorBannerDismissedForSession(bannerKey: string | null): boolean {
   return bannerKey !== null && sessionDismissedThreadErrorBannerKeys.has(bannerKey);
-}
-
-const openedPurchaseErrors = new Set<string>();
-
-/**
- * The first sighting of a given HTTP 402 error this session claims the automatic jump to the
- * purchase page; later renders and repeats of the same error only show the button.
- */
-export function claimPurchaseNavigation(error: string | null, purchaseUrl: string | null): boolean {
-  if (error === null || purchaseUrl === null || !isGatewayPaymentRequired(error)) return false;
-  const key = `${purchaseUrl}\u0000${error}`;
-  if (openedPurchaseErrors.has(key)) return false;
-  openedPurchaseErrors.add(key);
-  return true;
 }
 
 export const ThreadErrorBanner = memo(function ThreadErrorBanner({

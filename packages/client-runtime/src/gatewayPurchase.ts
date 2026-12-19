@@ -1,0 +1,48 @@
+// 职责：网关 HTTP 402 → 充值页（`/purchase`）的判定与"每个错误只自动跳一次"的会话内认领，供 web/desktop/mobile/mobile-nitro 共用。
+// 边界：纯客户端逻辑；402 文本判定与充值地址取自 @n9tools/contracts，打开浏览器由各端自己做。
+// 不变量：只有网关实例（`berserk-*`）的失败回合才给出充值地址；同一 (地址, 错误) 本会话至多认领一次。
+import {
+  gatewayOfInstanceId,
+  gatewayTopUpUrl,
+  isGatewayPaymentRequired,
+  type ProviderInstanceId,
+} from "@n9tools/contracts";
+
+/** The purchase page for a gateway instance's HTTP 402 error; null for any other instance or error. */
+export function gatewayPurchaseUrlFor(
+  instanceId: ProviderInstanceId | string | null | undefined,
+  error: string | null | undefined,
+): string | null {
+  if (instanceId == null || !isGatewayPaymentRequired(error)) return null;
+  const gateway = gatewayOfInstanceId(instanceId);
+  return gateway === undefined ? null : gatewayTopUpUrl(gateway);
+}
+
+/** A failed run's purchase page, from the thread's runtime summary. */
+export function threadGatewayPurchaseUrl(
+  runtime:
+    | {
+        readonly status: string;
+        readonly providerInstanceId: ProviderInstanceId | string;
+        readonly lastError: string | null;
+      }
+    | null
+    | undefined,
+): string | null {
+  if (runtime == null || runtime.status !== "failed") return null;
+  return gatewayPurchaseUrlFor(runtime.providerInstanceId, runtime.lastError);
+}
+
+const openedPurchaseErrors = new Set<string>();
+
+/**
+ * The first sighting of a given HTTP 402 error this session claims the automatic jump to the
+ * purchase page; later renders and repeats of the same error only show the button.
+ */
+export function claimPurchaseNavigation(error: string | null, purchaseUrl: string | null): boolean {
+  if (error === null || purchaseUrl === null || !isGatewayPaymentRequired(error)) return false;
+  const key = `${purchaseUrl}\u0000${error}`;
+  if (openedPurchaseErrors.has(key)) return false;
+  openedPurchaseErrors.add(key);
+  return true;
+}
