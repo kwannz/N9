@@ -373,13 +373,16 @@ export function maskEmail(email: string): string {
 }
 
 const KEY_NAME_PREFIX = "N9 · ";
-/** 控制面 `api_keys.name` 的上限。 */
+/** 控制面 `api_keys.name` 的上限，按 Unicode 码点计（keys.rs `trim().chars().take(100)`）。 */
 const KEY_NAME_MAX = 100;
 
-/** 本机密钥的稳定名：同一台机器反复登录轮换同一个名字，不同机器互不吊销。 */
+/**
+ * 本机密钥的稳定名：同一台机器反复登录轮换同一个名字，不同机器互不吊销。按码点截断，
+ * 与控制面存下的名字逐字相同（否则同名旧钥认不出），也不会切出半个代理对。
+ */
 export function gatewayKeyName(hostname: string): string {
   const host = hostname.replace(/[\u0000-\u001f\u007f]/gu, "").trim() || "device";
-  return `${KEY_NAME_PREFIX}${host}`.slice(0, KEY_NAME_MAX);
+  return Array.from(`${KEY_NAME_PREFIX}${host}`).slice(0, KEY_NAME_MAX).join("");
 }
 
 /** 轮换后要删掉的旧钥：同名且不是刚建的那把；其他名字（用户自建）的密钥一律不碰。 */

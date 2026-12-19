@@ -219,12 +219,30 @@ describe("key rotation rules", () => {
       fc.property(fc.string({ maxLength: 300 }), (host) => {
         const name = gatewayKeyName(host);
         assert.isTrue(name.startsWith("N9 · "));
-        assert.isAtMost(name.length, 100);
+        assert.isAtMost(Array.from(name).length, 100);
         assert.notMatch(name, /[\u0000-\u001f\u007f]/u);
         assert.equal(gatewayKeyName(host), name);
       }),
     );
     assert.equal(gatewayKeyName("  "), "N9 · device");
+  });
+
+  it("names keys exactly as the controlplane stores them, whole code points only", () => {
+    // keys.rs create: `body.name.trim().chars().take(100)`; a mismatch hides the stale key.
+    const stored = (name: string) => Array.from(name.trim()).slice(0, 100).join("");
+    // Witness: an emoji hostname that a UTF-16 cut would split into a lone surrogate.
+    const emoji = gatewayKeyName("😀".repeat(200));
+    assert.isTrue(emoji.isWellFormed());
+    assert.equal(Array.from(emoji).length, 100);
+    assert.equal(stored(emoji), emoji);
+    fc.assert(
+      fc.property(fc.string({ unit: "binary", maxLength: 300 }), (host) => {
+        const name = gatewayKeyName(host);
+        assert.equal(stored(name), name);
+        assert.isAtMost(Array.from(name).length, 100);
+        if (host.isWellFormed()) assert.isTrue(name.isWellFormed());
+      }),
+    );
   });
 });
 
