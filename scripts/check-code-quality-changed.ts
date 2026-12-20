@@ -1689,15 +1689,18 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     if (prev.kind === "punct") {
       if (prev.value === ";") return true;
       if (prev.value === "{") return prev.braceKind === "block";
-      if (prev.value === "}") return prev.braceKind === "block" || prev.braceKind === "type";
-      if (prev.value === ":") {
+      if (prev.value === "}") {
+        if (prev.braceKind === "block" || prev.braceKind === "type") return true;
+      } else if (prev.value === ":") {
         const topKind = braceKindStack[braceKindStack.length - 1];
         if (topKind === "expression" || topKind === "type") return false;
         const colonIdx = tokens.length - 2;
         return isCaseLabelColon(tokens, colonIdx) || isLabelColonTokens(tokens, colonIdx);
+      } else if (prev.value === ")") {
+        if (isControlHeaderCloseParen(tokens, tokens.length - 2)) return true;
+      } else if (!["]", "!", "++", "--"].includes(prev.value)) {
+        return false;
       }
-      if (prev.value === ")") return isControlHeaderCloseParen(tokens, tokens.length - 2);
-      return false;
     }
     if (tok.logicalLine > prev.logicalLine) {
       const topKind = braceKindStack[braceKindStack.length - 1];
