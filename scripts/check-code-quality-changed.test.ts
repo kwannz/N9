@@ -4922,6 +4922,43 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R33 ASI declarations after generic assertion and instantiation angles", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r33-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const badFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test(""); plugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const bodies = [
+        'JSON.parse("{}") as Record<string, unknown>\nlet a: string',
+        "JSON.parse<unknown>\nlet a: string",
+        'JSON.parse("{}") satisfies Record<string, unknown>\nlet a: string',
+        "JSON.parse<Record<string, unknown>>\nlet a: string",
+        'JSON.parse("{}") as Record<string, unknown>\ndeclare const a: string',
+        "JSON.parse<unknown>\nconst a: string",
+        "JSON.parse<unknown>\nvar a: string",
+      ];
+      const badLines = bodies.map(badFixture);
+      const safeLines = bodies.map(safeFixture);
+      for (const content of badLines) {
+        write(content);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+      for (const content of safeLines) {
+        write(content);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      write('export default { lint: { plugins: ["typescript"] } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {

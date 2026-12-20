@@ -1698,7 +1698,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         return isCaseLabelColon(tokens, colonIdx) || isLabelColonTokens(tokens, colonIdx);
       } else if (prev.value === ")") {
         if (isControlHeaderCloseParen(tokens, tokens.length - 2)) return true;
-      } else if (!["]", "!", "++", "--"].includes(prev.value)) {
+      } else if (!["]", "!", "++", "--", ">"].includes(prev.value)) {
         return false;
       }
     }
