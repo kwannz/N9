@@ -4788,6 +4788,98 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R31 const type parameter modifiers and rechecks R29 adversarial angles", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r31-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const exploitFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test("");\nplugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const bodies = [
+        "let a = <const T, U>(x: number) => x < 2, b: string",
+        "let a = class C<const T, U> {} < 2, b: string",
+        "let a = class C<in const T> {} < 2, b: string",
+        "let a = class C<const out T> {} < 2, b: string",
+        "let a = function <const T, U>() {} < 2, b: string",
+        "let a = (x: T): Foo<A, B>=> x < y, b: Foo",
+        "let a = async (x: T): Foo<A, B>=> x < y, b: Foo",
+        "let a = <T = string, U>(x: T): Foo<A, B>=> x < y, b: Foo",
+        "let a = <T = string, U = number,>(x: T): Foo<A, B>=> x < y, b: Foo",
+        "let a = (x: T): x is Foo<A, B>=> x < y, b: Foo",
+        "let a = (x: T): asserts x is Foo<A, B>=> x < y, b: Foo",
+        "let a = (x: T): Map<Foo<A, B>, C>=> x < y, b: Foo",
+        "let a = (x: T): Foo<A, B,>=> x < y, b: Foo",
+        "let a = class C<T = { const: number }, U> {} < 2, b: Foo",
+        "let a = function <T = { const: number }, U>() {} < 2, b: Foo",
+        "let a = function* <T = { const: number }, U>() {} < 2, b: Foo",
+        "let a = async function* <T = { const: number }, U>() {} < 2, b: Foo",
+        "let a = class C<\nconst T = string,\nU\n> {} < 2, b: Foo",
+        "let a = function <\nconst T = string,\nU>() {} < 2, b: Foo",
+        "let a = function* <\nconst T = string,\nU>() {} < 2, b: Foo",
+        "let a = async function* <\nconst T = string,\nU>() {} < 2, b: Foo",
+        "let a = class C { const = 1 } < 2, b: Foo",
+        "let a = { const: 1 } < 2, b: Foo",
+        "let a: { const: number } = 1, b: Foo",
+        "let a = class C<T = string, U> {} < 2, b: { const: number }",
+        "let a = class C<T = string, U> { const: number } < 2, b: Foo",
+        "let a = class C<T = string, U> { const() {} } < 2, b: Foo",
+        "let a = class C<T = string, U> { m() { const z = 1; } } < 2, b: Foo",
+        "let a = class C<T = string, U> { static { const z = 1; } } < 2, b: Foo",
+        "let a = function <T = string, U>() { const z = 1; } < 2, b: Foo",
+        "let a = function* <T = string, U>() { const z = 1; } < 2, b: Foo",
+        "let a = async function <T = string, U>() { const z = 1; } < 2, b: Foo",
+        "let a = async function* <T = string, U>() { const z = 1; } < 2, b: Foo",
+        "let a = class implements Bar, Baz {} < 2, b: Foo",
+        "let a = class implements Bar<C, D>, Baz {} < 2, b: Foo",
+        "let a = class C<T = string, U> implements Bar<C, D>, Baz<E, F> {} < 2, b: Foo",
+        "let a = class extends foo<A, B> implements Bar, Baz {} < 2, b: Foo",
+        "let a = class C<T = string, U> implements Bar<C, D>, Baz {} < 2, b: Foo",
+        "let a = class C<T = string, U> implements I, J, K {} < 2, b: Foo",
+        "let a = class C<T = string, U> implements I<A, B>, J<C, D> {} < 2, b: Foo",
+        "let a = class C<T = string, U> extends Base implements I, J {} < 2, b: Foo",
+        "let a = class C<T = string, U> implements I, J {}.foo < 2, b: Foo",
+        "let a = class C<T = string, U> implements I,\n  J {} < 2, b: Foo",
+        "let a = class C<const T, U> implements I, J {} < 2, b: Foo",
+        "var a = class C<T = string, U> implements I, J {} < 2, b: Foo",
+        "let a: Foo = class C<T = string, U> implements I, J {} < 2, b: Foo",
+        "let a = function f<T = string, U = number,>() {} < 2, b: Foo",
+        "let a = function f<T = string, U,>() {} < 2, b: Foo",
+        "let a = class C<T = string, U> {} < 2, b: Foo",
+        "var a = function f<T = string, U=number>() {} < 2, b: Foo",
+        "let a: Foo = function f<T = string, U = number,>() {} < 2, b: Foo",
+        "let a = x.foo < 2, b: Foo",
+        "let a = function* f<T = string, U = number,>() {} < 2, b: Foo",
+        "let a = async function* f<T = string, U = number,>() {} < 2, b: Foo",
+        "let a = a < b >= c, b: Foo",
+        "let a = (x: T): Foo<Bar<A>>=> x < y, b: Foo",
+      ];
+      for (const body of bodies) {
+        write(exploitFixture(body));
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(safeFixture(body));
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      write('export default { lint: { plugins: ["typescript"] } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      expect(deriveQualityConfig(REPO_ROOT).activePlugins).toEqual([
+        "effecttsgo",
+        "eslint",
+        "n9code",
+        "oxc",
+        "react",
+        "shadcn",
+        "typescript",
+        "unicorn",
+      ]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {

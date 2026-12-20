@@ -1207,7 +1207,8 @@ const isGenericFunctionTypeStartAt = (source: string, anglePos: number): boolean
       continue;
     }
     if (ch === ">") {
-      if (next === "=") return false;
+      // In type contexts `>=>` is a generic closer followed by an arrow, not `>=`.
+      if (next === "=" && source[k + 2] !== ">") return false;
       angleDepth -= 1;
       if (angleDepth === 0) {
         const after = skipJsTriviaAt(source, k + 1);
@@ -1256,15 +1257,18 @@ const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolea
   let braceDepth = 0;
   let k = anglePos + 1;
   const angleOpeners: Array<number> = [anglePos];
+  let atTypeParamStart = true;
   while (k < source.length) {
     const ch = source[k]!;
     const next = source[k + 1];
     if (ch === "'" || ch === '"') {
       k = skipSimpleQuotedAt(source, k);
+      atTypeParamStart = false;
       continue;
     }
     if (ch === "`") {
       k = skipTemplateLiteralSource(source, k, false);
+      atTypeParamStart = false;
       continue;
     }
     if (ch === "/" && next === "/") {
@@ -1279,6 +1283,12 @@ const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolea
       continue;
     }
     if (ch === "/") return false;
+    if (/\s/u.test(ch)) {
+      k += 1;
+      continue;
+    }
+    const atTypeParamStartBefore = atTypeParamStart;
+    atTypeParamStart = ch === ",";
     if (ch === "=" && next === ">") {
       k += 2;
       continue;
@@ -1332,11 +1342,13 @@ const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolea
       if (next === "<" && !isGenericFunctionTypeStartAt(source, k + 1)) return false;
       angleDepth += 1;
       angleOpeners.push(k);
+      atTypeParamStart = true;
       k += 1;
       continue;
     }
     if (ch === ">") {
-      if (next === "=") return false;
+      // In type contexts `>=>` is a generic closer followed by an arrow, not `>=`.
+      if (next === "=" && source[k + 2] !== ">") return false;
       angleDepth -= 1;
       if (angleDepth === 0) {
         const after = skipJsTriviaAt(source, k + 1);
@@ -1374,9 +1386,17 @@ const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolea
         parenDepth === 0 &&
         bracketDepth === 0 &&
         braceDepth === 0 &&
-        GENERIC_TYPE_ARGUMENTS_STOP_WORDS.has(word)
+        GENERIC_TYPE_ARGUMENTS_STOP_WORDS.has(word) &&
+        !(
+          word === "const" &&
+          atTypeParamStartBefore &&
+          isIdentStart(charAtCodePoint(source, skipJsTriviaAt(source, k)))
+        )
       ) {
         return false;
+      }
+      if (atTypeParamStartBefore && (word === "const" || word === "in" || word === "out")) {
+        atTypeParamStart = true;
       }
       continue;
     }
@@ -1470,6 +1490,34 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
   let keywordStmtActive = false;
   let typeAliasState: TypeAliasState | null = null;
   let varDeclState: VarDeclState | null = null;
+  const displacedVarDeclStates: Array<{
+    readonly state: VarDeclState;
+    readonly scopeBrace: number;
+    readonly scopeParen: number;
+    readonly scopeBracket: number;
+  }> = [];
+  const restoreDisplacedVarDeclStates = () => {
+    while (displacedVarDeclStates.length > 0) {
+      const entry = displacedVarDeclStates[displacedVarDeclStates.length - 1]!;
+      if (
+        braceKindStack.length >= entry.scopeBrace &&
+        parenStack.length >= entry.scopeParen &&
+        bracketDepth >= entry.scopeBracket
+      ) {
+        break;
+      }
+      displacedVarDeclStates.pop();
+      varDeclState = entry.state;
+    }
+    if (
+      varDeclState !== null &&
+      (varDeclState.baseBrace > braceKindStack.length ||
+        varDeclState.baseParen > parenStack.length ||
+        varDeclState.baseBracket > bracketDepth)
+    ) {
+      varDeclState = null;
+    }
+  };
   let pendingFunctionBody: PendingFunctionBodyState | null = null;
   let importEqualsState: ImportEqualsState | null = null;
 
@@ -1713,6 +1761,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       if (tok.value === "[") bracketDepth += 1;
       else if (tok.value === "]") bracketDepth = Math.max(0, bracketDepth - 1);
     }
+    restoreDisplacedVarDeclStates();
     if (typeAliasState !== null) {
       if (tok.value === "<") typeAliasState.angleDepth += 1;
       else if ((tok.value === ">" || tok.value === ">=") && typeAliasState.angleDepth > 0) {
@@ -1762,7 +1811,8 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       tok.value === "," &&
       isAtBase(varDeclState) &&
       varDeclState.angleDepth === 0 &&
-      !isAtTemplateInterpolationTop()
+      !isAtTemplateInterpolationTop() &&
+      !pendingClassContexts.some((ctx) => isAtBase(ctx))
     ) {
       varDeclState.hasType = false;
       varDeclState.hasInit = false;
@@ -2832,15 +2882,35 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
           angleDepth: 0,
         };
       }
+      const currentToken = tokens[tokens.length - 1];
       if (
         !afterDot &&
         (word === "const" || word === "let" || word === "var") &&
         parenStack.length === 0 &&
+        currentToken !== undefined &&
+        (isStatementKeywordPosition(currentToken) ||
+          (prevToken?.kind === "ident" && ["export", "declare"].includes(prevToken.value))) &&
+        (typeAliasState === null || typeAliasState.angleDepth === 0) &&
+        pendingFunctionAngleDepth === 0 &&
+        !(varDeclState !== null && varDeclState.angleDepth > 0) &&
         (prevToken === undefined ||
           prevToken.logicalLine < logicalLine ||
           (prevToken.kind === "punct" && [";", "{", "}", "(", ":"].includes(prevToken.value)) ||
           (prevToken.kind === "ident" && ["export", "declare"].includes(prevToken.value)))
       ) {
+        if (
+          varDeclState !== null &&
+          (varDeclState.baseBrace < braceKindStack.length ||
+            varDeclState.baseParen < parenStack.length ||
+            varDeclState.baseBracket < bracketDepth)
+        ) {
+          displacedVarDeclStates.push({
+            state: varDeclState,
+            scopeBrace: braceKindStack.length,
+            scopeParen: parenStack.length,
+            scopeBracket: bracketDepth,
+          });
+        }
         varDeclState = {
           baseBrace: braceKindStack.length,
           baseParen: parenStack.length,
