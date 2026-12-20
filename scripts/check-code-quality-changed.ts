@@ -1057,6 +1057,237 @@ const isTsxGenericArrowStart = (source: string, start: number): boolean => {
   return false;
 };
 
+const GENERIC_TYPE_ARGUMENTS_STOP_WORDS = new Set([
+  "const",
+  "let",
+  "var",
+  "function",
+  "class",
+  "export",
+  "interface",
+  "enum",
+  "return",
+  "if",
+  "for",
+  "while",
+  "switch",
+  "try",
+  "catch",
+  "throw",
+  "do",
+  "else",
+  "break",
+  "continue",
+  "debugger",
+]);
+
+const GENERIC_TYPE_ARGUMENT_TRAILING_WORDS = new Set([
+  "as",
+  "satisfies",
+  "in",
+  "instanceof",
+  "extends",
+  "is",
+  "of",
+]);
+
+const GENERIC_TYPE_ARGUMENT_TRAILING_CHARS = new Set([
+  "(",
+  ".",
+  "?",
+  "!",
+  "[",
+  ",",
+  ";",
+  ")",
+  "]",
+  "}",
+  ":",
+  "<",
+  ">",
+  "&",
+  "|",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "^",
+  "~",
+  "`",
+]);
+
+const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolean => {
+  if (source[anglePos] !== "<") return false;
+  if (source[anglePos + 1] === "<" || source[anglePos + 1] === "=") return false;
+  let angleDepth = 1;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let k = anglePos + 1;
+  while (k < source.length) {
+    const ch = source[k]!;
+    const next = source[k + 1];
+    if (ch === "'" || ch === '"') {
+      k = skipSimpleQuotedAt(source, k);
+      continue;
+    }
+    if (ch === "`") {
+      k = skipTemplateLiteralSource(source, k, false);
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      k += 2;
+      while (k < source.length && !isLineTerminator(source[k]!)) k += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      k += 2;
+      while (k < source.length && !(source[k] === "*" && source[k + 1] === "/")) k += 1;
+      k = Math.min(source.length, k + 2);
+      continue;
+    }
+    if (ch === "/") return false;
+    if (ch === "=" && next === ">") {
+      k += 2;
+      continue;
+    }
+    if (ch === "=") return false;
+    if (ch === "(") {
+      parenDepth += 1;
+      k += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth === 0) return false;
+      parenDepth -= 1;
+      k += 1;
+      continue;
+    }
+    if (ch === "[") {
+      bracketDepth += 1;
+      k += 1;
+      continue;
+    }
+    if (ch === "]") {
+      if (bracketDepth === 0) return false;
+      bracketDepth -= 1;
+      k += 1;
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      k += 1;
+      continue;
+    }
+    if (ch === "}") {
+      if (braceDepth === 0) return false;
+      braceDepth -= 1;
+      k += 1;
+      continue;
+    }
+    if (ch === ";") {
+      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) return false;
+      k += 1;
+      continue;
+    }
+    if (ch === "<") {
+      if (next === "<" || next === "=") return false;
+      angleDepth += 1;
+      k += 1;
+      continue;
+    }
+    if (ch === ">") {
+      if (next === "=") return false;
+      angleDepth -= 1;
+      if (angleDepth === 0) {
+        const after = skipJsTriviaAt(source, k + 1);
+        if (after >= source.length) return true;
+        const afterChar = source[after]!;
+        if (GENERIC_TYPE_ARGUMENT_TRAILING_CHARS.has(afterChar)) return true;
+        if (afterChar === "=" && source[after + 1] === "=") return true;
+        if (isIdentStart(charAtCodePoint(source, after))) {
+          let w = after + charAtCodePoint(source, after).length;
+          while (w < source.length) {
+            const cp = charAtCodePoint(source, w);
+            if (!isIdentPart(cp)) break;
+            w += cp.length;
+          }
+          if (GENERIC_TYPE_ARGUMENT_TRAILING_WORDS.has(source.slice(after, w))) return true;
+        }
+        return false;
+      }
+      k += 1;
+      continue;
+    }
+    if (isIdentStart(charAtCodePoint(source, k))) {
+      const start = k;
+      k += charAtCodePoint(source, k).length;
+      while (k < source.length) {
+        const cp = charAtCodePoint(source, k);
+        if (!isIdentPart(cp)) break;
+        k += cp.length;
+      }
+      const word = source.slice(start, k);
+      if (
+        parenDepth === 0 &&
+        bracketDepth === 0 &&
+        braceDepth === 0 &&
+        GENERIC_TYPE_ARGUMENTS_STOP_WORDS.has(word)
+      ) {
+        return false;
+      }
+      continue;
+    }
+    k += 1;
+  }
+  return false;
+};
+
+const isGenericFunctionTypeParamsContinuation = (
+  tokens: ReadonlyArray<{ readonly kind: string; readonly value: string }>,
+  source: string,
+  parenPos: number,
+): boolean => {
+  if (source[parenPos] !== "(") return false;
+  const lastIdx = tokens.length - 1;
+  const last = tokens[lastIdx];
+  if (last?.kind !== "punct" || last.value !== ">") return false;
+  let angleDepth = 0;
+  let openAngle = -1;
+  for (let j = lastIdx; j >= 0; j -= 1) {
+    const tok = tokens[j]!;
+    if (tok.kind !== "punct") continue;
+    if (tok.value === ">") angleDepth += 1;
+    else if (tok.value === "<") {
+      angleDepth -= 1;
+      if (angleDepth === 0) {
+        openAngle = j;
+        break;
+      }
+    }
+  }
+  if (openAngle < 0) return false;
+  const before = tokens[openAngle - 1];
+  const beforeIsTypeParamsStart =
+    before === undefined ||
+    (before.kind === "punct" &&
+      ["=", "|", "&", "?", ":", "=>", ",", "(", "[", "{", "<"].includes(before.value)) ||
+    (before.kind === "ident" &&
+      [
+        "is",
+        "extends",
+        "new",
+        "keyof",
+        "typeof",
+        "readonly",
+        "infer",
+        "asserts",
+        "abstract",
+      ].includes(before.value));
+  if (!beforeIsTypeParamsStart) return false;
+  return sourceParenGroupFollowedByArrow(source, parenPos);
+};
 /**
  * Lightweight stateful JS/TS lexer that tracks strings, template literals (preserving `${...}`
  * code expressions), regex literals, postfix `!`, control-flow header parentheses, line comments,
@@ -1121,22 +1352,45 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     parenStack.length === base.baseParen &&
     bracketDepth === base.baseBracket;
 
+  const isAtTemplateInterpolationTop = (): boolean =>
+    templateBraceDepths.length > 0 && templateBraceDepths[templateBraceDepths.length - 1] === 0;
+
   const maybeApplyAsiBoundary = () => {
     if (tokens.length === 0) return;
     const last = tokens[tokens.length - 1]!;
     if (logicalLine <= last.logicalLine) return;
+    if (isAtTemplateInterpolationTop()) return;
     const nextChar = content[i] ?? "";
     const nextWord = isIdentStart(charAtCodePoint(content, i)) ? readWordAt(i) : "";
     const lastCanEndType = typeAliasTokenCanEndAt(tokens, tokens.length - 1, nextWord);
     const continuesTypePredicate =
       nextTokenStartsTypePredicateIs(tokens, nextWord) &&
       typePredicateIsFollowedByTypeInText(content, i + nextWord.length);
+    const continuesGenericArrowTypeParams =
+      nextChar === "(" && isGenericFunctionTypeParamsContinuation(tokens, content, i);
+    const typeAliasLastIdx = tokens.length - 1;
+    const typeAliasHeaderAngle =
+      nextChar === "<" &&
+      tokens[typeAliasLastIdx]?.kind === "ident" &&
+      tokens[typeAliasLastIdx - 1]?.kind === "ident" &&
+      tokens[typeAliasLastIdx - 1]!.value === "type";
+    const typeAliasHeaderName =
+      nextWord !== "" &&
+      tokens[typeAliasLastIdx]?.kind === "ident" &&
+      tokens[typeAliasLastIdx]!.value === "type" &&
+      !(
+        tokens[typeAliasLastIdx - 1]?.kind === "punct" &&
+        [".", "?."].includes(tokens[typeAliasLastIdx - 1]!.value)
+      );
     let boundary = false;
     if (
       typeAliasState !== null &&
       isAtBase(typeAliasState) &&
       typeAliasState.angleDepth === 0 &&
       !continuesTypePredicate &&
+      !continuesGenericArrowTypeParams &&
+      !typeAliasHeaderAngle &&
+      !typeAliasHeaderName &&
       lastCanEndType &&
       nextChar !== "|" &&
       nextChar !== "&" &&
@@ -1153,6 +1407,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       isAtBase(pendingFunctionBody) &&
       pendingFunctionBody.angleDepth === 0 &&
       !continuesTypePredicate &&
+      !continuesGenericArrowTypeParams &&
       lastCanEndType &&
       nextChar !== "{" &&
       nextChar !== "|" &&
@@ -1170,6 +1425,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       isAtBase(varDeclState) &&
       varDeclState.angleDepth === 0 &&
       !continuesTypePredicate &&
+      !continuesGenericArrowTypeParams &&
       (varDeclState.hasType || varDeclState.hasBinding) &&
       !varDeclState.hasInit &&
       lastCanEndType &&
@@ -1263,6 +1519,54 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     return false;
   };
 
+  const isInitializerGenericAngleOpener = (tok: CodeToken): boolean => {
+    if (mode !== "code" || tok.kind !== "punct" || tok.value !== "<" || content[i] !== "<") {
+      return false;
+    }
+    const previousToken = tokens[tokens.length - 2];
+    if (previousToken?.kind === "ident") {
+      if (
+        isTsx &&
+        [
+          "return",
+          "throw",
+          "await",
+          "yield",
+          "typeof",
+          "void",
+          "delete",
+          "case",
+          "else",
+          "do",
+          "in",
+          "instanceof",
+          "default",
+          "export",
+        ].includes(previousToken.value)
+      ) {
+        return isTsxGenericArrowStart(content, i);
+      }
+      return isGenericTypeArgumentsStartAt(content, i);
+    }
+    if (
+      previousToken?.kind === "punct" &&
+      [")", "]", ">", "?.", "!"].includes(previousToken.value)
+    ) {
+      return isGenericTypeArgumentsStartAt(content, i);
+    }
+    const previousIsPunctExpressionStart =
+      previousToken?.kind === "punct" &&
+      ["=", "(", "[", ",", "{", "?", ":", ";", "=>"].includes(previousToken.value);
+    if (!isTsx) {
+      if (previousToken === undefined || previousIsPunctExpressionStart) {
+        return isGenericTypeArgumentsStartAt(content, i);
+      }
+    } else if (previousIsPunctExpressionStart) {
+      return isTsxGenericArrowStart(content, i);
+    }
+    return false;
+  };
+
   const trackCodeToken = (tok: CodeToken) => {
     if (tok.kind === "punct") {
       if (tok.value === "[") bracketDepth += 1;
@@ -1275,8 +1579,9 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       }
     }
     if (varDeclState !== null) {
-      if (tok.value === "<" && !varDeclState.hasInit) varDeclState.angleDepth += 1;
-      else if ((tok.value === ">" || tok.value === ">=") && varDeclState.angleDepth > 0) {
+      if (tok.value === "<" && (!varDeclState.hasInit || isInitializerGenericAngleOpener(tok))) {
+        varDeclState.angleDepth += 1;
+      } else if ((tok.value === ">" || tok.value === ">=") && varDeclState.angleDepth > 0) {
         varDeclState.angleDepth -= 1;
         if (tok.value === ">=" && varDeclState.angleDepth === 0) varDeclState.hasInit = true;
       }
@@ -1310,7 +1615,8 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       tok.kind === "punct" &&
       tok.value === "," &&
       isAtBase(varDeclState) &&
-      varDeclState.angleDepth === 0
+      varDeclState.angleDepth === 0 &&
+      !isAtTemplateInterpolationTop()
     ) {
       varDeclState.hasType = false;
       varDeclState.hasInit = false;
@@ -2135,6 +2441,10 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
           }
         }
       }
+      if (!decided && isInterfaceOrClassBodyBrace(tokens, tokens.length, false)) {
+        kind = "block";
+        decided = true;
+      }
       if (!decided) {
         if (prev === undefined) {
           kind = "block";
@@ -2656,6 +2966,12 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
   const maybeApplyTypeAliasAsiBoundary = () => {
     if (!lineBreakPending) return;
     lineBreakPending = false;
+    if (
+      templateBraceDepths.length > 0 &&
+      templateBraceDepths[templateBraceDepths.length - 1] === 0
+    ) {
+      return;
+    }
     if (typeAliasState === null || tokenHistory.length === 0) return;
     if (
       braceKindStack.length !== typeAliasState.baseBrace ||
@@ -2681,11 +2997,29 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       last.kind === "other"
         ? ["number", "string", "template"].includes(last.value)
         : typeAliasTokenCanEndAt(tokenHistory, tokenHistory.length - 1, nextWord);
+    const continuesTypeAliasHeaderAngleParams =
+      nextChar === "<" &&
+      tokenHistory[tokenHistory.length - 1]?.kind === "ident" &&
+      tokenHistory[tokenHistory.length - 2]?.kind === "ident" &&
+      tokenHistory[tokenHistory.length - 2]!.value === "type";
+    const continuesTypeAliasHeaderName =
+      nextWord !== "" &&
+      tokenHistory[tokenHistory.length - 1]?.kind === "ident" &&
+      tokenHistory[tokenHistory.length - 1]!.value === "type" &&
+      !(
+        tokenHistory[tokenHistory.length - 2]?.kind === "punct" &&
+        [".", "?."].includes(tokenHistory[tokenHistory.length - 2]!.value)
+      );
+    const continuesGenericArrowTypeParams =
+      nextChar === "(" && isGenericFunctionTypeParamsContinuation(tokenHistory, source, i);
     if (
       !(
         nextTokenStartsTypePredicateIs(tokenHistory, nextWord) &&
         typePredicateIsFollowedByTypeInText(source, i + nextWord.length)
       ) &&
+      !continuesGenericArrowTypeParams &&
+      !continuesTypeAliasHeaderAngleParams &&
+      !continuesTypeAliasHeaderName &&
       lastCanEndType &&
       nextChar !== "|" &&
       nextChar !== "&" &&
@@ -8607,6 +8941,7 @@ const isImportOrExportClauseBrace = (
 const isInterfaceOrClassBodyBrace = (
   tokens: ReadonlyArray<ClassifiableToken>,
   braceIdx: number,
+  allowClass = true,
 ): boolean => {
   let parenDepth = 0;
   let bracketDepth = 0;
@@ -8641,7 +8976,8 @@ const isInterfaceOrClassBodyBrace = (
         return false;
       }
     } else if (parenDepth === 0 && bracketDepth === 0 && angleDepth === 0 && tok.kind === "ident") {
-      if (tok.value === "interface" || tok.value === "class") return true;
+      if (tok.value === "interface") return true;
+      if (allowClass && tok.value === "class") return true;
       if (
         tok.value === "function" ||
         tok.value === "if" ||

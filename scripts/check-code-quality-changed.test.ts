@@ -4561,6 +4561,104 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R28 adversarial multi-declarator, multiline-type, interface, and template fixtures", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r28-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const exploitFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test("");\nplugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const bodies = [
+        "let x = 1, y: Foo",
+        "let x = 1, y",
+        "var x = 1, y: Foo",
+        "var x = 1, y",
+        "export let x = 1, y: Foo",
+        "let x = 1, y = 2, z: Foo",
+        "let { x } = { x: 1 }, y: Foo",
+        "let { x } = { x: 1 }, y",
+        "let [ x ] = [ 1 ], y: Foo",
+        "let { x }: Foo = { x: 1 }, y: Bar",
+        "let { x }: <T = string>() => Foo",
+        "let x: <T = string>() => Foo",
+        "let [ x ]: <T = string>() => Foo",
+        "var x: <T = string>() => Foo",
+        "declare const x: <T = string>() => Foo",
+        "let x: <T extends Foo = Bar>() => Foo",
+        "let x: <T = Map<string, number>>() => Foo",
+        "let f: (x: unknown)\n=> Foo",
+        "let f: Array<\n string\n>[]",
+        "let f: Map<\n string,\n number\n> | undefined",
+        "declare function f(): Map<\n string,\n number\n> | undefined",
+        "declare function f(): this is\n Foo",
+        "type X = (a: unknown) => this is\n Foo",
+        "type X\n<T extends Function>= Function",
+        "type X\n<T = Foo> = Foo",
+        "type X = `a${Foo\n}`",
+        "let x: `a${Foo\n}`",
+        "declare const x: `a${Foo\n}`",
+        "declare function f(): `a${Foo\n}`",
+        "let a = Object.assign<{ x: number }, { y: string }\n>({ x: 1 }), b: string",
+        "let a = new Map<string, number\n>(), b: string",
+        "let a = new Map<string, number\n>(), b",
+        "let a = 1, b = Object.assign<{ x: number }, { y: string }\n>({ x: 1 }), c: string",
+        "interface I<T> {}",
+        "interface I<T extends Foo> {}",
+        "interface I extends Foo<Bar> {}",
+        "interface I<\n T\n> {}",
+        "interface I<T extends { constructor: string }> {}",
+        "type X = <T = string>\n() => Foo",
+        "type X = <T>\n(a: T) => Foo",
+        "type X = <T>\n(a: T) => a is Foo",
+        "let x: <T = string>\n() => Foo",
+        "var x: <T = string>\n() => Foo",
+        "declare const x: <T = string>\n() => Foo",
+        "declare function f(): <T = string>\n() => Foo",
+        "type X = new <T>\n() => Foo",
+        "type X = abstract new <T>\n() => Foo",
+        "let x: <T>\n(a: T) => a is Foo",
+        "let a = `${0, 1}` < 2, b: Foo",
+        "let a = new Map<string, number>() < 2, b: Foo",
+        "let a = <T, U>(x: T) => x < y, b: Foo",
+        "let a = `${ { a: 1, b: 2 } }` < 2, b: Foo",
+        "let a = `${foo(a, b)}` < 2, b: Foo",
+        "let a = foo<() => void, T>() < 2, b: Foo",
+        "let a = foo<A,\nB>() < 2, b: Foo",
+        "let a = new Map<string,\n number>() < 2, b: Foo",
+        "let a = foo<A, B\n>\n(), b: string",
+      ];
+      for (const body of bodies) {
+        write(exploitFixture(body));
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(safeFixture(body));
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      for (const fixture of [
+        'type X<Function> = { constructor: string };\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type X<T extends Function> = { constructor: string };\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type X<T extends { constructor: string }> = Foo;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type\nX\n<T extends Function>= Function;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+      ]) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint", "typescript"]);
+      }
+      for (const fixture of [
+        'type X<Function> = Function;\nconst value = Function;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type X<T extends Function> = Function;\nconst value = Function;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type X<T extends { constructor: string }> = Foo;\nconst value = { constructor: 1 };\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+      ]) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(/dynamic, escaped|fail open/i);
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {
