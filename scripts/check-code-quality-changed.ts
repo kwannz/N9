@@ -169,6 +169,7 @@ interface VarDeclState {
   hasBinding: boolean;
   hasType: boolean;
   hasInit: boolean;
+  angleDepth: number;
 }
 
 interface PendingFunctionBodyState {
@@ -177,6 +178,7 @@ interface PendingFunctionBodyState {
   readonly baseParen: number;
   readonly baseBracket: number;
   inReturnType: boolean;
+  angleDepth: number;
 }
 
 interface PendingClassContextState {
@@ -1126,15 +1128,15 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     const nextChar = content[i] ?? "";
     const nextWord = isIdentStart(charAtCodePoint(content, i)) ? readWordAt(i) : "";
     const lastCanEndType = typeAliasTokenCanEndAt(tokens, tokens.length - 1, nextWord);
+    const continuesTypePredicate =
+      nextTokenStartsTypePredicateIs(tokens, nextWord) &&
+      typePredicateIsFollowedByTypeInText(content, i + nextWord.length);
     let boundary = false;
     if (
       typeAliasState !== null &&
       isAtBase(typeAliasState) &&
       typeAliasState.angleDepth === 0 &&
-      !(
-        nextTokenStartsTypePredicateIs(tokens, nextWord) &&
-        typePredicateIsFollowedByTypeInText(content, i + nextWord.length)
-      ) &&
+      !continuesTypePredicate &&
       lastCanEndType &&
       nextChar !== "|" &&
       nextChar !== "&" &&
@@ -1149,13 +1151,16 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     if (
       pendingFunctionBody !== null &&
       isAtBase(pendingFunctionBody) &&
+      pendingFunctionBody.angleDepth === 0 &&
+      !continuesTypePredicate &&
       lastCanEndType &&
       nextChar !== "{" &&
       nextChar !== "|" &&
       nextChar !== "&" &&
       nextChar !== "." &&
       nextChar !== "?" &&
-      nextChar !== ":"
+      nextChar !== ":" &&
+      !(nextChar === "=" && content[i + 1] !== "=")
     ) {
       pendingFunctionBody = null;
       boundary = true;
@@ -1163,6 +1168,8 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     if (
       varDeclState !== null &&
       isAtBase(varDeclState) &&
+      varDeclState.angleDepth === 0 &&
+      !continuesTypePredicate &&
       (varDeclState.hasType || varDeclState.hasBinding) &&
       !varDeclState.hasInit &&
       lastCanEndType &&
@@ -1171,7 +1178,8 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       nextChar !== "." &&
       nextChar !== "?" &&
       nextChar !== ":" &&
-      nextChar !== ","
+      nextChar !== "," &&
+      !(nextChar === "=" && content[i + 1] !== "=")
     ) {
       varDeclState = null;
       boundary = true;
@@ -1266,6 +1274,19 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         typeAliasState.angleDepth -= 1;
       }
     }
+    if (varDeclState !== null) {
+      if (tok.value === "<" && !varDeclState.hasInit) varDeclState.angleDepth += 1;
+      else if ((tok.value === ">" || tok.value === ">=") && varDeclState.angleDepth > 0) {
+        varDeclState.angleDepth -= 1;
+        if (tok.value === ">=" && varDeclState.angleDepth === 0) varDeclState.hasInit = true;
+      }
+    }
+    if (pendingFunctionBody !== null) {
+      if (tok.value === "<") pendingFunctionBody.angleDepth += 1;
+      else if ((tok.value === ">" || tok.value === ">=") && pendingFunctionBody.angleDepth > 0) {
+        pendingFunctionBody.angleDepth -= 1;
+      }
+    }
     if (varDeclState !== null && isAtBase(varDeclState)) {
       const closesBindingPattern = tok.kind === "punct" && (tok.value === "}" || tok.value === "]");
       if (
@@ -1283,6 +1304,17 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       ) {
         varDeclState = null;
       }
+    }
+    if (
+      varDeclState !== null &&
+      tok.kind === "punct" &&
+      tok.value === "," &&
+      isAtBase(varDeclState) &&
+      varDeclState.angleDepth === 0
+    ) {
+      varDeclState.hasType = false;
+      varDeclState.hasInit = false;
+      varDeclState.angleDepth = 0;
     }
     const previousToken = tokens[tokens.length - 2];
     if (
@@ -1326,7 +1358,8 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       tok.kind === "punct" &&
       tok.value === "=" &&
       varDeclState !== null &&
-      isAtBase(varDeclState)
+      isAtBase(varDeclState) &&
+      varDeclState.angleDepth === 0
     ) {
       varDeclState.hasInit = true;
     }
@@ -2031,6 +2064,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
           baseParen: parenStack.length,
           baseBracket: bracketDepth,
           inReturnType: false,
+          angleDepth: 0,
         };
       } else if (frame.controlKeyword !== null) {
         pendingFunctionBody = null;
@@ -2046,6 +2080,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
               baseParen: parenStack.length,
               baseBracket: bracketDepth,
               inReturnType: false,
+              angleDepth: 0,
             };
           }
         }
@@ -2357,6 +2392,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
           hasBinding: false,
           hasType: false,
           hasInit: false,
+          angleDepth: 0,
         };
       }
       afterDot = false;
@@ -6078,17 +6114,6 @@ const typeAliasTokenEndsTypeBase = (token: TypeAliasTokenLike | undefined): bool
   );
 };
 
-const TYPE_PREDICATE_PARAM_MODIFIERS = new Set([
-  "public",
-  "private",
-  "protected",
-  "readonly",
-  "override",
-  "accessor",
-  "declare",
-  "abstract",
-]);
-
 const findMatchingOpenParenIndex = (
   tokens: ReadonlyArray<TypeAliasTokenLike>,
   closeIdx: number,
@@ -6106,58 +6131,7 @@ const findMatchingOpenParenIndex = (
   return -1;
 };
 
-const parameterSegmentBindsIdentifier = (
-  tokens: ReadonlyArray<TypeAliasTokenLike>,
-  start: number,
-  end: number,
-  name: string,
-): boolean => {
-  let i = start;
-  while (i < end) {
-    const tok = tokens[i]!;
-    if (tok.kind === "ident" && TYPE_PREDICATE_PARAM_MODIFIERS.has(tok.value)) {
-      i += 1;
-      continue;
-    }
-    if (tok.kind === "punct" && (tok.value === "..." || tok.value === "@")) {
-      i += tok.value === "@" ? 2 : 1;
-      continue;
-    }
-    break;
-  }
-  if (i >= end) return false;
-  const first = tokens[i]!;
-  if (first.kind === "ident") {
-    if (first.value !== name) return false;
-    const next = tokens[i + 1];
-    return (
-      i + 1 >= end ||
-      (next?.kind === "punct" && (next.value === ":" || next.value === "?" || next.value === "="))
-    );
-  }
-  if (first.kind === "punct" && (first.value === "{" || first.value === "[")) {
-    let depth = 0;
-    for (let k = i; k < end; k += 1) {
-      const tok = tokens[k]!;
-      if (tok.kind === "punct") {
-        if (tok.value === "{" || tok.value === "${" || tok.value === "[" || tok.value === "(") {
-          depth += 1;
-        } else if (tok.value === "}" || tok.value === "]" || tok.value === ")") {
-          depth -= 1;
-          if (depth === 0) break;
-        }
-        continue;
-      }
-      if (depth > 0 && tok.kind === "ident" && tok.value === name) {
-        const next = tokens[k + 1];
-        if (!(next?.kind === "punct" && next.value === ":")) return true;
-      }
-    }
-  }
-  return false;
-};
-
-const typePredicateSubjectIsBound = (
+const isTypePredicateSubjectTokenAt = (
   tokens: ReadonlyArray<TypeAliasTokenLike>,
   subjectIdx: number,
 ): boolean => {
@@ -6170,48 +6144,14 @@ const typePredicateSubjectIsBound = (
   if (before.kind === "punct" && before.value === "=>") {
     const paramEnd = tokens[k - 1];
     if (paramEnd?.kind === "punct" && paramEnd.value === ")") {
-      const openIdx = findMatchingOpenParenIndex(tokens, k - 1);
-      return openIdx >= 0 && parameterListBindsIdentifier(tokens, openIdx, k - 1, subject.value);
+      return findMatchingOpenParenIndex(tokens, k - 1) >= 0;
     }
-    return paramEnd?.kind === "ident" && paramEnd.value === subject.value;
+    return paramEnd?.kind === "ident";
   }
   if (before.kind === "punct" && before.value === ":") {
     const beforeColon = tokens[k - 1];
     if (beforeColon?.kind !== "punct" || beforeColon.value !== ")") return false;
-    const openIdx = findMatchingOpenParenIndex(tokens, k - 1);
-    return openIdx >= 0 && parameterListBindsIdentifier(tokens, openIdx, k - 1, subject.value);
-  }
-  return false;
-};
-
-const parameterListBindsIdentifier = (
-  tokens: ReadonlyArray<TypeAliasTokenLike>,
-  openIdx: number,
-  closeIdx: number,
-  name: string,
-): boolean => {
-  let depth = 0;
-  let segmentStart = openIdx + 1;
-  for (let i = openIdx + 1; i <= closeIdx; i += 1) {
-    const tok = tokens[i];
-    if (i === closeIdx || (depth === 0 && tok?.kind === "punct" && tok.value === ",")) {
-      if (parameterSegmentBindsIdentifier(tokens, segmentStart, i, name)) return true;
-      segmentStart = i + 1;
-      continue;
-    }
-    if (tok?.kind === "punct") {
-      if (
-        tok.value === "(" ||
-        tok.value === "[" ||
-        tok.value === "{" ||
-        tok.value === "${" ||
-        tok.value === "<"
-      ) {
-        depth += 1;
-      } else if (tok.value === ")" || tok.value === "]" || tok.value === "}" || tok.value === ">") {
-        if (depth > 0) depth -= 1;
-      }
-    }
+    return findMatchingOpenParenIndex(tokens, k - 1) >= 0;
   }
   return false;
 };
@@ -6219,7 +6159,7 @@ const parameterListBindsIdentifier = (
 const isTypePredicateIsTokenAt = (
   tokens: ReadonlyArray<TypeAliasTokenLike>,
   idx: number,
-): boolean => typePredicateSubjectIsBound(tokens, idx - 1);
+): boolean => isTypePredicateSubjectTokenAt(tokens, idx - 1);
 
 const nextTokenStartsTypePredicateIs = (
   tokens: ReadonlyArray<TypeAliasTokenLike>,
@@ -6231,7 +6171,7 @@ const nextTokenStartsTypePredicateIs = (
   if (subject?.kind !== "ident") return false;
   const asserts = tokens[lastIdx - 1];
   if (!(asserts?.kind === "ident" && asserts.value === "asserts")) return false;
-  return typePredicateSubjectIsBound(tokens, lastIdx);
+  return isTypePredicateSubjectTokenAt(tokens, lastIdx);
 };
 
 const isTypePredicateAssertsTokenAt = (
@@ -6393,7 +6333,7 @@ const isPlausibleTypePredicateContinuationTokens = (
   const subjectIdx = isIdx - 1;
   const subject = tokens[subjectIdx];
   if (subject?.kind !== "ident") return false;
-  if (!typePredicateSubjectIsBound(tokens, subjectIdx)) return false;
+  if (!isTypePredicateSubjectTokenAt(tokens, subjectIdx)) return false;
   if (tokens[isIdx]!.logicalLine > subject.logicalLine) {
     const asserts = tokens[subjectIdx - 1];
     if (!(asserts?.kind === "ident" && asserts.value === "asserts")) return false;
@@ -7294,13 +7234,13 @@ const collectTypeOnlyTokenIndices = (tokens: ReadonlyArray<CodeToken>): Set<numb
         continue;
       }
       const bodyStart = closedWithEquals ? p : p + 1;
+      for (let q = i; q < bodyStart; q += 1) indices.add(q);
       let braceDepth = 0;
       let parenDepth = 0;
       let bracketDepth = 0;
       let angleDepth = 0;
       const templateBraceDepths: Array<number> = [];
       let justClosedTemplateInterpolation = false;
-      indices.add(i);
       for (let q = bodyStart; q < tokens.length; q += 1) {
         const cur = tokens[q]!;
         const before = tokens[q - 1]!;

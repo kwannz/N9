@@ -4506,6 +4506,49 @@ export default { lint: { plugins } };`,
         write(fixture);
         expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint", "typescript"]);
       }
+      const r27BadBodies = [
+        "let f: Array<\n string\n>[]",
+        "let f: (x: unknown)\n=> Foo",
+        "declare function f(): Map<\n string,\n number\n> | undefined",
+        "declare function f(x: unknown): asserts x\n is Foo",
+        "type X = (a: unknown) => this is\n Foo",
+        "type X = (a: unknown) => asserts this is\n Foo",
+        "type X = (a: unknown) => asserts this\n is Foo",
+        "type X = () => x is\n Foo",
+        "type X = () => this is\n Foo",
+        "type X = () => asserts x\n is Foo",
+        "declare function f(): this is\n Foo",
+        "declare function f(x: unknown): asserts this\n is Foo",
+        "let a = 1, b: Foo",
+        "var a = 1, b: Foo",
+        "let a = 1, b",
+        "let a: Foo = 1, b: Bar",
+        "let a = 1, b: Foo, c: Bar",
+      ];
+      for (const body of r27BadBodies) {
+        write(
+          `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test("");\nplugins.push("typescript");`,
+        );
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(`${body}\n/[/*]/.test(s);\n${r25Tail}`);
+        expect(deriveQualityConfig(temp).activePlugins).toContain("typescript");
+      }
+      for (const fixture of [
+        'type X<T extends Function>= Function;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type X<T = Function>= Function;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+        'type Function = string;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+      ]) {
+        write(fixture);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["eslint", "typescript"]);
+      }
+      for (const fixture of [
+        'type X<T extends Function>= Function;\nconst value = Function;\nconst plugins = ["eslint"].concat(["typescript"]);\nexport default { lint: { plugins } };',
+      ]) {
+        write(fixture);
+        expect(() => deriveQualityConfig(temp)).toThrow(/dynamic, escaped|fail open/i);
+      }
       write(
         `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${Array.from(
           { length: 1000 },
