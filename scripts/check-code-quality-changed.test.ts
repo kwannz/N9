@@ -4959,6 +4959,47 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R32 adversarial generic angle prefixes on R33 fallback", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r32-adv-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const badFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test(""); plugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const prefixes = [
+        "const x = 1 as Foo<Bar>",
+        "let x = 1 as Foo<Bar>",
+        "var x = 1 as Foo<Bar>",
+        "const x = 1 satisfies Foo<Bar>",
+        "const x = foo<Bar>",
+        "const x = foo<Bar<Baz>>",
+        "const x = { a: 1 } as Foo<Bar>",
+        "const x = () => 1 as Foo<Bar>",
+        "foo as Foo<Bar>",
+        "export const x = 1 as Foo<Bar>",
+      ];
+      const bodies = prefixes.map((prefix) => `${prefix}\nlet a: string`);
+      const badLines = bodies.map(badFixture);
+      const safeLines = bodies.map(safeFixture);
+      for (const content of badLines) {
+        write(content);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+      for (const content of safeLines) {
+        write(content);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      write('export default { lint: { plugins: ["typescript"] } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {
