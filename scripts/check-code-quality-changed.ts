@@ -173,7 +173,7 @@ interface VarDeclState {
 }
 
 interface PendingFunctionBodyState {
-  readonly kind: "block" | "expression";
+  readonly kind: "block" | "functionExpression";
   readonly baseBrace: number;
   readonly baseParen: number;
   readonly baseBracket: number;
@@ -195,7 +195,7 @@ interface ImportEqualsState {
   phase: "header" | "value";
 }
 
-type BraceKind = "block" | "expression" | "type" | "jsxExpr" | "jsxTagExpr";
+type BraceKind = "block" | "expression" | "functionExpression" | "type" | "jsxExpr" | "jsxTagExpr";
 
 interface ClassifiableToken {
   readonly kind: string;
@@ -443,7 +443,8 @@ const isDeclarationContextAt = (
     if (tok.kind === "punct") {
       if (tok.value === ":") {
         const topKind = topBraceKindBeforeTokens(tokens, idx);
-        if (topKind !== undefined && topKind !== "block") return false;
+        if (topKind !== undefined && topKind !== "block" && topKind !== "functionExpression")
+          return false;
         return isCaseLabelColon(tokens, idx) || isLabelColonTokens(tokens, idx);
       }
       if (tok.value === ";" || tok.value === "{" || tok.value === "}" || tok.value === ")") {
@@ -458,7 +459,11 @@ const isDeclarationContextAt = (
       if (tok.value === "export" || tok.value === "default") return true;
       if (tok.value === "else" || tok.value === "do") return true;
       if (!atLineStart) return false;
-      return !NON_CONTINUATION_IDENTS.has(tok.value);
+      if (NON_CONTINUATION_IDENTS.has(tok.value)) {
+        const prev = tokens[idx - 1];
+        return prev?.kind === "punct" && (prev.value === "." || prev.value === "?.");
+      }
+      return true;
     }
     return atLineStart;
   }
@@ -1676,6 +1681,14 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     ) {
       boundary = true;
     }
+    if (
+      !boundary &&
+      last.kind === "punct" &&
+      last.value === "}" &&
+      last.braceKind === "functionExpression"
+    ) {
+      boundary = true;
+    }
     if (boundary) {
       pendingStatementStart = true;
       canStartRegex = true;
@@ -1688,7 +1701,9 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     if (prev === undefined) return true;
     if (prev.kind === "punct") {
       if (prev.value === ";") return true;
-      if (prev.value === "{") return prev.braceKind === "block";
+      if (prev.value === "{") {
+        return prev.braceKind === "block" || prev.braceKind === "functionExpression";
+      }
       if (prev.value === "}") {
         if (prev.braceKind === "block" || prev.braceKind === "type") return true;
       } else if (prev.value === ":") {
@@ -1771,7 +1786,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         typeAliasState.angleDepth -= 1;
       }
     }
-    if (varDeclState !== null) {
+    if (varDeclState !== null && isAtBase(varDeclState)) {
       if (
         tok.value === "<" &&
         (!varDeclState.hasInit ||
@@ -2564,7 +2579,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       canStartRegex = frame.controlKeyword !== null;
       if (frame.isFunctionParams) {
         pendingFunctionBody = {
-          kind: frame.functionIsExpression ? "expression" : "block",
+          kind: frame.functionIsExpression ? "functionExpression" : "block",
           baseBrace: braceKindStack.length,
           baseParen: parenStack.length,
           baseBracket: bracketDepth,
@@ -2632,7 +2647,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
             prev.kind === "ident"
               ? prev.value === "class" ||
                 !["extends", "implements", "new", "typeof", "keyof"].includes(prev.value)
-              : prev.kind === "punct" && [">", "]", ")", "}"].includes(prev.value);
+              : prev.kind === "punct" && [">", "]", ")", "}", "!"].includes(prev.value);
           if (prevCompleteClassHeader) {
             kind = ctx.kind === "expression" ? "expression" : "block";
             pendingClassContexts.pop();
@@ -2687,7 +2702,8 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
               ? "block"
               : prev.value === ":" &&
                   (braceKindStack.length === 0 ||
-                    braceKindStack[braceKindStack.length - 1] === "block") &&
+                    braceKindStack[braceKindStack.length - 1] === "block" ||
+                    braceKindStack[braceKindStack.length - 1] === "functionExpression") &&
                   (isCaseLabelColon(tokens, tokens.length - 1) ||
                     isLabelColonTokens(tokens, tokens.length - 1))
                 ? "block"
@@ -7548,6 +7564,7 @@ const isMemberColonInTypeContext = (
   if (openTok?.kind !== "punct") return false;
   if (openTok.value === "{") {
     if (openTok.braceKind === "expression") return false;
+    if (openTok.braceKind === "functionExpression") return true;
     if (openTok.braceKind === "type") return true;
     if (isInterfaceOrClassBodyBrace(tokens, enclosing)) return true;
     if (openTok.braceKind === "block") return true;

@@ -5000,6 +5000,72 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R34 function expression body declarations, class heritage bang, destructuring comparison, and member-keyword ASI gaps", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r34-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const badFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test(""); plugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const bodies = [
+        "const f = function () { let a: string }",
+        'const f = function () { const a: string = "x" }',
+        "const f = function () { var a: string }",
+        "const f = function () { declare const a: string }",
+        "let a = class C extends Object! {} < 2, b: Foo",
+        "class C extends Object! {}\nlet a = 1, b: Foo",
+        "let { a = 1 < 2 } = {}, b: Foo",
+        "let [a = 1 < 2] = [], b: Foo",
+        "({}).of\nclass C {}",
+        "({}).as\nfunction f() {}",
+      ];
+      const badLines = bodies.map(badFixture);
+      const safeLines = bodies.map(safeFixture);
+      for (const content of badLines) {
+        write(content);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+      for (const content of safeLines) {
+        write(content);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      const config = deriveQualityConfig(REPO_ROOT);
+      const evaluate = (lines: Array<string>) =>
+        evaluateChangedCodeQuality({
+          fileHunks: new Map([
+            [
+              "src/r34.ts",
+              [
+                {
+                  deletedLines: [],
+                  addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+                },
+              ],
+            ],
+          ]),
+          fileContents: new Map([["src/r34.ts", lines.join("\n")]]),
+          config,
+        }).violations.map((v) => `${v.line}:${v.rule}`);
+      for (const body of bodies) {
+        const baseLines = body.split("\n");
+        expect(evaluate([...baseLines, '/[/*]/.test("");', "const bad: any = 1;"])).toEqual([
+          `${baseLines.length + 2}:explicit-any`,
+        ]);
+        expect(evaluate([...baseLines, '/[/*]/.test("");', 'const ok: string = "ok";'])).toEqual(
+          [],
+        );
+      }
+      write('export default { lint: { plugins: ["typescript"] } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {
