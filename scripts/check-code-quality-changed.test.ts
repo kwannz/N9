@@ -4659,6 +4659,88 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R29 initializer generic type arguments starting with <<", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r29-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const exploitFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test("");\nplugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const bodies = [
+        "let a = Promise.resolve<Map<<T, U>(x: T) => T, string>>(new Map()), b: string",
+        "let a = Promise.resolve<Map<<T, U>(x: T) => T, string>\n>(new Map()), b: string",
+        "let a = Promise.resolve<<T, U>(x: T) => T>(new Map()), b: string",
+        "let a = Promise.resolve<<T, U>(x: T) => T\n>(new Map()), b: string",
+        "let a = 1, b = Promise.resolve<Map<<T, U>(x: T) => T, string>>(new Map()), c: string",
+        "let a = 1, b = Promise.resolve<Map<<T, U>(x: T) => T, string>\n>(new Map()), c: string",
+        "let a = 1, b = Promise.resolve<<T, U>(x: T) => T>(new Map()), c: string",
+        "let a = Promise.resolve<Map<<T, U>(x: T) => T, string>>(new Map()), b = 1, c: string",
+        "let a = Object.assign<Map<<T, U>(x: T) => T, string>, { y: string }\n>({ y: '' }), b: string",
+        "let a = a << b > c > (d), e: Foo",
+        "let a = foo() << 2, b: Foo",
+      ];
+      for (const body of bodies) {
+        write(exploitFixture(body));
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(safeFixture(body));
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("closes R28 adversarial generic initializer angle contexts", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r28-adv-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const exploitFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test("");\nplugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const bodies = [
+        "let a = <T = string, U>(x: T) => x < y, b: Foo",
+        "let a = async <T = string, U>(x: T) => x < y, b: Foo",
+        "let a = <T, U = V, W>(x: T) => x < y, b: Foo",
+        "let a = foo<<T = string>() => void, U>() < 2, b: Foo",
+        "let a = foo< <T = string>() => void, U>() < 2, b: Foo",
+        "let a = foo<new <T = string>() => void, U>() < 2, b: Foo",
+        "let a = new Map<<T = string>() => void, number>() < 2, b: Foo",
+        "let a = new Map< <T = string>() => void, number>() < 2, b: Foo",
+        "let a = foo<<T>() => void, U>() < 2, b: Foo",
+        "let a = foo< <T>() => void, U>() < 2, b: Foo",
+        "let a = foo<<T, U>(x: T) => void, V>() < 2, b: Foo",
+        "let a = new Map<<T>() => void, number>() < 2, b: Foo",
+        "let a = class C<T, U> {} < 2, b: Foo",
+        "let a = class<T, U> {} < 2, b: Foo",
+        "let a = class extends foo<A, B> {} < 2, b: Foo",
+        "let a = class C<T, U> implements I<X> {} < 2, b: Foo",
+        "let a = class extends foo<A, B> {} < 2, b",
+        "let a = (x: T): Foo<A, B> => x < y, b: Foo",
+        "let a = async (x: T): Foo<A, B> => x < y, b: Foo",
+        "let a = function (): Foo<A, B> { return 1; } < 2, b: Foo",
+        "let a = function* <T, U>() {} < 2, b: Foo",
+        "let a = function*<T, U>() {} < 2, b: Foo",
+        "let a = async function* <T, U>() {} < 2, b: Foo",
+      ];
+      for (const body of bodies) {
+        write(exploitFixture(body));
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(safeFixture(body));
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {

@@ -1089,6 +1089,7 @@ const GENERIC_TYPE_ARGUMENT_TRAILING_WORDS = new Set([
   "extends",
   "is",
   "of",
+  "implements",
 ]);
 
 const GENERIC_TYPE_ARGUMENT_TRAILING_CHARS = new Set([
@@ -1102,6 +1103,7 @@ const GENERIC_TYPE_ARGUMENT_TRAILING_CHARS = new Set([
   ")",
   "]",
   "}",
+  "{",
   ":",
   "<",
   ">",
@@ -1117,9 +1119,8 @@ const GENERIC_TYPE_ARGUMENT_TRAILING_CHARS = new Set([
   "`",
 ]);
 
-const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolean => {
+const isGenericFunctionTypeStartAt = (source: string, anglePos: number): boolean => {
   if (source[anglePos] !== "<") return false;
-  if (source[anglePos + 1] === "<" || source[anglePos + 1] === "=") return false;
   let angleDepth = 1;
   let parenDepth = 0;
   let bracketDepth = 0;
@@ -1152,7 +1153,10 @@ const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolea
       k += 2;
       continue;
     }
-    if (ch === "=") return false;
+    if (ch === "=") {
+      k += 1;
+      continue;
+    }
     if (ch === "(") {
       parenDepth += 1;
       k += 1;
@@ -1192,8 +1196,122 @@ const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolea
       continue;
     }
     if (ch === "<") {
-      if (next === "<" || next === "=") return false;
       angleDepth += 1;
+      k += 1;
+      continue;
+    }
+    if (ch === ">") {
+      if (next === "=") return false;
+      angleDepth -= 1;
+      if (angleDepth === 0) {
+        const openParen = skipJsTriviaAt(source, k + 1);
+        return source[openParen] === "(" && sourceParenGroupFollowedByArrow(source, openParen);
+      }
+      k += 1;
+      continue;
+    }
+    if (isIdentStart(charAtCodePoint(source, k))) {
+      k += charAtCodePoint(source, k).length;
+      while (k < source.length) {
+        const cp = charAtCodePoint(source, k);
+        if (!isIdentPart(cp)) break;
+        k += cp.length;
+      }
+      continue;
+    }
+    k += 1;
+  }
+  return false;
+};
+
+const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolean => {
+  if (source[anglePos] !== "<") return false;
+  if (source[anglePos + 1] === "=") return false;
+  if (source[anglePos + 1] === "<" && !isGenericFunctionTypeStartAt(source, anglePos + 1)) {
+    return false;
+  }
+  let angleDepth = 1;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let k = anglePos + 1;
+  const angleOpeners: Array<number> = [anglePos];
+  while (k < source.length) {
+    const ch = source[k]!;
+    const next = source[k + 1];
+    if (ch === "'" || ch === '"') {
+      k = skipSimpleQuotedAt(source, k);
+      continue;
+    }
+    if (ch === "`") {
+      k = skipTemplateLiteralSource(source, k, false);
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      k += 2;
+      while (k < source.length && !isLineTerminator(source[k]!)) k += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      k += 2;
+      while (k < source.length && !(source[k] === "*" && source[k + 1] === "/")) k += 1;
+      k = Math.min(source.length, k + 2);
+      continue;
+    }
+    if (ch === "/") return false;
+    if (ch === "=" && next === ">") {
+      k += 2;
+      continue;
+    }
+    if (ch === "=") {
+      const opener = angleOpeners[angleOpeners.length - 1];
+      if (opener === undefined || !isGenericFunctionTypeStartAt(source, opener)) return false;
+      k += 1;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      k += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth === 0) return false;
+      parenDepth -= 1;
+      k += 1;
+      continue;
+    }
+    if (ch === "[") {
+      bracketDepth += 1;
+      k += 1;
+      continue;
+    }
+    if (ch === "]") {
+      if (bracketDepth === 0) return false;
+      bracketDepth -= 1;
+      k += 1;
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      k += 1;
+      continue;
+    }
+    if (ch === "}") {
+      if (braceDepth === 0) return false;
+      braceDepth -= 1;
+      k += 1;
+      continue;
+    }
+    if (ch === ";") {
+      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) return false;
+      k += 1;
+      continue;
+    }
+    if (ch === "<") {
+      if (next === "=") return false;
+      if (next === "<" && !isGenericFunctionTypeStartAt(source, k + 1)) return false;
+      angleDepth += 1;
+      angleOpeners.push(k);
       k += 1;
       continue;
     }
@@ -1205,7 +1323,9 @@ const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolea
         if (after >= source.length) return true;
         const afterChar = source[after]!;
         if (GENERIC_TYPE_ARGUMENT_TRAILING_CHARS.has(afterChar)) return true;
-        if (afterChar === "=" && source[after + 1] === "=") return true;
+        if (afterChar === "=" && (source[after + 1] === "=" || source[after + 1] === ">")) {
+          return true;
+        }
         if (isIdentStart(charAtCodePoint(source, after))) {
           let w = after + charAtCodePoint(source, after).length;
           while (w < source.length) {
@@ -1217,6 +1337,7 @@ const isGenericTypeArgumentsStartAt = (source: string, anglePos: number): boolea
         }
         return false;
       }
+      angleOpeners.pop();
       k += 1;
       continue;
     }
@@ -1550,7 +1671,7 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
     }
     if (
       previousToken?.kind === "punct" &&
-      [")", "]", ">", "?.", "!"].includes(previousToken.value)
+      [")", "]", ">", "?.", "!", "*"].includes(previousToken.value)
     ) {
       return isGenericTypeArgumentsStartAt(content, i);
     }
@@ -1579,7 +1700,12 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       }
     }
     if (varDeclState !== null) {
-      if (tok.value === "<" && (!varDeclState.hasInit || isInitializerGenericAngleOpener(tok))) {
+      if (
+        tok.value === "<" &&
+        (!varDeclState.hasInit ||
+          varDeclState.angleDepth > 0 ||
+          isInitializerGenericAngleOpener(tok))
+      ) {
         varDeclState.angleDepth += 1;
       } else if ((tok.value === ">" || tok.value === ">=") && varDeclState.angleDepth > 0) {
         varDeclState.angleDepth -= 1;
