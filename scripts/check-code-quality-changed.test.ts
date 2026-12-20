@@ -4741,6 +4741,53 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R30 generic class and function expression type parameter defaults", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r30-config-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const exploitFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test("");\nplugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const bodies = [
+        "let a = class C<T = string, U> {} < 2, b: Foo",
+        "let a = class C<T = string> {} < 2, b: Foo",
+        "let a = class<T = string, U> {} < 2, b: Foo",
+        "let a = class C<T = string, U> extends Base {} < 2, b: Foo",
+        "let a = class C<T = string, U> implements Base {} < 2, b: Foo",
+        "let a = class C<T = string, U> extends foo<A, B> {} < 2, b: Foo",
+        "let a = class C<T = Map<string, number>, U> {} < 2, b: Foo",
+        "let a = class C<T = string, U> /* comment */ {} < 2, b: Foo",
+        "let a = class C<T = string, U> { x = 1, y = 2 } < 2, b: Foo",
+        "let a = class C<\n  T = string,\n  U\n> {} < 2, b: Foo",
+        "let a = function <T = string, U>() {} < 2, b: Foo",
+        "let a = function foo<T = string, U>() {} < 2, b: Foo",
+        "let a = function* <T = string, U>() {} < 2, b: Foo",
+        "let a = function*<T = string, U>() {} < 2, b: Foo",
+        "let a = async function <T = string, U>() {} < 2, b: Foo",
+        "let a = async function* <T>() {} < 2, b: Foo",
+        "let a = async function* <T = string, U>(): Generator<Foo> {} < 2, b: Foo",
+        "let a = async function* <T = string, U>()\n{} < 2, b: Foo",
+        "let a = function* <T = () => void, U>() {} < 2, b: Foo",
+        "let a = function* <T = string, U>(): { value: T } {} < 2, b: Foo",
+        "let x = 1, a = class C<T = string, U> {} < 2, b: Foo",
+        "let x = 1, a = function* <T = string, U>() {} < 2, b: Foo",
+        "let a = class C<T = string, U> {} < 2, b = 1, c: Foo",
+      ];
+      for (const body of bodies) {
+        write(exploitFixture(body));
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(safeFixture(body));
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {

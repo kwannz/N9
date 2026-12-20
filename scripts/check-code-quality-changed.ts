@@ -773,7 +773,11 @@ const skipBalancedBracesSource = (text: string, openBraceIdx: number, isTsx = fa
   return k + 1;
 };
 
-const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): boolean => {
+const sourceParenGroupFollowedByArrow = (
+  source: string,
+  openParenIdx: number,
+  allowBlockBody = false,
+): boolean => {
   if (source[openParenIdx] !== "(") return false;
   let depth = 1;
   let k = openParenIdx + 1;
@@ -828,6 +832,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
   if (depth > 0) return false;
   const afterParens = skipJsTriviaAt(source, k + 1);
   if (source[afterParens] === "=" && source[afterParens + 1] === ">") return true;
+  if (allowBlockBody && source[afterParens] === "{") return true;
   if (source[afterParens] !== ":") return false;
   let parenDepth = 0;
   let bracketDepth = 0;
@@ -860,6 +865,7 @@ const sourceParenGroupFollowedByArrow = (source: string, openParenIdx: number): 
     if (ch === "<" && source[t + 1] === "/") return false;
     if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
       if (ch === "=" && source[t + 1] === ">") return true;
+      if (allowBlockBody && ch === "{") return true;
       if (ch === ";") return false;
     }
     if (ch === "(") parenDepth += 1;
@@ -1204,8 +1210,22 @@ const isGenericFunctionTypeStartAt = (source: string, anglePos: number): boolean
       if (next === "=") return false;
       angleDepth -= 1;
       if (angleDepth === 0) {
-        const openParen = skipJsTriviaAt(source, k + 1);
-        return source[openParen] === "(" && sourceParenGroupFollowedByArrow(source, openParen);
+        const after = skipJsTriviaAt(source, k + 1);
+        if (source[after] === "{") return true;
+        if (source[after] === "(") {
+          return sourceParenGroupFollowedByArrow(source, after, true);
+        }
+        if (isIdentStart(charAtCodePoint(source, after))) {
+          let w = after + charAtCodePoint(source, after).length;
+          while (w < source.length) {
+            const cp = charAtCodePoint(source, w);
+            if (!isIdentPart(cp)) break;
+            w += cp.length;
+          }
+          const word = source.slice(after, w);
+          if (word === "extends" || word === "implements") return true;
+        }
+        return false;
       }
       k += 1;
       continue;
