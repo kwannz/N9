@@ -1,7 +1,14 @@
+// 职责：守护服务端远推更新状态机、策略限制、环境变量优先级、R2 回退与预检回滚行为。
+// 边界：本地临时目录与 mock HttpClient/launcher；不访问公网或真实 N9 用户数据。
+// 不变量：N9_RELEASE_BASE_URL 优先于 N9CODE_RELEASE_BASE_URL 且非受信 fail-closed；默认仅在非安全错误时回退 GitHub。
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ServerSelfUpdateError, type ManagedPolicyDocument } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import {
+  DEFAULT_MIRROR_RELEASE_FEED_URL,
+  DEFAULT_RELEASE_FEED_URL,
+} from "@n9tools/shared/cliRelease";
 import { N9_HOSTED_SERVICES_ENABLED, N9_SELF_UPDATE_ENABLED } from "@n9tools/shared/personalBuild";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -205,7 +212,8 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           .update({ targetVersion: "1.1.0" })
           .pipe(Effect.flip, Effect.forkScoped);
         yield* Deferred.await(downloadFailed);
-        // A 5xx is retried after 2, 4, then 8 seconds before the update gives up.
+        // A 5xx is retried after 2, 4, then 8 seconds per default candidate (R2, then GitHub).
+        yield* TestClock.adjust("14 seconds");
         yield* TestClock.adjust("14 seconds");
         const error = yield* Fiber.join(failing);
         expect(error.reason).toBe(
@@ -326,6 +334,103 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect(order).toEqual([]);
       expect(requested).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "prefers N9_RELEASE_BASE_URL over N9CODE_RELEASE_BASE_URL and fails closed when untrusted",
+    () =>
+      Effect.gen(function* () {
+        const overridden = yield* makeHarness({
+          env: {
+            N9_RELEASE_BASE_URL: "http://127.0.0.1:4200/preferred",
+            N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/legacy",
+          },
+        });
+        expect((yield* overridden.selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe(
+          "launcher-id",
+        );
+        expect(overridden.urls.length).toBeGreaterThan(0);
+        for (const url of overridden.urls) {
+          expect(url).toMatch(/^http:\/\/127\.0\.0\.1:4200\/preferred\/v1\.1\.0\//);
+        }
+
+        const requested: string[] = [];
+        const rejected = yield* makeHarness({
+          env: {
+            N9_RELEASE_BASE_URL: "https://evil.example/n9",
+            N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/legacy",
+          },
+          httpClient: HttpClient.make((request) => {
+            requested.push(request.url);
+            return Effect.die("untrusted N9_RELEASE_BASE_URL must not be requested");
+          }),
+        });
+        const error = yield* rejected.selfUpdate
+          .update({ targetVersion: "1.1.0" })
+          .pipe(Effect.flip);
+        expect(error.reason).toBe("The configured update feed URL is not a trusted HTTPS source.");
+        expect(requested).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "uses R2 mirror first by default and falls back to GitHub only on non-security errors",
+    () =>
+      Effect.gen(function* () {
+        const mirrorOrigin = new URL(DEFAULT_MIRROR_RELEASE_FEED_URL).origin;
+        const githubOrigin = new URL(DEFAULT_RELEASE_FEED_URL).origin;
+
+        const r2Ok = yield* makeHarness({});
+        expect((yield* r2Ok.selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe(
+          "launcher-id",
+        );
+        expect(r2Ok.urls).toEqual([
+          `${DEFAULT_MIRROR_RELEASE_FEED_URL}/v1.1.0/SHA256SUMS`,
+          `${DEFAULT_MIRROR_RELEASE_FEED_URL}/v1.1.0/n9-1.1.0-linux-x64.tar.gz`,
+        ]);
+
+        const fallbackOrder: string[] = [];
+        const fallbackUrls: string[] = [];
+        const r2Missing = yield* makeHarness({
+          httpClient: releaseHttpClient(fallbackOrder, fallbackUrls).pipe(
+            HttpClient.transform((response, request) =>
+              new URL(request.url).origin === mirrorOrigin
+                ? Effect.succeed(
+                    HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
+                  )
+                : response,
+            ),
+          ),
+        });
+        expect((yield* r2Missing.selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe(
+          "launcher-id",
+        );
+        expect(fallbackUrls.filter((url) => new URL(url).origin === githubOrigin)).toEqual([
+          `${DEFAULT_RELEASE_FEED_URL}/download/v1.1.0/SHA256SUMS`,
+          `${DEFAULT_RELEASE_FEED_URL}/download/v1.1.0/n9-1.1.0-linux-x64.tar.gz`,
+        ]);
+
+        const hijackUrls: string[] = [];
+        const hijacked = yield* makeHarness({
+          httpClient: HttpClient.make((request) => {
+            hijackUrls.push(request.url);
+            const response = HttpClientResponse.fromWeb(
+              request,
+              new Response("moved", { status: 200 }),
+            );
+            return Effect.succeed(
+              Object.create(response, {
+                url: { value: "https://evil.example/v1.1.0/SHA256SUMS" },
+              }) as HttpClientResponse.HttpClientResponse,
+            );
+          }),
+        });
+        const hijackError = yield* hijacked.selfUpdate
+          .update({ targetVersion: "1.1.0" })
+          .pipe(Effect.flip);
+        expect(hijackError.reason).toContain("untrusted redirect");
+        expect(hijackUrls.every((url) => new URL(url).origin === mirrorOrigin)).toBe(true);
+      }),
   );
 
   it.effect("fails closed when a feed response redirects to an untrusted origin", () =>

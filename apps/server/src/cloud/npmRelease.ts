@@ -1,18 +1,16 @@
-// 职责：仅从受信 Generic HTTPS Feed 的 latest-release.json 解析最新版本与迁移号。
-// 边界：可选读取管理员 ManagedPolicy 镜像；输出保持 ServerNpmRelease 契约不变，不触碰公网 npm 或本机 npm CLI。
-// 不变量：Feed URL 必须通过受信校验，响应重定向不得跨域；404 返回 null，非受信/非法/篡改均 fail-closed。
+// 职责：仅从受信 Generic HTTPS Feed 的 latest-release.json 解析最新版本与迁移号（默认 R2 优先、回退 GitHub Releases）。
+// 边界：可选读取管理员 ManagedPolicy 镜像与 N9_RELEASE_BASE_URL/N9CODE_RELEASE_BASE_URL；保持 ServerNpmRelease 契约不变。
+// 不变量：显式 Feed 校验与跨域重定向一律 fail-closed；默认模式仅在 404/通道不匹配/不可用/超时时回退候选源。
 import {
   ServerNpmReleaseError,
   ServerNpmReleaseInput,
   type ServerNpmRelease,
 } from "@n9tools/contracts";
 import {
-  CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
   isSameReleaseFeedOrigin,
   latestReleaseManifestUrl,
   parseLatestReleaseMetadata,
-  resolveServerReleaseFeed,
 } from "@n9tools/shared/cliRelease";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
@@ -26,6 +24,7 @@ import { HttpClient } from "effect/http";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror } from "../policy/managedUpdates.ts";
+import { resolveEnvReleaseBaseUrl, resolveServerReleaseFeedCandidates } from "./pinnedRuntime.ts";
 
 const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
 const isServerNpmReleaseError = Schema.is(ServerNpmReleaseError);
@@ -44,49 +43,66 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const environment = yield* HostProcess.Environment;
   const policy = Option.getOrUndefined(yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy));
   const mirror = managedUpdateMirror(policy?.document);
-  const feed = resolveServerReleaseFeed({
+  const feed = resolveServerReleaseFeedCandidates({
     policyFeedUrl: mirror?.feedUrl,
-    envFeedUrl: environment[CLI_RELEASE_BASE_URL_ENV],
+    envFeedUrl: resolveEnvReleaseBaseUrl(environment),
   });
 
-  const lookupFeed = Effect.fn("NpmRelease.lookupFeed")(function* (
+  type FeedLookupOutcome =
+    | { readonly kind: "found"; readonly release: ServerNpmRelease }
+    | { readonly kind: "not-found" | "mismatch" }
+    | { readonly kind: "untrusted-redirect" | "error"; readonly error: ServerNpmReleaseError };
+
+  const lookupSingleFeed = Effect.fn("NpmRelease.lookupSingleFeed")(function* (
+    feedUrl: string,
     spec: string,
-  ): Effect.fn.Return<ServerNpmRelease | null, ServerNpmReleaseError> {
-    if (!feed.ok) return yield* new ServerNpmReleaseError({ reason: feed.reason });
-    const url = latestReleaseManifestUrl(feed.url);
+  ): Effect.fn.Return<FeedLookupOutcome> {
+    const url = latestReleaseManifestUrl(feedUrl);
     return yield* Effect.gen(function* () {
       const response = yield* http.get(url);
       const finalUrl = response.url;
-      if (finalUrl !== "" && !isSameReleaseFeedOrigin(finalUrl, feed.url)) {
-        return yield* new ServerNpmReleaseError({
-          reason: "The update feed redirected to an untrusted host.",
-        });
+      if (finalUrl !== "" && !isSameReleaseFeedOrigin(finalUrl, feedUrl)) {
+        return {
+          kind: "untrusted-redirect",
+          error: new ServerNpmReleaseError({
+            reason: "The update feed redirected to an untrusted host.",
+          }),
+        } satisfies FeedLookupOutcome;
       }
-      if (response.status === 404) return null;
+      if (response.status === 404) return { kind: "not-found" } satisfies FeedLookupOutcome;
       if (response.status < 200 || response.status >= 300) {
-        return yield* new ServerNpmReleaseError({
-          reason: `The update feed returned HTTP ${response.status}.`,
-        });
+        return {
+          kind: "error",
+          error: new ServerNpmReleaseError({
+            reason: `The update feed returned HTTP ${response.status}.`,
+          }),
+        } satisfies FeedLookupOutcome;
       }
       const text = yield* response.text;
       const metadata = parseLatestReleaseMetadata(text);
       if (metadata === undefined) {
-        return yield* new ServerNpmReleaseError({
-          reason: "The update feed returned invalid release metadata.",
-        });
+        return {
+          kind: "error",
+          error: new ServerNpmReleaseError({
+            reason: "The update feed returned invalid release metadata.",
+          }),
+        } satisfies FeedLookupOutcome;
       }
       const matches =
         spec === "latest" ||
         (spec === "nightly"
           ? cliReleaseChannelOf(metadata.version) === "nightly"
           : metadata.version === spec);
-      if (!matches) return null;
+      if (!matches) return { kind: "mismatch" } satisfies FeedLookupOutcome;
       return {
-        version: metadata.version,
-        ...(metadata.databaseMigration === undefined
-          ? {}
-          : { databaseMigration: metadata.databaseMigration }),
-      } satisfies ServerNpmRelease;
+        kind: "found",
+        release: {
+          version: metadata.version,
+          ...(metadata.databaseMigration === undefined
+            ? {}
+            : { databaseMigration: metadata.databaseMigration }),
+        } satisfies ServerNpmRelease,
+      } satisfies FeedLookupOutcome;
     }).pipe(
       Effect.timeoutOrElse({
         duration: Duration.seconds(15),
@@ -97,14 +113,33 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
             }),
           ),
       }),
-      Effect.mapError((cause) =>
-        isServerNpmReleaseError(cause)
-          ? cause
-          : new ServerNpmReleaseError({
-              reason: "The update feed could not be reached.",
-            }),
+      Effect.catch((cause) =>
+        Effect.succeed<FeedLookupOutcome>({
+          kind: "error",
+          error: isServerNpmReleaseError(cause)
+            ? cause
+            : new ServerNpmReleaseError({
+                reason: "The update feed could not be reached.",
+              }),
+        }),
       ),
     );
+  });
+
+  const lookupFeed = Effect.fn("NpmRelease.lookupFeed")(function* (
+    spec: string,
+  ): Effect.fn.Return<ServerNpmRelease | null, ServerNpmReleaseError> {
+    if (!feed.ok) return yield* new ServerNpmReleaseError({ reason: feed.reason });
+    let lastOutcome: FeedLookupOutcome = { kind: "not-found" };
+    for (const feedUrl of feed.urls) {
+      const outcome = yield* lookupSingleFeed(feedUrl, spec);
+      if (outcome.kind === "found") return outcome.release;
+      if (outcome.kind === "untrusted-redirect") return yield* outcome.error;
+      lastOutcome = outcome;
+      if (outcome.kind === "error" && !feed.isDefault) return yield* outcome.error;
+    }
+    if (lastOutcome.kind === "error") return yield* lastOutcome.error;
+    return null;
   });
 
   const cache = yield* Cache.make({
