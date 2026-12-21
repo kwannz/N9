@@ -1,11 +1,13 @@
 // 职责：设备设置页里的 agent computer use 开关，以及每个环境自身的可用性、权限状态与重置入口。
 // 边界：环境级设置，不提供项目覆盖；状态与授权窗口都属于服务端所在机器，不是当前客户端。
-// 不变量：状态只在挂载、窗口重新获得焦点和授权/重置/手动刷新后读取，不轮询；没有写权限时不显示授权与重置按钮。
+// 不变量：不带 computerUse 能力的旧服务端会丢掉这个设置，只能显示为不支持，不能读取状态或参与开关取值；
+// 状态只在挂载、窗口重新获得焦点和授权/重置/手动刷新后读取，不轮询；没有写权限时不显示授权与重置按钮。
 import { useAtomValue } from "@effect/atom-react";
 import {
   describeComputerUseOpenResult,
   describeComputerUseReset,
   describeComputerUseSetup,
+  supportsComputerUse,
 } from "@n9tools/client-runtime/state/server";
 import {
   type ComputerUsePermissionId,
@@ -22,20 +24,33 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { ScopedSwitch } from "./ScopedSwitch";
+import { scopedSettingsAreMixed } from "./scopedSettings";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { useUpdateScopedSettings } from "./useScopedSettings";
 
 export function ComputerUseSettings() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { connectedEnvironments } = useSettingsScope();
-  const enabled = useScopedSettings((settings) => settings.enableAgentComputerUse);
+  const { connectedEnvironments, targets } = useSettingsScope();
   const updateSettings = useUpdateScopedSettings();
-  const enabledEnvironments = connectedEnvironments.filter(
+  const supportedEnvironments = connectedEnvironments.filter(
+    ({ serverConfig }) => serverConfig !== null && supportsComputerUse(serverConfig),
+  );
+  const unsupported =
+    connectedEnvironments.length > 0 && supportedEnvironments.length === 0
+      ? gt`This environment does not support this setting. Update N9 on it.`
+      : undefined;
+  const supportedIds = new Set(supportedEnvironments.map(({ environmentId }) => environmentId));
+  const supportedTargets = targets.filter(({ environmentId }) => supportedIds.has(environmentId));
+  const mixed = scopedSettingsAreMixed(supportedTargets, ["enableAgentComputerUse"]);
+  const enabled =
+    unsupported === undefined &&
+    (supportedTargets[0]?.settings ?? DEFAULT_SERVER_SETTINGS).enableAgentComputerUse;
+  const enabledEnvironments = supportedEnvironments.filter(
     (environment) => environment.serverConfig?.settings.enableAgentComputerUse === true,
   );
 
@@ -45,9 +60,13 @@ export function ComputerUseSettings() {
         {...searchableSetting("agent-computer-use")}
         serverScoped
         settingKeys={["enableAgentComputerUse"]}
+        mixed={mixed}
+        managed={unsupported}
         description={gt`Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.`}
         status={
-          enabledEnvironments.length === 0 ? null : (
+          enabledEnvironments.length === 0 ? (
+            unsupported
+          ) : (
             <div className="space-y-2">
               {enabledEnvironments.map(({ environmentId, label }) => (
                 <ComputerUseStatusLine
@@ -73,10 +92,10 @@ export function ComputerUseSettings() {
           ) : null
         }
         control={
-          <ScopedSwitch
-            settingKeys={["enableAgentComputerUse"]}
+          <Switch
+            mixed={mixed}
             aria-label={gt`Agent computer use`}
-            checked={enabled}
+            checked={!mixed && enabled}
             onCheckedChange={(checked) => updateSettings({ enableAgentComputerUse: checked })}
           />
         }

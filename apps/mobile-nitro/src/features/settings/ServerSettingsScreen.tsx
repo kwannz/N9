@@ -1,4 +1,5 @@
 import { managedTelemetryDenial } from "@n9tools/client-runtime/contract-labels";
+import { supportsComputerUse } from "@n9tools/client-runtime/state/server";
 import { supportsSharedSettingsSync } from "@n9tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
@@ -559,6 +560,9 @@ export function ServerSettingsScreen() {
 
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
+  const computerUseTargets = displayTargets.filter((target) =>
+    supportsComputerUse(target.environment.serverConfig),
+  );
   const isMixed = (key: keyof ServerSettings) =>
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
@@ -637,7 +641,13 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string, denial?: string) => {
+  const toggle = (
+    key: BooleanSettingKey,
+    title: string,
+    description: string,
+    denial?: string,
+    valueTargets = displayTargets,
+  ) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
@@ -648,7 +658,7 @@ export function ServerSettingsScreen() {
       <ToggleRow
         title={title}
         description={denial ?? lockedReason ?? envOnlyNote}
-        value={denial === undefined ? uniform(key) : false}
+        value={denial === undefined ? uniformMobileSetting(valueTargets, key) : false}
         disabled={disabledFor(key) || denial !== undefined}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
@@ -726,10 +736,14 @@ export function ServerSettingsScreen() {
                     "Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
                   ),
                 ),
+                computerUseTargets.length === 0
+                  ? m(msg("This environment does not support this setting. Update N9 on it."))
+                  : undefined,
+                computerUseTargets,
               )}
               {projectSelected
                 ? null
-                : targets
+                : computerUseTargets
                     .filter((target) => target.settings.enableAgentComputerUse)
                     .map((target) => (
                       <ComputerUseStatusRows

@@ -158,9 +158,14 @@ function environment(environmentId: string, label: string) {
         ...DEFAULT_SERVER_SETTINGS,
         defaultAutoPull: false,
         sidebarAutoSettleOnMerge: false,
+        enableAgentComputerUse: true as boolean,
       },
       environment: {
-        capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
+        capabilities: {
+          projectSettingsOverrides: true,
+          threadAutoSettlement: true,
+          computerUse: true,
+        },
       },
     },
   };
@@ -204,6 +209,31 @@ describe("SettingsServerControlsRouteScreen", () => {
         patch: { branchNamingMode: "custom", branchNameInstructions: "Use issue IDs." },
       },
     });
+  });
+
+  it("shows computer use as off and locked only where no selected server supports it", () => {
+    let mount = 0;
+    const computerUse = () => {
+      act(() => root.render(<SettingsThreadsRouteScreen key={(mount += 1)} />));
+      const row = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+        (button) => button.textContent === "Agent computer use",
+      )!;
+      return { checked: row.getAttribute("aria-checked"), disabled: row.disabled };
+    };
+    // Settings from a server without the key decode as on.
+    const older = environment("older", "Older");
+    older.serverConfig.environment.capabilities.computerUse = false;
+    older.serverConfig.settings.enableAgentComputerUse = true;
+    const current = environment("current", "Current");
+
+    mocks.targets = [older];
+    expect(computerUse()).toEqual({ checked: "false", disabled: true });
+
+    mocks.targets = [older, current];
+    expect(computerUse()).toEqual({ checked: "true", disabled: false });
+
+    current.serverConfig.settings.enableAgentComputerUse = false;
+    expect(computerUse()).toEqual({ checked: "false", disabled: false });
   });
 
   it("disables auto-settle when a selected environment cannot save settings", () => {
