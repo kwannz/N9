@@ -130,6 +130,8 @@ export const TimelineRowActivityCtx = createContext<TimelineRowActivityState>(nu
 export interface WorkGroupViewState {
   scrollPositions: Map<string, WorkGroupScrollAnchor>;
   expandedEntries: Set<string>;
+  /** 推理链默认展开；仅记录用户手动收起的条目，避免虚拟列表滚动后重新弹开。 */
+  collapsedEntries?: Set<string>;
 }
 
 /** One image the group's agent viewed; `item` is null until its URL resolves. */
