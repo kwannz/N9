@@ -7,6 +7,7 @@ import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@n9tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { desktopIpcErrorText } from "../../lib/desktopIpcError";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import {
   isLoopbackHostname,
@@ -301,12 +302,7 @@ export function formatDesktopSshConnectionError(
   const fallback = resolve(msg("Failed to connect SSH host."));
   const rawMessage =
     error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : fallback;
-  const withoutIpcPrefix = rawMessage.replace(
-    /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
-    "",
-  );
-  const withoutTaggedErrorPrefix = withoutIpcPrefix.replace(/^Ssh[A-Za-z]+Error:\s*/u, "");
-  return withoutTaggedErrorPrefix.trim() || fallback;
+  return desktopIpcErrorText(rawMessage) || fallback;
 }
 
 export function sortDesktopPairingLinks(links: ReadonlyArray<ServerPairingLinkRecord>) {

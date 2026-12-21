@@ -1474,6 +1474,7 @@ function OpenCommandPaletteDialog(props: {
           type: "error",
           title: gt`Could not connect to ${{ host: choice.label }}`,
           description: formatDesktopSshConnectionError(error),
+          data: { fullDescription: true },
         }),
       );
     setSshConnectingKey(choice.key);

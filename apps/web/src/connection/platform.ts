@@ -55,6 +55,7 @@ import {
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { desktopIpcErrorText } from "../lib/desktopIpcError";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { acknowledgeRpcRequest, trackRpcRequestSent } from "../rpc/requestLatencyState";
@@ -188,7 +189,7 @@ export function currentClientMetadata() {
 }
 
 function sshPreparationError(cause: unknown) {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = desktopIpcErrorText(cause instanceof Error ? cause.message : String(cause));
   if (message.toLowerCase().includes("cancel")) {
     return new ConnectionBlockedError({
       reason: "authentication",

@@ -250,6 +250,12 @@ describe("desktop SSH pairing", () => {
     Effect.gen(function* () {
       expect(yield* failPairing(APP_VERSION, PAIRING_500)).toBeInstanceOf(ConnectionTransientError);
       expect(
+        (yield* failPairing(
+          APP_VERSION,
+          "Error invoking remote method 'desktop:bootstrap-ssh-bearer-session': SshLaunchError: N9 could not be installed.",
+        )).detail,
+      ).toBe("Could not prepare the SSH environment: N9 could not be installed.");
+      expect(
         yield* failPairing(
           "0.0.46-nightly.20261004.2652",
           "SSH remote API request failed during bootstrap-bearer-session.",

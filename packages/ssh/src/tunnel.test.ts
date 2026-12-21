@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the generated runner in a real shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -12,6 +13,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as NetService from "@n9tools/shared/Net";
 import * as Clock from "effect/Clock";
+import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,6 +24,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -1529,6 +1532,337 @@ const canBind = (port) =>
       assert.isFalse(isAlive(olderPid));
       assert.equal(yield* readServerVersion, "0.1.6");
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  // A release feed, a remote home, and an ssh that runs remote commands in a local shell. The
+  // remote's curl and this machine's download are told apart by user agent.
+  const prepareInstall = (options: {
+    readonly remote: "serves" | "stalls" | "refuses";
+    readonly desktop?: "refuses" | "corrupts" | "drops-once";
+    readonly password?: string;
+    readonly cutUploadAt?: number;
+  }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-archive-install-" });
+      const [home, bin, cacheDir] = [`${root}/home`, `${root}/bin`, `${root}/cache`];
+      const stem = "n9-1.2.3-linux-x64";
+      for (const directory of [home, bin, `${root}/${stem}`]) yield* fs.makeDirectory(directory);
+      const executable = (path: string, body: string) =>
+        fs
+          .writeFileString(path, `#!/bin/sh\n${body}\n`)
+          .pipe(Effect.andThen(fs.chmod(path, 0o755)));
+      yield* executable(`${bin}/uname`, 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');
+      // curl keeps the last value of a repeated option, so the stall is noticed in a second.
+      yield* executable(`${bin}/curl`, 'exec /usr/bin/curl "$@" --speed-time 1');
+      yield* executable(`${bin}/bash`, 'exec /bin/bash --noprofile "$@"');
+      yield* fs.writeFileString(`${root}/fake-n9.cjs`, FAKE_N9);
+      yield* executable(
+        `${root}/${stem}/n9`,
+        `exec '${process.execPath}' '${root}/fake-n9.cjs' 1.2.3 "$@"`,
+      );
+      NodeChildProcess.execFileSync("tar", ["-czf", `${root}/${stem}.tar.gz`, "-C", root, stem]);
+      const archive = NodeFS.readFileSync(`${root}/${stem}.tar.gz`);
+      const sha256 = yield* (yield* Digest.Digest).digestHex(Digest.sha256, archive);
+
+      const desktopRequests: string[] = [];
+      let dropped = false;
+      const server = NodeHttp.createServer((request, response) => {
+        const file = request.url?.split("/").at(-1) ?? "";
+        const body = file === "SHA256SUMS" ? Buffer.from(`${sha256}  ${stem}.tar.gz\n`) : archive;
+        if (request.headers["user-agent"]?.startsWith("curl/")) {
+          if (options.remote === "refuses") return void request.socket.destroy();
+          response.setHeader("content-length", body.length);
+          if (options.remote === "serves") return void response.end(body);
+          return void response.write(body.subarray(0, 1));
+        }
+        desktopRequests.push(`${file} ${request.headers.range ?? "whole"}`);
+        if (options.desktop === "refuses") return void response.writeHead(404).end();
+        if (file === "SHA256SUMS") return void response.end(body);
+        if (options.desktop === "corrupts") {
+          return void response.end(Buffer.alloc(archive.length));
+        }
+        if (options.desktop === "drops-once" && !dropped) {
+          dropped = true;
+          response.setHeader("content-length", body.length);
+          return void response.write(body.subarray(0, 100), () => request.socket.destroy());
+        }
+        const start = Number(/^bytes=(\d+)-$/u.exec(request.headers.range ?? "")?.[1] ?? 0);
+        if (start > 0) {
+          response.writeHead(206, {
+            "content-range": `bytes ${start}-${body.length - 1}/${body.length}`,
+          });
+        }
+        response.end(body.subarray(start));
+      });
+      yield* Effect.acquireRelease(
+        Effect.callback<void>((resume) => {
+          server.listen(0, "127.0.0.1", () => resume(Effect.void));
+        }),
+        () =>
+          Effect.sync(() => {
+            server.closeAllConnections();
+            server.close();
+          }),
+      );
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const runner = {
+        archiveVersion: "1.2.3",
+        archiveCacheDir: cacheDir,
+        releaseBaseUrl: `http://127.0.0.1:${port}/n9`,
+      };
+
+      // A remote server outlives the ssh that launched it, so its process group ends with the test.
+      const testScope = yield* Scope.Scope;
+      const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+      let uploads = 0;
+      const ssh = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (command._tag !== "StandardCommand") return yield* Effect.die("unexpected pipeline");
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          const authenticated =
+            options.password === undefined ||
+            command.options.env?.N9_SSH_AUTH_SECRET === options.password;
+          if (!authenticated) {
+            return yield* real.spawn(
+              ChildProcess.make("sh", [
+                "-c",
+                "echo 'devbox: Permission denied (publickey,password).' >&2; exit 255",
+              ]),
+            );
+          }
+          const forward = args[args.indexOf("-L") + 1]?.split(":") ?? [];
+          if (args.includes("-N")) {
+            return yield* real.spawn(
+              ChildProcess.make(process.execPath, [
+                "-e",
+                "const net=require('node:net');const [l,r]=process.argv.slice(1).map(Number);net.createServer((s)=>{const c=net.connect(r,'127.0.0.1');s.pipe(c).pipe(s);s.on('error',()=>c.destroy());c.on('error',()=>s.destroy())}).listen(l,'127.0.0.1')",
+                forward[0] ?? "",
+                forward.at(-1) ?? "",
+              ]),
+            );
+          }
+          const remoteCommand = args.slice(args.indexOf("--") + 2).join(" ");
+          const uploading = remoteCommand.includes("/runtime/uploads");
+          if (uploading) uploads += 1;
+          const stdin = command.options.stdin;
+          const input =
+            typeof stdin === "object" && "stream" in stdin && Stream.isStream(stdin.stream)
+              ? stdin.stream
+              : Stream.empty;
+          const cutAt = options.cutUploadAt;
+          return yield* real
+            .spawn(
+              ChildProcess.make("/bin/sh", ["-c", remoteCommand], {
+                env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: `${bin}/bash` },
+                stdin: {
+                  stream:
+                    uploading && cutAt !== undefined
+                      ? input.pipe(
+                          Stream.take(1),
+                          Stream.map((chunk) => chunk.subarray(0, cutAt)),
+                        )
+                      : input,
+                  endOnDone: true,
+                },
+              }),
+            )
+            .pipe(Effect.provideService(Scope.Scope, testScope));
+        }),
+      );
+      let prompts = 0;
+      const prompt = SshAuth.SshPasswordPrompt.of({
+        isAvailable: true,
+        request: () =>
+          Effect.sync(() => {
+            prompts += 1;
+            return options.password ?? null;
+          }),
+      });
+      const manager = yield* SshTunnel.SshEnvironmentManager.pipe(
+        Effect.provide(
+          yield* Layer.build(
+            SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(runner) }),
+          ),
+        ),
+      );
+      const connect = (alias: string) =>
+        Effect.gen(function* () {
+          const target = { alias, hostname: alias, username: null, port: null };
+          const stateDir = `${home}/.n9/ssh-launch/${yield* remoteStateKey(target)}`;
+          yield* fs.makeDirectory(stateDir, { recursive: true });
+          yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
+          return yield* manager.ensureEnvironment(target);
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, ssh),
+          Effect.provideService(SshAuth.SshPasswordPrompt, prompt),
+        );
+      const list = (path: string) => (NodeFS.existsSync(path) ? NodeFS.readdirSync(path) : []);
+      return {
+        connect,
+        home,
+        desktopRequests,
+        uploads: () => uploads,
+        prompts: () => prompts,
+        installed: () => NodeFS.existsSync(`${home}/.n9/runtime/versions/1.2.3/.install-complete`),
+        // Everything an install may leave behind besides the runtime itself.
+        leftovers: () => [
+          ...list(`${home}/.n9/runtime/uploads`),
+          ...list(`${home}/.n9/runtime/versions`).filter((name) => name !== "1.2.3"),
+        ],
+        cached: () => list(cacheDir),
+      };
+    });
+
+  const layerInstall = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    NetService.layer,
+    FetchHttpClient.layer,
+  );
+
+  it.live.skipIf(windowsHost)("a host that can download the release installs it by itself", () =>
+    Effect.gen(function* () {
+      const install = yield* prepareInstall({ remote: "serves" });
+      yield* install.connect("devbox");
+      assert.isTrue(install.installed());
+      assert.deepEqual(install.desktopRequests, []);
+      assert.equal(install.uploads(), 0);
+      assert.deepEqual(install.leftovers(), []);
+    }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "a host whose download stalls gets the archive from this machine with one password",
+    () =>
+      Effect.gen(function* () {
+        const install = yield* prepareInstall({
+          remote: "stalls",
+          desktop: "drops-once",
+          password: "hunter2",
+        });
+        yield* install.connect("devbox");
+        assert.isTrue(install.installed());
+        assert.equal(install.prompts(), 1);
+        assert.deepEqual(install.desktopRequests, [
+          "SHA256SUMS whole",
+          "n9-1.2.3-linux-x64.tar.gz whole",
+          "n9-1.2.3-linux-x64.tar.gz bytes=100-",
+        ]);
+        assert.deepEqual(install.leftovers(), []);
+        assert.deepEqual(install.cached(), ["n9-1.2.3-linux-x64.tar.gz"]);
+      }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+  );
+
+  it.live.skipIf(windowsHost)("two connections installing at once share one archive", () =>
+    Effect.gen(function* () {
+      const install = yield* prepareInstall({ remote: "refuses" });
+      yield* Effect.all([install.connect("devbox"), install.connect("devbox-alias")], {
+        concurrency: "unbounded",
+      });
+      assert.isTrue(install.installed());
+      assert.equal(
+        install.desktopRequests.filter((entry) => entry.startsWith("n9-1.2.3")).length,
+        1,
+      );
+      assert.deepEqual(install.leftovers(), []);
+    }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+  );
+
+  for (const { name, options, message, uploads } of [
+    {
+      name: "neither side can download the release",
+      options: { remote: "refuses", desktop: "refuses" },
+      message: "Neither devbox nor this computer could download it from http://127.0.0.1:",
+      uploads: 0,
+    },
+    {
+      name: "the archive this machine downloaded fails its checksum",
+      options: { remote: "refuses", desktop: "corrupts" },
+      message: "does not match its published checksum",
+      uploads: 0,
+    },
+    {
+      name: "the upload is cut short",
+      options: { remote: "refuses", cutUploadAt: 100 },
+      message: "copying it there from this computer failed",
+      uploads: 1,
+    },
+  ] as const) {
+    it.live.skipIf(windowsHost)(`installs nothing and says why when ${name}`, () =>
+      Effect.gen(function* () {
+        const install = yield* prepareInstall(options);
+        const error = yield* install.connect("devbox").pipe(Effect.flip);
+        assert.include(error.message, "N9 1.2.3 could not be installed on devbox.");
+        assert.include(error.message, message);
+        assert.notInclude(error.message, "n9-archive-download-failed");
+        assert.isFalse(install.installed());
+        assert.equal(install.uploads(), uploads);
+        assert.deepEqual(install.leftovers(), []);
+        assert.isTrue(uploads > 0 || install.cached().length === 0);
+      }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+    );
+  }
+
+  it.effect.skipIf(windowsHost)(
+    "installs an uploaded archive only when its bytes match the digest",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-upload-digest-" });
+        const stem = "n9-1.2.3-linux-x64";
+        const bin = NodePath.join(root, "bin");
+        const uploads = NodePath.join(root, ".n9/runtime/uploads");
+        for (const directory of [bin, uploads, NodePath.join(root, stem)]) {
+          NodeFS.mkdirSync(directory, { recursive: true });
+        }
+        const executable = (path: string, body: string) =>
+          NodeFS.writeFileSync(NodePath.join(root, path), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+        executable("bin/uname", 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');
+        executable(`${stem}/n9`, "echo installed");
+        executable("run-n9.sh", SshTunnel.buildRemoteN9RunnerScript({ archiveVersion: "1.2.3" }));
+        const tarball = NodePath.join(root, "archive.tar.gz");
+        NodeChildProcess.execFileSync("tar", ["-czf", tarball, "-C", root, stem]);
+        const archive = NodeFS.readFileSync(tarball);
+        const sha256 = yield* (yield* Digest.Digest).digestHex(Digest.sha256, archive);
+        const versions = NodePath.join(root, ".n9/runtime/versions");
+        const run = (bytes: Uint8Array) => {
+          NodeFS.rmSync(versions, { recursive: true, force: true });
+          NodeFS.writeFileSync(NodePath.join(uploads, "upload-1"), bytes);
+          const result = NodeChildProcess.spawnSync("sh", [NodePath.join(root, "run-n9.sh")], {
+            encoding: "utf8",
+            env: {
+              HOME: root,
+              PATH: `${bin}:/usr/bin:/bin`,
+              N9_UPLOADED_ARCHIVE: "upload-1",
+              N9_UPLOADED_ARCHIVE_SHA256: sha256,
+            },
+          });
+          assert.deepEqual(NodeFS.readdirSync(uploads), []);
+          return result;
+        };
+        assert.equal(run(archive).stdout, "installed\n");
+        fc.assert(
+          fc.property(
+            fc.oneof(
+              fc.nat(archive.length - 1).map((length) => archive.subarray(0, length)),
+              fc.nat(archive.length - 1).map((index) => {
+                const flipped = Uint8Array.from(archive);
+                flipped[index] = (flipped[index] ?? 0) ^ 1;
+                return flipped;
+              }),
+            ),
+            (bytes) => {
+              const result = run(bytes);
+              assert.notEqual(result.status, 0);
+              assert.include(result.stderr, "Checksum mismatch");
+              assert.deepEqual(NodeFS.readdirSync(versions), []);
+            },
+          ),
+          { numRuns: 15 },
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
   );
 });
 
