@@ -159,6 +159,8 @@ import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
+import * as FirstRunAgents from "./provider/FirstRunAgents.ts";
+import * as ManagedCliDirectory from "./provider/ManagedCliDirectory.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
@@ -831,6 +833,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
+  FirstRunAgents.layer.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,
   NoexpAccount.layerModelRefresh,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
@@ -1101,6 +1104,10 @@ const layerMakeServer = Layer.unwrap(
     // Before fixPath: its login shell probe inherits PATH.
     yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
     yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
+    yield* ManagedCliDirectory.prepare({
+      baseDir: config.baseDir,
+      resourcesPath: (process as { readonly resourcesPath?: string }).resourcesPath,
+    });
 
     const layerHttpListening = Layer.effectDiscard(
       Effect.gen(function* () {

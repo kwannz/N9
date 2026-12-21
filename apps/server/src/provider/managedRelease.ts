@@ -26,3 +26,23 @@ export function selectManagedRelease<Release extends { readonly version: string 
   }
   return selected;
 }
+
+/** Whether `tar -tzf` and `tar -tvzf` output lists links, devices, or paths outside the archive. */
+export function hasUnsafeTarEntries(names: string, details: string): boolean {
+  const entries = names.trim().split(/\r?\n/u);
+  const types = details.trim().split(/\r?\n/u);
+  return (
+    entries.length > 10000 ||
+    entries.length !== types.length ||
+    types.some((line) => !["-", "d"].includes(line[0] ?? "")) ||
+    entries.some((entry) => {
+      const parts = entry.replace(/\/$/u, "").split("/");
+      return (
+        !entry ||
+        entry.includes("\\") ||
+        entry.startsWith("/") ||
+        parts.some((part) => part === ".." || part === "." || part === "" || part.includes(":"))
+      );
+    })
+  );
+}

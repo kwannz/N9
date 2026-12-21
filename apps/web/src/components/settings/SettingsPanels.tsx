@@ -670,6 +670,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.enableProviderUpdateChecks !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks
       ? [gt`Provider update checks`]
       : []),
+    ...(settings.installAgentsOnFirstRun !== DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun
+      ? [gt`Install agents on first run`]
+      : []),
     ...(settings.continueThreadsAfterServerUpdate !==
     DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
       ? [gt`Continue threads after restarts`]
@@ -809,6 +812,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
+      installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
@@ -2631,6 +2635,35 @@ export function MaintenanceSettingsPanel() {
                 updateSettings({ enableProviderUpdateChecks: Boolean(checked) })
               }
               aria-label={gt`Check provider versions`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["installAgentsOnFirstRun"]}
+          {...setting("install-agents-on-first-run")}
+          description={gt`The desktop app installs Claude Code and Codex on its own computer the first time it runs, when they are missing. It never installs one again after you remove it.`}
+          resetAction={
+            settings.installAgentsOnFirstRun !==
+            DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset installing agents on first run to default`}
+                onClick={() =>
+                  updateSettings({
+                    installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["installAgentsOnFirstRun"]}
+              checked={settings.installAgentsOnFirstRun}
+              onCheckedChange={(checked) =>
+                updateSettings({ installAgentsOnFirstRun: Boolean(checked) })
+              }
+              aria-label={gt`Install agents on first run`}
             />
           }
         />
