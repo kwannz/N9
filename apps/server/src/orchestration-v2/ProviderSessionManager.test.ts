@@ -1727,7 +1727,7 @@ it.effect(
         const resolved = yield* registry.resolve(token!);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+          new Set(["orchestration", "worktree", "computer", "pull-requests", "issues"]),
         );
 
         yield* manager.close(providerSessionId);
@@ -2191,7 +2191,7 @@ it.effect.each(["missing", "file"] as const)(
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("ProviderSessionManagerV2 grants computer tools only where the user turned them on", () =>
+it.effect("ProviderSessionManagerV2 withholds computer tools where the user turned them off", () =>
   Effect.gen(function* () {
     const granted = Effect.fn("granted")(function* (
       input: Partial<Parameters<typeof runBrowserAccessScenario>[0]>,
@@ -2209,7 +2209,8 @@ it.effect("ProviderSessionManagerV2 grants computer tools only where the user tu
 
     assert.isTrue(yield* granted(on));
     assert.isTrue(yield* granted({ ...on, linkOrigin: { ...link, adopted: true } }));
-    assert.isFalse(yield* granted({}), "off by default");
+    assert.isTrue(yield* granted({}), "on by default");
+    assert.isFalse(yield* granted({ enableAgentComputerUse: false }), "turned off");
     assert.isFalse(yield* granted({ ...on, linkOrigin: link }), "a linked environment's thread");
     assert.isFalse(yield* granted({ ...on, settingsUnreadable: true }), "unreadable settings");
   }),

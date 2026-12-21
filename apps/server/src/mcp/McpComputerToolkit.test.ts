@@ -141,8 +141,9 @@ const makeComputerLayer = (desktop: Desktop) => {
     });
   const provider: ComputerProvider = {
     platform: "darwin",
-    permissions: Effect.succeed([]),
+    permissions: Effect.succeed({ permissions: [] }),
     openPermissions: () => Effect.die("not used"),
+    resetPermissions: Effect.die("not used"),
     capabilities: Effect.succeed(capabilities),
     listApps: Effect.suspend(() =>
       answer("listApps", { app: "" }, () => ({
