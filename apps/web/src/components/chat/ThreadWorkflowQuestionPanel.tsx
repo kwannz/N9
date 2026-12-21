@@ -20,6 +20,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { WorkflowChoiceButtons } from "../workflows/WorkflowChoiceButtons";
 
 export function ThreadWorkflowQuestionPanel({
   environmentId,
@@ -149,30 +150,21 @@ function ThreadWorkflowQuestionCard({
         )}
       </div>
       {view.body === null ? null : (
-        <div className="max-h-72 overflow-y-auto rounded-lg border border-border/60 bg-background/40 px-3 py-2">
+        <div className="max-h-[min(--spacing(72),25dvh)] overflow-y-auto rounded-lg border border-border/60 bg-background/40 px-3 py-2">
           <ChatMarkdown text={view.body} cwd={undefined} className="text-sm" />
         </div>
       )}
-      <div className="flex flex-wrap items-start gap-2">
-        {view.choices.map((choice, index) => (
-          <div key={choice.value} className="flex flex-col items-start gap-1">
-            <Button
-              size="sm"
-              variant={index === 0 ? "default" : "outline"}
-              disabled={busy || !canAnswer}
-              onClick={() => choose(choice)}
-            >
-              {choice.value}
-            </Button>
-            {choice.description === null ? null : (
-              <span className="max-w-60 text-xs text-muted-foreground">{choice.description}</span>
-            )}
-          </div>
-        ))}
+      {/* Body and choices scroll apart, so long ones never push the reason or the composer away. */}
+      <div className="max-h-[min(--spacing(72),25dvh)] overflow-y-auto overscroll-contain p-px">
+        <WorkflowChoiceButtons
+          choices={view.choices}
+          disabled={busy || !canAnswer}
+          onChoose={choose}
+        />
       </div>
       {reasonChoice === null ? null : (
         <div className="flex flex-col gap-1.5 rounded-lg border border-border/60 p-2">
-          <span className="text-xs font-medium">
+          <span className="max-h-12 overflow-y-auto text-xs font-medium wrap-anywhere">
             <T>
               Reason for <Var>{reasonChoice.value}</Var>
             </T>
