@@ -18,9 +18,9 @@ const MODIFIERS = new Set([
 ]);
 
 const HOTKEY_HINT =
-  "Hotkey requires a modifier and one key, e.g. CmdOrCtrl+A. Use press-key for a single key.";
+  "hotkey requires a modifier and one key, e.g. CmdOrCtrl+A. Use press_key for a single key.";
 const PRESS_KEY_HINT =
-  "Press-key accepts one key only, e.g. Return, Escape, Tab, or +. Use hotkey for modifier combinations.";
+  "press_key accepts one key only, e.g. Return, Escape, Tab, or +. Use hotkey for modifier combinations.";
 const CLICK_MODIFIERS_HINT =
   "Click modifiers accept modifier keys only, e.g. CmdOrCtrl or CmdOrCtrl+Shift.";
 

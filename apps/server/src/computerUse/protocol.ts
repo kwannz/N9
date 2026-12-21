@@ -274,6 +274,13 @@ export interface ComputerActionParams extends Omit<ComputerObserveParams, "rootE
   readonly value?: string;
 }
 
+export interface OpenPermissionsOptions {
+  /** Opens nothing when the named permission is already granted. */
+  readonly skipGranted?: boolean | undefined;
+  /** The app's UI language, for the text of the setup window. */
+  readonly locale?: string | undefined;
+}
+
 export interface ComputerProvider {
   readonly platform: "darwin" | "linux" | "win32";
   readonly capabilities: Effect.Effect<ComputerProviderCapabilities, ComputerUseError>;
@@ -286,7 +293,7 @@ export interface ComputerProvider {
   >;
   readonly openPermissions: (
     id: ComputerUsePermissionId | undefined,
-    options?: { readonly skipGranted?: boolean },
+    options?: OpenPermissionsOptions,
   ) => Effect.Effect<ComputerUseOpenPermissionsResult, ComputerUseError>;
   /** Clears this app's OS grants so they can be given again. */
   readonly resetPermissions: Effect.Effect<void, ComputerUseError>;

@@ -1,6 +1,7 @@
 // 职责：记住每个窗口最近一次快照的元素，让后续动作把元素序号解析回控件身份。
 // 边界：内存缓存，由 DesktopScriptProvider 独占；不保存截图数据。
-// 不变量：最多 32 份、最长 2 分钟；明确指定窗口的查询绝不退回到同应用的其他窗口。
+// 不变量：最多 32 份、最长 2 分钟；明确指定窗口的查询绝不退回到同应用的其他窗口；
+//         各会话的快照互不可见，因为元素序号只对读过那份快照的会话有意义。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import type { BridgeElement, BridgeSnapshot } from "./bridgeProtocol.ts";
 
@@ -16,18 +17,24 @@ export interface CachedSnapshot extends BridgeSnapshot {
 }
 
 export interface WindowTarget {
+  readonly session?: string | undefined;
   readonly windowId?: number | null | undefined;
   readonly windowIndex?: number | null | undefined;
 }
 
+const inSession = ({ session }: WindowTarget, keys: ReadonlyArray<string>) => {
+  const namespace = session === undefined ? "default" : `session:${session}`;
+  return keys.map((key) => `${namespace}\u0000${key}`);
+};
+
 function windowKeys(refs: ReadonlyArray<string>, target: WindowTarget): string[] {
   const { windowId, windowIndex } = target;
-  return [
+  return inSession(target, [
     ...(windowId == null
       ? []
       : [`#window-id:${windowId}`, ...refs.map((ref) => `${ref}#window:${windowId}`)]),
     ...(windowIndex == null ? [] : refs.map((ref) => `${ref}#window-index:${windowIndex}`)),
-  ];
+  ]);
 }
 
 function appRefs(query: string, snapshot: BridgeSnapshot | null): string[] {
@@ -53,8 +60,9 @@ export class SnapshotStore {
     const cached = { ...snapshot, screenshotBase64: null };
     const refs = appRefs(query, snapshot);
     const keys = [
-      ...refs,
+      ...inSession(target, refs),
       ...windowKeys(refs, {
+        session: target.session,
         windowId: snapshot.windowId,
         windowIndex: target.windowIndex ?? snapshot.windowIndex,
       }),
@@ -68,7 +76,7 @@ export class SnapshotStore {
     this.prune(nowMs);
     const refs = [app.toLowerCase()];
     const targeted = target.windowId != null || target.windowIndex != null;
-    for (const key of targeted ? windowKeys(refs, target) : refs) {
+    for (const key of targeted ? windowKeys(refs, target) : inSession(target, refs)) {
       const cached = this.byKey.get(key);
       if (cached) return cached;
     }

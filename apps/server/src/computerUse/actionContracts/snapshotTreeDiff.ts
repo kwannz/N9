@@ -194,7 +194,7 @@ export class TreeBaselines {
 
   #prune(nowMs: number): void {
     for (const [key, entry] of this.#entries) {
-      if (this.#entries.size >= MAX_BASELINES || entry.createdAtMs < nowMs - MAX_BASELINE_AGE_MS) {
+      if (this.#entries.size > MAX_BASELINES || entry.createdAtMs < nowMs - MAX_BASELINE_AGE_MS) {
         this.#entries.delete(key);
       }
     }

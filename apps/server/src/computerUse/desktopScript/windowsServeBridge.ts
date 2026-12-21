@@ -1,10 +1,12 @@
 // 职责：按需启动一个常驻 PowerShell 助手（runtime.ps1 -Serve），以逐行 JSON 串行收发操作。
 // 边界：只负责进程、排队与超时；错误码由 bridgeErrors 映射，请求内容由 provider 组装。
-// 不变量：同一时刻只有一个请求；助手宣告 ready 之后失败的请求绝不重放；超时、中断、乱序都会终止助手；助手随 scope 结束。
+// 不变量：同一时刻只有一个请求；助手宣告 ready 之后失败的请求绝不重放；超时、乱序或动作被中断都会终止助手，
+//         被中断的只读请求则照常读完；助手随 scope 结束，但只结束它自己，不波及它替用户打开的应用。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import { ComputerUseError } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -28,6 +30,12 @@ const IDLE_SHUTDOWN_MS = 120_000;
 const MAX_STARTS = 2;
 const STDERR_TAIL_CHARS = 1_000;
 const NEWLINE = 0x0a;
+const OBSERVATIONS: ReadonlySet<string> = new Set([
+  "handshake",
+  "list_apps",
+  "list_windows",
+  "get_app_state",
+]);
 
 /** RemoteSigned avoids an unneeded Bypass; a start the policy blocks is retried once with Bypass. */
 type ExecutionPolicy = "RemoteSigned" | "Bypass";
@@ -35,6 +43,18 @@ type ExecutionPolicy = "RemoteSigned" | "Bypass";
 // PowerShell localizes and wraps its messages, so match stable identifiers. The word boundary keeps
 // UnauthorizedAccessException, an ordinary file error, out.
 const POLICY_BLOCKED = /\bUnauthorizedAccess\b|\bSecurityError\b|about_Execution_Policies/;
+
+/**
+ * On Windows the spawner's own release runs `taskkill /T`, which would also force-close the apps
+ * launch_app started for the user, unsaved work included. It skips a helper that has already exited.
+ */
+const endHelperOnly = Effect.fn("DesktopScript.endHelper")(function* (
+  child: ChildProcessSpawner.ChildProcessHandle,
+) {
+  if (!(yield* child.isRunning)) return;
+  yield* Effect.sync(() => process.kill(child.pid, "SIGKILL"));
+  yield* child.exitCode;
+});
 
 /** The helper ended; `detail` is its exit and the end of its stderr. */
 class HelperGone extends Schema.TaggedError<HelperGone>()("HelperGone", {
@@ -95,6 +115,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
         ),
       )
       .pipe(
+        Effect.tap((child) => Effect.addFinalizer(() => Effect.ignoreCause(endHelperOnly(child)))),
         Scope.provide(helperScope),
         Effect.onError(() => Scope.close(helperScope, Exit.void)),
         Effect.mapError(
@@ -239,7 +260,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
     }
   });
 
-  return Effect.fn("DesktopScript.windowsRequest")(function* (request: BridgeRequest) {
+  const run = Effect.fnUntraced(function* (request: BridgeRequest, onSent: () => void) {
     let state: "waiting" | "sent" | "expired" = "waiting";
     // Waiting has its own limit, so a started operation keeps its full time.
     const expiry = Effect.sleep(REQUEST_TIMEOUT_MS).pipe(
@@ -259,6 +280,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
         // An expired request must never deliver input after its caller was told it failed.
         if (state === "expired") return Effect.never;
         state = "sent";
+        onSent();
         return send(request);
       }).pipe(
         Effect.ensuring(
@@ -270,6 +292,29 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
       ),
     );
     return yield* Effect.raceFirst(work, expiry);
+  });
+
+  return Effect.fn("DesktopScript.windowsRequest")(function* (request: BridgeRequest) {
+    // Restoring a window changes the desktop, so that read is stopped like an action.
+    if (!OBSERVATIONS.has(request.tool) || request.restoreWindow === true) {
+      return yield* run(request, () => {});
+    }
+    // A caller with a short deadline would otherwise kill a helper that is still compiling, every time.
+    let sent = false;
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.flatMap(
+        Effect.forkIn(
+          run(request, () => {
+            sent = true;
+          }),
+          scope,
+        ),
+        (reading) =>
+          restore(Fiber.join(reading)).pipe(
+            Effect.onInterrupt(() => (sent ? Effect.void : Fiber.interrupt(reading))),
+          ),
+      ),
+    );
   });
 });
 

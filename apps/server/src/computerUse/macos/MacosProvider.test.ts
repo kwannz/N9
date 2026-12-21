@@ -135,13 +135,15 @@ const setup = Effect.fn("test.setup")(function* (
   options: {
     readonly listens?: (generation: number) => boolean;
     readonly protocolVersion?: number;
-    readonly permissionStatus?: object;
+    readonly permissionStatus?: () => object;
   } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const helpers = yield* Queue.unbounded<FakeHelper>();
   const commands: Array<ReadonlyArray<string>> = [];
+  /** The arguments of each setup window that was opened. */
+  const windows = yield* Queue.unbounded<ReadonlyArray<string>>();
   // The peer listens on loopback, so these tests also run where unix sockets cannot be bound.
   const ports = new Map<string, number>();
   let generation = 0;
@@ -160,9 +162,10 @@ const setup = Effect.fn("test.setup")(function* (
       );
     }
     commands.push([path.basename(command.command), ...args]);
+    if (command.command === "/usr/bin/open") Queue.offerUnsafe(windows, args.slice(3));
     const exitCode = Deferred.makeUnsafe<ChildProcessSpawner.ExitCode>();
     Deferred.doneUnsafe(exitCode, Effect.succeed(ChildProcessSpawner.ExitCode(0)));
-    return Effect.succeed(handle(exitCode, JSON.stringify(options.permissionStatus ?? {})));
+    return Effect.succeed(handle(exitCode, JSON.stringify(options.permissionStatus?.() ?? {})));
   });
 
   const appPath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-helper-app-" });
@@ -190,6 +193,7 @@ const setup = Effect.fn("test.setup")(function* (
     provider,
     helpers,
     commands,
+    windows,
     appPath,
     stopServer: Scope.close(providerScope, Exit.void),
   };
@@ -340,7 +344,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("MacosProvider"
   it.effect("opens the setup window for a missing permission, but not behind the lock screen", () =>
     Effect.gen(function* () {
       const missing = yield* setup({
-        permissionStatus: { accessibility: "granted", screenshots: "not-granted" },
+        permissionStatus: () => ({ accessibility: "granted", screenshots: "not-granted" }),
       });
       expect(yield* missing.provider.permissions).toEqual({
         permissions: [
@@ -369,29 +373,122 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("MacosProvider"
         "screenshots",
       ]);
 
+      let isLocked = true;
       const locked = yield* setup({
-        permissionStatus: {
+        permissionStatus: () => ({
           accessibility: "not-granted",
           screenshots: "not-granted",
-          sessionLocked: true,
-        },
+          sessionLocked: isLocked,
+        }),
       });
-      expect(yield* locked.provider.permissions).toMatchObject({ sessionLocked: true });
       expect(yield* Effect.flip(locked.provider.openPermissions(undefined))).toMatchObject({
         code: "screen_locked",
       });
       expect(locked.commands).toEqual([["n9-computer-use-macos", "--permission-status"]]);
+
+      // The next try must see the unlocked screen, not the answer from before.
+      isLocked = false;
+      const retry = yield* Effect.forkChild(locked.provider.openPermissions(undefined));
+      yield* TestClock.adjust("5 seconds");
+      expect(yield* Fiber.join(retry)).toMatchObject({ launchedHelper: true });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("opens one setup window per 5 seconds, newest request last, none after a reset", () =>
+    Effect.gen(function* () {
+      const { provider, windows } = yield* setup({
+        permissionStatus: () => ({ accessibility: "not-granted", screenshots: "not-granted" }),
+      });
+      expect(yield* provider.openPermissions("screenshots")).not.toHaveProperty("launchQueued");
+      expect(yield* Queue.take(windows)).toEqual(["--permission", "screenshots"]);
+      expect(yield* provider.openPermissions(undefined)).toMatchObject({ launchQueued: true });
+      expect(yield* provider.openPermissions("accessibility", { locale: "zh-Hans" })).toMatchObject(
+        { launchQueued: true, launchedHelper: true, openedSettings: false },
+      );
+      expect(yield* Queue.size(windows)).toBe(0);
+      yield* TestClock.adjust("5 seconds");
+      expect(yield* Queue.take(windows)).toEqual([
+        "--permission",
+        "accessibility",
+        "--locale",
+        "zh-Hans",
+      ]);
+
+      // A reset cancels a queued window, and a request still waiting for a status read.
+      expect(yield* provider.openPermissions(undefined)).toMatchObject({ launchQueued: true });
+      yield* provider.resetPermissions;
+      const waiting = yield* Effect.forkChild(
+        Effect.flip(provider.openPermissions("screenshots")),
+        { startImmediately: true },
+      );
+      yield* provider.resetPermissions;
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* Fiber.join(waiting)).message).toContain("reset");
+      const afterReset = yield* Effect.forkChild(provider.openPermissions("accessibility"));
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(afterReset);
+      expect(yield* Queue.takeAll(windows)).toEqual([["--permission", "accessibility"]]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("shows a new grant on the next read and replaces the helper that was refused it", () =>
+    Effect.gen(function* () {
+      let screenshots = "not-granted";
+      const harness = yield* setup({
+        permissionStatus: () => ({ accessibility: "granted", screenshots }),
+      });
+      const { provider, helpers } = harness;
+      yield* provider.permissions;
+      const call = yield* Effect.forkScoped(provider.listApps);
+      const helper = yield* Queue.take(helpers);
+      const request = yield* Queue.take(helper.requests);
+
+      screenshots = "granted";
+      const read = yield* Effect.forkChild(provider.permissions);
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* Fiber.join(read)).permissions.every(({ granted }) => granted)).toBe(true);
+
+      // The request that was already running still gets its answer.
+      expect(Deferred.isDoneUnsafe(helper.stopped)).toBe(false);
+      helper.reply(request, { apps: [] });
+      yield* Fiber.join(call);
+      yield* Deferred.await(helper.stopped);
+      yield* expectNextCallToUseANewHelper(harness);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("stops a helper that goes unused for 2 minutes, but not while a request runs", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      const first = yield* Effect.forkScoped(harness.provider.listApps);
+      const helper = yield* Queue.take(harness.helpers);
+      helper.reply(yield* Queue.take(helper.requests), { apps: [] });
+      yield* Fiber.join(first);
+
+      yield* TestClock.adjust("90 seconds");
+      const second = yield* Effect.forkScoped(harness.provider.listApps);
+      const request = yield* Queue.take(helper.requests);
+      yield* TestClock.adjust("50 seconds");
+      expect(Deferred.isDoneUnsafe(helper.stopped)).toBe(false);
+      helper.reply(request, { apps: [] });
+      yield* Fiber.join(second);
+
+      yield* TestClock.adjust("2 minutes");
+      yield* Deferred.await(helper.stopped);
+      yield* expectNextCallToUseANewHelper(harness);
     }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("reads permissions afresh after clearing both grants", () =>
     Effect.gen(function* () {
       const { provider, commands } = yield* setup({
-        permissionStatus: { accessibility: "granted", screenshots: "granted" },
+        permissionStatus: () => ({ accessibility: "granted", screenshots: "granted" }),
       });
       yield* provider.permissions;
       yield* provider.resetPermissions;
-      yield* provider.permissions;
+      const afterReset = yield* Effect.forkChild(provider.permissions);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(afterReset);
       const bundleId = "com.n9tools.n9.computer-use";
       expect(commands.filter(([command]) => command !== "pkill")).toEqual([
         ["n9-computer-use-macos", "--permission-status"],
