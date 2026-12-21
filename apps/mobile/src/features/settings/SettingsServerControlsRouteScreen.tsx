@@ -25,6 +25,7 @@ import {
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
+import { ComputerUseStatusRows } from "./components/ComputerUseStatusRows";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -410,6 +411,31 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     disabled={disabledFor("enableAgentBrowserAccess")}
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
+                </SettingsSection>
+                <SettingsSection title={gt`Computer use`}>
+                  <SettingsSwitchRow
+                    icon="desktopcomputer"
+                    label={gt`Agent computer use`}
+                    subtitle={managedSubtitle(
+                      "enableAgentComputerUse",
+                      projectSelected
+                        ? gt`Environment-wide setting. Select All projects to change it.`
+                        : gt`Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.`,
+                    )}
+                    value={uniform("enableAgentComputerUse")}
+                    disabled={disabledFor("enableAgentComputerUse")}
+                    onValueChange={(value) => write({ enableAgentComputerUse: value })}
+                  />
+                  {projectSelected
+                    ? null
+                    : targets
+                        .filter((target) => target.settings.enableAgentComputerUse)
+                        .map((target) => (
+                          <ComputerUseStatusRows
+                            key={target.environment.environmentId}
+                            environment={target.environment}
+                          />
+                        ))}
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
               </>

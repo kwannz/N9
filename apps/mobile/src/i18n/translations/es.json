@@ -903,6 +903,7 @@
   "131302c65dab486f": "Configurar relé (administrador)",
   "132cfb95901ed257": "No se pudo transcribir esta grabación.",
   "133051b985374ef8": ["A- ", ["size"], " pt"],
+  "1332fee8284ae46e": ["No disponible en este ordenador: ", ["reason"]],
   "133d7c7d7e275e56": "Editar título",
   "134dda79db45a126": "Copiar ID",
   "136e886dfbe5951a": "La grabadora de voz no está lista. Inténtalo de nuevo.",
@@ -2017,6 +2018,7 @@
     " usan tu propio inicio de sesión y su límite de frecuencia más bajo."
   ],
   "270bc6ec122a3a2f": "Redirección esperando a que el agente la lea cuando termine el comando en ejecución",
+  "270e60affdab27ad": "Permitir Grabación de pantalla",
   "271334d88b8554f9": "Falló la actualización del servidor.",
   "2722434ea4c58f16": "No se pudo reintentar la clonación",
   "272eb179bb3070e5": "La fototeca no está disponible en este momento.",
@@ -2162,6 +2164,7 @@
   "2a69e5a7c987613a": "Uso del ordenador",
   "2a81ada236077479": "¿Mover este hilo a otra máquina?",
   "2a91e070e09c10f2": "Commit, ramas, repositorios",
+  "2a928b64d3d05b7f": "macOS debe autorizar N9 Computer Use antes de que los agentes puedan usarlo.",
   "2a97245638df3df5": [
     [
       "status",
@@ -4380,6 +4383,7 @@
   "52b4d993806cfd39": ["Este navegador no puede decodificar ", ["codec"], "."],
   "52b7ac343f4aa5c7": "No se pudo cerrar la terminal",
   "52bae2226f9ab016": "Eliminar",
+  "52cefd6165c9f2bc": "Permitir Accesibilidad",
   "52d8225fa570dd7e": "Misma altura",
   "52dc93a40982a2a0": "No se pudo actualizar el hilo",
   "52df2c66071357de": "Filtrar hilos por proyecto",
@@ -4569,6 +4573,7 @@
     ]
   ],
   "5711fad64864f5bd": "La URL actual deja de funcionar de inmediato.",
+  "571eabcdf99a5224": "La pantalla está bloqueada. Desbloquea el ordenador para comprobar sus permisos.",
   "571efb12978c1c17": ["Contexto compactado tras ", ["age"], " de inactividad"],
   "573cc24c455d486e": [
     "La configuración en segundo plano aún se está ejecutando: ",
@@ -5004,6 +5009,7 @@
   "607d719bf7cd6933": ["Activar ", ["environment"]],
   "60886391b6fa0380": "La clave de esta solicitud no coincide. Recházala.",
   "6096ce8e94e7c6e8": "Termina de iniciar sesión o de crear tu cuenta en el navegador y vuelve aquí. Comprueba que la página muestra este código.",
+  "60a690ee828033a7": "Listo para usar.",
   "60b223a4ed49fb07": "La clave de este equipo cambió. Actualiza y vuelve a comparar el código.",
   "60b8d194a07ffea3": "Quitar",
   "60ba55c0bc79472b": "pendiente",
@@ -7426,6 +7432,7 @@
   "88971f868295f5c1": ["N9 en ", ["host"], " estaba demasiado ocupado para responder."],
   "889c1c181dfc6e00": "Nueva incidencia local",
   "88a050751d858e0e": "Comando ejecutado",
+  "88bdb5c5a3a39ae5": "No se pudo abrir la ventana de permisos",
   "88bfd515a4849e8f": "No se pudo eliminar el hilo.",
   "88cabe9d3d76aa3c": [["name"], " (al resolver)"],
   "88cacc5c1b6fb239": [
@@ -7971,6 +7978,7 @@
   "8ee0c7ef7b01eb58": ["Mostrar ", ["count"], " omitidos"],
   "8ee720af9d54a762": "Vista previa no disponible",
   "8ef0298ad4b4bc51": "La vista previa no puede abrir archivos con este tipo de cifrado.",
+  "8ef75b325801f87b": "uso del ordenador",
   "8efd8ed13f2c8ca8": "No se pudieron cargar las ramas",
   "8f00bd32d5f54767": "La sala se está deteniendo. Se detendrá cuando se cierre la ventana de deshacer de 4 s.",
   "8f00fcf600341b1a": "La clave de cifrado guardada de esta conexión no es válida. Vuelve a emparejar este dispositivo.",
@@ -10552,7 +10560,13 @@
   "bd1801b4c1402c9f": "Los valores predeterminados de resolución automática difieren",
   "bd1803359fc85c16": "No se pudo abrir el adjunto.",
   "bd3eb121e41826a9": "No se pudieron cargar los borradores.",
+  "bd4789a61f56351b": [
+    "La ventana de permisos se abre en el ordenador que ejecuta ",
+    ["environment"],
+    ", no en este dispositivo."
+  ],
   "bd4f319919f61b8c": "Ejecución interrumpida",
+  "bd6771bae518e28e": "Comprobando el uso del ordenador…",
   "bd67cb9c767dc175": "Acciones de la sala",
   "bd6c96d9e7947515": "Nueva rama",
   "bd711f8382029bd2": "Lista",
@@ -13075,6 +13089,7 @@
   "e75032bff0f9f3e0": "Hacer referencia a una issue o solicitud de cambios",
   "e7588632064e0364": "Copiado",
   "e76a38e390ab5ba8": "finalizada",
+  "e76ec9375e6d5841": "Uso del ordenador por agentes",
   "e79a1499ca2576eb": [
     "«",
     ["title"],
@@ -14166,6 +14181,7 @@
   "fbc4eeaff3065c7c": "Peligro",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
   "fbe5b2ed4be9d1cc": "Ocultar controles del dispositivo",
+  "fc01100c044cd4b5": "Los agentes en hilos con acceso completo pueden leer y controlar las aplicaciones del ordenador que ejecuta este entorno, incluido todo aquello en lo que haya una sesión iniciada. Se aplica la próxima vez que se inicie la sesión del agente.",
   "fc03ea4f0b8998b7": "Igual que /side",
   "fc064ca26ee7531b": "Agregar un comentario opcional…",
   "fc080539514cc277": "Buscar comandos, proyectos e hilos",

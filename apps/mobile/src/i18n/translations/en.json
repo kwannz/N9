@@ -892,6 +892,7 @@
   "131302c65dab486f": "Configure relay (admin)",
   "132cfb95901ed257": "Could not transcribe this recording.",
   "133051b985374ef8": ["A- ", ["size"], " pt"],
+  "1332fee8284ae46e": ["Not available on this computer: ", ["reason"]],
   "133d7c7d7e275e56": "Edit title",
   "134dda79db45a126": "Copy ID",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
@@ -1994,6 +1995,7 @@
     " use your own login and its lower rate limit."
   ],
   "270bc6ec122a3a2f": "Steer waiting for the agent to read it after the running command finishes",
+  "270e60affdab27ad": "Allow Screen Recording",
   "271334d88b8554f9": "Server update failed.",
   "2722434ea4c58f16": "Failed to retry clone",
   "272eb179bb3070e5": "The photo library is unavailable right now.",
@@ -2135,6 +2137,7 @@
   "2a69e5a7c987613a": "Computer use",
   "2a81ada236077479": "Move this thread to another machine?",
   "2a91e070e09c10f2": "Commit, branches, repositories",
+  "2a928b64d3d05b7f": "macOS has to allow N9 Computer Use before agents can use it.",
   "2a97245638df3df5": [
     [
       "status",
@@ -4330,6 +4333,7 @@
   "52b4d993806cfd39": ["This browser cannot decode ", ["codec"], "."],
   "52b7ac343f4aa5c7": "Couldn't close terminal",
   "52bae2226f9ab016": "Delete",
+  "52cefd6165c9f2bc": "Allow Accessibility",
   "52d8225fa570dd7e": "Same height",
   "52dc93a40982a2a0": "Could not update thread",
   "52df2c66071357de": "Filter threads by project",
@@ -4517,6 +4521,7 @@
     ]
   ],
   "5711fad64864f5bd": "The current URL stops working immediately.",
+  "571eabcdf99a5224": "The screen is locked. Unlock the computer to check its permissions.",
   "571efb12978c1c17": ["Context compacted after ", ["age"], " idle"],
   "573cc24c455d486e": [
     "Background setup is still running: ",
@@ -4944,6 +4949,7 @@
   "607d719bf7cd6933": ["Enable ", ["environment"]],
   "60886391b6fa0380": "This request's key does not match. Reject it.",
   "6096ce8e94e7c6e8": "Finish signing in or creating your account in the browser, then come back here. Check that the page shows this code.",
+  "60a690ee828033a7": "Ready to use.",
   "60b223a4ed49fb07": "This machine's key changed. Refresh and compare the code again.",
   "60b8d194a07ffea3": "Remove",
   "60ba55c0bc79472b": "pending",
@@ -7322,6 +7328,7 @@
   "88971f868295f5c1": ["N9 on ", ["host"], " was too busy to answer."],
   "889c1c181dfc6e00": "New local issue",
   "88a050751d858e0e": "Ran command",
+  "88bdb5c5a3a39ae5": "Could not open the permission window",
   "88bfd515a4849e8f": "The thread could not be deleted.",
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
   "88cacc5c1b6fb239": [
@@ -7867,6 +7874,7 @@
   "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],
   "8ee720af9d54a762": "Preview unavailable",
   "8ef0298ad4b4bc51": "This file uses encryption that the preview cannot open.",
+  "8ef75b325801f87b": "computer use",
   "8efd8ed13f2c8ca8": "Couldn't load branches",
   "8f00bd32d5f54767": "Room stopping. It stops when the 4s undo window closes.",
   "8f00fcf600341b1a": "This connection's saved encryption key is invalid. Pair this device again.",
@@ -10394,7 +10402,13 @@
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
   "bd1803359fc85c16": "The attachment could not be opened.",
   "bd3eb121e41826a9": "Drafts could not be loaded.",
+  "bd4789a61f56351b": [
+    "The permission window opens on the computer that runs ",
+    ["environment"],
+    ", not on this device."
+  ],
   "bd4f319919f61b8c": "Run interrupted",
+  "bd6771bae518e28e": "Checking computer use…",
   "bd67cb9c767dc175": "Room actions",
   "bd6c96d9e7947515": "New branch",
   "bd711f8382029bd2": "Ready",
@@ -12870,6 +12884,7 @@
   "e75032bff0f9f3e0": "Reference an issue or change request",
   "e7588632064e0364": "Copied",
   "e76a38e390ab5ba8": "ended",
+  "e76ec9375e6d5841": "Agent computer use",
   "e79a1499ca2576eb": [
     "“",
     ["title"],
@@ -13946,6 +13961,7 @@
   "fbc4eeaff3065c7c": "Danger",
   "fbd8f6c6e68baa18": "The environment was removed.",
   "fbe5b2ed4be9d1cc": "Hide device controls",
+  "fc01100c044cd4b5": "Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
   "fc03ea4f0b8998b7": "Same as /side",
   "fc064ca26ee7531b": "Add an optional comment…",
   "fc080539514cc277": "Search commands, projects, and threads",

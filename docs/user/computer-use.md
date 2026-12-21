@@ -1,0 +1,42 @@
+# Computer use
+
+Let agents work in the desktop apps on your computer, such as a design tool, a simulator, or an app you are building. An agent reads a window as its accessibility tree plus a screenshot, then clicks, types, and scrolls in it, usually without bringing the window forward or moving your pointer.
+
+For websites, agents have the [built-in browser](./browser.md). For simulators and phones, they have [devices](./devices.md).
+
+## Turn it on
+
+1. Open **Settings → Devices → Computer use** and turn on **Agent computer use**. On mobile, it is in **Settings → Threads**. It is off by default.
+2. On macOS, grant the permissions listed under the switch.
+3. Start a new thread with **Full access**, and ask the agent to use an app. Threads that were already open get the tools when their agent session next starts.
+
+The setting belongs to an environment and covers all of its projects. Agents always control the computer that runs the environment, not the phone or browser you are using.
+
+## What agents can reach
+
+Turning this on lets agents in full-access threads read and control the apps on that computer, including anything you are signed in to there: mail, chat, banking, admin consoles. What an agent reads, screenshots included, goes to that agent's model provider.
+
+- Agents in any other [permission mode](./permission-modes.md), or in plan mode, can't use it, not even to look.
+- Threads started from a linked environment can't use it.
+- Common password managers, such as 1Password and Bitwarden, are blocked.
+
+Close apps and documents you don't want an agent to see. To stop access, turn the switch off. That also stops threads that are already running.
+
+## macOS permissions
+
+macOS asks for two permissions, both for **N9 Computer Use**, the helper app that comes with N9:
+
+- **Accessibility**: read and control app windows.
+- **Screen Recording**: take window screenshots and read window titles.
+
+Each missing permission has a button under the switch that opens the permission window. The window opens on the computer that runs the environment, so if you are connected from elsewhere, finish the step at that computer or over screen sharing. The status updates when you come back to N9.
+
+Keep the Mac unlocked while agents work. They can't see or control windows behind the lock screen.
+
+## Platform limits
+
+- **macOS**: actions run in the background. A few apps ignore background input, such as drags in some Electron apps and games, and have to come to the front.
+- **Windows**: most controls work in the background. Right-clicks, drags, and keyboard shortcuts need the window in front, and some apps bring themselves forward.
+- **Linux**: needs a desktop session with accessibility support (AT-SPI). On Wayland, agents can use controls through accessibility but can't send pointer or keyboard input, and screenshots work on KDE Plasma, Hyprland, and Sway but not on GNOME.
+
+An environment on a server without a desktop has no apps to control. The setting then shows why computer use isn't available.
