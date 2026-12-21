@@ -34,7 +34,7 @@ Select **Set up** to scan the QR code for iOS or Android, then sign in to N9 Con
 
 ## Projects and conversation import
 
-N9 scans directories used by Claude Code, Codex, and Pi (turn on Pi under **Add more agents** to include Pi sessions).
+N9 scans directories used by Claude Code, Codex, and Pi (unless you turned Pi off).
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects, Codex scratch directories, and `Downloads`). Use **Review all** to customize the selection.
 - Conversations active in the last 30 days are imported so you can continue them in N9.
