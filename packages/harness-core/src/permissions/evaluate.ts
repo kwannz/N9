@@ -46,6 +46,8 @@ const N9_DISPATCH_TOOL_NAMES: ReadonlyArray<string> = [
   "mcp__n9-code__dispatch_report",
   "mcp__n9-code__dispatch_ask",
   "mcp__n9-code__dispatch_progress",
+  "mcp__n9-code__dispatch_wait",
+  "mcp__n9-code__dispatch_signal",
 ];
 const N9_DISPATCH_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = ["mcp__n9-code__ctx_read_input"];
 const isN9DispatchReadOnlyToolName = (toolName: string): boolean =>

@@ -40,7 +40,13 @@ export function cancel(
     }
     const t = revokeDecisions(original, revoked);
     const current = t.current;
-    if (!current || current.exited) return { ...t, phase: "canceled" };
+    if (!current) return { ...t, phase: "canceled" };
+    if (current.exited) {
+      actions.push({ kind: "cleanup", lease: current.lease, reason: "Dispatch canceled" });
+      return t.phase === "failed" || t.phase === "completed_unreported"
+        ? t
+        : { ...t, phase: "canceled" };
+    }
     actions.push({ kind: "stop", lease: current.lease });
     const { waiting: _waiting, ...rest } = current;
     return { ...t, phase: "cancel_requested", current: rest };
@@ -126,7 +132,8 @@ export function interact(
     }
     return { item: replace(item, { ...task, current: omitKey(current, "waiting") }), actions: [] };
   }
-  if (!live) return "fenced";
+  const reviewWaitingWindow = cmd.kind === "wait" && task.phase === "review_pending";
+  if (!live && !reviewWaitingWindow) return "fenced";
   switch (cmd.kind) {
     case "ask": {
       if (pending || questions.some((q) => q.question === cmd.question)) {

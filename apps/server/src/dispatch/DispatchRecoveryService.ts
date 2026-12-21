@@ -262,71 +262,81 @@ const make = Effect.gen(function* () {
       nowIso,
     });
     if (cas.length !== 1) return undefined;
-    const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (bindingRow !== undefined) {
-      const state = yield* Store.decodeBindingState(bindingRow).pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
-      if (state !== undefined) {
-        const task = state.binding.tasks.find(
-          (candidate) => candidate.current?.lease.dispatchId === row.dispatch_id,
-        );
-        const current = task?.current;
-        if (task !== undefined && current !== undefined && current.lease.epoch === row.epoch) {
-          const updatedTask = {
-            ...task,
-            phase: plan.nextPhase,
-            current: {
-              ...current,
-              exited: true,
-              placementStatus: plan.placementStatus,
-              deathEvidence: plan.evidence,
-            },
-          };
-          const nextState: Store.PersistedBindingState = {
-            binding: {
-              ...state.binding,
-              version: state.binding.version + 1,
-              tasks: state.binding.tasks.map((candidate) =>
-                candidate.node.task === task.node.task ? updatedTask : candidate,
-              ),
-            },
-            stops: state.stops,
-          };
-          yield* Store.saveBindingState(sql, bindingRow, nextState, nowIso);
-          if (plan.cleanup) {
-            yield* Store.setAttemptCleanupState(sql, {
-              dispatchId: row.dispatch_id,
-              cleanupState: "pending",
-              nowIso,
-            });
-            const request: Extract<
-              EffectOutbox.OrchestrationEffectRequestV2,
-              { readonly type: "dispatch.cleanup" }
-            > = {
-              type: "dispatch.cleanup",
-              dispatchId: row.dispatch_id as DispatchAttemptId,
-              epoch: row.epoch,
-              reason: plan.reason,
-              placement: {
-                projectId: current.lease.placement.projectId as ProjectId,
-                ...(row.thread_id === null ? {} : { threadId: ThreadId.make(row.thread_id) }),
-                ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),
-                baseRef: current.lease.placement.baseRef,
-              },
-            };
-            return pendingDispatchEffect(
-              dispatchCleanupEffectId(row.dispatch_id, row.epoch),
-              attemptLane(row.dispatch_id),
-              request,
-            );
-          }
-        }
-      }
+    const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id);
+    if (bindingRow === undefined) {
+      return yield* new DispatchError({
+        code: "internal",
+        message: "Dispatch binding was missing during recovery.",
+      });
     }
-    return undefined;
+    const state = yield* Store.decodeBindingState(bindingRow);
+    const task = state.binding.tasks.find(
+      (candidate) => candidate.current?.lease.dispatchId === row.dispatch_id,
+    );
+    const current = task?.current;
+    if (task === undefined || current === undefined || current.lease.epoch !== row.epoch) {
+      return undefined;
+    }
+    const updatedTask = {
+      ...task,
+      phase: plan.nextPhase,
+      current: {
+        ...current,
+        exited: true,
+        placementStatus: plan.placementStatus,
+        deathEvidence: plan.evidence,
+      },
+    };
+    const nextState: Store.PersistedBindingState = {
+      binding: {
+        ...state.binding,
+        version: state.binding.version + 1,
+        tasks: state.binding.tasks.map((candidate) =>
+          candidate.node.task === task.node.task ? updatedTask : candidate,
+        ),
+      },
+      stops: state.stops,
+    };
+    yield* Store.saveBindingState(sql, bindingRow, nextState, nowIso);
+    if (!plan.cleanup) return undefined;
+    const cleanupEffectId = dispatchCleanupEffectId(row.dispatch_id, row.epoch);
+    const existingEffect = yield* outbox
+      .get(cleanupEffectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const alreadyClean =
+      row.cleanup_state === "done" ||
+      (Option.isSome(existingEffect) && existingEffect.value.status === "succeeded");
+    if (alreadyClean) {
+      if (row.cleanup_state !== "done") {
+        yield* Store.setAttemptCleanupState(sql, {
+          dispatchId: row.dispatch_id,
+          cleanupState: "done",
+          nowIso,
+        });
+      }
+      return undefined;
+    }
+    yield* Store.setAttemptCleanupState(sql, {
+      dispatchId: row.dispatch_id,
+      cleanupState: "pending",
+      nowIso,
+    });
+    const request: Extract<
+      EffectOutbox.OrchestrationEffectRequestV2,
+      { readonly type: "dispatch.cleanup" }
+    > = {
+      type: "dispatch.cleanup",
+      dispatchId: row.dispatch_id as DispatchAttemptId,
+      epoch: row.epoch,
+      reason: plan.reason,
+      placement: {
+        projectId: current.lease.placement.projectId as ProjectId,
+        ...(row.thread_id === null ? {} : { threadId: ThreadId.make(row.thread_id) }),
+        ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),
+        baseRef: current.lease.placement.baseRef,
+      },
+    };
+    return pendingDispatchEffect(cleanupEffectId, attemptLane(row.dispatch_id), request);
   });
 
   return DispatchRecoveryService.of({

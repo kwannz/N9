@@ -61,7 +61,7 @@ export function answerQuestion(
     q.revoked ||
     q.question !== cmd.question ||
     q.decision !== cmd.decision ||
-    (q.decision ? q.user !== actor.id : actor.role !== "lead")
+    (q.decision ? q.user !== actor.id && actor.role !== "lead" : actor.role !== "lead")
   ) {
     return "stale_question";
   }

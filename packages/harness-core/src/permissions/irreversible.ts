@@ -126,6 +126,8 @@ const N9_DISPATCH_COORDINATOR_TOOL_NAMES: ReadonlySet<string> = new Set([
   "mcp__n9-code__dispatch_report",
   "mcp__n9-code__dispatch_ask",
   "mcp__n9-code__dispatch_progress",
+  "mcp__n9-code__dispatch_wait",
+  "mcp__n9-code__dispatch_signal",
 ]);
 
 function toolNameOperation(toolName: string): IrreversibleOperationKind | undefined {

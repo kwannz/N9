@@ -281,6 +281,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.dispatchInputs]: "rooms",
   [WS_METHODS.dispatchInputAdmin]: "rooms",
   [WS_METHODS.dispatchReceipts]: "rooms",
+  [WS_METHODS.dispatchWait]: "rooms",
+  [WS_METHODS.dispatchSignal]: "rooms",
   [WS_METHODS.issueTrackersList]: "issues",
   [WS_METHODS.issueTrackersConnect]: "issues",
   [WS_METHODS.issueTrackersBindProject]: "issues",

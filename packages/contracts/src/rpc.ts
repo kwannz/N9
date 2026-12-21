@@ -27,7 +27,9 @@ import {
   DispatchReceiptsResult,
   DispatchShowInput,
   DispatchShowResult,
+  DispatchSignalInput,
   DispatchStopInput,
+  DispatchWaitInput,
 } from "./dispatch.ts";
 import {
   BotId,
@@ -2078,6 +2080,18 @@ const WsDispatchReceiptsRpc = Rpc.make(WS_METHODS.dispatchReceipts, {
   error: DispatchError,
 });
 
+const WsDispatchWaitRpc = Rpc.make(WS_METHODS.dispatchWait, {
+  payload: DispatchWaitInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchSignalRpc = Rpc.make(WS_METHODS.dispatchSignal, {
+  payload: DispatchSignalInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
 const WsRoomsListBotsRpc = Rpc.make(WS_METHODS.roomsListBots, {
   payload: Schema.Struct({}),
   success: RoomListBotsResult,
@@ -3626,6 +3640,8 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsDispatchInputsRpc,
   WsDispatchInputAdminRpc,
   WsDispatchReceiptsRpc,
+  WsDispatchWaitRpc,
+  WsDispatchSignalRpc,
   WsRoomsListBotsRpc,
   WsRoomsCreateBotRpc,
   WsRoomsUpdateBotRpc,

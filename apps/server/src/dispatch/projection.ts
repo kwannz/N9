@@ -136,6 +136,8 @@ export function project(
   ) {
     return reject("unauthorized");
   }
+  const failure = verifySource(channel, fact, policy.records);
+  if (failure) return reject(failure);
   const item = state.items.find((i) => sameRoot(i.root, fact.root));
   const task = item?.tasks.find((t) => t.node.task === fact.task);
   if (!item || !task?.current || canceled(task)) return reject("unbound_fact");
@@ -173,8 +175,6 @@ export function project(
   ) {
     return reject("unverified_fact");
   }
-  const failure = verifySource(channel, fact, policy.records);
-  if (failure) return reject(failure);
   const destination =
     target === "timeline" ? `room:${fact.root.roomId}` : `hub:${fact.root.roomId}`;
   const stream = inbox.filter(
@@ -218,7 +218,11 @@ export function project(
     { ...channel, root: item.root, destination, dispatchId: fact.dispatchId, status: summary },
   ];
   if (historical) {
-    if (stream.some((entry) => entry.dispatchId === fact.dispatchId)) {
+    if (
+      stream.some(
+        (entry) => entry.dispatchId === fact.dispatchId && !entry.event.startsWith("gap:"),
+      )
+    ) {
       return reject("event_conflict");
     }
     return { inbox: next, actions: [] };

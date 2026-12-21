@@ -257,6 +257,72 @@ describe("W3-03 dispatch publish errors and gaps", () => {
     },
   );
 
+  it.effect(
+    "forged high-sequence tombstone-class facts write nothing and do not poison the cursor",
+    () => {
+      const control = makeControl();
+      const { layer } = makeDispatchTestLayer(control);
+      return Effect.gen(function* () {
+        yield* seedDispatchRoom({});
+        const { service, effects, sql, attempt } = yield* startRunning();
+        const workerThreadId = ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`);
+        control.gitHeads.push(H1, H1);
+        yield* provideTestCaller(
+          service.workerReport({
+            threadId: workerThreadId,
+            outcome: "succeeded",
+            artifact: "output",
+          }),
+        );
+        const facts = yield* sql<{
+          readonly source: string;
+          readonly event: string;
+          readonly record_json: string;
+        }>`
+        SELECT source, event, record_json FROM room_dispatch_facts ORDER BY sequence
+      `;
+        const actual = facts.find((row) => row.event.startsWith("dispatch:fact:"))!;
+        const forged = JSON.parse(actual.record_json) as Record<string, unknown>;
+        forged.event = "forged-accepted-2";
+        forged.sequence = 2;
+        forged.status = "accepted";
+        forged.kind = "execution";
+        yield* sql`
+        INSERT INTO room_dispatch_facts (
+          source, sequence, binding_id, room_id, route_generation, dispatch_id, task_id,
+          event, kind, status, record_json, created_at
+        ) VALUES (${actual.source}, 2, ${BINDING}, ${ROOM}, 1, ${attempt.lease.dispatchId}, ${TASK},
+          'forged-accepted-2', 'execution', 'accepted', ${JSON.stringify(forged)}, ${TEST_NOW})
+      `;
+        yield* effects.publish(
+          { type: "dispatch.publish", factEvent: "forged-accepted-2", target: "timeline" },
+          { willRetry: false, effectId: "probe-forged-accepted" },
+        );
+        const receiptsAfterForged = yield* sql`
+        SELECT 1 FROM room_dispatch_receipts WHERE room_id = ${ROOM} AND target = 'timeline'
+      `;
+        const cursorsAfterForged = yield* sql`
+        SELECT 1 FROM room_dispatch_stream_cursors
+        WHERE room_id = ${ROOM} AND target = 'timeline'
+      `;
+        assert.equal(receiptsAfterForged.length, 0);
+        assert.equal(cursorsAfterForged.length, 0);
+        yield* effects.publish(
+          { type: "dispatch.publish", factEvent: actual.event, target: "timeline" },
+          { willRetry: false, effectId: "probe-real-seq1" },
+        );
+        const real = yield* sql<{ readonly sequence: number; readonly status: string }>`
+        SELECT sequence, status FROM room_dispatch_receipts
+        WHERE room_id = ${ROOM} AND target = 'timeline'
+      `;
+        assert.deepEqual(
+          real.map((row) => [row.sequence, row.status]),
+          [[1, "succeeded"]],
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("bounded retry writes gap tombstones and keeps old visible rows suppressed", () => {
     const control = makeControl();
     const { layer } = makeDispatchTestLayer(control);

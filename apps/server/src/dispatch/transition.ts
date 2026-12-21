@@ -38,7 +38,7 @@ const permissions: Readonly<
     "comment",
   ],
   user: ["answer", "cancel", "comment"],
-  worker: ["report", "ask", "escalate", "progress", "status", "comment"],
+  worker: ["report", "ask", "escalate", "wait", "progress", "status", "comment"],
   provider: ["signal"],
   runtime: ["observe"],
   reviewer: ["accept"],
@@ -76,7 +76,12 @@ function apply(
     const tasks = item.tasks.map((task) => {
       if (!matches(task) || task.current === undefined) return task;
       if (task.phase === "accepted" || canceled(task)) return task;
-      if (task.current.exited) return { ...task, phase: "canceled" as const };
+      if (task.current.exited) {
+        actions.push({ kind: "cleanup", lease: task.current.lease, reason: "Dispatch stopped" });
+        return task.phase === "failed" || task.phase === "completed_unreported"
+          ? task
+          : { ...task, phase: "canceled" as const };
+      }
       actions.push({ kind: "stop", lease: task.current.lease });
       const { waiting: _waiting, ...rest } = task.current;
       return { ...task, phase: "cancel_requested" as const, current: rest };

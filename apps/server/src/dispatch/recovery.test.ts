@@ -619,4 +619,158 @@ describe("R2 closure recovery", () => {
       assert.equal(cleanupEffects.length, 1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "cancels an exited review_pending attempt with cleanup and deletes its resources",
+    () => {
+      const control = makeControl();
+      const { layer } = makeDispatchTestLayer(control);
+      return Effect.gen(function* () {
+        const { service, recovery, sql, attempt, threadId } = yield* startPlaced();
+        const effects = yield* DispatchEffects.DispatchEffects;
+        control.gitHeads.push(H1, H1);
+        yield* provideTestCaller(
+          service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+        );
+        setRunsStatus(control, threadId, "completed");
+        yield* recovery.reconcileActiveAttempts;
+        const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+        assert.isTrue(shown.bindings[0]!.binding.tasks[0]!.current!.exited);
+        const cancelled = yield* provideTestCaller(
+          service.cancel({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            expectedVersion: shown.bindings[0]!.binding.version,
+          } as never),
+        );
+        assert.equal(cancelled.bindings[0]!.binding.tasks[0]!.phase, "canceled");
+        const pending = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+        assert.equal(pending?.cleanup_state, "pending");
+        yield* effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            reason: "review-cancel",
+          },
+          { willRetry: true, effectId: "cleanup-review-cancel" },
+        );
+        const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+        assert.equal(row?.cleanup_state, "done");
+        assert.equal(row?.phase, "canceled");
+        assert.equal(control.threadCommands.length, 1);
+        assert.equal(control.removedWorktrees.length, 1);
+        assert.equal(control.deletedBranches.length, 1);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("cancel preserves a failed attempt's retryability while cleaning up", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      const { service, sql, attempt, threadId } = yield* startPlaced();
+      yield* provideTestCaller(service.workerReport({ threadId, outcome: "failed" }));
+      const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+      assert.equal(shown.bindings[0]!.binding.tasks[0]!.phase, "failed");
+      const cancelled = yield* provideTestCaller(
+        service.cancel({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          expectedVersion: shown.bindings[0]!.binding.version,
+        } as never),
+      );
+      const task = cancelled.bindings[0]!.binding.tasks[0]!;
+      assert.equal(task.phase, "failed");
+      const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.cleanup_state, "pending");
+      const retried = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "retry",
+          previous: attempt.lease.dispatchId,
+          expectedVersion: cancelled.bindings[0]!.binding.version,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      assert.equal(retried.bindings[0]!.binding.tasks[0]!.phase, "placing");
+      assert.notEqual(
+        retried.bindings[0]!.binding.tasks[0]!.current!.lease.dispatchId,
+        attempt.lease.dispatchId,
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not reset completed cleanup state during online recovery", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      const { service, recovery, sql, attempt } = yield* startPlaced();
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* provideTestCaller(service.cancel({ roomId: ROOM, bindingId: BINDING, task: TASK }));
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isSome(claimed)) {
+        const request = claimed.value.request;
+        assert.equal(request.type, "dispatch.cleanup");
+        if (request.type === "dispatch.cleanup") {
+          yield* effects.cleanup(request, { willRetry: true, effectId: claimed.value.id });
+        }
+        yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      }
+      const done = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(done?.phase, "canceled");
+      assert.equal(done?.cleanup_state, "done");
+      control.threadProjectionFailure = () => ({
+        _tag: "OrchestratorProjectionError",
+        cause: { _tag: "ProjectionStoreThreadNotFoundError" },
+      });
+      yield* recovery.reconcileActiveAttempts;
+      const after = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(after?.phase, "canceled");
+      assert.equal(after?.cleanup_state, "done");
+      const cleanupRows = yield* sql<{ readonly status: string }>`
+        SELECT status FROM orchestration_v2_effect_outbox
+        WHERE effect_id = ${`dispatch:cleanup:${attempt.lease.dispatchId}:1`}
+      `;
+      assert.deepEqual(
+        cleanupRows.map((row) => row.status),
+        ["succeeded"],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rolls back the attempt CAS when binding state cannot be loaded or decoded", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      const { recovery, sql, attempt } = yield* startPlaced();
+      const binding = yield* sql<{ readonly binding_id: string }>`
+        SELECT binding_id FROM room_dispatch_bindings WHERE binding_id = ${BINDING}
+      `;
+      assert.equal(binding.length, 1);
+      yield* sql`
+        UPDATE room_dispatch_bindings SET state_json = '{"bad":true}'
+        WHERE binding_id = ${BINDING}
+      `;
+      control.threadProjectionFailure = () => ({
+        _tag: "OrchestratorProjectionError",
+        cause: { _tag: "ProjectionStoreThreadNotFoundError" },
+      });
+      yield* recovery.reconcileActiveAttempts;
+      const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.phase, "running");
+      assert.equal(row?.cleanup_state, "none");
+      const cleanupRows = yield* sql`
+        SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'dispatch.cleanup'
+      `;
+      assert.equal(cleanupRows.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
 });

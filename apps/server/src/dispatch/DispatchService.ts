@@ -12,7 +12,9 @@ import {
   DispatchGrantId,
   DispatchTaskId,
   MemberFolderAccess,
+  ModelSelection,
   RoomMemberInstanceId,
+  RuntimeMode,
   ThreadId,
   type DispatchBindingState,
   type DispatchBindInput,
@@ -30,6 +32,7 @@ import {
   type DispatchRoute,
   type DispatchShowInput,
   type DispatchShowResult,
+  type DispatchSignalInput,
   type DispatchSnapshot,
   type DispatchSourceRecord,
   type DispatchAcceptInput,
@@ -40,6 +43,7 @@ import {
   type DispatchReceiptsInput,
   type DispatchStopInput,
   type DispatchTaskState,
+  type DispatchWaitInput,
   type ProjectId,
   type RoomId,
 } from "@n9tools/contracts";
@@ -99,6 +103,8 @@ const isDispatchError = Schema.is(DispatchError);
 const isDispatchRefusal = Schema.is(Model.DispatchRefusal);
 const decodeMemberFolderAccess = Schema.decodeUnknownOption(MemberFolderAccess);
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const decodeModelSelection = Schema.decodeUnknownOption(ModelSelection);
+const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeMode);
 
 export interface DispatchServiceShape {
   readonly bind: (input: DispatchBindInput) => Effect.Effect<DispatchShowResult, DispatchError>;
@@ -142,6 +148,23 @@ export interface DispatchServiceShape {
   readonly workerProgress: (input: {
     readonly threadId: import("@n9tools/contracts").ThreadId;
     readonly body: string;
+  }) => Effect.Effect<DispatchShowResult, DispatchError>;
+  readonly wait: (input: DispatchWaitInput) => Effect.Effect<DispatchShowResult, DispatchError>;
+  readonly signal: (input: DispatchSignalInput) => Effect.Effect<DispatchShowResult, DispatchError>;
+  readonly workerWait: (input: {
+    readonly threadId: import("@n9tools/contracts").ThreadId;
+    readonly wait: string;
+    readonly provider: string;
+    readonly resource: string;
+    readonly digest: string;
+    readonly deadline?: number | undefined;
+  }) => Effect.Effect<DispatchShowResult, DispatchError>;
+  readonly workerSignal: (input: {
+    readonly threadId: import("@n9tools/contracts").ThreadId;
+    readonly wait: string;
+    readonly provider: string;
+    readonly resource: string;
+    readonly digest: string;
   }) => Effect.Effect<DispatchShowResult, DispatchError>;
   readonly pruneExpired: () => Effect.Effect<
     { readonly inputs: number; readonly attempts: number; readonly tombstones: number },
@@ -199,9 +222,7 @@ export const resolveRouteAccess = Effect.fn("DispatchService.resolveRouteAccess"
   sql: SqlClient.SqlClient,
   route: DispatchRoute,
 ) {
-  const room = yield* Store.loadRoomRow(sql, route.roomId).pipe(
-    Effect.orElseSucceed(() => undefined),
-  );
+  const room = yield* Store.loadRoomRow(sql, route.roomId);
   if (room === undefined) {
     return { route, exists: false, allowed: false, active: false };
   }
@@ -212,14 +233,23 @@ export const resolveRouteAccess = Effect.fn("DispatchService.resolveRouteAccess"
     return { route, exists: true, allowed: false, active: false };
   }
   if (route.instanceId !== null) {
-    const member = yield* Store.loadMemberInstanceRow(sql, route.roomId, route.instanceId).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
+    const member = yield* Store.loadMemberInstanceRow(sql, route.roomId, route.instanceId);
     const active = member !== undefined && member.status === "active";
     return { route, exists: true, allowed: active, active };
   }
   return { route, exists: true, allowed: true, active: true };
 });
+
+const resolveTerminationRouteAccess = Effect.fn("DispatchService.resolveTerminationRouteAccess")(
+  function* (sql: SqlClient.SqlClient, route: DispatchRoute) {
+    const room = yield* Store.loadRoomRow(sql, route.roomId);
+    if (room === undefined) {
+      return { route, exists: false, allowed: false, active: false };
+    }
+    // Termination keeps working after a route generation bump, room pause, or member removal.
+    return { route, exists: true, allowed: true, active: true };
+  },
+);
 
 export const resolvePlacementFolder = Effect.fn("DispatchService.resolvePlacementFolder")(
   function* (
@@ -230,16 +260,12 @@ export const resolvePlacementFolder = Effect.fn("DispatchService.resolvePlacemen
       readonly projectId: ProjectId;
     },
   ) {
-    const room = yield* Store.loadRoomRow(sql, input.roomId).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
+    const room = yield* Store.loadRoomRow(sql, input.roomId);
     if (room === undefined) return yield* refuse("not_found", `Room '${input.roomId}' not found.`);
     if (room.archived_at !== null) {
       return yield* refuse("folder_not_allowed", "The room is archived.");
     }
-    const mounts = yield* Store.loadRoomMounts(sql, input.roomId).pipe(
-      Effect.orElseSucceed(() => []),
-    );
+    const mounts = yield* Store.loadRoomMounts(sql, input.roomId);
     if (mounts.length === 0) {
       return yield* refuse("invalid_placement", "Dispatch requires a mounted room folder.");
     }
@@ -249,9 +275,7 @@ export const resolvePlacementFolder = Effect.fn("DispatchService.resolvePlacemen
     }));
     let effective = roomMounts;
     if (input.instanceId !== null) {
-      const member = yield* Store.loadMemberInstanceRow(sql, input.roomId, input.instanceId).pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
+      const member = yield* Store.loadMemberInstanceRow(sql, input.roomId, input.instanceId);
       if (member === undefined || member.status !== "active") {
         return yield* refuse("folder_not_allowed", "The room member is not active.");
       }
@@ -321,9 +345,10 @@ const make = Effect.gen(function* () {
   const makePrincipal = (
     role: Model.Principal["role"],
     caller: { readonly sessionId: string },
+    id = "owner",
   ): Model.Principal => ({
     role,
-    id: "owner",
+    id,
     fingerprint: `ws_session:${caller.sessionId}`,
     authorized: true,
   });
@@ -719,7 +744,10 @@ const make = Effect.gen(function* () {
     return { row, state };
   });
 
-  const workerAttempt = Effect.fn("DispatchService.workerAttempt")(function* (threadId: string) {
+  const workerAttempt = Effect.fn("DispatchService.workerAttempt")(function* (
+    threadId: string,
+    options: { readonly allowReviewPending?: boolean } = {},
+  ) {
     const row = yield* Store.loadAttemptForThread(sql, threadId);
     if (row === undefined || row.live !== 1) {
       return yield* refuse(
@@ -727,7 +755,8 @@ const make = Effect.gen(function* () {
         "No active dispatch attempt is bound to this thread.",
       );
     }
-    if (row.phase !== "running" && row.phase !== "rest") {
+    const reviewPending = options.allowReviewPending === true && row.phase === "review_pending";
+    if (row.phase !== "running" && row.phase !== "rest" && !reviewPending) {
       return yield* refuse("fenced", "The dispatch attempt is not running.");
     }
     const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id);
@@ -742,7 +771,7 @@ const make = Effect.gen(function* () {
       current === undefined ||
       current.lease.dispatchId !== row.dispatch_id ||
       current.lease.epoch !== row.epoch ||
-      current.exited
+      (current.exited && !reviewPending)
     ) {
       return yield* refuse("stale_attempt", "The dispatch attempt is no longer current.");
     }
@@ -943,10 +972,30 @@ const make = Effect.gen(function* () {
             `Dispatch attempt '${dispatchId}' already exists.`,
           );
         }
+        if (yield* Store.usedDispatchIdExists(sql, dispatchId)) {
+          return yield* refuse(
+            "dispatch_reused",
+            `Dispatch attempt '${dispatchId}' was already used.`,
+          );
+        }
+        const requestedModelSelection =
+          input.modelSelection === undefined
+            ? undefined
+            : Option.getOrUndefined(decodeModelSelection(input.modelSelection));
+        if (input.modelSelection !== undefined && requestedModelSelection === undefined) {
+          return yield* refuse("invalid_request", "The launch model selection is invalid.");
+        }
+        const requestedRuntimeMode =
+          input.runtimeMode === undefined
+            ? undefined
+            : Option.getOrUndefined(decodeRuntimeMode(input.runtimeMode));
+        if (input.runtimeMode !== undefined && requestedRuntimeMode === undefined) {
+          return yield* refuse("invalid_request", "The launch runtime mode is invalid.");
+        }
         const workerThreadId = dispatchThreadId(dispatchId);
         const existingThread = yield* threads
           .getThreadShell(workerThreadId)
-          .pipe(Effect.orElseSucceed(() => null));
+          .pipe(Effect.mapError(toDispatchError));
         if (existingThread !== null) {
           return yield* refuse(
             "conflict",
@@ -966,7 +1015,14 @@ const make = Effect.gen(function* () {
           incarnation: input.incarnation ?? `incarnation:${epoch}`,
           operation: "dispatch.worker",
           worker: workerThreadId,
-          placement: { projectId: input.projectId, baseRef: input.baseRef },
+          placement: {
+            projectId: input.projectId,
+            baseRef: input.baseRef,
+            ...(requestedModelSelection === undefined
+              ? {}
+              : { modelSelection: requestedModelSelection }),
+            ...(requestedRuntimeMode === undefined ? {} : { runtimeMode: requestedRuntimeMode }),
+          },
           route,
         };
         const access = yield* resolveRouteAccess(sql, route);
@@ -1025,6 +1081,18 @@ const make = Effect.gen(function* () {
           binding: outcome.state.items[0]!,
           stops: outcome.state.stops,
         };
+        const claimedId = yield* Store.claimUsedDispatchId(sql, {
+          dispatchId,
+          roomId: input.roomId,
+          bindingId: row.binding_id,
+          nowIso,
+        });
+        if (claimedId.length !== 1) {
+          return yield* refuse(
+            "dispatch_reused",
+            `Dispatch attempt '${dispatchId}' was already used.`,
+          );
+        }
         yield* sealLaunchInputs(sql, { dispatchId, grants }).pipe(Effect.mapError(toDispatchError));
         const handled = yield* persistAfterTransition({
           row,
@@ -1231,7 +1299,7 @@ const make = Effect.gen(function* () {
         ) {
           return yield* refuse("stale_attempt", "The dispatch attempt is no longer current.");
         }
-        const actor = makePrincipal("reviewer", caller);
+        const actor = makePrincipal("reviewer", caller, task.node.reviewer);
         if (actor.id !== task.node.reviewer) {
           return yield* refuse(
             "reviewer_required",
@@ -1343,6 +1411,25 @@ const make = Effect.gen(function* () {
             nowIso,
           });
         }
+        const artifactRef = current.receipt?.artifact;
+        if (artifactRef !== undefined && artifactRef !== null) {
+          yield* Store.insertEvidenceRow(sql, {
+            bindingId: row.binding_id,
+            dispatchId: input.dispatchId,
+            evidence: {
+              kind: "artifact",
+              ref: artifactRef,
+              task: task.node.task,
+              lease: current.lease,
+              plan: state.binding.plan,
+              root: state.binding.root,
+              digest: current.artifact,
+              expires: now.ms + 24 * 60 * 60 * 1000,
+              source: "workspace",
+            },
+            nowIso,
+          });
+        }
         const evidence = yield* Store.loadEvidenceRows(sql, row.binding_id, input.dispatchId);
         const policy: Model.Policy = {
           ...policyFor({
@@ -1428,6 +1515,7 @@ const make = Effect.gen(function* () {
         ) {
           return yield* refuse("stale_attempt", "The dispatch attempt is no longer current.");
         }
+        yield* assertRouteActive(current.lease.route);
         if (task.phase !== "accepted")
           return yield* refuse("unverified_merge", "The task is not accepted yet.");
         const target = task.node.merge;
@@ -1619,15 +1707,13 @@ const make = Effect.gen(function* () {
         const room = yield* Store.loadRoomRow(sql, input.roomId).pipe(
           Effect.orElseSucceed(() => undefined),
         );
-        if (
-          room === undefined ||
-          room.archived_at !== null ||
-          input.route.roomId !== input.roomId ||
-          input.route.routeGeneration !== room.route_generation
-        ) {
+        if (room === undefined || input.route.roomId !== input.roomId) {
           return yield* refuse("unknown_route", "The route is no longer active.");
         }
-        const access = yield* resolveRouteAccess(sql, input.route);
+        const access = yield* resolveTerminationRouteAccess(sql, input.route);
+        if (!access.exists) {
+          return yield* refuse("unknown_route", "The route is no longer active.");
+        }
         const expectedVersion = input.expectedVersion ?? state.binding.version;
         const outcome = transition(
           stateFor(state),
@@ -2267,6 +2353,7 @@ const make = Effect.gen(function* () {
             const { bindingRow, state, task, current, actor, death } = yield* workerAttempt(
               input.threadId,
             );
+            yield* assertRouteActive(current.lease.route);
             const policy = yield* workerPolicy({
               binding: state.binding,
               current,
@@ -2295,6 +2382,291 @@ const make = Effect.gen(function* () {
             );
             if (outcome.rejection !== undefined) return yield* rejectionError(outcome.rejection);
             return showResultFor(bindingRow, state);
+          }),
+        ),
+      );
+    },
+    Effect.catchDefect((defect) => Effect.fail(toDispatchError(defect))),
+    Effect.mapError(toDispatchError),
+  );
+
+  const wait: DispatchServiceShape["wait"] = (input) =>
+    executeLocked({
+      action: "dispatch.wait",
+      ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+      roomId: input.roomId,
+      requestPayload: input,
+      run: Effect.fn("run")(function* ({ now, nowIso, commandId }) {
+        const caller = yield* requireCaller;
+        const actor = makePrincipal("lead", caller);
+        const { row, state } = yield* loadBinding(input.roomId, input.bindingId);
+        const task = state.binding.tasks.find((entry) => entry.node.task === input.task);
+        if (task === undefined)
+          return yield* refuse("unknown_task", `Unknown task '${input.task}'.`);
+        const current = task.current;
+        if (
+          current === undefined ||
+          current.lease.dispatchId !== input.dispatchId ||
+          current.lease.epoch !== input.epoch
+        ) {
+          return yield* refuse("stale_attempt", "The dispatch attempt is no longer current.");
+        }
+        const expectedVersion = input.expectedVersion ?? state.binding.version;
+        const outcome = transition(
+          stateFor(state),
+          {
+            v: 1,
+            root: state.binding.root,
+            run: state.binding.run,
+            plan: state.binding.plan,
+            expectedVersion,
+            request: commandId,
+            command: {
+              kind: "wait",
+              task: task.node.task,
+              dispatchId: input.dispatchId,
+              epoch: input.epoch,
+              wait: input.wait,
+              provider: input.provider,
+              resource: input.resource,
+              digest: input.digest,
+              deadline: input.deadline,
+            },
+          },
+          policyFor({ binding: state.binding, actor, now: now.ms }),
+        );
+        if (outcome.rejection !== undefined) return yield* rejectionError(outcome.rejection);
+        const nextState: Store.PersistedBindingState = {
+          binding: outcome.state.items[0]!,
+          stops: outcome.state.stops,
+        };
+        const handled = yield* persistAfterTransition({
+          row,
+          prevState: state,
+          nextState,
+          nowIso,
+          actor,
+          actions: outcome.actions,
+          reason: "Dispatch wait",
+        });
+        return {
+          result: showResultFor(row, nextState),
+          cancelledEffectIds: handled.cancelledEffectIds,
+        };
+      }),
+    });
+
+  const signal: DispatchServiceShape["signal"] = (input) =>
+    executeLocked({
+      action: "dispatch.signal",
+      ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+      roomId: input.roomId,
+      requestPayload: input,
+      run: Effect.fn("run")(function* ({ now, nowIso, commandId }) {
+        const caller = yield* requireCaller;
+        const actor = makePrincipal("provider", caller, input.provider);
+        const { row, state } = yield* loadBinding(input.roomId, input.bindingId);
+        const task = state.binding.tasks.find((entry) => entry.node.task === input.task);
+        if (task === undefined)
+          return yield* refuse("unknown_task", `Unknown task '${input.task}'.`);
+        const current = task.current;
+        if (
+          current === undefined ||
+          current.lease.dispatchId !== input.dispatchId ||
+          current.lease.epoch !== input.epoch
+        ) {
+          return yield* refuse("stale_attempt", "The dispatch attempt is no longer current.");
+        }
+        const expectedVersion = input.expectedVersion ?? state.binding.version;
+        const outcome = transition(
+          stateFor(state),
+          {
+            v: 1,
+            root: state.binding.root,
+            run: state.binding.run,
+            plan: state.binding.plan,
+            expectedVersion,
+            request: commandId,
+            command: {
+              kind: "signal",
+              task: task.node.task,
+              dispatchId: input.dispatchId,
+              epoch: input.epoch,
+              wait: input.wait,
+              provider: input.provider,
+              resource: input.resource,
+              digest: input.digest,
+            },
+          },
+          policyFor({ binding: state.binding, actor, now: now.ms }),
+        );
+        if (outcome.rejection !== undefined) return yield* rejectionError(outcome.rejection);
+        const nextState: Store.PersistedBindingState = {
+          binding: outcome.state.items[0]!,
+          stops: outcome.state.stops,
+        };
+        const handled = yield* persistAfterTransition({
+          row,
+          prevState: state,
+          nextState,
+          nowIso,
+          actor,
+          actions: outcome.actions,
+          reason: "Dispatch signal",
+        });
+        return {
+          result: showResultFor(row, nextState),
+          cancelledEffectIds: handled.cancelledEffectIds,
+        };
+      }),
+    });
+
+  const workerWait: DispatchServiceShape["workerWait"] = Effect.fn("DispatchService.workerWait")(
+    function* (input) {
+      const lock = Option.getOrElse(writeLockOption, () => makeRoomWriteLock());
+      const commandId = CommandId.make(
+        `dispatch:mcp:wait:${input.threadId}:${SecureRandom.uuidV4Unsafe()}`,
+      );
+      const now = yield* nowTuple;
+      const attempt0 = yield* workerAttempt(input.threadId, { allowReviewPending: true }).pipe(
+        Effect.mapError(toDispatchError),
+      );
+      const roomId = attempt0.row.room_id as RoomId;
+      return yield* lock.withRoomWrite(
+        roomId,
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const { bindingRow, state, task, current, actor, death } = yield* workerAttempt(
+              input.threadId,
+              { allowReviewPending: true },
+            );
+            yield* assertRouteActive(current.lease.route);
+            const deadline = input.deadline ?? now.ms + 5 * 60 * 1000;
+            const policy = yield* workerPolicy({
+              binding: state.binding,
+              current,
+              actor,
+              now: now.ms,
+              ...(death === undefined ? {} : { death }),
+            });
+            const outcome = transition(
+              stateFor(state),
+              {
+                v: 1,
+                root: state.binding.root,
+                run: state.binding.run,
+                plan: state.binding.plan,
+                expectedVersion: state.binding.version,
+                request: commandId,
+                command: {
+                  kind: "wait",
+                  task: task.node.task,
+                  dispatchId: current.lease.dispatchId,
+                  epoch: current.lease.epoch,
+                  wait: input.wait,
+                  provider: input.provider,
+                  resource: input.resource,
+                  digest: input.digest,
+                  deadline,
+                },
+              },
+              policy,
+            );
+            if (outcome.rejection !== undefined) return yield* rejectionError(outcome.rejection);
+            const nextState: Store.PersistedBindingState = {
+              binding: outcome.state.items[0]!,
+              stops: outcome.state.stops,
+            };
+            yield* persistAfterTransition({
+              row: bindingRow,
+              prevState: state,
+              nextState,
+              nowIso: now.iso,
+              actor,
+              actions: outcome.actions,
+              reason: "Dispatch wait",
+            });
+            return showResultFor(bindingRow, nextState);
+          }),
+        ),
+      );
+    },
+    Effect.catchDefect((defect) => Effect.fail(toDispatchError(defect))),
+    Effect.mapError(toDispatchError),
+  );
+
+  const workerSignal: DispatchServiceShape["workerSignal"] = Effect.fn(
+    "DispatchService.workerSignal",
+  )(
+    function* (input) {
+      const lock = Option.getOrElse(writeLockOption, () => makeRoomWriteLock());
+      const commandId = CommandId.make(
+        `dispatch:mcp:signal:${input.threadId}:${SecureRandom.uuidV4Unsafe()}`,
+      );
+      const now = yield* nowTuple;
+      const attempt0 = yield* workerAttempt(input.threadId, { allowReviewPending: true }).pipe(
+        Effect.mapError(toDispatchError),
+      );
+      const roomId = attempt0.row.room_id as RoomId;
+      return yield* lock.withRoomWrite(
+        roomId,
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const { bindingRow, state, task, current, death } = yield* workerAttempt(
+              input.threadId,
+              { allowReviewPending: true },
+            );
+            yield* assertRouteActive(current.lease.route);
+            const actor: Model.Principal = {
+              role: "provider",
+              id: input.provider,
+              fingerprint: `mcp:${input.threadId}`,
+              authorized: true,
+            };
+            const policy = yield* workerPolicy({
+              binding: state.binding,
+              current,
+              actor,
+              now: now.ms,
+              ...(death === undefined ? {} : { death }),
+            });
+            const outcome = transition(
+              stateFor(state),
+              {
+                v: 1,
+                root: state.binding.root,
+                run: state.binding.run,
+                plan: state.binding.plan,
+                expectedVersion: state.binding.version,
+                request: commandId,
+                command: {
+                  kind: "signal",
+                  task: task.node.task,
+                  dispatchId: current.lease.dispatchId,
+                  epoch: current.lease.epoch,
+                  wait: input.wait,
+                  provider: input.provider,
+                  resource: input.resource,
+                  digest: input.digest,
+                },
+              },
+              policy,
+            );
+            if (outcome.rejection !== undefined) return yield* rejectionError(outcome.rejection);
+            const nextState: Store.PersistedBindingState = {
+              binding: outcome.state.items[0]!,
+              stops: outcome.state.stops,
+            };
+            yield* persistAfterTransition({
+              row: bindingRow,
+              prevState: state,
+              nextState,
+              nowIso: now.iso,
+              actor,
+              actions: outcome.actions,
+              reason: "Dispatch signal",
+            });
+            return showResultFor(bindingRow, nextState);
           }),
         ),
       );
@@ -2337,6 +2709,10 @@ const make = Effect.gen(function* () {
     workerReport,
     workerAsk,
     workerProgress,
+    wait,
+    signal,
+    workerWait,
+    workerSignal,
     pruneExpired,
   } satisfies DispatchServiceShape;
 });

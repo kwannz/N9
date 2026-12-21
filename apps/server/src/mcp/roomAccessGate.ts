@@ -132,6 +132,8 @@ const DISPATCH_TOOLS = new Set([
   "dispatch_report",
   "dispatch_ask",
   "dispatch_progress",
+  "dispatch_wait",
+  "dispatch_signal",
 ]);
 const CONTEXT_HUB_TOOLS = new Set([
   "ctx_put",

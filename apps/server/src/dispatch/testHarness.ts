@@ -22,6 +22,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import {
   ThreadAccessPolicyPort,
@@ -88,6 +89,11 @@ export interface DispatchTestControl {
     readonly refName: string;
     readonly force?: boolean;
   }>;
+  removeWorktreeFailuresRemaining: number;
+  deleteLocalBranchFailuresRemaining: number;
+  trackGitResources: boolean;
+  readonly worktreeRegistry: Set<string>;
+  readonly branchRegistry: Set<string>;
   access: ThreadAccessResolution;
 }
 
@@ -166,6 +172,11 @@ export const makeControl = (): DispatchTestControl => ({
   gitAncestry: () => false,
   removedWorktrees: [],
   deletedBranches: [],
+  removeWorktreeFailuresRemaining: 0,
+  deleteLocalBranchFailuresRemaining: 0,
+  trackGitResources: false,
+  worktreeRegistry: new Set(),
+  branchRegistry: new Set(),
   access: defaultAccess(),
 });
 
@@ -237,7 +248,7 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       };
     }),
   };
-  const fakeGit = {
+  const fakeGitBase = {
     execute: (input: {
       readonly operation: string;
       readonly cwd: string;
@@ -276,23 +287,47 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
         ? Effect.fail(new HarnessError({ message: "no fixture HEAD" }))
         : Effect.succeed({ commitSha: next });
     },
-    removeWorktree: (input: {
+    removeWorktree: Effect.fn("testHarness.removeWorktree")(function* (input: {
       readonly cwd: string;
       readonly path: string;
       readonly force?: boolean;
-    }) =>
-      Effect.sync(() => {
-        control.removedWorktrees.push(input);
-      }),
-    deleteLocalBranch: (input: {
+    }) {
+      if (control.removeWorktreeFailuresRemaining > 0) {
+        control.removeWorktreeFailuresRemaining -= 1;
+        return yield* new HarnessError({ message: "simulated remove worktree failure" });
+      }
+      if (control.trackGitResources && !control.worktreeRegistry.has(input.path)) {
+        control.worktreeRegistry.delete(input.path);
+        return yield* new HarnessError({ message: "worktree is not a working tree" });
+      }
+      if (control.trackGitResources) control.worktreeRegistry.delete(input.path);
+      control.removedWorktrees.push(input);
+    }),
+    deleteLocalBranch: Effect.fn("testHarness.deleteLocalBranch")(function* (input: {
       readonly cwd: string;
       readonly refName: string;
       readonly force?: boolean;
-    }) =>
-      Effect.sync(() => {
-        control.deletedBranches.push(input);
-      }),
+    }) {
+      if (control.deleteLocalBranchFailuresRemaining > 0) {
+        control.deleteLocalBranchFailuresRemaining -= 1;
+        return yield* new HarnessError({ message: "simulated delete branch failure" });
+      }
+      if (control.trackGitResources && !control.branchRegistry.has(input.refName)) {
+        return yield* new HarnessError({
+          message: `branch '${input.refName}' not found`,
+        });
+      }
+      if (control.trackGitResources) control.branchRegistry.delete(input.refName);
+      control.deletedBranches.push(input);
+    }),
   };
+  const fakeGit = control.trackGitResources
+    ? {
+        ...fakeGitBase,
+        listWorktreePaths: (_cwd: string) => Effect.succeed([...control.worktreeRegistry]),
+        listLocalBranchNames: (_cwd: string) => Effect.succeed([...control.branchRegistry]),
+      }
+    : fakeGitBase;
 
   const sqlite = SqlitePersistence.layerMemory;
   const stores = EffectOutbox.layer.pipe(Layer.provideMerge(sqlite));
@@ -321,6 +356,7 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
     }),
   });
   const lockLayer = RoomWriteLock.layer;
+  const setupTrackerLayer = WorktreeSetupTracker.layer;
   const infra = Layer.mergeAll(
     stores,
     sink,
@@ -329,6 +365,7 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
     gitLayer,
     accessLayer,
     lockLayer,
+    setupTrackerLayer,
   );
   const serviceLayer = DispatchService.layer.pipe(Layer.provideMerge(infra));
   const effectsLayer = DispatchEffects.layer.pipe(Layer.provideMerge(infra));

@@ -152,6 +152,8 @@ describe("permission binding replay", () => {
       "mcp__n9-code__dispatch_report",
       "mcp__n9-code__dispatch_ask",
       "mcp__n9-code__dispatch_progress",
+      "mcp__n9-code__dispatch_wait",
+      "mcp__n9-code__dispatch_signal",
     ]) {
       expect(await auto.invoke("tool_call", { toolName, input: { body: "ok" } })).toBeUndefined();
     }

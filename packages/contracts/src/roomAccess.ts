@@ -489,6 +489,16 @@ export const ROOM_ACTIONS = {
     destructive: false,
     allowBotCaller: false,
   },
+  "dispatch.wait": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.signal": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
 } as const satisfies Readonly<Record<string, RoomActionPolicy>>;
 
 export type RoomActionName = keyof typeof ROOM_ACTIONS;

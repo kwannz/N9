@@ -514,13 +514,77 @@ export function setAttemptOwnership(
     SET
       thread_id = ${input.threadId},
       thread_owned = 1,
-      worktree_path = ${input.worktreePath},
-      worktree_owned = ${input.worktreePath === null ? 0 : 1},
+      worktree_path = COALESCE(${input.worktreePath}, worktree_path),
+      worktree_owned = CASE
+        WHEN ${input.worktreePath} IS NOT NULL THEN 1
+        ELSE worktree_owned
+      END,
       updated_at = ${input.nowIso}
     WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch} AND live = 1
     RETURNING dispatch_id
   `;
 }
+
+export function setAttemptWorktreeOwnership(
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly dispatchId: string;
+    readonly epoch: number;
+    readonly worktreePath: string;
+    readonly nowIso: string;
+  },
+) {
+  return sql<{ readonly dispatch_id: string }>`
+    UPDATE room_dispatch_attempts
+    SET
+      worktree_path = ${input.worktreePath},
+      worktree_owned = 1,
+      updated_at = ${input.nowIso}
+    WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch} AND live = 1
+    RETURNING dispatch_id
+  `;
+}
+
+export function claimUsedDispatchId(
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly dispatchId: string;
+    readonly roomId: string;
+    readonly bindingId: string;
+    readonly nowIso: string;
+  },
+) {
+  return sql<{ readonly dispatch_id: string }>`
+    INSERT INTO room_dispatch_used_ids (dispatch_id, room_id, binding_id, created_at)
+    VALUES (${input.dispatchId}, ${input.roomId}, ${input.bindingId}, ${input.nowIso})
+    ON CONFLICT(dispatch_id) DO NOTHING
+    RETURNING dispatch_id
+  `;
+}
+
+export const usedDispatchIdExists = Effect.fn("DispatchStore.usedDispatchIdExists")(function* (
+  sql: SqlClient.SqlClient,
+  dispatchId: string,
+) {
+  const rows = yield* sql<{ readonly dispatch_id: string }>`
+      SELECT dispatch_id FROM room_dispatch_used_ids WHERE dispatch_id = ${dispatchId} LIMIT 1
+    `;
+  return rows.length > 0;
+});
+
+export const launchReceiptAccepted = Effect.fn("DispatchStore.launchReceiptAccepted")(function* (
+  sql: SqlClient.SqlClient,
+  commandId: string,
+  threadId: string,
+) {
+  const rows = yield* sql<{ readonly status: string; readonly aggregate_id: string }>`
+      SELECT status, aggregate_id FROM orchestration_command_receipts
+      WHERE command_id = ${commandId}
+      LIMIT 1
+    `;
+  const row = rows[0];
+  return row !== undefined && row.status === "accepted" && row.aggregate_id === threadId;
+});
 
 export function setAttemptCleanupState(
   sql: SqlClient.SqlClient,
@@ -1046,7 +1110,8 @@ export const pruneDispatchData = Effect.fn("DispatchStore.pruneDispatchData")(fu
       DELETE FROM room_dispatch_attempts
       WHERE dispatch_id IN (
         SELECT dispatch_id FROM room_dispatch_attempts
-        WHERE phase IN ('failed','canceled','completed_unreported','accepted','review_pending','lost')
+        WHERE phase IN ('failed','canceled','completed_unreported','accepted')
+          AND cleanup_state IN ('none','done')
           AND updated_at < ${input.cutoffIso}
         LIMIT ${input.batch}
       )

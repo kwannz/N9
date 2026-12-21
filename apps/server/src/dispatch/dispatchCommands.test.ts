@@ -5,18 +5,21 @@ import {
   DispatchAttemptId,
   DispatchBindingId,
   DispatchTaskId,
+  RoomMemberInstanceId,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
   RoomId,
   ThreadId,
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DispatchEffects from "./DispatchEffects.ts";
 import * as DispatchService from "./DispatchService.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as Store from "./DispatchStore.ts";
 import { dispatchThreadId } from "./dispatchStreams.ts";
 import {
   makeControl,
@@ -329,6 +332,386 @@ describe("R2 closure dispatch command safety", () => {
         SELECT cleanup_state FROM room_dispatch_attempts WHERE dispatch_id = ${attempt.lease.dispatchId}
       `;
       assert.equal(rows[0]?.cleanup_state, "pending");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R3 dispatch closure", () => {
+  it.effect("rejects a pruned dispatchId reuse across bindings", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const dispatchId = "att-pruned-reuse";
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+          dispatchId: DispatchAttemptId.make(dispatchId),
+        }),
+      );
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isSome(claimed) && claimed.value.request.type === "dispatch.place") {
+        yield* effects.place(claimed.value.request, {
+          willRetry: true,
+          effectId: claimed.value.id,
+        });
+        yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      }
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const threadId = dispatchThreadId(dispatchId);
+      yield* provideTestCaller(service.workerReport({ threadId, outcome: "failed" }));
+      yield* drainOutbox(outbox, effects);
+      control.threadShell = () => null;
+      const old = "2026-08-01T00:00:00.000Z";
+      yield* sql`
+        UPDATE room_dispatch_attempts SET updated_at = ${old}
+        WHERE dispatch_id = ${attempt.lease.dispatchId}
+      `;
+      const pruned = yield* Store.pruneDispatchData(sql, {
+        nowIso: "2026-09-01T00:00:00.000Z",
+        cutoffIso: "2026-08-25T00:00:00.000Z",
+        batch: 100,
+      });
+      assert.equal(pruned.attempts, 1);
+      const binding2 = DispatchBindingId.make("b2");
+      yield* provideTestCaller(
+        service.bind({
+          roomId: ROOM,
+          bindingId: binding2,
+          nodes: [node],
+          expectedVersion: 0,
+        }),
+      );
+      const reused = yield* Effect.exit(
+        provideTestCaller(
+          service.launch({
+            roomId: ROOM,
+            bindingId: binding2,
+            task: TASK,
+            mode: "initial",
+            previous: null,
+            expectedVersion: 1,
+            projectId: PROJECT,
+            baseRef: "main",
+            dispatchId: DispatchAttemptId.make(dispatchId),
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(reused));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("makes check rules reachable through wait/signal and accepts with proof", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const H1 = "a".repeat(40);
+      const checkNode = {
+        ...node,
+        rules: [{ key: "tests", kind: "check" as const, issuer: "ci" }],
+      };
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [checkNode], expectedVersion: 0 }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const threadId = dispatchThreadId(attempt.lease.dispatchId);
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isSome(claimed) && claimed.value.request.type === "dispatch.place") {
+        yield* effects.place(claimed.value.request, {
+          willRetry: true,
+          effectId: claimed.value.id,
+        });
+        yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      }
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+      );
+      const base = control.threadProjection(threadId) as OrchestrationV2ThreadProjection;
+      control.threadProjection = (id) =>
+        id === threadId
+          ? ({
+              ...base,
+              runs: base.runs.map((run) => ({ ...run, status: "completed" as const })),
+            } as never)
+          : undefined;
+      yield* provideTestCaller(
+        service.wait({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          wait: "w1",
+          provider: "ci",
+          resource: "tests",
+          digest: H1,
+          deadline: 4_000_000_000_000,
+        }),
+      );
+      yield* provideTestCaller(
+        service.signal({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          wait: "w1",
+          provider: "ci",
+          resource: "tests",
+          digest: H1,
+        }),
+      );
+      control.gitHeads.push(H1, H1);
+      const accepted = yield* provideTestCaller(
+        service.accept({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      assert.equal(accepted.bindings[0]!.binding.tasks[0]!.phase, "accepted");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fences progress on pause and still stops an old route generation", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const claim = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claim));
+      if (Option.isSome(claim) && claim.value.request.type === "dispatch.place") {
+        yield* effects.place(claim.value.request, {
+          willRetry: true,
+          effectId: claim.value.id,
+        });
+        yield* outbox.succeed({ effectId: claim.value.id, workerId: "w" });
+      }
+      const threadId = dispatchThreadId(attempt.lease.dispatchId);
+      yield* sql`UPDATE rooms SET paused = 1 WHERE room_id = ${ROOM}`;
+      const paused = yield* Effect.flip(
+        provideTestCaller(service.workerProgress({ threadId, body: "paused" })),
+      );
+      assert.equal(paused.code, "route_unavailable");
+      yield* sql`
+        UPDATE rooms SET paused = 0, route_generation = route_generation + 1
+        WHERE room_id = ${ROOM}
+      `;
+      const stopped = yield* provideTestCaller(
+        service.stop({
+          roomId: ROOM,
+          bindingId: BINDING,
+          route: attempt.lease.route!,
+          scope: "round",
+        }),
+      );
+      assert.equal(stopped.bindings[0]!.binding.tasks[0]!.phase, "cancel_requested");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("accepts and answers escalations when the reviewer is a member instance", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const H1 = "a".repeat(40);
+      const reviewer = RoomMemberInstanceId.make("rmi:reviewer-1");
+      const memberNode = { ...node, reviewer };
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [memberNode], expectedVersion: 0 }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const threadId = dispatchThreadId(attempt.lease.dispatchId);
+      const claim = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claim));
+      if (Option.isNone(claim) || claim.value.request.type !== "dispatch.place") return;
+      yield* effects.place(claim.value.request, {
+        willRetry: true,
+        effectId: claim.value.id,
+      });
+      yield* outbox.succeed({ effectId: claim.value.id, workerId: "w" });
+      yield* provideTestCaller(
+        service.workerAsk({ threadId, question: "need", decision: "d1", user: reviewer }),
+      );
+      const answered = yield* provideTestCaller(
+        service.answer({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          question: "need",
+          decision: "d1",
+          answer: "go",
+        }),
+      );
+      const q = answered.bindings[0]!.binding.tasks[0]!.current!.questions.at(-1)!;
+      assert.equal(q.answer, "go");
+      const restBase = control.threadProjection(threadId) as OrchestrationV2ThreadProjection;
+      control.threadProjection = (id) =>
+        id === threadId
+          ? ({
+              ...restBase,
+              runs: restBase.runs.map((run) => ({ ...run, status: "completed" as const })),
+            } as never)
+          : undefined;
+      control.gitHeads.push(H1, H1);
+      const reported = yield* provideTestCaller(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+      );
+      assert.equal(reported.bindings[0]!.binding.tasks[0]!.phase, "review_pending");
+      control.gitHeads.push(H1, H1);
+      const accepted = yield* provideTestCaller(
+        service.accept({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      assert.equal(accepted.bindings[0]!.binding.tasks[0]!.phase, "accepted");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("applies the member baseline ceiling and launch model selection", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-09-01T00:00:00.000Z";
+      yield* sql`PRAGMA foreign_keys = OFF`;
+      yield* sql`
+        INSERT INTO room_member_instances (
+          instance_id, room_id, template_id, pinned_version, status,
+          display_name, baseline_json, overrides_json, folder_access_json,
+          capabilities_json, joined_at, created_at, updated_at
+        ) VALUES (
+          'rmi:agent-1', ${ROOM}, 'tpl:test', 1, 'active',
+          'Agent',
+          ${JSON.stringify({
+            persona: "p",
+            defaultModel: { instanceId: "n9", model: "deepseek-chat" },
+            runtimeModeLimit: "approval-required",
+            allowMcp: true,
+          })},
+          '{}', '{"kind":"all_mounted"}', '[]', ${now}, ${now}, ${now}
+        )
+      `;
+      yield* provideTestCaller(
+        service.bind({
+          roomId: ROOM,
+          bindingId: BINDING,
+          nodes: [node],
+          expectedVersion: 0,
+        }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+          instanceId: RoomMemberInstanceId.make("rmi:agent-1"),
+          modelSelection: { instanceId: "n9", model: "custom-model" },
+          runtimeMode: "full-access",
+        } as never),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
+      yield* effects.place(claimed.value.request, {
+        willRetry: true,
+        effectId: claimed.value.id,
+      });
+      yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.worktree_owned, 1);
+      assert.equal(control.launchCalls[0]?.runtimeMode, "approval-required");
+      assert.equal(control.launchCalls[0]?.modelSelection?.model, "custom-model");
     }).pipe(Effect.provide(layer));
   });
 });

@@ -273,4 +273,103 @@ describe("dispatch projection", () => {
     assert.deepEqual(suppressed.actions, []);
     assert.equal(suppressed.inbox.length, 3);
   });
+
+  it("accepts historical facts when a gap tombstone in the inbox shares the dispatch id", () => {
+    const oldRoute: DispatchRoute = {
+      ...route,
+      threadId: ThreadId.make("dispatch-thread:att-0"),
+    };
+    const oldLease: DispatchLease = {
+      ...lease,
+      dispatchId: DispatchAttemptId.make("att-0"),
+      epoch: 1,
+      worker: "dispatch-thread:att-0",
+      route: oldRoute,
+    };
+    const currentLease: DispatchLease = {
+      ...lease,
+      dispatchId: DispatchAttemptId.make("att-2"),
+      epoch: 2,
+      worker: "dispatch-thread:att-2",
+      route: { ...route, threadId: ThreadId.make("dispatch-thread:att-2") },
+    };
+    const oldRecord: DispatchSourceRecord = {
+      ...record,
+      event: "e2",
+      sequence: 2,
+      dispatchId: oldLease.dispatchId,
+      epoch: 1,
+      route: oldRoute,
+      status: "failed",
+    };
+    const binding: DispatchBindingState = {
+      root,
+      run: "run-1",
+      plan: 1,
+      version: 3,
+      owner: "owner",
+      closed: false,
+      tasks: [
+        {
+          node,
+          phase: "placing",
+          history: [
+            {
+              lease: oldLease,
+              mode: "initial",
+              exited: true,
+              missing: [],
+              questions: [],
+              waits: [],
+              receipt: {
+                v: 1,
+                task: taskId,
+                dispatchId: oldLease.dispatchId,
+                epoch: 1,
+                outcome: "failed",
+                artifact: null,
+              },
+              placementStatus: "failed",
+            },
+          ],
+          current: {
+            lease: currentLease,
+            mode: "retry",
+            exited: false,
+            missing: [],
+            questions: [],
+            waits: [],
+          },
+        },
+      ],
+    };
+    const inbox: Inbox = [
+      {
+        v: 1,
+        source: "run",
+        event: "gap:run:1",
+        sequence: 1,
+        target: "timeline",
+        routeGeneration: 1,
+        root,
+        dispatchId: oldLease.dispatchId,
+        status: "tombstone",
+        destination: "room:room-1",
+      },
+    ];
+    const decision = project(
+      stateOf(binding),
+      inbox,
+      { ...delivery, event: "e2", sequence: 2 },
+      { ...fact, dispatchId: oldLease.dispatchId, route: oldRoute, status: "failed" },
+      {
+        ...publication,
+        records: [oldRecord],
+        access: { route: oldRoute, allowed: true, exists: true, active: true },
+      },
+    );
+    assert.isUndefined(decision.rejection);
+    assert.deepEqual(decision.actions, []);
+    assert.equal(decision.inbox.length, 2);
+  });
 });

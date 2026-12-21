@@ -382,7 +382,13 @@ describe("I5: auto-approved writes stay inside the workspace and off protected p
     const call = (toolName: string, mode: string): PermissionAction =>
       evaluateToolPermission({ mode, workspaceRoot: ROOT, n9HomeDir: N9_HOME, toolName, input: {} })
         .action;
-    for (const tool of ["dispatch_report", "dispatch_ask", "dispatch_progress"]) {
+    for (const tool of [
+      "dispatch_report",
+      "dispatch_ask",
+      "dispatch_progress",
+      "dispatch_wait",
+      "dispatch_signal",
+    ]) {
       expect(call(`mcp__n9-code__${tool}`, "approval-required")).toBe("ask");
       expect(call(`mcp__n9-code__${tool}`, "auto-accept-edits")).toBe("allow");
       expect(call(`mcp__n9-code__${tool}`, "full-access")).toBe("allow");

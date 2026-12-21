@@ -207,6 +207,22 @@ describe("dispatch MCP toolkit", () => {
       assert.isFalse(progress.isError === true);
       assert.equal(progress.structuredContent?.accepted, true);
 
+      const H1 = "a".repeat(40);
+      const waited = yield* callTool(
+        "dispatch_wait",
+        { wait: "w1", provider: "ci", resource: "tests", digest: H1 },
+        workerThreadId,
+      );
+      assert.isFalse(waited.isError === true);
+      assert.equal(waited.structuredContent?.accepted, true);
+      const signaled = yield* callTool(
+        "dispatch_signal",
+        { wait: "w1", provider: "ci", resource: "tests", digest: H1 },
+        workerThreadId,
+      );
+      assert.isFalse(signaled.isError === true);
+      assert.equal(signaled.structuredContent?.accepted, true);
+
       const asked = yield* callTool("dispatch_ask", { question: "need-guidance" }, workerThreadId);
       assert.isFalse(asked.isError === true);
       assert.equal(asked.structuredContent?.accepted, true);

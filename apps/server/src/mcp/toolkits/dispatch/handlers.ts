@@ -62,6 +62,33 @@ const handlers = {
         .pipe(Effect.as({ accepted: true as const })),
     ),
   ),
+  dispatch_wait: McpToolAccess.readsAsCaller((input) =>
+    withDispatch("dispatch_wait", (service, threadId) =>
+      service
+        .workerWait({
+          threadId,
+          wait: input.wait,
+          provider: input.provider,
+          resource: input.resource,
+          digest: input.digest,
+          ...(input.deadline === undefined ? {} : { deadline: input.deadline }),
+        })
+        .pipe(Effect.as({ accepted: true as const })),
+    ),
+  ),
+  dispatch_signal: McpToolAccess.readsAsCaller((input) =>
+    withDispatch("dispatch_signal", (service, threadId) =>
+      service
+        .workerSignal({
+          threadId,
+          wait: input.wait,
+          provider: input.provider,
+          resource: input.resource,
+          digest: input.digest,
+        })
+        .pipe(Effect.as({ accepted: true as const })),
+    ),
+  ),
 } satisfies McpToolAccess.Handlers<typeof DispatchToolkit.tools>;
 
 export const layer = McpToolAccess.toLayer(DispatchToolkit, handlers);

@@ -63,11 +63,15 @@ interface DispatchThreadRow {
   readonly room_id: string;
   readonly instance_id: string | null;
   readonly dispatch_id: string;
+  readonly task_id: string;
+  readonly phase: string;
   readonly project_id: string | null;
   readonly route_generation: number;
   readonly runtime_mode_ceiling: string;
   readonly archived_at: string | null;
   readonly orchestration_json: string;
+  readonly paused: number;
+  readonly room_route_generation: number;
   readonly member_status: string | null;
   readonly baseline_json: string | null;
   readonly overrides_json: string | null;
@@ -147,11 +151,15 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           a.room_id,
           a.instance_id,
           a.dispatch_id,
+          a.task_id,
+          a.phase,
           a.project_id,
           a.route_generation,
           r.runtime_mode_ceiling,
           r.archived_at,
           r.orchestration_json,
+          r.paused,
+          r.route_generation AS room_route_generation,
           rmi.status AS member_status,
           rmi.baseline_json,
           rmi.overrides_json,
@@ -161,8 +169,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         JOIN rooms r ON r.room_id = a.room_id
         LEFT JOIN room_member_instances rmi ON rmi.instance_id = a.instance_id
         WHERE a.thread_id = ${threadId}
-          AND a.live = 1
-          AND a.phase IN ('placing','running','rest','review_pending')
+        ORDER BY a.live DESC, a.updated_at DESC, a.dispatch_id ASC
         LIMIT 1
       `.pipe(
         Effect.orElseSucceed(
@@ -172,11 +179,15 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
                 room_id: "unknown",
                 instance_id: null,
                 dispatch_id: "unknown",
+                task_id: "unknown",
+                phase: "unknown",
                 project_id: null,
                 route_generation: 0,
                 runtime_mode_ceiling: "approval-required",
                 archived_at: "unknown",
                 orchestration_json: "{}",
+                paused: 1,
+                room_route_generation: 0,
                 member_status: null,
                 baseline_json: null,
                 overrides_json: null,
@@ -187,7 +198,16 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         ),
       );
       const dispatchRow = dispatchRows[0];
-      if (dispatchRow === undefined) return { kind: "unmanaged" } as const;
+      if (dispatchRow === undefined) {
+        if (String(threadId).startsWith("dispatch-thread:")) {
+          return {
+            kind: "tombstoned",
+            roomId: RoomId.make("unknown"),
+            instanceId: RoomMemberInstanceId.make("rmi:dispatch:unknown"),
+          } as const;
+        }
+        return { kind: "unmanaged" } as const;
+      }
       const dispatchRoomId = RoomId.make(dispatchRow.room_id);
       const dispatchInstanceId =
         dispatchRow.instance_id !== null
@@ -195,6 +215,8 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           : RoomMemberInstanceId.make(`rmi:dispatch:${dispatchRow.dispatch_id}`);
       if (
         dispatchRow.archived_at !== null ||
+        dispatchRow.paused !== 0 ||
+        dispatchRow.route_generation !== dispatchRow.room_route_generation ||
         (dispatchRow.instance_id !== null && dispatchRow.member_status !== "active")
       ) {
         return {
@@ -236,10 +258,11 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       let dispatchAllowMcp = true;
       let dispatchAllowedTools: ReadonlyArray<string> | null = null;
       let dispatchCapabilities: ReadonlyArray<RoomMemberCapability> = [];
-      if (dispatchRow.instance_id !== null && dispatchRow.baseline_json !== null) {
-        const parsedBaseline = decodeUnknownJson(dispatchRow.baseline_json).pipe(
-          Option.flatMap(decodeSpec),
-        );
+      if (dispatchRow.instance_id !== null) {
+        const parsedBaseline =
+          dispatchRow.baseline_json === null
+            ? Option.none()
+            : decodeUnknownJson(dispatchRow.baseline_json).pipe(Option.flatMap(decodeSpec));
         if (Option.isSome(parsedBaseline)) {
           const overrides = parseJsonOrDefault<RoomMemberOverrides>(
             dispatchRow.overrides_json ?? "{}",
@@ -256,6 +279,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           dispatchAllowedTools = effective.allowedTools;
           dispatchCapabilities = parseCapabilities(dispatchRow.capabilities_json ?? "[]");
         } else {
+          dispatchEffectiveCeiling = "approval-required";
           dispatchAllowMcp = false;
           dispatchAllowedTools = [];
         }

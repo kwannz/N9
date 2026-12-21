@@ -87,6 +87,8 @@ export type DispatchReviewer = typeof DispatchReviewer.Type;
 export const DispatchPlacement = Schema.Struct({
   projectId: ProjectId,
   baseRef: TrimmedNonEmptyString,
+  modelSelection: Schema.optional(ModelSelection),
+  runtimeMode: Schema.optional(RuntimeMode),
 });
 export type DispatchPlacement = typeof DispatchPlacement.Type;
 
@@ -501,6 +503,9 @@ export const DispatchSnapshot = Schema.Struct({
 });
 export type DispatchSnapshot = typeof DispatchSnapshot.Type;
 
+export const DispatchView = DispatchSnapshot;
+export type DispatchView = typeof DispatchView.Type;
+
 export const DispatchReceiptView = Schema.Struct({
   source: TrimmedNonEmptyString,
   event: TrimmedNonEmptyString,
@@ -553,6 +558,22 @@ export const DispatchProgressToolInput = Schema.Struct({
   body: Schema.String.check(Schema.isMaxLength(1024)),
 });
 export type DispatchProgressToolInput = typeof DispatchProgressToolInput.Type;
+
+const DispatchWaitFields = {
+  wait: DispatchIdString,
+  provider: DispatchIdString,
+  resource: DispatchIdString,
+  digest: DispatchCommitDigest,
+};
+
+export const DispatchWaitToolInput = Schema.Struct({
+  ...DispatchWaitFields,
+  deadline: Schema.optional(PositiveInt),
+});
+export type DispatchWaitToolInput = typeof DispatchWaitToolInput.Type;
+
+export const DispatchSignalToolInput = Schema.Struct(DispatchWaitFields);
+export type DispatchSignalToolInput = typeof DispatchSignalToolInput.Type;
 
 export const DispatchToolFailure = Schema.Struct({
   code: Schema.String,
@@ -684,6 +705,8 @@ export const DISPATCH_WS_METHODS = {
   dispatchInputs: "dispatch.inputs",
   dispatchInputAdmin: "dispatch.inputAdmin",
   dispatchReceipts: "dispatch.receipts",
+  dispatchWait: "dispatch.wait",
+  dispatchSignal: "dispatch.signal",
 } as const;
 export type DispatchWsMethod = (typeof DISPATCH_WS_METHODS)[keyof typeof DISPATCH_WS_METHODS];
 
@@ -816,6 +839,27 @@ export const DispatchStopInput = Schema.Struct({
 });
 export type DispatchStopInput = typeof DispatchStopInput.Type;
 
+export const DispatchWaitInput = Schema.Struct({
+  commandId: Schema.optional(CommandId),
+  roomId: RoomId,
+  bindingId: DispatchBindingId,
+  ...AttemptRefFields,
+  ...DispatchWaitFields,
+  deadline: PositiveInt,
+  expectedVersion: Schema.optional(NonNegativeInt),
+});
+export type DispatchWaitInput = typeof DispatchWaitInput.Type;
+
+export const DispatchSignalInput = Schema.Struct({
+  commandId: Schema.optional(CommandId),
+  roomId: RoomId,
+  bindingId: DispatchBindingId,
+  ...AttemptRefFields,
+  ...DispatchWaitFields,
+  expectedVersion: Schema.optional(NonNegativeInt),
+});
+export type DispatchSignalInput = typeof DispatchSignalInput.Type;
+
 export const DispatchInputsInput = Schema.Struct({
   roomId: RoomId,
   bindingId: DispatchBindingId,
@@ -871,5 +915,7 @@ export const DISPATCH_TOOL_NAMES = [
   "dispatch_report",
   "dispatch_ask",
   "dispatch_progress",
+  "dispatch_wait",
+  "dispatch_signal",
 ] as const;
 export type DispatchToolName = (typeof DISPATCH_TOOL_NAMES)[number];
