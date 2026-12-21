@@ -141,10 +141,12 @@ it.effect("finds a runtime that was installed after the server started", () => {
   );
   return Effect.gen(function* () {
     const service = yield* ComputerUseService.ComputerUseService;
+    expect(yield* service.available).toBe(false);
     expect(yield* service.status).toMatchObject({
       reason: expect.stringContaining("does not include the computer-use runtime"),
     });
     installed = true;
+    expect(yield* service.available).toBe(true);
     expect(yield* service.status).toMatchObject({
       reason: expect.stringContaining("needs python3"),
     });

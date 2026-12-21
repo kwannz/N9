@@ -2225,7 +2225,7 @@ function Set-N9NativeComboValue($Element, $Process, [string]$Value) {
         if ($hit -eq $first) { break }
     }
     if ($exact.Count -eq 0) { return $null }
-    if ($exact.Count -gt 1) { throw "element value is not settable by name: more than one option is named '$Value'" }
+    if ($exact.Count -gt 1) { throw "element value is not settable by name: more than one option has that name" }
     # CB_SETCURSEL changes the selection without opening the list; CBN_SELCHANGE runs the app's own change handler.
     Assert-N9WindowOwner $combo $Process
     if ($null -eq [N9DesktopWin32]::SendControlMessage($combo, 0x014E, [IntPtr]$exact[0], [IntPtr]::Zero)) {
@@ -2303,7 +2303,7 @@ function Set-N9ElementValue($Element, $Process, [int]$Index, [string]$Value) {
     $minimum = [double]$range.Current.Minimum
     $maximum = [double]$range.Current.Maximum
     if ($number -lt $minimum -or $number -gt $maximum) {
-        throw "value $Value is outside this range control's $($minimum.ToString($culture))..$($maximum.ToString($culture))"
+        throw "value is outside this range control's $($minimum.ToString($culture))..$($maximum.ToString($culture))"
     }
     $range.SetValue($number)
     # Why: Chromium applies the write asynchronously, so poll briefly like macOS's settled readback.

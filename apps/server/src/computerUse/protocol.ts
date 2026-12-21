@@ -281,6 +281,12 @@ export interface OpenPermissionsOptions {
   readonly locale?: string | undefined;
 }
 
+/**
+ * Runs when a request that changes the desktop has its turn, just before it is handed over. Its
+ * failure withdraws the request. A call can wait long enough for the user to take access away.
+ */
+export type BeforeSend = Effect.Effect<void, ComputerUseError>;
+
 export interface ComputerProvider {
   readonly platform: "darwin" | "linux" | "win32";
   readonly capabilities: Effect.Effect<ComputerProviderCapabilities, ComputerUseError>;
@@ -298,19 +304,24 @@ export interface ComputerProvider {
   /** Clears this app's OS grants so they can be given again. */
   readonly resetPermissions: Effect.Effect<void, ComputerUseError>;
   readonly listApps: Effect.Effect<ComputerListAppsResult, ComputerUseError>;
-  readonly launchApp: (params: {
-    readonly app: string;
-    /** Brings the app forward and takes the keyboard. Only when the user asked for it. */
-    readonly activate?: boolean;
-  }) => Effect.Effect<ComputerLaunchAppResult, ComputerUseError>;
+  readonly launchApp: (
+    params: {
+      readonly app: string;
+      /** Brings the app forward and takes the keyboard. Only when the user asked for it. */
+      readonly activate?: boolean;
+    },
+    beforeSend?: BeforeSend,
+  ) => Effect.Effect<ComputerLaunchAppResult, ComputerUseError>;
   readonly listWindows: (params: {
     readonly app: string;
   }) => Effect.Effect<ComputerListWindowsResult, ComputerUseError>;
   readonly snapshot: (
     params: ComputerObserveParams,
+    beforeSend?: BeforeSend,
   ) => Effect.Effect<ComputerSnapshotResult, ComputerUseError>;
   readonly action: (
     method: ComputerActionMethod,
     params: ComputerActionParams,
+    beforeSend?: BeforeSend,
   ) => Effect.Effect<ComputerActionResult, ComputerUseError>;
 }

@@ -16,7 +16,7 @@ const RULES: ReadonlyArray<readonly [RegExp, ComputerUseErrorCode]> = [
   [/appBlocked|app blocked/i, "app_blocked"],
   [/app_launch_failed/, "app_launch_failed"],
   [
-    /unsupported capability|hotkey.*require|paste_text requires|modified clicks require xdotool|GDK is required for non-character key synthesis/i,
+    /unsupported capability|hotkey.*require|modified clicks require xdotool|GDK is required for non-character key synthesis/i,
     "unsupported_capability",
   ],
   [

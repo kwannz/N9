@@ -21,6 +21,7 @@ import { TreeBaselines } from "./actionContracts/snapshotTreeDiff.ts";
 import * as DesktopScriptProvider from "./desktopScript/DesktopScriptProvider.ts";
 import * as MacosProvider from "./macos/MacosProvider.ts";
 import type {
+  BeforeSend,
   ComputerActionMethod,
   ComputerActionParams,
   ComputerObserveParams,
@@ -31,7 +32,11 @@ export type ComputerUseOperations = Omit<ComputerProvider, "platform" | "permiss
 
 export class ComputerUseService extends Context.Service<
   ComputerUseService,
-  ComputerUseOperations & { readonly status: Effect.Effect<ComputerUseStatus> }
+  ComputerUseOperations & {
+    readonly status: Effect.Effect<ComputerUseStatus>;
+    /** Whether this machine has a provider at all. Starts no helper and reads no permission. */
+    readonly available: Effect.Effect<boolean>;
+  }
 >()("n9/computerUse/ComputerUseService") {}
 
 /** `undefined` with a reason means this machine has no working provider. */
@@ -55,6 +60,7 @@ const serve = Effect.fn("ComputerUseService.serve")(function* (
     provider: ComputerProvider,
     method: ComputerActionMethod,
     params: ComputerActionParams,
+    beforeSend: BeforeSend | undefined,
   ) {
     if (method === "typeText" && params.elementIndex !== undefined) {
       const { supports } = yield* provider.capabilities;
@@ -67,12 +73,13 @@ const serve = Effect.fn("ComputerUseService.serve")(function* (
         });
       }
     }
-    const result = withVerification(yield* provider.action(method, params));
+    const result = withVerification(yield* provider.action(method, params, beforeSend));
     yield* failWhen(contradictedAction(result));
     return baselines.apply(params, result, yield* Clock.currentTimeMillis);
   }, desktop.withPermits(1));
 
   return ComputerUseService.of({
+    available: Effect.isSuccess(findProvider),
     status: findProvider.pipe(
       Effect.flatMap(({ platform, permissions }) =>
         Effect.map(permissions, (read): ComputerUseStatus => ({
@@ -100,27 +107,30 @@ const serve = Effect.fn("ComputerUseService.serve")(function* (
     }),
     resetPermissions: Effect.flatMap(findProvider, (provider) => provider.resetPermissions),
     listApps: Effect.flatMap(findProvider, (provider) => provider.listApps),
-    launchApp: Effect.fn("ComputerUseService.launchApp")(function* (params) {
+    launchApp: Effect.fn("ComputerUseService.launchApp")(function* (params, beforeSend) {
       yield* failWhen(validateApp(params.app));
       const provider = yield* findProvider;
-      return yield* desktop.withPermits(1)(provider.launchApp(params));
+      return yield* desktop.withPermits(1)(provider.launchApp(params, beforeSend));
     }),
     listWindows: Effect.fn("ComputerUseService.listWindows")(function* (params) {
       yield* failWhen(validateApp(params.app));
       return yield* (yield* findProvider).listWindows(params);
     }),
-    snapshot: Effect.fn("ComputerUseService.snapshot")(function* (params: ComputerObserveParams) {
+    snapshot: Effect.fn("ComputerUseService.snapshot")(function* (
+      params: ComputerObserveParams,
+      beforeSend?: BeforeSend,
+    ) {
       yield* failWhen(validateObserveParams(params));
-      const read = (yield* findProvider).snapshot(params);
+      const read = (yield* findProvider).snapshot(params, beforeSend);
       // Bringing a window forward changes the desktop, so it waits its turn like an action.
       const result = yield* params.restoreWindow === true ? desktop.withPermits(1)(read) : read;
       return baselines.apply(params, result, yield* Clock.currentTimeMillis);
     }),
-    action: Effect.fn("ComputerUseService.action")(function* (method, params) {
+    action: Effect.fn("ComputerUseService.action")(function* (method, params, beforeSend) {
       yield* Effect.annotateCurrentSpan({ "computer_use.method": method });
       const provider = yield* findProvider;
       yield* failWhen(validateActionParams(method, params, provider.platform));
-      return yield* act(provider, method, params);
+      return yield* act(provider, method, params, beforeSend);
     }),
   });
 });

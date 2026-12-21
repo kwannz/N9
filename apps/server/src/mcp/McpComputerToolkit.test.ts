@@ -19,6 +19,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as ComputerUseService from "../computerUse/ComputerUseService.ts";
 import type {
+  BeforeSend,
   ComputerActionParams,
   ComputerActionResult,
   ComputerObserveParams,
@@ -82,7 +83,7 @@ interface Desktop {
   /** The base a returned diff names, or no diff. */
   diffBase: string | undefined;
   failure: ComputerUseError | undefined;
-  /** Runs inside the named call, before it answers. */
+  /** Runs inside the named call, before it answers; "turn" is an action's wait for the helper. */
   hold: readonly [name: string, wait: Effect.Effect<void>] | undefined;
   readonly calls: Array<
     readonly [
@@ -154,6 +155,16 @@ const makeComputerLayer = (desktop: Desktop) => {
         desktop.failure === undefined ? Effect.sync(make) : Effect.fail(desktop.failure),
       );
     });
+  const change = <A>(
+    name: string,
+    params: Desktop["calls"][number][1],
+    beforeSend: BeforeSend = Effect.void,
+    make: () => A,
+  ) =>
+    Effect.suspend(() => (desktop.hold?.[0] === "turn" ? desktop.hold[1] : Effect.void)).pipe(
+      Effect.andThen(beforeSend),
+      Effect.andThen(answer(name, params, make)),
+    );
   const provider: ComputerProvider = {
     platform: "darwin",
     permissions: Effect.succeed({
@@ -177,15 +188,18 @@ const makeComputerLayer = (desktop: Desktop) => {
     ),
     listWindows: (params) =>
       answer("listWindows", params, () => ({ app, windows: [{ ...window(), app }] })),
-    launchApp: (params) =>
-      answer("launchApp", params, () => ({
+    launchApp: (params, beforeSend) =>
+      change("launchApp", params, beforeSend, () => ({
         app,
         launched: true,
         delivery: "background" as const,
       })),
-    snapshot: (params) => answer("snapshot", params, () => observe(params)),
-    action: (method, params) =>
-      answer(method, params, () => ({
+    snapshot: (params, beforeSend) =>
+      params.restoreWindow === true
+        ? change("snapshot", params, beforeSend, () => observe(params))
+        : answer("snapshot", params, () => observe(params)),
+    action: (method, params, beforeSend) =>
+      change(method, params, beforeSend, () => ({
         ...observe(params),
         ...(desktop.action === undefined ? {} : { action: desktop.action }),
       })),
@@ -816,6 +830,31 @@ it.effect.each(
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain(says);
       expect(desktop.calls.some(([name]) => name === "click")).toBe(false);
+    }),
+  ),
+);
+
+it.effect.each([
+  ["computer_act", { action: "press_key", app: "Notes", key: "Return" }],
+  ["computer_act", { action: "launch", app: "Notes" }],
+  ["computer_state", { app: "Notes", restoreWindow: true }],
+] as const)("%s sends nothing when access ends while the helper is busy: %o", ([name, args]) =>
+  withComputer({}, ({ desktop, shell, call }) =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const held = yield* Deferred.make<void>();
+      desktop.hold = [
+        "turn",
+        Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      ];
+      const waiting = yield* Effect.forkChild(call(name, args));
+      yield* Deferred.await(held);
+      shell.overrides = { interactionMode: "plan" };
+      yield* Deferred.succeed(release, undefined);
+      const refused = yield* Fiber.join(waiting);
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain("full access mode");
+      expect(desktop.calls).toEqual([]);
     }),
   ),
 );

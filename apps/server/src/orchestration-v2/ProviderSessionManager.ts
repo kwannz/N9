@@ -70,6 +70,7 @@ import {
   environmentReferenceNames,
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
+import * as ComputerUseService from "../computerUse/ComputerUseService.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -512,6 +513,7 @@ export const layerWithOptions = (
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      const computerUse = yield* Effect.serviceOption(ComputerUseService.ComputerUseService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
@@ -598,7 +600,9 @@ export const layerWithOptions = (
             // The desktop belongs to the machine: no project can differ, and no link reaches it.
             const computer =
               settings.enableAgentComputerUse &&
-              (thread.linkOrigin === undefined || thread.linkOrigin.adopted === true);
+              (thread.linkOrigin === undefined || thread.linkOrigin.adopted === true) &&
+              // Tools that can never work here would only cost the agent context.
+              (Option.isNone(computerUse) || (yield* computerUse.value.available));
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
             );

@@ -18,6 +18,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { finishOnceSent } from "../finishOnceSent.ts";
+import type { BeforeSend } from "../protocol.ts";
 import { mapBridgeError } from "./bridgeErrors.ts";
 import {
   encodeBridgeRequest,
@@ -202,7 +203,11 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
     });
   });
 
-  const exchange = Effect.fnUntraced(function* (request: BridgeRequest, onWrite: () => void) {
+  const exchange = Effect.fnUntraced(function* (
+    request: BridgeRequest,
+    beforeSend: BeforeSend,
+    onWrite: () => void,
+  ) {
     // A helper that ended while idle ran nothing of this request.
     if (helper?.gone) yield* stopHelper;
     const current = helper ?? (yield* startHelper);
@@ -213,13 +218,15 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
         // Written only once the helper is ready, so a request given up before that never runs.
         Deferred.await(current.ready).pipe(
           Effect.andThen(
-            Effect.suspend(() => {
-              onWrite();
-              return Stream.run(Stream.make(payload), current.stdin);
-            }),
+            Effect.andThen(
+              beforeSend,
+              Effect.suspend(() => {
+                onWrite();
+                // A failed write means the helper is ending; its exit says why, so wait for that.
+                return Effect.ignore(Stream.run(Stream.make(payload), current.stdin));
+              }),
+            ),
           ),
-          // A failed write means the helper is ending; its exit says why, so wait for that.
-          Effect.ignore,
           Effect.andThen(Effect.never),
         ),
       ),
@@ -244,11 +251,15 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
     );
   });
 
-  const send = Effect.fnUntraced(function* (request: BridgeRequest, onWrite: () => void) {
+  const send = Effect.fnUntraced(function* (
+    request: BridgeRequest,
+    beforeSend: BeforeSend,
+    onWrite: () => void,
+  ) {
     yield* FiberHandle.clear(idle);
     let starts = 0;
     for (;;) {
-      const result = yield* Effect.result(exchange(request, onWrite));
+      const result = yield* Effect.result(exchange(request, beforeSend, onWrite));
       if (Result.isSuccess(result)) return result.success;
       const error = result.failure;
       if (error._tag === "ComputerUseError") return yield* error;
@@ -271,6 +282,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
 
   const run = Effect.fnUntraced(function* (
     request: BridgeRequest,
+    beforeSend: BeforeSend,
     on: { readonly turn?: () => void; readonly write?: () => void },
   ) {
     let state: "waiting" | "sent" | "expired" = "waiting";
@@ -293,7 +305,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
         if (state === "expired") return Effect.never;
         state = "sent";
         on.turn?.();
-        return send(request, on.write ?? (() => {}));
+        return send(request, beforeSend, on.write ?? (() => {}));
       }).pipe(
         Effect.ensuring(
           FiberHandle.run(
@@ -306,13 +318,16 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
     return yield* Effect.raceFirst(work, expiry);
   });
 
-  return Effect.fn("DesktopScript.windowsRequest")(function* (request: BridgeRequest) {
+  return Effect.fn("DesktopScript.windowsRequest")(function* (
+    request: BridgeRequest,
+    beforeSend: BeforeSend = Effect.void,
+  ) {
     // Restoring a window changes the desktop, so that read can be withdrawn until it is written.
     const changesDesktop = !OBSERVATIONS.has(request.tool) || request.restoreWindow === true;
     // A plain read counts as sent once it has its turn: callers with a short deadline would
     // otherwise kill a helper that is still compiling, every time.
     return yield* finishOnceSent(scope, (onSent) =>
-      run(request, changesDesktop ? { write: onSent } : { turn: onSent }),
+      run(request, beforeSend, changesDesktop ? { write: onSent } : { turn: onSent }),
     );
   });
 });

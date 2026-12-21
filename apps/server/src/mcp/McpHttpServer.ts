@@ -1272,9 +1272,11 @@ const registerComputerTools = Effect.fn("McpHttpServer.registerComputerTools")(f
         ),
       tool.name,
       (error) =>
-        isComputerToolFailure(error) || isOrchestratorMcpFailure(error)
-          ? error.message
-          : (parameterValidationMessage(error) ?? "The computer tool failed."),
+        isComputerToolFailure(error)
+          ? error.agentText
+          : isOrchestratorMcpFailure(error)
+            ? error.message
+            : (parameterValidationMessage(error) ?? "The computer tool failed."),
       computerResult,
     );
   }

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import type { BeforeSend } from "../protocol.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import { mapBridgeError } from "./bridgeErrors.ts";
 import {
@@ -44,7 +45,10 @@ export const make = Effect.fn("DesktopScript.linuxBridge.make")(function* (scrip
   /** The interpreter that last ran the runtime; until one has, each request looks again. */
   let working: string | undefined;
 
-  return Effect.fn("DesktopScript.linuxRequest")(function* (request: BridgeRequest) {
+  return Effect.fn("DesktopScript.linuxRequest")(function* (
+    request: BridgeRequest,
+    beforeSend: BeforeSend,
+  ) {
     const stdin = encodeBridgeRequest(request);
     const interpreters = working === undefined ? yield* findInterpreters : [working];
     if (interpreters.length === 0) {
@@ -53,6 +57,7 @@ export const make = Effect.fn("DesktopScript.linuxBridge.make")(function* (scrip
         reason: `Computer use on Linux needs python3, and none was found. Install python3 with ${PACKAGES}, then retry.`,
       });
     }
+    yield* beforeSend;
     for (const command of interpreters) {
       const output = yield* runner
         .run({

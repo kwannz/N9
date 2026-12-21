@@ -2,12 +2,13 @@
 // 边界：只经 ComputerUseService 触碰桌面；文本与校验规则在同目录的纯模块里，MCP 内容块由 McpHttpServer 生成。
 // 不变量：桌面全机共享，读与动作连同其有效性检查在同一把锁内完成；每次快照与动作都以线程 id 作 session，线程之间互不作废序号。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
-import { type ComputerUseError, OrchestratorMcpFailure, type ThreadId } from "@n9tools/contracts";
+import { ComputerUseError, OrchestratorMcpFailure, type ThreadId } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ComputerUseService from "../../../computerUse/ComputerUseService.ts";
@@ -16,6 +17,7 @@ import {
   type ComputerModelProfile,
 } from "../../../computerUse/modelProfile.ts";
 import type {
+  BeforeSend,
   ComputerActionResult,
   ComputerObserveParams,
   ComputerSnapshotResult,
@@ -138,6 +140,30 @@ const requireComputerAccess = Effect.fn("ComputerToolkit.requireAccess")(functio
       model: model?.model ?? "",
     }),
   } satisfies Access;
+});
+
+const isDenial = Schema.is(OrchestratorMcpFailure);
+
+/**
+ * The same check, for a provider to run when an action has its turn. Providers fail only with
+ * `ComputerUseError`, so the refusal travels as its cause and `guarded` takes it out again.
+ */
+const accessBeforeSend = Effect.gen(function* () {
+  const context =
+    yield* Effect.context<Effect.Services<ReturnType<typeof requireComputerAccess>>>();
+  const check: BeforeSend = requireComputerAccess().pipe(
+    Effect.asVoid,
+    Effect.mapError(
+      (cause) =>
+        new ComputerUseError({
+          code: "permission_denied",
+          reason: "This thread may no longer use computer tools. Nothing was sent.",
+          cause,
+        }),
+    ),
+    Effect.provideContext(context),
+  );
+  return check;
 });
 
 type ObserveInput = Pick<
@@ -330,15 +356,17 @@ export const layer = McpToolAccess.toLayer(
       params: ComputerObserveParams & { readonly session: ThreadId },
     ) {
       const computer = yield* ComputerUseService.ComputerUseService;
-      return yield* computer.snapshot(params).pipe(
-        Effect.onError((cause) =>
-          Effect.sync(() => {
-            const error = Option.getOrUndefined(Cause.findErrorOption(cause));
-            if (error && (NOTHING_SENT.has(error.code) || NOT_YET.has(error.code))) return;
-            records.outdateIndexes(params.session, target);
-          }),
-        ),
-      );
+      return yield* computer
+        .snapshot(params, params.restoreWindow === true ? yield* accessBeforeSend : undefined)
+        .pipe(
+          Effect.onError((cause) =>
+            Effect.sync(() => {
+              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+              if (error && (NOTHING_SENT.has(error.code) || NOT_YET.has(error.code))) return;
+              records.outdateIndexes(params.session, target);
+            }),
+          ),
+        );
     });
 
     const apps = Effect.fn("ComputerToolkit.apps")(function* (input: {
@@ -499,7 +527,9 @@ export const layer = McpToolAccess.toLayer(
         const { app, activate } = input;
         return yield* withDesktop(() =>
           Effect.map(
-            computer.launchApp({ app, ...(activate === true ? { activate } : {}) }),
+            Effect.flatMap(accessBeforeSend, (beforeSend) =>
+              computer.launchApp({ app, ...(activate === true ? { activate } : {}) }, beforeSend),
+            ),
             (launched): ComputerToolResult => ({
               text: describeLaunch(launched, activate === true),
             }),
@@ -533,20 +563,22 @@ export const layer = McpToolAccess.toLayer(
             view !== undefined && view.fullTree && records.indexesAreCurrent(threadId, view)
               ? view.snapshotId
               : undefined;
-          // The reads above can take long enough for the user to narrow the thread or end its run.
-          yield* requireComputerAccess();
           const result = yield* computer
-            .action(plan.method, {
-              app,
-              // The window the agent was looking at, not whichever is in front now.
-              ...(view === undefined ? windowTarget(input) : viewTarget(view)),
-              ...plan.params,
-              ...points,
-              ...observeOptions(access, input),
-              ...(access.profile.treeDiff && input.fullTree !== true && base !== undefined
-                ? { treeDiff: true }
-                : {}),
-            })
+            .action(
+              plan.method,
+              {
+                app,
+                // The window the agent was looking at, not whichever is in front now.
+                ...(view === undefined ? windowTarget(input) : viewTarget(view)),
+                ...plan.params,
+                ...points,
+                ...observeOptions(access, input),
+                ...(access.profile.treeDiff && input.fullTree !== true && base !== undefined
+                  ? { treeDiff: true }
+                  : {}),
+              },
+              yield* accessBeforeSend,
+            )
             .pipe(
               Effect.flatMap((acted) => readableTree(threadId, app, acted, base)),
               Effect.onError((cause) =>
@@ -714,7 +746,8 @@ export const layer = McpToolAccess.toLayer(
       McpToolAccess.actsAsCaller((input: P) =>
         handle(input).pipe(
           Effect.catchTags({
-            ComputerUseError: (error) => Effect.fail(fromComputerUseError(error)),
+            ComputerUseError: (error) =>
+              Effect.fail(isDenial(error.cause) ? error.cause : fromComputerUseError(error)),
           }),
         ),
       );

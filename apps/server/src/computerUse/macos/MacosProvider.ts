@@ -17,6 +17,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type {
+  BeforeSend,
   ComputerActionMethod,
   ComputerActionResult,
   ComputerLaunchAppResult,
@@ -164,10 +165,16 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
   >(
     method: Method,
     params: object,
-    requirement?: {
-      readonly name: string;
-      readonly isMet: (supports: Supports) => boolean | undefined;
-    },
+    {
+      requirement,
+      beforeSend = Effect.void,
+    }: {
+      readonly requirement?: {
+        readonly name: string;
+        readonly isMet: (supports: Supports) => boolean | undefined;
+      };
+      readonly beforeSend?: BeforeSend | undefined;
+    } = {},
   ) {
     const isRead =
       method === "listApps" ||
@@ -179,6 +186,7 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
           if (requirement !== undefined) {
             yield* requireCapability(requirement.isMet(capabilities.supports), requirement.name);
           }
+          yield* beforeSend;
           // The helper ships with this server and passed the protocol handshake, so its results are trusted.
           return (yield* request(method, params, onSent)) as HelperResults[Method];
         }),
@@ -210,22 +218,25 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
     openPermissions,
     resetPermissions: Effect.ensuring(resetPermissions, replaceHelper),
     listApps: call("listApps", {}),
-    launchApp: (params) =>
+    launchApp: (params, beforeSend) =>
       call("launchApp", params, {
-        name: "starting apps",
-        isMet: (supports) => supports.apps.launch,
+        requirement: { name: "starting apps", isMet: (supports) => supports.apps.launch },
+        beforeSend,
       }),
     listWindows: (params) =>
       call("listWindows", params, {
-        name: "listing windows",
-        isMet: (supports) => supports.windows.list,
+        requirement: { name: "listing windows", isMet: (supports) => supports.windows.list },
       }),
-    snapshot: (params) => call("getAppState", params).pipe(Effect.tap(noteScreenshot)),
-    action: (method, params) =>
+    snapshot: (params, beforeSend) =>
+      call("getAppState", params, { beforeSend }).pipe(Effect.tap(noteScreenshot)),
+    action: (method, params, beforeSend) =>
       call(method, params, {
-        name: method,
-        isMet: ({ actions }) =>
-          actions[method === "performSecondaryAction" ? "performAction" : method],
+        requirement: {
+          name: method,
+          isMet: ({ actions }) =>
+            actions[method === "performSecondaryAction" ? "performAction" : method],
+        },
+        beforeSend,
       }).pipe(Effect.tap(noteScreenshot)),
   };
   return provider;

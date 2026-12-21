@@ -7,6 +7,7 @@ import * as NodeOS from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { ComputerUseError } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -296,6 +297,32 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("MacosProvider"
       yield* Deferred.await(helper.stopped);
       expect(yield* exists(helper.directory)).toBe(false);
       yield* expectNextCallToUseANewHelper(harness);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("checks an action again once it has its turn, and sends nothing if that fails", () =>
+    Effect.gen(function* () {
+      const { provider, helpers } = yield* setup();
+      const read = yield* Effect.forkChild(provider.snapshot({ app: "Notes" }));
+      const helper = yield* Queue.take(helpers);
+      const slowRead = yield* Queue.take(helper.requests);
+      let allowed = true;
+      const beforeSend = Effect.suspend(() =>
+        allowed
+          ? Effect.void
+          : Effect.fail(new ComputerUseError({ code: "permission_denied", reason: "Turned off." })),
+      );
+      const click = provider.action("click", { app: "Notes", elementIndex: 1 }, beforeSend);
+      const queued = yield* Effect.forkChild(Effect.flip(click), { startImmediately: true });
+      allowed = false;
+      helper.reply(slowRead, SNAPSHOT);
+      yield* Fiber.join(read);
+      expect((yield* Fiber.join(queued)).message).toBe("Turned off.");
+      const apps = yield* Effect.forkChild(provider.listApps);
+      const next = yield* Queue.take(helper.requests);
+      expect(next.method).toBe("listApps");
+      helper.reply(next, { apps: [] });
+      yield* Fiber.join(apps);
     }).pipe(Effect.provide(layerTest)),
   );
 

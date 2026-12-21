@@ -1,6 +1,7 @@
 // 职责：把 computer use 失败变成“错误码 + 说明 + 下一步”，下一步只提 N9 的工具名。
 // 边界：只产出文本；授权拒绝走 OrchestratorMcpFailure，不经过这里。
-// 不变量：restoreWindow 与 allowSystemShortcut 只以“用户同意或明确要求之后”的形式出现；结果未知的动作必须先查状态再谈重试。
+// 不变量：给智能体的全文只在 agentText 里，message 会进 trace，只含错误码和固定句子；
+//         restoreWindow 与 allowSystemShortcut 只以“用户同意或明确要求之后”的形式出现；结果未知的动作必须先查状态再谈重试。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import { ComputerUseError, ComputerUseErrorCode } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
@@ -15,7 +16,11 @@ export class ComputerToolFailure extends Schema.TaggedError<ComputerToolFailure>
     nextSteps: Schema.Array(Schema.String),
   },
 ) {
+  /** Failed spans record this, and `reason` can quote what an app shows. */
   override get message(): string {
+    return `${this.code}: The computer tool call failed.`;
+  }
+  get agentText(): string {
     return [
       `${this.code}: ${this.reason}`,
       ...(this.nextSteps.length === 0 ? [] : ["Next steps:"]),
@@ -192,11 +197,16 @@ const HELPER_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bset_value, typeText with elementIndex\b/gu, "set_value, type with elementIndex"],
   [/\b(use|with) setValue\b/giu, "$1 action=set_value"],
   [/\buse paste_text\b/gu, "use action=paste"],
-  [/\bpaste_text requires\b/gu, "action=paste requires"],
 ];
 
 export const inToolWords = (helperMessage: string) =>
   HELPER_WORDS.reduce((text, [phrase, words]) => text.replace(phrase, words), helperMessage);
 
-export const fromComputerUseError = (error: ComputerUseError) =>
-  computerFailure(error.code, inToolWords(error.message));
+export const fromComputerUseError = ({ code, message, screenText }: ComputerUseError) => {
+  const reason = inToolWords(message);
+  return computerFailure(
+    code,
+    screenText === undefined ? reason : `${reason} ${screenText}`,
+    computerRecoverySteps(code, reason),
+  );
+};

@@ -3,6 +3,7 @@
 // 不变量：不用真实时间等待；计时用 TestClock，真实进程以其退出或输出为信号。
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { ComputerUseError } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -446,6 +447,41 @@ describe("DesktopScriptProvider on Windows", () => {
         yield* provider.capabilities;
       }).pipe(Effect.scoped, Effect.provide(layerWindows(fake.spawner)));
       expect(fake.requests.map((request) => request.tool)).toEqual(["handshake"]);
+    }),
+  );
+
+  it.effect("checks an action again once it has its turn, and sends nothing if that fails", () =>
+    Effect.gen(function* () {
+      const reading = yield* Queue.unbounded<Effect.Effect<unknown>>();
+      const fake = yield* fakeHelpers({
+        onRequest: (helper, request) => {
+          const reply = answer(() => window([]))(helper, request);
+          return request.tool === "get_app_state" ? Queue.offer(reading, reply) : reply;
+        },
+      });
+      let allowed = true;
+      const beforeSend = Effect.suspend(() =>
+        allowed
+          ? Effect.void
+          : Effect.fail(new ComputerUseError({ code: "permission_denied", reason: "Turned off." })),
+      );
+      yield* Effect.gen(function* () {
+        const provider = yield* DesktopScriptProvider.make;
+        const click = provider.action("click", { app: "Notepad", x: 1, y: 1 }, beforeSend);
+        yield* click;
+        const read = yield* Effect.forkChild(provider.snapshot({ app: "Notepad" }));
+        const answerRead = yield* Queue.take(reading);
+        const queued = yield* Effect.forkChild(Effect.flip(click), { startImmediately: true });
+        allowed = false;
+        yield* answerRead;
+        yield* Fiber.join(read);
+        expect((yield* Fiber.join(queued)).message).toBe("Turned off.");
+      }).pipe(Effect.scoped, Effect.provide(layerWindows(fake.spawner)));
+      expect(fake.requests.map((request) => request.tool)).toEqual([
+        "handshake",
+        "click",
+        "get_app_state",
+      ]);
     }),
   );
 

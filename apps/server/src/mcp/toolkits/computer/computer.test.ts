@@ -3,6 +3,7 @@
 // 不变量：每条全称断言都带非空见证，避免前提不触发时假绿。
 import { expect, it } from "@effect/vitest";
 import { ComputerUseError, ComputerUseErrorCode } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Result from "effect/Result";
 import * as fc from "fast-check";
 
@@ -10,7 +11,7 @@ import { launchProblem, planComputerAction } from "./actions.ts";
 import { insideScreenshot, screenshotPointToWindow, windowSizeUnchanged } from "./coordinates.ts";
 import { describeAction } from "./format.ts";
 import { computerGuide } from "./guide.ts";
-import { computerRecoverySteps, fromComputerUseError } from "./recovery.ts";
+import { computerFailure, computerRecoverySteps, fromComputerUseError } from "./recovery.ts";
 import { COMPUTER_ACTIONS } from "./tools.ts";
 import {
   capComputerTreeText,
@@ -271,6 +272,22 @@ it.each([
   );
   expect(shown).toContain(words);
   expect(shown).not.toMatch(/noScreenshot|setValue|typeText|pressKey|paste_text|list-windows/u);
+});
+
+it("shows the agent what the app showed, and keeps it out of what a failed span records", () => {
+  const failure = fromComputerUseError(
+    new ComputerUseError({
+      code: "verification_failed",
+      reason: "The element does not read back as requested.",
+      screenText: 'The element reads "card 4111".',
+    }),
+  );
+  expect(failure.agentText).toContain('requested. The element reads "card 4111".\nNext steps:');
+  const recorded = [failure, computerFailure("wait_timeout", 'No element contains "card 4111".')];
+  for (const error of recorded) {
+    expect(Cause.pretty(Cause.fail(error))).toContain(error.code);
+    expect(Cause.pretty(Cause.fail(error))).not.toContain("4111");
+  }
 });
 
 it("leaves an app's own text alone, even where it looks like a command", () => {

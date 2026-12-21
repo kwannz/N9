@@ -48,6 +48,7 @@ import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ComputerUseService from "../computerUse/ComputerUseService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   CodexProviderCapabilitiesV2,
@@ -652,6 +653,7 @@ function layerTest(input: {
     readonly resume: Deferred.Deferred<void>;
   };
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
+  readonly computerUseUnsupported?: boolean;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
 }) {
@@ -780,6 +782,9 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
+          ...(input.computerUseUnsupported === true
+            ? [ComputerUseService.layerWith({ reason: "Not supported here." })]
+            : []),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
         ),
@@ -887,6 +892,7 @@ function runBrowserAccessScenario(input: {
   readonly enableAgentDeviceAccess?: boolean;
   readonly enableDeviceSupport?: boolean;
   readonly enableAgentComputerUse?: boolean;
+  readonly computerUseUnsupported?: boolean;
   readonly linkOrigin?: OrchestrationV2LinkOrigin;
   readonly createThread?: boolean;
   readonly projectExists?: boolean;
@@ -942,6 +948,7 @@ function runBrowserAccessScenario(input: {
           state,
           idleTimeoutMs: 1_000,
           mcpConfigs,
+          computerUseUnsupported: input.computerUseUnsupported ?? false,
           serverSettingsLayer: (input.settingsUnreadable === true ||
             input.settingsReadsBeforeFailure !== undefined
             ? unreadableSettings(input.settingsReadsBeforeFailure ?? 0)
@@ -2191,29 +2198,35 @@ it.effect.each(["missing", "file"] as const)(
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("ProviderSessionManagerV2 withholds computer tools where the user turned them off", () =>
-  Effect.gen(function* () {
-    const granted = Effect.fn("granted")(function* (
-      input: Partial<Parameters<typeof runBrowserAccessScenario>[0]>,
-    ) {
-      const config = yield* runBrowserAccessScenario({
-        enableAgentBrowserAccess: true,
-        projectOverride: true,
-        ...input,
+it.effect(
+  "ProviderSessionManagerV2 withholds computer tools where they are off or cannot work",
+  () =>
+    Effect.gen(function* () {
+      const granted = Effect.fn("granted")(function* (
+        input: Partial<Parameters<typeof runBrowserAccessScenario>[0]>,
+      ) {
+        const config = yield* runBrowserAccessScenario({
+          enableAgentBrowserAccess: true,
+          projectOverride: true,
+          ...input,
+        });
+        assert.isDefined(config);
+        return config?.capabilities?.has("computer");
       });
-      assert.isDefined(config);
-      return config?.capabilities?.has("computer");
-    });
-    const on = { enableAgentComputerUse: true };
-    const link = { sessionId: "link-session", label: "Laptop", access: "full-access" as const };
+      const on = { enableAgentComputerUse: true };
+      const link = { sessionId: "link-session", label: "Laptop", access: "full-access" as const };
 
-    assert.isTrue(yield* granted(on));
-    assert.isTrue(yield* granted({ ...on, linkOrigin: { ...link, adopted: true } }));
-    assert.isTrue(yield* granted({}), "on by default");
-    assert.isFalse(yield* granted({ enableAgentComputerUse: false }), "turned off");
-    assert.isFalse(yield* granted({ ...on, linkOrigin: link }), "a linked environment's thread");
-    assert.isFalse(yield* granted({ ...on, settingsUnreadable: true }), "unreadable settings");
-  }),
+      assert.isTrue(yield* granted(on));
+      assert.isTrue(yield* granted({ ...on, linkOrigin: { ...link, adopted: true } }));
+      assert.isTrue(yield* granted({}), "on by default");
+      assert.isFalse(
+        yield* granted({ ...on, computerUseUnsupported: true }),
+        "unsupported machine",
+      );
+      assert.isFalse(yield* granted({ enableAgentComputerUse: false }), "turned off");
+      assert.isFalse(yield* granted({ ...on, linkOrigin: link }), "a linked environment's thread");
+      assert.isFalse(yield* granted({ ...on, settingsUnreadable: true }), "unreadable settings");
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 withholds device tools while device support is off", () =>

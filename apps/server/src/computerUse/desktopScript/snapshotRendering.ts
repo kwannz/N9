@@ -85,7 +85,7 @@ function renderScreenshot(
           code: "screenshot_failed",
           message:
             snapshot.screenshotError?.message ||
-            "The computer-use runtime returned no image; use noScreenshot to read accessibility state only.",
+            "The computer-use runtime returned no image; use screenshot=false to read accessibility state only.",
         },
   };
 }

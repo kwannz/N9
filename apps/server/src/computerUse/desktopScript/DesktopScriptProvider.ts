@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import type {
+  BeforeSend,
   ComputerActionMethod,
   ComputerActionParams,
   ComputerObserveParams,
@@ -44,9 +45,12 @@ export const make = Effect.gen(function* () {
   const store = new SnapshotStore();
   let known: { readonly value: ComputerProviderCapabilities; readonly readAt: number } | undefined;
 
-  const call = Effect.fn("DesktopScriptProvider.call")(function* (request: BridgeRequest) {
+  const call = Effect.fn("DesktopScriptProvider.call")(function* (
+    request: BridgeRequest,
+    beforeSend: BeforeSend = Effect.void,
+  ) {
     yield* Effect.annotateCurrentSpan("computerUse.tool", request.tool);
-    const response = yield* bridge(request);
+    const response = yield* bridge(request, beforeSend);
     return response.ok ? response : yield* mapBridgeError(response.error ?? "");
   });
 
@@ -84,6 +88,7 @@ export const make = Effect.gen(function* () {
   const readSubtree = Effect.fn("DesktopScriptProvider.readSubtree")(function* (
     params: ComputerObserveParams,
     rootElementIndex: number,
+    beforeSend: BeforeSend | undefined,
   ) {
     const base = store.current(params.app, params, yield* Clock.currentTimeMillis);
     if (!base) {
@@ -94,13 +99,16 @@ export const make = Effect.gen(function* () {
       });
     }
     const root = yield* resolveElement(base, rootElementIndex);
-    const { snapshot } = yield* call({
-      ...ActionRequest.observeRequest(params),
-      tool: "get_app_state",
-      root,
-      windowId: base.windowId ?? undefined,
-      windowIndex: base.windowIndex ?? undefined,
-    });
+    const { snapshot } = yield* call(
+      {
+        ...ActionRequest.observeRequest(params),
+        tool: "get_app_state",
+        root,
+        windowId: base.windowId ?? undefined,
+        windowIndex: base.windowIndex ?? undefined,
+      },
+      beforeSend,
+    );
     const { shown, cached } = indexSubtreeSnapshot(
       base,
       snapshot ?? (yield* missing("snapshot")),
@@ -112,16 +120,20 @@ export const make = Effect.gen(function* () {
 
   const snapshot = Effect.fn("DesktopScriptProvider.snapshot")(function* (
     params: ComputerObserveParams,
+    beforeSend?: BeforeSend,
   ) {
     if (params.rootElementIndex !== undefined) {
-      return yield* readSubtree(params, params.rootElementIndex);
+      return yield* readSubtree(params, params.rootElementIndex, beforeSend);
     }
-    const response = yield* call({
-      ...ActionRequest.observeRequest(params),
-      tool: "get_app_state",
-      windowId: params.windowId,
-      windowIndex: params.windowIndex,
-    });
+    const response = yield* call(
+      {
+        ...ActionRequest.observeRequest(params),
+        tool: "get_app_state",
+        windowId: params.windowId,
+        windowIndex: params.windowIndex,
+      },
+      beforeSend,
+    );
     const observed = response.snapshot ?? (yield* missing("snapshot"));
     store.remember(params.app, observed, params, yield* Clock.currentTimeMillis);
     return renderSnapshot(observed, { noScreenshot: params.noScreenshot === true });
@@ -130,6 +142,7 @@ export const make = Effect.gen(function* () {
   const action = Effect.fn("DesktopScriptProvider.action")(function* (
     method: ComputerActionMethod,
     params: ComputerActionParams,
+    beforeSend?: BeforeSend,
   ) {
     const capability = ActionRequest.actionCapability(method);
     yield* requireSupport(
@@ -143,6 +156,7 @@ export const make = Effect.gen(function* () {
     );
     const response = yield* call(
       ActionRequest.actionRequest(method, params, current, { element, fromElement, toElement }),
+      beforeSend,
     );
     const observed = response.snapshot ?? (yield* missing("snapshot"));
     const metadata = ActionRequest.actionMetadata({
@@ -184,12 +198,18 @@ export const make = Effect.gen(function* () {
         })),
       })),
     ),
-    launchApp: Effect.fn("DesktopScriptProvider.launchApp")(function* ({ app, activate }) {
+    launchApp: Effect.fn("DesktopScriptProvider.launchApp")(function* (
+      { app, activate },
+      beforeSend,
+    ) {
       yield* requireSupport(
         ({ apps }) => apps.launch,
         (provider) => `${provider} cannot launch apps. Ask the user to open it.`,
       );
-      const response = yield* call({ tool: "launch_app", app, activate: activate === true });
+      const response = yield* call(
+        { tool: "launch_app", app, activate: activate === true },
+        beforeSend,
+      );
       return {
         app: renderApp(response.app ?? (yield* missing("app"))),
         launched: response.launched === true,
