@@ -1,9 +1,8 @@
-// 职责：n9 CLI 自更新命令：解析受信 Generic Feed 版本、下载校验、服务预检与 launcher 切换。
-// 边界：受信 Feed 与本地 service/launcher；不改 RPC 契约，不发送 GitHub PAT 或接受任意镜像 URL。
-// 不变量：受信/HTTPS/重定向/降级校验全部 fail-closed；未显式 --allow-downgrade 时拒绝更旧版本。
+// 职责：n9 CLI 自更新命令：解析受信 Generic Feed 版本（默认 R2 优先、回退 GitHub Releases）、下载校验与切换。
+// 边界：受信 Feed 与本地 service/launcher；集中解析 N9_RELEASE_BASE_URL 与 N9CODE_RELEASE_BASE_URL，不发送 GitHub PAT。
+// 不变量：受信/HTTPS/重定向/降级校验全部 fail-closed；默认模式绝不在重定向劫持时回退其他源。
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
-  CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
@@ -13,7 +12,6 @@ import {
   newestCliReleaseVersion,
   parseLatestReleaseMetadata,
   resolveConfiguredReleaseFeedUrl,
-  resolveServerReleaseFeed,
   resolveTrustedReleaseFeedUrl,
   updateFeedFileName,
   type CliReleaseChannel,
@@ -25,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -43,7 +42,9 @@ import {
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
+  resolveEnvReleaseBaseUrl,
   resolveLauncherPath,
+  resolveServerReleaseFeedCandidates,
   syncCliLaunchers,
   windowsShimTarget,
   writePosixLauncher,
@@ -289,6 +290,31 @@ export const resolveTrustedFeedVersion = Effect.fn("cli.update.resolve_trusted_f
     return metadata.version;
   },
 );
+
+const isNonFallbackFeedError = (error: CliUpdateError): boolean =>
+  error.reason.includes("redirected to an untrusted host") ||
+  error.reason.includes("not a trusted HTTPS source");
+
+/** Resolves version across ordered trusted feed candidates, failing closed on redirect hijack. */
+export const resolveTrustedFeedVersionFromCandidates = Effect.fn(
+  "cli.update.resolve_trusted_feed_version_candidates",
+)(function* (feedUrls: ReadonlyArray<string>, channel: CliReleaseChannel) {
+  let lastError: CliUpdateError | undefined;
+  for (const feedUrl of feedUrls) {
+    const result = yield* resolveTrustedFeedVersion(feedUrl, channel).pipe(Effect.result);
+    if (Result.isSuccess(result)) return result.success;
+    lastError = result.failure;
+    if (isNonFallbackFeedError(result.failure)) {
+      return yield* result.failure;
+    }
+  }
+  return yield* (
+    lastError ??
+    new CliUpdateError({
+      reason: "Could not read release metadata from the trusted update feed.",
+    })
+  );
+});
 
 /**
  * Only a launcher that already points into this home's `runtime/versions` tree is touched; a
@@ -545,9 +571,9 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const mirror = managedUpdateMirror(policy.document);
-  const feed = resolveServerReleaseFeed({
+  const feed = resolveServerReleaseFeedCandidates({
     policyFeedUrl: mirror?.feedUrl,
-    envFeedUrl: environment[CLI_RELEASE_BASE_URL_ENV],
+    envFeedUrl: resolveEnvReleaseBaseUrl(environment),
   });
 
   const currentVersion = packageJson.version;
@@ -573,7 +599,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     input.requestedVersion !== undefined
       ? Effect.succeed(input.requestedVersion)
       : mirror === undefined
-        ? resolveTrustedFeedVersion(feed.url, channel)
+        ? resolveTrustedFeedVersionFromCandidates(feed.urls, channel)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
   const targetChannel = cliReleaseChannelOf(targetVersion);
@@ -677,7 +703,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }
   }
 
-  const releaseBaseUrl = feed.url;
+  const releaseBaseUrl = feed.isDefault ? undefined : feed.urls[0];
   const runtime = yield* ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,

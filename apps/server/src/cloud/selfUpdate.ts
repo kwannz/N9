@@ -1,6 +1,6 @@
 // 职责：协调服务端远推更新（下载校验、__service-preflight、launcher 交接与 desktop-managed 委托）。
-// 边界：受信 Generic Feed 与本地服务/桌面 IPC；不改 contracts 形状，不触碰托管遥测服务。
-// 不变量：N9_HOSTED_SERVICES_ENABLED 保持 false；仅在独立自更新开关开启且 Feed URL 通过信任校验时允许升级。
+// 边界：受信 Generic Feed（默认 R2 优先、回退 GitHub Releases）与本地服务/桌面 IPC；不改 contracts 形状。
+// 不变量：N9_HOSTED_SERVICES_ENABLED 保持 false；N9_RELEASE_BASE_URL 优先于 N9CODE_RELEASE_BASE_URL 且非受信一律 fail-closed。
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   ServerSelfUpdateError,
@@ -24,11 +24,9 @@ import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 
 import {
-  CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
   crossesReleaseTrack,
   isTrustedReleaseFeedUrl,
-  resolveServerReleaseFeed,
 } from "@n9tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -44,6 +42,8 @@ import {
   isUnpublishedRelease,
   pinnedRuntimePaths,
   prunePinnedRuntimes,
+  resolveEnvReleaseBaseUrl,
+  resolveServerReleaseFeedCandidates,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
@@ -163,9 +163,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
   const mirror = managedUpdateMirror(policy.document);
-  const feed = resolveServerReleaseFeed({
+  const feed = resolveServerReleaseFeedCandidates({
     policyFeedUrl: mirror?.feedUrl,
-    envFeedUrl: environment[CLI_RELEASE_BASE_URL_ENV],
+    envFeedUrl: resolveEnvReleaseBaseUrl(environment),
   });
   const inFlight = yield* Ref.make(false);
 
@@ -258,7 +258,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         httpClient,
         platform,
         arch,
-        releaseBaseUrl: resolvedFeed.url,
+        releaseBaseUrl: resolvedFeed.isDefault ? undefined : resolvedFeed.urls[0],
         allowAnyHttpsFeedHost: resolvedFeed.configuredByPolicy,
         requirePublishedRelease: mirror !== undefined,
         validate: (runtime) =>

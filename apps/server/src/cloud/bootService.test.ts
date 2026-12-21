@@ -1,8 +1,15 @@
+// 职责：守护 BootService 跨平台单元渲染、安装/状态/重启流程与 N9_RELEASE_BASE_URL 优先级。
+// 边界：本地临时目录与 mock ProcessRunner/HttpClient；不触碰真实系统服务管理器或公网。
+// 不变量：N9_RELEASE_BASE_URL 严格优先于 N9CODE_RELEASE_BASE_URL（含非受信 fail-closed）；默认走镜像回退。
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@n9tools/contracts";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import {
+  DEFAULT_MIRROR_RELEASE_FEED_URL,
+  DEFAULT_RELEASE_FEED_URL,
+} from "@n9tools/shared/cliRelease";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
@@ -12,7 +19,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { CliError } from "effect/cli";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
@@ -1323,5 +1330,106 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       yield* service.install();
       expect((yield* service.status).current).toBe(true);
     }),
+  );
+
+  it.effect(
+    "resolves N9_RELEASE_BASE_URL ahead of N9CODE_RELEASE_BASE_URL and uses R2-first fallback when unset",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { home } = yield* makeHarness("linux");
+        const okRunner = ProcessRunner.ProcessRunner.of({
+          run: (input) =>
+            Effect.succeed({
+              stdout:
+                input.command === "loginctl"
+                  ? "yes\n"
+                  : input.command === "systemctl" && input.args.includes("show-environment")
+                    ? "HOME=/tmp\n"
+                    : "",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(input.command === "busctl" ? 1 : 0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            }),
+        });
+        const installWithEnv = (env: Record<string, string>, requested: string[]) =>
+          Effect.gen(function* () {
+            const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-boot-env-feed-" });
+            const service = yield* BootService.make({
+              baseDir,
+              logsDir: path.join(baseDir, "userdata", "logs"),
+              cliVersion: "9.9.9",
+              host: { execPath: path.join(home, "bin", "n9") },
+            });
+            return yield* service.install().pipe(Effect.flip);
+          }).pipe(
+            Effect.provideService(ProcessRunner.ProcessRunner, okRunner),
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.succeed(HostProcess.Platform, "linux"),
+                Layer.succeed(HostProcess.Architecture, "x64"),
+                Layer.succeed(HostProcess.UserId, 501),
+                Layer.succeed(HostProcess.ExecutablePath, path.join(home, "bin", "n9")),
+                Layer.succeed(
+                  HttpClient.HttpClient,
+                  HttpClient.make((request) => {
+                    requested.push(request.url);
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
+                    );
+                  }),
+                ),
+                ConfigProvider.layer(
+                  ConfigProvider.fromEnv({
+                    env: { HOME: home, PATH: macInstallerPath, ...env },
+                  }),
+                ),
+              ),
+            ),
+          );
+
+        const untrustedHits: string[] = [];
+        const untrustedErr = yield* installWithEnv(
+          {
+            N9_RELEASE_BASE_URL: "https://evil.example/n9",
+            N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/n9",
+          },
+          untrustedHits,
+        );
+        expect(untrustedErr.message).toContain("validating the N9 release feed URL");
+        expect(untrustedHits).toEqual([]);
+
+        const preferredHits: string[] = [];
+        yield* installWithEnv(
+          {
+            N9_RELEASE_BASE_URL: "http://127.0.0.1:4200/preferred",
+            N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/legacy",
+          },
+          preferredHits,
+        );
+        expect(preferredHits).toEqual(["http://127.0.0.1:4200/preferred/v9.9.9/SHA256SUMS"]);
+
+        const legacyHits: string[] = [];
+        yield* installWithEnv(
+          {
+            N9_RELEASE_BASE_URL: "   ",
+            N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/legacy",
+          },
+          legacyHits,
+        );
+        expect(legacyHits).toEqual(["http://127.0.0.1:4100/legacy/v9.9.9/SHA256SUMS"]);
+
+        const defaultHits: string[] = [];
+        yield* installWithEnv({}, defaultHits);
+        expect(defaultHits).toEqual([
+          `${DEFAULT_MIRROR_RELEASE_FEED_URL}/v9.9.9/SHA256SUMS`,
+          `${DEFAULT_RELEASE_FEED_URL}/download/v9.9.9/SHA256SUMS`,
+        ]);
+      }),
   );
 });
