@@ -16,6 +16,7 @@ export interface WindowView {
   readonly key: string;
   readonly app: ComputerAppInfo;
   readonly windowId: number | undefined;
+  /** The index this thread last read the window by. At most one view of a process holds each. */
   readonly windowIndex: number | undefined;
   readonly title: string;
   readonly snapshotId: string;
@@ -63,12 +64,27 @@ export const makeWindowRecords = () => {
       threadId: ThreadId,
       requestedApp: string,
       snapshot: ComputerSnapshotData,
-      seen: { readonly fullTree: boolean; readonly screenshot?: ScreenshotFrame | undefined },
+      seen: {
+        readonly fullTree: boolean;
+        readonly screenshot?: ScreenshotFrame | undefined;
+        readonly windowIndex?: number | undefined;
+      },
     ) => {
       noteSnapshot(threadId, snapshot);
       const views = threads.get(threadId) ?? new Map<string, WindowView>();
       const key = windowKey(snapshot);
       const previous = views.get(key);
+      const readIndex = snapshot.window.index ?? seen.windowIndex;
+      // Window order changes, so an index now read as this window no longer names another one.
+      for (const [other, view] of views) {
+        if (
+          readIndex !== undefined &&
+          view.windowIndex === readIndex &&
+          view.app.pid === snapshot.app.pid
+        ) {
+          views.set(other, { ...view, windowIndex: undefined });
+        }
+      }
       touch(
         views,
         key,
@@ -76,7 +92,7 @@ export const makeWindowRecords = () => {
           key,
           app: snapshot.app,
           windowId: snapshot.window.id ?? undefined,
-          windowIndex: snapshot.window.index ?? undefined,
+          windowIndex: readIndex ?? previous?.windowIndex,
           title: snapshot.window.title,
           snapshotId: snapshot.id,
           fullTree: seen.fullTree,

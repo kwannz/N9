@@ -2,7 +2,7 @@
 // 边界：不建 MCP 服务器；端到端的授权与执行在 mcp/McpComputerToolkit.test.ts。
 // 不变量：每条全称断言都带非空见证，避免前提不触发时假绿。
 import { expect, it } from "@effect/vitest";
-import { ComputerUseError, ComputerUseErrorCode } from "@n9tools/contracts";
+import { ComputerUseError, ComputerUseErrorCode, ThreadId } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Result from "effect/Result";
 import * as fc from "fast-check";
@@ -19,6 +19,7 @@ import {
   selectComputerTreeText,
   textBytes,
 } from "./treeText.ts";
+import { makeWindowRecords } from "./windowRecords.ts";
 
 const frames = fc
   .record({
@@ -179,6 +180,57 @@ it("prints a scroll that moved as two different numbers, and skips broken ones",
   expect(scrolled(Number.NaN, 1)).not.toContain("position");
 });
 
+it("finds by index only the window last read by that index, whether or not the helper reports it", () => {
+  const thread = ThreadId.make("thread-records");
+  const reads = fc.array(
+    fc.record({
+      id: fc.integer({ min: 1, max: 4 }),
+      index: fc.option(fc.integer({ min: 0, max: 2 }), { nil: undefined }),
+      reported: fc.boolean(),
+    }),
+    { maxLength: 20 },
+  );
+  let moved = 0;
+  fc.assert(
+    fc.property(reads, (sequence) => {
+      const records = makeWindowRecords();
+      const byIndex = new Map<number, number>();
+      for (const [step, { id, index, reported }] of sequence.entries()) {
+        records.remember(
+          thread,
+          "Notes",
+          {
+            id: `snapshot-${step}`,
+            app: { name: "Notes", bundleId: null, pid: 7 },
+            window: {
+              id,
+              title: "",
+              width: 1,
+              height: 1,
+              index: reported && index !== undefined ? index : null,
+            },
+            coordinateSpace: "window",
+            treeText: "",
+            elementCount: 0,
+            focusedElementId: null,
+          },
+          { fullTree: true, windowIndex: index },
+        );
+        if (index === undefined) continue;
+        if (byIndex.has(index) && byIndex.get(index) !== id) moved += 1;
+        for (const [old, holder] of byIndex) if (holder === id) byIndex.delete(old);
+        byIndex.set(index, id);
+      }
+      for (const windowIndex of [0, 1, 2]) {
+        expect(records.find(thread, { app: "Notes", windowIndex })?.windowId).toBe(
+          byIndex.get(windowIndex),
+        );
+      }
+    }),
+  );
+  expect(moved).toBeGreaterThan(0);
+});
+
 const problem = (input: { readonly action: (typeof COMPUTER_ACTIONS)[number] } & object) => {
   if (input.action === "launch") return launchProblem({ app: "Notes", ...input, action: "launch" });
   const plan = planComputerAction(input.action, { app: "Notes", ...input });
@@ -210,6 +262,7 @@ it.each([
     "secondary_action is missing secondaryAction.",
   ],
   [{ action: "click" as const, elementIndex: 1, activate: true }, "click does not take activate."],
+  [{ action: "click" as const, elementIndex: 1, clickCount: 0 }, "clickCount must be 1 or more."],
   [
     { action: "type" as const, text: "a", allowSystemShortcut: true },
     "type does not take allowSystemShortcut.",
@@ -228,6 +281,7 @@ it.each([
 
 it.each([
   { action: "press_key" as const, key: "+" },
+  { action: "click" as const, elementIndex: 1, clickCount: 4 },
   { action: "hotkey" as const, key: "cmd++" },
   { action: "set_value" as const, elementIndex: 0, text: "" },
   { action: "drag" as const, x: 0, y: 0, toX: 1, toY: 1 },
@@ -242,36 +296,6 @@ it("gives every failure a next step that uses only N9's tools", () => {
     expect(steps).not.toBe("");
     expect(steps).not.toMatch(/orca|--/iu);
   }
-});
-
-// Quoted from main.swift, runtime.py and runtime.ps1, which keep their own command names.
-it.each([
-  ["it has no pixels to capture. Set noScreenshot to skip the capture.", "Set screenshot=false to"],
-  ["install them or use noScreenshot", "use screenshot=false"],
-  ["retry with noScreenshot or target a smaller window", "retry with screenshot=false or"],
-  [
-    "no window matching the requested selector; run list-windows and pick a listed one",
-    "computer_apps",
-  ],
-  ["click it, then run typeText without elementIndex", "then use action=type without elementIndex"],
-  [
-    "with the field in edit mode, type the name with typeText without elementIndex and pressKey Return",
-    "with action=type without elementIndex and action=press_key with key=Return",
-  ],
-  [
-    "Use its elements instead (click with elementIndex, setValue, typeText with elementIndex).",
-    "(click with elementIndex, set_value, type with elementIndex)",
-  ],
-  ["use an element action (click with elementIndex, setValue) or wait", "elementIndex, set_value)"],
-  ["nothing was sent. Use setValue for editable elements", "Use action=set_value for"],
-  ["set the option with setValue on that element", "with action=set_value on"],
-  ["split the text or use paste_text", "use action=paste"],
-])("puts a helper's advice in the tools' own words: %s", (reason, words) => {
-  const { reason: shown } = fromComputerUseError(
-    new ComputerUseError({ code: "accessibility_error", reason }),
-  );
-  expect(shown).toContain(words);
-  expect(shown).not.toMatch(/noScreenshot|setValue|typeText|pressKey|paste_text|list-windows/u);
 });
 
 it("shows the agent what the app showed, and keeps it out of what a failed span records", () => {

@@ -51,7 +51,6 @@ import { computerGuide } from "./guide.ts";
 import {
   COMPUTER_USE_SETTINGS,
   computerFailure,
-  inToolWords,
   type ComputerToolFailure,
   fromComputerUseError,
 } from "./recovery.ts";
@@ -250,6 +249,8 @@ export const layer = McpToolAccess.toLayer(
         readonly screenshot?: boolean | undefined;
         /** Set when the tree text is one element's branch, not the window. */
         readonly rootElementIndex?: number | undefined;
+        /** The index the provider was given to pick the window; not every helper reports it back. */
+        readonly windowIndex?: number | undefined;
       } = {},
     ): ComputerToolResult => {
       const { profile } = access;
@@ -273,7 +274,7 @@ export const layer = McpToolAccess.toLayer(
           : options.screenshot === false
             ? "No screenshot was asked for."
             : screenshotStatus.state === "failed"
-              ? `No screenshot (${screenshotStatus.code}): ${inToolWords(screenshotStatus.message)} Work with element indexes.`
+              ? `No screenshot (${screenshotStatus.code}): ${screenshotStatus.message} Work with element indexes.`
               : "No screenshot was returned. Work with element indexes.";
       const head = [
         ...(options.lead === undefined ? [] : [options.lead]),
@@ -295,6 +296,7 @@ export const layer = McpToolAccess.toLayer(
                 : ` and rootElementIndex=${options.rootElementIndex} again`
             }.`;
       records.remember(access.threadId, requestedApp, snapshot, {
+        windowIndex: options.windowIndex,
         fullTree:
           !tree.capped &&
           options.rootElementIndex === undefined &&
@@ -430,9 +432,27 @@ export const layer = McpToolAccess.toLayer(
             },
             screenshot: input.screenshot,
             rootElementIndex,
+            windowIndex: window.windowIndex,
           });
         }),
       );
+    });
+
+    const readUnlistedWindow = Effect.fn("ComputerToolkit.readUnlistedWindow")(function* (
+      threadId: ThreadId,
+      app: string,
+      view: WindowView,
+    ) {
+      // Listing windows can take long enough for the user to narrow the thread.
+      yield* requireComputerAccess();
+      const target = { app, ...viewTarget(view) };
+      const { snapshot } = yield* readWindow(target, {
+        ...target,
+        session: threadId,
+        noScreenshot: true,
+      });
+      records.noteSnapshot(threadId, snapshot);
+      return snapshot;
     });
 
     /** Turns pixels of the image this thread saw into window points, or refuses. */
@@ -472,15 +492,21 @@ export const layer = McpToolAccess.toLayer(
           `x=${outside.x}, y=${outside.y} is outside the last screenshot, which is ${frame.width}x${frame.height} pixels.`,
         );
       }
-      const { windows } = yield* computer.listWindows({ app });
-      const live = windows.find((window) =>
+      const windows = yield* computer.listWindows({ app }).pipe(
+        Effect.map((listed): ReadonlyArray<ComputerWindowListWindow> => listed.windows),
+        Effect.catchTags({
+          ComputerUseError: (error) =>
+            error.code === "window_not_found" ? Effect.succeed([]) : Effect.fail(error),
+        }),
+      );
+      const listed = windows.find((window) =>
         view.windowId === undefined
           ? window.index === view.windowIndex
           : window.id === view.windowId,
       );
-      if (live === undefined) {
-        return yield* computerFailure("window_stale", "The window in the screenshot is gone.");
-      }
+      // Helpers list fewer windows than they act on: no modal panels on macOS, one window on
+      // Windows. Only a read of the window itself tells whether it is gone.
+      const live = listed ?? (yield* readUnlistedWindow(access.threadId, app, view)).window;
       if (!windowSizeUnchanged(frame, live)) {
         return yield* computerFailure(
           "window_stale",
@@ -563,13 +589,14 @@ export const layer = McpToolAccess.toLayer(
             view !== undefined && view.fullTree && records.indexesAreCurrent(threadId, view)
               ? view.snapshotId
               : undefined;
+          // The window the agent was looking at, not whichever is in front now.
+          const window = view === undefined ? windowTarget(input) : viewTarget(view);
           const result = yield* computer
             .action(
               plan.method,
               {
                 app,
-                // The window the agent was looking at, not whichever is in front now.
-                ...(view === undefined ? windowTarget(input) : viewTarget(view)),
+                ...window,
                 ...plan.params,
                 ...points,
                 ...observeOptions(access, input),
@@ -592,6 +619,7 @@ export const layer = McpToolAccess.toLayer(
           return present(access, app, result, {
             lead: describeAction(action, result.action),
             screenshot: input.screenshot,
+            windowIndex: window.windowIndex,
           });
         }),
       );
@@ -659,6 +687,7 @@ export const layer = McpToolAccess.toLayer(
               lead: `Found after ${yield* elapsed} ms.`,
               selection: { text },
               screenshot: false,
+              windowIndex: input.windowIndex,
             }),
           };
         }),
@@ -673,7 +702,7 @@ export const layer = McpToolAccess.toLayer(
           Effect.catchTags({
             ComputerUseError: (error) =>
               NOT_YET.has(error.code)
-                ? Effect.succeed({ miss: `${error.code}: ${inToolWords(error.message)}` })
+                ? Effect.succeed({ miss: `${error.code}: ${error.message}` })
                 : Effect.fail(error),
           }),
         );
@@ -716,7 +745,7 @@ export const layer = McpToolAccess.toLayer(
               Effect.map(describeCapabilities),
               Effect.catchTags({
                 ComputerUseError: ({ code, message }) =>
-                  Effect.succeed(`The helper did not answer: ${code}: ${inToolWords(message)}`),
+                  Effect.succeed(`The helper did not answer: ${code}: ${message}`),
               }),
             );
             texts.push(capabilities, describePermissions(status));

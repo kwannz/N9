@@ -73,7 +73,7 @@ ${sight.screenshots}
 
 const PLATFORM: Readonly<Record<ComputerProvider["platform"], string>> = {
   darwin: `## On macOS
-- Minimized, hidden and other-Space windows can be read. Element actions work there: click with elementIndex, set_value, type with elementIndex and secondary_action. Clicks by coordinates, scrolls, drags, keys and pastes are refused. Minimized and hidden windows have no screenshot. A window on another Space that was never read gives window_not_found: ask the user to show it once.
+- Minimized, hidden and other-Space windows can be read. Element actions work there: click with elementIndex, set_value, type with elementIndex and secondary_action. Clicks by coordinates, scrolls, drags, keys and pastes are refused. Minimized and hidden windows have no screenshot. Windows in another Stage Manager stage work the same way and have no screenshot, but still take keys and pastes while their thumbnail shows in the strip. A window on another Space that was never read gives window_not_found: ask the user to show it once.
 - Actions that would open a menu or dialog over the user are refused in the background: right-clicks, Control-clicks, popup menus, native combo boxes, web selects, and buttons whose title ends in an ellipsis. Set a popup, combo box or select with set_value.
 - Drags in Chromium and Electron apps, and apps that read the hardware pointer (games, OpenGL or Metal views, Java, Tk), ignore background pointer input.
 - Delete is the Backspace key. ForwardDelete deletes the character after the caret.
