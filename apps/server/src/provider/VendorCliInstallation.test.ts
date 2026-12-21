@@ -13,19 +13,22 @@ import {
   npmShimExecutable,
   resolveCommandPath,
 } from "@n9tools/shared/shell";
-import type { VendorCliInstallDriver } from "@n9tools/shared/vendorCliInstall";
+import { BUNDLED_PI_ENTRY, type VendorCliInstallDriver } from "@n9tools/shared/vendorCliInstall";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 
 import * as ManagedCliDirectory from "./ManagedCliDirectory.ts";
 import * as NpmCliInstall from "./npmCliInstall.ts";
@@ -485,5 +488,252 @@ describe("npm platform packages", () => {
     });
     assert.isNull(names({ "@a/cli-darwin-arm64": "1.0.0" }));
     assert.isNull(names({ "@a/cli-linux-x64": "https://example.com/x.tgz" }));
+  });
+});
+
+describe("Windows bundled Pi launcher", () => {
+  const win32Path = Path.make({
+    sep: NodePath.win32.sep,
+    basename: NodePath.win32.basename,
+    dirname: NodePath.win32.dirname,
+    extname: NodePath.win32.extname,
+    format: NodePath.win32.format,
+    fromFileUrl: () => Effect.die("unused"),
+    isAbsolute: NodePath.win32.isAbsolute,
+    join: NodePath.win32.join,
+    normalize: NodePath.win32.normalize,
+    parse: NodePath.win32.parse,
+    relative: NodePath.win32.relative,
+    resolve: NodePath.win32.resolve,
+    toFileUrl: () => Effect.die("unused"),
+    toNamespacedPath: NodePath.win32.toNamespacedPath,
+  });
+
+  const makeMemoryFs = (existingPaths: Iterable<string>) => {
+    const files = new Map<string, string>();
+    const existing = new Set<string>(existingPaths);
+    let tempIndex = 0;
+    const fs = FileSystem.makeNoop({
+      exists: (filePath) => Effect.succeed(files.has(filePath) || existing.has(filePath)),
+      readFileString: (filePath) =>
+        files.has(filePath)
+          ? Effect.succeed(files.get(filePath)!)
+          : Effect.fail(new Error(`ENOENT: ${filePath}`) as never),
+      makeDirectory: () => Effect.void,
+      makeTempDirectoryScoped: (options) =>
+        Effect.succeed(
+          NodePath.win32.join(
+            options?.directory ?? "C:\\temp",
+            `${options?.prefix ?? "tmp"}${tempIndex++}`,
+          ),
+        ),
+      writeFileString: (filePath, data) =>
+        Effect.sync(() => {
+          files.set(filePath, data);
+        }),
+      rename: (from, to) =>
+        Effect.sync(() => {
+          const data = files.get(from);
+          if (data !== undefined) {
+            files.delete(from);
+            files.set(to, data);
+          }
+        }),
+      remove: (filePath) =>
+        Effect.sync(() => {
+          files.delete(filePath);
+          existing.delete(filePath);
+        }),
+    });
+    return { files, existing, fs };
+  };
+
+  const runPrepare = (input: {
+    readonly baseDir: string;
+    readonly resourcesPath: string | undefined;
+    readonly executable: string;
+    readonly host: NodeJS.ProcessEnv;
+    readonly memory: ReturnType<typeof makeMemoryFs>;
+  }) =>
+    ManagedCliDirectory.prepare({
+      baseDir: input.baseDir,
+      resourcesPath: input.resourcesPath,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, input.memory.fs),
+      Effect.provideService(Path.Path, win32Path),
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.ExecutablePath, input.executable),
+      Effect.provideService(HostProcess.Environment, input.host),
+    );
+
+  it.effect("writes an ASCII %~dp0 launcher with env fast path for same-drive Chinese paths", () =>
+    Effect.gen(function* () {
+      const baseDir = "C:\\Users\\张三\\.n9";
+      const resourcesPath = "C:\\Users\\张三\\AppData\\Local\\Programs\\N9\\resources";
+      const executable = "C:\\Users\\张三\\AppData\\Local\\Programs\\N9\\N9.exe";
+      const archive = `${resourcesPath}\\pi.asar`;
+      const entry = `${archive}\\${BUNDLED_PI_ENTRY}`;
+      const launcher = `${baseDir}\\tools\\bin\\pi.cmd`;
+      const host: NodeJS.ProcessEnv = {};
+      const memory = makeMemoryFs([archive]);
+
+      yield* runPrepare({ baseDir, resourcesPath, executable, host, memory });
+
+      assert.strictEqual(
+        ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV,
+        "N9CODE_BUNDLED_PI_EXECUTABLE",
+      );
+      assert.strictEqual(ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV, "N9CODE_BUNDLED_PI_ENTRY");
+      assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV], executable);
+      assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV], entry);
+
+      const script = memory.files.get(launcher);
+      assert.isDefined(script);
+      assert.match(script!, /^[\x20-\x7e\r\n]+$/u);
+      assert.notMatch(script!, /\bchcp\b/iu);
+      assert.include(
+        script!,
+        `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" %*`,
+      );
+      assert.include(
+        script!,
+        '"%~dp0..\\..\\..\\AppData\\Local\\Programs\\N9\\N9.exe" "%~dp0..\\..\\..\\AppData\\Local\\Programs\\N9\\resources\\pi.asar\\n9-pi.mjs" %*',
+      );
+      assert.include(script!, BUNDLED_PI_ENTRY);
+    }),
+  );
+
+  it.effect(
+    "uses env vars for cross-drive Chinese paths and clears them when pi.asar is absent",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = "C:\\Users\\张三\\.n9";
+        const resourcesPath = "D:\\软件\\N9\\resources";
+        const executable = "D:\\软件\\N9\\N9.exe";
+        const archive = `${resourcesPath}\\pi.asar`;
+        const entry = `${archive}\\${BUNDLED_PI_ENTRY}`;
+        const launcher = `${baseDir}\\tools\\bin\\pi.cmd`;
+        const host: NodeJS.ProcessEnv = {};
+        const memory = makeMemoryFs([archive]);
+
+        yield* runPrepare({ baseDir, resourcesPath, executable, host, memory });
+
+        assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV], executable);
+        assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV], entry);
+        const script = memory.files.get(launcher)!;
+        assert.notMatch(script, /\bfor\s+\/f\b/iu);
+        const fallbackIndex = script.indexOf("\r\n:fallback\r\n");
+        const envRunIndex = script.indexOf(
+          `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" %*`,
+        );
+        const chcpIndex = script.indexOf("chcp 65001 >nul 2>nul");
+        assert.isAbove(envRunIndex, -1);
+        assert.isAbove(fallbackIndex, envRunIndex);
+        assert.isAbove(chcpIndex, fallbackIndex);
+        assert.include(script, `"${executable}" "${entry}" %*`);
+
+        memory.existing.delete(archive);
+        yield* runPrepare({ baseDir, resourcesPath, executable, host, memory });
+
+        assert.isFalse(ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV in host);
+        assert.isFalse(ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV in host);
+        assert.isFalse(memory.files.has(launcher));
+
+        host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV] = executable;
+        host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV] = entry;
+        yield* runPrepare({ baseDir, resourcesPath: undefined, executable, host, memory });
+        assert.isFalse(ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV in host);
+        assert.isFalse(ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV in host);
+        assert.isFalse(memory.files.has(launcher));
+      }),
+  );
+
+  it("∀ Windows base/install paths: keeps env fast path headless-safe, avoids unnecessary chcp, and clears on missing archive", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.record({
+          baseDrive: fc.constantFrom("C", "D"),
+          appDrive: fc.constantFrom("C", "D"),
+          userDir: fc.constantFrom("张三", "李四 100%", "user!name", "alice", "a&b"),
+          appDir: fc.constantFrom("Programs\\N9", "软件\\N9 (x64)", "App 50%\\N9"),
+          hasArchive: fc.boolean(),
+        }),
+        async (sample) => {
+          const baseDir = `${sample.baseDrive}:\\Users\\${sample.userDir}\\.n9`;
+          const installDir = `${sample.appDrive}:\\Users\\${sample.userDir}\\${sample.appDir}`;
+          const resourcesPath = `${installDir}\\resources`;
+          const executable = `${installDir}\\N9.exe`;
+          const archive = `${resourcesPath}\\pi.asar`;
+          const entry = `${archive}\\${BUNDLED_PI_ENTRY}`;
+          const launcher = `${baseDir}\\tools\\bin\\pi.cmd`;
+          const host: NodeJS.ProcessEnv = {
+            [ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV]: "stale-exe",
+            [ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV]: "stale-entry",
+          };
+          const memory = makeMemoryFs(sample.hasArchive ? [archive] : []);
+
+          // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each sample runs against an in-memory FileSystem and win32 Path.
+          await Effect.runPromise(
+            runPrepare({
+              baseDir,
+              resourcesPath: sample.hasArchive ? resourcesPath : undefined,
+              executable,
+              host,
+              memory,
+            }),
+          );
+
+          if (!sample.hasArchive) {
+            assert.isFalse(ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV in host);
+            assert.isFalse(ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV in host);
+            assert.isFalse(memory.files.has(launcher));
+            return;
+          }
+
+          assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV], executable);
+          assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV], entry);
+          const script = memory.files.get(launcher)!;
+          assert.include(script, "DisableDelayedExpansion");
+          assert.include(script, 'set "ELECTRON_RUN_AS_NODE=1"');
+          assert.include(script, BUNDLED_PI_ENTRY);
+          assert.notMatch(script, /\bfor\s+\/f\b/iu);
+
+          const directory = `${baseDir}\\tools\\bin`;
+          const relExe = NodePath.win32.relative(directory, executable);
+          const relEntry = NodePath.win32.relative(directory, entry);
+          const useRelative =
+            relExe.length > 0 &&
+            relEntry.length > 0 &&
+            !NodePath.win32.isAbsolute(relExe) &&
+            !NodePath.win32.isAbsolute(relEntry);
+          const fallbackRaw = useRelative ? `${relExe}\n${relEntry}` : `${executable}\n${entry}`;
+          const fallbackNeedsUtf8 = /[^\x20-\x7e\r\n]/u.test(fallbackRaw);
+
+          const fallbackIndex = script.indexOf("\r\n:fallback\r\n");
+          const envRunIndex = script.indexOf(
+            `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" %*`,
+          );
+          assert.isAbove(envRunIndex, -1);
+          assert.isAbove(fallbackIndex, envRunIndex);
+
+          if (useRelative) {
+            assert.include(script, `"%~dp0${relExe.replaceAll("%", "%%")}"`);
+            assert.include(script, `"%~dp0${relEntry.replaceAll("%", "%%")}"`);
+          } else {
+            assert.include(script, `"${executable.replaceAll("%", "%%")}"`);
+            assert.include(script, `"${entry.replaceAll("%", "%%")}"`);
+          }
+
+          if (fallbackNeedsUtf8) {
+            const chcpIndex = script.indexOf("chcp 65001 >nul 2>nul");
+            assert.isAbove(chcpIndex, fallbackIndex);
+          } else {
+            assert.match(script, /^[\x20-\x7e\r\n]+$/u);
+            assert.notMatch(script, /\bchcp\b/iu);
+          }
+        },
+      ),
+      { numRuns: 100, seed: 0x91c3_7a12 },
+    );
   });
 });

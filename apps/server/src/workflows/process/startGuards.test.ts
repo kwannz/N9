@@ -1385,7 +1385,12 @@ describe("project-scoped process settings", () => {
                           getSnapshot: Effect.succeed({
                             models: [{ slug: "work-a" }],
                             driver: "claudeAgent",
-                            auth: null,
+                            installed: false,
+                            status: "error",
+                            auth: {
+                              status: "unauthenticated",
+                              endpoint: "https://api.anthropic.com",
+                            },
                             showInteractionModeToggle: false,
                           }),
                         },
@@ -1443,9 +1448,223 @@ describe("project-scoped process settings", () => {
         });
         expect(yield* resolved.providerSnapshot("claudeAgent")).toMatchObject({
           driver: "claudeAgent",
+          installed: false,
+          status: "error",
+          auth: { status: "unauthenticated", endpoint: "https://api.anthropic.com" },
           showInteractionModeToggle: false,
           presentation: { showInteractionModeToggle: false },
         });
       }),
   );
+});
+
+describe("secondary provider usability filtering", () => {
+  const isUsable = (state: {
+    readonly installed?: boolean | undefined;
+    readonly status?: string | undefined;
+    readonly authStatus?: string | undefined;
+  }) =>
+    state.installed !== false &&
+    state.status !== "error" &&
+    state.status !== "disabled" &&
+    state.authStatus !== "unauthenticated";
+
+  effectIt.effect.each([
+    { label: "uninstalled", installed: false, status: "ready", authStatus: "authenticated" },
+    { label: "error", installed: true, status: "error", authStatus: "authenticated" },
+    { label: "disabled", installed: true, status: "disabled", authStatus: "authenticated" },
+    {
+      label: "unauthenticated",
+      installed: true,
+      status: "ready",
+      authStatus: "unauthenticated",
+    },
+  ])(
+    "never drafts a $label secondary Pi instance as reviewer, override, or escalation target",
+    ({ installed, status, authStatus }) =>
+      Effect.gen(function* () {
+        const enriched = yield* enrichProcessStart(
+          input(),
+          lookup({
+            settings: Effect.succeed({
+              roleModels: "bug-fix: work-a, pi-only high",
+              workflowsEnabled: true,
+              requirementsModelSelection: { instanceId: "pi", model: "default" },
+              builderModelSelection: { instanceId: "pi", model: "default" },
+              interrogateModelSelection: { instanceId: "pi", model: "default" },
+              providerInstances: {
+                claude: { driver: "claudeAgent" },
+                pi: { driver: "pi" },
+              },
+            }),
+            providerSnapshot: (instanceId) =>
+              Effect.succeed(
+                instanceId === "claude"
+                  ? {
+                      driver: "claudeAgent",
+                      installed: true,
+                      status: "ready",
+                      auth: { status: "authenticated", endpoint: "https://api.anthropic.com" },
+                      models: [{ slug: "work-a" }, { slug: "work-b" }],
+                    }
+                  : instanceId === "pi"
+                    ? {
+                        driver: "pi",
+                        installed,
+                        status,
+                        auth: { status: authStatus },
+                        models: [{ slug: "default" }, { slug: "pi-only" }],
+                      }
+                    : null,
+              ),
+          }),
+        );
+        expect(enriched.payload).toMatchObject({
+          clarifierModel: shellSelection,
+          builderModel: shellSelection,
+        });
+        expect(enriched.payload).not.toHaveProperty("strongerModel");
+        expect(reviewersOf(enriched)).toEqual([
+          { vendor: "anthropic", instanceId: "claude", model: "work-a" },
+          { vendor: "anthropic", instanceId: "claude", model: "work-b" },
+        ]);
+      }),
+  );
+
+  effectIt.effect("keeps partial snapshots usable and preserves the own fallback instance", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({
+          settings: Effect.succeed({
+            roleModels: "bug-fix: work-a, work-b high",
+            workflowsEnabled: true,
+            requirementsModelSelection: { instanceId: "claude", model: "work-a" },
+            builderModelSelection: { instanceId: "claude", model: "work-b" },
+            providerInstances: {
+              claude: { driver: "claudeAgent" },
+              pi: { driver: "pi" },
+            },
+          }),
+          providerSnapshot: (instanceId) =>
+            Effect.succeed(
+              instanceId === "claude"
+                ? {
+                    driver: "claudeAgent",
+                    installed: true,
+                    status: "ready",
+                    auth: { status: "unauthenticated", endpoint: "https://api.anthropic.com" },
+                    models: [{ slug: "work-a" }, { slug: "work-b" }],
+                  }
+                : instanceId === "pi"
+                  ? {
+                      driver: "pi",
+                      auth: { endpoint: "https://api.deepseek.com" },
+                      models: [{ slug: "deepseek" }],
+                    }
+                  : null,
+            ),
+        }),
+      );
+      expect(enriched.payload).toMatchObject({
+        clarifierModel: { instanceId: "claude", model: "work-a" },
+        builderModel: { instanceId: "claude", model: "work-b" },
+        strongerModel: { instanceId: "claude", model: "work-b" },
+      });
+      expect(reviewersOf(enriched)).toEqual([
+        { vendor: "anthropic", instanceId: "claude", model: "work-a" },
+        { vendor: "deepseek", instanceId: "pi", model: "deepseek" },
+      ]);
+    }),
+  );
+
+  it("∀ secondary provider health states: only usable secondaries enter reviewers, overrides, or escalation", async () => {
+    const stateArb = fc.record({
+      installed: fc.constantFrom(true, false, undefined),
+      status: fc.constantFrom("ready", "warning", "error", "disabled", undefined),
+      authStatus: fc.constantFrom("authenticated", "unauthenticated", "unknown", undefined),
+      overrideRole: fc.constantFrom("requirements", "builder", "interrogate", "escalation"),
+    });
+    await fc.assert(
+      fc.asyncProperty(stateArb, async (sample) => {
+        const piUsable = isUsable(sample);
+        const enriched = await runEffect(
+          enrichProcessStart(
+            input(),
+            lookup({
+              settings: Effect.succeed({
+                roleModels:
+                  sample.overrideRole === "escalation" ? "bug-fix: work-a, pi-strong high" : "",
+                workflowsEnabled: true,
+                ...(sample.overrideRole === "requirements"
+                  ? { requirementsModelSelection: { instanceId: "pi", model: "default" } }
+                  : {}),
+                ...(sample.overrideRole === "builder"
+                  ? { builderModelSelection: { instanceId: "pi", model: "default" } }
+                  : {}),
+                ...(sample.overrideRole === "interrogate"
+                  ? { interrogateModelSelection: { instanceId: "pi", model: "default" } }
+                  : {}),
+                providerInstances: {
+                  claude: { driver: "claudeAgent" },
+                  pi: { driver: "pi" },
+                },
+              }),
+              providerSnapshot: (instanceId) =>
+                Effect.succeed(
+                  instanceId === "claude"
+                    ? {
+                        driver: "claudeAgent",
+                        installed: true,
+                        status: "ready",
+                        auth: { status: "authenticated", endpoint: "https://api.anthropic.com" },
+                        models: [{ slug: "work-a" }, { slug: "work-b" }],
+                      }
+                    : instanceId === "pi"
+                      ? {
+                          driver: "pi",
+                          ...(sample.installed === undefined
+                            ? {}
+                            : { installed: sample.installed }),
+                          ...(sample.status === undefined ? {} : { status: sample.status }),
+                          auth:
+                            sample.authStatus === undefined ? {} : { status: sample.authStatus },
+                          models: [{ slug: "default" }, { slug: "pi-strong" }],
+                        }
+                      : null,
+                ),
+            }),
+          ),
+        );
+        const payload = enriched.payload as {
+          readonly clarifierModel?: { readonly instanceId: string };
+          readonly builderModel?: { readonly instanceId: string };
+          readonly strongerModel?: { readonly instanceId: string };
+        };
+        const reviewers = reviewersOf(enriched);
+
+        if (!piUsable) {
+          expect(reviewers.some((seat) => seat.instanceId === "pi")).toBe(false);
+          expect(payload.clarifierModel?.instanceId).toBe("claude");
+          expect(payload.builderModel?.instanceId).toBe("claude");
+          expect(payload.strongerModel).toBeUndefined();
+          return;
+        }
+
+        if (sample.overrideRole === "interrogate") {
+          expect(reviewers[0]?.instanceId).toBe("pi");
+          return;
+        }
+        expect(reviewers[1]?.instanceId).toBe("pi");
+        if (sample.overrideRole === "requirements") {
+          expect(payload.clarifierModel?.instanceId).toBe("pi");
+        } else if (sample.overrideRole === "builder") {
+          expect(payload.builderModel?.instanceId).toBe("pi");
+        } else if (sample.overrideRole === "escalation") {
+          expect(payload.strongerModel?.instanceId).toBe("pi");
+        }
+      }),
+      { numRuns: 100, seed: 0x2f18_d4a9 },
+    );
+  });
 });

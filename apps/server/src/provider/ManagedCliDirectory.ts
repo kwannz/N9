@@ -10,37 +10,53 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- win32 launcher generation needs path.win32 semantics on any host OS.
+import * as NodePath from "node:path";
+
+export const BUNDLED_PI_EXECUTABLE_ENV = "N9CODE_BUNDLED_PI_EXECUTABLE";
+export const BUNDLED_PI_ENTRY_ENV = "N9CODE_BUNDLED_PI_ENTRY";
 
 export const managedCliDirectory = (path: Path.Path, baseDir: string) =>
   path.join(baseDir, "tools", "bin");
 
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 /** cmd.exe expands `%` even inside quotes; Windows paths cannot contain `"`. */
-const cmdWord = (value: string) => `"${value.replaceAll("%", "%%")}"`;
+const escapeCmd = (value: string) => value.replaceAll("%", "%%");
+const cmdWord = (value: string) => `"${escapeCmd(value)}"`;
 
 /** Runs the bundled Pi with the desktop app's own Electron binary, which acts as Node here. */
 function renderBundledPiLauncher(input: {
   readonly platform: NodeJS.Platform;
+  readonly directory: string;
   readonly executable: string;
   readonly entry: string;
 }): string {
   if (input.platform === "win32") {
-    // cmd.exe reads the script in the console codepage, so a non-ASCII install path needs UTF-8.
-    const utf8 = /[^\x20-\x7e]/u.test(input.executable + input.entry);
+    const relativeExecutable = NodePath.win32.relative(input.directory, input.executable);
+    const relativeEntry = NodePath.win32.relative(input.directory, input.entry);
+    const useRelative =
+      relativeExecutable.length > 0 &&
+      relativeEntry.length > 0 &&
+      !NodePath.win32.isAbsolute(relativeExecutable) &&
+      !NodePath.win32.isAbsolute(relativeEntry);
+    const fallbackExecutable = useRelative
+      ? `"%~dp0${escapeCmd(relativeExecutable)}"`
+      : cmdWord(input.executable);
+    const fallbackEntry = useRelative ? `"%~dp0${escapeCmd(relativeEntry)}"` : cmdWord(input.entry);
+    // GUI children pass UTF-16 env vars without a console; chcp is only for non-ASCII external fallback.
+    const utf8 = /[^\x20-\x7e]/u.test(fallbackExecutable + fallbackEntry);
     return [
       "@echo off",
       "setlocal EnableExtensions DisableDelayedExpansion",
-      ...(utf8
-        ? [
-            `for /f "tokens=2 delims=:." %%c in ('chcp') do set "n9_codepage=%%c"`,
-            "chcp 65001 >nul",
-          ]
-        : []),
       'set "ELECTRON_RUN_AS_NODE=1"',
-      `${cmdWord(input.executable)} ${cmdWord(input.entry)} %*`,
-      'set "n9_exit=%ERRORLEVEL%"',
-      ...(utf8 ? ["chcp %n9_codepage% >nul"] : []),
-      "exit /b %n9_exit%",
+      `if not defined ${BUNDLED_PI_EXECUTABLE_ENV} goto :fallback`,
+      `if not defined ${BUNDLED_PI_ENTRY_ENV} goto :fallback`,
+      `"%${BUNDLED_PI_EXECUTABLE_ENV}%" "%${BUNDLED_PI_ENTRY_ENV}%" %*`,
+      "exit /b %ERRORLEVEL%",
+      ":fallback",
+      ...(utf8 ? ["chcp 65001 >nul 2>nul"] : []),
+      `${fallbackExecutable} ${fallbackEntry} %*`,
+      "exit /b %ERRORLEVEL%",
       "",
     ].join("\r\n");
   }
@@ -68,13 +84,19 @@ export const prepare = Effect.fn("ManagedCliDirectory.prepare")(function* (input
   yield* Effect.gen(function* () {
     const archive = input.resourcesPath && path.join(input.resourcesPath, BUNDLED_PI_ARCHIVE);
     if (!archive || !(yield* fs.exists(archive))) {
+      delete environment[BUNDLED_PI_EXECUTABLE_ENV];
+      delete environment[BUNDLED_PI_ENTRY_ENV];
       yield* fs.remove(launcher, { force: true });
       return;
     }
+    const entry = path.join(archive, BUNDLED_PI_ENTRY);
+    environment[BUNDLED_PI_EXECUTABLE_ENV] = executable;
+    environment[BUNDLED_PI_ENTRY_ENV] = entry;
     const content = renderBundledPiLauncher({
       platform,
+      directory,
       executable,
-      entry: path.join(archive, BUNDLED_PI_ENTRY),
+      entry,
     });
     const current = yield* fs.readFileString(launcher).pipe(Effect.orElseSucceed(() => null));
     if (current === content) return;

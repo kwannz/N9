@@ -81,6 +81,8 @@ export interface ProcessStartSettings {
 export interface ProcessStartProvider {
   /** 驱动类型只用于挑席与准入，不再当作厂商名（D17）。 */
   readonly driver?: string;
+  readonly installed?: boolean;
+  readonly status?: string;
   /** 兼容不同驱动快照形态的交互模式开关声明。 */
   readonly showInteractionModeToggle?: boolean;
   readonly presentation?: { readonly showInteractionModeToggle?: boolean } | null;
@@ -89,8 +91,17 @@ export interface ProcessStartProvider {
     readonly capabilities?: ModelCapabilities | null;
   }>;
   /** 快照里的认证端点；厂商按它的规范化主机判定。 */
-  readonly auth?: { readonly endpoint?: string | undefined } | null;
+  readonly auth?: {
+    readonly status?: string | undefined;
+    readonly endpoint?: string | undefined;
+  } | null;
 }
+
+const isUsableProviderSnapshot = (snapshot: ProcessStartProvider): boolean =>
+  snapshot.installed !== false &&
+  snapshot.status !== "error" &&
+  snapshot.status !== "disabled" &&
+  snapshot.auth?.status !== "unauthenticated";
 
 /** 富化需要的全部外部事实；真实层从服务读取，测试注入假实现。 */
 export interface ProcessStartLookup {
@@ -242,6 +253,7 @@ const snapshotForCandidate = Effect.fn("process.snapshotForCandidate")(function*
       : yield* lookup.providerSnapshot(candidate.instanceId);
   if (snapshot === null) return null;
   if (candidate.unconfiguredDefault && snapshot.driver !== candidate.instanceId) return null;
+  if (candidate.instanceId !== ownInstanceId && !isUsableProviderSnapshot(snapshot)) return null;
   return snapshot;
 });
 
@@ -306,6 +318,9 @@ const resolveProcessStartModel = Effect.fnUntraced(function* (
       ? fallbackSnapshot
       : yield* lookup.providerSnapshot(candidate.instanceId);
   if (snapshot === null) return fallback;
+  if (candidate.instanceId !== fallbackInstanceId && !isUsableProviderSnapshot(snapshot)) {
+    return fallback;
+  }
   if (config === undefined && snapshot.driver !== candidate.instanceId) return fallback;
   if (config?.driver === N9_HARNESS_DRIVER_KIND) {
     const tier = yield* conformanceTierOf(lookup, candidate.instanceId, config, candidate.model);
@@ -834,6 +849,8 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
                   Effect.map((snapshot) => ({
                     models: snapshot.models,
                     driver: snapshot.driver,
+                    installed: snapshot.installed,
+                    status: snapshot.status,
                     auth: snapshot.auth,
                     ...(snapshot.showInteractionModeToggle === undefined
                       ? {}
