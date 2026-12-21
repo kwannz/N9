@@ -455,7 +455,14 @@ const isDeclarationContextAt = (
       if (tok.value === ";" || tok.value === "{" || tok.value === "}" || tok.value === ")") {
         return true;
       }
-      if (tok.value === "]" || tok.value === "++" || tok.value === "--" || tok.value === "regex") {
+      if (
+        tok.value === "]" ||
+        tok.value === "!" ||
+        tok.value === "++" ||
+        tok.value === "--" ||
+        tok.value === ">" ||
+        tok.value === "regex"
+      ) {
         return atLineStart;
       }
       return false;
@@ -1723,6 +1730,10 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         return false;
       }
     }
+    if (prev.kind === "ident" && (prev.value === "else" || prev.value === "do")) {
+      const topKind = braceKindStack[braceKindStack.length - 1];
+      return topKind !== "expression" && topKind !== "type";
+    }
     if (tok.logicalLine > prev.logicalLine) {
       const topKind = braceKindStack[braceKindStack.length - 1];
       return (
@@ -2919,8 +2930,10 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
         !(varDeclState !== null && varDeclState.angleDepth > 0) &&
         (prevToken === undefined ||
           prevToken.logicalLine < logicalLine ||
-          (prevToken.kind === "punct" && [";", "{", "}", "(", ":"].includes(prevToken.value)) ||
-          (prevToken.kind === "ident" && ["export", "declare"].includes(prevToken.value)))
+          (prevToken.kind === "punct" &&
+            [";", "{", "}", "(", ")", ":"].includes(prevToken.value)) ||
+          (prevToken.kind === "ident" &&
+            ["export", "declare", "else", "do"].includes(prevToken.value)))
       ) {
         if (
           varDeclState !== null &&

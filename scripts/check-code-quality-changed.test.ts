@@ -5211,6 +5211,112 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R37 control-header var declarations and bang/angle class ASI", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r37-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const badHeader = 'const plugins = ["eslint"];\nexport default { lint: { plugins } };\n';
+      const failPattern = /statically resolve|fail open|failed to locate|dynamic, escaped/i;
+      const wrappers = [
+        (body: string) => body,
+        (body: string) => `{ ${body} }`,
+        (body: string) => `function w() { ${body} }`,
+        (body: string) => `async function w() { ${body} }`,
+        (body: string) => `function* w() { ${body} }`,
+        (body: string) => `(() => { ${body} })();`,
+        (body: string) => `(function () { ${body} })();`,
+        (body: string) => `try { ${body} } catch {}`,
+        (body: string) => `class K { m() { ${body} } }`,
+      ];
+      const controlHeaders = [
+        "if (false) var a: string",
+        "while (false) var a: string",
+        "for (;false;) var a: string",
+        "with ({}) var a: string",
+        "if (false) {} else var a: string",
+        "if (false) {} else let a: string",
+        "if (false) {} else const a: string",
+        "if (false) {} else\ndeclare var a: string",
+      ];
+      for (const header of controlHeaders) {
+        for (const wrap of wrappers) {
+          write(`${badHeader}${wrap(`${header}\n/[/*]/.test(""); plugins.push("typescript");`)}`);
+          expect(() => deriveQualityConfig(temp)).toThrow(failPattern);
+          write(`${wrap(`${header}\n/[/*]/.test(s);`)}\n${tail}`);
+          expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+        }
+      }
+      const asiBodies = [
+        "let a: Foo<Bar>\nclass C {}",
+        "let a: Foo<Bar>\ndeclare class C {}",
+        "let a: Foo<Bar>\nabstract class C {}",
+        "let a: Foo<Bar>\nclass C extends Base {}",
+        "let a: Foo<Bar>\nfunction f() {}",
+        "let x = 1; x!\nclass C {}",
+        "let x = 1; x!!\nclass C {}",
+        "let x = 1; x!\nfunction f() {}",
+        "let x = 1; x as Foo<Bar>\nclass C {}",
+        "let x = 1; x satisfies Foo<Bar>\nclass C {}",
+        "let x = 1 as Foo<Bar>\nclass C {}",
+        "let x = 1 satisfies Foo<Bar>\nclass C {}",
+        "foo as Foo<Bar>\nclass C {}",
+        "const of = 1; of\nclass C {}",
+      ];
+      for (const body of asiBodies) {
+        write(`${badHeader}${body}\n/[/*]/.test(""); plugins.push("typescript");`);
+        expect(() => deriveQualityConfig(temp)).toThrow(failPattern);
+        write(`${body}\n/[/*]/.test(s);\n${tail}`);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      const config = deriveQualityConfig(REPO_ROOT);
+      const evaluate = (lines: Array<string>) =>
+        evaluateChangedCodeQuality({
+          fileHunks: new Map([
+            [
+              "src/r37.ts",
+              [
+                {
+                  deletedLines: [],
+                  addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+                },
+              ],
+            ],
+          ]),
+          fileContents: new Map([["src/r37.ts", lines.join("\n")]]),
+          config,
+        }).violations.map((v) => `${v.line}:${v.rule}`);
+      for (const lines of [
+        ["if (false) var a: string", '/[/*]/.test(""); plugins.push("typescript");'],
+        ["if (false) {} else var a: string", '/[/*]/.test("");'],
+        ["let a: Foo<Bar>", "class C {}"],
+        ["let x = 1; x!", "class C {}"],
+        ["let a: Foo<Bar>", "function f() {}"],
+        ["const of = 1; of", "class C {}"],
+      ]) {
+        expect(evaluate([...lines, '/[/*]/.test("");', "const bad: any = 1;"])).toEqual([
+          `${lines.length + 2}:explicit-any`,
+        ]);
+        expect(evaluate([...lines, '/[/*]/.test("");', 'const ok: string = "ok";'])).toEqual([]);
+      }
+      write('export default { lint: { plugins: ["typescript"] } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      expect(deriveQualityConfig(REPO_ROOT).activePlugins).toEqual([
+        "effecttsgo",
+        "eslint",
+        "n9code",
+        "oxc",
+        "react",
+        "shadcn",
+        "typescript",
+        "unicorn",
+      ]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {
