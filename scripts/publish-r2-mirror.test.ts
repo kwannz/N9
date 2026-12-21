@@ -22,6 +22,7 @@ import {
   planRetentionPrune,
   resolveR2Config,
   rewriteUpdateManifestYaml,
+  runExternalCommand,
   runMirrorSync,
   type PublicFetchResult,
   type PublicHttpClient,
@@ -537,4 +538,21 @@ describe("planRetentionPrune", () => {
       { numRuns: 100 },
     );
   });
+});
+
+describe("runExternalCommand", () => {
+  it.effect("decodes real Effect stdout/stderr streams instead of stringifying the stream", () =>
+    Effect.gen(function* () {
+      const stdout = yield* runExternalCommand("node", [
+        "-e",
+        "process.stdout.write(JSON.stringify({ isPrerelease: false }))",
+      ]);
+      expect(JSON.parse(stdout)).toEqual({ isPrerelease: false });
+
+      const exit = yield* Effect.exit(
+        runExternalCommand("node", ["-e", "process.stderr.write('boom-stderr'); process.exit(2)"]),
+      );
+      expect(exit._tag).toBe("Failure");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
