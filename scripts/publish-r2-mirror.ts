@@ -130,7 +130,9 @@ export interface RemoteObjectInfo {
 
 export interface PublicFetchResult {
   readonly status: number;
-  readonly body: Uint8Array;
+  readonly byteLength: number;
+  readonly sha256: string;
+  readonly sha512: string;
   readonly cacheControl?: string;
   readonly cfCacheStatus?: string;
 }
@@ -151,7 +153,7 @@ export interface R2ObjectStore {
 }
 
 export interface PublicHttpClient {
-  readonly get: (url: string) => Effect.Effect<PublicFetchResult, MirrorError>;
+  readonly getHash: (url: string) => Effect.Effect<PublicFetchResult, MirrorError>;
 }
 
 export interface ParsedReleaseTag {
@@ -924,7 +926,7 @@ export const runMirrorSync = Effect.fn("runMirrorSync")(function* (
     uploadedVersioned.push(key);
   }
 
-  // Step 3: Read back every /v<version>/ file from the public domain and verify hashes.
+  // Step 3: Stream-verify every /v<version>/ file from the public domain in O(1) memory.
   for (const fileName of uploadableFiles) {
     const key = `${versionPrefix}${fileName}`;
     const expectedSha256 = localSha256ByFile.get(fileName)!;
@@ -932,34 +934,30 @@ export const runMirrorSync = Effect.fn("runMirrorSync")(function* (
     const expectedSize = localSizeByFile.get(fileName)!;
     const url = `${baseUrl}/${key}`;
 
-    const res = yield* deps.http.get(url);
+    const res = yield* deps.http.getHash(url);
     if (res.status < 200 || res.status >= 300) {
       return yield* new MirrorError({
         code: "REMOTE_READ_FAILED",
         message: `Public read-back failed for ${url}: HTTP ${res.status}`,
       });
     }
-    if (res.body.byteLength !== expectedSize) {
+    if (res.byteLength !== expectedSize) {
       return yield* new MirrorError({
         code: "CHECKSUM_MISMATCH",
-        message: `Public read-back size mismatch for ${url}: expected ${expectedSize}, got ${res.body.byteLength}`,
+        message: `Public read-back size mismatch for ${url}: expected ${expectedSize}, got ${res.byteLength}`,
       });
     }
-    const remoteSha256 = hashBytes(res.body, "sha256");
-    if (remoteSha256 !== expectedSha256) {
+    if (res.sha256 !== expectedSha256) {
       return yield* new MirrorError({
         code: "CHECKSUM_MISMATCH",
-        message: `Public read-back SHA256 mismatch for ${url}: expected ${expectedSha256}, got ${remoteSha256}`,
+        message: `Public read-back SHA256 mismatch for ${url}: expected ${expectedSha256}, got ${res.sha256}`,
       });
     }
-    if (expectedSha512) {
-      const remoteSha512 = hashBytes(res.body, "sha512");
-      if (remoteSha512 !== expectedSha512) {
-        return yield* new MirrorError({
-          code: "CHECKSUM_MISMATCH",
-          message: `Public read-back SHA512 mismatch for ${url}: expected ${expectedSha512}, got ${remoteSha512}`,
-        });
-      }
+    if (expectedSha512 && res.sha512 !== expectedSha512) {
+      return yield* new MirrorError({
+        code: "CHECKSUM_MISMATCH",
+        message: `Public read-back SHA512 mismatch for ${url}: expected ${expectedSha512}, got ${res.sha512}`,
+      });
     }
   }
 
@@ -1037,18 +1035,17 @@ export const runMirrorSync = Effect.fn("runMirrorSync")(function* (
       const url = `${baseUrl}/${item.key}`;
       const expectedBytes = new TextEncoder().encode(item.content);
       const expectedSha256 = hashBytes(expectedBytes, "sha256");
-      const res = yield* deps.http.get(url);
+      const res = yield* deps.http.getHash(url);
       if (res.status < 200 || res.status >= 300) {
         return yield* new MirrorError({
           code: "REMOTE_READ_FAILED",
           message: `Root manifest read-back failed for ${url}: HTTP ${res.status}`,
         });
       }
-      const remoteSha256 = hashBytes(res.body, "sha256");
-      if (remoteSha256 !== expectedSha256) {
+      if (res.sha256 !== expectedSha256) {
         return yield* new MirrorError({
           code: "CHECKSUM_MISMATCH",
-          message: `Root manifest read-back SHA256 mismatch for ${url}: expected ${expectedSha256}, got ${remoteSha256}`,
+          message: `Root manifest read-back SHA256 mismatch for ${url}: expected ${expectedSha256}, got ${res.sha256}`,
         });
       }
       if (res.cfCacheStatus && res.cfCacheStatus.toUpperCase() === "HIT") {
@@ -1292,9 +1289,39 @@ export const makeAwsS3Store = Effect.fn("makeAwsS3Store")(function* (config: R2M
   } satisfies R2ObjectStore;
 });
 
+async function hashResponseStream(
+  body: ReadableStream<Uint8Array> | null,
+): Promise<{ readonly byteLength: number; readonly sha256: string; readonly sha512: string }> {
+  const sha256 = NodeCrypto.createHash("sha256");
+  const sha512 = NodeCrypto.createHash("sha512");
+  let byteLength = 0;
+
+  if (body !== null) {
+    const reader = body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.byteLength === 0) continue;
+        byteLength += value.byteLength;
+        sha256.update(value);
+        sha512.update(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  return {
+    byteLength,
+    sha256: sha256.digest("hex"),
+    sha512: sha512.digest("base64"),
+  };
+}
+
 export function makeFetchPublicHttpClient(): PublicHttpClient {
   return {
-    get: (url) =>
+    getHash: (url) =>
       Effect.tryPromise({
         try: async () => {
           // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- standalone CLI read-back verifier without HTTP client layer
@@ -1302,16 +1329,29 @@ export function makeFetchPublicHttpClient(): PublicHttpClient {
             method: "GET",
             headers: { "Cache-Control": "no-cache" },
           });
-          const body = new Uint8Array(await res.arrayBuffer());
+          const cacheControl = res.headers.get("cache-control");
+          const cfCacheStatus = res.headers.get("cf-cache-status");
+          const headers = {
+            ...(cacheControl ? { cacheControl } : {}),
+            ...(cfCacheStatus ? { cfCacheStatus } : {}),
+          };
+
+          if (res.status < 200 || res.status >= 300) {
+            await res.body?.cancel();
+            return {
+              status: res.status,
+              byteLength: 0,
+              sha256: "",
+              sha512: "",
+              ...headers,
+            } satisfies PublicFetchResult;
+          }
+
+          const digest = await hashResponseStream(res.body);
           return {
             status: res.status,
-            body,
-            ...(res.headers.get("cache-control")
-              ? { cacheControl: res.headers.get("cache-control")! }
-              : {}),
-            ...(res.headers.get("cf-cache-status")
-              ? { cfCacheStatus: res.headers.get("cf-cache-status")! }
-              : {}),
+            ...digest,
+            ...headers,
           } satisfies PublicFetchResult;
         },
         catch: (error) =>
