@@ -2,7 +2,7 @@ name: Release fork update feed
 
 # 职责：仅由 vX.Y.Z 稳定 tag 触发的极简三架构单轨发版（macOS arm64 / Linux x64 / Windows x64）。
 # 边界：只用标准 GitHub-hosted runner，产出 Generic HTTPS 静态 Feed 目录（latest-release.json + latest*.yml + 三端产物 + v<ver>/SHA256SUMS），并发布为本仓库的 GitHub Release。
-# 桌面端在 kwannz/N9 默认将 https://download.berserkapi.com 写入 app-update.yml（运行时稳定版优先 R2 并回退 GitHub Releases），第三方 fork 默认使用自身 GitHub Releases。
+# 桌面端更新源按 vars.N9CODE_DESKTOP_UPDATE_FEED_URL -> vars.N9_DOWNLOAD_BASE_URL -> 本仓库 GitHub Releases 解析，避免未配置 R2 时烘入未同步镜像地址。
 # 不变量：零 PAT（仅用 GITHUB_TOKEN）；Linux Desktop 仅 AppImage；macOS Desktop 无 CSC_LINK 时仅 ad-hoc 签名（Squirrel.Mac 自动替换需 Apple Developer ID 与公证，否则提示手动下载 DMG）。
 on:
   push:
@@ -122,7 +122,7 @@ jobs:
       - name: Build desktop artifact
         shell: bash
         env:
-          N9CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || vars.N9_DOWNLOAD_BASE_URL || (github.repository == 'kwannz/N9' && 'https://download.berserkapi.com') || format('https://github.com/{0}/releases/latest/download', github.repository) }}
+          N9CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || vars.N9_DOWNLOAD_BASE_URL || format('https://github.com/{0}/releases/latest/download', github.repository) }}
           N9CODE_DESKTOP_UNTRUSTED_BUNDLE: "false"
           N9CODE_TELEMETRY_HOST: ${{ vars.N9CODE_TELEMETRY_HOST }}
           N9CODE_TELEMETRY_KEY: ${{ vars.N9CODE_TELEMETRY_KEY }}
@@ -352,11 +352,11 @@ jobs:
             --version "$VERSION"
 
       - name: Parse the live R2 mirror manifests
-        if: needs.mirror-r2.result == 'success' && (vars.N9CODE_DESKTOP_UPDATE_FEED_URL != '' || vars.N9_DOWNLOAD_BASE_URL != '')
+        if: needs.mirror-r2.outputs.mirrored == 'true'
         shell: bash
         env:
           VERSION: ${{ needs.validate.outputs.version }}
-          R2_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || vars.N9_DOWNLOAD_BASE_URL }}
+          R2_FEED_URL: ${{ vars.N9_DOWNLOAD_BASE_URL }}
         run: |
           node scripts/verify-release-feed.ts live \
             --feed-url "$R2_FEED_URL" \

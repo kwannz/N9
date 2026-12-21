@@ -26,6 +26,10 @@ on:
         required: false
         type: boolean
         default: true
+    outputs:
+      mirrored:
+        description: "Whether R2 was configured and mirrored"
+        value: ${{ jobs.mirror.outputs.mirrored }}
 
 permissions:
   contents: read
@@ -39,6 +43,8 @@ jobs:
     name: Sync ${{ inputs.tag }} to R2
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      mirrored: ${{ steps.check_config.outputs.configured }}
     steps:
       - name: Check R2 mirror configuration
         id: check_config
