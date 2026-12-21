@@ -3,6 +3,7 @@ import {
   isGatewayPaymentRequired,
   type OrchestrationV2ProviderFailureClass,
 } from "@n9tools/contracts";
+import { CLI_RELEASES_PAGE_URL } from "@n9tools/shared/cliRelease";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
@@ -21,6 +22,51 @@ import { readLocalApi } from "../../localApi";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { ExpandableText } from "../settings/ExpandableText";
+
+const GITHUB_ISSUES_NEW_URL = `${CLI_RELEASES_PAGE_URL.replace(/\/releases$/u, "")}/issues/new`;
+const MAX_GITHUB_ISSUE_ERROR_CHARS = 2000;
+
+export function redactErrorForGithubIssue(raw: string): string {
+  return raw
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/gu, "[REDACTED]")
+    .replace(/\b((?:api[_-]?key|token|secret|password)\s*[=:]\s*)[^\s&"',;]+/giu, "$1[REDACTED]");
+}
+
+export function buildGithubErrorIssueUrl(input: {
+  readonly error: string;
+  readonly errorClass?: OrchestrationV2ProviderFailureClass | null | undefined;
+  readonly errorCode?: string | null | undefined;
+}): string {
+  const diagnosisCode = threadErrorDiagnosisCode(input.errorClass, input.errorCode);
+  const redactedFull = redactErrorForGithubIssue(input.error);
+  const redactedSummary = redactErrorForGithubIssue(getThreadErrorBannerMessage(input.error))
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, 80);
+  const title = redactedSummary
+    ? `fix: ${diagnosisCode} - ${redactedSummary}`
+    : `fix: ${diagnosisCode}`;
+  const clipped =
+    redactedFull.length > MAX_GITHUB_ISSUE_ERROR_CHARS
+      ? `${redactedFull.slice(0, MAX_GITHUB_ISSUE_ERROR_CHARS)}\n…(truncated)`
+      : redactedFull;
+  const userAgent =
+    typeof navigator === "object" && typeof navigator.userAgent === "string"
+      ? navigator.userAgent
+      : "unknown";
+  const body = [
+    "## Error",
+    `- Diagnosis: \`${diagnosisCode}\``,
+    `- Platform: \`${userAgent.slice(0, 160)}\``,
+    "",
+    "```text",
+    clipped,
+    "```",
+  ].join("\n");
+  const params = new URLSearchParams({ title, body });
+  return `${GITHUB_ISSUES_NEW_URL}?${params.toString()}`;
+}
 
 export function copyAdminRequest() {
   void writeTextToClipboard(CHATGPT_WORKSPACE_ADMIN_REQUEST, {
@@ -175,6 +221,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
             : errorClass === "usage_limit"
               ? gt`Wait for the limit to reset, then retry the turn.`
               : gt`Review the error below, then retry from the composer.`;
+  const githubIssueUrl = buildGithubErrorIssueUrl({ error, errorClass, errorCode });
   const copyError = () => {
     void writeTextToClipboard(error, {
       target: "error details",
@@ -255,6 +302,16 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               <T>Copy error details</T>
             </Button>
           )}
+          {!workspaceLimit && !chatGptLimit ? (
+            <Button
+              variant="outline"
+              size="sm"
+              render={<a href={githubIssueUrl} target="_blank" rel="noopener noreferrer" />}
+            >
+              <T>Report on GitHub</T>
+              <ExternalLinkIcon />
+            </Button>
+          ) : null}
           {onDismiss ? (
             <Button
               variant="ghost"
