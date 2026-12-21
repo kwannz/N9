@@ -4,9 +4,9 @@ Let agents work in the desktop apps on your computer, such as a design tool, a s
 
 For websites, agents have the [built-in browser](./browser.md). For simulators and phones, they have [devices](./devices.md).
 
-## Turn it on
+## Get started
 
-1. Open **Settings → Devices → Computer use** and turn on **Agent computer use**. On mobile, it is in **Settings → Threads**. It is off by default.
+1. Computer use is on by default. The **Agent computer use** switch is in **Settings → Devices → Computer use**, or **Settings → Threads** on mobile.
 2. On macOS, grant the permissions listed under the switch.
 3. Start a new thread with **Full access**, and ask the agent to use an app. Threads that were already open get the tools when their agent session next starts.
 
@@ -14,10 +14,11 @@ The setting belongs to an environment and covers all of its projects. Agents alw
 
 ## What agents can reach
 
-Turning this on lets agents in full-access threads read and control the apps on that computer, including anything you are signed in to there: mail, chat, banking, admin consoles. What an agent reads, screenshots included, goes to that agent's model provider.
+While the switch is on, agents in full-access threads can read and control the apps on that computer, including anything you are signed in to there: mail, chat, banking, admin consoles. What an agent reads, screenshots included, goes to that agent's model provider.
 
 - Agents in any other [permission mode](./permission-modes.md), or in plan mode, can't use it, not even to look.
 - Threads started from a linked environment can't use it.
+- N9's own windows are included. A full-access agent can change N9 settings and answer approval requests in your other threads.
 - Common password managers, such as 1Password and Bitwarden, are blocked.
 
 Close apps and documents you don't want an agent to see. To stop access, turn the switch off. That also stops threads that are already running.
