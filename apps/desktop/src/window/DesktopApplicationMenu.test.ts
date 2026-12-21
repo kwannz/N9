@@ -7,7 +7,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as fc from "fast-check";
 
-import type { DesktopUpdateCheckResult, DesktopUpdateState } from "@n9tools/contracts";
+import type {
+  DesktopUpdateActionResult,
+  DesktopUpdateCheckResult,
+  DesktopUpdateState,
+} from "@n9tools/contracts";
 import * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
@@ -68,21 +72,23 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
+  readonly dialogResponse?: number;
+  readonly onDownload?: Effect.Effect<DesktopUpdateActionResult>;
 }
 
-const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
+const layerElectronDialog = ({ shownMessageBox, dialogResponse }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     pickFiles: () => Effect.succeed([]),
     showMessageBox: (options) =>
       (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
-        Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
+        Effect.as({ response: dialogResponse ?? options.cancelId ?? 0, checkboxChecked: false }),
       ),
     showMessageBoxSync: (options) => Effect.succeed(options.cancelId ?? 0),
     showErrorBox: () => Effect.void,
   } satisfies ElectronDialog.ElectronDialog["Service"]);
 
-const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
+const layerDesktopUpdates = ({ checkResult, onDownload }: MenuServices) =>
   Layer.succeed(DesktopUpdates.DesktopUpdates, {
     getState: Effect.die("unexpected getState"),
     isActionActive: Effect.succeed(false),
@@ -94,7 +100,7 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     setChannel: () => Effect.die("unexpected setChannel"),
     setAutomatic: () => Effect.die("unexpected setAutomatic"),
     check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),
-    download: Effect.die("unexpected download"),
+    download: onDownload ?? Effect.die("unexpected download"),
     install: Effect.die("unexpected install"),
     installPrepared: () => Effect.die("unexpected installPrepared"),
   } satisfies DesktopUpdates.DesktopUpdates["Service"]);
@@ -183,7 +189,14 @@ const configureMenu = (
     ),
   );
 
-const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>, checked = true) =>
+const checkForUpdatesFromMacMenu = (
+  state: Partial<DesktopUpdateState>,
+  checked = true,
+  options: {
+    readonly dialogResponse?: number;
+    readonly onDownload?: Effect.Effect<DesktopUpdateActionResult>;
+  } = {},
+) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
@@ -206,6 +219,8 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>, checked 
           },
         },
         shownMessageBox,
+        ...(options.dialogResponse === undefined ? {} : { dialogResponse: options.dialogResponse }),
+        ...(options.onDownload === undefined ? {} : { onDownload: options.onDownload }),
       },
     );
 
@@ -466,6 +481,43 @@ describe("DesktopApplicationMenu", () => {
       }),
   );
 
+  it.effect(
+    "explains manual installation and triggers download page when manualInstall is true",
+    () =>
+      Effect.gen(function* () {
+        let downloadCalls = 0;
+        const errorMessage =
+          "Error [ERR_UPDATER_INVALID_UPDATE_INFO]: Could not parse update manifest latest-mac.yml.";
+        const baseState = {
+          ...createInitialDesktopUpdateState(
+            "0.1.5",
+            { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false },
+            "latest",
+          ),
+          status: "available" as const,
+          availableVersion: "0.3.4",
+          manualInstall: true as const,
+          errorContext: "check" as const,
+          message: errorMessage,
+        };
+        const dialog = yield* checkForUpdatesFromMacMenu(baseState, true, {
+          dialogResponse: 0,
+          onDownload: Effect.sync(() => {
+            downloadCalls += 1;
+            return { accepted: true, completed: false, state: baseState };
+          }),
+        });
+        assert.equal(dialog.buttons?.[0], "Open Download Page");
+        assert.equal(dialog.buttons?.[1], "Later");
+        assert.include(
+          dialog.detail ?? "",
+          "This copy of N9 can't replace itself automatically, so open the download page to install the new build manually.",
+        );
+        assert.include(dialog.detail ?? "", errorMessage);
+        assert.equal(downloadCalls, 1);
+      }),
+  );
+
   it.effect("property: every reachable post-check status displays a menu dialog", () =>
     Effect.forEach(
       fc.sample(
@@ -480,10 +532,11 @@ describe("DesktopApplicationMenu", () => {
           ),
           fc.option(fc.string({ minLength: 1, maxLength: 40 }), { nil: null }),
           fc.constantFrom(null, "check" as const, "download" as const, "install" as const),
+          fc.boolean(),
         ),
         { numRuns: 30 },
       ),
-      ([status, message, errorContext]) =>
+      ([status, message, errorContext, manualInstall]) =>
         Effect.gen(function* () {
           const dialog = yield* checkForUpdatesFromMacMenu({
             status,
@@ -491,12 +544,16 @@ describe("DesktopApplicationMenu", () => {
             downloadedVersion: status === "downloaded" ? "0.1.7" : null,
             message,
             errorContext,
+            ...(manualInstall ? { manualInstall: true as const } : {}),
           });
           assert.isAbove(
             dialog.message.length,
             0,
-            JSON.stringify({ status, message, errorContext }),
+            JSON.stringify({ status, message, errorContext, manualInstall }),
           );
+          if (status === "available") {
+            assert.equal(dialog.buttons?.[0], manualInstall ? "Open Download Page" : "Download");
+          }
         }),
     ),
   );

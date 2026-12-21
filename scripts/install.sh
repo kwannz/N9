@@ -1,6 +1,7 @@
 #!/bin/sh
-# Installs the N9 CLI from N9's GitHub releases or a trusted HTTPS update feed. Needs only sh,
-# tar, sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
+# Installs the N9 CLI from N9's Cloudflare R2 mirror (with GitHub Releases fallback) or an
+# explicit trusted HTTPS update feed. Needs only sh, tar, sha256sum or shasum, and curl or wget;
+# no Node, npm, or compiler.
 #
 #   curl -fsSL https://n9.codes/install.sh | sh
 #
@@ -10,9 +11,11 @@
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
 #   N9_HOME              N9 home directory (default: ~/.n9)
 #   N9_INSTALL_BIN_DIR   where the `n9` command goes (default: ~/.local/bin)
-#   N9_RELEASE_BASE_URL  trusted update feed: N9's GitHub releases, or a Generic Feed with
-#                        v<version>/ folders (default: https://github.com/kwannz/N9/releases;
-#                        loopback allowed for local tests)
+#   N9_RELEASE_BASE_URL  explicit trusted update feed (disables automatic R2->GitHub fallback):
+#                        N9's GitHub releases, download.berserkapi.com, or a Generic Feed with
+#                        v<version>/ folders (default for stable: https://download.berserkapi.com
+#                        with fallback to https://github.com/kwannz/N9/releases; loopback allowed
+#                        for local tests)
 #
 # The archive is unpacked into $N9_HOME/runtime/versions/<version>, the
 # same layout `n9 service install` uses, so the service reuses this download
@@ -25,7 +28,12 @@ for n9_suffix in CHANNEL VERSION HOME INSTALL_BIN_DIR RELEASE_BASE_URL; do
 done
 
 repo="kwannz/N9"
+mirror_feed="https://download.berserkapi.com"
 github_feed="https://github.com/${repo}/releases"
+explicit_base_url=false
+if [ -n "${N9CODE_RELEASE_BASE_URL:-}" ]; then
+  explicit_base_url=true
+fi
 base_url="${N9CODE_RELEASE_BASE_URL:-$github_feed}"
 while [ "${base_url%/}" != "$base_url" ] && [ "$base_url" != / ]; do base_url="${base_url%/}"; done
 # A GitHub feed keeps each release's files on its tag; a Generic Feed has v<version>/ folders.
@@ -219,6 +227,10 @@ else
   fail "sha256sum or shasum is required"
 fi
 
+is_strict_stable_version() {
+  printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+}
+
 channel="${N9CODE_CHANNEL:-stable}"
 version="${N9CODE_VERSION:-}"
 if [ -z "$version" ]; then
@@ -229,13 +241,27 @@ if [ -z "$version" ]; then
   esac
   tmp_index="$(mktemp)"
   if [ "$channel" = stable ]; then
-    # Unified Generic Feed manifest is authoritative; legacy release metadata on
-    # the same trusted origin remains only as a compatibility fallback.
-    if fetch "${latest_url}/latest-release.json" "$tmp_index" application/json; then
-      version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp_index" | head -n 1)"
-      case "$version" in
-        ""|*[!0-9A-Za-z.+-]*) version="" ;;
-      esac
+    if ! "$explicit_base_url"; then
+      # Default stable installs try the R2 mirror first and fall back to GitHub Releases on failure.
+      if fetch "${mirror_feed}/latest-release.json" "$tmp_index" application/json; then
+        candidate="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp_index" | head -n 1)"
+        if is_strict_stable_version "$candidate"; then
+          version="$candidate"
+        fi
+      fi
+      if [ -z "$version" ]; then
+        step "Mirror unavailable; falling back to GitHub Releases..."
+      fi
+    fi
+    if [ -z "$version" ]; then
+      # Unified Generic Feed manifest is authoritative; legacy release metadata on
+      # the same trusted origin remains only as a compatibility fallback.
+      if fetch "${latest_url}/latest-release.json" "$tmp_index" application/json; then
+        version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp_index" | head -n 1)"
+        case "$version" in
+          ""|*[!0-9A-Za-z.+-]*) version="" ;;
+        esac
+      fi
     fi
     if [ -z "$version" ]; then
       fetch "$latest_release_url" "$tmp_index" application/json
@@ -281,24 +307,49 @@ else
   trap 'printf "\n" >&2; exit 130' INT
   trap 'printf "\n" >&2; exit 143' TERM
 
+  download_and_verify() {
+    candidate_url="$1"
+    rm -f "${staging}/SHA256SUMS" "${staging}/${archive}" "${staging}/${archive}.headers" "${staging}/${archive}.errors" "${staging}/${archive}.status"
+    dl_status=0
+    fetch "${candidate_url}/SHA256SUMS" "${staging}/SHA256SUMS" || dl_status=$?
+    if [ "$dl_status" -eq 44 ]; then
+      dl_error="N9 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g n9@${version}\`"
+      return 44
+    elif [ "$dl_status" -ne 0 ]; then
+      dl_error="could not download the release checksums"
+      return 1
+    fi
+    expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1 || true)"
+    if [ -z "$expected" ]; then
+      dl_error="N9 ${version} has no release archive for ${platform}-${arch}"
+      return 44
+    fi
+    if ! download "${candidate_url}/${archive}" "${staging}/${archive}"; then
+      dl_error="could not download ${archive}"
+      return 1
+    fi
+    step "Verifying the download..."
+    actual="$(checksum "${staging}/${archive}")"
+    if [ "$actual" != "$expected" ]; then
+      dl_error="checksum mismatch for ${archive}"
+      return 55
+    fi
+    return 0
+  }
+
   if "$interactive"; then printf '\r\033[2K' >&2; fi
   printf '  %sInstalling%s N9 %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
   step "Downloading..."
-  fetch_status=0
+  dl_error=
   version_url="$(release_dir "$version")"
-  fetch "${version_url}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
-  if [ "$fetch_status" -eq 44 ]; then
-    fail "N9 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g n9@${version}\`"
-  elif [ "$fetch_status" -ne 0 ]; then
-    fail "could not download the release checksums"
+  if ! "$explicit_base_url" && is_strict_stable_version "$version"; then
+    if ! download_and_verify "${mirror_feed}/v${version}"; then
+      step "Mirror unavailable; falling back to GitHub Releases..."
+      download_and_verify "$version_url" || fail "$dl_error"
+    fi
+  else
+    download_and_verify "$version_url" || fail "$dl_error"
   fi
-  expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
-  [ -n "$expected" ] || fail "N9 ${version} has no release archive for ${platform}-${arch}"
-  download "${version_url}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
-
-  step "Verifying the download..."
-  actual="$(checksum "${staging}/${archive}")"
-  [ "$actual" = "$expected" ] || fail "checksum mismatch for ${archive}"
 
   step "Extracting N9..."
   tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
