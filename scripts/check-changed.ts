@@ -1,20 +1,22 @@
 // oxlint-disable effecttsgo/node-builtin-import -- hashes inputs with node:crypto and sizes the budget with node:os.
 // Runs CI's fast checks for this branch's changes: format of the
 // changed files, knip, generated GraphQL operations, i18n catalogs, lint and type check of the
-// affected packages and their dependents, the test files beside the changed files, and
-// the cross-file checks those miss (agent context budget, React Compiler
+// affected packages and their dependents, changed/sibling/direct-importer tests, incremental
+// code-quality checks, and the cross-file checks those miss (agent context budget, React Compiler
 // coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI still
 // runs the full test suites and the jobs listed in the summary.
 //
 //   vp run check:changed                  compare against the closest merge base with any remote main
 //   vp run check:changed <ref>            compare against the merge base with <ref>
+//   vp run check:changed --base <ref>     same as <ref> (mutually exclusive with positional <ref>)
+//   vp run check:changed --no-cache       skip reading and writing the passing-run cache
 //   vp run check:changed --compact        only print failing/timed-out step output plus summary
 //   vp run check:changed --format         format changed files before running checks (opt-in)
 //   vp run check:changed --concurrency 1  run the steps one at a time
 //
 // Uncommitted and untracked files count. Affected packages come from
-// .github/scripts/ci-changes.cjs, the same mapping CI uses to gate its jobs.
+// .github/scripts/ci-changes.cjs and the workspace's real tsconfig*.json files.
 // The steps run side by side within a budget derived from the machine's cores
 // and available memory, and each prints its output when it finishes. A step
 // running past the timeout is killed with its process group and reported as
@@ -42,6 +44,30 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
+import {
+  CODE_FILE_PATTERN,
+  GIT_SAFE_ARGS,
+  TEST_FILE_PATTERN,
+  buildTerminatedArgChunks,
+  chunkArgv,
+  chunkRegexAlternation,
+  discoverTypecheckSurface,
+  loadDynamicAliases,
+  normalizeRepoPath,
+  packageManifestHasNonScriptChange,
+  parseNullDelimited,
+  resolveTypecheckPlan,
+  safePositionalPath,
+  selectBarrelCandidateTests,
+  selectImportingTests,
+  selectSiblingTestsForChangedCode,
+  sourceSearchTokens,
+  verifyVitestJsonReport,
+} from "./check-changed-helpers.ts";
+import {
+  formatCodeQualityReport,
+  runCodeQualityChangedForBase,
+} from "./check-code-quality-changed.ts";
 
 const GiB = 1024 ** 3;
 
@@ -171,7 +197,7 @@ export const git = Effect.fn("checkChanged.git")(function* (
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
-        ChildProcess.make("git", ["-c", "core.quotePath=false", ...args], { cwd }),
+        ChildProcess.make("git", [...GIT_SAFE_ARGS, ...args], { cwd }),
       );
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [collectBytes(handle.stdout), collectBytes(handle.stderr), handle.exitCode],
@@ -186,8 +212,55 @@ export const git = Effect.fn("checkChanged.git")(function* (
     }),
   );
 });
+
+const gitGrepNullFiles = Effect.fn("checkChanged.gitGrepNullFiles")(function* (
+  cwd: string,
+  tokens: ReadonlyArray<string>,
+) {
+  if (tokens.length === 0) return [] as Array<string>;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const matched = new Set<string>();
+  const pathspecs = [":(glob)**/*.test.*", ":(glob)**/*.spec.*", ":(glob)**/*.story.*"];
+
+  // Chunk pattern flags so huge diffs never exceed OS argv limits.
+  for (const tokenChunk of chunkArgv(tokens, { maxBytes: 12_000, maxItems: 80 })) {
+    const grepArgs = [
+      ...GIT_SAFE_ARGS,
+      "grep",
+      "--no-color",
+      "-z",
+      "-l",
+      "-F",
+      ...tokenChunk.flatMap((token) => ["-e", token]),
+      "--",
+      ...pathspecs,
+    ];
+    const files = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* spawner.spawn(ChildProcess.make("git", grepArgs, { cwd }));
+        const [stdout, stderr, exitCode] = yield* Effect.all(
+          [collectBytes(handle.stdout), collectBytes(handle.stderr), handle.exitCode],
+          { concurrency: "unbounded" },
+        );
+        // git grep exits 1 when no files match; only exitCode > 1 is an actual failure.
+        if (exitCode !== 0 && exitCode !== 1) {
+          return yield* Effect.fail(
+            `check:changed: git grep exited with ${exitCode}: ${stderr.toString().trim()}`,
+          );
+        }
+        return exitCode === 0 ? parseNullDelimited(stdout) : [];
+      }),
+    );
+    for (const file of files) matched.add(normalizeRepoPath(file));
+  }
+  return [...matched].sort();
+});
+
 export const gitLines = (cwd: string, args: ReadonlyArray<string>) =>
-  git(cwd, args).pipe(Effect.map((stdout) => stdout.toString().split("\n").filter(Boolean)));
+  git(cwd, args).pipe(Effect.map((stdout) => stdout.toString("utf8").split("\n").filter(Boolean)));
+
+export const gitNullLines = (cwd: string, args: ReadonlyArray<string>) =>
+  git(cwd, args).pipe(Effect.map(parseNullDelimited));
 
 // Ignored files that checks read: generated sources, declarations, and env files.
 const generatedInput = /(^|\/)\.(generated|astro)\//;
@@ -230,10 +303,7 @@ export const changedInputCategories = (
 export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(function* (
   root: string,
 ) {
-  const list = (args: ReadonlyArray<string>) =>
-    git(root, ["ls-files", "-z", ...args]).pipe(
-      Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)),
-    );
+  const list = (args: ReadonlyArray<string>) => gitNullLines(root, ["ls-files", "-z", ...args]);
   const ignored = ["--others", "--ignored", "--exclude-standard"];
   // `--directory` hides a directory where the index has a file; `-k` lists those.
   const [listed, replaced] = yield* Effect.all(
@@ -262,24 +332,69 @@ export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(f
     .sort();
 });
 
+const COMMIT_SHA_RE = /^[0-9a-f]{40,64}$/iu;
+
+const resolveCommitSha = Effect.fn("checkChanged.resolveCommitSha")(function* (
+  root: string,
+  rev: string,
+) {
+  const trimmed = rev.trim();
+  if (trimmed.length === 0 || trimmed.startsWith("-")) {
+    return yield* Effect.fail(
+      `check:changed: invalid base ref '${rev}': ref must not be empty or start with '-'.`,
+    );
+  }
+  const sha = (yield* git(root, [
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${trimmed}^{commit}`,
+  ]))
+    .toString("utf8")
+    .trim();
+  if (!COMMIT_SHA_RE.test(sha)) {
+    return yield* Effect.fail(`check:changed: failed to resolve '${rev}' to a commit SHA.`);
+  }
+  return sha;
+});
+
 export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function* (
   root: string,
   explicitRef: Option.Option<string>,
 ) {
-  const candidates = Option.isSome(explicitRef)
-    ? [{ ref: explicitRef.value, rev: explicitRef.value }]
-    : (yield* gitLines(root, ["remote"])).map((name) => ({
-        ref: name + "/main",
-        rev: "refs/remotes/" + name + "/main",
-      }));
+  if (Option.isSome(explicitRef)) {
+    const ref = explicitRef.value;
+    const resolvedCommit = yield* resolveCommitSha(root, ref);
+    const base = (yield* git(root, ["merge-base", "HEAD", resolvedCommit])).toString("utf8").trim();
+    if (!COMMIT_SHA_RE.test(base)) {
+      return yield* Effect.fail(
+        `check:changed: no merge base with ${ref}. Run git fetch or pass a ref.`,
+      );
+    }
+    const ahead = Number(
+      (yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString("utf8"),
+    );
+    return { ref, base, ahead };
+  }
+
+  const candidates = (yield* gitLines(root, ["remote"])).map((name) => ({
+    ref: name + "/main",
+    rev: "refs/remotes/" + name + "/main",
+  }));
   let closest: { ref: string; base: string; ahead: number } | undefined;
   for (const { ref, rev } of candidates) {
-    const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(
-      Effect.map((stdout) => stdout.toString().trim()),
+    const resolvedCommit = yield* resolveCommitSha(root, rev).pipe(
       Effect.orElseSucceed(() => undefined),
     );
-    if (!base) continue;
-    const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
+    if (!resolvedCommit) continue;
+    const base = yield* git(root, ["merge-base", "HEAD", resolvedCommit]).pipe(
+      Effect.map((stdout) => stdout.toString("utf8").trim()),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (!base || !COMMIT_SHA_RE.test(base)) continue;
+    const ahead = Number(
+      (yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString("utf8"),
+    );
     if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
   }
   if (!closest) {
@@ -291,13 +406,10 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
   return closest;
 });
 
-// CI's lint and knip also read Astro components' frontmatter.
-const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
-const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
-  const all = [...new Set([...tests].map((file) => file.replaceAll("\\", "/")))];
+  const all = [...new Set([...tests].map(normalizeRepoPath))];
   return {
     vitestTests: all.filter((file) => !NODE_TEST.test(file)),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
@@ -328,16 +440,25 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
+  readonly base: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
   readonly timeout: Option.Option<number>;
   readonly compact: boolean;
   readonly format: boolean;
+  readonly noCache: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
   const inRoot = (file: string) => path.join(root, file);
+
+  if (Option.isSome(input.ref) && Option.isSome(input.base)) {
+    return yield* Effect.fail(
+      "check:changed: pass either positional <ref> or --base <ref>, not both.",
+    );
+  }
+  const explicitRef = Option.isSome(input.base) ? input.base : input.ref;
 
   // macOS counts its file cache as used, so available memory there would
   // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
@@ -355,16 +476,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     () => 900,
   );
 
-  const lines = (...args: Array<string>) => gitLines(root, args);
-
-  const { ref, base } = yield* comparisonBase(root, input.ref);
-  // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
-  const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
-  const listChangedFiles = Effect.gen(function* () {
-    return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+  const { ref, base } = yield* comparisonBase(root, explicitRef);
+  // -z + --no-renames parses spaces, quotes, and non-ASCII paths safely and lists renames as both paths.
+  const changedFiles = gitNullLines(root, [
+    "diff",
+    "--no-color",
+    "-z",
+    "--name-only",
+    "--no-renames",
+    base,
+    "--",
+  ]);
+  const untrackedFiles = gitNullLines(root, ["ls-files", "-z", "--others", "--exclude-standard"]);
+  const listChangedState = Effect.gen(function* () {
+    const tracked = yield* changedFiles;
+    const untracked = yield* untrackedFiles;
+    return {
+      tracked,
+      untracked,
+      all: [...new Set([...tracked, ...untracked])].sort(),
+    };
   });
-  let files = yield* listChangedFiles;
+  let changedState = yield* listChangedState;
+  let files = changedState.all;
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
@@ -394,6 +528,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const inputSnapshot = Effect.gen(function* () {
     const diffBytes = yield* git(root, [
       "diff",
+      "--no-color",
       "--binary",
       "--no-renames",
       "--no-ext-diff",
@@ -430,17 +565,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     return { key: keyHash.digest("hex"), categories };
   });
-  let snapshot = yield* inputSnapshot;
+  let snapshot = input.noCache ? undefined : yield* inputSnapshot;
   const cachePath = inRoot("node_modules/.cache/check-changed.json");
-  // A missing or unreadable cache is a miss, never a failure.
-  const cached = yield* fs
-    .readFileString(cachePath)
-    .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
-  if (Option.isSome(cached) && cached.value.key === snapshot.key) {
-    yield* Console.log("Nothing changed since the last passing run.\n");
-    for (const line of cached.value.summary) yield* Console.log(line);
-    yield* Console.log("  cache: hit");
-    return true;
+  if (!input.noCache && snapshot !== undefined) {
+    // A missing or unreadable cache is a miss, never a failure.
+    const cached = yield* fs
+      .readFileString(cachePath)
+      .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
+    if (Option.isSome(cached) && cached.value.key === snapshot.key) {
+      yield* Console.log("Nothing changed since the last passing run.\n");
+      for (const line of cached.value.summary) yield* Console.log(line);
+      yield* Console.log("  cache: hit");
+      return true;
+    }
   }
 
   // Output is piped, so keep the colors a terminal would get.
@@ -464,6 +601,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         return { ok: exitCode === 0, output };
       }),
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
+
+  const runChunkedVp = Effect.fn("checkChanged.runChunkedVp")(function* (
+    argChunks: ReadonlyArray<ReadonlyArray<string>>,
+  ) {
+    const outputs: Array<string> = [];
+    for (const args of argChunks) {
+      const res = yield* vp(args);
+      if (res.output) outputs.push(res.output);
+      if (!res.ok) return { ok: false, output: outputs.join("\n") };
+    }
+    return { ok: true, output: outputs.join("\n") };
+  });
+
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
 
   // Format changed files before taking the cache baseline and building the check plan so any
@@ -476,13 +626,20 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (input.format) {
     const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
     if (initialPresent.length > 0) {
-      const formatted = yield* runSteps(
-        [command("format", ["fmt", "--no-error-on-unmatched-pattern", ...initialPresent])],
-        { concurrency: 1, timeoutSeconds, compact: input.compact },
+      const formatChunks = buildTerminatedArgChunks(
+        ["fmt", "--no-error-on-unmatched-pattern"],
+        initialPresent,
+        { terminator: true },
       );
+      const formatted = yield* runSteps([{ name: "format", run: runChunkedVp(formatChunks) }], {
+        concurrency: 1,
+        timeoutSeconds,
+        compact: input.compact,
+      });
       if (formatted.every((result) => result.outcome === "pass")) {
-        snapshot = yield* inputSnapshot;
-        files = yield* listChangedFiles;
+        if (!input.noCache) snapshot = yield* inputSnapshot;
+        changedState = yield* listChangedState;
+        files = changedState.all;
         if (files.length === 0) {
           yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
           return true;
@@ -494,27 +651,59 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
 
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
-  const code = present.filter((file) => CODE.test(file));
+  const presentSet = new Set(present.map(normalizeRepoPath));
+  const code = present.filter((file) => CODE_FILE_PATTERN.test(file));
+  // Retain deleted and renamed-from source paths so CC-04 selects affected sibling/importer tests.
+  const allChangedCode = files.filter((file) => CODE_FILE_PATTERN.test(file));
+  const changedSources = allChangedCode.filter((file) => !TEST_FILE_PATTERN.test(file));
+
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, false);
+  const typecheckSurface = discoverTypecheckSurface(root);
+  const typecheckPlan = resolveTypecheckPlan({
+    changedFiles: files,
+    presentCodeFiles: code,
+    surface: typecheckSurface,
+    packages,
+    affectedPackages: affected,
+  });
+  const dynamicAliases = loadDynamicAliases(root, typecheckSurface);
 
-  // Changed test files, and the test files beside a changed source file
-  // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
-  // `related` reaches most of a package: one leaf server file pulled in 252 of
-  // 406 server test files and took 7 minutes. CI runs the rest.
-  const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
-    const dir = path.dirname(file);
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) {
-        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
-      }
+  // Select changed tests (on disk), same-stem sibling tests (including deleted sources), and
+  // 1-hop direct test importers across directories using dynamically loaded aliases.
+  const tests = new Set<string>(code.filter((file) => TEST_FILE_PATTERN.test(file)));
+  for (const sibling of selectSiblingTestsForChangedCode(root, allChangedCode)) {
+    tests.add(sibling);
+  }
+  if (changedSources.length > 0) {
+    const tokens = sourceSearchTokens(changedSources, dynamicAliases);
+    const trackedCandidates = yield* gitGrepNullFiles(root, tokens);
+    const barrelCandidates = selectBarrelCandidateTests(root, changedSources);
+    const untrackedTestCandidates = changedState.untracked.filter(
+      (file) => TEST_FILE_PATTERN.test(file) && presentSet.has(normalizeRepoPath(file)),
+    );
+    const candidateTestFiles = [
+      ...new Set([...trackedCandidates, ...barrelCandidates, ...untrackedTestCandidates]),
+    ];
+    for (const importer of selectImportingTests({
+      root,
+      changedSourceFiles: changedSources,
+      candidateTestFiles,
+      aliases: dynamicAliases,
+    })) {
+      tests.add(importer);
     }
   }
-  for (const test of docReaderTests(files)) tests.add(test);
+  for (const test of docReaderTests(files)) {
+    if (yield* fs.exists(inRoot(test))) tests.add(test);
+  }
   // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("n9")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  if (
+    affected.includes("n9") &&
+    (yield* fs.exists(inRoot("apps/server/src/provider/AgentContextBudget.test.ts")))
+  ) {
+    tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  }
   const { vitestTests, nodeTests } = splitTests(tests);
 
   // React Compiler coverage compiles every client source file, so run only the
@@ -544,7 +733,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
     if (changed.length === 0 || tests.has(test)) return [];
     const names = changed
-      .filter((file) => present.includes(file))
+      .filter((file) => presentSet.has(normalizeRepoPath(file)))
       .map((file) => `compiles ${escapeRegExp(name(file))}$`);
     const pattern = [...names, ...always];
     return pattern.length > 0 ? [{ test, names, pattern }] : [];
@@ -555,21 +744,39 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // it runs whenever code or a manifest changes. It reparses only what changed
   // since its last run in this checkout.
   const runKnip = files.some(
-    (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
+    (file) =>
+      CODE_FILE_PATTERN.test(file) ||
+      path.basename(file) === "package.json" ||
+      file === "knip.jsonc",
   );
 
-  // A version bump can leave a patch unused, causing pnpm to reject the install
-  // with ERR_PNPM_UNUSED_PATCH. Check it here as Release Smoke does in CI.
-  const runPatchCheck = files.some(
+  // A version or dependency bump can leave a patch unused, causing pnpm to reject the install
+  // with ERR_PNPM_UNUSED_PATCH. Skip when package.json changed only its `scripts` map.
+  const hasDependencyConfigChange = files.some(
     (file) =>
       file === "pnpm-workspace.yaml" ||
       file === "pnpm-lock.yaml" ||
       file === ".pnpmfile.cjs" ||
       file.startsWith("patches/") ||
       file.startsWith("apps/mobile/deps/") ||
-      file.startsWith("apps/web/deps/") ||
-      path.basename(file) === "package.json",
+      file.startsWith("apps/web/deps/"),
   );
+  let runPatchCheck = hasDependencyConfigChange;
+  if (!runPatchCheck) {
+    for (const file of files.filter((entry) => path.basename(entry) === "package.json")) {
+      const baseText = yield* git(root, ["show", `${base}:${normalizeRepoPath(file)}`]).pipe(
+        Effect.map((bytes) => bytes.toString("utf8")),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const currentText = yield* fs
+        .readFileString(inRoot(file))
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (packageManifestHasNonScriptChange(baseText, currentText)) {
+        runPatchCheck = true;
+        break;
+      }
+    }
+  }
 
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
@@ -608,6 +815,57 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }),
   ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
+  // Runs selected Vitest files in safe chunks without --passWithNoTests and verifies the
+  // JSON report so 0-test files, 100%-skipped files, or unmatched filters fail loudly (CC-02).
+  const runVerifiedVitest = Effect.fn("checkChanged.runVerifiedVitest")(function* (
+    selectedFiles: ReadonlyArray<string>,
+    extraArgs: ReadonlyArray<string> = [],
+  ) {
+    const chunks = chunkArgv(selectedFiles);
+    const outputs: Array<string> = [];
+    for (const chunk of chunks) {
+      const chunkResult = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-vitest-report-" });
+          const reportPath = path.join(tempDir, "report.json");
+          const args = [
+            "test",
+            "run",
+            "--reporter=default",
+            "--reporter=json",
+            `--outputFile.json=${reportPath}`,
+            ...extraArgs,
+            ...chunk.map(safePositionalPath),
+          ];
+          const res = yield* vp(args);
+          if (!res.ok) return res;
+          const reportText = yield* fs.readFileString(reportPath).pipe(Effect.option);
+          if (Option.isNone(reportText)) {
+            return {
+              ok: false,
+              output:
+                `${res.output}\ncheck:changed: Vitest exited 0 without writing JSON report for ` +
+                chunk.join(", "),
+            };
+          }
+          const verified = verifyVitestJsonReport(reportText.value, chunk, root);
+          if (!verified.ok) {
+            return {
+              ok: false,
+              output:
+                `${res.output}\ncheck:changed: Vitest verification failed:\n` +
+                verified.errors.map((err) => `  - ${err}`).join("\n"),
+            };
+          }
+          return res;
+        }),
+      ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
+      if (chunkResult.output) outputs.push(chunkResult.output);
+      if (!chunkResult.ok) return { ok: false, output: outputs.join("\n") };
+    }
+    return { ok: true, output: outputs.join("\n") };
+  });
+
   // CI's Lint job checks that generated GraphQL operations match their sources.
   const graphql = [
     "apps/server",
@@ -619,82 +877,105 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const runI18n = ["@n9tools/desktop", "@n9tools/mobile", "@n9tools/web"].some((app) =>
     affected.includes(app),
   );
-  // The affected packages include dependents, so a change is checked against its callers too.
-  // A change that affects every package checks the whole workspace, root files included.
-  const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
-  const checkPaths =
-    affectedDirs.length === packages.length
-      ? []
-      : [
-          ...affectedDirs,
-          ...code.filter((file) => !affectedDirs.some((dir) => file.startsWith(`${dir}/`))),
-        ];
+  const effectiveCheckPaths =
+    !typecheckPlan.runWorkspaceWide &&
+    typecheckPlan.checkPaths.length === 0 &&
+    typecheckPlan.runAstroCheck
+      ? typecheckPlan.matchedProjectDirs
+      : typecheckPlan.checkPaths;
+  const runTypeAndLint =
+    allChangedCode.length > 0 ||
+    affected.length > 0 ||
+    typecheckPlan.runWorkspaceWide ||
+    effectiveCheckPaths.length > 0;
+  const checkArgChunks =
+    typecheckPlan.runWorkspaceWide || effectiveCheckPaths.length === 0
+      ? [["exec", "effect-tsgo", "vp", "check", "--no-fmt", "--no-error-on-unmatched-pattern"]]
+      : buildTerminatedArgChunks(
+          ["exec", "effect-tsgo", "vp", "check", "--no-fmt", "--no-error-on-unmatched-pattern"],
+          effectiveCheckPaths,
+          { terminator: true },
+        );
+  const formatCheckChunks = buildTerminatedArgChunks(
+    ["fmt", "--check", "--no-error-on-unmatched-pattern"],
+    present,
+    { terminator: true },
+  );
+  const nodeTestChunks = buildTerminatedArgChunks(["exec", "node", "--test"], nodeTests, {
+    terminator: true,
+  });
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
+  const compilerRuns = compilerApps.flatMap((app) =>
+    chunkRegexAlternation(app.pattern).map((pattern) => ({
+      test: app.test,
+      pattern,
+    })),
+  );
+  const runVerifiedCompilerChecks = Effect.fn("checkChanged.runVerifiedCompilerChecks")(
+    function* () {
+      const outputs: Array<string> = [];
+      for (const item of compilerRuns) {
+        const res = yield* runVerifiedVitest([item.test], [`-t=${item.pattern}`]);
+        if (res.output) outputs.push(res.output);
+        if (!res.ok) return { ok: false, output: outputs.join("\n") };
+      }
+      return { ok: true, output: outputs.join("\n") };
+    },
+  );
+
+  const runCodeQuality = runCodeQualityChangedForBase({
+    root,
+    base,
+    trackedChangedFiles: changedState.tracked,
+    untrackedFiles: changedState.untracked,
+  }).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.map((result) => ({ ok: result.ok, output: formatCodeQualityReport(result) })),
+    Effect.catch((message) => Effect.succeed({ ok: false, output: String(message) })),
+  );
 
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
-    ...(preResults.length === 0 && present.length > 0
-      ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
+    ...(preResults.length === 0 && formatCheckChunks.length > 0
+      ? [{ name: "format", run: runChunkedVp(formatCheckChunks) }]
       : []),
-    ...(code.length > 0 || affected.length > 0
+    ...(runTypeAndLint
       ? [
           {
             // Lint rules, type errors and the Effect rules, which only this build of Oxlint has.
-            ...command("check", [
-              "exec",
-              "effect-tsgo",
-              "vp",
-              "check",
-              "--no-fmt",
-              "--no-error-on-unmatched-pattern",
-              ...checkPaths,
-            ]),
+            name: "check",
+            run: runChunkedVp(checkArgChunks),
             weight: concurrency,
           },
         ]
       : []),
+    ...(allChangedCode.length > 0 ? [{ name: "code quality", run: runCodeQuality }] : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
-    ...(affected.includes("@n9tools/marketing")
+    ...(typecheckPlan.runAstroCheck
       ? [command("astro check", ["run", "--filter", "@n9tools/marketing", "typecheck"])]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     ...(vitestTests.length > 0
       ? [
           {
-            ...command(`test (${vitestTests.length} files)`, [
-              "test",
-              "run",
-              "--passWithNoTests",
-              ...vitestTests,
-            ]),
+            name: `test (${vitestTests.length} files)`,
+            run: runVerifiedVitest(vitestTests),
             serial: true,
           },
         ]
       : []),
-    ...(nodeTests.length > 0
-      ? [
-          command(`node --test (${nodeTests.length} files)`, [
-            "exec",
-            "node",
-            "--test",
-            ...nodeTests,
-          ]),
-        ]
+    ...(nodeTestChunks.length > 0
+      ? [{ name: `node --test (${nodeTests.length} files)`, run: runChunkedVp(nodeTestChunks) }]
       : []),
-    ...(compilerApps.length > 0
+    ...(compilerRuns.length > 0
       ? [
           {
-            ...command(`react compiler (${compilerFiles} files)`, [
-              "test",
-              "run",
-              ...compilerApps.map((app) => app.test),
-              "-t",
-              compilerApps.flatMap((app) => app.pattern).join("|"),
-            ]),
+            name: `react compiler (${compilerFiles} files)`,
+            run: runVerifiedCompilerChecks(),
             serial: true,
           },
         ]
@@ -729,6 +1010,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;
+  if (input.noCache || snapshot === undefined) {
+    yield* Console.log("  cache: bypassed (--no-cache)");
+    return true;
+  }
   // Recompute after a passing run so edits made during it are never cached as passing.
   const after = yield* inputSnapshot;
   if (after.key !== snapshot.key) {
@@ -759,6 +1044,10 @@ export const checkChangedCommand = Command.make(
       Argument.withDescription("Compare against the merge base with this ref."),
       Argument.optional,
     ),
+    base: Flag.String("base").pipe(
+      Flag.withDescription("Compare against the merge base with this ref (alias for <ref>)."),
+      Flag.optional,
+    ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
         "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
@@ -781,6 +1070,10 @@ export const checkChangedCommand = Command.make(
       Flag.withDescription(
         "Format changed files before running checks (opt-in; default is read-only).",
       ),
+      Flag.withDefault(false),
+    ),
+    noCache: Flag.Boolean("no-cache").pipe(
+      Flag.withDescription("Skip reading and writing the passing-run cache."),
       Flag.withDefault(false),
     ),
   },

@@ -28,6 +28,7 @@
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "check": "vp run --filter @n9tools/marketing typecheck && effect-tsgo vp check",
     "check:changed": "node scripts/check-changed.ts",
+    "check:code-quality:changed": "node scripts/check-code-quality-changed.ts",
     "report:server": "node scripts/metrics/server/server-metrics.ts",
     "report:wire": "node scripts/metrics/wire/wire-metrics.ts",
     "report:model-visible": "node --import ./scripts/lib/raw-text-imports.mjs scripts/model-visible-snapshot.ts",
