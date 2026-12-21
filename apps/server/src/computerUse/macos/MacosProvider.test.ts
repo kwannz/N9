@@ -323,11 +323,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("MacosProvider"
 
   it.effect("refuses a helper that speaks another protocol version", () =>
     Effect.gen(function* () {
-      const { provider, helpers } = yield* setup({ protocolVersion: 2 });
+      const { provider, helpers } = yield* setup({
+        protocolVersion: 2,
+        permissionStatus: () => ({ accessibility: "granted", screenshots: "granted" }),
+      });
       expect(yield* Effect.flip(provider.listApps)).toMatchObject({
         code: "provider_incompatible",
       });
       yield* Deferred.await((yield* Queue.take(helpers)).stopped);
+      // Both grants are there, yet the status must not read as ready.
+      expect(yield* Effect.flip(provider.permissions)).toMatchObject({
+        code: "provider_incompatible",
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -357,7 +364,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("MacosProvider"
       ).toMatchObject({ launchedHelper: false });
       expect(yield* missing.provider.openPermissions("screenshots")).toMatchObject({
         launchedHelper: true,
-        nextStep: "Grant Screen Recording to N9 Computer Use, then retry.",
+        nextStep: "Grant Screen Recording to N9 Computer Use.",
       });
       expect(missing.commands.map(([command]) => command)).toEqual([
         "n9-computer-use-macos",

@@ -253,6 +253,7 @@ import {
 import type { ManagedServerProvider } from "@n9tools/provider-core/server/snapshot";
 import {
   N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  N9_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   N9_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@n9tools/provider-core/server/orchestrationInstructions";
@@ -2960,6 +2961,8 @@ export function makeClaudeQueryOptions(input: {
   readonly browserToolsAvailable?: boolean;
   /** The thread's N9 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
+  /** The thread's N9 MCP session holds the `computer` capability. */
+  readonly computerToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -3103,6 +3106,13 @@ export function makeClaudeQueryOptions(input: {
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  const computerInstructions =
+    input.mcpServers !== undefined && input.computerToolsAvailable === true;
+  const toolInstructions = [
+    ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
+    ...(deviceInstructions ? [N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+    ...(computerInstructions ? [N9_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+  ];
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
@@ -3167,30 +3177,18 @@ export function makeClaudeQueryOptions(input: {
             : N9_CODE_ORCHESTRATION_INSTRUCTIONS +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
-              (deviceInstructions
-                ? `\n${N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
+              toolInstructions.map((text) => `\n${text}\n`).join("")),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(toolInstructions.length > 0 || input.onStop !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions || browserInstructions
+            ...(toolInstructions.length > 0
               ? {
                   SubagentStart: [
                     {
-                      hooks: [
-                        subagentInstructions(
-                          [
-                            ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
-                            ...(deviceInstructions
-                              ? [N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
-                              : []),
-                          ].join("\n\n"),
-                        ),
-                      ],
+                      hooks: [subagentInstructions(toolInstructions.join("\n\n"))],
                     },
                   ],
                 }
@@ -15590,6 +15588,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { mcpServers: mcpOverrides.mcpServers }),
             browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            computerToolsAvailable: mcpSession?.capabilities?.has("computer") === true,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

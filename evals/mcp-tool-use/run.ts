@@ -663,20 +663,22 @@ const visibleN9Tools = (options: {
   );
 
 /**
- * N9's Claude Code options for an eval thread: its system prompt append and its hooks. `device` and
- * `browser` say whether the thread holds the `device` and `preview` capabilities, as agent device
- * and browser access decide.
+ * N9's Claude Code options for an eval thread: its system prompt append and its hooks. `device`,
+ * `browser` and `computer` say whether the thread holds the `device`, `preview` and `computer`
+ * capabilities, as agent device, browser and computer access decide.
  */
 const claudeQueryOptions = (
   model: Model,
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = "off",
+  computer = false,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
     readonly browserToolsAvailable?: boolean;
+    readonly computerToolsAvailable?: boolean;
   } = {
     modelSelection: { instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER), model },
     nativeThreadId: "mcp-tool-use-eval",
@@ -686,6 +688,7 @@ const claudeQueryOptions = (
     agentFeedback,
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
+    computerToolsAvailable: computer,
   };
   return makeClaudeQueryOptions(input);
 };
@@ -696,8 +699,9 @@ export const n9SystemAppend = (
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = "off",
+  computer = false,
 ) => {
-  const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback);
+  const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback, computer);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -708,10 +712,15 @@ export const n9SystemAppend = (
  * The context N9's SubagentStart hooks give a native subagent, which gets none of the append.
  * Empty when N9 registers no such hook.
  */
-export const n9SubagentContext = async (model: Model, device = true, browser = true) => {
-  const hooks = (claudeQueryOptions(model, device, browser).hooks?.SubagentStart ?? []).flatMap(
-    (m) => m.hooks,
-  );
+export const n9SubagentContext = async (
+  model: Model,
+  device = true,
+  browser = true,
+  computer = false,
+) => {
+  const hooks = (
+    claudeQueryOptions(model, device, browser, "off", computer).hooks?.SubagentStart ?? []
+  ).flatMap((m) => m.hooks);
   const input = {
     hook_event_name: "SubagentStart" as const,
     session_id: "mcp-tool-use-eval",
@@ -825,7 +834,13 @@ export const buildBase = (
   const append = options.nativeSubagent
     ? ""
     : forArm(
-        n9SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
+        n9SystemAppend(
+          model,
+          options.deviceAccess,
+          options.browserAccess,
+          options.agentFeedback,
+          options.computer,
+        ),
         options.arm,
       );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
@@ -942,7 +957,11 @@ const buildCodexBase = (
       reasoningEffort: effort,
       agentFeedback: options.agentFeedback ?? "off",
     },
-    { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
+    {
+      browser: options.browserAccess ?? true,
+      device: options.deviceAccess ?? true,
+      computer: options.computer ?? false,
+    },
   );
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
@@ -3700,7 +3719,7 @@ const main = Effect.gen(function* () {
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
-                  n9SubagentContext(flags.model, deviceAccess, browserAccess),
+                  n9SubagentContext(flags.model, deviceAccess, browserAccess, computer),
                 ).pipe(Effect.map((subagentContext): Base => ({ ...built, subagentContext })))
               : Effect.succeed(built);
           }),

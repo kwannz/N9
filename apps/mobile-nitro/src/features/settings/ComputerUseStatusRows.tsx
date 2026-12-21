@@ -14,7 +14,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -28,6 +28,7 @@ export function ComputerUseStatusRows(props: {
 }) {
   const { environmentId, label } = props.environment;
   const m = useMessages();
+  const locale = useLocale();
   const statusAtom = serverEnvironment.computerUseStatus({ environmentId, input: {} });
   const status = useAtomValue(statusAtom);
   const refresh = useAtomRefresh(statusAtom);
@@ -53,7 +54,7 @@ export function ComputerUseStatusRows(props: {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.openComputerUsePermissions,
-      { environmentId, input: { id } },
+      { environmentId, input: { id, locale } },
       { reportFailure: false },
     );
     setBusy(null);

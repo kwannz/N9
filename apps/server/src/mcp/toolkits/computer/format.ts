@@ -208,5 +208,5 @@ export const describeSetup = ({
       : launchedHelper
         ? `Opened the permission window${openedSettings ? " and System Settings" : ""} on the computer that runs this environment. Only the user can finish it there.`
         : "No window was opened.",
-    nextStep === null ? "Every permission is granted." : `Next: ${nextStep}`,
+    nextStep === null ? "Every permission is granted." : `Next: ${nextStep} Then retry.`,
   ].join("\n");

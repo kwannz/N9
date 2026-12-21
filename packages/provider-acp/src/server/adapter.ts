@@ -11648,6 +11648,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasN9Mcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
+            hasComputerTools: mcpSession?.capabilities?.has("computer") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies N9AcpInstructionState;
           const userText =

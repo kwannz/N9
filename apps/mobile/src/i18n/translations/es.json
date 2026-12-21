@@ -601,6 +601,11 @@
   "0ca0aac1e87c7b75": "Limpio",
   "0cb6917f63a28a8c": "Mantén pulsado para ver las acciones del contenido multimedia",
   "0cc9f1ce3cd262ed": "Cerrar un dispositivo",
+  "68a624b3657ddb59": "List desktop apps",
+  "cbcb3d013ba962aa": "Read an app window",
+  "f923b8528cef7009": "Use an app window",
+  "67d67eca53e8c170": "Wait for an app window",
+  "6c0aae22056f7f8c": "Check computer use",
   "0cd0953bc96d96f1": [
     "Líneas ",
     {
@@ -2251,6 +2256,76 @@
         "inProgress": "Cerrando un dispositivo",
         "other": "Cerrando un dispositivo",
         "stopped": "Se dejó de cerrar un dispositivo"
+      }
+    ]
+  ],
+  "bc036511387f5d42": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed desktop apps",
+        "declined": "Declined to list desktop apps",
+        "failed": "Failed to list desktop apps",
+        "inProgress": "Listing desktop apps",
+        "other": "Listing desktop apps",
+        "stopped": "Stopped listing desktop apps"
+      }
+    ]
+  ],
+  "c4212c379e0c6cba": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read an app window",
+        "declined": "Declined to read an app window",
+        "failed": "Failed to read an app window",
+        "inProgress": "Reading an app window",
+        "other": "Reading an app window",
+        "stopped": "Stopped reading an app window"
+      }
+    ]
+  ],
+  "3693bd356e6a5c9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Used an app window",
+        "declined": "Declined to use an app window",
+        "failed": "Failed to use an app window",
+        "inProgress": "Using an app window",
+        "other": "Using an app window",
+        "stopped": "Stopped using an app window"
+      }
+    ]
+  ],
+  "96650616a1234b5a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for an app window",
+        "declined": "Declined to wait for an app window",
+        "failed": "Failed to wait for an app window",
+        "inProgress": "Waiting for an app window",
+        "other": "Waiting for an app window",
+        "stopped": "Stopped waiting for an app window"
+      }
+    ]
+  ],
+  "6e8d8e90bd5a3a01": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked computer use",
+        "declined": "Declined to check computer use",
+        "failed": "Failed to check computer use",
+        "inProgress": "Checking computer use",
+        "other": "Checking computer use",
+        "stopped": "Stopped checking computer use"
       }
     ]
   ],
@@ -4366,6 +4441,26 @@
       {
         "one": ["Intentó usar los controles del dispositivo ", ["count"], " vez"],
         "other": ["Intentó usar los controles del dispositivo ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "a2441d6b3c375161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used desktop apps ", ["count"], " time"],
+        "other": ["Used desktop apps ", ["count"], " times"]
+      }
+    ]
+  ],
+  "bcf45da7944b7183": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use desktop apps ", ["count"], " time"],
+        "other": ["Tried to use desktop apps ", ["count"], " times"]
       }
     ]
   ],

@@ -157,7 +157,7 @@ const makeComputerLayer = (desktop: Desktop) => {
       answer("openPermissions", { app: "", id, ...options }, () => ({
         openedSettings: false,
         launchedHelper: true,
-        nextStep: "Grant Accessibility to N9 Computer Use, then retry.",
+        nextStep: "Grant Accessibility to N9 Computer Use.",
       })),
     resetPermissions: Effect.die("not used"),
     capabilities: Effect.succeed(capabilities),

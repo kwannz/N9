@@ -8,7 +8,7 @@ import {
   describeComputerUseSetup,
 } from "@n9tools/client-runtime/state/server";
 import type { ComputerUsePermissionId } from "@n9tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { AppState, View } from "react-native";
 
@@ -27,6 +27,7 @@ export function ComputerUseStatusRows({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const { data, error, isPending, refresh } = useEnvironmentQuery(
     serverEnvironment.computerUseStatus({ environmentId, input: {} }),
   );
@@ -55,7 +56,7 @@ export function ComputerUseStatusRows({
 
   const open = async (id: ComputerUsePermissionId) => {
     setBusy(id);
-    const result = await openPermissions({ environmentId, input: { id } });
+    const result = await openPermissions({ environmentId, input: { id, locale } });
     setBusy(null);
     refresh();
     if (result._tag === "Failure") {

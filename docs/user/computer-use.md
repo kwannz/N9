@@ -21,6 +21,8 @@ While the switch is on, agents in full-access threads can read and control the a
 - N9's own windows are included. A full-access agent can change N9 settings and answer approval requests in your other threads.
 - Common password managers, such as 1Password and Bitwarden, are blocked.
 
+Agents are told to ask you before they bring an app forward, because that takes over your screen, keyboard, and pointer.
+
 Close apps and documents you don't want an agent to see. To stop access, turn the switch off. That also stops threads that are already running.
 
 ## macOS permissions
@@ -30,7 +32,9 @@ macOS asks for two permissions, both for **N9 Computer Use**, the helper app tha
 - **Accessibility**: read and control app windows.
 - **Screen Recording**: take window screenshots and read window titles.
 
-The setting shows whether each one is allowed and opens the permission window for it. The window opens on the computer that runs the environment, so if you are connected from elsewhere, finish the step at that computer or over screen sharing. The status updates when you come back to N9, or when you choose **Refresh**.
+The setting shows whether each one is allowed and opens the permission window for it. The window opens on the computer that runs the environment, so if you are connected from elsewhere, finish the step at that computer or over screen sharing. The status updates when you come back to N9, or when you choose **Refresh**. An agent that is missing a permission can open the same window, but only you can allow it.
+
+On macOS, computer use works only from the N9 desktop app. A server started with the `n9` command shows it as unavailable.
 
 If System Settings lists **N9 Computer Use** as allowed but N9 still says it isn't, for example after an update, choose **Reset access** and allow both permissions again.
 
@@ -40,6 +44,6 @@ Keep the Mac unlocked while agents work. They can't see or control windows behin
 
 - **macOS**: actions run in the background. A few apps ignore background input, such as drags in some Electron apps and games, and have to come to the front.
 - **Windows**: most controls work in the background. Right-clicks, drags, and keyboard shortcuts need the window in front, and some apps bring themselves forward.
-- **Linux**: needs a desktop session with accessibility support (AT-SPI). On Wayland, agents can use controls through accessibility but can't send pointer or keyboard input, and screenshots work on KDE Plasma, Hyprland, and Sway but not on GNOME.
+- **Linux**: needs a desktop session with accessibility support (AT-SPI). On Wayland, agents can use controls through accessibility but can't send pointer or keyboard input, and screenshots work on KDE Plasma, Hyprland, and Sway but not on GNOME. The `.deb` package installs what computer use needs. With the AppImage or the `n9` command, install `python3`, `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `xdotool`, and `xclip` yourself; those are the Debian and Ubuntu names.
 
 An environment on a server without a desktop has no apps to control. The setting then shows why computer use isn't available.

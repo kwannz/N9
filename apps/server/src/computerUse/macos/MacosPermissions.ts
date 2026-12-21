@@ -139,7 +139,7 @@ export const make = Effect.fn("computerUse.macos.makePermissions")(function* (in
     const nextStep =
       missing === undefined
         ? null
-        : `Grant ${missing.id === "accessibility" ? "Accessibility" : "Screen Recording"} to N9 Computer Use, then retry.`;
+        : `Grant ${missing.id === "accessibility" ? "Accessibility" : "Screen Recording"} to N9 Computer Use.`;
     const alreadyGranted =
       id === undefined
         ? missing === undefined

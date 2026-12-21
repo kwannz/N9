@@ -72,6 +72,8 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
   /** What the helper may have been refused; macOS can keep that answer for the process's life. */
   let refused: ReadonlySet<ComputerUsePermissionId> = new Set();
   let outdated = false;
+  /** Whether a helper has accepted this server; the helper refuses one N9 did not start. */
+  let accepted = false;
 
   const start = Effect.fn("computerUse.macos.startHelper")(function* () {
     const helper = yield* resolveHelper;
@@ -89,6 +91,7 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
       );
       current = { session, scope: sessionScope };
       outdated = false;
+      accepted = true;
       return session;
     }).pipe(Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))));
   });
@@ -182,7 +185,17 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
   const provider: ComputerProvider = {
     platform: "darwin",
     capabilities: withSession(({ capabilities }) => Effect.succeed(capabilities)),
-    permissions,
+    // Grants alone would read as ready even where the helper refuses this server.
+    permissions: Effect.tap(permissions, () =>
+      accepted
+        ? Effect.void
+        : withSession(() => Effect.void).pipe(
+            Effect.catchTags({
+              ComputerUseError: (error) =>
+                error.code === "provider_incompatible" ? Effect.fail(error) : Effect.void,
+            }),
+          ),
+    ),
     openPermissions,
     resetPermissions: Effect.ensuring(resetPermissions, replaceHelper),
     listApps: call("listApps", {}),

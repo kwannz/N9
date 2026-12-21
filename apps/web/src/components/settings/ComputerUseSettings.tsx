@@ -12,7 +12,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
 } from "@n9tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "../../env";
@@ -96,6 +96,7 @@ function ComputerUseStatusLine({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const { data, error, isPending, refresh } = useEnvironmentQuery(
     serverEnvironment.computerUseStatus({ environmentId, input: {} }),
     m,
@@ -125,7 +126,7 @@ function ComputerUseStatusLine({
 
   const open = async (id: ComputerUsePermissionId) => {
     setBusy("open");
-    const result = await openPermissions({ environmentId, input: { id } });
+    const result = await openPermissions({ environmentId, input: { id, locale } });
     setBusy(null);
     refresh();
     if (result._tag === "Failure") {

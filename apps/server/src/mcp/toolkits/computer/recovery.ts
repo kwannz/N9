@@ -95,8 +95,7 @@ export const computerRecoverySteps = (
       return ["Call computer_apps with this app to list its current windows.", READ_AGAIN];
     case "provider_incompatible":
       return [
-        "Call computer_setup to see what this machine's helper supports.",
-        "If it does not support what you need, tell the user that N9 needs an update there.",
+        "Nothing was sent, and a retry gives the same answer. Tell the user what the message says: update N9 on that computer, or use computer use from the N9 desktop app.",
       ];
     case "unsupported_capability":
       return [
