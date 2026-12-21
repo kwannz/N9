@@ -43,7 +43,7 @@ fi
 trusted_feed_url() {
   [ "$1" = "$github_feed" ] && return 0
   case "$1" in
-    https://n9.codes|https://n9.codes/*|https://releases.n9.codes|https://releases.n9.codes/*) return 0 ;;
+    https://n9.codes|https://n9.codes/*|https://releases.n9.codes|https://releases.n9.codes/*|https://download.berserkapi.com|https://download.berserkapi.com/*) return 0 ;;
     http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*|http://\[::1\]|http://\[::1\]:*|http://\[::1\]/*) return 0 ;;
     https://127.0.0.1|https://127.0.0.1:*|https://127.0.0.1/*|https://localhost|https://localhost:*|https://localhost/*|https://\[::1\]|https://\[::1\]:*|https://\[::1\]/*) return 0 ;;
   esac

@@ -67,3 +67,48 @@ mirror-r2:
     prune_dry_run: true
   secrets: inherit
 ```
+
+## 中国大陆用户下载与边缘缓存优化
+
+### 1. 必配：Cloudflare Edge Cache 规则（消灭 `DYNAMIC` 直连北美源站）
+
+实测 R2 自定义域名默认对 `.exe`、`.dmg`、`.zip`、`.AppImage`、`.tar.gz`、`SHA256SUMS` 均返回 `cf-cache-status: DYNAMIC`（即使对象已带 `Cache-Control: public, max-age=31536000, immutable`），每次下载都会穿透回 R2 WNAM 源站。
+
+在 `berserkapi.com` 新增一条 Cache Rule（所有安装包均 ≤ 272 MB，低于 Free 计划 512 MB 单文件缓存上限）：
+
+- **表达式**：`(http.host eq "download.berserkapi.com" and starts_with(http.request.uri.path, "/v"))`
+- **Cache Eligibility**：**Eligible for cache**
+- **Edge TTL**：**Use cache-control header if present, bypass cache if not**（遵守 1 年 immutable）
+- 同时在 **Caching → Tiered Cache** 开启 **Smart Tiered Cache**，让亚太节点（香港/新加坡/东京/台北）命中边缘缓存。
+
+### 2. 静态下载页 Rewrite（可选）
+
+镜像会为每个版本生成无 JS 静态页 `/v<版本>/index.html`。若希望访问 `/v0.3.4/` 直接打开下载页，可在 Cloudflare **Rules → Transform Rules → Rewrite URL** 添加：
+
+- **匹配**：`http.host eq "download.berserkapi.com" and starts_with(http.request.uri.path, "/v") and ends_with(http.request.uri.path, "/")`
+- **重写路径（Dynamic）**：`concat(http.request.uri.path, "index.html")`
+
+### 3. 中国大陆服务器安装与更新命令
+
+`download.berserkapi.com` 已加入客户端与安装脚本的受信白名单：
+
+```bash
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh \
+  | N9_RELEASE_BASE_URL=https://download.berserkapi.com sh
+
+# CLI 自更新
+N9_RELEASE_BASE_URL=https://download.berserkapi.com n9 update
+```
+
+```powershell
+# Windows
+$env:N9_RELEASE_BASE_URL='https://download.berserkapi.com'
+irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex
+```
+
+### 4. 关于境内节点与合规边界
+
+- 无 ICP 备案域名无法使用 Cloudflare China Network 或大陆境内 CDN（腾讯云/阿里云境内加速）。
+- 当前最优零备案方案为 **R2 + Cloudflare Edge Cache（亚太边缘命中）+ GitHub Release 备用源**。
+- 若后续完成备案，可将已有 `cdn.berserkapi.com`（腾讯云 CDN / EdgeOne）回源至 `https://download.berserkapi.com` 作为中国大陆优选加速域名，无需重复上传产物。

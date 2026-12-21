@@ -20,6 +20,7 @@ import {
   VERSIONED_CACHE_CONTROL,
   hashBytes,
   planRetentionPrune,
+  renderVersionDownloadPageHtml,
   resolveR2Config,
   rewriteUpdateManifestYaml,
   runExternalCommand,
@@ -312,6 +313,8 @@ describe("runMirrorSync", () => {
         expect(r2.objects.get("v0.3.4/N9-x86_64.AppImage")?.cacheControl).toBe(
           VERSIONED_CACHE_CONTROL,
         );
+        expect(r2.objects.get("v0.3.4/index.html")?.contentType).toBe("text/html; charset=utf-8");
+        expect(r2.objects.get("v0.3.4/index.html")?.cacheControl).toBe(VERSIONED_CACHE_CONTROL);
         expect(r2.objects.get("latest-linux.yml")?.cacheControl).toBe(MANIFEST_CACHE_CONTROL);
 
         // Every manifest url must resolve to an uploaded object key.
@@ -555,4 +558,21 @@ describe("runExternalCommand", () => {
       expect(exit._tag).toBe("Failure");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("renderVersionDownloadPageHtml", () => {
+  it("escapes version/file fields and links all artifacts and SHA256SUMS", () => {
+    const html = renderVersionDownloadPageHtml({
+      version: '0.3.4"><script>',
+      baseUrl: "https://download.berserkapi.com/",
+      files: [
+        { fileName: "N9-x86_64.AppImage", size: 271_869_835, sha256: "abc123" },
+        { fileName: "SHA256SUMS", size: 276, sha256: "def456" },
+      ],
+    });
+    expect(html).not.toContain("<script>");
+    expect(html).toContain('href="N9-x86_64.AppImage"');
+    expect(html).toContain('href="SHA256SUMS"');
+    expect(html).toContain("N9_RELEASE_BASE_URL=https://download.berserkapi.com");
+  });
 });

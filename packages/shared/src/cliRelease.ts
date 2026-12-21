@@ -13,7 +13,13 @@ export const CLI_RELEASE_BASE_URL_ENV = "N9CODE_RELEASE_BASE_URL";
 export const N9CODE_DESKTOP_UPDATE_FEED_URL_ENV = "N9CODE_DESKTOP_UPDATE_FEED_URL";
 /** The fork's release-fork.yml publishes each vX.Y.Z tag as a flat GitHub Release, read as a feed. */
 export const DEFAULT_RELEASE_FEED_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
-const TRUSTED_RELEASE_FEED_HOSTS = ["n9.codes", "releases.n9.codes"] as const;
+/** Own-domain Cloudflare R2 mirror used as the preferred feed for Mainland China and direct downloads. */
+export const DEFAULT_MIRROR_RELEASE_FEED_URL = "https://download.berserkapi.com";
+const TRUSTED_RELEASE_FEED_HOSTS = [
+  "n9.codes",
+  "releases.n9.codes",
+  "download.berserkapi.com",
+] as const;
 // github.com hosts every repository, so only these repositories' release feeds are trusted.
 const TRUSTED_GITHUB_RELEASE_REPOSITORIES = [RELEASE_FEED_REPOSITORY] as const;
 // Where github.com/<owner>/<repo>/releases/download redirects asset downloads.
@@ -197,6 +203,10 @@ export function resolveTrustedReleaseFeedUrl(
   const trustedHosts = options.trustedHosts ?? TRUSTED_RELEASE_FEED_HOSTS;
   if (!isTrustedHostname(url.hostname, trustedHosts)) return undefined;
   return normalizeFeedBaseUrl(url);
+}
+
+export function resolveDefaultReleaseFeedCandidates(): ReadonlyArray<string> {
+  return [DEFAULT_MIRROR_RELEASE_FEED_URL, DEFAULT_RELEASE_FEED_URL];
 }
 
 export function isTrustedReleaseFeedUrl(

@@ -489,10 +489,84 @@ export function contentTypeForFile(fileName: string): string {
   if (fileName.endsWith(".json")) {
     return "application/json; charset=utf-8";
   }
+  if (fileName.endsWith(".html")) {
+    return "text/html; charset=utf-8";
+  }
   if (fileName === "SHA256SUMS") {
     return "text/plain; charset=utf-8";
   }
   return "application/octet-stream";
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+/** 生成无 JS、确定性的 /v<version>/index.html 静态下载页，便于大陆用户与未签名 macOS 手动下载。 */
+export function renderVersionDownloadPageHtml(input: {
+  readonly version: string;
+  readonly baseUrl: string;
+  readonly files: ReadonlyArray<{
+    readonly fileName: string;
+    readonly size: number;
+    readonly sha256: string;
+  }>;
+}): string {
+  const baseUrl = input.baseUrl.replace(/\/+$/, "");
+  const version = escapeHtml(input.version);
+  const githubTagUrl = `https://github.com/kwannz/N9/releases/tag/v${encodeURIComponent(input.version)}`;
+  const rows = [...input.files]
+    .toSorted((a, b) => a.fileName.localeCompare(b.fileName))
+    .map((file) => {
+      const safeName = escapeHtml(file.fileName);
+      const href = encodeURIComponent(file.fileName);
+      const safeSha = escapeHtml(file.sha256);
+      return `      <tr><td><a href="${href}">${safeName}</a></td><td class="num">${formatBytes(file.size)}</td><td><code>${safeSha}</code></td></tr>`;
+    })
+    .join("\n");
+
+  return [
+    "<!doctype html>",
+    '<html lang="zh-CN">',
+    "<head>",
+    '  <meta charset="utf-8">',
+    '  <meta name="viewport" content="width=device-width,initial-scale=1">',
+    `  <title>N9 ${version} 下载 / Downloads</title>`,
+    "  <style>",
+    "    body{font-family:system-ui,-apple-system,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#111;line-height:1.5}",
+    "    h1{margin:0 0 .5rem}p{color:#444}pre{background:#f5f5f7;padding:.75rem 1rem;border-radius:8px;overflow-x:auto}",
+    "    table{width:100%;border-collapse:collapse;margin-top:1rem}th,td{text-align:left;padding:.5rem;border-bottom:1px solid #e5e7eb;vertical-align:top}",
+    "    td.num{white-space:nowrap}code{font-size:.82rem;word-break:break-all}a{color:#0969da;text-decoration:none}a:hover{text-decoration:underline}",
+    "  </style>",
+    "</head>",
+    "<body>",
+    `  <h1>N9 ${version}</h1>`,
+    `  <p>Cloudflare R2 镜像直链下载（备用源：<a href="${githubTagUrl}">GitHub Release v${version}</a>）。</p>`,
+    "  <h2>服务器 / CLI 安装（中国大陆镜像优先）</h2>",
+    `  <pre><code>curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh | N9_RELEASE_BASE_URL=${escapeHtml(baseUrl)} sh</code></pre>`,
+    `  <pre><code>$env:N9_RELEASE_BASE_URL='${escapeHtml(baseUrl)}'; irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex</code></pre>`,
+    "  <h2>全部文件与 SHA256 校验</h2>",
+    "  <table>",
+    "    <thead><tr><th>文件</th><th>大小</th><th>SHA256</th></tr></thead>",
+    "    <tbody>",
+    rows,
+    "    </tbody>",
+    "  </table>",
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
 }
 
 export function parseReleaseMetadataJson(raw: string): ReleaseMetadata | null {
@@ -768,13 +842,57 @@ export const runMirrorSync = Effect.fn("runMirrorSync")(function* (
     }
   }
 
-  // Step 2: Upload /v<version>/ files idempotently; refuse overwrite on differing content.
+  // Step 2: Generate deterministic static index.html and upload /v<version>/ files idempotently.
+  const indexHtmlName = "index.html";
+  const versionedFilePaths = new Map<string, string>();
+  const uploadableFiles = [...versionedFiles];
+
+  for (const fileName of versionedFiles) {
+    versionedFilePaths.set(fileName, path.join(input.stagingDir, fileName));
+  }
+
+  if (!uploadableFiles.includes(indexHtmlName)) {
+    const tempPageDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-r2-page-" }).pipe(
+      Effect.mapError(
+        (error) =>
+          new MirrorError({
+            code: "UPLOAD_FAILED",
+            message: `Failed to create temp directory for index.html: ${error.message}`,
+          }),
+      ),
+    );
+    const indexHtmlContent = renderVersionDownloadPageHtml({
+      version,
+      baseUrl,
+      files: versionedFiles.map((fileName) => ({
+        fileName,
+        size: localSizeByFile.get(fileName)!,
+        sha256: localSha256ByFile.get(fileName)!,
+      })),
+    });
+    const indexHtmlBytes = new TextEncoder().encode(indexHtmlContent);
+    const indexHtmlPath = path.join(tempPageDir, indexHtmlName);
+    yield* fs.writeFileString(indexHtmlPath, indexHtmlContent).pipe(
+      Effect.mapError(
+        (error) =>
+          new MirrorError({
+            code: "UPLOAD_FAILED",
+            message: `Failed to write ${indexHtmlName}: ${error.message}`,
+          }),
+      ),
+    );
+    versionedFilePaths.set(indexHtmlName, indexHtmlPath);
+    localSha256ByFile.set(indexHtmlName, hashBytes(indexHtmlBytes, "sha256"));
+    localSizeByFile.set(indexHtmlName, indexHtmlBytes.byteLength);
+    uploadableFiles.push(indexHtmlName);
+  }
+
   const uploadedVersioned: string[] = [];
   const skippedVersioned: string[] = [];
 
-  for (const fileName of versionedFiles) {
+  for (const fileName of uploadableFiles) {
     const key = `${versionPrefix}${fileName}`;
-    const localPath = path.join(input.stagingDir, fileName);
+    const localPath = versionedFilePaths.get(fileName)!;
     const localSha256 = localSha256ByFile.get(fileName)!;
     const localSize = localSizeByFile.get(fileName)!;
 
@@ -807,7 +925,7 @@ export const runMirrorSync = Effect.fn("runMirrorSync")(function* (
   }
 
   // Step 3: Read back every /v<version>/ file from the public domain and verify hashes.
-  for (const fileName of versionedFiles) {
+  for (const fileName of uploadableFiles) {
     const key = `${versionPrefix}${fileName}`;
     const expectedSha256 = localSha256ByFile.get(fileName)!;
     const expectedSha512 = localSha512ByFile.get(fileName);

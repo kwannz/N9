@@ -38,7 +38,7 @@ function Test-TrustedFeedUrl([string] $candidate) {
   if (-not [Uri]::TryCreate($candidate, [UriKind]::Absolute, [ref]$parsed)) { return $false }
   if ($parsed.UserInfo -ne "") { return $false }
   $hostName = $parsed.Host.ToLowerInvariant()
-  if ($parsed.Scheme -eq "https" -and ($hostName -eq "n9.codes" -or $hostName -eq "releases.n9.codes")) { return $true }
+  if ($parsed.Scheme -eq "https" -and ($hostName -eq "n9.codes" -or $hostName -eq "releases.n9.codes" -or $hostName -eq "download.berserkapi.com")) { return $true }
   if (($parsed.Scheme -eq "http" -or $parsed.Scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1")) { return $true }
   return $false
 }
