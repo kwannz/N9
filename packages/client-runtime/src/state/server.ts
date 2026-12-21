@@ -103,6 +103,7 @@ export {
   describeComputerUseOpenResult,
   describeComputerUseReset,
   describeComputerUseSetup,
+  supportsComputerUse,
 } from "./computerUse.ts";
 
 export function diagnosticsHistorySinceTimestamp(

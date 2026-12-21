@@ -5,6 +5,7 @@ import {
   type ComputerUseOpenPermissionsResult,
   type ComputerUsePermissionId,
   type ComputerUseStatus,
+  type ExecutionEnvironmentCapabilities,
   WS_METHODS,
 } from "@n9tools/contracts";
 import type { Atom } from "effect/reactivity";
@@ -32,6 +33,18 @@ export function createComputerUseAtoms<R, E>(
       tag: WS_METHODS.computerUseResetPermissions,
     }),
   };
+}
+
+/**
+ * Older servers drop `enableAgentComputerUse` and serve no computer use methods, while the missing
+ * setting decodes as on. Trust neither the setting nor the status where this is false.
+ */
+export function supportsComputerUse(config: {
+  readonly environment: {
+    readonly capabilities: ExecutionEnvironmentCapabilities & { readonly computerUse?: boolean };
+  };
+}): boolean {
+  return config.environment.capabilities.computerUse === true;
 }
 
 export interface ComputerUseSetup {

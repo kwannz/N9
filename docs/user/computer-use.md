@@ -46,4 +46,6 @@ Keep the Mac unlocked while agents work. They can't see or control windows behin
 - **Windows**: most controls work in the background. Right-clicks, drags, and keyboard shortcuts need the window in front, and some apps bring themselves forward.
 - **Linux**: needs a desktop session with accessibility support (AT-SPI). On Wayland, agents can use controls through accessibility but can't send pointer or keyboard input, and screenshots work on KDE Plasma, Hyprland, and Sway but not on GNOME. The `.deb` package installs what computer use needs. With the AppImage or the `n9` command, install `python3`, `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`, `xdotool`, and `xclip` yourself; those are the Debian and Ubuntu names.
 
+If the switch says the environment does not support this setting, update N9 on that computer.
+
 An environment on a server without a desktop has no apps to control. The setting then shows why computer use isn't available.
