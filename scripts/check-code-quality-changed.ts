@@ -438,9 +438,15 @@ const isDeclarationContextAt = (
       tok.kind === "ident" &&
       (tok.value === "async" || tok.value === "declare" || tok.value === "abstract")
     ) {
-      if (tok.logicalLine !== undefined) declarationStartLine = tok.logicalLine;
-      idx -= 1;
-      continue;
+      const modifierApplies =
+        declarationStartLine === undefined
+          ? !atLineStart
+          : tok.logicalLine === undefined || tok.logicalLine === declarationStartLine;
+      if (modifierApplies) {
+        if (tok.logicalLine !== undefined) declarationStartLine = tok.logicalLine;
+        idx -= 1;
+        continue;
+      }
     }
     if (declarationStartLine !== undefined && tok.logicalLine !== undefined) {
       atLineStart = tok.logicalLine < declarationStartLine;

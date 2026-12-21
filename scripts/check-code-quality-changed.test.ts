@@ -5317,6 +5317,87 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R38 modifier-named contextual identifier ASI declarations", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r38-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const badHeader = 'const plugins = ["eslint"];\nexport default { lint: { plugins } };\n';
+      const pushLine = '/[/*]/.test(""); plugins.push("typescript");';
+      const failPattern = /statically resolve|fail open|failed to locate|dynamic, escaped/i;
+      const declBodies: Array<string> = [];
+      const inlineBodies: Array<string> = [];
+      const evaluateBodies: Array<Array<string>> = [];
+      for (const key of ["async", "declare", "abstract"]) {
+        const objectAccess = `const x = ({ ${key}: 1 }).${key}`;
+        const memberAccess = `const o = { ${key}: 1 }; o.${key}`;
+        const optionalMemberAccess = `const o = { ${key}: 1 }; o?.${key}`;
+        const variableUse = `const ${key} = 1; const x = ${key}`;
+        for (const prefix of [objectAccess, memberAccess, optionalMemberAccess, variableUse]) {
+          declBodies.push(`${prefix}\nclass C {}`);
+          evaluateBodies.push([prefix, "class C {}"]);
+          inlineBodies.push(`${prefix}\nfunction f() {}`);
+          evaluateBodies.push([prefix, 'function f() {} /[/*]/.test("");']);
+        }
+      }
+      inlineBodies.push("const o = { async: 1 }; o.async\nfunction f() { let b: string }");
+      evaluateBodies.push([
+        "const o = { async: 1 }; o.async",
+        'function f() { let b: string } /[/*]/.test("");',
+      ]);
+      for (const body of declBodies) {
+        write(`${badHeader}${body}\n${pushLine}`);
+        expect(() => deriveQualityConfig(temp)).toThrow(failPattern);
+        write(`${body}\n/[/*]/.test(s);\n${tail}`);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      for (const body of inlineBodies) {
+        write(`${badHeader}${body} /[/*]/.test(""); plugins.push("typescript");`);
+        expect(() => deriveQualityConfig(temp)).toThrow(failPattern);
+        write(`${body} /[/*]/.test(s);\n${tail}`);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      const config = deriveQualityConfig(REPO_ROOT);
+      const evaluate = (lines: Array<string>) =>
+        evaluateChangedCodeQuality({
+          fileHunks: new Map([
+            [
+              "src/r38.ts",
+              [
+                {
+                  deletedLines: [],
+                  addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+                },
+              ],
+            ],
+          ]),
+          fileContents: new Map([["src/r38.ts", lines.join("\n")]]),
+          config,
+        }).violations.map((v) => `${v.line}:${v.rule}`);
+      for (const lines of evaluateBodies) {
+        expect(evaluate([...lines, '/[/*]/.test("");', "const bad: any = 1;"])).toEqual([
+          `${lines.length + 2}:explicit-any`,
+        ]);
+        expect(evaluate([...lines, '/[/*]/.test("");', 'const ok: string = "ok";'])).toEqual([]);
+      }
+      write('export default { lint: { plugins: ["typescript"] } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      expect(deriveQualityConfig(REPO_ROOT).activePlugins).toEqual([
+        "effecttsgo",
+        "eslint",
+        "n9code",
+        "oxc",
+        "react",
+        "shadcn",
+        "typescript",
+        "unicorn",
+      ]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {
