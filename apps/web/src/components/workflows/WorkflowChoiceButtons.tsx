@@ -25,7 +25,7 @@ export function WorkflowChoiceButtons({
   const formattedChoices = choices.map((choice) => formatWorkflowQuestionChoice(choice, m));
   const stacked = formattedChoices.some(isLongWorkflowQuestionChoice);
   return (
-    <div className={cn("flex flex-wrap items-start gap-2", stacked && "flex-col items-stretch")}>
+    <div className={cn("flex gap-2", stacked ? "flex-col items-stretch" : "flex-wrap items-start")}>
       {formattedChoices.map((choice, index) => (
         <div key={choice.value} className="flex max-w-full min-w-0 flex-col items-start gap-1">
           <Button
@@ -39,7 +39,12 @@ export function WorkflowChoiceButtons({
             </span>
           </Button>
           {choice.description === null ? null : (
-            <span className="max-w-prose min-w-0 text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+            <span
+              className={cn(
+                "min-w-0 text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground",
+                !stacked && "max-w-60",
+              )}
+            >
               {choice.description}
             </span>
           )}

@@ -578,5 +578,6 @@ describe("renderVersionDownloadPageHtml", () => {
     );
     expect(html).toContain("N9CODE_RELEASE_BASE_URL");
     expect(html).toContain("N9_RELEASE_BASE_URL=https://download.berserkapi.com");
+    expect(html.match(/<pre>/g)).toHaveLength(2);
   });
 });
