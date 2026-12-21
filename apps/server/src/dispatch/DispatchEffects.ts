@@ -226,24 +226,35 @@ const make = Effect.gen(function* () {
     if (Option.isNone(setupTracker)) return;
     const tracker = setupTracker.value;
     const held = yield* tracker.workspaceIsHeld(threadId);
-    if (!held) {
-      const snapshot = yield* tracker.get(threadId);
-      if (snapshot !== null && snapshot.phase === "running") {
+    if (held) {
+      const released = yield* tracker
+        .awaitWorkspaceRelease(threadId)
+        .pipe(Effect.as(true), Effect.timeoutOption(WORKSPACE_RELEASE_TIMEOUT));
+      if (Option.isNone(released)) {
+        if (mode === "cleanup") yield* tracker.cancel(threadId).pipe(Effect.ignore);
         return yield* new DispatchError({
           code: "conflict",
-          message: "Workspace preparation is still running.",
+          message: "Timed out waiting for workspace preparation.",
         });
+      }
+    }
+    if (mode === "cleanup") {
+      if (!held) {
+        const snapshot = yield* tracker.get(threadId);
+        if (snapshot !== null && snapshot.phase === "running") {
+          return yield* new DispatchError({
+            code: "conflict",
+            message: "Workspace preparation is still running.",
+          });
+        }
       }
       return;
     }
-    const released = yield* tracker
-      .awaitWorkspaceRelease(threadId)
-      .pipe(Effect.as(true), Effect.timeoutOption(WORKSPACE_RELEASE_TIMEOUT));
-    if (Option.isNone(released)) {
-      if (mode === "cleanup") yield* tracker.cancel(threadId).pipe(Effect.ignore);
+    const snapshot = yield* tracker.get(threadId);
+    if (snapshot?.phase !== "done") {
       return yield* new DispatchError({
         code: "conflict",
-        message: "Timed out waiting for workspace preparation.",
+        message: "Workspace preparation did not finish.",
       });
     }
   });
@@ -395,6 +406,7 @@ const make = Effect.gen(function* () {
             }
           }
           const worktreePath = knownWorktreePath ?? shellWorktreePath;
+          let canRemoveResources = true;
           if (!waitFailed && threadOwned && threadId !== null) {
             let shouldTombstone = false;
             const alreadyTombstoned = yield* Store.isThreadTombstoned(sql, threadId);
@@ -402,6 +414,7 @@ const make = Effect.gen(function* () {
               const foundResult = yield* Effect.result(threadExists(threadId));
               if (foundResult._tag === "Failure") {
                 recordError(foundResult.failure);
+                canRemoveResources = false;
               } else if (foundResult.success.missing) {
                 shouldTombstone = true;
               } else {
@@ -409,7 +422,7 @@ const make = Effect.gen(function* () {
                   threads.dispatch({
                     type: "thread.delete",
                     commandId: CommandId.make(
-                      `dispatch:cleanup-thread:${input.dispatchId}:${input.epoch}`,
+                      `dispatch:cleanup-thread:${encodeURIComponent(input.dispatchId)}:${input.epoch}:${row.cleanup_generation}`,
                     ),
                     threadId,
                   }),
@@ -422,13 +435,16 @@ const make = Effect.gen(function* () {
                     const recheck = yield* Effect.result(threadExists(threadId));
                     if (recheck._tag === "Failure") {
                       recordError(recheck.failure);
+                      canRemoveResources = false;
                     } else if (!recheck.success.missing) {
                       recordError(deleteResult.failure);
+                      canRemoveResources = false;
                     } else {
                       shouldTombstone = true;
                     }
                   } else {
                     recordError(deleteResult.failure);
+                    canRemoveResources = false;
                   }
                 } else {
                   shouldTombstone = true;
@@ -447,7 +463,7 @@ const make = Effect.gen(function* () {
               if (tombstoneResult._tag === "Failure") recordError(tombstoneResult.failure);
             }
           }
-          if (!waitFailed && threadOwned) {
+          if (!waitFailed && threadOwned && canRemoveResources) {
             if (Option.isNone(git) || workspaceRoot === null) {
               recordError(
                 new DispatchError({
@@ -474,17 +490,12 @@ const make = Effect.gen(function* () {
           );
           if (clearResult._tag === "Failure") recordError(clearResult.failure);
           const resourceError = errors[0];
-          const phaseSync =
-            row.phase === "placing"
-              ? { phase: "failed", placementStatus: "failed" }
-              : row.phase === "cancel_requested" || row.phase === "stop_unknown"
-                ? { phase: "canceled" }
-                : {};
           const txResult = yield* Effect.result(
             sql.withTransaction(
               Effect.gen(function* () {
                 const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id);
                 const latest = yield* Store.loadAttemptRow(sql, input.dispatchId);
+                const latestPhase = latest?.phase ?? row.phase;
                 const staleOwnership =
                   resourceError === undefined &&
                   latest !== undefined &&
@@ -522,6 +533,12 @@ const make = Effect.gen(function* () {
                     yield* Store.saveBindingState(sql, bindingRow, nextState, now.iso);
                   }
                 }
+                const phaseSync =
+                  latestPhase === "placing"
+                    ? { phase: "failed", placementStatus: "failed" }
+                    : latestPhase === "cancel_requested" || latestPhase === "stop_unknown"
+                      ? { phase: "canceled" }
+                      : {};
                 yield* Store.setAttemptCleanupState(sql, {
                   dispatchId: input.dispatchId,
                   cleanupState: staleOwnership
@@ -1111,7 +1128,7 @@ const make = Effect.gen(function* () {
             ),
             threadId,
             messageId: MessageId.make(
-              `dispatch-forward:${request.dispatchId}:${request.epoch}:${request.question}`,
+              `dispatch-forward:${encodeURIComponent(request.dispatchId)}:${request.epoch}:${encodeURIComponent(request.question)}`,
             ),
             text: `Answer for ${request.question}: ${request.answer}`,
             attachments: [],
@@ -1486,7 +1503,7 @@ const make = Effect.gen(function* () {
             ),
             threadId: targetThreadId,
             messageId: MessageId.make(
-              `dispatch-notice:${request.dispatchId}:${request.epoch}:${request.subject}:${request.ref}`,
+              `dispatch-notice:${encodeURIComponent(request.dispatchId)}:${request.epoch}:${encodeURIComponent(request.subject)}:${encodeURIComponent(request.ref)}`,
             ),
             text: `Dispatch ${request.subject}: ${request.ref}`,
             attachments: [],

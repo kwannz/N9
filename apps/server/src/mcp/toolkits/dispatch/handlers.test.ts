@@ -11,11 +11,12 @@ import {
   type EnvironmentId,
   type ProjectId,
 } from "@n9tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { McpSchema, McpServer } from "effect/ai";
+import { McpSchema, McpServer, Tool } from "effect/ai";
 
 import * as DispatchEffects from "../../../dispatch/DispatchEffects.ts";
 import * as DispatchService from "../../../dispatch/DispatchService.ts";
@@ -58,7 +59,7 @@ const invocationFor = (threadId: ThreadId): McpInvocationContext.McpInvocationSc
   thread: {
     threadId,
     providerSessionId: "provider-session:dispatch-test",
-    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("n9"),
   },
   client: undefined,
   capabilities: new Set(["orchestration"]),
@@ -72,16 +73,23 @@ interface ToolResultView {
   readonly structuredContent?: Record<string, unknown>;
 }
 
-const callTool = (name: string, args: Record<string, unknown>, threadId: ThreadId) =>
+const callToolWithScope = (
+  scope: McpInvocationContext.McpInvocationScope,
+  name: string,
+  args: Record<string, unknown>,
+) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     return (yield* server
       .callTool({ name, arguments: args })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, invocationFor(threadId)),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       )) as ToolResultView;
   });
+
+const callTool = (name: string, args: Record<string, unknown>, threadId: ThreadId) =>
+  callToolWithScope(invocationFor(threadId), name, args);
 
 const resultText = (view: ToolResultView) =>
   view.content?.map((part) => part.text ?? "").join("") ?? "";
@@ -105,6 +113,21 @@ const makeLayer = (control: ReturnType<typeof makeControl>) => {
 describe("dispatch MCP toolkit", () => {
   it("registers exactly the dispatch worker tools", () => {
     assert.deepEqual(Object.keys(DispatchToolkit.tools).sort(), [...DISPATCH_TOOL_NAMES].sort());
+  });
+
+  it("marks only ctx_read_input as read-only", () => {
+    type ToolName = keyof typeof DispatchToolkit.tools;
+    const isReadOnly = (name: ToolName) =>
+      Context.get(DispatchToolkit.tools[name].annotations, Tool.Readonly);
+    assert.strictEqual(isReadOnly("ctx_read_input"), true);
+    for (const name of [
+      "dispatch_report",
+      "dispatch_ask",
+      "dispatch_progress",
+      "dispatch_wait",
+    ] as const satisfies ReadonlyArray<ToolName>) {
+      assert.strictEqual(isReadOnly(name), false);
+    }
   });
 
   it.effect("binds ctx_read_input to the calling worker thread and enforces room MCP flags", () => {
@@ -208,7 +231,22 @@ describe("dispatch MCP toolkit", () => {
       assert.isFalse(progress.isError === true);
       assert.equal(progress.structuredContent?.accepted, true);
 
+      const readOnlyScope: McpInvocationContext.McpInvocationScope = {
+        ...invocationFor(workerThreadId),
+        client: { sessionId: "read-only-client", label: "Read only", access: "read-only" },
+      };
       const H1 = "a".repeat(40);
+      for (const [tool, args] of [
+        ["dispatch_report", { outcome: "succeeded", artifact: "output" }],
+        ["dispatch_ask", { question: "denied" }],
+        ["dispatch_progress", { body: "denied" }],
+        ["dispatch_wait", { wait: "w2", provider: "ci", resource: "tests", digest: H1 }],
+      ] as const) {
+        const denied = yield* callToolWithScope(readOnlyScope, tool, args);
+        assert.isTrue(denied.isError === true);
+        assert.include(resultText(denied), "capability_denied");
+      }
+
       const waited = yield* callTool(
         "dispatch_wait",
         { wait: "w1", provider: "ci", resource: "tests", digest: H1 },

@@ -595,6 +595,10 @@ export function setAttemptOwnership(
         WHEN cleanup_state = 'done' THEN 'pending'
         ELSE cleanup_state
       END,
+      live = CASE
+        WHEN cleanup_state IN ('done','pending','failed') THEN 1
+        ELSE live
+      END,
       updated_at = ${input.nowIso}
     WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch}
       ${input.activeOnly === true ? sql`AND live = 1 AND phase = 'placing' AND cleanup_state = 'none'` : sql``}
@@ -678,6 +682,7 @@ export function setAttemptCleanupState(
     readonly leaseOwner?: string | null;
     readonly live?: 0 | 1;
     readonly cleanupGeneration?: number;
+    readonly requireNotDone?: boolean;
   },
 ) {
   return sql<{ readonly dispatch_id: string }>`
@@ -696,6 +701,7 @@ export function setAttemptCleanupState(
         THEN ${input.cleanupGeneration ?? 0} ELSE cleanup_generation END,
       updated_at = ${input.nowIso}
     WHERE dispatch_id = ${input.dispatchId}
+      ${input.requireNotDone === true ? sql`AND cleanup_state != 'done'` : sql``}
     RETURNING dispatch_id
   `;
 }
@@ -706,6 +712,7 @@ export function incrementCleanupGeneration(
     readonly dispatchId: string;
     readonly epoch: number;
     readonly nowIso: string;
+    readonly expectedGeneration?: number;
   },
 ) {
   return sql<{ readonly cleanup_generation: number }>`
@@ -718,7 +725,28 @@ export function incrementCleanupGeneration(
       AND epoch = ${input.epoch}
       AND cleanup_state != 'done'
       AND cleanup_generation < ${DISPATCH_CLEANUP_MAX_GENERATION}
+      ${input.expectedGeneration === undefined ? sql`` : sql`AND cleanup_generation = ${input.expectedGeneration}`}
     RETURNING cleanup_generation
+  `;
+}
+
+export function exhaustAttemptCleanup(
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly dispatchId: string;
+    readonly nowIso: string;
+  },
+) {
+  return sql<{ readonly dispatch_id: string }>`
+    UPDATE room_dispatch_attempts
+    SET
+      cleanup_state = 'failed',
+      error_code = ${DISPATCH_CLEANUP_EXHAUSTED_CODE},
+      updated_at = ${input.nowIso}
+    WHERE dispatch_id = ${input.dispatchId}
+      AND cleanup_state != 'done'
+      AND COALESCE(error_code, '') != ${DISPATCH_CLEANUP_EXHAUSTED_CODE}
+    RETURNING dispatch_id
   `;
 }
 

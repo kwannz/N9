@@ -111,6 +111,20 @@ const backfillUsedIds = Effect.fn("F024.backfillUsedIds")(function* (sql: SqlCli
     `;
 });
 
+// R4's syncAttemptRow could resurrect finished rows to live=1; normalize them back to live=0
+// while keeping accepted rows live for room thread fencing.
+const normalizeResurrectedTerminalAttempts = Effect.fn("F024.normalizeResurrectedTerminalAttempts")(
+  function* (sql: SqlClient.SqlClient) {
+    yield* sql`
+    UPDATE room_dispatch_attempts
+    SET live = 0
+    WHERE live = 1
+      AND cleanup_state = 'done'
+      AND phase IN ('failed','canceled','completed_unreported')
+  `;
+  },
+);
+
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* createDispatchTables(sql);
@@ -118,4 +132,5 @@ export default Effect.gen(function* () {
   yield* ensureAttemptColumns(sql);
   yield* rebuildCursorRoomFk(sql);
   yield* backfillUsedIds(sql);
+  yield* normalizeResurrectedTerminalAttempts(sql);
 });

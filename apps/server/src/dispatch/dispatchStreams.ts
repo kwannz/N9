@@ -19,7 +19,7 @@ export const dispatchAttemptEffectId = (dispatchId: string, epoch: number) =>
   `dispatch:place:${dispatchId}:${epoch}`;
 
 export const dispatchForwardEffectId = (dispatchId: string, epoch: number, question: string) =>
-  `dispatch:forward:${dispatchId}:${epoch}:${question}`;
+  `dispatch:forward:${encodeURIComponent(dispatchId)}:${epoch}:${encodeURIComponent(question)}`;
 
 export const dispatchPublishEffectId = (factEvent: string, target: "timeline" | "hub") =>
   `dispatch:publish:${factEvent}:${target}`;
@@ -29,7 +29,8 @@ export const dispatchNoticeEffectId = (
   epoch: number,
   subject: "question" | "report" | "deadline",
   ref: string,
-) => `dispatch:notice:${dispatchId}:${epoch}:${subject}:${ref}`;
+) =>
+  `dispatch:notice:${encodeURIComponent(dispatchId)}:${epoch}:${encodeURIComponent(subject)}:${encodeURIComponent(ref)}`;
 
 export const dispatchCleanupEffectId = (dispatchId: string, epoch: number, generation = 0) => {
   // Escape the id segment so colons inside dispatch ids cannot collide with epoch/generation.

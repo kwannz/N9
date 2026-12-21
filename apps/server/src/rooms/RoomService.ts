@@ -165,6 +165,11 @@ import { appendBotNote, deleteBotNote, readBotNotes, readInstanceNotes } from ".
 import { minRuntimeMode, resolveEffectiveMemberConfig } from "./memberUpgrade.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import {
+  collectAndTombstoneRoomDispatchThreads,
+  listActiveRoomDispatchThreads,
+  roomDispatchTombstoneInstanceId,
+} from "./roomDispatchThreads.ts";
+import {
   IsolatedSessionUnsupportedDriverError,
   IsolatedTurnSessionPort,
   type IsolatedTurnSessionPortShape,
@@ -868,8 +873,27 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               AND rit.binding_status = 'active'
               AND rmi.status <> 'removed'
           `.pipe(Effect.orElseSucceed(() => []));
-    for (const row of activeThreads) {
-      const threadId = ThreadId.make(row.thread_id);
+    const dispatchThreads = yield* (
+      onlyProjectId === undefined
+        ? sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_dispatch_attempts
+            WHERE room_id = ${roomId} AND thread_id IS NOT NULL AND live = 1
+          `
+        : sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_dispatch_attempts
+            WHERE room_id = ${roomId}
+              AND project_id = ${onlyProjectId}
+              AND thread_id IS NOT NULL
+              AND live = 1
+          `
+    ).pipe(Effect.orElseSucceed(() => []));
+    const threadIds = [
+      ...new Set([
+        ...activeThreads.map((row) => ThreadId.make(row.thread_id)),
+        ...dispatchThreads.map((row) => ThreadId.make(row.thread_id)),
+      ]),
+    ];
+    for (const threadId of threadIds) {
       const records = yield* threads.getThreadRecords(threadId, []).pipe(Effect.option);
       if (Option.isNone(records)) continue;
       const needsModeClamp = isRuntimeModeAbove(records.value.thread.runtimeMode, ceiling);
@@ -3756,10 +3780,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   nowIso: now,
                 }).pipe(Effect.mapError(toRoomError("cancel room rounds on folder removal")));
                 cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
                 const fenceThreadIds = [
                   ...new Set([
                     ...folderBindings.map((row) => row.thread_id),
                     ...cancelledRounds.affectedThreadIds,
+                    ...roomDispatchRows.map((row) => row.thread_id),
                   ]),
                 ].filter((threadId) => !isPendingSyntheticThreadId(threadId));
                 yield* sql`
@@ -3903,10 +3932,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                       AND project_id = ${input.projectId}
                       AND binding_status IN ('active', 'detached')
                   `.pipe(Effect.orElseSucceed(() => []));
+                  const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                    roomId: input.roomId,
+                    nowIso: now,
+                  }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
                   const allThreadIds = [
                     ...new Set([
                       ...activeThreads.map((row) => row.thread_id),
                       ...cancelledRounds.affectedThreadIds,
+                      ...roomDispatchRows.map((row) => row.thread_id),
                     ]),
                   ].filter((tid) => !isPendingSyntheticThreadId(tid));
                   fences = yield* captureRoomThreadFences(
@@ -4018,6 +4052,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   cancelledRoundIds = cancelled.cancelledRoundIds;
                   for (const tid of cancelled.affectedThreadIds) {
                     if (!isPendingSyntheticThreadId(tid)) affectedThreadSet.add(tid);
+                  }
+                }
+                if (orchestrationChanged || loweringCeiling) {
+                  const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                    roomId: input.roomId,
+                    nowIso: now,
+                  }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                  for (const row of roomDispatchRows) {
+                    if (isPendingSyntheticThreadId(row.thread_id)) continue;
+                    affectedThreadSet.add(row.thread_id);
                   }
                 }
                 if (loweringCeiling) {
@@ -4897,6 +4941,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 FROM room_instance_threads
                 WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
               `;
+              const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                roomId: input.roomId,
+                nowIso: now,
+              });
               const allThreadsToTombstone = [
                 ...new Set([
                   member.threadId,
@@ -4935,7 +4983,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               });
               cancelledRoundIds = cancelledRounds.cancelledRoundIds;
               const threadsForStopFences = [
-                ...new Set([...allThreadsToTombstone, ...cancelledRounds.affectedThreadIds]),
+                ...new Set([
+                  ...allThreadsToTombstone,
+                  ...cancelledRounds.affectedThreadIds,
+                  ...roomDispatchRows.map((row) => row.thread_id),
+                ]),
               ].filter((tid) => !isPendingSyntheticThreadId(tid));
               yield* saveRouteState(nextState, now);
               const roomStateRows = yield* sql<{
@@ -5481,10 +5533,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const roomRows = yield* sql<{ readonly thread_id: string }>`
             SELECT thread_id FROM room_instance_threads WHERE room_id = ${roomId}
           `.pipe(Effect.orElseSucceed(() => []));
-          const dispatchRows = yield* sql<{ readonly thread_id: string }>`
-            SELECT thread_id FROM room_dispatch_attempts
-            WHERE room_id = ${roomId} AND thread_id IS NOT NULL AND live = 1
-          `.pipe(Effect.orElseSucceed(() => []));
+          const dispatchRows = yield* listActiveRoomDispatchThreads(sql, roomId).pipe(
+            Effect.orElseSucceed(() => []),
+          );
           const roomStateRows = yield* sql<{
             readonly epoch: number;
             readonly route_generation: number;
@@ -5564,15 +5615,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           FROM room_instance_threads
           WHERE room_id = ${roomId}
         `.pipe(Effect.mapError(toRoomError("read room threads before delete")));
-        const dispatchThreads = yield* sql<{
-          readonly thread_id: string;
-          readonly instance_id: string | null;
-          readonly dispatch_id: string;
-        }>`
-          SELECT thread_id, instance_id, dispatch_id
-          FROM room_dispatch_attempts
-          WHERE room_id = ${roomId} AND thread_id IS NOT NULL AND live = 1
-        `.pipe(Effect.orElseSucceed(() => []));
+        const dispatchThreads = yield* listActiveRoomDispatchThreads(sql, roomId).pipe(
+          Effect.orElseSucceed(() => []),
+        );
         const fences = yield* captureRoomThreadFences(
           roomId,
           loaded.state.epoch,
@@ -5598,7 +5643,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     thread_id, room_id, instance_id, deleted_at
                   ) VALUES (
                     ${row.thread_id}, ${roomId},
-                    ${row.instance_id ?? `rmi:dispatch:${row.dispatch_id}`}, ${now}
+                    ${row.instance_id ?? roomDispatchTombstoneInstanceId(row)}, ${now}
                   )
                 `;
               }

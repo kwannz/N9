@@ -249,22 +249,23 @@ const make = Effect.gen(function* () {
     row: Store.AttemptRow,
     nowIso: string,
   ) {
-    if (row.error_code === Store.DISPATCH_CLEANUP_EXHAUSTED_CODE) return;
-    yield* Store.setAttemptCleanupState(sql, {
-      dispatchId: row.dispatch_id,
-      cleanupState: "failed",
-      errorCode: Store.DISPATCH_CLEANUP_EXHAUSTED_CODE,
+    const latest = yield* Store.loadAttemptRow(sql, row.dispatch_id);
+    if (latest === undefined || latest.cleanup_state === "done") return;
+    if (latest.error_code === Store.DISPATCH_CLEANUP_EXHAUSTED_CODE) return;
+    const marked = yield* Store.exhaustAttemptCleanup(sql, {
+      dispatchId: latest.dispatch_id,
       nowIso,
     });
+    if (marked.length === 0) return;
     yield* sql`
       DELETE FROM orchestration_v2_effect_outbox
       WHERE effect_type = 'dispatch.cleanup'
         AND status = 'failed'
-        AND thread_id = ${attemptLane(row.dispatch_id)}
+        AND thread_id = ${attemptLane(latest.dispatch_id)}
     `;
     yield* Effect.logWarning("Dispatch cleanup exhausted retries", {
-      dispatchId: row.dispatch_id,
-      generation: row.cleanup_generation,
+      dispatchId: latest.dispatch_id,
+      generation: latest.cleanup_generation,
       errorCode: Store.DISPATCH_CLEANUP_EXHAUSTED_CODE,
     });
   });
@@ -323,75 +324,79 @@ const make = Effect.gen(function* () {
     };
     yield* Store.saveBindingState(sql, bindingRow, nextState, nowIso);
     if (!plan.cleanup) return undefined;
-    if (row.cleanup_state === "done") return undefined;
+    const latest = yield* Store.loadAttemptRow(sql, row.dispatch_id);
+    if (latest === undefined || latest.cleanup_state === "done") return undefined;
     // Re-entry: when the current generation's cleanup effect failed (or succeeded without
     // the row reaching done), mint a fresh effect id instead of colliding on ON CONFLICT DO NOTHING.
-    let generation = row.cleanup_generation ?? 0;
+    let generation = latest.cleanup_generation ?? 0;
     const effectIdFor = (value: number) =>
-      dispatchCleanupEffectId(row.dispatch_id, row.epoch, value);
+      dispatchCleanupEffectId(latest.dispatch_id, latest.epoch, value);
     const existing = yield* outbox
       .get(effectIdFor(generation))
       .pipe(Effect.orElseSucceed(() => Option.none()));
     const status = Option.getOrUndefined(existing)?.status;
     if (status === "pending" || status === "running") {
-      if (row.cleanup_state !== "pending") {
+      if (latest.cleanup_state !== "pending") {
         yield* Store.setAttemptCleanupState(sql, {
-          dispatchId: row.dispatch_id,
+          dispatchId: latest.dispatch_id,
           cleanupState: "pending",
           nowIso,
+          requireNotDone: true,
         });
       }
       return undefined;
     }
     if (generation >= Store.DISPATCH_CLEANUP_MAX_GENERATION) {
-      yield* exhaustCleanup(row, nowIso);
+      yield* exhaustCleanup(latest, nowIso);
       return undefined;
     }
     if (status !== undefined) {
       const incremented = yield* Store.incrementCleanupGeneration(sql, {
-        dispatchId: row.dispatch_id,
-        epoch: row.epoch,
+        dispatchId: latest.dispatch_id,
+        epoch: latest.epoch,
         nowIso,
+        expectedGeneration: generation,
       });
-      if (incremented.length === 0) {
-        yield* exhaustCleanup(row, nowIso);
-        return undefined;
-      }
+      if (incremented.length === 0) return undefined;
       generation = incremented[0]?.cleanup_generation ?? generation + 1;
     } else {
-      yield* Store.setAttemptCleanupState(sql, {
-        dispatchId: row.dispatch_id,
+      const opened = yield* Store.setAttemptCleanupState(sql, {
+        dispatchId: latest.dispatch_id,
         cleanupState: "pending",
         nowIso,
+        requireNotDone: true,
       });
+      if (opened.length === 0) return undefined;
     }
     const request: Extract<
       EffectOutbox.OrchestrationEffectRequestV2,
       { readonly type: "dispatch.cleanup" }
     > = {
       type: "dispatch.cleanup",
-      dispatchId: row.dispatch_id as DispatchAttemptId,
-      epoch: row.epoch,
+      dispatchId: latest.dispatch_id as DispatchAttemptId,
+      epoch: latest.epoch,
       reason: plan.reason,
       placement: {
         projectId: current.lease.placement.projectId as ProjectId,
-        ...(row.thread_id === null ? {} : { threadId: ThreadId.make(row.thread_id) }),
-        ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),
+        ...(latest.thread_id === null ? {} : { threadId: ThreadId.make(latest.thread_id) }),
+        ...(latest.worktree_path === null ? {} : { worktreePath: latest.worktree_path }),
         baseRef: current.lease.placement.baseRef,
       },
     };
-    return pendingDispatchEffect(effectIdFor(generation), attemptLane(row.dispatch_id), request);
+    return pendingDispatchEffect(effectIdFor(generation), attemptLane(latest.dispatch_id), request);
   });
 
   const cleanupRetryRows = Effect.fn("DispatchRecoveryService.cleanupRetryRows")(function* (
     nowIso: string,
   ) {
     const rows = yield* Store.listCleanupRetryAttemptRows(sql, 64);
-    for (const row of rows) {
-      if (row.cleanup_state === "done") continue;
+    for (const scanned of rows) {
       yield* sql
         .withTransaction(
           Effect.gen(function* () {
+            const row = yield* Store.loadAttemptRow(sql, scanned.dispatch_id);
+            if (row === undefined || row.cleanup_state === "done") return;
+            if (row.epoch !== scanned.epoch) return;
             const generation = row.cleanup_generation ?? 0;
             const existing = yield* outbox
               .get(dispatchCleanupEffectId(row.dispatch_id, row.epoch, generation))
@@ -422,11 +427,9 @@ const make = Effect.gen(function* () {
               dispatchId: row.dispatch_id,
               epoch: row.epoch,
               nowIso,
+              expectedGeneration: generation,
             });
-            if (incremented.length === 0) {
-              yield* exhaustCleanup(row, nowIso);
-              return;
-            }
+            if (incremented.length === 0) return;
             const nextGeneration = incremented[0]?.cleanup_generation ?? generation + 1;
             const request: Extract<
               EffectOutbox.OrchestrationEffectRequestV2,
@@ -458,7 +461,7 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.catch((error) =>
             Effect.logWarning("Dispatch cleanup recovery failed", {
-              dispatchId: row.dispatch_id,
+              dispatchId: scanned.dispatch_id,
               error,
             }).pipe(Effect.asVoid),
           ),

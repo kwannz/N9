@@ -100,6 +100,8 @@ export interface DispatchTestControl {
   readonly worktreeRegistry: Set<string>;
   readonly branchRegistry: Set<string>;
   access: ThreadAccessResolution;
+  onOutboxGet?: (effectId: string) => Effect.Effect<void>;
+  onThreadCommand?: (command: OrchestrationV2ServerCommand) => Effect.Effect<void>;
 }
 
 const defaultProjection = (
@@ -215,6 +217,7 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       }),
     dispatch: Effect.fn("testHarness.dispatch")(function* (command: OrchestrationV2ServerCommand) {
       control.threadCommands.push(command);
+      if (control.onThreadCommand !== undefined) yield* control.onThreadCommand(command);
       if (control.threadDispatchFailure !== undefined) {
         return yield* Effect.fail(control.threadDispatchFailure as never);
       }
@@ -357,7 +360,21 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       : fakeGitBase;
 
   const sqlite = SqlitePersistence.layerMemory;
-  const stores = EffectOutbox.layer.pipe(Layer.provideMerge(sqlite));
+  const realOutboxLayer = EffectOutbox.layer.pipe(Layer.provide(sqlite));
+  const stores = Layer.effect(
+    EffectOutbox.EffectOutboxV2,
+    Effect.gen(function* () {
+      const real = yield* EffectOutbox.EffectOutboxV2;
+      return {
+        ...real,
+        get: Effect.fn("EffectOutbox.EffectOutboxV2.get")((effectId: string) =>
+          Effect.suspend(() =>
+            control.onOutboxGet === undefined ? Effect.void : control.onOutboxGet(effectId),
+          ).pipe(Effect.andThen(real.get(effectId))),
+        ),
+      };
+    }),
+  ).pipe(Layer.provide(realOutboxLayer), Layer.provideMerge(sqlite));
   const sink = Layer.effect(
     EventSink.EventSinkV2,
     Effect.gen(function* () {

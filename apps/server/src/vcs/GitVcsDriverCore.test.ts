@@ -2420,6 +2420,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("classifies the synthetic not-a-working-tree path as worktree_not_found", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const fake = path.join(cwd, "fake");
+        yield* fileSystem.makeDirectory(fake, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(fake, ".git"),
+          "gitdir: /tmp/n9-missing-worktree-admin\n",
+        );
+        const error = yield* driver
+          .removeWorktree({ cwd, path: fake, force: true })
+          .pipe(Effect.flip);
+        assert.deepInclude(error, { _tag: "GitCommandError", reason: "worktree_not_found" });
+      }),
+    );
+
     it.effect.each([{ action: "worktree add -b", detail: "git branch failed" }])(
       "reports a missing ref during $action with stable, redacted diagnostics",
       ({ action, detail }) =>

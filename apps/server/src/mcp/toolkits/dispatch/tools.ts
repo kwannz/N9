@@ -16,8 +16,13 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as DispatchService from "../../../dispatch/DispatchService.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
-const dependencies = [McpInvocationContext.McpInvocationContext, DispatchService.DispatchService];
+const dependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  DispatchService.DispatchService,
+];
 
 const DispatchFailure = Schema.Union([DispatchError, OrchestratorMcpFailure]);
 
@@ -53,7 +58,7 @@ const ReportTool = Tool.make("dispatch_report", {
 })
   .annotate(Tool.Title, "Report dispatch result")
   .annotate(Tool.Strict, true)
-  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
@@ -68,7 +73,7 @@ const AskTool = Tool.make("dispatch_ask", {
 })
   .annotate(Tool.Title, "Ask dispatch coordinator")
   .annotate(Tool.Strict, true)
-  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
@@ -82,7 +87,7 @@ const ProgressTool = Tool.make("dispatch_progress", {
 })
   .annotate(Tool.Title, "Record dispatch progress")
   .annotate(Tool.Strict, true)
-  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)

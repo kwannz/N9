@@ -31,7 +31,7 @@ const handlers = {
       }),
     ),
   ),
-  dispatch_report: McpToolAccess.readsAsCaller((input) =>
+  dispatch_report: McpToolAccess.actsAsCaller((input) =>
     withDispatch("dispatch_report", (service, threadId) =>
       service
         .workerReport({
@@ -43,7 +43,7 @@ const handlers = {
         .pipe(Effect.as({ accepted: true as const })),
     ),
   ),
-  dispatch_ask: McpToolAccess.readsAsCaller((input) =>
+  dispatch_ask: McpToolAccess.actsAsCaller((input) =>
     withDispatch("dispatch_ask", (service, threadId) =>
       service
         .workerAsk({
@@ -55,14 +55,14 @@ const handlers = {
         .pipe(Effect.as({ accepted: true as const })),
     ),
   ),
-  dispatch_progress: McpToolAccess.readsAsCaller((input) =>
+  dispatch_progress: McpToolAccess.actsAsCaller((input) =>
     withDispatch("dispatch_progress", (service, threadId) =>
       service
         .workerProgress({ threadId, body: input.body })
         .pipe(Effect.as({ accepted: true as const })),
     ),
   ),
-  dispatch_wait: McpToolAccess.readsAsCaller((input) =>
+  dispatch_wait: McpToolAccess.actsAsCaller((input) =>
     withDispatch("dispatch_wait", (service, threadId) =>
       service
         .workerWait({

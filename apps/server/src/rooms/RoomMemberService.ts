@@ -72,6 +72,7 @@ import {
   diffTemplateUpgrade,
   resolveEffectiveMemberConfig,
 } from "./memberUpgrade.ts";
+import { collectAndTombstoneRoomDispatchThreads } from "./roomDispatchThreads.ts";
 
 const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -1302,7 +1303,6 @@ const makeRoomMemberService = Effect.gen(function* () {
                         AND instance_id = ${input.instanceId}
                         AND thread_id IS NOT NULL
                         AND live = 1
-                        AND phase IN ('placing','running','rest','review_pending')
                     `.pipe(Effect.orElseSucceed(() => []));
                     for (const row of activeDispatchRows) {
                       if (!allowedByProject.has(row.project_id)) {
@@ -1350,6 +1350,15 @@ const makeRoomMemberService = Effect.gen(function* () {
                     LIMIT 1
                   `.pipe(Effect.mapError(mapSqlError));
                   postCommit.routeGeneration = roomStateRows[0]?.route_generation ?? null;
+                  const routeInvalidatingChange =
+                    input.overrides !== undefined || input.capabilities !== undefined;
+                  if (routeInvalidatingChange) {
+                    const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                      roomId: input.roomId,
+                      nowIso: now,
+                    }).pipe(Effect.mapError(mapSqlError));
+                    for (const row of roomDispatchRows) narrowedThreadIds.add(row.thread_id);
+                  }
 
                   const effective = resolveEffectiveMemberConfig(
                     current.baseline,
@@ -1411,7 +1420,6 @@ const makeRoomMemberService = Effect.gen(function* () {
                         AND instance_id = ${input.instanceId}
                         AND thread_id IS NOT NULL
                         AND live = 1
-                        AND phase IN ('placing','running','rest','review_pending')
                     `.pipe(Effect.orElseSucceed(() => []));
                     for (const row of dispatchRows) narrowedThreadIds.add(row.thread_id);
                   }
@@ -1771,7 +1779,6 @@ const makeRoomMemberService = Effect.gen(function* () {
                       AND instance_id = ${input.instanceId}
                       AND thread_id IS NOT NULL
                       AND live = 1
-                      AND phase IN ('placing','running','rest','review_pending')
                   `.pipe(Effect.orElseSucceed(() => []));
                   for (const row of dispatchThreads) narrowedIds.push(row.thread_id);
                   const roomStateRows = yield* sql<{

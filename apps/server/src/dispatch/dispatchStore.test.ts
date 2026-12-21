@@ -6,8 +6,8 @@ import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkMigrationManifest, runForkMigrations } from "../persistence/ForkMigrations.ts";
-import F023RoomDispatch from "../persistence/ForkMigrations/F023_RoomDispatch.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import { R3_DISPATCH_SCHEMA_STATEMENTS } from "./r3DispatchSchemaFixture.ts";
 import {
   claimUsedDispatchId,
   loadAttemptRow,
@@ -417,7 +417,7 @@ describe("F023/F024 dispatch schema", () => {
   );
 
   it.effect(
-    "matches fresh F023+F024 schema with an R3-shaped upgrade through real migrations",
+    "upgrades the literal R3 DDL fixture through production runMigrations with schema parity and row normalization",
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
@@ -468,20 +468,92 @@ describe("F023/F024 dispatch schema", () => {
             used: columns(used),
             cursors: columns(cursors),
             fks: fks.map((row) => [row.table, row.from, row.to]),
-            indexes: indexes.map((row) => [row.name, row.sql]),
+            indexes: indexes.map((row) => [
+              row.name,
+              row.sql?.replace(/\s+/gu, " ").trim() ?? null,
+            ]),
           };
         });
         const fresh = yield* capture;
-        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 24`;
-        yield* sql`DROP TABLE room_dispatch_attempts`;
-        yield* sql`DROP TABLE room_dispatch_used_ids`;
-        yield* F023RoomDispatch;
-        const ran = yield* runForkMigrations();
+
+        for (const table of [
+          "room_dispatch_used_ids",
+          "room_dispatch_stream_cursors",
+          "room_dispatch_receipts",
+          "room_dispatch_facts",
+          "room_dispatch_inputs",
+          "room_dispatch_evidence",
+          "room_dispatch_attempts",
+          "room_dispatch_bindings",
+        ]) {
+          yield* sql`DROP TABLE IF EXISTS ${sql(table)}`;
+        }
+        for (const statement of R3_DISPATCH_SCHEMA_STATEMENTS) {
+          yield* sql.unsafe(statement);
+        }
+        yield* seedDispatchRoom({});
+        yield* sql`PRAGMA foreign_keys = ON`;
+        const now = "2026-09-01T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO room_dispatch_bindings (
+            binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+            version, closed, state_json, created_at, updated_at
+          ) VALUES ('b1', 'room-1', 'owner', NULL, 1, 'run-1', 1, 1, 0, '{}', ${now}, ${now})
+        `;
+        yield* sql`
+          INSERT INTO room_dispatch_attempts (
+            dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+            lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+            placement_status, cleanup_state, created_at, updated_at
+          ) VALUES
+            ('att-accepted-live', 'b1', 'room-1', NULL, 'A', 1, 'accepted', 1, NULL, 0, 1,
+             'null', 'proj-1', NULL, 'placed', 'done', ${now}, ${now}),
+            ('att-accepted-live-none', 'b1', 'room-1', NULL, 'B', 1, 'accepted', 1, NULL, 0,
+             1, 'null', 'proj-1', NULL, 'placed', 'none', ${now}, ${now}),
+            ('att-failed-done', 'b1', 'room-1', NULL, 'C', 1, 'failed', 1, NULL, 0, 1,
+             'null', 'proj-1', NULL, 'placed', 'done', ${now}, ${now}),
+            ('att-canceled-done', 'b1', 'room-1', NULL, 'D', 1, 'canceled', 1, NULL, 0, 1,
+             'null', 'proj-1', NULL, 'placed', 'done', ${now}, ${now}),
+            ('att-completed-done', 'b1', 'room-1', NULL, 'E', 1, 'completed_unreported', 1,
+             NULL, 0, 1, 'null', 'proj-1', NULL, 'placed', 'done', ${now}, ${now}),
+            ('att-running-live', 'b1', 'room-1', NULL, 'F', 1, 'running', 1, NULL, 0, 1,
+             'null', 'proj-1', NULL, 'placed', 'none', ${now}, ${now}),
+            ('att-failed-terminal', 'b1', 'room-1', NULL, 'G', 1, 'failed', 0, NULL, 0, 1,
+             'null', 'proj-1', NULL, 'placed', 'done', ${now}, ${now})
+        `;
+        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 24`;
+        yield* runMigrations();
+
+        const forkLedger = yield* sql<{ readonly migration_id: number }>`
+          SELECT migration_id FROM fork_sql_migrations WHERE migration_id >= 24 ORDER BY migration_id
+        `;
         assert.deepEqual(
-          ran.map(([, name]) => name),
-          ["F024_RoomDispatchUpgrade"],
+          forkLedger.map((row) => Number(row.migration_id)),
+          [24],
         );
         assert.deepEqual(yield* capture, fresh);
+        const rows = yield* sql<{ readonly dispatch_id: string; readonly live: number }>`
+          SELECT dispatch_id, live FROM room_dispatch_attempts ORDER BY dispatch_id
+        `;
+        assert.deepEqual(
+          rows.map((row) => [row.dispatch_id, Number(row.live)]),
+          [
+            ["att-accepted-live", 1],
+            ["att-accepted-live-none", 1],
+            ["att-canceled-done", 0],
+            ["att-completed-done", 0],
+            ["att-failed-done", 0],
+            ["att-failed-terminal", 0],
+            ["att-running-live", 1],
+          ],
+        );
+        const usedRows = yield* sql<{ readonly dispatch_id: string }>`
+          SELECT dispatch_id FROM room_dispatch_used_ids ORDER BY dispatch_id
+        `;
+        assert.include(
+          usedRows.map((row) => row.dispatch_id),
+          "att-failed-done",
+        );
         const fk = yield* sql`PRAGMA foreign_key_check`;
         assert.deepEqual([...fk], []);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

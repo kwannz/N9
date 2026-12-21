@@ -5116,25 +5116,55 @@ it.effect("direct room delete fences and tombstones active dispatch attempt thre
               ${now}, ${now}
             )
           `;
+          const compensatedId = "att-room-delete-compensated";
+          const compensatedThreadId = ThreadId.make(`dispatch-thread:${compensatedId}`);
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-room-delete-compensated', ${roomId}, ${redMemberId}, NULL, 1,
+              'run-delete-compensated', 1, 1, 0, '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              thread_owned, placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              ${compensatedId}, 'binding-room-delete-compensated', ${roomId}, NULL, 'T2', 1,
+              'failed', 1, NULL, 0, 1, 'null', ${projectId}, ${compensatedThreadId}, 1,
+              'failed', 'failed', ${now}, ${now}
+            )
+          `;
           yield* harness.rooms.deleteRoom(roomId);
           const tombstones = yield* sql<{
+            readonly thread_id: string;
             readonly room_id: string;
             readonly instance_id: string;
           }>`
-            SELECT room_id, instance_id FROM room_deleted_tombstoned_threads
-            WHERE thread_id = ${threadId}
+            SELECT thread_id, room_id, instance_id FROM room_deleted_tombstoned_threads
+            WHERE thread_id IN ${sql.in([threadId, compensatedThreadId])}
+            ORDER BY thread_id
           `;
           assert.deepEqual(
-            tombstones.map((row) => [row.room_id, row.instance_id]),
-            [[String(roomId), String(redMemberId)]],
+            tombstones.map((row) => [row.thread_id, row.room_id, row.instance_id]),
+            [
+              [String(compensatedThreadId), String(roomId), `rmi:dispatch:${compensatedId}`],
+              [String(threadId), String(roomId), String(redMemberId)],
+            ].sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
           );
-          const fences = yield* sql<{ readonly effect_id: string }>`
-            SELECT effect_id FROM orchestration_v2_effect_outbox
-            WHERE thread_id = ${threadId} AND effect_type = 'thread.stop'
-          `;
-          assert.isAtLeast(fences.length, 1);
+          for (const target of [threadId, compensatedThreadId]) {
+            const fences = yield* sql<{ readonly effect_id: string }>`
+              SELECT effect_id FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${target} AND effect_type = 'thread.stop'
+            `;
+            assert.isAtLeast(fences.length, 1);
+          }
           const attempts = yield* sql`
-            SELECT 1 FROM room_dispatch_attempts WHERE dispatch_id = ${dispatchId}
+            SELECT 1 FROM room_dispatch_attempts
+            WHERE dispatch_id IN (${dispatchId}, ${compensatedId})
           `;
           assert.equal(attempts.length, 0);
         }),
