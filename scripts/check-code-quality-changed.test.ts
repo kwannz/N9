@@ -5132,6 +5132,85 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R36 contextual-identifier ASI declarations before class bodies", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r36-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const badFixture = (body: string) =>
+        `const plugins = ["eslint"];\nexport default { lint: { plugins } };\n${body}\n/[/*]/.test(""); plugins.push("typescript");`;
+      const safeFixture = (body: string) => `${body}\n/[/*]/.test(s);\n${tail}`;
+      const bodies = [
+        "const x = of\nclass C {}",
+        "let x = of\nclass C {}",
+        "var x = of\nclass C {}",
+        "1 + of\nclass C {}",
+        "of\nclass C {}",
+        "const x = as\nclass C {}",
+        "const x = satisfies\nclass C {}",
+        "const x = of /* c */\nclass C {}",
+        "const x = of // c\nclass C {}",
+        "const x = of\n\nclass C {}",
+        "const x = of\nfunction f() {}",
+        "const x = of\nasync function f() {}",
+        "const x = of\ndeclare class C {}",
+        "const x = of\nabstract class C {}",
+      ];
+      for (const body of bodies) {
+        write(badFixture(body));
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+        write(safeFixture(body));
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      const config = deriveQualityConfig(REPO_ROOT);
+      const evaluate = (lines: Array<string>) =>
+        evaluateChangedCodeQuality({
+          fileHunks: new Map([
+            [
+              "src/r36.ts",
+              [
+                {
+                  deletedLines: [],
+                  addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+                },
+              ],
+            ],
+          ]),
+          fileContents: new Map([["src/r36.ts", lines.join("\n")]]),
+          config,
+        }).violations.map((v) => `${v.line}:${v.rule}`);
+      expect(
+        evaluate(["const x = of", "class C {}", '/[/*]/.test("");', "const bad: any = 1;"]),
+      ).toEqual(["4:explicit-any"]);
+      for (const body of bodies) {
+        const baseLines = body.split("\n");
+        expect(evaluate([...baseLines, '/[/*]/.test("");', "const bad: any = 1;"])).toEqual([
+          `${baseLines.length + 2}:explicit-any`,
+        ]);
+        expect(evaluate([...baseLines, '/[/*]/.test("");', 'const ok: string = "ok";'])).toEqual(
+          [],
+        );
+      }
+      write('export default { lint: { plugins: ["typescript"] } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      expect(deriveQualityConfig(REPO_ROOT).activePlugins).toEqual([
+        "effecttsgo",
+        "eslint",
+        "n9code",
+        "oxc",
+        "react",
+        "shadcn",
+        "typescript",
+        "unicorn",
+      ]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {

@@ -202,6 +202,7 @@ interface ClassifiableToken {
   readonly value: string;
   readonly logicalLine?: number;
   readonly braceKind?: string;
+  readonly forOfKeyword?: boolean;
 }
 
 const isLineTerminator = (ch: string): boolean =>
@@ -401,11 +402,10 @@ const NON_CONTINUATION_IDENTS = new Set([
   "else",
   "do",
   "case",
-  "of",
-  "as",
-  "satisfies",
   "extends",
 ]);
+
+const CONTEXTUAL_ASI_IDENTS = new Set(["of", "as", "satisfies"]);
 
 const topBraceKindBeforeTokens = (
   tokens: ReadonlyArray<ClassifiableToken>,
@@ -431,14 +431,19 @@ const isDeclarationContextAt = (
   atLineStart = false,
 ): boolean => {
   let idx = endIdx;
+  let declarationStartLine: number | undefined;
   while (idx >= 0) {
     const tok = tokens[idx]!;
     if (
       tok.kind === "ident" &&
       (tok.value === "async" || tok.value === "declare" || tok.value === "abstract")
     ) {
+      if (tok.logicalLine !== undefined) declarationStartLine = tok.logicalLine;
       idx -= 1;
       continue;
+    }
+    if (declarationStartLine !== undefined && tok.logicalLine !== undefined) {
+      atLineStart = tok.logicalLine < declarationStartLine;
     }
     if (tok.kind === "punct") {
       if (tok.value === ":") {
@@ -459,6 +464,7 @@ const isDeclarationContextAt = (
       if (tok.value === "export" || tok.value === "default") return true;
       if (tok.value === "else" || tok.value === "do") return true;
       if (!atLineStart) return false;
+      if (CONTEXTUAL_ASI_IDENTS.has(tok.value)) return tok.forOfKeyword !== true;
       if (NON_CONTINUATION_IDENTS.has(tok.value)) {
         const prev = tokens[idx - 1];
         return prev?.kind === "punct" && (prev.value === "." || prev.value === "?.");
@@ -3067,7 +3073,10 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
     readonly kind: "ident" | "punct" | "other";
     readonly value: string;
     readonly braceKind?: string;
+    readonly logicalLine?: number;
+    readonly forOfKeyword?: boolean;
   }> = [];
+  let lineNumber = 1;
   let controlHeaderKeyword: string | null = null;
   let afterDot = false;
   let canStartRegex = true;
@@ -3092,7 +3101,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
   const pushHistory = (
     kind: "ident" | "punct" | "other",
     value: string,
-    meta?: { readonly braceKind?: string },
+    meta?: { readonly braceKind?: string; readonly forOfKeyword?: boolean },
   ) => {
     if (kind === "punct") {
       if (value === "[") bracketDepth += 1;
@@ -3116,7 +3125,9 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
     tokenHistory.push({
       kind,
       value,
+      logicalLine: lineNumber,
       ...(meta?.braceKind !== undefined ? { braceKind: meta.braceKind } : {}),
+      ...(meta?.forOfKeyword === true ? { forOfKeyword: true } : {}),
     });
     if (tokenHistory.length > 32) tokenHistory.shift();
   };
@@ -3271,6 +3282,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
     if (mode === "template") {
       const ch = source[i]!;
       const next = source[i + 1];
+      if (isLineTerminator(ch) && !(ch === "\r" && next === "\n")) lineNumber += 1;
       if (ch === "\\") {
         out += source.slice(i, i + 2);
         i += 2;
@@ -3305,6 +3317,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
     const next2 = source[i + 2];
 
     if (isLineTerminator(ch)) {
+      if (!(ch === "\r" && next === "\n")) lineNumber += 1;
       out += ch;
       i += 1;
       codeOnLine = false;
@@ -3327,6 +3340,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
         if (isLineTerminator(source[i]!)) {
           if (source[i] === "\r" && source[i + 1] === "\n") i += 1;
+          lineNumber += 1;
           out += "\n";
           hadNewline = true;
         }
@@ -3352,14 +3366,22 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
         if (cur === "\\" && i < source.length) {
           const escaped = source[i]!;
           if (escaped === "\r" && source[i + 1] === "\n") {
+            lineNumber += 1;
             out += escaped;
             i += 1;
+          } else if (isLineTerminator(escaped)) {
+            lineNumber += 1;
           }
           out += source[i]!;
           i += 1;
           continue;
         }
-        if (cur === quote || cur === "\n" || cur === "\r") break;
+        if (cur === quote || cur === "\n" || cur === "\r") {
+          if (cur === "\n" || cur === "\r") {
+            if (!(cur === "\r" && source[i] === "\n")) lineNumber += 1;
+          }
+          break;
+        }
       }
       canStartRegex = false;
       controlHeaderKeyword = null;
@@ -3579,6 +3601,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       const word = source.slice(start, i);
       const prev = tokenHistory[tokenHistory.length - 1];
       const wasAfterDot = afterDot;
+      let isForOfKeyword = false;
       out += word;
       if (wasAfterDot) {
         canStartRegex = false;
@@ -3586,9 +3609,16 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
       } else {
         const topParen = parenStack[parenStack.length - 1];
         const prevIsExport = prev?.kind === "ident" && prev.value === "export";
+        isForOfKeyword = isForOfKeywordToken(
+          word,
+          topParen,
+          prev,
+          tokenHistory,
+          tokenHistory.length - 1,
+        );
         canStartRegex =
           REGEX_PRECEDING_KEYWORDS.has(word) ||
-          isForOfKeywordToken(word, topParen, prev, tokenHistory, tokenHistory.length - 1) ||
+          isForOfKeyword ||
           (word === "default" && prevIsExport);
         if (CONTROL_HEADER_KEYWORDS.has(word)) {
           controlHeaderKeyword = word;
@@ -3616,7 +3646,7 @@ const stripJsCommentsPreservingStrings = (source: string): string => {
             ? "declaration"
             : "expression";
       }
-      pushHistory("ident", word);
+      pushHistory("ident", word, isForOfKeyword ? { forOfKeyword: true } : undefined);
       if (!wasAfterDot && word === "type" && isTypeAliasStartAt(i)) {
         typeAliasState = {
           baseBrace: braceKindStack.length,
