@@ -40,9 +40,7 @@ export function createComputerUseAtoms<R, E>(
  * setting decodes as on. Trust neither the setting nor the status where this is false.
  */
 export function supportsComputerUse(config: {
-  readonly environment: {
-    readonly capabilities: ExecutionEnvironmentCapabilities & { readonly computerUse?: boolean };
-  };
+  readonly environment: { readonly capabilities: ExecutionEnvironmentCapabilities };
 }): boolean {
   return config.environment.capabilities.computerUse === true;
 }
