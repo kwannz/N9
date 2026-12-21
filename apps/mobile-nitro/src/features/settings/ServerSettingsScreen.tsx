@@ -34,6 +34,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
+import { ComputerUseStatusRows } from "./ComputerUseStatusRows.tsx";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -715,6 +716,27 @@ export function ServerSettingsScreen() {
                 m(msg("Agent browser access")),
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
+            </GroupedSection>
+            <GroupedSection title={m(msg("Computer use"))}>
+              {toggle(
+                "enableAgentComputerUse",
+                m(msg("Agent computer use")),
+                m(
+                  msg(
+                    "Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
+                  ),
+                ),
+              )}
+              {projectSelected
+                ? null
+                : targets
+                    .filter((target) => target.settings.enableAgentComputerUse)
+                    .map((target) => (
+                      <ComputerUseStatusRows
+                        key={target.environment.environmentId}
+                        environment={target.environment}
+                      />
+                    ))}
             </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>

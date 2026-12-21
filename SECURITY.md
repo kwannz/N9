@@ -101,6 +101,18 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - A full-access agent can do whatever the user can. Prompt injection that stays
   within the agent's mode is the provider's concern; one that lets it act above
   that mode is in scope (see 3).
+- Agent computer use. With `enableAgentComputerUse` on (off by default), a
+  full-access agent can read and control every app in the server machine's
+  desktop session, as the signed-in user. A full-access agent already has a
+  shell there, but the desktop adds what the shell lacks: signed-in app
+  windows and the macOS Accessibility and Screen Recording grants. The setting
+  and the thread's mode are checked on every call, reads included. It is a
+  finding when a call runs with the setting off, from a thread below full
+  access or in plan mode, or from a linked environment; when a client without
+  `settings:write` turns it on or opens or resets the permissions; or when
+  another process can drive the helper through N9. The password manager
+  blocklist is a guard against accidents, not a boundary. App content the agent
+  reads is untrusted input.
 - Turn-end acceptance gates. `runOnTurnEnd` in `n9.json` only selects an action
   already saved in the project, by name and an equal command digest; the server
   executes the saved command, never the file's text. Only Full access threads

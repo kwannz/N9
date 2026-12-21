@@ -49,6 +49,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   createServerEnvironmentAtoms,
+  describeComputerUseSetup,
   diagnosticsHistorySinceTimestamp,
   type FetchedMachineCatalog,
   hydrateUsageSummary,
@@ -108,6 +109,30 @@ function session(client: WsRpcProtocolClient): RpcSession {
     closed: Effect.never,
   };
 }
+
+describe("describeComputerUseSetup", () => {
+  const status = (accessibility: boolean, screenshots: boolean, sessionLocked: boolean) =>
+    describeComputerUseSetup({
+      state: "available",
+      platform: "darwin",
+      permissions: [
+        { id: "accessibility", granted: accessibility },
+        { id: "screenshots", granted: screenshots },
+      ],
+      sessionLocked,
+    });
+
+  it("never asks for Accessibility while the screen is locked", () => {
+    for (const screenshots of [true, false]) {
+      expect(status(false, screenshots, true)).toMatchObject({ state: "locked", missing: [] });
+      expect(status(false, screenshots, false).missing.map(({ id }) => id)).toContain(
+        "accessibility",
+      );
+    }
+    expect(status(true, false, true).missing.map(({ id }) => id)).toEqual(["screenshots"]);
+    expect(status(true, true, true).state).toBe("ready");
+  });
+});
 
 describe("update restart reconnect nudges", () => {
   it.effect("retries a desktop commit that was lost before delivery", () =>

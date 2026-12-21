@@ -910,6 +910,7 @@
   "131302c65dab486f": "Konfigurera relä (admin)",
   "132cfb95901ed257": "Kunde inte transkribera den här inspelningen.",
   "133051b985374ef8": ["A- ", ["size"], " pt"],
+  "1332fee8284ae46e": ["Inte tillgängligt på den här datorn: ", ["reason"]],
   "133d7c7d7e275e56": "Redigera titel",
   "134dda79db45a126": "Kopiera ID",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
@@ -2019,6 +2020,7 @@
     " använder din egen inloggning och dess lägre hastighetsgräns."
   ],
   "270bc6ec122a3a2f": "Styr om väntar på att agenten läser den när det pågående kommandot är klart",
+  "270e60affdab27ad": "Tillåt skärminspelning",
   "271334d88b8554f9": "Serveruppdateringen misslyckades.",
   "2722434ea4c58f16": "Det gick inte att försöka klona igen",
   "272eb179bb3070e5": "Bildbiblioteket är inte tillgängligt just nu.",
@@ -2164,6 +2166,7 @@
   "2a69e5a7c987613a": "Datoranvändning",
   "2a81ada236077479": "Flytta den här tråden till en annan maskin?",
   "2a91e070e09c10f2": "Commit, grenar, repon",
+  "2a928b64d3d05b7f": "macOS måste tillåta N9 Computer Use innan agenter kan använda det.",
   "2a97245638df3df5": [
     [
       "status",
@@ -4357,6 +4360,7 @@
   "52b4d993806cfd39": ["Den här webbläsaren kan inte avkoda ", ["codec"], "."],
   "52b7ac343f4aa5c7": "Det gick inte att stänga terminalen",
   "52bae2226f9ab016": "Ta bort",
+  "52cefd6165c9f2bc": "Tillåt Hjälpmedel",
   "52d8225fa570dd7e": "Samma höjd",
   "52dc93a40982a2a0": "Kunde inte uppdatera tråden",
   "52df2c66071357de": "Filtrera trådar efter projekt",
@@ -4545,6 +4549,7 @@
     ]
   ],
   "5711fad64864f5bd": "Den nuvarande URL:en slutar fungera omedelbart.",
+  "571eabcdf99a5224": "Skärmen är låst. Lås upp datorn för att kontrollera dess behörigheter.",
   "571efb12978c1c17": ["Kontexten komprimerades efter ", ["age"], " inaktivitet"],
   "573cc24c455d486e": [
     "Konfigurationen i bakgrunden körs fortfarande: ",
@@ -4977,6 +4982,7 @@
   "607d719bf7cd6933": ["Aktivera ", ["environment"]],
   "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
   "6096ce8e94e7c6e8": "Slutför inloggningen eller skapa ditt konto i webbläsaren och kom sedan tillbaka hit. Kontrollera att sidan visar den här koden.",
+  "60a690ee828033a7": "Redo att användas.",
   "60b223a4ed49fb07": "Datorns nyckel har ändrats. Uppdatera och jämför koden igen.",
   "60b8d194a07ffea3": "Ta bort",
   "60ba55c0bc79472b": "väntar",
@@ -7373,6 +7379,7 @@
   "88971f868295f5c1": ["N9 på ", ["host"], " var för upptagen för att svara."],
   "889c1c181dfc6e00": "Nytt lokalt ärende",
   "88a050751d858e0e": "Körde kommando",
+  "88bdb5c5a3a39ae5": "Det gick inte att öppna behörighetsfönstret",
   "88bfd515a4849e8f": "Tråden kunde inte tas bort.",
   "88cabe9d3d76aa3c": [["name"], " (när klar)"],
   "88cacc5c1b6fb239": [
@@ -7918,6 +7925,7 @@
   "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
   "8ee720af9d54a762": "Förhandsvisningen är inte tillgänglig",
   "8ef0298ad4b4bc51": "Förhandsvisningen kan inte öppna filer med den här krypteringen.",
+  "8ef75b325801f87b": "datoranvändning",
   "8efd8ed13f2c8ca8": "Kunde inte läsa in grenar",
   "8f00bd32d5f54767": "Rummet stoppas. Det stoppas när ångrafönstret på 4 s stängs.",
   "8f00fcf600341b1a": "Den sparade krypteringsnyckeln för den här anslutningen är ogiltig. Parkoppla den här enheten igen.",
@@ -10466,7 +10474,13 @@
   "bd1801b4c1402c9f": "Standardvärdena för automatisk markering som klar skiljer sig åt",
   "bd1803359fc85c16": "Bilagan kunde inte öppnas.",
   "bd3eb121e41826a9": "Utkasten kunde inte läsas in.",
+  "bd4789a61f56351b": [
+    "Behörighetsfönstret öppnas på datorn som kör ",
+    ["environment"],
+    ", inte på den här enheten."
+  ],
   "bd4f319919f61b8c": "Körningen avbröts",
+  "bd6771bae518e28e": "Kontrollerar datoranvändning …",
   "bd67cb9c767dc175": "Rumsåtgärder",
   "bd6c96d9e7947515": "Ny gren",
   "bd711f8382029bd2": "Redo",
@@ -12954,6 +12968,7 @@
   "e75032bff0f9f3e0": "Referera till ett ärende eller en ändringsbegäran",
   "e7588632064e0364": "Kopierat",
   "e76a38e390ab5ba8": "avslutat",
+  "e76ec9375e6d5841": "Agenters datoranvändning",
   "e79a1499ca2576eb": ["”", ["title"], "” har inte skickats än och tas bort från utkorgen."],
   "e7a37653f2b87ef6": "Kunde inte stänga av enheten",
   "e7b09b2e4c6c3bf5": ["Sökte efter filer ", ["glob"], " i ", ["target"]],
@@ -14028,6 +14043,7 @@
   "fbc4eeaff3065c7c": "Fara",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
   "fbe5b2ed4be9d1cc": "Dölj enhetskontroller",
+  "fc01100c044cd4b5": "Agenter i trådar med full åtkomst kan läsa och styra appar på datorn som kör den här miljön, inklusive allt som är inloggat där. Gäller när agentsessionen startar nästa gång.",
   "fc03ea4f0b8998b7": "Samma som /side",
   "fc064ca26ee7531b": "Lägg till en valfri kommentar…",
   "fc080539514cc277": "Sök kommandon, projekt och trådar",
