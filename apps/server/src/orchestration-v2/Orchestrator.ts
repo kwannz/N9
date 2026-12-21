@@ -108,7 +108,7 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
-import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import { findSqlError, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@n9tools/shared/paletteSearch";
@@ -1108,7 +1108,7 @@ function delegatedCompletionWakeDetail(
 }
 
 // Startup recovery settles whatever is still missed after this window.
-const parentTaskSyncRetry = Schedule.exponential("1 second").pipe(
+const backgroundRetry = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
   ),
@@ -1161,6 +1161,9 @@ function worktreeSetupPending(
     )
   );
 }
+
+/** A database failure, like a brief lock, that can pass without anyone acting on it. */
+const isRetryableDatabaseError = (cause: unknown) => findSqlError(cause)?.isRetryable === true;
 
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -3669,17 +3672,76 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ],
       );
     },
+    // Each write commits alone, and a second pass reads what the first one committed: a cancelled
+    // wake is gone, a held run stays held, and a started run ends the pass. So repeating is safe.
     (effect, threadId, options?) =>
       effect.pipe(
-        Effect.catch((cause) => failQueuedRunStart(threadId, cause, options?.queuedRunId)),
+        Effect.catchIf(
+          (cause) => !isRetryableDatabaseError(cause),
+          (cause) => failQueuedRunStart(threadId, cause, options?.queuedRunId),
+        ),
+        Effect.retry({ while: isRetryableDatabaseError, times: 2 }),
       ),
   );
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
+  const attemptQueuedRunStart = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((wakeLeftUnheld) =>
         wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+      ),
+    );
+
+  const queuedStartRetries = yield* FiberMap.make<ThreadId>();
+  const retryQueuedRunStart = (
+    ...[threadId, options]: Parameters<typeof startNextQueuedRunOnce>
+  ): Effect.Effect<void> =>
+    threadDispatch
+      .withLock(
+        threadId,
+        // The queue can change before this runs. A run the user picked is already first in line, and
+        // naming it would start it even after a Stop held it.
+        attemptQueuedRunStart(threadId, {
+          ...(options?.userStarted === true ? { userStarted: true } : {}),
+          ...(options?.endedRunId !== undefined || options?.latestRunEnded === true
+            ? { latestRunEnded: true }
+            : {}),
+        }),
+      )
+      .pipe(
+        Effect.retry({ schedule: backgroundRetry, while: isRetryableDatabaseError }),
+        Effect.delay("1 second"),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to retry starting a queued V2 run", { threadId, cause }),
+        ),
+        withoutParentSpan,
+        FiberMap.run(queuedStartRetries, threadId, {
+          // A new message's own attempt must not replace a start the user asked for.
+          onlyIfMissing: options?.latestRunEnded === true,
+        }),
+        Effect.asVoid,
+      );
+
+  /**
+   * Call under the thread lock. A brief database failure is returned with the run still queued and
+   * a background retry scheduled; an attempt that decides on the queue replaces that retry.
+   */
+  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
+    attemptQueuedRunStart(...args).pipe(
+      Effect.tap(() => FiberMap.remove(queuedStartRetries, args[0])),
+      Effect.tapError((cause) =>
+        isRetryableDatabaseError(cause) ? retryQueuedRunStart(...args) : Effect.void,
+      ),
+    );
+
+  /** The command already committed, so a start that fails must not report the command as failed. */
+  const startNextQueuedRunAfterCommit = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
+    startNextQueuedRun(...args).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to start the next queued V2 run after a command", {
+          threadId: args[0],
+          cause,
+        }),
       ),
     );
 
@@ -18581,12 +18643,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: true,
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      yield* startNextQueuedRunAfterCommit(command.threadId, {
+        userStarted: true,
+        ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+      });
     }
     return {
       sequence: receipt.resultSequence,
@@ -18710,6 +18770,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               organization,
             });
           }
+          // The database failed before the command was decided, so its id must stay usable.
+          if (findSqlError(cause) !== undefined) return yield* cause;
           const rejectedAt = yield* DateTime.now;
           const receipt = yield* eventSink
             .commitRejectedCommand({
@@ -18867,12 +18929,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "queued-run.start" ||
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: command.type !== "thread.runtime-mode.set",
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      yield* startNextQueuedRunAfterCommit(command.threadId, {
+        userStarted: command.type !== "thread.runtime-mode.set",
+        ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+      });
     }
     if (
       command.type === "notification.delivery.accept" ||
@@ -18901,9 +18961,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))
     ) {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, { latestRunEnded: true }),
-      );
+      yield* startNextQueuedRunAfterCommit(command.threadId, { latestRunEnded: true });
     }
 
     return {
@@ -19117,7 +19175,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }).pipe(
           Effect.andThen(
             syncDelegatedParentTask(childThreadId, { syncRunId, retry: true }).pipe(
-              Effect.retry({ schedule: parentTaskSyncRetry }),
+              Effect.retry({ schedule: backgroundRetry }),
               Effect.delay("1 second"),
               Effect.catchCause((cause) =>
                 Effect.logWarning("Failed to update a delegated task for its parent", {
