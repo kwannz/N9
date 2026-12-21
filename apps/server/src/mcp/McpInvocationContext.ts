@@ -23,6 +23,7 @@ const ALL_MCP_CAPABILITIES = [
   "orchestration",
   "worktree",
   "device",
+  "computer",
   "pull-requests",
   "issues",
   "background-wait",
@@ -245,6 +246,16 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   );
 };
 
+/**
+ * `McpSchema.EnabledWhen` for the desktop app tools: only a thread that was granted them is offered
+ * them, never an outside client or a peer link. Discovery only: the handler checks every call again.
+ */
+export const hiddenWithoutComputer = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.capabilities.has("computer");
+};
+
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */
 export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -338,7 +349,7 @@ export const requireMcpCapability = <const C extends McpCapability>(
     Effect.withSpan("mcp.requireCapability"),
   );
 
-export const requireThreadMcpCapability = <const C extends "preview" | "device">(
+export const requireThreadMcpCapability = <const C extends "preview" | "device" | "computer">(
   capability: C,
 ): Effect.Effect<McpThreadInvocationScope, McpCapabilityError<C>, McpInvocationContext> =>
   McpInvocationContext.pipe(

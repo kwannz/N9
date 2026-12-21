@@ -56,6 +56,7 @@ import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@n9tools/provider-core/server
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
+import { ComputerToolkit } from "../../apps/server/src/mcp/toolkits/computer/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
@@ -408,6 +409,8 @@ export const McpToolUseCase = Schema.Struct({
     forge: Schema.optional(Schema.Boolean),
     /** True: Labs → Workflows is on and the thread passed C11, so N9 lists n9_dynamic_workflow. */
     dynamicWorkflows: Schema.optional(Schema.Boolean),
+    /** True: the user turned agent computer use on, so N9 lists the computer_* tools. */
+    computer: Schema.optional(Schema.Boolean),
     /** P77: the per-turn permission note N9 appends to a human message that allows workflows. */
     workflowPermission: Schema.optional(
       Schema.Struct({
@@ -565,6 +568,7 @@ const n9SourceTools: ReadonlyArray<Tool.Any> = [
   MessageToolkit,
   RoomToolkit,
   DynamicWorkflowToolkit,
+  ComputerToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const n9InputDecoders = new Map(
@@ -624,6 +628,8 @@ const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedb
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
 // N9 lists the dynamic workflow tool where Labs is on, the provider is known, and N9 Harness passed C11.
 const hiddenUnlessDynamicWorkflow = enabledWhen(dynamicWorkflowToolVisible);
+// N9 lists the desktop app tools only while the user has turned agent computer use on.
+const hiddenWithoutComputer = enabledWhen(McpInvocationContext.hiddenWithoutComputer);
 /**
  * `tools` is N9 as shipped. `raw` takes away N9's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -643,6 +649,7 @@ const visibleN9Tools = (options: {
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
   readonly dynamicWorkflows?: boolean;
+  readonly computer?: boolean;
   readonly arm?: Arm;
 }) =>
   n9Tools.filter(
@@ -651,6 +658,7 @@ const visibleN9Tools = (options: {
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       (options.dynamicWorkflows === true || !hiddenUnlessDynamicWorkflow.has(tool.name)) &&
+      (options.computer === true || !hiddenWithoutComputer.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
 
@@ -782,6 +790,8 @@ export const buildBase = (
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
     /** True: Labs → Workflows is on and this thread passed C11. */
     readonly dynamicWorkflows?: boolean;
+    /** True: agent computer use is on, so N9 lists the desktop app tools. */
+    readonly computer?: boolean;
     readonly arm?: Arm;
   },
 ) => {
@@ -890,6 +900,8 @@ const buildCodexBase = (
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
     /** True: Labs → Workflows is on and this thread passed C11. */
     readonly dynamicWorkflows?: boolean;
+    /** True: agent computer use is on, so N9 lists the desktop app tools. */
+    readonly computer?: boolean;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -3651,6 +3663,7 @@ const main = Effect.gen(function* () {
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = "off",
     dynamicWorkflows = false,
+    computer = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3665,6 +3678,7 @@ const main = Effect.gen(function* () {
               browserAccess,
               agentFeedback,
               dynamicWorkflows,
+              computer,
               arm: flags.arm,
             }),
           ),
@@ -3681,6 +3695,7 @@ const main = Effect.gen(function* () {
               browserAccess,
               agentFeedback,
               dynamicWorkflows,
+              computer,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3692,14 +3707,15 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.dynamicWorkflows === true}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.dynamicWorkflows === true}:${setup.computer === true}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off:false", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:false:false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback, dynamicWorkflows] = key.split(":") as [
+    const [role, device, browser, forge, feedback, dynamicWorkflows, computer] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
+      string,
       string,
       string,
       string,
@@ -3715,6 +3731,7 @@ const main = Effect.gen(function* () {
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
         dynamicWorkflows === "true",
+        computer === "true",
       ),
     );
   }
