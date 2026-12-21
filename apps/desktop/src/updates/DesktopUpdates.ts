@@ -493,6 +493,7 @@ export const make = Effect.gen(function* () {
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const usesBuiltInDefaultFeedRef = yield* Ref.make(false);
   const activeDefaultFeedRef = yield* Ref.make<"mirror" | "github">("mirror");
+  const offeredDefaultFeedRef = yield* Ref.make<Option.Option<"mirror" | "github">>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -693,6 +694,16 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const canFallbackDownloadToGithub = (channel: DesktopUpdateChannel) =>
+    Effect.all([Ref.get(usesBuiltInDefaultFeedRef), Ref.get(offeredDefaultFeedRef)]).pipe(
+      Effect.map(
+        ([usesBuiltInDefaultFeed, offeredDefaultFeed]) =>
+          usesBuiltInDefaultFeed &&
+          channel === "latest" &&
+          Option.getOrElse(offeredDefaultFeed, () => "mirror" as const) === "mirror",
+      ),
+    );
+
   const switchDefaultFeedToGithub = Effect.fn("desktop.updates.switchDefaultFeedToGithub")(
     function* (reason: "check" | "download", cause: string) {
       yield* setDefaultUpdaterFeed("github");
@@ -742,7 +753,22 @@ export const make = Effect.gen(function* () {
     allowDowngrade: boolean,
   ) {
     const channel = (yield* Ref.get(updateStateRef)).channel;
+    const usesBuiltInDefaultFeed = yield* Ref.get(usesBuiltInDefaultFeedRef);
+    if (
+      usesBuiltInDefaultFeed &&
+      channel === "latest" &&
+      (yield* Ref.get(activeDefaultFeedRef)) !== "mirror"
+    ) {
+      yield* setDefaultUpdaterFeed("mirror");
+    }
     return yield* runSingleUpdaterCheck(allowDowngrade).pipe(
+      Effect.tap(() =>
+        usesBuiltInDefaultFeed
+          ? Ref.get(activeDefaultFeedRef).pipe(
+              Effect.flatMap((feed) => Ref.set(offeredDefaultFeedRef, Option.some(feed))),
+            )
+          : Effect.void,
+      ),
       Effect.catchTags({
         ElectronUpdaterCheckForUpdatesError: (error) =>
           canFallbackToGithub(channel).pipe(
@@ -750,6 +776,7 @@ export const make = Effect.gen(function* () {
               shouldFallback
                 ? switchDefaultFeedToGithub("check", describeUpdateErrorCause(error.cause)).pipe(
                     Effect.andThen(runSingleUpdaterCheck(allowDowngrade)),
+                    Effect.tap(() => Ref.set(offeredDefaultFeedRef, Option.some("github"))),
                   )
                 : Effect.fail(error),
             ),
@@ -916,7 +943,7 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.downloadUpdate.pipe(
         Effect.catchTags({
           ElectronUpdaterDownloadUpdateError: (error) =>
-            canFallbackToGithub(state.channel).pipe(
+            canFallbackDownloadToGithub(state.channel).pipe(
               Effect.flatMap((shouldFallback) => {
                 if (!shouldFallback) return Effect.fail(error);
                 return Effect.gen(function* () {
@@ -936,6 +963,7 @@ export const make = Effect.gen(function* () {
                         }),
                     ),
                   );
+                  yield* Ref.set(offeredDefaultFeedRef, Option.some("github"));
                   const refreshedState = yield* Ref.get(updateStateRef);
                   if (refreshedState.status === "up-to-date" || refreshedState.status === "error") {
                     return yield* new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
@@ -1016,10 +1044,11 @@ export const make = Effect.gen(function* () {
     );
     const isStableVersion = desktopUpdateChannelOf(version) === "latest";
     const isDefaultFeed = packagedUrl === undefined || isBuiltInDefaultFeedUrl(packagedUrl);
+    const offeredDefaultFeed = Option.getOrUndefined(yield* Ref.get(offeredDefaultFeedRef));
     const downloadFeedUrl =
       policy.feedUrl ??
       (isDefaultFeed
-        ? isStableVersion
+        ? isStableVersion && offeredDefaultFeed !== "github"
           ? DEFAULT_MIRROR_RELEASE_FEED_URL
           : DEFAULT_RELEASE_FEED_URL
         : packagedUrl);
@@ -1538,8 +1567,13 @@ export const make = Effect.gen(function* () {
             });
             const checkedAt = yield* currentIsoTimestamp;
             yield* setState(yield* noOfferState(state, checkedAt));
+            yield* Ref.set(offeredDefaultFeedRef, Option.none());
             yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
             return;
+          }
+          if (yield* Ref.get(usesBuiltInDefaultFeedRef)) {
+            const activeFeed = yield* Ref.get(activeDefaultFeedRef);
+            yield* Ref.set(offeredDefaultFeedRef, Option.some(activeFeed));
           }
           if (isOffered(state) && state.availableVersion === info.version) return;
 
@@ -1586,6 +1620,7 @@ export const make = Effect.gen(function* () {
     const checkedAt = yield* currentIsoTimestamp;
     const state = yield* Ref.get(updateStateRef);
     yield* setState(yield* noOfferState(state, checkedAt));
+    yield* Ref.set(offeredDefaultFeedRef, Option.none());
     yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
     yield* logUpdaterInfo("no updates available");
   }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));

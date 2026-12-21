@@ -453,3 +453,36 @@ it.effect("uses R2 mirror first by default and falls back to GitHub on non-secur
     expect(yield* gh404Service.get({ spec: "latest" })).toBeNull();
   }),
 );
+
+it.effect("reflects environment feed updates arriving after service startup", () =>
+  Effect.gen(function* () {
+    const env: Record<string, string | undefined> = {
+      N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/n9",
+    };
+    const requested: string[] = [];
+    const service = yield* makeService({
+      env,
+      httpClient: HttpClient.make((request) => {
+        requested.push(request.url);
+        return Effect.succeed(
+          responseJson(
+            request,
+            request.url.startsWith("http://127.0.0.1:4200/")
+              ? { version: "2.0.0" }
+              : { version: "1.0.0" },
+          ),
+        );
+      }),
+    });
+    expect(yield* service.get({ spec: "latest" })).toEqual({ version: "1.0.0" });
+    env.N9CODE_RELEASE_BASE_URL = "http://127.0.0.1:4200/n9";
+    expect(yield* service.get({ spec: "latest" })).toEqual({ version: "2.0.0" });
+    env.N9CODE_RELEASE_BASE_URL = "https://evil.example/n9";
+    const rejected = yield* service.get({ spec: "latest" }).pipe(Effect.result);
+    expect(Result.isFailure(rejected)).toBe(true);
+    expect(requested).toEqual([
+      "http://127.0.0.1:4100/n9/latest-release.json",
+      "http://127.0.0.1:4200/n9/latest-release.json",
+    ]);
+  }),
+);

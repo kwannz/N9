@@ -1,6 +1,6 @@
 // 职责：n9 CLI 自更新命令：解析受信 Generic Feed 版本（默认 R2 优先、回退 GitHub Releases）、下载校验与切换。
-// 边界：受信 Feed 与本地 service/launcher；集中解析 N9_RELEASE_BASE_URL 与 N9CODE_RELEASE_BASE_URL，不发送 GitHub PAT。
-// 不变量：受信/HTTPS/重定向/降级校验全部 fail-closed；默认模式绝不在重定向劫持时回退其他源。
+// 边界：受信 Feed 与本地 service/launcher；复用共享 cliRelease 的环境解析，不发送 GitHub PAT。
+// 不变量：受信/HTTPS/重定向/降级校验全部 fail-closed；默认模式绝不在重定向劫持时回退其他源，且下载复用元数据命中的 Feed。
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   CLI_RELEASE_CHANNELS,
@@ -12,6 +12,8 @@ import {
   newestCliReleaseVersion,
   parseLatestReleaseMetadata,
   resolveConfiguredReleaseFeedUrl,
+  resolveReleaseBaseUrlEnv,
+  resolveServerReleaseFeedCandidates,
   resolveTrustedReleaseFeedUrl,
   updateFeedFileName,
   type CliReleaseChannel,
@@ -42,9 +44,7 @@ import {
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
-  resolveEnvReleaseBaseUrl,
   resolveLauncherPath,
-  resolveServerReleaseFeedCandidates,
   syncCliLaunchers,
   windowsShimTarget,
   writePosixLauncher,
@@ -68,6 +68,7 @@ import * as CliService from "./service.ts";
 
 export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpdateError", {
   reason: Schema.String,
+  untrustedFeed: Schema.optional(Schema.Boolean),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -178,19 +179,24 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
 });
 
 const resolveFeedFileVersion = Effect.fn("cli.update.resolve_feed_file_version")(function* (
-  input: { readonly organization: string; readonly feedUrl: string },
+  input: { readonly organization?: string | undefined; readonly feedUrl: string },
   channel: CliReleaseChannel,
 ) {
+  const feedLabel =
+    input.organization === undefined
+      ? "the configured update feed"
+      : `${input.organization}'s update mirror`;
   if (channel === "preview") {
     return yield* new CliUpdateError({
-      reason: `${input.organization}'s update mirror has no preview builds.`,
+      reason: `${feedLabel} has no preview builds.`,
     });
   }
   const httpClient = yield* HttpClient.HttpClient;
   const trustedFeedUrl = resolveConfiguredReleaseFeedUrl(input.feedUrl);
   if (trustedFeedUrl === undefined) {
     return yield* new CliUpdateError({
-      reason: `${input.organization}'s update mirror URL is not a trusted HTTPS source.`,
+      reason: `${feedLabel} URL is not a trusted HTTPS source.`,
+      untrustedFeed: true,
     });
   }
   const fileName = updateFeedFileName(
@@ -201,13 +207,14 @@ const resolveFeedFileVersion = Effect.fn("cli.update.resolve_feed_file_version")
   const url = latestReleaseFileUrl(trustedFeedUrl, fileName);
   // Not the URL, whose query can hold the mirror's access token.
   const unreadable = new CliUpdateError({
-    reason: `Could not read ${fileName} from ${input.organization}'s update mirror.`,
+    reason: `Could not read ${fileName} from ${feedLabel}.`,
   });
   const body = yield* Effect.gen(function* () {
     const response = yield* httpClient.get(url);
     if (response.url !== "" && !isSameReleaseFeedOrigin(response.url, trustedFeedUrl)) {
       return yield* new CliUpdateError({
-        reason: `${input.organization}'s update mirror redirected to an untrusted host.`,
+        reason: `${feedLabel} redirected to an untrusted host.`,
+        untrustedFeed: true,
       });
     }
     const ok = yield* HttpClientResponse.filterStatusOk(response);
@@ -245,6 +252,7 @@ export const resolveTrustedFeedVersion = Effect.fn("cli.update.resolve_trusted_f
     if (trustedFeedUrl === undefined) {
       return yield* new CliUpdateError({
         reason: "The configured update feed URL is not a trusted HTTPS source.",
+        untrustedFeed: true,
       });
     }
     const httpClient = yield* HttpClient.HttpClient;
@@ -257,6 +265,7 @@ export const resolveTrustedFeedVersion = Effect.fn("cli.update.resolve_trusted_f
       if (response.url !== "" && !isSameReleaseFeedOrigin(response.url, trustedFeedUrl)) {
         return yield* new CliUpdateError({
           reason: "The update feed redirected to an untrusted host.",
+          untrustedFeed: true,
         });
       }
       if (response.status === 404) return undefined;
@@ -272,10 +281,7 @@ export const resolveTrustedFeedVersion = Effect.fn("cli.update.resolve_trusted_f
       }),
     );
     if (fetched === undefined) {
-      return yield* resolveFeedFileVersion(
-        { organization: "the configured", feedUrl: trustedFeedUrl },
-        channel,
-      );
+      return yield* resolveFeedFileVersion({ feedUrl: trustedFeedUrl }, channel);
     }
     const metadata = parseLatestReleaseMetadata(fetched);
     if (
@@ -291,18 +297,16 @@ export const resolveTrustedFeedVersion = Effect.fn("cli.update.resolve_trusted_f
   },
 );
 
-const isNonFallbackFeedError = (error: CliUpdateError): boolean =>
-  error.reason.includes("redirected to an untrusted host") ||
-  error.reason.includes("not a trusted HTTPS source");
+const isNonFallbackFeedError = (error: CliUpdateError): boolean => error.untrustedFeed === true;
 
-/** Resolves version across ordered trusted feed candidates, failing closed on redirect hijack. */
+/** Resolves version and winning feed URL across ordered trusted candidates, failing closed on untrusted feeds/redirects. */
 export const resolveTrustedFeedVersionFromCandidates = Effect.fn(
   "cli.update.resolve_trusted_feed_version_candidates",
 )(function* (feedUrls: ReadonlyArray<string>, channel: CliReleaseChannel) {
   let lastError: CliUpdateError | undefined;
   for (const feedUrl of feedUrls) {
     const result = yield* resolveTrustedFeedVersion(feedUrl, channel).pipe(Effect.result);
-    if (Result.isSuccess(result)) return result.success;
+    if (Result.isSuccess(result)) return { version: result.success, feedUrl };
     lastError = result.failure;
     if (isNonFallbackFeedError(result.failure)) {
       return yield* result.failure;
@@ -573,7 +577,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const mirror = managedUpdateMirror(policy.document);
   const feed = resolveServerReleaseFeedCandidates({
     policyFeedUrl: mirror?.feedUrl,
-    envFeedUrl: resolveEnvReleaseBaseUrl(environment),
+    envFeedUrl: resolveReleaseBaseUrlEnv(environment),
   });
 
   const currentVersion = packageJson.version;
@@ -591,17 +595,23 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     });
   }
   if (!feed.ok) {
-    return yield* new CliUpdateError({ reason: feed.reason });
+    return yield* new CliUpdateError({ reason: feed.reason, untrustedFeed: true });
   }
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
-  const targetVersion = yield* (
+  const resolvedTarget = yield* (
     input.requestedVersion !== undefined
-      ? Effect.succeed(input.requestedVersion)
+      ? Effect.succeed({
+          version: input.requestedVersion,
+          feedUrl: feed.isDefault ? undefined : feed.urls[0],
+        })
       : mirror === undefined
         ? resolveTrustedFeedVersionFromCandidates(feed.urls, channel)
-        : resolveMirrorVersion(mirror, channel)
+        : resolveMirrorVersion(mirror, channel).pipe(
+            Effect.map((version) => ({ version, feedUrl: feed.urls[0] })),
+          )
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+  const targetVersion = resolvedTarget.version;
   const targetChannel = cliReleaseChannelOf(targetVersion);
 
   const currentChannel = cliReleaseChannelOf(currentVersion);
@@ -703,7 +713,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }
   }
 
-  const releaseBaseUrl = feed.isDefault ? undefined : feed.urls[0];
+  const releaseBaseUrls =
+    resolvedTarget.feedUrl === undefined ? feed.urls : [resolvedTarget.feedUrl];
   const runtime = yield* ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,
@@ -714,7 +725,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     httpClient,
     platform,
     arch,
-    releaseBaseUrl,
+    releaseBaseUrls,
     allowAnyHttpsFeedHost: feed.configuredByPolicy,
     githubToken: undefined,
     requirePublishedRelease: mirror !== undefined,

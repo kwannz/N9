@@ -37,7 +37,13 @@ describe("resolveDesktopSshCliRunner", () => {
       "http://evil.example/n9",
       "https://github.com/evil/N9/releases",
     );
-    const witnesses = { aliasWon: 0, untrustedAliasKept: 0, primaryUsed: 0, omitted: 0 };
+    const witnesses = {
+      aliasWon: 0,
+      aliasBlankCleared: 0,
+      untrustedAliasKept: 0,
+      primaryUsed: 0,
+      omitted: 0,
+    };
     fc.assert(
       fc.property(candidates, candidates, (alias, primary) => {
         const runner = resolveDesktopSshCliRunner(makeEnvironment(), {
@@ -46,13 +52,19 @@ describe("resolveDesktopSshCliRunner", () => {
         });
         expect(runner.archiveVersion).toBe("1.2.3");
         expect(runner.archiveCacheDir).toBe("/tmp/n9-state/ssh-runtime-archives");
-        const aliasTrimmed = alias?.trim() || "";
         const primaryTrimmed = primary?.trim() || "";
-        if (aliasTrimmed !== "") {
-          expect(runner.releaseBaseUrl).toBe(aliasTrimmed);
-          witnesses.aliasWon += 1;
-          if (aliasTrimmed.startsWith("http://evil") || aliasTrimmed.includes("/evil/")) {
-            witnesses.untrustedAliasKept += 1;
+        if (alias !== undefined) {
+          const aliasTrimmed = alias.trim();
+          if (aliasTrimmed !== "") {
+            expect(runner.releaseBaseUrl).toBe(aliasTrimmed);
+            witnesses.aliasWon += 1;
+            if (aliasTrimmed.startsWith("http://evil") || aliasTrimmed.includes("/evil/")) {
+              witnesses.untrustedAliasKept += 1;
+            }
+          } else {
+            expect("releaseBaseUrl" in runner).toBe(false);
+            if (primaryTrimmed !== "") witnesses.aliasBlankCleared += 1;
+            else witnesses.omitted += 1;
           }
         } else if (primaryTrimmed !== "") {
           expect(runner.releaseBaseUrl).toBe(primaryTrimmed);
@@ -65,6 +77,7 @@ describe("resolveDesktopSshCliRunner", () => {
       { numRuns: 150 },
     );
     expect(witnesses.aliasWon).toBeGreaterThan(0);
+    expect(witnesses.aliasBlankCleared).toBeGreaterThan(0);
     expect(witnesses.untrustedAliasKept).toBeGreaterThan(0);
     expect(witnesses.primaryUsed).toBeGreaterThan(0);
     expect(witnesses.omitted).toBeGreaterThan(0);

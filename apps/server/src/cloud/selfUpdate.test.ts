@@ -637,9 +637,24 @@ it("keeps hosted services off while self-update unlocks only for trusted feed UR
   ).toBe("desktop-managed");
   expect(
     ServerSelfUpdate.resolveServerSelfUpdateCapability({
+      desktopManaged: true,
+      launcherManaged: true,
+      feedUrl: "https://evil.example/n9",
+    }),
+  ).toBe("desktop-managed");
+  expect(
+    ServerSelfUpdate.resolveServerSelfUpdateCapability({
       desktopManaged: false,
       launcherManaged: true,
       feedUrl: "http://127.0.0.1:4100/n9",
+    }),
+  ).toBe("boot-service");
+  expect(
+    ServerSelfUpdate.resolveServerSelfUpdateCapability({
+      desktopManaged: false,
+      launcherManaged: true,
+      feedUrl: "https://updates.example.com/n9",
+      configuredByPolicy: true,
     }),
   ).toBe("boot-service");
   expect(

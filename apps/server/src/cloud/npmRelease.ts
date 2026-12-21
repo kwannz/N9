@@ -11,6 +11,8 @@ import {
   isSameReleaseFeedOrigin,
   latestReleaseManifestUrl,
   parseLatestReleaseMetadata,
+  resolveReleaseBaseUrlEnv,
+  resolveServerReleaseFeedCandidates,
 } from "@n9tools/shared/cliRelease";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
@@ -24,7 +26,6 @@ import { HttpClient } from "effect/http";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror } from "../policy/managedUpdates.ts";
-import { resolveEnvReleaseBaseUrl, resolveServerReleaseFeedCandidates } from "./pinnedRuntime.ts";
 
 const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
 const isServerNpmReleaseError = Schema.is(ServerNpmReleaseError);
@@ -43,10 +44,11 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const environment = yield* HostProcess.Environment;
   const policy = Option.getOrUndefined(yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy));
   const mirror = managedUpdateMirror(policy?.document);
-  const feed = resolveServerReleaseFeedCandidates({
-    policyFeedUrl: mirror?.feedUrl,
-    envFeedUrl: resolveEnvReleaseBaseUrl(environment),
-  });
+  const resolveFeed = () =>
+    resolveServerReleaseFeedCandidates({
+      policyFeedUrl: mirror?.feedUrl,
+      envFeedUrl: resolveReleaseBaseUrlEnv(environment),
+    });
 
   type FeedLookupOutcome =
     | { readonly kind: "found"; readonly release: ServerNpmRelease }
@@ -128,8 +130,8 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
 
   const lookupFeed = Effect.fn("NpmRelease.lookupFeed")(function* (
     spec: string,
+    feed: Extract<ReturnType<typeof resolveFeed>, { readonly ok: true }>,
   ): Effect.fn.Return<ServerNpmRelease | null, ServerNpmReleaseError> {
-    if (!feed.ok) return yield* new ServerNpmReleaseError({ reason: feed.reason });
     let lastOutcome: FeedLookupOutcome = { kind: "not-found" };
     for (const feedUrl of feed.urls) {
       const outcome = yield* lookupSingleFeed(feedUrl, spec);
@@ -145,8 +147,12 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const cache = yield* Cache.make({
     capacity: 32,
     timeToLive: Duration.minutes(1),
-    lookup: Effect.fn("NpmRelease.lookup")(function* (spec: string) {
-      return yield* lookupFeed(spec);
+    lookup: Effect.fn("NpmRelease.lookup")(function* (key: string) {
+      const separator = key.indexOf("\0");
+      const spec = separator === -1 ? key : key.slice(separator + 1);
+      const feed = resolveFeed();
+      if (!feed.ok) return yield* new ServerNpmReleaseError({ reason: feed.reason });
+      return yield* lookupFeed(spec, feed);
     }),
   });
   return NpmRelease.of({
@@ -157,7 +163,10 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
           () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
         ),
       );
-      return yield* Cache.get(cache, spec);
+      const feed = resolveFeed();
+      if (!feed.ok) return yield* new ServerNpmReleaseError({ reason: feed.reason });
+      const cacheKey = `${feed.isDefault ? "default" : "explicit"}:${feed.urls.join(",")}\0${spec}`;
+      return yield* Cache.get(cache, cacheKey);
     }),
   });
 });

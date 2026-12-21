@@ -9,6 +9,7 @@ import {
   CLI_RELEASE_BASE_URL_ALIAS_ENV,
   CLI_RELEASE_BASE_URL_ENV,
   DEFAULT_MIRROR_RELEASE_FEED_URL,
+  DEFAULT_RELEASE_FEED_CANDIDATES,
   DEFAULT_RELEASE_FEED_URL,
   cliArchiveFileName,
   cliArchivePlatformKey,
@@ -31,6 +32,7 @@ import {
   resolveDefaultReleaseFeedCandidates,
   resolveReleaseBaseUrlEnv,
   resolveServerReleaseFeed,
+  resolveServerReleaseFeedCandidates,
   resolveTrustedReleaseFeedCandidates,
   resolveTrustedReleaseFeedUrl,
 } from "./cliRelease.ts";
@@ -177,6 +179,17 @@ describe("cliRelease", () => {
         [CLI_RELEASE_BASE_URL_ALIAS_ENV]: "   ",
         [CLI_RELEASE_BASE_URL_ENV]: " https://n9.codes/n9 ",
       }),
+    ).toBeUndefined();
+    expect(
+      resolveReleaseBaseUrlEnv({
+        [CLI_RELEASE_BASE_URL_ALIAS_ENV]: "",
+        [CLI_RELEASE_BASE_URL_ENV]: " https://n9.codes/n9 ",
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveReleaseBaseUrlEnv({
+        [CLI_RELEASE_BASE_URL_ENV]: " https://n9.codes/n9 ",
+      }),
     ).toBe("https://n9.codes/n9");
     expect(
       resolveReleaseBaseUrlEnv({
@@ -184,9 +197,15 @@ describe("cliRelease", () => {
         [CLI_RELEASE_BASE_URL_ENV]: "  ",
       }),
     ).toBeUndefined();
+    expect(resolveServerReleaseFeedCandidates({})).toEqual({
+      ok: true,
+      urls: DEFAULT_RELEASE_FEED_CANDIDATES,
+      configuredByPolicy: false,
+      isDefault: true,
+    });
   });
 
-  it("enforces N9_RELEASE_BASE_URL precedence and fail-closed candidate resolution", () => {
+  it("enforces readN9Env precedence and fail-closed candidate resolution", () => {
     const trustedArb = fc.constantFrom(
       "https://download.berserkapi.com",
       "https://n9.codes/n9/",
@@ -203,6 +222,7 @@ describe("cliRelease", () => {
     const witnesses = {
       aliasUntrustedBlocked: 0,
       aliasTrustedSingle: 0,
+      aliasBlankOverridesPrimary: 0,
       primaryFallback: 0,
       defaultPair: 0,
     };
@@ -220,26 +240,54 @@ describe("cliRelease", () => {
           };
           const resolved = resolveReleaseBaseUrlEnv(env);
           const candidates = resolveTrustedReleaseFeedCandidates(resolved);
-          const aliasTrimmed = aliasRaw?.trim() || "";
+          const serverCandidates = resolveServerReleaseFeedCandidates({ envFeedUrl: resolved });
           const primaryTrimmed = primaryRaw?.trim() || "";
-          if (aliasTrimmed !== "") {
-            expect(resolved).toBe(aliasTrimmed);
-            const expected = resolveTrustedReleaseFeedUrl(aliasTrimmed);
-            if (expected === undefined) {
-              expect(candidates).toBeUndefined();
-              witnesses.aliasUntrustedBlocked += 1;
+          if (aliasRaw !== undefined) {
+            const aliasTrimmed = aliasRaw.trim();
+            if (aliasTrimmed === "") {
+              expect(resolved).toBeUndefined();
+              expect(candidates).toEqual(DEFAULT_RELEASE_FEED_CANDIDATES);
+              expect(serverCandidates).toEqual({
+                ok: true,
+                urls: DEFAULT_RELEASE_FEED_CANDIDATES,
+                configuredByPolicy: false,
+                isDefault: true,
+              });
+              if (primaryTrimmed !== "") witnesses.aliasBlankOverridesPrimary += 1;
+              else witnesses.defaultPair += 1;
             } else {
-              expect(candidates).toEqual([expected]);
-              witnesses.aliasTrustedSingle += 1;
+              expect(resolved).toBe(aliasTrimmed);
+              const expected = resolveTrustedReleaseFeedUrl(aliasTrimmed);
+              if (expected === undefined) {
+                expect(candidates).toBeUndefined();
+                expect(serverCandidates.ok).toBe(false);
+                witnesses.aliasUntrustedBlocked += 1;
+              } else {
+                expect(candidates).toEqual([expected]);
+                expect(serverCandidates).toEqual({
+                  ok: true,
+                  urls: [expected],
+                  configuredByPolicy: false,
+                  isDefault: false,
+                });
+                witnesses.aliasTrustedSingle += 1;
+              }
             }
           } else if (primaryTrimmed !== "") {
             expect(resolved).toBe(primaryTrimmed);
             const expected = resolveTrustedReleaseFeedUrl(primaryTrimmed);
             expect(candidates).toEqual(expected === undefined ? undefined : [expected]);
+            expect(serverCandidates.ok).toBe(expected !== undefined);
             witnesses.primaryFallback += 1;
           } else {
             expect(resolved).toBeUndefined();
-            expect(candidates).toEqual([DEFAULT_MIRROR_RELEASE_FEED_URL, DEFAULT_RELEASE_FEED_URL]);
+            expect(candidates).toEqual(DEFAULT_RELEASE_FEED_CANDIDATES);
+            expect(serverCandidates).toEqual({
+              ok: true,
+              urls: DEFAULT_RELEASE_FEED_CANDIDATES,
+              configuredByPolicy: false,
+              isDefault: true,
+            });
             witnesses.defaultPair += 1;
           }
         },
@@ -248,6 +296,7 @@ describe("cliRelease", () => {
     );
     expect(witnesses.aliasUntrustedBlocked).toBeGreaterThan(0);
     expect(witnesses.aliasTrustedSingle).toBeGreaterThan(0);
+    expect(witnesses.aliasBlankOverridesPrimary).toBeGreaterThan(0);
     expect(witnesses.primaryFallback).toBeGreaterThan(0);
     expect(witnesses.defaultPair).toBeGreaterThan(0);
   });

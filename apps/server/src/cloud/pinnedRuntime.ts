@@ -1,6 +1,6 @@
 // 职责：优先从受信 R2 镜像、回退 GitHub Releases 下载、校验并原子安装锁定版本的 n9 运行时。
-// 边界：只依赖受信 Feed、SHA256SUMS 与本地文件系统；集中解析 N9_RELEASE_BASE_URL 与 N9CODE_RELEASE_BASE_URL。
-// 不变量：显式 Feed 或重定向跨域与校验和不匹配一律 fail-closed；仅默认模式在非安全错误时回退 GitHub Releases。
+// 边界：只依赖共享 cliRelease 解析出的受信 Feed、SHA256SUMS 与本地文件系统；不重复维护环境变量优先级逻辑。
+// 不变量：显式 Feed 或重定向跨域一律 fail-closed；默认模式允许 404/5xx/超时/校验和不匹配（如认证页）回退并重新校验 HTTPS SHA256SUMS。
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -17,8 +17,8 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
-  CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHECKSUMS_FILE,
+  DEFAULT_RELEASE_FEED_CANDIDATES,
   cliArchiveFileName,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
@@ -27,8 +27,6 @@ import {
   isSameReleaseFeedOrigin,
   parseChecksums,
   resolveConfiguredReleaseFeedUrl,
-  resolveDefaultReleaseFeedCandidates,
-  resolveServerReleaseFeed,
   resolveTrustedReleaseFeedUrl,
 } from "@n9tools/shared/cliRelease";
 
@@ -45,57 +43,6 @@ import {
 } from "./serviceProtocol.ts";
 
 const PINNED_RUNTIME_DIR = "runtime";
-export const PREFERRED_CLI_RELEASE_BASE_URL_ENV = "N9_RELEASE_BASE_URL";
-
-export function resolveEnvReleaseBaseUrl(
-  environment: Readonly<Record<string, string | undefined>>,
-): string | undefined {
-  const preferred = environment[PREFERRED_CLI_RELEASE_BASE_URL_ENV]?.trim();
-  if (preferred !== undefined && preferred !== "") return preferred;
-  const legacy = environment[CLI_RELEASE_BASE_URL_ENV]?.trim();
-  return legacy !== undefined && legacy !== "" ? legacy : undefined;
-}
-
-export type ServerReleaseFeedCandidatesResolution =
-  | {
-      readonly ok: true;
-      readonly urls: ReadonlyArray<string>;
-      readonly configuredByPolicy: boolean;
-      readonly isDefault: boolean;
-    }
-  | { readonly ok: false; readonly reason: string };
-
-export function resolveServerReleaseFeedCandidates(input: {
-  readonly policyFeedUrl?: string | undefined;
-  readonly envFeedUrl?: string | undefined;
-}): ServerReleaseFeedCandidatesResolution {
-  const policyRaw = input.policyFeedUrl?.trim();
-  const envRaw = input.envFeedUrl?.trim();
-  const resolved = resolveServerReleaseFeed({
-    policyFeedUrl: policyRaw,
-    envFeedUrl: envRaw,
-  });
-  if (!resolved.ok) return resolved;
-  const hasExplicitFeed =
-    (policyRaw !== undefined && policyRaw !== "") || (envRaw !== undefined && envRaw !== "");
-  if (hasExplicitFeed) {
-    return {
-      ok: true,
-      urls: [resolved.url],
-      configuredByPolicy: resolved.configuredByPolicy,
-      isDefault: false,
-    };
-  }
-  const defaults = resolveDefaultReleaseFeedCandidates()
-    .map((candidate) => resolveTrustedReleaseFeedUrl(candidate))
-    .filter((url): url is string => url !== undefined);
-  return {
-    ok: true,
-    urls: defaults.length > 0 ? defaults : [resolved.url],
-    configuredByPolicy: false,
-    isDefault: true,
-  };
-}
 const PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10);
 const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
 // A trickling connection never stalls, so the stall bound alone let one bad path run at
@@ -148,6 +95,8 @@ export class PinnedRuntimeInstallError extends Schema.TaggedError<PinnedRuntimeI
     stderrLength: Schema.optional(Schema.Number),
     httpStatus: Schema.optional(Schema.Number),
     downloadHost: Schema.optional(Schema.String),
+    untrustedRedirect: Schema.optional(Schema.Boolean),
+    feedFallback: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -191,6 +140,7 @@ interface PinnedRuntimeInstallInput {
   readonly arch: string;
   readonly httpClient: HttpClient.HttpClient;
   readonly releaseBaseUrl?: string | undefined;
+  readonly releaseBaseUrls?: ReadonlyArray<string> | undefined;
   readonly githubToken?: string | undefined;
   /** Policy/build configured mirror may use any HTTPS host; runtime env stays on the trusted allowlist. */
   readonly allowAnyHttpsFeedHost?: boolean | undefined;
@@ -283,6 +233,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
             step: `${step} (untrusted redirect)`,
             httpStatus: response.status,
             downloadHost: URL.parse(finalUrl)?.host,
+            untrustedRedirect: true,
+            feedFallback: false,
           });
         }
         if (response.status === 416) return concatChunks(chunks, received);
@@ -429,6 +381,7 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   if (platformKey === undefined) {
     return yield* new PinnedRuntimeInstallError({
       step: `selecting an N9 release archive for ${input.platform}-${input.arch}`,
+      feedFallback: false,
     });
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
@@ -445,7 +398,11 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   const digest = yield* Effect.tryPromise({
     try: () => crypto.subtle.digest("SHA-256", archive),
     catch: (cause) =>
-      new PinnedRuntimeInstallError({ step: "verifying the N9 release archive", cause }),
+      new PinnedRuntimeInstallError({
+        step: "verifying the N9 release archive",
+        feedFallback: false,
+        cause,
+      }),
   });
   if (Hex.encode(new Uint8Array(digest)) !== expected) {
     return yield* new PinnedRuntimeInstallError({
@@ -527,11 +484,7 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
       error.cause.response?.status === 404));
 
 const canFallbackPinnedRuntimeError = (error: PinnedRuntimeInstallError): boolean =>
-  !error.step.includes("untrusted redirect") &&
-  error.step !== "validating the N9 release feed URL" &&
-  !error.step.startsWith("selecting ") &&
-  error.step !== "verifying the N9 release archive checksum" &&
-  error.step !== "verifying the N9 release archive";
+  error.untrustedRedirect !== true && error.feedFallback !== false;
 
 const runAcrossFeedCandidates = Effect.fn("cloud.pinned_runtime.run_across_feed_candidates")(
   function* <A>(
@@ -548,7 +501,11 @@ const runAcrossFeedCandidates = Effect.fn("cloud.pinned_runtime.run_across_feed_
       }
     }
     return yield* (
-      lastError ?? new PinnedRuntimeInstallError({ step: "validating the N9 release feed URL" })
+      lastError ??
+      new PinnedRuntimeInstallError({
+        step: "validating the N9 release feed URL",
+        feedFallback: false,
+      })
     );
   },
 );
@@ -556,23 +513,37 @@ const runAcrossFeedCandidates = Effect.fn("cloud.pinned_runtime.run_across_feed_
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
+  const validateFeed =
+    input.allowAnyHttpsFeedHost === true
+      ? resolveConfiguredReleaseFeedUrl
+      : resolveTrustedReleaseFeedUrl;
   const rawFeedBaseUrl = input.releaseBaseUrl?.trim();
-  const feedCandidates: ReadonlyArray<string> =
-    rawFeedBaseUrl === undefined || rawFeedBaseUrl === ""
-      ? resolveDefaultReleaseFeedCandidates()
-          .map((candidate) => resolveTrustedReleaseFeedUrl(candidate))
-          .filter((url): url is string => url !== undefined)
-      : (() => {
-          const validated =
-            input.allowAnyHttpsFeedHost === true
-              ? resolveConfiguredReleaseFeedUrl(rawFeedBaseUrl)
-              : resolveTrustedReleaseFeedUrl(rawFeedBaseUrl);
-          return validated === undefined ? [] : [validated];
-        })();
+  let invalidFeedRaw = rawFeedBaseUrl ?? "";
+  let feedCandidates: ReadonlyArray<string>;
+  if (input.releaseBaseUrls !== undefined) {
+    const validated: string[] = [];
+    let failed = false;
+    for (const candidate of input.releaseBaseUrls) {
+      const normalized = validateFeed(candidate);
+      if (normalized === undefined) {
+        invalidFeedRaw = candidate;
+        failed = true;
+        break;
+      }
+      validated.push(normalized);
+    }
+    feedCandidates = failed ? [] : validated;
+  } else if (rawFeedBaseUrl !== undefined && rawFeedBaseUrl !== "") {
+    const validated = validateFeed(rawFeedBaseUrl);
+    feedCandidates = validated === undefined ? [] : [validated];
+  } else {
+    feedCandidates = DEFAULT_RELEASE_FEED_CANDIDATES;
+  }
   if (feedCandidates.length === 0) {
     return yield* new PinnedRuntimeInstallError({
       step: "validating the N9 release feed URL",
-      downloadHost: URL.parse(rawFeedBaseUrl ?? "")?.host,
+      downloadHost: URL.parse(invalidFeedRaw)?.host,
+      feedFallback: false,
     });
   }
   const { fs } = input;
@@ -594,6 +565,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
       if (platformKey === undefined) {
         return yield* new PinnedRuntimeInstallError({
           step: `selecting an N9 release archive for ${input.platform}-${input.arch}`,
+          feedFallback: false,
         });
       }
       yield* runAcrossFeedCandidates(feedCandidates, (feedBaseUrl) =>

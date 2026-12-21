@@ -955,4 +955,51 @@ describe("DesktopShellEnvironment", () => {
       assert.deepEqual(env, { PATH: "C:\\Shell\\Bin;C:\\Windows\\System32" });
     }),
   );
+
+  it.effect(
+    "canonicalizes login-shell N9_RELEASE_BASE_URL onto N9CODE_RELEASE_BASE_URL without overriding inherited values",
+    () =>
+      Effect.gen(function* () {
+        const fromProfileEnv: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+        let publishedPatch: Record<string, string | null | undefined> | undefined;
+        yield* runShellEnvironment({
+          env: fromProfileEnv,
+          platform: "darwin",
+          handler: () =>
+            envOutput({
+              PATH: "/opt/homebrew/bin:/usr/bin",
+              N9_RELEASE_BASE_URL: "https://download.berserkapi.com",
+              N9CODE_RELEASE_BASE_URL: "https://n9.codes/n9",
+            }),
+          use: (service) =>
+            Effect.gen(function* () {
+              yield* service.installIntoProcess;
+              const ok = yield* service.awaitDiscovery;
+              const head = yield* Stream.runHead(service.updates);
+              if (Option.isSome(head)) publishedPatch = head.value.environment;
+              return ok;
+            }),
+        });
+        assert.equal(publishedPatch?.N9CODE_RELEASE_BASE_URL, "https://download.berserkapi.com");
+        assert.equal(fromProfileEnv.N9CODE_RELEASE_BASE_URL, "https://download.berserkapi.com");
+        assert.isUndefined(fromProfileEnv.N9_RELEASE_BASE_URL);
+
+        const inheritedEnv: NodeJS.ProcessEnv = {
+          SHELL: "/bin/zsh",
+          PATH: "/usr/bin",
+          N9CODE_RELEASE_BASE_URL: "https://n9.codes/n9",
+        };
+        yield* runShellEnvironment({
+          env: inheritedEnv,
+          platform: "darwin",
+          handler: () =>
+            envOutput({
+              PATH: "/opt/homebrew/bin:/usr/bin",
+              N9_RELEASE_BASE_URL: "https://evil.example/n9",
+            }),
+        });
+        assert.equal(inheritedEnv.N9CODE_RELEASE_BASE_URL, "https://n9.codes/n9");
+        assert.isUndefined(inheritedEnv.N9_RELEASE_BASE_URL);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

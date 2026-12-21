@@ -383,6 +383,137 @@ esac
     }
   });
 
+  it("validates redirects with wget (no curl) and handles bare-origin and uppercase GitHub URLs", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ssh-wget-"));
+    try {
+      const bin = NodePath.join(root, "bin");
+      const stem = `n9-${ARCHIVE.archiveVersion}-linux-x64`;
+      NodeFS.mkdirSync(bin);
+      NodeFS.mkdirSync(NodePath.join(root, stem));
+      NodeFS.writeFileSync(NodePath.join(root, stem, "n9"), "#!/bin/sh\necho ok\n", {
+        mode: 0o755,
+      });
+      const tarball = NodePath.join(root, "ok.tar.gz");
+      NodeChildProcess.execFileSync("tar", ["-czf", tarball, "-C", root, stem]);
+      const validSha = NodeChildProcess.execFileSync("shasum", ["-a", "256", tarball], {
+        encoding: "utf8",
+      })
+        .trim()
+        .split(/\s+/)[0]!;
+      NodeFS.writeFileSync(NodePath.join(root, "SHA256SUMS"), `${validSha}  ${stem}.tar.gz\n`);
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "uname"),
+        `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
+        { mode: 0o755 },
+      );
+      // Symlink only non-curl utilities into a restricted bin dir so command -v curl misses.
+      for (const tool of [
+        "sh",
+        "cp",
+        "mkdir",
+        "rm",
+        "mv",
+        "cat",
+        "grep",
+        "cut",
+        "tr",
+        "tar",
+        "mktemp",
+        "printf",
+        "shasum",
+        "sha256sum",
+        "chmod",
+      ]) {
+        const found = NodeChildProcess.spawnSync("/bin/sh", ["-c", `command -v ${tool}`], {
+          encoding: "utf8",
+        }).stdout.trim();
+        if (found.startsWith("/")) {
+          const target = NodePath.join(bin, tool);
+          if (!NodeFS.existsSync(target)) NodeFS.symlinkSync(found, target);
+        }
+      }
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "wget"),
+        `#!/bin/sh
+out=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -O) out="$2"; shift 2 ;;
+    --timeout=*|--tries=*|-S|-q) shift ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+printf '%s\\n' "$url" >> "$LOG_FILE"
+case "$url" in
+  */SHA256SUMS) cp "$ROOT/SHA256SUMS" "$out" ;;
+  *) cp "$ROOT/ok.tar.gz" "$out" ;;
+esac
+case "$WGET_MODE" in
+  bare-origin) printf '  Location: https://download.berserkapi.com\\r\\n' >&2 ;;
+  uppercase-gh) printf '  location: https://GITHUB.COM/KWANNZ/N9/RELEASES/download/v1.0.0/file\\r\\n' >&2 ;;
+  relative) printf '  Location: /v1.0.0/redirected\\r\\n' >&2 ;;
+  evil) printf '  Location: https://evil.example/payload\\r\\n' >&2 ;;
+  protocol-relative) printf '  Location: //evil.example/payload\\r\\n' >&2 ;;
+esac
+exit 0
+`,
+        { mode: 0o755 },
+      );
+      const runner = NodePath.join(root, "run-n9.sh");
+      NodeFS.writeFileSync(
+        runner,
+        SshTunnel.buildRemoteN9RunnerScript({
+          ...ARCHIVE,
+          releaseBaseUrl: "https://github.com/kwannz/N9/releases",
+        }),
+      );
+      const runMode = (mode: string) => {
+        const caseHome = NodeFS.mkdtempSync(NodePath.join(root, `home-${mode}-`));
+        const logFile = NodePath.join(caseHome, "wget.log");
+        const result = NodeChildProcess.spawnSync("/bin/sh", [runner, "--version"], {
+          encoding: "utf8",
+          env: {
+            HOME: caseHome,
+            PATH: bin,
+            ROOT: root,
+            LOG_FILE: logFile,
+            WGET_MODE: mode,
+          },
+        });
+        const stagingEntries = NodeFS.existsSync(NodePath.join(caseHome, ".n9/runtime/versions"))
+          ? NodeFS.readdirSync(NodePath.join(caseHome, ".n9/runtime/versions"))
+          : [];
+        return { result, stagingEntries };
+      };
+      const ghRunner = NodePath.join(root, "run-r2.sh");
+      NodeFS.writeFileSync(ghRunner, SshTunnel.buildRemoteN9RunnerScript(ARCHIVE));
+      const bareOriginHome = NodeFS.mkdtempSync(NodePath.join(root, "home-bare-"));
+      const bareOrigin = NodeChildProcess.spawnSync("/bin/sh", [ghRunner, "--version"], {
+        encoding: "utf8",
+        env: {
+          HOME: bareOriginHome,
+          PATH: bin,
+          ROOT: root,
+          LOG_FILE: NodePath.join(bareOriginHome, "wget.log"),
+          WGET_MODE: "bare-origin",
+        },
+      });
+      assert.equal(bareOrigin.status, 0, bareOrigin.stderr);
+      assert.equal(runMode("uppercase-gh").result.status, 0);
+      assert.equal(runMode("relative").result.status, 0);
+      for (const badMode of ["evil", "protocol-relative"]) {
+        const bad = runMode(badMode);
+        assert.equal(bad.result.status, 1, badMode);
+        assert.include(bad.result.stderr, "untrusted host", badMode);
+        assert.deepEqual(bad.stagingEntries, [], badMode);
+      }
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("cuts off slow remote downloads after 20 seconds so desktop fallback starts sooner", () => {
     const script = SshTunnel.buildRemoteN9RunnerScript(ARCHIVE);
     assert.include(script, "--connect-timeout 30");
@@ -2403,7 +2534,7 @@ describe("release archive throughput guard", () => {
       assert.include(error.message, "50 KB/s");
       assert.include(error.message, "20.0 KB/s");
       assert.include(error.message, "proxy");
-      assert.include(error.message, "N9CODE_RELEASE_BASE_URL");
+      assert.include(error.message, "N9_RELEASE_BASE_URL");
     }),
   );
 

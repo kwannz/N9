@@ -18,7 +18,10 @@ import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as Schema from "effect/Schema";
 
-import { CLI_RELEASE_BASE_URL_ENV } from "@n9tools/shared/cliRelease";
+import {
+  CLI_RELEASE_BASE_URL_ALIAS_ENV,
+  CLI_RELEASE_BASE_URL_ENV,
+} from "@n9tools/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -36,8 +39,6 @@ import {
   launcherOwnsVersionsDir,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
-  PREFERRED_CLI_RELEASE_BASE_URL_ENV,
-  resolveEnvReleaseBaseUrl,
   type PinnedRuntimePreflightBlockedError,
 } from "./pinnedRuntime.ts";
 import {
@@ -856,16 +857,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const arch = yield* HostProcess.Architecture;
   const uid = yield* HostProcess.UserId;
   const httpClient = yield* HttpClient.HttpClient;
-  const preferredReleaseBaseUrl = Option.getOrUndefined(
-    yield* Config.String(PREFERRED_CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
+  const preferredReleaseBaseUrl = yield* Config.String(CLI_RELEASE_BASE_URL_ALIAS_ENV).pipe(
+    Config.option,
   );
-  const legacyReleaseBaseUrl = Option.getOrUndefined(
-    yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
-  );
-  const releaseBaseUrl = resolveEnvReleaseBaseUrl({
-    [PREFERRED_CLI_RELEASE_BASE_URL_ENV]: preferredReleaseBaseUrl,
-    [CLI_RELEASE_BASE_URL_ENV]: legacyReleaseBaseUrl,
-  });
+  const legacyReleaseBaseUrl = Option.isSome(preferredReleaseBaseUrl)
+    ? Option.none<string>()
+    : yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option);
+  const releaseBaseUrl =
+    Option.getOrUndefined(
+      Option.orElse(preferredReleaseBaseUrl, () => legacyReleaseBaseUrl),
+    )?.trim() || undefined;
   const homeDir = yield* Config.String(platform === "win32" ? "USERPROFILE" : "HOME").pipe(
     Config.withDefault(""),
   );

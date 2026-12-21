@@ -2,6 +2,7 @@
 // 边界：只由 Electron 主进程持有探测与缓存，并通过 fd4 通知后端；不直接校验 Feed URL 可信性。
 // 不变量：仅同步显式白名单变量（含 N9_RELEASE_BASE_URL 与 N9CODE_RELEASE_BASE_URL），绝不覆盖已显式继承的宿主值。
 import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@n9tools/contracts";
+import { applyN9EnvAliases } from "@n9tools/shared/n9Env";
 import {
   applyShellEnvironment,
   buildEnvironmentCaptureCommand,
@@ -144,7 +145,10 @@ const WINDOWS_PROFILE_ENV_NAMES = [
   "FNM_MULTISHELL_PATH",
   "N9CODE_TELEMETRY_ENABLED",
   "DO_NOT_TRACK",
+  "N9_RELEASE_BASE_URL",
+  "N9CODE_RELEASE_BASE_URL",
 ] as const;
+const RELEASE_BASE_URL_ENV_NAMES = ["N9_RELEASE_BASE_URL", "N9CODE_RELEASE_BASE_URL"] as const;
 const LOCALE_ENV_NAMES = ["LANG", "LC_ALL", "LC_CTYPE"] as const;
 const ANDROID_SDK_ENV_NAMES = ["ANDROID_HOME", "ANDROID_SDK_ROOT"] as const;
 const FALLBACK_LC_CTYPE = "en_US.UTF-8";
@@ -507,6 +511,16 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
         config.env[name] = profile[name];
       }
     }
+    if (
+      config.env.N9_RELEASE_BASE_URL === undefined &&
+      config.env.N9CODE_RELEASE_BASE_URL === undefined
+    ) {
+      for (const name of RELEASE_BASE_URL_ENV_NAMES) {
+        if (profile[name] !== undefined) {
+          config.env[name] = profile[name];
+        }
+      }
+    }
     const prepared = Boolean(noProfile.PATH && profile.PATH);
     return { prepared, fromUserShell: prepared && !fromFallback };
   },
@@ -611,11 +625,20 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       "N9CODE_TELEMETRY_ENABLED",
       "DO_NOT_TRACK",
       "N9CODE_FEATURE_FLAGS",
-      "N9_RELEASE_BASE_URL",
-      "N9CODE_RELEASE_BASE_URL",
     ] as const) {
       if (!config.env[name] && shellEnvironment[name]) {
         config.env[name] = shellEnvironment[name];
+      }
+    }
+
+    if (
+      config.env.N9_RELEASE_BASE_URL === undefined &&
+      config.env.N9CODE_RELEASE_BASE_URL === undefined
+    ) {
+      for (const name of RELEASE_BASE_URL_ENV_NAMES) {
+        if (shellEnvironment[name] !== undefined) {
+          config.env[name] = shellEnvironment[name];
+        }
       }
     }
 
@@ -723,6 +746,7 @@ const CACHED_ENV_NAMES = [
   "DO_NOT_TRACK",
   // The server reads its flags once at start, before discovery can finish.
   "N9CODE_FEATURE_FLAGS",
+  "N9CODE_RELEASE_BASE_URL",
 ] as const;
 
 // A fallback's PATH replaces an untrusted cached PATH together with the mise metadata describing it.
@@ -799,6 +823,7 @@ export const make = Effect.gen(function* () {
       const { prepared } = discovery;
       const final = settled(discovery);
       stripAppImagePaths(fresh);
+      applyN9EnvAliases(fresh);
       const patch: ShellEnvironmentPatch = Object.fromEntries(
         Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
       );

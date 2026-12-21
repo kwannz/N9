@@ -1612,7 +1612,7 @@ describe("DesktopUpdates R2 mirror-first and GitHub fallback", () => {
             },
           ] as readonly ElectronUpdater.ElectronUpdaterFeedUrl[],
           expectedChecks: 2,
-          expectedPage: "https://download.berserkapi.com/v1.2.4/",
+          expectedPage: "https://github.com/kwannz/N9/releases/tag/v1.2.4",
         },
       ] as const;
 
@@ -1706,5 +1706,64 @@ describe("DesktopUpdates R2 mirror-first and GitHub fallback", () => {
         );
       },
     ),
+  );
+
+  it.effect(
+    "resets back to R2 mirror on subsequent checks and opens GitHub manual download after fallback",
+    () =>
+      Effect.gen(function* () {
+        let checkAttempt = 0;
+        const harness: ReturnType<typeof makeHarness> = makeHarness({
+          env: { N9CODE_DESKTOP_MOCK_UPDATES: "false" },
+          cannotReplaceApp: true,
+          checkForUpdates: Effect.suspend(() => {
+            checkAttempt += 1;
+            if (checkAttempt === 1) {
+              return Effect.fail(
+                new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                  channel: "latest",
+                  cause: new Error("R2 offline"),
+                }),
+              );
+            }
+            return Effect.sync(() => harness.emit("update-available", { version: "1.2.4" }));
+          }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            yield* updates.check("menu");
+            yield* flushCallbacks;
+            yield* updates.download;
+            assert.deepEqual(harness.openedUrls, [
+              "https://github.com/kwannz/N9/releases/tag/v1.2.4",
+            ]);
+
+            yield* updates.check("menu");
+            yield* flushCallbacks;
+            yield* updates.download;
+            assert.deepEqual(harness.openedUrls, [
+              "https://github.com/kwannz/N9/releases/tag/v1.2.4",
+              "https://download.berserkapi.com/v1.2.4/",
+            ]);
+            assert.deepEqual(harness.feedUrls(), [
+              { provider: "generic", url: "https://download.berserkapi.com" },
+              {
+                provider: "generic",
+                url: "https://github.com/kwannz/N9/releases/latest/download",
+              },
+              { provider: "generic", url: "https://download.berserkapi.com" },
+            ]);
+          }),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              TestClock.layer(),
+              makeFeedLayer(harness, "provider: generic\nurl: https://download.berserkapi.com\n"),
+            ),
+          ),
+        );
+      }),
   );
 });

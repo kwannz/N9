@@ -1,6 +1,6 @@
 // 职责：守护 pinnedRuntime 的运行时下载校验、断点续传、环境变量优先级、R2 优先回退与裁剪逻辑。
 // 边界：本地临时目录与 mock HttpClient/ProcessRunner；不访问公网或真实 N9 用户数据。
-// 不变量：N9_RELEASE_BASE_URL 严格优先于 N9CODE_RELEASE_BASE_URL；重定向劫持与校验和不匹配绝不回退其他源。
+// 不变量：N9_RELEASE_BASE_URL 严格按 readN9Env 优先于 N9CODE_RELEASE_BASE_URL；重定向劫持绝不回退，校验和不匹配（如认证页）允许回退并重验 HTTPS SHA256SUMS。
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- only Node can create the NTFS junction this test needs.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,9 +20,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
+  CLI_RELEASE_BASE_URL_ALIAS_ENV,
   CLI_RELEASE_BASE_URL_ENV,
   DEFAULT_MIRROR_RELEASE_FEED_URL,
   DEFAULT_RELEASE_FEED_URL,
+  resolveReleaseBaseUrlEnv,
+  resolveServerReleaseFeedCandidates,
 } from "@n9tools/shared/cliRelease";
 import * as fc from "fast-check";
 
@@ -33,11 +36,8 @@ import {
   pinnedRuntimePaths,
   PinnedRuntimeInstallError,
   pointServicePathAtRuntime,
-  PREFERRED_CLI_RELEASE_BASE_URL_ENV,
   type PinnedRuntimeProgress,
   prunePinnedRuntimes,
-  resolveEnvReleaseBaseUrl,
-  resolveServerReleaseFeedCandidates,
 } from "./pinnedRuntime.ts";
 import { SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
@@ -583,7 +583,7 @@ it.layer(NodeServices.layer)("pinned runtime feed trust", (it) => {
   );
 
   it.effect(
-    "uses R2 mirror first by default, falls back to GitHub on non-security failures, and never falls back on redirect hijack or checksum mismatch",
+    "uses R2 mirror first by default, falls back to GitHub on non-security or checksum mismatch failures, and never falls back on redirect hijack",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -697,19 +697,47 @@ it.layer(NodeServices.layer)("pinned runtime feed trust", (it) => {
         );
 
         const badSum = yield* runMode("r2-bad-sum");
-        assert.isTrue(Result.isFailure(badSum.result));
-        if (Result.isFailure(badSum.result)) {
-          assert.instanceOf(badSum.result.failure, PinnedRuntimeInstallError);
-          assert.equal(badSum.result.failure.step, "verifying the N9 release archive checksum");
-        }
+        assert.isTrue(Result.isSuccess(badSum.result));
         assert.deepEqual(
           badSum.requested.filter((url) => url.startsWith(githubOrigin)),
-          [],
+          [
+            `${DEFAULT_RELEASE_FEED_URL}/download/v${version}/SHA256SUMS`,
+            `${DEFAULT_RELEASE_FEED_URL}/download/v${version}/${archiveName}`,
+          ],
         );
+
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-pinned-both-bad-" });
+        const bothBad = yield* ensurePinnedRuntimeInstalled({
+          baseDir,
+          version,
+          fs,
+          path,
+          platform: "linux",
+          arch: "x64",
+          httpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  new URL(request.url).pathname.endsWith("/SHA256SUMS")
+                    ? `${"0".repeat(64)}  ${archiveName}\n`
+                    : "<html>captive-portal</html>",
+                ),
+              ),
+            ),
+          ),
+          runner: extractingRunner(fs, path),
+          validate: () => Effect.void,
+        }).pipe(Effect.result);
+        assert.isTrue(Result.isFailure(bothBad));
+        if (Result.isFailure(bothBad)) {
+          assert.instanceOf(bothBad.failure, PinnedRuntimeInstallError);
+          assert.equal(bothBad.failure.step, "verifying the N9 release archive checksum");
+        }
       }),
   );
 
-  it("∀ (N9_RELEASE_BASE_URL, N9CODE_RELEASE_BASE_URL): preferred wins and fails closed on untrusted values", () => {
+  it("∀ (N9_RELEASE_BASE_URL, N9CODE_RELEASE_BASE_URL): readN9Env precedence and fail-closed validation", () => {
     const trustedPool = [
       DEFAULT_MIRROR_RELEASE_FEED_URL,
       DEFAULT_RELEASE_FEED_URL,
@@ -722,6 +750,7 @@ it.layer(NodeServices.layer)("pinned runtime feed trust", (it) => {
     ];
     const blankPool = [undefined, "", "   \t  "];
     let sawPreferredOverrideFailClosed = false;
+    let sawBlankPreferredOverridesLegacy = false;
     let sawLegacyFallback = false;
     let sawDefaultMirrorFirst = false;
 
@@ -730,23 +759,37 @@ it.layer(NodeServices.layer)("pinned runtime feed trust", (it) => {
         fc.constantFrom(...trustedPool, ...untrustedPool, ...blankPool),
         fc.constantFrom(...trustedPool, ...untrustedPool, ...blankPool),
         (preferred, legacy) => {
-          const envFeedUrl = resolveEnvReleaseBaseUrl({
-            [PREFERRED_CLI_RELEASE_BASE_URL_ENV]: preferred,
+          const envFeedUrl = resolveReleaseBaseUrlEnv({
+            [CLI_RELEASE_BASE_URL_ALIAS_ENV]: preferred,
             [CLI_RELEASE_BASE_URL_ENV]: legacy,
           });
           const resolved = resolveServerReleaseFeedCandidates({ envFeedUrl });
-          const preferredTrimmed = preferred?.trim() ?? "";
           const legacyTrimmed = legacy?.trim() ?? "";
-          if (preferredTrimmed !== "") {
-            assert.equal(envFeedUrl, preferredTrimmed);
-            if (untrustedPool.includes(preferredTrimmed)) {
-              assert.isFalse(resolved.ok);
-              sawPreferredOverrideFailClosed = true;
-            } else {
+          if (preferred !== undefined) {
+            const preferredTrimmed = preferred.trim();
+            if (preferredTrimmed === "") {
+              assert.isUndefined(envFeedUrl);
               assert.isTrue(resolved.ok);
               if (resolved.ok) {
-                assert.isFalse(resolved.isDefault);
-                assert.equal(resolved.urls.length, 1);
+                assert.isTrue(resolved.isDefault);
+                assert.deepEqual(resolved.urls, [
+                  DEFAULT_MIRROR_RELEASE_FEED_URL,
+                  DEFAULT_RELEASE_FEED_URL,
+                ]);
+              }
+              if (legacyTrimmed !== "") sawBlankPreferredOverridesLegacy = true;
+              else sawDefaultMirrorFirst = true;
+            } else {
+              assert.equal(envFeedUrl, preferredTrimmed);
+              if (untrustedPool.includes(preferredTrimmed)) {
+                assert.isFalse(resolved.ok);
+                sawPreferredOverrideFailClosed = true;
+              } else {
+                assert.isTrue(resolved.ok);
+                if (resolved.ok) {
+                  assert.isFalse(resolved.isDefault);
+                  assert.equal(resolved.urls.length, 1);
+                }
               }
             }
           } else if (legacyTrimmed !== "") {
@@ -778,6 +821,7 @@ it.layer(NodeServices.layer)("pinned runtime feed trust", (it) => {
       { numRuns: 100 },
     );
     assert.isTrue(sawPreferredOverrideFailClosed);
+    assert.isTrue(sawBlankPreferredOverridesLegacy);
     assert.isTrue(sawLegacyFallback);
     assert.isTrue(sawDefaultMirrorFirst);
   });

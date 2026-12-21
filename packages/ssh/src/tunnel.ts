@@ -616,11 +616,13 @@ if ! n9_runtime_ready; then
     exit @@N9_DOWNLOAD_FAILED_EXIT_CODE@@
   }
   n9_url_trusted_redirect() {
-    case "$1" in
-      ""|"$2"/*) return 0 ;;
+    N9_CANDIDATE_URL="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    N9_ALLOWED_PREFIX="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+    case "$N9_CANDIDATE_URL" in
+      ""|"$N9_ALLOWED_PREFIX"|"$N9_ALLOWED_PREFIX"/*) return 0 ;;
     esac
     if [ "$3" = "1" ]; then
-      case "$1" in
+      case "$N9_CANDIDATE_URL" in
         "https://release-assets.githubusercontent.com/"*|"https://objects.githubusercontent.com/"*) return 0 ;;
       esac
     fi
@@ -647,10 +649,40 @@ if ! n9_runtime_ready; then
       fi
     elif command -v wget >/dev/null 2>&1; then
       # wget's timeout covers DNS, connecting, and each idle read, but not the whole transfer.
+      N9_WGET_STATUS=0
       if command -v timeout >/dev/null 2>&1; then
-        timeout "$3" wget -q --timeout=@@N9_DOWNLOAD_STALL_SECONDS@@ --tries=1 "$1" -O "$2" && return 0
+        timeout "$3" wget -S --timeout=@@N9_DOWNLOAD_STALL_SECONDS@@ --tries=1 "$1" -O "$2" 2>"$2.hdrs" || N9_WGET_STATUS=$?
       else
-        wget -q --timeout=@@N9_DOWNLOAD_STALL_SECONDS@@ --tries=1 "$1" -O "$2" && return 0
+        wget -S --timeout=@@N9_DOWNLOAD_STALL_SECONDS@@ --tries=1 "$1" -O "$2" 2>"$2.hdrs" || N9_WGET_STATUS=$?
+      fi
+      if [ -f "$2.hdrs" ]; then
+        N9_CR="$(printf '\\r')"
+        while IFS= read -r N9_HDR_LINE || [ -n "$N9_HDR_LINE" ]; do
+          N9_HDR_LINE="\${N9_HDR_LINE%"$N9_CR"}"
+          N9_HDR_TRIMMED="\${N9_HDR_LINE#"\${N9_HDR_LINE%%[![:space:]]*}"}"
+          case "$N9_HDR_TRIMMED" in
+            [Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:*)
+              N9_LOC="\${N9_HDR_TRIMMED#*:}"
+              N9_LOC="\${N9_LOC#"\${N9_LOC%%[![:space:]]*}"}"
+              N9_LOC_LOWER="$(printf '%s' "$N9_LOC" | tr '[:upper:]' '[:lower:]')"
+              case "$N9_LOC_LOWER" in
+                http://*|https://*)
+                  if ! n9_url_trusted_redirect "$N9_LOC" "$5" "$6"; then
+                    rm -f "$2" "$2.hdrs"
+                    printf 'The download from %s was redirected to an untrusted host.\\n' "$4" >&2
+                    exit 1
+                  fi ;;
+                //*)
+                  rm -f "$2" "$2.hdrs"
+                  printf 'The download from %s was redirected to an untrusted host.\\n' "$4" >&2
+                  exit 1 ;;
+              esac ;;
+          esac
+        done < "$2.hdrs"
+        rm -f "$2.hdrs"
+      fi
+      if [ "$N9_WGET_STATUS" -eq 0 ]; then
+        return 0
       fi
     else
       printf 'It has neither curl nor wget to download %s.\\n' "$N9_ARCHIVE" >&2

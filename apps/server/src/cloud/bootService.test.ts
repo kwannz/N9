@@ -1414,10 +1414,22 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         );
         expect(preferredHits).toEqual(["http://127.0.0.1:4200/preferred/v9.9.9/SHA256SUMS"]);
 
-        const legacyHits: string[] = [];
+        const blankPreferredHits: string[] = [];
         yield* installWithEnv(
           {
             N9_RELEASE_BASE_URL: "   ",
+            N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/legacy",
+          },
+          blankPreferredHits,
+        );
+        expect(blankPreferredHits).toEqual([
+          `${DEFAULT_MIRROR_RELEASE_FEED_URL}/v9.9.9/SHA256SUMS`,
+          `${DEFAULT_RELEASE_FEED_URL}/download/v9.9.9/SHA256SUMS`,
+        ]);
+
+        const legacyHits: string[] = [];
+        yield* installWithEnv(
+          {
             N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/legacy",
           },
           legacyHits,

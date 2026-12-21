@@ -6,7 +6,7 @@ import * as NodeCrypto from "node:crypto";
 
 import type { DesktopSshEnvironmentTarget } from "@n9tools/contracts";
 import {
-  CLI_RELEASE_BASE_URL_ENV,
+  CLI_RELEASE_BASE_URL_ALIAS_ENV,
   CLI_RELEASE_CHECKSUMS_FILE,
   cliArchiveFileName,
   cliReleaseAssetUrl,
@@ -137,7 +137,7 @@ const slowDownload = (failure: Extract<DownloadThroughputCheck, { readonly ok: f
   const rateKiBps = (failure.bytesPerSecond / 1024).toFixed(1);
   const windowSeconds = Math.round(failure.elapsedMs / 1000);
   return new ReleaseArchiveError({
-    message: `download speed stayed below ${minKiBps} KB/s (${rateKiBps} KB/s over ${windowSeconds} seconds); check proxy settings or set ${CLI_RELEASE_BASE_URL_ENV} to a faster release mirror`,
+    message: `download speed stayed below ${minKiBps} KB/s (${rateKiBps} KB/s over ${windowSeconds} seconds); check proxy settings or set ${CLI_RELEASE_BASE_URL_ALIAS_ENV} to a faster release mirror`,
     retryable: failure.progressed,
   });
 };
@@ -342,7 +342,7 @@ const pruneCache = Effect.fn("ssh/releaseArchive.pruneCache")(
  * The release archive for `platformKey` from `cacheDir`, downloaded there first when it is missing.
  * Callers in one process hold a lock per archive; other processes write their own part file.
  */
-export const ensureReleaseArchive = Effect.fn("ssh/releaseArchive.ensureReleaseArchive")(
+const ensureReleaseArchive = Effect.fn("ssh/releaseArchive.ensureReleaseArchive")(
   function* (input: {
     readonly version: string;
     readonly platformKey: CliArchivePlatformKey;

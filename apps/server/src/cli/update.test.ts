@@ -918,112 +918,147 @@ it.layer(NodeServices.layer)("n9 update checks the database before switching", (
       ),
   );
 
-  it.effect("resolves default feed candidates R2-first with safe GitHub fallback", () =>
-    Effect.gen(function* () {
-      const mirrorOrigin = new URL(DEFAULT_MIRROR_RELEASE_FEED_URL).origin;
-      const githubOrigin = new URL(DEFAULT_RELEASE_FEED_URL).origin;
-      const seen = {
-        match: false,
-        mismatch: false,
-        notFound: false,
-        error: false,
-        redirect: false,
-      };
+  it.effect(
+    "resolves default stable candidates R2-first with safe GitHub fallback and rejects absent nightly",
+    () =>
+      Effect.gen(function* () {
+        const mirrorOrigin = new URL(DEFAULT_MIRROR_RELEASE_FEED_URL).origin;
+        const githubOrigin = new URL(DEFAULT_RELEASE_FEED_URL).origin;
+        const seen = {
+          match: false,
+          mismatch: false,
+          notFound: false,
+          error: false,
+          redirect: false,
+        };
 
-      const cases = fc.sample(
-        fc.tuple(
-          fc.constantFrom("stable" as const, "nightly" as const),
+        const modes = fc.sample(
           fc.constantFrom("match", "mismatch", "404", "503", "redirect-hijack"),
-        ),
-        { numRuns: 50 },
-      );
+          { numRuns: 40 },
+        );
 
-      for (const [channel, mode] of cases) {
-        const requested: string[] = [];
-        const matchingVersion = channel === "nightly" ? "1.3.0-nightly.20261214.1" : "1.3.0";
-        const mismatchVersion = channel === "nightly" ? "1.3.0" : "1.3.0-nightly.20261214.1";
-        const exit = yield* resolveTrustedFeedVersionFromCandidates(
+        for (const mode of modes) {
+          const requested: string[] = [];
+          const exit = yield* resolveTrustedFeedVersionFromCandidates(
+            resolveDefaultReleaseFeedCandidates(),
+            "stable",
+          ).pipe(
+            Effect.exit,
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Architecture, "x64"),
+            Effect.provideService(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => {
+                requested.push(request.url);
+                const isMirror = new URL(request.url).origin === mirrorOrigin;
+                if (isMirror) {
+                  if (mode === "match") {
+                    seen.match = true;
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(request, Response.json({ version: "1.3.0" })),
+                    );
+                  }
+                  if (mode === "mismatch") {
+                    seen.mismatch = true;
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(
+                        request,
+                        Response.json({ version: "1.3.0-nightly.20261214.1" }),
+                      ),
+                    );
+                  }
+                  if (mode === "404") {
+                    seen.notFound = true;
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
+                    );
+                  }
+                  if (mode === "503") {
+                    seen.error = true;
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(request, new Response("down", { status: 503 })),
+                    );
+                  }
+                  seen.redirect = true;
+                  const response = HttpClientResponse.fromWeb(
+                    request,
+                    Response.json({ version: "1.3.0" }),
+                  );
+                  return Effect.succeed(
+                    Object.create(response, {
+                      url: { value: "https://evil.example/latest-release.json" },
+                    }) as HttpClientResponse.HttpClientResponse,
+                  );
+                }
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(request, Response.json({ version: "1.3.0" })),
+                );
+              }),
+            ),
+          );
+          const mirrorHits = requested.filter((url) => new URL(url).origin === mirrorOrigin);
+          const githubHits = requested.filter((url) => new URL(url).origin === githubOrigin);
+          assert.isAbove(mirrorHits.length, 0);
+          if (mode === "match") {
+            assert.isTrue(Exit.isSuccess(exit));
+            if (Exit.isSuccess(exit)) {
+              assert.deepEqual(exit.value, {
+                version: "1.3.0",
+                feedUrl: DEFAULT_MIRROR_RELEASE_FEED_URL,
+              });
+            }
+            assert.deepEqual(githubHits, []);
+          } else if (mode === "redirect-hijack") {
+            assert.isTrue(Exit.isFailure(exit));
+            assert.deepEqual(githubHits, []);
+          } else {
+            assert.isTrue(Exit.isSuccess(exit));
+            if (Exit.isSuccess(exit)) {
+              assert.deepEqual(exit.value, {
+                version: "1.3.0",
+                feedUrl: DEFAULT_RELEASE_FEED_URL,
+              });
+            }
+            assert.equal(githubHits.length, 1);
+          }
+        }
+        assert.deepEqual(seen, {
+          match: true,
+          mismatch: true,
+          notFound: true,
+          error: true,
+          redirect: true,
+        });
+
+        const nightlyRequests: string[] = [];
+        const nightlyError = yield* resolveTrustedFeedVersionFromCandidates(
           resolveDefaultReleaseFeedCandidates(),
-          channel,
+          "nightly",
         ).pipe(
-          Effect.exit,
+          Effect.flip,
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(HostProcess.Architecture, "x64"),
           Effect.provideService(
             HttpClient.HttpClient,
             HttpClient.make((request) => {
-              requested.push(request.url);
-              const isMirror = new URL(request.url).origin === mirrorOrigin;
-              if (isMirror) {
-                if (mode === "match") {
-                  seen.match = true;
-                  return Effect.succeed(
-                    HttpClientResponse.fromWeb(
-                      request,
-                      Response.json({ version: matchingVersion }),
-                    ),
-                  );
-                }
-                if (mode === "mismatch") {
-                  seen.mismatch = true;
-                  return Effect.succeed(
-                    HttpClientResponse.fromWeb(
-                      request,
-                      Response.json({ version: mismatchVersion }),
-                    ),
-                  );
-                }
-                if (mode === "404") {
-                  seen.notFound = true;
-                  return Effect.succeed(
-                    HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
-                  );
-                }
-                if (mode === "503") {
-                  seen.error = true;
-                  return Effect.succeed(
-                    HttpClientResponse.fromWeb(request, new Response("down", { status: 503 })),
-                  );
-                }
-                seen.redirect = true;
-                const response = HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({ version: matchingVersion }),
-                );
+              nightlyRequests.push(request.url);
+              if (request.url.endsWith("/latest-release.json")) {
                 return Effect.succeed(
-                  Object.create(response, {
-                    url: { value: "https://evil.example/latest-release.json" },
-                  }) as HttpClientResponse.HttpClientResponse,
+                  HttpClientResponse.fromWeb(request, Response.json({ version: "1.3.0" })),
                 );
               }
               return Effect.succeed(
-                HttpClientResponse.fromWeb(request, Response.json({ version: matchingVersion })),
+                HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
               );
             }),
           ),
         );
-        const mirrorHits = requested.filter((url) => new URL(url).origin === mirrorOrigin);
-        const githubHits = requested.filter((url) => new URL(url).origin === githubOrigin);
-        assert.isAbove(mirrorHits.length, 0);
-        if (mode === "match") {
-          assert.isTrue(Exit.isSuccess(exit));
-          assert.deepEqual(githubHits, []);
-        } else if (mode === "redirect-hijack") {
-          assert.isTrue(Exit.isFailure(exit));
-          assert.deepEqual(githubHits, []);
-        } else {
-          assert.isTrue(Exit.isSuccess(exit));
-          assert.equal(githubHits.length, 1);
-        }
-      }
-      assert.deepEqual(seen, {
-        match: true,
-        mismatch: true,
-        notFound: true,
-        error: true,
-        redirect: true,
-      });
-    }),
+        assert.include(nightlyError.message, "invalid release metadata");
+        assert.deepEqual(nightlyRequests, [
+          `${DEFAULT_MIRROR_RELEASE_FEED_URL}/latest-release.json`,
+          `${DEFAULT_RELEASE_FEED_URL}/latest/download/latest-release.json`,
+        ]);
+      }),
   );
 
   it.effect("uses R2 first and falls back to GitHub in runUpdate default mode", () =>
@@ -1085,7 +1120,6 @@ it.layer(NodeServices.layer)("n9 update checks the database before switching", (
         `${DEFAULT_MIRROR_RELEASE_FEED_URL}/latest-release.json`,
         `${DEFAULT_MIRROR_RELEASE_FEED_URL}/latest-linux.yml`,
         `${DEFAULT_RELEASE_FEED_URL}/latest/download/latest-release.json`,
-        `${DEFAULT_MIRROR_RELEASE_FEED_URL}/v99.0.0/SHA256SUMS`,
         `${DEFAULT_RELEASE_FEED_URL}/download/v99.0.0/SHA256SUMS`,
       ]);
     }).pipe(
