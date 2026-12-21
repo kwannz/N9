@@ -1,5 +1,5 @@
 // 职责：每个操作启动一次 python3 运行 runtime.py，并在解释器缺少 PyGObject 时换用系统 Python。
-// 边界：只负责进程与文本；错误码由 bridgeErrors 映射，进程超时与强杀由 ProcessRunner 完成。
+// 边界：只负责进程与文本；脚本拒绝的错误码由 bridgeErrors 映射，进程超时与强杀由 ProcessRunner 完成。
 // 不变量：操作只经 stdin 传入，不进 argv、日志或磁盘；只有脚本在执行操作之前退出时才允许重试。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import { ComputerUseError } from "@n9tools/contracts";
@@ -12,7 +12,6 @@ import * as Path from "effect/Path";
 
 import type { BeforeSend } from "../protocol.ts";
 import * as ProcessRunner from "../../processRunner.ts";
-import { mapBridgeError } from "./bridgeErrors.ts";
 import {
   encodeBridgeRequest,
   MAX_RESPONSE_BYTES,
@@ -23,6 +22,7 @@ import type { BridgeRequest } from "./bridgeProtocol.ts";
 
 // Distribution python3-gi and AT-SPI packages install only for the system interpreter.
 const SYSTEM_PYTHON = "/usr/bin/python3";
+const STDERR_TAIL_CHARS = 1_000;
 const PACKAGES = "python3-gi gir1.2-atspi-2.0 at-spi2-core";
 // runtime.py prints this before it does anything, so another interpreter cannot repeat an action.
 const MISSING_PYGOBJECT = /PyGObject unavailable in interpreter: (.+)/;
@@ -96,12 +96,12 @@ export const make = Effect.fn("DesktopScript.linuxBridge.make")(function* (scrip
       working = command;
       const response = parseBridgeResponse(output.stdout);
       if (response) return response;
-      return yield* output.stderr.trim()
-        ? mapBridgeError(output.stderr)
-        : new ComputerUseError({
-            code: "accessibility_error",
-            reason: "The computer-use runtime returned no valid response.",
-          });
+      // The runtime answers its own refusals, so this one crashed, perhaps after it acted.
+      const detail = output.stderr.trim().slice(-STDERR_TAIL_CHARS);
+      return yield* new ComputerUseError({
+        code: "accessibility_error",
+        reason: `The computer-use runtime stopped without a valid response, and the action may already have taken effect${detail ? `: ${detail}` : "."}`,
+      });
     }
     return yield* new ComputerUseError({
       code: "unsupported_capability",

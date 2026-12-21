@@ -1,5 +1,5 @@
 // 职责：把运行时脚本的错误文本映射为 ComputerUseError 的错误码。
-// 边界：两个脚本只返回文本，只有本文件解释它；工具层只看错误码。
+// 边界：两个脚本只返回文本，只有本文件解释它；进程崩溃时的 stderr 不经过这里。
 // 不变量：自带错误码前缀的拒绝必须保留原码；规则自上而下匹配，顺序就是优先级。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import { ComputerUseError, type ComputerUseErrorCode } from "@n9tools/contracts";

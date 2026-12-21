@@ -124,11 +124,12 @@ it.effect("never lets an unchecked action reach the provider", () => {
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("finds a runtime that was installed after the server started", () => {
+it.effect("offers the Linux runtime once it is installed, and only with a desktop session", () => {
   let installed = false;
+  const env: NodeJS.ProcessEnv = { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" };
   const layerHost = Layer.mergeAll(
     Layer.succeed(HostProcess.Platform, "linux"),
-    Layer.succeed(HostProcess.Environment, {}),
+    Layer.succeed(HostProcess.Environment, env),
     Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make(() => Effect.die("no process may start in this test")),
@@ -146,6 +147,11 @@ it.effect("finds a runtime that was installed after the server started", () => {
       reason: expect.stringContaining("does not include the computer-use runtime"),
     });
     installed = true;
+    expect(yield* service.available).toBe(false);
+    expect(yield* service.status).toMatchObject({
+      reason: expect.stringMatching(/requires an active desktop session; missing XDG_RUNTIME_DIR$/),
+    });
+    env.XDG_RUNTIME_DIR = "/run/user/1000";
     expect(yield* service.available).toBe(true);
     expect(yield* service.status).toMatchObject({
       reason: expect.stringContaining("needs python3"),

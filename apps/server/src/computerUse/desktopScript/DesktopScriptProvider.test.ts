@@ -29,6 +29,10 @@ import { SnapshotStore } from "./snapshotStore.ts";
 import * as WindowsServeBridge from "./windowsServeBridge.ts";
 
 const SECRET = "s3cret text";
+const LINUX_SESSION = {
+  XDG_RUNTIME_DIR: "/run/user/1000",
+  DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+};
 
 type Received = BridgeRequest & { readonly requestId: number };
 
@@ -286,7 +290,7 @@ describe("DesktopScriptProvider on Windows", () => {
           launch === 1 ? helper.exit("crashed early") : helper.write({ ready: true }),
         onRequest: (helper, request) =>
           request.tool === "click"
-            ? helper.exit("crashed late")
+            ? helper.exit("System.NotSupportedException: Specified method is not supported.")
             : answer(() => window([]))(helper, request),
       });
       yield* Effect.gen(function* () {
@@ -298,6 +302,7 @@ describe("DesktopScriptProvider on Windows", () => {
             provider.action("click", { app: "Notepad", x: 1, y: 1 }),
           );
           expect(error.message).toContain("may already have taken effect");
+          expect(error.code).toBe("accessibility_error");
         }
         yield* provider.snapshot({ app: "Notepad" });
       }).pipe(Effect.scoped, Effect.provide(layerWindows(fake.spawner)));
@@ -557,11 +562,41 @@ describe("DesktopScriptProvider processes", () => {
         Effect.flatMap((provider) => provider.action("typeText", { app: "gedit", text: SECRET })),
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Environment, {
+          ...LINUX_SESSION,
           PATH: python.directory,
           N9CODE_COMPUTER_USE_SCRIPT: python.file,
         }),
       );
       expect(JSON.parse(result.snapshot.app.name)).toEqual({ argv: [python.file], text: SECRET });
+    }).pipe(Effect.scoped, Effect.provide(layerProcesses)),
+  );
+
+  it.live("never reports a Linux runtime that crashed while acting as a refusal", () =>
+    Effect.gen(function* () {
+      const python = yield* writeExecutable(
+        "python3",
+        `let input = "";
+         process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
+           if (JSON.parse(input).tool === "handshake") {
+             console.log(JSON.stringify({ ok: true, capabilities: ${JSON.stringify(CAPABILITIES)} }));
+           } else {
+             console.error("GLib-GIO-ERROR: action is not supported");
+             process.exitCode = 133;
+           }
+         });`,
+      );
+      const error = yield* DesktopScriptProvider.make.pipe(
+        Effect.flatMap((provider) => provider.action("click", { app: "gedit", x: 1, y: 1 })),
+        Effect.flip,
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, {
+          ...LINUX_SESSION,
+          PATH: python.directory,
+          N9CODE_COMPUTER_USE_SCRIPT: python.file,
+        }),
+      );
+      expect(error.code).toBe("accessibility_error");
+      expect(error.message).toContain("may already have taken effect");
     }).pipe(Effect.scoped, Effect.provide(layerProcesses)),
   );
 
@@ -617,7 +652,10 @@ describe("DesktopScriptProvider processes", () => {
         yield* provider.listApps;
       }).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HostProcess.Environment, { PATH: python.directory }),
+        Effect.provideService(HostProcess.Environment, {
+          ...LINUX_SESSION,
+          PATH: python.directory,
+        }),
         Effect.provide(
           Layer.merge(
             layerRunner,

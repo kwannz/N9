@@ -158,7 +158,7 @@ const selectProvider = Effect.gen(function* () {
 export const layerWith = (selection: ComputerProviderSelection) =>
   Layer.effect(ComputerUseService, make(selection));
 
-/** Selecting a provider only looks for its files. The provider starts its helper on first use. */
+/** Selecting a provider only looks for its files and, on Linux, a desktop session. The provider starts its helper on first use. */
 export const layer = Layer.effect(
   ComputerUseService,
   Effect.gen(function* () {

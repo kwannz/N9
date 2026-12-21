@@ -1,5 +1,5 @@
 // 职责：按需启动一个常驻 PowerShell 助手（runtime.ps1 -Serve），以逐行 JSON 串行收发操作。
-// 边界：只负责进程、排队与超时；错误码由 bridgeErrors 映射，请求内容由 provider 组装。
+// 边界：只负责进程、排队与超时；脚本拒绝的错误码由 bridgeErrors 映射，请求内容由 provider 组装。
 // 不变量：同一时刻只有一个请求；请求只在助手宣告 ready 之后写入，写入后绝不重放，也不因调用方离开而中断；
 //         正在执行的助手只因超时、超长或乱序的回复与 scope 关闭而终止；终止时只结束它自己，不波及它替用户打开的应用。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
@@ -19,7 +19,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { finishOnceSent } from "../finishOnceSent.ts";
 import type { BeforeSend } from "../protocol.ts";
-import { mapBridgeError } from "./bridgeErrors.ts";
 import {
   encodeBridgeRequest,
   MAX_RESPONSE_BYTES,
@@ -241,9 +240,11 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
       Effect.catchTags({
         HelperGone: ({ detail }) =>
           Deferred.isDoneUnsafe(current.ready)
-            ? mapBridgeError(
-                `The computer-use runtime stopped during the action, which may already have taken effect: ${detail}`,
-              )
+            ? new ComputerUseError({
+                // Never a code read from the crash text: some mean that nothing was sent.
+                code: "accessibility_error",
+                reason: `The computer-use runtime stopped during the action, which may already have taken effect: ${detail}`,
+              })
             : new HelperNotStarted({ detail }),
       }),
       // Only stopping the process ends a stuck native call or resynchronizes its output.

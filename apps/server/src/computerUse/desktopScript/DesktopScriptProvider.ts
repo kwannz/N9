@@ -36,6 +36,7 @@ export const make = Effect.gen(function* () {
     return yield* unsupported("The computer-use runtime scripts support only Linux and Windows.");
   }
   const scriptPath = yield* findScript(platform);
+  if (platform === "linux") yield* requireDesktopSession;
   const bridge = yield* platform === "linux"
     ? LinuxBridge.make(scriptPath)
     : findPowerShell.pipe(
@@ -264,6 +265,17 @@ const findScript = Effect.fn("DesktopScriptProvider.findScript")(function* (
       ? `${SCRIPT_OVERRIDE} points to a file that does not exist.`
       : "This N9 installation does not include the computer-use runtime.",
   );
+});
+
+/** runtime.py refuses every operation without these, and it gets this same environment. */
+const requireDesktopSession = Effect.gen(function* () {
+  const env = yield* HostProcess.Environment;
+  const absent = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].filter((name) => !env[name]);
+  if (absent.length > 0) {
+    return yield* unsupported(
+      `Linux computer use requires an active desktop session; missing ${absent.join(", ")}`,
+    );
+  }
 });
 
 const findPowerShell = Effect.gen(function* () {
