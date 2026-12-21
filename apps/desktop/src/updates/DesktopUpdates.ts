@@ -979,6 +979,7 @@ export const make = Effect.gen(function* () {
           startedAt: DateTime.toEpochMillis(now),
         }),
       ),
+      Effect.tap(() => fileSystem.makeDirectory(updateRestartMarkerDir, { recursive: true })),
       Effect.flatMap((text) => fileSystem.writeFileString(installRecordPath, text)),
       Effect.catch((error) =>
         logUpdaterWarning("Could not record the update install.", { errorTag: error._tag }),

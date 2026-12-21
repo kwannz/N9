@@ -293,6 +293,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const updateRestartMarkers = new Set<string>();
   const updateMarkerContents = new Map<string, string>();
   const installRecords = new Map<string, string>();
+  const createdDirectories = new Set<string>();
   const deletedFiles = new Set<string>();
   let previousInstallRecord = options.installRecord;
   const isInstallRecord = (path: string) =>
@@ -315,14 +316,26 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
           );
     },
     exists: (path) => Effect.succeed(!deletedFiles.has(path)),
-    makeDirectory: () => Effect.void,
+    makeDirectory: (path) => Effect.sync(() => void createdDirectories.add(path)),
+    // A machine that never ran a background server has no runtime directory yet.
     writeFileString: (path, data) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
+        if (!createdDirectories.has(path.replace(/[\\/][^\\/]*$/, ""))) {
+          return Effect.fail(
+            PlatformError.systemError({
+              module: "FileSystem",
+              method: "writeFileString",
+              _tag: "NotFound",
+              pathOrDescriptor: path,
+            }),
+          );
+        }
         if (isInstallRecord(path)) installRecords.set(path, data);
         else {
           if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
           updateMarkerContents.set(path, data);
         }
+        return Effect.void;
       }),
     rename: (from, to) =>
       Effect.sync(() => {
