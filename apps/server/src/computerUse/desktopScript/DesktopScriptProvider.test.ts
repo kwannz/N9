@@ -16,6 +16,7 @@ import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -23,6 +24,7 @@ import * as ProcessRunner from "../../processRunner.ts";
 import type { ComputerProviderCapabilities } from "../protocol.ts";
 import type { BridgeElement, BridgeRequest, BridgeSnapshot } from "./bridgeProtocol.ts";
 import * as DesktopScriptProvider from "./DesktopScriptProvider.ts";
+import { SnapshotStore } from "./snapshotStore.ts";
 import * as WindowsServeBridge from "./windowsServeBridge.ts";
 
 const SECRET = "s3cret text";
@@ -78,7 +80,8 @@ const fakeHelpers = Effect.fnUntraced(function* (script: {
         pid: ChildProcessSpawner.ProcessId(launch),
         exitCode: Deferred.await(exited),
         exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
-        isRunning: Effect.succeed(true),
+        // A running helper is signalled by pid, and this one is not a real process.
+        isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.forEach((chunk: Uint8Array) =>
@@ -169,6 +172,28 @@ const answer =
         ? { ok: true, requestId: request.requestId, capabilities: CAPABILITIES }
         : { ok: true, requestId: request.requestId, snapshot: snapshot(request) },
     );
+
+it("resolves an element index only against what the same session last read", () => {
+  const sessions = fc.constantFrom(undefined, "", "default", "a", "b");
+  const targets = fc.constantFrom({}, { windowId: 7 }, { windowIndex: 0 });
+  fc.assert(
+    fc.property(fc.array(fc.tuple(sessions, targets), { maxLength: 20 }), (reads) => {
+      const store = new SnapshotStore();
+      const latest = new Map<string | undefined, string>();
+      for (const [read, [session, target]] of reads.entries()) {
+        const name = `read ${read}`;
+        store.remember("Notepad", window([element(1, name)]), { ...target, session }, read);
+        latest.set(session, name);
+      }
+      for (const session of [undefined, "", "default", "a", "b"]) {
+        for (const target of [{}, { windowId: 7 }, { windowIndex: 0 }]) {
+          const seen = store.current("pid:42", { ...target, session }, reads.length);
+          expect(seen?.elements?.[0]?.name).toBe(latest.get(session));
+        }
+      }
+    }),
+  );
+});
 
 describe("DesktopScriptProvider on Windows", () => {
   it.effect("types into the element of the window it last showed, over stdin only", () =>
@@ -338,6 +363,56 @@ describe("DesktopScriptProvider on Windows", () => {
           "handshake",
         ]);
       }),
+  );
+
+  it.effect("keeps the helper when a read's caller gives up, but stops it for an action", () =>
+    Effect.gen(function* () {
+      const received = yield* Queue.unbounded<Effect.Effect<unknown>>();
+      const fake = yield* fakeHelpers({
+        onRequest: (helper, request) =>
+          Queue.offer(received, answer(() => window([]))(helper, request)),
+      });
+      yield* Effect.gen(function* () {
+        const provider = yield* DesktopScriptProvider.make;
+        const abandoned = yield* Effect.forkChild(provider.snapshot({ app: "Notepad" }));
+        const answerAbandoned = yield* Queue.take(received);
+        yield* Fiber.interrupt(abandoned);
+        const next = yield* Effect.forkChild(provider.capabilities);
+        yield* answerAbandoned;
+        yield* yield* Queue.take(received);
+        yield* Fiber.join(next);
+        expect(fake.launches).toHaveLength(1);
+
+        const click = yield* Effect.forkChild(
+          provider.action("click", { app: "Notepad", x: 1, y: 1 }),
+        );
+        const _unanswered = yield* Queue.take(received);
+        yield* Fiber.interrupt(click);
+        expect(yield* Queue.take(fake.stopped)).toBe(1);
+      }).pipe(Effect.scoped, Effect.provide(layerWindows(fake.spawner)));
+    }),
+  );
+
+  it.effect("asks the runtime again before refusing an action it once could not do", () =>
+    Effect.gen(function* () {
+      let installed = false;
+      const fake = yield* fakeHelpers({
+        onRequest: (helper, request) => {
+          if (request.tool !== "handshake") return answer(() => window([]))(helper, request);
+          const { supports } = CAPABILITIES;
+          const actions = { ...supports.actions, hotkey: installed };
+          const capabilities = { ...CAPABILITIES, supports: { ...supports, actions } };
+          return helper.write({ ok: true, requestId: request.requestId, capabilities });
+        },
+      });
+      yield* Effect.gen(function* () {
+        const provider = yield* DesktopScriptProvider.make;
+        const hotkey = provider.action("hotkey", { app: "Notepad", key: "ctrl+a" });
+        expect((yield* Effect.flip(hotkey)).code).toBe("unsupported_capability");
+        installed = true;
+        yield* hotkey;
+      }).pipe(Effect.scoped, Effect.provide(layerWindows(fake.spawner)));
+    }),
   );
 
   it.effect("stops a helper whose response outgrows the buffer", () =>

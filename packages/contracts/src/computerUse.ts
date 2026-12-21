@@ -30,6 +30,10 @@ export type ComputerUseStatus = typeof ComputerUseStatus.Type;
 
 export const ComputerUseOpenPermissionsInput = Schema.Struct({
   id: Schema.optional(ComputerUsePermissionId),
+  /** Opens nothing when the named permission is already granted. */
+  skipGranted: Schema.optional(Schema.Boolean),
+  /** The UI language of the app that asks, as a BCP 47 tag. The window falls back to English. */
+  locale: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 export type ComputerUseOpenPermissionsInput = typeof ComputerUseOpenPermissionsInput.Type;
 

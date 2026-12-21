@@ -1,22 +1,19 @@
 // 职责：读取助手的“辅助功能/屏幕录制”授权状态，并打开助手自带的授权窗口。
 // 边界：每次读取都会短暂启动一次助手（只查询，不弹窗）；授权窗口只在用户主动请求时打开。
+//       读取频率由 permissionStatusGate.ts 限制，窗口的排队与取消在 setupWindowQueue.ts。
 // 不变量：锁屏时 macOS 会误报未授权，此时状态必须带 sessionLocked，且不得打开授权窗口。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
-import {
-  ComputerUseError,
-  type ComputerUsePermission,
-  type ComputerUsePermissionId,
-} from "@n9tools/contracts";
+import { ComputerUseError, type ComputerUsePermissionId } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../../processRunner.ts";
+import type { OpenPermissionsOptions } from "../protocol.ts";
 import type { MacosHelper } from "./MacosHelper.ts";
+import * as PermissionStatusGate from "./permissionStatusGate.ts";
+import * as SetupWindowQueue from "./setupWindowQueue.ts";
 
-// A read takes the helper about two seconds, so a polling client shares one answer.
-const STATUS_TTL = "5 seconds";
 const STATUS_TIMEOUT = "10 seconds";
 const HELPER_BUNDLE_ID = "com.n9tools.n9.computer-use";
 
@@ -36,26 +33,39 @@ const permissionError = (reason: string) => (cause: unknown) =>
 
 const escapeExtendedRegex = (value: string) => value.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
 
-export const make = Effect.fn("computerUse.macos.makePermissions")(function* (helper: MacosHelper) {
+export const make = Effect.fn("computerUse.macos.makePermissions")(function* (input: {
+  /** Looked up for every launch, because an update can move or remove the helper. */
+  readonly helper: Effect.Effect<MacosHelper, ComputerUseError>;
+  /** Called with every status read while the screen is unlocked. */
+  readonly onStatus: (status: PermissionStatusGate.PermissionStatus) => Effect.Effect<void>;
+}) {
   const runner = yield* ProcessRunner.ProcessRunner;
   const userId = yield* HostProcess.UserId;
 
-  const readStatus = Effect.gen(function* () {
-    const { stdout } = yield* runner.run({
-      command: helper.executablePath,
+  const probe = Effect.gen(function* () {
+    const { executablePath } = yield* input.helper;
+    const { stdout, stderr, code } = yield* runner.run({
+      command: executablePath,
       args: ["--permission-status"],
       timeout: STATUS_TIMEOUT,
       maxOutputBytes: 64 * 1024,
     });
-    const status = yield* decodeStatus(stdout);
-    const permissions: ReadonlyArray<ComputerUsePermission> = [
-      { id: "accessibility", granted: status.accessibility === "granted" },
-      { id: "screenshots", granted: status.screenshots === "granted" },
-    ];
-    return {
-      permissions,
-      ...(status.sessionLocked === undefined ? {} : { sessionLocked: status.sessionLocked }),
+    if (code !== 0) {
+      return yield* new ComputerUseError({
+        code: "accessibility_error",
+        reason: `Could not check computer use permissions: ${stderr.trim() || `N9 Computer Use exited with code ${code}`}`,
+      });
+    }
+    const { accessibility, screenshots, sessionLocked } = yield* decodeStatus(stdout);
+    const status: PermissionStatusGate.PermissionStatus = {
+      permissions: [
+        { id: "accessibility", granted: accessibility === "granted" },
+        { id: "screenshots", granted: screenshots === "granted" },
+      ],
+      ...(sessionLocked === undefined ? {} : { sessionLocked }),
     };
+    if (sessionLocked !== true) yield* input.onStatus(status);
+    return status;
   }).pipe(
     Effect.catchTags({
       ProcessSpawnError: permissionError("Could not start N9 Computer Use to read permissions."),
@@ -67,36 +77,65 @@ export const make = Effect.fn("computerUse.macos.makePermissions")(function* (he
     }),
     Effect.withSpan("computerUse.macos.readPermissions"),
   );
-  const [permissions, invalidate] = yield* Effect.cachedInvalidateWithTTL(readStatus, STATUS_TTL);
+  const status = yield* PermissionStatusGate.make(probe);
 
-  const setupWindow = yield* Semaphore.make(1);
   // `open -n` always starts another copy. Only this helper's own setup window matches, never
   // its agent or a status read, and that window holds no state worth a graceful exit.
-  const closeSetupWindow = runner
-    .run({
+  const closeSetupWindow = Effect.flatMap(input.helper, ({ executablePath }) =>
+    runner.run({
       command: "/usr/bin/pkill",
       args: [
         "-KILL",
         ...(userId === undefined ? [] : ["-U", String(userId)]),
         "-f",
-        `^${escapeExtendedRegex(helper.executablePath)} --permissions?( |$)`,
+        `^${escapeExtendedRegex(executablePath)} --permissions?( |$)`,
       ],
       timeout: STATUS_TIMEOUT,
-    })
-    .pipe(Effect.ignore);
+    }),
+  ).pipe(Effect.ignore);
+  const setupWindow = yield* SetupWindowQueue.make({
+    close: closeSetupWindow,
+    open: Effect.fn("computerUse.macos.openSetupWindow")(function* (args) {
+      const { appPath } = yield* input.helper;
+      // LaunchServices starts it so macOS shows and judges the helper as its own app.
+      const opened = yield* runner
+        .run({
+          command: "/usr/bin/open",
+          args: ["-n", appPath, "--args", ...args],
+          timeout: STATUS_TIMEOUT,
+        })
+        .pipe(Effect.mapError(permissionError("Could not open the computer use permissions.")));
+      if (opened.code !== 0) {
+        return yield* new ComputerUseError({
+          code: "accessibility_error",
+          reason: "macOS could not open the computer use permissions.",
+        });
+      }
+    }),
+  });
+
+  const cancelled = new ComputerUseError({
+    code: "accessibility_error",
+    reason: "Computer use setup was cancelled because its permissions were reset.",
+  });
   const openPermissions = Effect.fn("computerUse.macos.openPermissions")(function* (
     id: ComputerUsePermissionId | undefined,
-    options?: { readonly skipGranted?: boolean },
+    options?: OpenPermissionsOptions,
   ) {
-    const status = yield* permissions;
-    if (status.sessionLocked === true) {
+    const request = yield* setupWindow.arrive;
+    // A read during a reset could still show the old grants.
+    yield* setupWindow.awaitReset;
+    const { permissions, sessionLocked } = yield* status.peek;
+    if (sessionLocked === true) {
       return yield* new ComputerUseError({
         code: "screen_locked",
         reason:
           "The Mac's screen is locked or asleep, so N9 can't see or control windows. Wake and unlock the Mac, then retry.",
       });
     }
-    const missing = status.permissions.find((permission) => !permission.granted);
+    // An error, because a result without a window would read as "already set up".
+    if (setupWindow.isCancelled(request)) return yield* cancelled;
+    const missing = permissions.find((permission) => !permission.granted);
     const nextStep =
       missing === undefined
         ? null
@@ -105,31 +144,23 @@ export const make = Effect.fn("computerUse.macos.makePermissions")(function* (he
       id === undefined
         ? missing === undefined
         : options?.skipGranted === true &&
-          status.permissions.some((permission) => permission.id === id && permission.granted);
+          permissions.some((permission) => permission.id === id && permission.granted);
     if (alreadyGranted) return { openedSettings: false, launchedHelper: false, nextStep };
-    yield* closeSetupWindow;
-    // LaunchServices starts it so macOS shows and judges the helper as its own app.
-    const opened = yield* runner
-      .run({
-        command: "/usr/bin/open",
-        args: [
-          "-n",
-          helper.appPath,
-          "--args",
-          ...(id === undefined ? ["--permissions"] : ["--permission", id]),
-        ],
-        timeout: STATUS_TIMEOUT,
-      })
-      .pipe(Effect.mapError(permissionError("Could not open the computer use permissions.")));
-    if (opened.code !== 0) {
-      return yield* new ComputerUseError({
-        code: "accessibility_error",
-        reason: "macOS could not open the computer use permissions.",
-      });
-    }
-    yield* invalidate;
-    return { openedSettings: id !== undefined, launchedHelper: true, nextStep };
-  }, setupWindow.withPermits(1));
+    const outcome = yield* setupWindow.open({
+      ...request,
+      args: [
+        ...(id === undefined ? ["--permissions"] : ["--permission", id]),
+        ...(options?.locale === undefined ? [] : ["--locale", options.locale]),
+      ],
+    });
+    if (outcome === "cancelled") return yield* cancelled;
+    return {
+      openedSettings: outcome === "launched" && id !== undefined,
+      launchedHelper: true,
+      ...(outcome === "queued" ? { launchQueued: true } : {}),
+      nextStep,
+    };
+  });
 
   // Grants outlive the app, so they are cleared by the helper's bundle id, one service at a time.
   const resetGrant = Effect.fn("computerUse.macos.resetGrant")(function* (service: string) {
@@ -148,14 +179,15 @@ export const make = Effect.fn("computerUse.macos.makePermissions")(function* (he
       });
     }
   });
-  const resetPermissions = closeSetupWindow.pipe(
-    Effect.andThen(resetGrant("Accessibility")),
-    Effect.andThen(resetGrant("ScreenCapture")),
-    // A partial reset may already have revoked a grant.
-    Effect.ensuring(invalidate),
-    setupWindow.withPermits(1),
-    Effect.withSpan("computerUse.macos.resetPermissions"),
-  );
+  const resetPermissions = setupWindow
+    .reset(
+      resetGrant("Accessibility").pipe(
+        Effect.andThen(resetGrant("ScreenCapture")),
+        // A partial reset may already have revoked a grant.
+        Effect.ensuring(status.invalidate),
+      ),
+    )
+    .pipe(Effect.withSpan("computerUse.macos.resetPermissions"));
 
-  return { permissions, openPermissions, resetPermissions };
+  return { permissions: status.read, openPermissions, resetPermissions };
 });

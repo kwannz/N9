@@ -8,6 +8,7 @@ import * as HostProcess from "@n9tools/shared/HostProcess";
 import { resolveCommandPath } from "@n9tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../../processRunner.ts";
 import { mapBridgeError } from "./bridgeErrors.ts";
@@ -31,21 +32,27 @@ export const make = Effect.fn("DesktopScript.linuxBridge.make")(function* (scrip
   // The mount's libraries would break the system interpreter.
   const env = stripAppImageRuntimeEnv(yield* HostProcess.Environment);
 
-  const onPath = yield* resolveCommandPath("python3", { env });
-  const hasSystem = yield* fileSystem.exists(SYSTEM_PYTHON).pipe(Effect.orElseSucceed(() => false));
-  // Not compared by real path: a virtual environment shares the system binary but not its packages.
-  let interpreters = [
-    ...new Set([...(onPath ? [onPath] : []), ...(hasSystem ? [SYSTEM_PYTHON] : [])]),
-  ];
-  if (interpreters.length === 0) {
-    return yield* new ComputerUseError({
-      code: "unsupported_capability",
-      reason: `Computer use on Linux needs python3, and none was found. Install python3 with ${PACKAGES}, then restart N9.`,
-    });
-  }
+  const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const findInterpreters = Effect.gen(function* () {
+    const onPath = yield* resolveCommandPath("python3", { env });
+    const hasSystem = yield* fileSystem
+      .exists(SYSTEM_PYTHON)
+      .pipe(Effect.orElseSucceed(() => false));
+    // Not compared by real path: a virtual environment shares the system binary but not its packages.
+    return [...new Set([...(onPath ? [onPath] : []), ...(hasSystem ? [SYSTEM_PYTHON] : [])])];
+  }).pipe(Effect.provideContext(services));
+  /** The interpreter that last ran the runtime; until one has, each request looks again. */
+  let working: string | undefined;
 
   return Effect.fn("DesktopScript.linuxRequest")(function* (request: BridgeRequest) {
     const stdin = encodeBridgeRequest(request);
+    const interpreters = working === undefined ? yield* findInterpreters : [working];
+    if (interpreters.length === 0) {
+      return yield* new ComputerUseError({
+        code: "unsupported_capability",
+        reason: `Computer use on Linux needs python3, and none was found. Install python3 with ${PACKAGES}, then retry.`,
+      });
+    }
     for (const command of interpreters) {
       const output = yield* runner
         .run({
@@ -77,8 +84,11 @@ export const make = Effect.fn("DesktopScript.linuxBridge.make")(function* (scrip
                 }),
           ),
         );
-      if (output.stdout.trim() === "" && MISSING_PYGOBJECT.test(output.stderr)) continue;
-      interpreters = [command, ...interpreters.filter((other) => other !== command)];
+      if (output.stdout.trim() === "" && MISSING_PYGOBJECT.test(output.stderr)) {
+        working = undefined;
+        continue;
+      }
+      working = command;
       const response = parseBridgeResponse(output.stdout);
       if (response) return response;
       return yield* output.stderr.trim()

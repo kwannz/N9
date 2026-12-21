@@ -9,7 +9,8 @@ import * as Path from "effect/Path";
 
 const APP_NAME = "N9 Computer Use.app";
 const EXECUTABLE_NAME = "n9-computer-use-macos";
-const OLDEST_SUPPORTED_DARWIN_MAJOR = 22; // macOS 13
+// macOS 13.4, the helper's LSMinimumSystemVersion.
+const OLDEST_SUPPORTED_DARWIN = { major: 22, minor: 5 };
 
 export interface MacosHelper {
   readonly appPath: string;
@@ -29,8 +30,10 @@ export const resolve = Effect.fn("computerUse.macos.resolveHelper")(function* ()
   const kernelRelease = yield* HostProcess.KernelRelease;
 
   // An unreadable version must not disable the feature; an old macOS must.
-  if (Number.parseInt(kernelRelease, 10) < OLDEST_SUPPORTED_DARWIN_MAJOR) {
-    return yield* unavailable("Computer use needs macOS 13 or newer.");
+  const [major = Number.NaN, minor = Number.NaN] = kernelRelease.split(".").map(Number);
+  const oldest = OLDEST_SUPPORTED_DARWIN;
+  if (major < oldest.major || (major === oldest.major && minor < oldest.minor)) {
+    return yield* unavailable("Computer use needs macOS 13.4 or newer.");
   }
 
   const override = environment.N9CODE_COMPUTER_USE_HELPER_APP;

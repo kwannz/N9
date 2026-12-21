@@ -1,11 +1,13 @@
-// 职责：用 macOS 助手实现 ComputerProvider；首次使用时才启动助手，断开或卡死后换新一代。
+// 职责：用 macOS 助手实现 ComputerProvider；首次使用时才启动助手，断开、卡死或闲置后换新一代。
 // 边界：输入已由 ComputerUseService 校验；传输细节在 HelperSession.ts，权限在 MacosPermissions.ts。
-// 不变量：同一时刻最多一代可用助手，且每一代都归 provider 的 Scope 所有，服务器退出时必须一并终止。
+// 不变量：同一时刻最多一代可用助手，且每一代都归 provider 的 Scope 所有，服务器退出时必须一并终止；
+//         助手启动时看到的授权可能一直不变，所以新授权出现后必须换新进程，但不得打断进行中的请求。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
-import { ComputerUseError } from "@n9tools/contracts";
+import { ComputerUseError, type ComputerUsePermissionId } from "@n9tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
@@ -34,6 +36,8 @@ interface HelperResults extends Record<ComputerActionMethod, ComputerActionResul
   readonly getAppState: ComputerSnapshotResult;
 }
 
+const IDLE_SHUTDOWN = "2 minutes";
+
 type Supports = ComputerProviderCapabilities["supports"];
 
 const requireCapability = (supported: boolean | undefined, name: string) =>
@@ -49,8 +53,6 @@ const requireCapability = (supported: boolean | undefined, name: string) =>
 export const make = Effect.fn("computerUse.macos.make")(function* (
   host: HelperSession.HelperHost = HelperSession.defaultHost,
 ) {
-  const helper = yield* MacosHelper.resolve();
-  const { permissions, openPermissions, resetPermissions } = yield* MacosPermissions.make(helper);
   const providerScope = yield* Effect.scope;
   const services = yield* Effect.context<
     | FileSystem.FileSystem
@@ -58,11 +60,21 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
     | SecureRandom.SecureRandom
     | ChildProcessSpawner.ChildProcessSpawner
   >();
+  const resolveHelper = MacosHelper.resolve().pipe(Effect.provideContext(services));
+  yield* resolveHelper;
 
   const startup = yield* Semaphore.make(1);
-  let current: HelperSession.HelperSession | undefined;
+  const idle = yield* FiberHandle.make<void>();
+  let current:
+    | { readonly session: HelperSession.HelperSession; readonly scope: Scope.Closeable }
+    | undefined;
+  let inFlight = 0;
+  /** What the helper may have been refused; macOS can keep that answer for the process's life. */
+  let refused: ReadonlySet<ComputerUsePermissionId> = new Set();
+  let outdated = false;
 
   const start = Effect.fn("computerUse.macos.startHelper")(function* () {
+    const helper = yield* resolveHelper;
     const sessionScope = yield* Scope.fork(providerScope);
     return yield* Effect.gen(function* () {
       const session = yield* HelperSession.open(helper, host).pipe(
@@ -75,7 +87,8 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
         Effect.andThen(Effect.uninterruptible(Scope.close(sessionScope, Exit.void))),
         Effect.forkIn(providerScope),
       );
-      current = session;
+      current = { session, scope: sessionScope };
+      outdated = false;
       return session;
     }).pipe(Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))));
   });
@@ -83,11 +96,60 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
   // Callers that arrive while the helper starts wait here, then share the session it produced.
   const session = startup.withPermits(1)(
     Effect.suspend(() =>
-      current !== undefined && !Deferred.isDoneUnsafe(current.closed)
-        ? Effect.succeed(current)
+      current !== undefined && !Deferred.isDoneUnsafe(current.session.closed)
+        ? Effect.succeed(current.session)
         : start(),
     ),
   );
+
+  const stopUnusedHelper = startup.withPermits(1)(
+    Effect.suspend(() => {
+      if (inFlight > 0 || current === undefined) return Effect.void;
+      const { scope } = current;
+      current = undefined;
+      return Scope.close(scope, Exit.void);
+    }).pipe(Effect.uninterruptible),
+  );
+  const stopWhenUnused = Effect.suspend(() =>
+    inFlight > 0
+      ? Effect.void
+      : FiberHandle.run(
+          idle,
+          outdated
+            ? stopUnusedHelper
+            : Effect.andThen(Effect.sleep(IDLE_SHUTDOWN), stopUnusedHelper),
+        ),
+  );
+  const replaceHelper = Effect.suspend(() => {
+    outdated = current !== undefined;
+    return outdated ? stopWhenUnused : Effect.void;
+  });
+
+  const withSession = <A>(
+    use: (session: HelperSession.HelperSession) => Effect.Effect<A, ComputerUseError>,
+  ) =>
+    Effect.acquireUseRelease(
+      Effect.suspend(() => {
+        inFlight += 1;
+        return FiberHandle.clear(idle);
+      }),
+      () => Effect.flatMap(session, use),
+      () =>
+        Effect.suspend(() => {
+          inFlight -= 1;
+          return stopWhenUnused;
+        }),
+    );
+
+  const { permissions, openPermissions, resetPermissions } = yield* MacosPermissions.make({
+    helper: resolveHelper,
+    onStatus: ({ permissions }) =>
+      Effect.suspend(() => {
+        const newlyGranted = permissions.some(({ id, granted }) => granted && refused.has(id));
+        refused = new Set(permissions.flatMap(({ id, granted }) => (granted ? [] : [id])));
+        return newlyGranted ? replaceHelper : Effect.void;
+      }),
+  });
 
   const call = Effect.fn("computerUse.macos.call")(function* <
     Method extends HelperSession.HelperMethod,
@@ -99,20 +161,30 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
       readonly isMet: (supports: Supports) => boolean | undefined;
     },
   ) {
-    const { capabilities, request } = yield* session;
-    if (requirement !== undefined) {
-      yield* requireCapability(requirement.isMet(capabilities.supports), requirement.name);
-    }
-    // The helper ships with this server and passed the protocol handshake, so its results are trusted.
-    return (yield* request(method, params)) as HelperResults[Method];
+    return yield* withSession(({ capabilities, request }) =>
+      Effect.gen(function* () {
+        if (requirement !== undefined) {
+          yield* requireCapability(requirement.isMet(capabilities.supports), requirement.name);
+        }
+        // The helper ships with this server and passed the protocol handshake, so its results are trusted.
+        return (yield* request(method, params)) as HelperResults[Method];
+      }),
+    );
   });
+
+  // A failed capture may be a refused one, so the next status that shows the grant replaces the helper.
+  const noteScreenshot = (result: ComputerSnapshotResult) =>
+    Effect.sync(() => {
+      if (result.screenshotStatus.state === "failed")
+        refused = new Set([...refused, "screenshots"]);
+    });
 
   const provider: ComputerProvider = {
     platform: "darwin",
-    capabilities: Effect.map(session, ({ capabilities }) => capabilities),
+    capabilities: withSession(({ capabilities }) => Effect.succeed(capabilities)),
     permissions,
     openPermissions,
-    resetPermissions,
+    resetPermissions: Effect.ensuring(resetPermissions, replaceHelper),
     listApps: call("listApps", {}),
     launchApp: (params) =>
       call("launchApp", params, {
@@ -124,13 +196,13 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
         name: "listing windows",
         isMet: (supports) => supports.windows.list,
       }),
-    snapshot: (params) => call("getAppState", params),
+    snapshot: (params) => call("getAppState", params).pipe(Effect.tap(noteScreenshot)),
     action: (method, params) =>
       call(method, params, {
         name: method,
         isMet: ({ actions }) =>
           actions[method === "performSecondaryAction" ? "performAction" : method],
-      }),
+      }).pipe(Effect.tap(noteScreenshot)),
   };
   return provider;
 });

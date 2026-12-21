@@ -27,6 +27,7 @@ import { indexSubtreeSnapshot } from "./subtreeSnapshot.ts";
 import * as WindowsServeBridge from "./windowsServeBridge.ts";
 
 const SCRIPT_OVERRIDE = "N9CODE_COMPUTER_USE_SCRIPT";
+const CAPABILITIES_TTL_MS = 2 * 60 * 1000;
 
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
@@ -41,7 +42,7 @@ export const make = Effect.gen(function* () {
       );
 
   const store = new SnapshotStore();
-  let knownCapabilities: ComputerProviderCapabilities | undefined;
+  let known: { readonly value: ComputerProviderCapabilities; readonly readAt: number } | undefined;
 
   const call = Effect.fn("DesktopScriptProvider.call")(function* (request: BridgeRequest) {
     yield* Effect.annotateCurrentSpan("computerUse.tool", request.tool);
@@ -51,12 +52,22 @@ export const make = Effect.gen(function* () {
 
   const handshake = Effect.gen(function* () {
     const { capabilities } = yield* call({ tool: "handshake" });
-    knownCapabilities = capabilities ?? (yield* missing("capabilities"));
-    return knownCapabilities;
+    const value = capabilities ?? (yield* missing("capabilities"));
+    known = { value, readAt: yield* Clock.currentTimeMillis };
+    return value;
   });
-  const capabilities = Effect.suspend(() =>
-    knownCapabilities ? Effect.succeed(knownCapabilities) : handshake,
+  const capabilities = Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    known && now - known.readAt < CAPABILITIES_TTL_MS ? Effect.succeed(known.value) : handshake,
   );
+  // The user may have just installed the missing tool, so ask the runtime again before refusing.
+  const requireSupport = Effect.fnUntraced(function* (
+    isSupported: (supports: ComputerProviderCapabilities["supports"]) => boolean | undefined,
+    refusal: (provider: string) => string,
+  ) {
+    if (known !== undefined && isSupported(known.value.supports) === true) return;
+    const { provider, supports } = yield* handshake;
+    if (isSupported(supports) !== true) return yield* unsupported(refusal(provider));
+  });
 
   const resolveElement = Effect.fnUntraced(function* (
     snapshot: CachedSnapshot | null,
@@ -120,11 +131,11 @@ export const make = Effect.gen(function* () {
     method: ComputerActionMethod,
     params: ComputerActionParams,
   ) {
-    const { provider, supports } = yield* capabilities;
     const capability = ActionRequest.actionCapability(method);
-    if (!supports.actions[capability]) {
-      return yield* unsupported(`${provider} does not support actions.${capability}.`);
-    }
+    yield* requireSupport(
+      ({ actions }) => actions[capability],
+      (provider) => `${provider} does not support actions.${capability}.`,
+    );
     const current = store.current(params.app, params, yield* Clock.currentTimeMillis);
     const [element, fromElement, toElement] = yield* Effect.forEach(
       [params.elementIndex, params.fromElementIndex, params.toElementIndex],
@@ -147,7 +158,7 @@ export const make = Effect.gen(function* () {
     store.remember(
       params.app,
       observed,
-      windowChanged ? {} : params,
+      windowChanged ? { session: params.session } : params,
       yield* Clock.currentTimeMillis,
     );
     return {
@@ -174,10 +185,10 @@ export const make = Effect.gen(function* () {
       })),
     ),
     launchApp: Effect.fn("DesktopScriptProvider.launchApp")(function* ({ app, activate }) {
-      const { provider, supports } = yield* capabilities;
-      if (supports.apps.launch !== true) {
-        return yield* unsupported(`${provider} cannot launch apps. Ask the user to open it.`);
-      }
+      yield* requireSupport(
+        ({ apps }) => apps.launch,
+        (provider) => `${provider} cannot launch apps. Ask the user to open it.`,
+      );
       const response = yield* call({ tool: "launch_app", app, activate: activate === true });
       return {
         app: renderApp(response.app ?? (yield* missing("app"))),
@@ -217,6 +228,9 @@ const findScript = Effect.fn("DesktopScriptProvider.findScript")(function* (
     ? [override]
     : [
         ...(resourcesPath ? [path.join(resourcesPath, "computer-use", script)] : []),
+        // The standalone CLI has no resources directory and ships the runtimes beside its bundle.
+        path.resolve(import.meta.dirname, "computer-use", script),
+        path.resolve(import.meta.dirname, "../computer-use", script),
         // From source, then from the bundled server in apps/server/dist.
         path.resolve(import.meta.dirname, "../../../../../native", script),
         path.resolve(import.meta.dirname, "../../../native", script),

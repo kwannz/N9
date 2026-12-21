@@ -1,7 +1,7 @@
 // 职责：computer use 的唯一服务入口；按宿主平台选择 provider，并串行化会改变桌面的动作。
 // 边界：RPC 与 MCP 工具只依赖本服务；授权（设置开关、full-access）由 MCP 层在每次调用时检查。
-// 不变量：桌面是全机共享资源，同一时刻只执行一个动作；没有可用 provider 时一律 fail-closed；
-//         provider 只会收到通过 actionContracts 校验的参数。
+// 不变量：桌面是全机共享资源，同一时刻只执行一个动作；没有可用 provider 时一律 fail-closed，
+//         但每次调用都会重新查找；provider 只会收到通过 actionContracts 校验的参数。
 import { ComputerUseError, type ComputerUseStatus } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -42,31 +42,17 @@ export type ComputerProviderSelection =
 const failWhen = (problem: ComputerUseError | null) =>
   problem === null ? Effect.void : Effect.fail(problem);
 
-export const make = Effect.fn("ComputerUseService.make")(function* (
-  selection: ComputerProviderSelection,
+const unavailable = (reason: string) =>
+  Effect.fail(new ComputerUseError({ code: "unsupported_capability", reason }));
+
+const serve = Effect.fn("ComputerUseService.serve")(function* (
+  findProvider: Effect.Effect<ComputerProvider, ComputerUseError>,
 ) {
-  const { provider } = selection;
-  if (provider === undefined) {
-    const { reason } = selection;
-    const unavailable = Effect.fn("ComputerUseService.unavailable")(function* () {
-      return yield* new ComputerUseError({ code: "unsupported_capability", reason });
-    });
-    return ComputerUseService.of({
-      status: Effect.succeed({ state: "unavailable", reason }),
-      capabilities: unavailable(),
-      openPermissions: unavailable,
-      resetPermissions: unavailable(),
-      listApps: unavailable(),
-      launchApp: unavailable,
-      listWindows: unavailable,
-      snapshot: unavailable,
-      action: unavailable,
-    });
-  }
   const desktop = yield* Semaphore.make(1);
   const baselines = new TreeBaselines();
 
   const act = Effect.fnUntraced(function* (
+    provider: ComputerProvider,
     method: ComputerActionMethod,
     params: ComputerActionParams,
   ) {
@@ -87,71 +73,74 @@ export const make = Effect.fn("ComputerUseService.make")(function* (
   }, desktop.withPermits(1));
 
   return ComputerUseService.of({
-    status: provider.permissions.pipe(
-      Effect.map(({ permissions, sessionLocked }): ComputerUseStatus => ({
-        state: "available",
-        platform: provider.platform,
-        permissions,
-        ...(sessionLocked === undefined ? {} : { sessionLocked }),
-      })),
+    status: findProvider.pipe(
+      Effect.flatMap(({ platform, permissions }) =>
+        Effect.map(permissions, (read): ComputerUseStatus => ({
+          state: "available",
+          platform,
+          ...read,
+        })),
+      ),
       Effect.catch((error) =>
         Effect.succeed<ComputerUseStatus>({ state: "unavailable", reason: error.message }),
       ),
     ),
-    capabilities: Effect.map(provider.capabilities, (capabilities) => ({
-      ...capabilities,
-      supports: {
-        ...capabilities.supports,
-        observation: { ...capabilities.supports.observation, treeDiff: true },
-      },
-    })),
-    openPermissions: provider.openPermissions,
-    resetPermissions: provider.resetPermissions,
-    listApps: provider.listApps,
+    capabilities: findProvider.pipe(
+      Effect.flatMap((provider) => provider.capabilities),
+      Effect.map((capabilities) => ({
+        ...capabilities,
+        supports: {
+          ...capabilities.supports,
+          observation: { ...capabilities.supports.observation, treeDiff: true },
+        },
+      })),
+    ),
+    openPermissions: Effect.fn("ComputerUseService.openPermissions")(function* (id, options) {
+      return yield* (yield* findProvider).openPermissions(id, options);
+    }),
+    resetPermissions: Effect.flatMap(findProvider, (provider) => provider.resetPermissions),
+    listApps: Effect.flatMap(findProvider, (provider) => provider.listApps),
     launchApp: Effect.fn("ComputerUseService.launchApp")(function* (params) {
       yield* failWhen(validateApp(params.app));
+      const provider = yield* findProvider;
       return yield* desktop.withPermits(1)(provider.launchApp(params));
     }),
     listWindows: Effect.fn("ComputerUseService.listWindows")(function* (params) {
       yield* failWhen(validateApp(params.app));
-      return yield* provider.listWindows(params);
+      return yield* (yield* findProvider).listWindows(params);
     }),
     snapshot: Effect.fn("ComputerUseService.snapshot")(function* (params: ComputerObserveParams) {
       yield* failWhen(validateObserveParams(params));
-      const read = provider.snapshot(params);
+      const read = (yield* findProvider).snapshot(params);
       // Bringing a window forward changes the desktop, so it waits its turn like an action.
       const result = yield* params.restoreWindow === true ? desktop.withPermits(1)(read) : read;
       return baselines.apply(params, result, yield* Clock.currentTimeMillis);
     }),
     action: Effect.fn("ComputerUseService.action")(function* (method, params) {
       yield* Effect.annotateCurrentSpan({ "computer_use.method": method });
+      const provider = yield* findProvider;
       yield* failWhen(validateActionParams(method, params, provider.platform));
-      return yield* act(method, params);
+      return yield* act(provider, method, params);
     }),
   });
 });
 
-const toSelection = <R>(
-  provider: Effect.Effect<ComputerProvider, ComputerUseError, R>,
-): Effect.Effect<ComputerProviderSelection, never, R> =>
-  provider.pipe(
-    Effect.map((provider) => ({ provider })),
-    Effect.catch((error) => Effect.succeed({ reason: error.message })),
+export const make = (selection: ComputerProviderSelection) =>
+  serve(
+    selection.provider === undefined
+      ? unavailable(selection.reason)
+      : Effect.succeed(selection.provider),
   );
 
 const selectProvider = Effect.gen(function* () {
   switch (yield* HostProcess.Platform) {
     case "darwin":
-      return yield* toSelection(MacosProvider.make());
+      return yield* MacosProvider.make();
     case "linux":
     case "win32":
-      return yield* toSelection(DesktopScriptProvider.make);
-    default: {
-      const unsupported: ComputerProviderSelection = {
-        reason: "Computer use is not supported on this operating system.",
-      };
-      return unsupported;
-    }
+      return yield* DesktopScriptProvider.make;
+    default:
+      return yield* unavailable("Computer use is not supported on this operating system.");
   }
 });
 
@@ -160,6 +149,23 @@ export const layerWith = (selection: ComputerProviderSelection) =>
   Layer.effect(ComputerUseService, make(selection));
 
 /** Selecting a provider only looks for its files. The provider starts its helper on first use. */
-export const layer = Layer.effect(ComputerUseService, Effect.flatMap(selectProvider, make)).pipe(
-  Layer.provide(ProcessRunner.layer),
-);
+export const layer = Layer.effect(
+  ComputerUseService,
+  Effect.gen(function* () {
+    const services = yield* Effect.context<Effect.Services<typeof selectProvider>>();
+    const lookup = yield* Semaphore.make(1);
+    let found: ComputerProvider | undefined;
+    const find = Effect.suspend(() =>
+      found === undefined ? selectProvider : Effect.succeed(found),
+    ).pipe(
+      Effect.tap((provider) =>
+        Effect.sync(() => {
+          found = provider;
+        }),
+      ),
+      Effect.provideContext(services),
+      lookup.withPermits(1),
+    );
+    return yield* serve(Effect.suspend(() => (found === undefined ? find : Effect.succeed(found))));
+  }),
+).pipe(Layer.provide(ProcessRunner.layer));

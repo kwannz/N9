@@ -2,7 +2,13 @@
 // 边界：provider 是内存中的假实现，不接触真实桌面。
 // 不变量：未通过校验的动作不会到达 provider；被回读否定的写入不会以成功返回。
 import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ComputerUseService from "./ComputerUseService.ts";
 import type {
@@ -115,6 +121,33 @@ it.effect("never lets an unchecked action reach the provider", () => {
     yield* service.action("click", { app: "Notes", elementIndex: 1 });
     expect(actions).toEqual(["click"]);
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("finds a runtime that was installed after the server started", () => {
+  let installed = false;
+  const layerHost = Layer.mergeAll(
+    Layer.succeed(HostProcess.Platform, "linux"),
+    Layer.succeed(HostProcess.Environment, {}),
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() => Effect.die("no process may start in this test")),
+    ),
+    FileSystem.layerNoop({
+      exists: (path) => Effect.succeed(installed && path.endsWith("runtime.py")),
+    }),
+    Path.layer,
+    SecureRandom.layerWebCrypto,
+  );
+  return Effect.gen(function* () {
+    const service = yield* ComputerUseService.ComputerUseService;
+    expect(yield* service.status).toMatchObject({
+      reason: expect.stringContaining("does not include the computer-use runtime"),
+    });
+    installed = true;
+    expect(yield* service.status).toMatchObject({
+      reason: expect.stringContaining("needs python3"),
+    });
+  }).pipe(Effect.provide(ComputerUseService.layer.pipe(Layer.provideMerge(layerHost))));
 });
 
 it.effect("fails a write whose read-back shows another value", () => {
