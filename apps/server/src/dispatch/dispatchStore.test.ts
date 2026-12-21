@@ -1,14 +1,19 @@
-// 职责：F023 迁移登记/幂等/回执约束扩容、dispatch 表外键级联、输入与终态 retention prune 回归。
+// 职责：F023/F024 账本迁移/幂等升级/orphan cursor/used_ids 保留、dispatch 表外键级联、输入与终态 retention prune 回归。
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import F023_RoomDispatch from "../persistence/ForkMigrations/F023_RoomDispatch.ts";
-import { forkMigrationManifest } from "../persistence/ForkMigrations.ts";
+import { forkMigrationManifest, runForkMigrations } from "../persistence/ForkMigrations.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
-import { pruneDispatchData } from "./DispatchStore.ts";
+import {
+  claimUsedDispatchId,
+  loadAttemptRow,
+  pruneDispatchData,
+  setAttemptOwnership,
+  usedDispatchIdExists,
+} from "./DispatchStore.ts";
 import { seedDispatchRoom } from "./testHarness.ts";
 
 const EXPECTED_TABLES = [
@@ -22,9 +27,9 @@ const EXPECTED_TABLES = [
   "room_dispatch_used_ids",
 ];
 
-describe("F023 dispatch schema", () => {
+describe("F023/F024 dispatch schema", () => {
   it.effect(
-    "is registered, creates tables and indexes idempotently, and expands receipts preserving rows",
+    "registers F023 and F024, creates tables idempotently, and expands receipts preserving rows",
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
@@ -33,8 +38,10 @@ describe("F023 dispatch schema", () => {
           forkMigrationManifest.find(([, name]) => name === "F023_RoomDispatch"),
           [23, "F023_RoomDispatch"],
         );
-        yield* F023_RoomDispatch;
-        yield* F023_RoomDispatch;
+        assert.deepStrictEqual(
+          forkMigrationManifest.find(([, name]) => name === "F024_RoomDispatchUpgrade"),
+          [24, "F024_RoomDispatchUpgrade"],
+        );
         const tables = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'room_dispatch_%'
         ORDER BY name
@@ -48,7 +55,7 @@ describe("F023 dispatch schema", () => {
       `;
         assert.isTrue(indexes.length >= 8);
 
-        // Rebuild the old two-domain receipt table and verify F023 preserves rows + widens CHECK.
+        // Rebuild the old two-domain receipt table and re-run the fork ledger from F022.
         yield* sql`DROP TABLE room_command_receipts`;
         yield* sql`
         CREATE TABLE room_command_receipts (
@@ -66,7 +73,8 @@ describe("F023 dispatch schema", () => {
           command_id, domain, scope_id, action, request_hash, result_json, created_at
         ) VALUES ('legacy-cmd', 'room', 'room-1', 'rooms.create', 'hash', '{}', '2026-01-01T00:00:00.000Z')
       `;
-        yield* F023_RoomDispatch;
+        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 23`;
+        yield* runForkMigrations();
         const rows = yield* sql<{ readonly command_id: string; readonly domain: string }>`
         SELECT command_id, domain FROM room_command_receipts
       `;
@@ -93,7 +101,7 @@ describe("F023 dispatch schema", () => {
   );
 
   it.effect(
-    "cascades dispatch rows on room delete and prunes expired inputs, terminal attempts and tombstones",
+    "cascades dispatch rows on room delete, keeps used_ids, and prunes terminal live=0 attempts",
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
@@ -147,13 +155,17 @@ describe("F023 dispatch schema", () => {
           source, target, destination, room_id, route_generation, next_sequence, updated_at
         ) VALUES ('src', 'timeline', 'room:room-1', 'room-1', 1, 2, ${old})
       `;
+        yield* sql`
+        INSERT INTO room_dispatch_used_ids (dispatch_id, room_id, binding_id, created_at)
+        VALUES ('att-used-before-delete', 'room-1', 'b1', ${old})
+      `;
         const pruned = yield* pruneDispatchData(sql, {
           nowIso: now,
           cutoffIso: cutoff,
           batch: 100,
         });
         assert.equal(pruned.inputs, 1);
-        assert.equal(pruned.attempts, 2);
+        assert.equal(pruned.attempts, 1);
         assert.equal(pruned.tombstones, 1);
         const recent = yield* sql<{ readonly content: string | null }>`
         SELECT content FROM room_dispatch_inputs WHERE grant_id = 'g-expired-recent'
@@ -166,18 +178,19 @@ describe("F023 dispatch schema", () => {
         const kept = yield* sql<{ readonly dispatch_id: string }>`
         SELECT dispatch_id FROM room_dispatch_attempts
         WHERE dispatch_id IN (
-          'att-review-old', 'att-lost-old', 'att-cleanup-pending'
+          'att-accepted-live', 'att-review-old', 'att-lost-old', 'att-cleanup-pending'
         )
         ORDER BY dispatch_id
       `;
         assert.deepEqual(
           kept.map((row) => row.dispatch_id),
-          ["att-cleanup-pending", "att-lost-old", "att-review-old"],
+          ["att-accepted-live", "att-cleanup-pending", "att-lost-old", "att-review-old"],
         );
-        const accepted = yield* sql`
-        SELECT 1 FROM room_dispatch_attempts WHERE dispatch_id = 'att-accepted-live'
+        const accepted = yield* sql<{ readonly live: number; readonly thread_id: string | null }>`
+        SELECT live, thread_id FROM room_dispatch_attempts WHERE dispatch_id = 'att-accepted-live'
       `;
-        assert.equal(accepted.length, 0);
+        assert.equal(accepted.length, 1);
+        assert.equal(accepted[0]?.live, 1);
         const oldInput = yield* sql`SELECT 1 FROM room_dispatch_inputs WHERE grant_id = 'g-old'`;
         assert.equal(oldInput.length, 0);
         const oldReceipt =
@@ -195,25 +208,38 @@ describe("F023 dispatch schema", () => {
         assert.equal(remainingInputs.length, 0);
         assert.equal(remainingReceipts.length, 0);
         assert.equal(remainingCursors.length, 0);
+        // Dispatch ids stay globally reserved after a room is deleted.
+        const remainingUsedIds = yield* sql<{ readonly dispatch_id: string }>`
+        SELECT dispatch_id FROM room_dispatch_used_ids
+      `;
+        assert.deepEqual(
+          remainingUsedIds.map((row) => row.dispatch_id),
+          ["att-used-before-delete"],
+        );
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("upgrades an R1 F023 schema in place and backfills used dispatch ids", () =>
-    Effect.gen(function* () {
-      yield* runMigrations();
-      const sql = yield* SqlClient.SqlClient;
-      yield* seedDispatchRoom({});
-      const now = "2026-09-01T00:00:00.000Z";
-      yield* sql`
+  it.effect(
+    "upgrades an R1 ledger schema through runForkMigrations, cleans orphan cursors, and backfills used ids",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedDispatchRoom({});
+        yield* sql`PRAGMA foreign_keys = ON`;
+        const now = "2026-09-01T00:00:00.000Z";
+        yield* sql`
         INSERT INTO room_dispatch_bindings (
           binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
           version, closed, state_json, created_at, updated_at
         ) VALUES ('b1', 'room-1', 'owner', NULL, 1, 'run-1', 1, 1, 0, '{}', ${now}, ${now})
       `;
-      yield* sql`DROP TABLE room_dispatch_attempts`;
-      yield* sql`DROP TABLE room_dispatch_stream_cursors`;
-      yield* sql`DROP TABLE room_dispatch_used_ids`;
-      yield* sql`
+        // Rewind the fork ledger to F023 (what an R1/R2/R3 database has recorded).
+        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 24`;
+        yield* sql`DROP TABLE room_dispatch_attempts`;
+        yield* sql`DROP TABLE room_dispatch_stream_cursors`;
+        yield* sql`DROP TABLE room_dispatch_used_ids`;
+        yield* sql`
         CREATE TABLE room_dispatch_attempts (
           dispatch_id TEXT PRIMARY KEY,
           binding_id TEXT NOT NULL,
@@ -245,10 +271,12 @@ describe("F023 dispatch schema", () => {
           error_code TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
-          UNIQUE (binding_id, task_id, epoch)
+          UNIQUE (binding_id, task_id, epoch),
+          FOREIGN KEY (binding_id) REFERENCES room_dispatch_bindings(binding_id) ON DELETE CASCADE,
+          FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
         )
       `;
-      yield* sql`
+        yield* sql`
         INSERT INTO room_dispatch_attempts (
           dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
           lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
@@ -258,7 +286,7 @@ describe("F023 dispatch schema", () => {
           NULL, 0, 1, '{}', 'proj-1', NULL, 'placed', 'none', ${now}, ${now}
         )
       `;
-      yield* sql`
+        yield* sql`
         CREATE TABLE room_dispatch_stream_cursors (
           source TEXT NOT NULL,
           target TEXT NOT NULL CHECK (target IN ('timeline','hub')),
@@ -270,36 +298,120 @@ describe("F023 dispatch schema", () => {
           PRIMARY KEY (source, target, destination, room_id, route_generation)
         )
       `;
-      yield* sql`
+        yield* sql`
         INSERT INTO room_dispatch_stream_cursors (
           source, target, destination, room_id, route_generation, next_sequence, updated_at
-        ) VALUES ('src', 'timeline', 'room:room-1', 'room-1', 1, 5, ${now})
+        ) VALUES
+          ('src', 'timeline', 'room:room-1', 'room-1', 1, 5, ${now}),
+          ('orphan', 'timeline', 'room:gone-room', 'gone-room', 1, 9, ${now})
       `;
-      yield* F023_RoomDispatch;
-      yield* F023_RoomDispatch;
-      const columns = yield* sql<{ readonly name: string }>`
+        const executed = yield* runForkMigrations();
+        assert.deepEqual(
+          executed.map(([, name]) => name),
+          ["F024_RoomDispatchUpgrade"],
+        );
+        const columns = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(room_dispatch_attempts)
       `;
-      const names = new Set(columns.map((column) => column.name));
-      assert.isTrue(names.has("thread_owned"));
-      assert.isTrue(names.has("worktree_owned"));
-      const cursorFks = yield* sql<{ readonly table: string }>`
+        const names = new Set(columns.map((column) => column.name));
+        assert.isTrue(names.has("thread_owned"));
+        assert.isTrue(names.has("worktree_owned"));
+        assert.isTrue(names.has("cleanup_generation"));
+        const cursorFks = yield* sql<{ readonly table: string }>`
         PRAGMA foreign_key_list(room_dispatch_stream_cursors)
       `;
-      assert.isTrue(cursorFks.some((fk) => fk.table === "rooms"));
-      const cursors = yield* sql<{ readonly next_sequence: number }>`
-        SELECT next_sequence FROM room_dispatch_stream_cursors WHERE source = 'src'
+        assert.isTrue(cursorFks.some((fk) => fk.table === "rooms"));
+        const cursors = yield* sql<{ readonly source: string; readonly next_sequence: number }>`
+        SELECT source, next_sequence FROM room_dispatch_stream_cursors ORDER BY source
       `;
-      assert.equal(cursors[0]?.next_sequence, 5);
-      const used = yield* sql<{ readonly dispatch_id: string }>`
-        SELECT dispatch_id FROM room_dispatch_used_ids
+        assert.deepEqual(
+          cursors.map((row) => [row.source, row.next_sequence]),
+          [["src", 5]],
+        );
+        const usedFks = yield* sql<{ readonly table: string }>`
+        PRAGMA foreign_key_list(room_dispatch_used_ids)
+      `;
+        assert.deepEqual([...usedFks], []);
+        const used = yield* sql<{ readonly dispatch_id: string }>`
+        SELECT dispatch_id FROM room_dispatch_used_ids ORDER BY dispatch_id
+      `;
+        assert.deepEqual(
+          used.map((row) => row.dispatch_id),
+          ["att-r1"],
+        );
+        // The upgraded schema supports launch/place SQL operations directly.
+        assert.equal(
+          (yield* claimUsedDispatchId(sql, {
+            dispatchId: "att-live-upgrade",
+            roomId: "room-1",
+            bindingId: "b1",
+            nowIso: now,
+          })).length,
+          1,
+        );
+        assert.isTrue(yield* usedDispatchIdExists(sql, "att-live-upgrade"));
+        assert.equal(
+          (yield* setAttemptOwnership(sql, {
+            dispatchId: "att-r1",
+            epoch: 1,
+            threadId: "dispatch-thread:att-r1",
+            worktreePath: "/tmp/wt-att-r1",
+            nowIso: now,
+          })).length,
+          1,
+        );
+        const upgraded = yield* loadAttemptRow(sql, "att-r1");
+        assert.equal(upgraded?.thread_owned, 1);
+        assert.equal(upgraded?.worktree_owned, 1);
+        assert.equal(upgraded?.worktree_path, "/tmp/wt-att-r1");
+        const fk = yield* sql`PRAGMA foreign_key_check`;
+        assert.deepEqual([...fk], []);
+        // Re-running F024 on an already partially upgraded DB stays idempotent.
+        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 24`;
+        yield* runForkMigrations();
+        const after = yield* loadAttemptRow(sql, "att-r1");
+        assert.equal(after?.thread_owned, 1);
+        assert.isTrue(yield* usedDispatchIdExists(sql, "att-r1"));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("rebuilds an R3 used_ids table without room cascade and keeps rows", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedDispatchRoom({});
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* sql`DROP TABLE room_dispatch_used_ids`;
+      yield* sql`
+        CREATE TABLE room_dispatch_used_ids (
+          dispatch_id TEXT PRIMARY KEY,
+          room_id TEXT NOT NULL,
+          binding_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+        )
+      `;
+      const now = "2026-09-01T00:00:00.000Z";
+      yield* sql`
+        INSERT INTO room_dispatch_used_ids (dispatch_id, room_id, binding_id, created_at)
+        VALUES ('att-r3', 'room-1', 'b1', ${now})
+      `;
+      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 24`;
+      yield* runForkMigrations();
+      const rows = yield* sql<{ readonly dispatch_id: string }>`
+        SELECT dispatch_id FROM room_dispatch_used_ids ORDER BY dispatch_id
       `;
       assert.deepEqual(
-        used.map((row) => row.dispatch_id),
-        ["att-r1"],
+        rows.map((row) => row.dispatch_id),
+        ["att-r3"],
       );
-      const fk = yield* sql`PRAGMA foreign_key_check`;
-      assert.deepEqual([...fk], []);
+      const fks = yield* sql<{ readonly table: string }>`
+        PRAGMA foreign_key_list(room_dispatch_used_ids)
+      `;
+      assert.deepEqual([...fks], []);
+      yield* sql`DELETE FROM rooms WHERE room_id = 'room-1'`;
+      const after = yield* sql`SELECT 1 FROM room_dispatch_used_ids`;
+      assert.equal(after.length, 1);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

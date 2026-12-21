@@ -1,5 +1,5 @@
-// 职责：声明 dispatch worker 的 MCP 工具（ctx_read_input/dispatch_report/dispatch_ask/dispatch_progress/dispatch_wait/dispatch_signal）。
-// 边界：principal 由服务端调用线程绑定，不接受参数伪造；可见性由 handler 与 DispatchService 强制。
+// 职责：声明 dispatch worker 的 MCP 工具（ctx_read_input/dispatch_report/dispatch_ask/dispatch_progress/dispatch_wait）。
+// 边界：principal 由服务端调用线程绑定，不接受参数伪造；worker 不能 signal 自己的 check 规则。
 import {
   DISPATCH_INPUT_TOOL,
   DispatchError,
@@ -8,7 +8,6 @@ import {
   DispatchReportToolInput,
   DispatchAskToolInput,
   DispatchProgressToolInput,
-  DispatchSignalToolInput,
   DispatchWaitToolInput,
   OrchestratorMcpFailure,
 } from "@n9tools/contracts";
@@ -92,28 +91,13 @@ const ProgressTool = Tool.make("dispatch_progress", {
 const WaitTool = Tool.make("dispatch_wait", {
   ...shared,
   description:
-    "Register an external check wait for this dispatch task so a check rule can be evidenced once the matching signal arrives.",
+    "Register an external check wait for this dispatch task so a check rule can be evidenced once an owner or reviewer signals the matching check.",
   parameters: DispatchWaitToolInput,
   success: Ack,
 })
   .annotate(Tool.Title, "Wait for dispatch check")
   .annotate(Tool.Strict, true)
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessRoomMember);
-
-const SignalTool = Tool.make("dispatch_signal", {
-  ...shared,
-  description:
-    "Signal that the matching external check wait for this dispatch task has completed for the reported artifact digest.",
-  parameters: DispatchSignalToolInput,
-  success: Ack,
-})
-  .annotate(Tool.Title, "Signal dispatch check")
-  .annotate(Tool.Strict, true)
-  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
@@ -125,5 +109,4 @@ export const DispatchToolkit = Toolkit.make(
   AskTool,
   ProgressTool,
   WaitTool,
-  SignalTool,
 );

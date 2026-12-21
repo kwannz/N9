@@ -93,6 +93,7 @@ import {
   publishLane,
 } from "./dispatchStreams.ts";
 import { isDeadEvidence } from "./deathEvidence.ts";
+import { activeWaiting } from "./lifecycle.ts";
 import { effectiveInstanceFolders } from "@n9tools/contracts";
 import * as Model from "./model.ts";
 import { transition } from "./transition.ts";
@@ -158,13 +159,6 @@ export interface DispatchServiceShape {
     readonly resource: string;
     readonly digest: string;
     readonly deadline?: number | undefined;
-  }) => Effect.Effect<DispatchShowResult, DispatchError>;
-  readonly workerSignal: (input: {
-    readonly threadId: import("@n9tools/contracts").ThreadId;
-    readonly wait: string;
-    readonly provider: string;
-    readonly resource: string;
-    readonly digest: string;
   }) => Effect.Effect<DispatchShowResult, DispatchError>;
   readonly pruneExpired: () => Effect.Effect<
     { readonly inputs: number; readonly attempts: number; readonly tombstones: number },
@@ -435,11 +429,13 @@ const make = Effect.gen(function* () {
           }),
         );
       } else if (action.kind === "cleanup") {
-        const attemptRow = yield* Store.loadAttemptRow(sql, action.lease.dispatchId).pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
+        const attemptRow = yield* Store.loadAttemptRow(sql, action.lease.dispatchId);
         if (attemptRow === undefined || attemptRow.cleanup_state === "done") continue;
-        const effectId = dispatchCleanupEffectId(action.lease.dispatchId, action.lease.epoch);
+        const effectId = dispatchCleanupEffectId(
+          action.lease.dispatchId,
+          action.lease.epoch,
+          attemptRow.cleanup_generation,
+        );
         effects.push(
           pendingDispatchEffect(effectId, attemptLane(action.lease.dispatchId), {
             type: "dispatch.cleanup",
@@ -464,9 +460,7 @@ const make = Effect.gen(function* () {
           nowIso: input.nowIso,
         });
       } else if (action.kind === "stop") {
-        const attemptRow = yield* Store.loadAttemptRow(sql, action.lease.dispatchId).pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
+        const attemptRow = yield* Store.loadAttemptRow(sql, action.lease.dispatchId);
         const task = input.state.binding.tasks.find(
           (entry) => entry.current?.lease.dispatchId === action.lease.dispatchId,
         );
@@ -512,7 +506,11 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => []));
         cancelled.push(...cancelledIds);
         if (attemptRow.cleanup_state !== "done") {
-          const effectId = dispatchCleanupEffectId(action.lease.dispatchId, action.lease.epoch);
+          const effectId = dispatchCleanupEffectId(
+            action.lease.dispatchId,
+            action.lease.epoch,
+            attemptRow.cleanup_generation,
+          );
           effects.push(
             pendingDispatchEffect(effectId, attemptLane(action.lease.dispatchId), {
               type: "dispatch.cleanup",
@@ -1046,9 +1044,7 @@ const make = Effect.gen(function* () {
         const oldAttemptRow =
           task.current === undefined
             ? undefined
-            : yield* Store.loadAttemptRow(sql, task.current.lease.dispatchId).pipe(
-                Effect.orElseSucceed(() => undefined),
-              );
+            : yield* Store.loadAttemptRow(sql, task.current.lease.dispatchId);
         const oldDeath = Store.decodeDeathEvidenceJson(oldAttemptRow?.death_evidence_json ?? null);
         const command: DispatchCommand = {
           kind: "launch",
@@ -1299,14 +1295,14 @@ const make = Effect.gen(function* () {
         ) {
           return yield* refuse("stale_attempt", "The dispatch attempt is no longer current.");
         }
+        // v1 principal model: an authenticated ws session acts for the owner/lead and may proxy
+        // the reviewer; a member reviewer keeps task.node.reviewer as its trusted principal id.
         const actor = makePrincipal("reviewer", caller, task.node.reviewer);
-        if (actor.id !== task.node.reviewer) {
-          return yield* refuse(
-            "reviewer_required",
-            "Only the assigned reviewer can accept this task.",
-          );
-        }
-        if (task.phase !== "review_pending" || !current.artifact || current.waiting) {
+        if (
+          task.phase !== "review_pending" ||
+          !current.artifact ||
+          activeWaiting(current, now.ms)
+        ) {
           return yield* refuse("not_reviewable", "The task is not ready for review.");
         }
         yield* assertRouteActive(current.lease.route);
@@ -1329,11 +1325,10 @@ const make = Effect.gen(function* () {
         if (threadIdRaw === null)
           return yield* refuse("not_reviewable", "The worker has no thread.");
         const threadId = threadIdRaw as import("@n9tools/contracts").ThreadId;
-        if (death === undefined) {
-          const rest = yield* threadAtRest(threadId);
-          if (!rest.atRest) {
-            return yield* refuse("worker_not_at_rest", "The worker is not at rest.");
-          }
+        // Death evidence never proves the thread is still idle: a resumed run or tombstone still blocks accept.
+        const rest = yield* threadAtRest(threadId);
+        if (!rest.atRest) {
+          return yield* refuse("worker_not_at_rest", "The worker is not at rest.");
         }
         const worktreePath = yield* readWorktreePath({
           row: attemptRow,
@@ -1380,12 +1375,13 @@ const make = Effect.gen(function* () {
               ? rule.issuer === actor.id
               : rule.kind === "artifact"
                 ? rule.issuer === "workspace"
-                : !current.waiting &&
+                : activeWaiting(current, now.ms) === undefined &&
                   current.waits.some(
                     (wait) =>
                       wait.provider === rule.issuer &&
                       wait.resource === rule.key &&
-                      wait.digest === current.artifact,
+                      wait.digest === current.artifact &&
+                      wait.attestedBy === actor.id,
                   );
           if (!satisfied) {
             return yield* refuse(
@@ -1412,6 +1408,16 @@ const make = Effect.gen(function* () {
           });
         }
         const artifactRef = current.receipt?.artifact;
+        if (
+          artifactRef !== undefined &&
+          artifactRef !== null &&
+          task.node.rules.some((rule) => rule.key === artifactRef)
+        ) {
+          return yield* refuse(
+            "invalid_evidence",
+            "The artifact reference collides with a rule key.",
+          );
+        }
         if (artifactRef !== undefined && artifactRef !== null) {
           yield* Store.insertEvidenceRow(sql, {
             bindingId: row.binding_id,
@@ -1479,13 +1485,11 @@ const make = Effect.gen(function* () {
             actual: h2,
           });
         }
-        if (death === undefined) {
-          const restAgain = yield* threadAtRest(threadId);
-          if (!restAgain.atRest) {
-            return yield* refuse("conflict", "The worker resumed during acceptance.", {
-              reason: "active_run",
-            });
-          }
+        const restAgain = yield* threadAtRest(threadId);
+        if (!restAgain.atRest) {
+          return yield* refuse("conflict", "The worker resumed during acceptance.", {
+            reason: "active_run",
+          });
         }
         return {
           result: showResultFor(row, nextState),
@@ -2111,6 +2115,16 @@ const make = Effect.gen(function* () {
             if (input.outcome === "failed" && input.artifact !== undefined) {
               return yield* refuse("invalid_request", "A failed report cannot carry an artifact.");
             }
+            if (
+              input.outcome === "succeeded" &&
+              input.artifact !== undefined &&
+              task.node.rules.some((rule) => rule.key === input.artifact)
+            ) {
+              return yield* refuse(
+                "invalid_request",
+                "The artifact reference must not match a rule key.",
+              );
+            }
             const access = yield* resolveThreadAccessOrUnmanaged(input.threadId);
             if (access.kind === "tombstoned") {
               return yield* refuse("fenced", "The worker thread has been revoked.");
@@ -2411,6 +2425,7 @@ const make = Effect.gen(function* () {
         ) {
           return yield* refuse("stale_attempt", "The dispatch attempt is no longer current.");
         }
+        yield* assertRouteActive(current.lease.route);
         const expectedVersion = input.expectedVersion ?? state.binding.version;
         const outcome = transition(
           stateFor(state),
@@ -2464,7 +2479,6 @@ const make = Effect.gen(function* () {
       requestPayload: input,
       run: Effect.fn("run")(function* ({ now, nowIso, commandId }) {
         const caller = yield* requireCaller;
-        const actor = makePrincipal("provider", caller, input.provider);
         const { row, state } = yield* loadBinding(input.roomId, input.bindingId);
         const task = state.binding.tasks.find((entry) => entry.node.task === input.task);
         if (task === undefined)
@@ -2477,6 +2491,9 @@ const make = Effect.gen(function* () {
         ) {
           return yield* refuse("stale_attempt", "The dispatch attempt is no longer current.");
         }
+        yield* assertRouteActive(current.lease.route);
+        // The signal attestor is the authenticated owner/reviewer principal, never input.provider.
+        const actor = makePrincipal("provider", caller, task.node.reviewer);
         const expectedVersion = input.expectedVersion ?? state.binding.version;
         const outcome = transition(
           stateFor(state),
@@ -2595,86 +2612,6 @@ const make = Effect.gen(function* () {
     Effect.mapError(toDispatchError),
   );
 
-  const workerSignal: DispatchServiceShape["workerSignal"] = Effect.fn(
-    "DispatchService.workerSignal",
-  )(
-    function* (input) {
-      const lock = Option.getOrElse(writeLockOption, () => makeRoomWriteLock());
-      const commandId = CommandId.make(
-        `dispatch:mcp:signal:${input.threadId}:${SecureRandom.uuidV4Unsafe()}`,
-      );
-      const now = yield* nowTuple;
-      const attempt0 = yield* workerAttempt(input.threadId, { allowReviewPending: true }).pipe(
-        Effect.mapError(toDispatchError),
-      );
-      const roomId = attempt0.row.room_id as RoomId;
-      return yield* lock.withRoomWrite(
-        roomId,
-        sql.withTransaction(
-          Effect.gen(function* () {
-            const { bindingRow, state, task, current, death } = yield* workerAttempt(
-              input.threadId,
-              { allowReviewPending: true },
-            );
-            yield* assertRouteActive(current.lease.route);
-            const actor: Model.Principal = {
-              role: "provider",
-              id: input.provider,
-              fingerprint: `mcp:${input.threadId}`,
-              authorized: true,
-            };
-            const policy = yield* workerPolicy({
-              binding: state.binding,
-              current,
-              actor,
-              now: now.ms,
-              ...(death === undefined ? {} : { death }),
-            });
-            const outcome = transition(
-              stateFor(state),
-              {
-                v: 1,
-                root: state.binding.root,
-                run: state.binding.run,
-                plan: state.binding.plan,
-                expectedVersion: state.binding.version,
-                request: commandId,
-                command: {
-                  kind: "signal",
-                  task: task.node.task,
-                  dispatchId: current.lease.dispatchId,
-                  epoch: current.lease.epoch,
-                  wait: input.wait,
-                  provider: input.provider,
-                  resource: input.resource,
-                  digest: input.digest,
-                },
-              },
-              policy,
-            );
-            if (outcome.rejection !== undefined) return yield* rejectionError(outcome.rejection);
-            const nextState: Store.PersistedBindingState = {
-              binding: outcome.state.items[0]!,
-              stops: outcome.state.stops,
-            };
-            yield* persistAfterTransition({
-              row: bindingRow,
-              prevState: state,
-              nextState,
-              nowIso: now.iso,
-              actor,
-              actions: outcome.actions,
-              reason: "Dispatch signal",
-            });
-            return showResultFor(bindingRow, nextState);
-          }),
-        ),
-      );
-    },
-    Effect.catchDefect((defect) => Effect.fail(toDispatchError(defect))),
-    Effect.mapError(toDispatchError),
-  );
-
   const pruneExpired: DispatchServiceShape["pruneExpired"] = Effect.fn(
     "DispatchService.pruneExpired",
   )(
@@ -2712,7 +2649,6 @@ const make = Effect.gen(function* () {
     wait,
     signal,
     workerWait,
-    workerSignal,
     pruneExpired,
   } satisfies DispatchServiceShape;
 });

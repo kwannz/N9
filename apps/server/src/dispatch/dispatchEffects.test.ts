@@ -5,6 +5,7 @@ import {
   DispatchBindingId,
   DispatchError,
   DispatchTaskId,
+  GitCommandError,
   RoomId,
   RunId,
   type ProjectId,
@@ -21,6 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as DispatchEffects from "./DispatchEffects.ts";
 import * as DispatchService from "./DispatchService.ts";
+import * as DispatchRecoveryService from "./DispatchRecoveryService.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -716,6 +718,7 @@ describe("R3 ownership, async preparation and idempotent cleanup", () => {
       assert.isTrue(Option.isSome(claimed));
       if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
       yield* effects.place(claimed.value.request, { willRetry: true, effectId: claimed.value.id });
+      yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
       control.worktreeRegistry.add(worktreePath);
       control.branchRegistry.add(`dispatch/${launch.lease.dispatchId}`);
       yield* provideTestCaller(service.cancel({ roomId: ROOM, bindingId: BINDING, task: TASK }));
@@ -824,23 +827,14 @@ describe("R3 ownership, async preparation and idempotent cleanup", () => {
       yield* provideTestCaller(service.cancel({ roomId: ROOM, bindingId: BINDING, task: TASK }));
       yield* Deferred.succeed(proceed, undefined);
       yield* Fiber.join(placeFiber);
-      const pendingRow = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
-      assert.equal(pendingRow?.thread_owned, 1);
-      assert.equal(pendingRow?.worktree_owned, 1);
-      assert.equal(pendingRow?.phase, "cancel_requested");
-      assert.equal(pendingRow?.cleanup_state, "pending");
-      yield* effects.cleanup(
-        {
-          type: "dispatch.cleanup",
-          dispatchId: attempt.lease.dispatchId,
-          epoch: 1,
-          reason: "cancel-race",
-        },
-        { willRetry: true, effectId: "cleanup-cancel-race" },
-      );
+      // Place noticed the cleanup request and compensated its resources inline.
       const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.thread_owned, 1);
+      assert.equal(row?.worktree_owned, 1);
       assert.equal(row?.phase, "canceled");
       assert.equal(row?.cleanup_state, "done");
+      assert.equal(row?.live, 0);
+      assert.equal(control.threadCommands.length, 1);
       assert.equal(control.removedWorktrees.length, 1);
       assert.equal(control.deletedBranches.length, 1);
     }).pipe(Effect.provide(layer));
@@ -912,6 +906,7 @@ describe("R3 ownership, async preparation and idempotent cleanup", () => {
           willRetry: true,
           effectId: claimed.value.id,
         });
+        yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
         yield* provideTestCaller(service.cancel({ roomId: ROOM, bindingId: BINDING, task: TASK }));
         control.removeWorktreeFailuresRemaining = 1;
         const request = {
@@ -1018,6 +1013,680 @@ describe("R2 closure cleanup failure propagation", () => {
       assert.isTrue(Exit.isFailure(cleanupExit));
       const row = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
       assert.notEqual(row?.cleanup_state, "done");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R4 closure place and cleanup lifecycle", () => {
+  const gitError = (reason: string | undefined, detail: string) =>
+    new GitCommandError({
+      operation: "GitVcsDriver.listWorktreePaths",
+      command: "git",
+      cwd: "/tmp",
+      detail,
+      ...(reason === undefined ? {} : { reason: reason as never }),
+    });
+
+  const cancelTask = (service: DispatchService.DispatchService["Service"]) =>
+    provideTestCaller(service.cancel({ roomId: ROOM, bindingId: BINDING, task: TASK }));
+
+  const placeRunning = () =>
+    Effect.gen(function* () {
+      const { service, launch } = yield* bindAndLaunch();
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const claimed = yield* outbox.claimNext({ workerId: "place-worker" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") {
+        return yield* Effect.die("expected place effect");
+      }
+      yield* effects.place(claimed.value.request, { willRetry: true, effectId: claimed.value.id });
+      yield* outbox.succeed({ effectId: claimed.value.id, workerId: "place-worker" });
+      return { service, launch, effects, outbox, sql };
+    });
+
+  const placeNullWorktree = (control: ReturnType<typeof makeControl>) =>
+    Effect.gen(function* () {
+      const { service, launch } = yield* bindAndLaunch();
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      control.launchBehavior = (input) =>
+        Effect.succeed({
+          threadId: input.threadId!,
+          projection: {
+            thread: {
+              id: input.threadId,
+              projectId: input.projectId,
+              worktreePath: null,
+              deletedAt: null,
+            },
+            runs: [
+              {
+                id: RunId.make(`run:${input.threadId}`),
+                threadId: input.threadId,
+                ordinal: 1,
+                status: "running",
+              },
+            ],
+          } as never,
+          resumed: false,
+        });
+      const claimed = yield* outbox.claimNext({ workerId: "place-worker" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") {
+        return yield* Effect.die("expected place effect");
+      }
+      yield* effects.place(claimed.value.request, { willRetry: true, effectId: claimed.value.id });
+      yield* outbox.succeed({ effectId: claimed.value.id, workerId: "place-worker" });
+      return { service, launch, effects, outbox, sql };
+    });
+
+  const advanceUntilDone = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+    Effect.gen(function* () {
+      const joined = yield* Effect.forkChild(Fiber.join(fiber));
+      for (let i = 0; i < 8; i += 1) {
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(Duration.seconds(5));
+      }
+      return yield* Fiber.join(joined);
+    });
+
+  it.effect(
+    "another worker completes cleanup during a suspended launch and place compensates without orphans",
+    () => {
+      const control = makeControl();
+      control.trackGitResources = true;
+      const { layer } = makeDispatchTestLayer(control);
+      return Effect.gen(function* () {
+        yield* seedDispatchRoom({});
+        const service = yield* DispatchService.DispatchService;
+        const effects = yield* DispatchEffects.DispatchEffects;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* provideTestCaller(
+          service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+        );
+        const launched = yield* provideTestCaller(
+          service.launch({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            mode: "initial",
+            previous: null,
+            expectedVersion: 1,
+            projectId: PROJECT,
+            baseRef: "main",
+          }),
+        );
+        const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+        const threadId = dispatchThreadId(attempt.lease.dispatchId);
+        const worktreePath = `/tmp/n9-dispatch-worktrees/orphan-${attempt.lease.dispatchId}`;
+        const branch = `dispatch/${attempt.lease.dispatchId}`;
+        const started = yield* Deferred.make<void>();
+        const proceed = yield* Deferred.make<void>();
+        control.launchBehavior = (input) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(proceed);
+            control.worktreeRegistry.add(worktreePath);
+            control.branchRegistry.add(branch);
+            control.threadShell = (id) =>
+              id === threadId
+                ? ({
+                    id: threadId,
+                    projectId: PROJECT,
+                    worktreePath,
+                    branch,
+                    deletedAt: null,
+                    archivedAt: null,
+                  } as never)
+                : null;
+            control.threadProjection = (id) =>
+              id === threadId
+                ? ({
+                    thread: { id: threadId, projectId: PROJECT, worktreePath, deletedAt: null },
+                    runs: [
+                      {
+                        id: RunId.make(`run:${threadId}`),
+                        threadId,
+                        ordinal: 1,
+                        status: "running",
+                      },
+                    ],
+                  } as never)
+                : undefined;
+            return {
+              threadId: input.threadId!,
+              projection: {
+                thread: {
+                  id: input.threadId,
+                  projectId: input.projectId,
+                  worktreePath,
+                  deletedAt: null,
+                },
+                runs: [
+                  {
+                    id: RunId.make(`run:${threadId}`),
+                    threadId,
+                    ordinal: 1,
+                    status: "running",
+                  },
+                ],
+              } as never,
+              resumed: false,
+            };
+          });
+        const claimedPlace = yield* outbox.claimNext({ workerId: "worker-a" });
+        assert.isTrue(Option.isSome(claimedPlace));
+        if (Option.isNone(claimedPlace) || claimedPlace.value.request.type !== "dispatch.place") {
+          return yield* Effect.die("expected place effect");
+        }
+        const placeFiber = yield* Effect.forkChild(
+          effects.place(claimedPlace.value.request, {
+            willRetry: true,
+            effectId: claimedPlace.value.id,
+          }),
+        );
+        yield* Deferred.await(started);
+        yield* cancelTask(service);
+        const cleanupClaimed = yield* outbox.claimNext({ workerId: "worker-b" });
+        assert.isTrue(Option.isSome(cleanupClaimed));
+        if (
+          Option.isNone(cleanupClaimed) ||
+          cleanupClaimed.value.request.type !== "dispatch.cleanup"
+        ) {
+          return yield* Effect.die("expected cleanup effect");
+        }
+        const cleanupExit = yield* Effect.exit(
+          effects.cleanup(cleanupClaimed.value.request, {
+            willRetry: true,
+            effectId: cleanupClaimed.value.id,
+          }),
+        );
+        assert.isTrue(Exit.isSuccess(cleanupExit));
+        const midRow = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+        assert.equal(midRow?.cleanup_state, "done");
+        assert.equal(midRow?.live, 0);
+        assert.equal(control.threadCommands.length, 0);
+        assert.equal(control.removedWorktrees.length, 0);
+        assert.equal(control.deletedBranches.length, 0);
+        yield* Deferred.succeed(proceed, undefined);
+        yield* Fiber.join(placeFiber);
+        const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+        assert.equal(row?.phase, "canceled");
+        assert.equal(row?.cleanup_state, "done");
+        assert.equal(row?.live, 0);
+        assert.equal(row?.thread_owned, 1);
+        assert.equal(row?.worktree_owned, 1);
+        assert.equal(control.threadCommands.length, 1);
+        assert.equal(control.removedWorktrees.length, 1);
+        assert.equal(control.removedWorktrees[0]?.path, worktreePath);
+        assert.equal(control.deletedBranches.length, 1);
+        assert.equal(control.deletedBranches[0]?.refName, branch);
+        assert.equal(control.worktreeRegistry.size, 0);
+        assert.equal(control.branchRegistry.size, 0);
+        const tombstones = yield* sql`
+          SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId}
+        `;
+        assert.equal(tombstones.length, 1);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("treats a missing thread as idempotent cleanup success", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      control.threadShell = () => null;
+      control.threadProjectionFailure = () => ({
+        _tag: "OrchestratorProjectionError",
+        cause: { _tag: "ProjectionStoreThreadNotFoundError" },
+      });
+      yield* cancelTask(placed.service);
+      const cleanupResult = yield* Effect.exit(
+        placed.effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: placed.launch.lease.dispatchId,
+            epoch: 1,
+            reason: "missing-thread",
+          },
+          { willRetry: true, effectId: "cleanup-missing" },
+        ),
+      );
+      assert.isTrue(Exit.isSuccess(cleanupResult));
+      const after = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(after?.cleanup_state, "done");
+      assert.equal(after?.live, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("treats rejected receipt replay as idempotent cleanup success", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      control.threadDispatchFailure = { _tag: "OrchestratorCommandPreviouslyRejectedError" };
+      yield* cancelTask(placed.service);
+      const cleanupResult = yield* Effect.exit(
+        placed.effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: placed.launch.lease.dispatchId,
+            epoch: 1,
+            reason: "rejected-replay",
+          },
+          { willRetry: true, effectId: "cleanup-replay" },
+        ),
+      );
+      assert.isTrue(Exit.isSuccess(cleanupResult));
+      const after = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(after?.cleanup_state, "done");
+      assert.equal(after?.live, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("propagates non-idempotent thread delete errors", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      control.threadDispatchFailure = { _tag: "TransientFailure" };
+      yield* cancelTask(placed.service);
+      const cleanupResult = yield* Effect.exit(
+        placed.effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: placed.launch.lease.dispatchId,
+            epoch: 1,
+            reason: "read-error",
+          },
+          { willRetry: true, effectId: "cleanup-read-error" },
+        ),
+      );
+      assert.isTrue(Exit.isFailure(cleanupResult));
+      const after = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(after?.cleanup_state, "failed");
+      assert.equal(after?.live, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("treats not-a-repository listers as no resources on a scratch workspace", () => {
+    const control = makeControl();
+    control.listWorktreePathsError = gitError("not_a_repository", "not a git repository");
+    control.listLocalBranchNamesError = gitError("not_a_repository", "not a git repository");
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({ workspaceRoot: "/tmp/n9-scratch-nonrepo" });
+      const placed = yield* placeRunning();
+      yield* cancelTask(placed.service);
+      const cleanupResult = yield* Effect.exit(
+        placed.effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: placed.launch.lease.dispatchId,
+            epoch: 1,
+            reason: "scratch",
+          },
+          { willRetry: true, effectId: "cleanup-scratch" },
+        ),
+      );
+      assert.isTrue(Exit.isSuccess(cleanupResult));
+      const after = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(after?.cleanup_state, "done");
+      assert.equal(after?.live, 0);
+      assert.equal(control.removedWorktrees.length, 0);
+      assert.equal(control.deletedBranches.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("propagates real git list errors instead of treating them as empty", () => {
+    const control = makeControl();
+    control.listWorktreePathsError = gitError(undefined, "git worktree list failed");
+    control.listLocalBranchNamesError = gitError(undefined, "git branch --list failed");
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      yield* cancelTask(placed.service);
+      const cleanupResult = yield* Effect.exit(
+        placed.effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: placed.launch.lease.dispatchId,
+            epoch: 1,
+            reason: "repo-error",
+          },
+          { willRetry: true, effectId: "cleanup-repo-error" },
+        ),
+      );
+      assert.isTrue(Exit.isFailure(cleanupResult));
+      const after = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(after?.cleanup_state, "failed");
+      assert.equal(after?.live, 1);
+      assert.equal(control.removedWorktrees.length, 0);
+      assert.equal(control.deletedBranches.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("treats truncated lister output as an explicit error", () => {
+    const control = makeControl();
+    control.listWorktreePathsError = gitError(undefined, "Git worktree list output was truncated.");
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      yield* cancelTask(placed.service);
+      const cleanupResult = yield* Effect.exit(
+        placed.effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: placed.launch.lease.dispatchId,
+            epoch: 1,
+            reason: "truncated",
+          },
+          { willRetry: true, effectId: "cleanup-truncated" },
+        ),
+      );
+      assert.isTrue(Exit.isFailure(cleanupResult));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("uses structured git reasons when no lister is available", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      control.removeWorktreeError = gitError("not_a_repository", "no repo");
+      control.deleteLocalBranchError = gitError("ref_not_found", "missing branch");
+      yield* cancelTask(placed.service);
+      const cleanupResult = yield* Effect.exit(
+        placed.effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: placed.launch.lease.dispatchId,
+            epoch: 1,
+            reason: "structured",
+          },
+          { willRetry: true, effectId: "cleanup-structured" },
+        ),
+      );
+      assert.isTrue(Exit.isSuccess(cleanupResult));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("bounds place workspace waits with a retryable failure", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { launch } = yield* bindAndLaunch();
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threadId = dispatchThreadId(launch.lease.dispatchId);
+      const release = yield* tracker.holdWorkspace(threadId);
+      const claimed = yield* outbox.claimNext({ workerId: "place-worker" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
+      control.launchBehavior = (input) =>
+        Effect.succeed({
+          threadId: input.threadId!,
+          projection: {
+            thread: {
+              id: input.threadId,
+              projectId: input.projectId,
+              worktreePath: null,
+              deletedAt: null,
+            },
+            runs: [
+              {
+                id: RunId.make(`run:${input.threadId}`),
+                threadId: input.threadId,
+                ordinal: 1,
+                status: "running",
+              },
+            ],
+          } as never,
+          resumed: false,
+        });
+      const placeFiber = yield* Effect.forkChild(
+        Effect.exit(
+          effects.place(claimed.value.request, { willRetry: true, effectId: claimed.value.id }),
+        ),
+      );
+      yield* TestClock.adjust(Duration.seconds(31));
+      yield* Effect.yieldNow;
+      const placeExit = yield* Fiber.join(placeFiber);
+      assert.isTrue(Exit.isFailure(placeExit));
+      const row = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+      assert.equal(row?.phase, "placing");
+      assert.equal(row?.thread_owned, 1);
+      assert.equal(row?.worktree_owned, 0);
+      yield* release;
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("bounds cleanup workspace waits and succeeds after release", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, launch, effects, outbox, sql } = yield* placeNullWorktree(control);
+      const threadId = dispatchThreadId(launch.lease.dispatchId);
+      control.threadShell = (id) =>
+        id === threadId
+          ? ({
+              id: threadId,
+              projectId: PROJECT,
+              worktreePath: null,
+              branch: `dispatch/${launch.lease.dispatchId}`,
+              deletedAt: null,
+            } as never)
+          : null;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const releaseHold = yield* tracker.holdWorkspace(threadId);
+      yield* cancelTask(service);
+      const cleanupClaimed = yield* outbox.claimNext({ workerId: "cleanup-worker" });
+      assert.isTrue(Option.isSome(cleanupClaimed));
+      if (
+        Option.isNone(cleanupClaimed) ||
+        cleanupClaimed.value.request.type !== "dispatch.cleanup"
+      ) {
+        return yield* Effect.die("expected cleanup effect");
+      }
+      const cleanupRequest = cleanupClaimed.value.request;
+      const cleanupEffectId = cleanupClaimed.value.id;
+      const cleanupFiber = yield* Effect.forkChild(
+        Effect.exit(
+          effects.cleanup(cleanupRequest, { willRetry: true, effectId: cleanupEffectId }),
+        ),
+      );
+      const timeoutExit = yield* advanceUntilDone(cleanupFiber);
+      assert.isTrue(Exit.isFailure(timeoutExit));
+      const pending = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+      assert.equal(pending?.cleanup_state, "pending");
+      assert.equal(pending?.live, 1);
+      yield* releaseHold;
+      const retry = yield* Effect.exit(
+        effects.cleanup(cleanupRequest, { willRetry: true, effectId: cleanupEffectId }),
+      );
+      assert.isTrue(Exit.isSuccess(retry));
+      const done = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+      assert.equal(done?.cleanup_state, "done");
+      assert.equal(done?.live, 0);
+      assert.equal(control.threadCommands.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not treat a running setup without a hold as done", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, launch, effects, sql } = yield* placeNullWorktree(control);
+      const threadId = dispatchThreadId(launch.lease.dispatchId);
+      control.threadShell = (id) =>
+        id === threadId
+          ? ({
+              id: threadId,
+              projectId: PROJECT,
+              worktreePath: null,
+              branch: `dispatch/${launch.lease.dispatchId}`,
+              deletedAt: null,
+            } as never)
+          : null;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      yield* tracker.begin({ threadId, branch: null, baseRef: null, stages: [], fiber: null });
+      yield* cancelTask(service);
+      const blocked = yield* Effect.exit(
+        effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: launch.lease.dispatchId,
+            epoch: 1,
+            reason: "unregistered-setup",
+          },
+          { willRetry: true, effectId: "cleanup-unregistered" },
+        ),
+      );
+      assert.isTrue(Exit.isFailure(blocked));
+      const pending = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+      assert.equal(pending?.cleanup_state, "pending");
+      assert.equal(pending?.live, 1);
+      yield* tracker.finish(threadId, "done");
+      const retry = yield* Effect.exit(
+        effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: launch.lease.dispatchId,
+            epoch: 1,
+            reason: "retry",
+          },
+          { willRetry: true, effectId: "cleanup-retry" },
+        ),
+      );
+      assert.isTrue(Exit.isSuccess(retry));
+      const done = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+      assert.equal(done?.cleanup_state, "done");
+      assert.equal(done?.live, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("mints a fresh cleanup effect after exhaustion and recovers", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+      yield* cancelTask(placed.service);
+      control.removeWorktreeFailuresRemaining = 1;
+      const cleanupClaimed = yield* placed.outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(cleanupClaimed));
+      if (
+        Option.isNone(cleanupClaimed) ||
+        cleanupClaimed.value.request.type !== "dispatch.cleanup"
+      ) {
+        return yield* Effect.die("expected cleanup effect");
+      }
+      const cleanupRequest = cleanupClaimed.value.request;
+      const cleanupEffectId = cleanupClaimed.value.id;
+      assert.equal(cleanupEffectId, `dispatch:cleanup:${placed.launch.lease.dispatchId}:1`);
+      const first = yield* Effect.exit(
+        placed.effects.cleanup(cleanupRequest, { willRetry: true, effectId: cleanupEffectId }),
+      );
+      assert.isTrue(Exit.isFailure(first));
+      yield* placed.outbox.fail({
+        effectId: cleanupEffectId,
+        workerId: "w",
+        error: "cleanup failed",
+      });
+      const failed = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(failed?.cleanup_state, "failed");
+      assert.equal(failed?.live, 1);
+      yield* recovery.reconcileActiveAttempts;
+      const pending = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(pending?.cleanup_state, "pending");
+      assert.equal(pending?.cleanup_generation, 1);
+      const freshId = `dispatch:cleanup:${placed.launch.lease.dispatchId}:1:1`;
+      const fresh = yield* placed.outbox.get(freshId);
+      assert.isTrue(Option.isSome(fresh));
+      const reclaimed = yield* placed.outbox.claimNext({ workerId: "w2" });
+      assert.isTrue(Option.isSome(reclaimed));
+      if (
+        Option.isNone(reclaimed) ||
+        reclaimed.value.id !== freshId ||
+        reclaimed.value.request.type !== "dispatch.cleanup"
+      ) {
+        return yield* Effect.die("expected fresh cleanup effect");
+      }
+      const second = yield* Effect.exit(
+        placed.effects.cleanup(reclaimed.value.request, { willRetry: true, effectId: freshId }),
+      );
+      assert.isTrue(Exit.isSuccess(second));
+      const done = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(done?.cleanup_state, "done");
+      assert.equal(done?.live, 0);
+      assert.equal(control.removedWorktrees.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("recovers a fresh cleanup effect after EffectWorker exhausts maxAttempts", () => {
+    const control = makeControl();
+    const layer = makeWorkerLayer(control, { maxAttempts: 2, workerId: "cleanup-worker" });
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* cancelTask(placed.service);
+      control.removeWorktreeFailuresRemaining = 5;
+      assert.isTrue(yield* worker.runOnce());
+      const baseId = `dispatch:cleanup:${placed.launch.lease.dispatchId}:1`;
+      const first = yield* placed.outbox.get(baseId);
+      assert.equal(Option.getOrThrow(first).status, "pending");
+      assert.equal(Option.getOrThrow(first).attemptCount, 1);
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        assert.isTrue(yield* worker.runOnce());
+        const current = yield* placed.outbox.get(baseId);
+        if (Option.getOrThrow(current).status === "failed") break;
+        yield* TestClock.adjust(Duration.millis(100));
+      }
+      const exhausted = yield* placed.outbox.get(baseId);
+      assert.equal(Option.getOrThrow(exhausted).status, "failed");
+      const failed = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(failed?.cleanup_state, "failed");
+      control.removeWorktreeFailuresRemaining = 0;
+      yield* recovery.reconcileActiveAttempts;
+      const freshId = `dispatch:cleanup:${placed.launch.lease.dispatchId}:1:1`;
+      const fresh = yield* placed.outbox.get(freshId);
+      assert.equal(Option.getOrThrow(fresh).status, "pending");
+      const reclaimed = yield* placed.outbox.claimNext({ workerId: "w2" });
+      assert.isTrue(Option.isSome(reclaimed));
+      if (
+        Option.isNone(reclaimed) ||
+        reclaimed.value.id !== freshId ||
+        reclaimed.value.request.type !== "dispatch.cleanup"
+      ) {
+        return yield* Effect.die("expected fresh cleanup effect");
+      }
+      yield* placed.effects.cleanup(reclaimed.value.request, {
+        willRetry: true,
+        effectId: freshId,
+      });
+      yield* placed.outbox.succeed({ effectId: freshId, workerId: "w2" });
+      const done = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+      assert.equal(done?.cleanup_state, "done");
+      assert.equal(done?.live, 0);
     }).pipe(Effect.provide(layer));
   });
 });

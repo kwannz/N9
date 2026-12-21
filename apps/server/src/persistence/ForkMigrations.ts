@@ -27,6 +27,7 @@ import F020_ContextHubSkillExpiry from "./ForkMigrations/F020_ContextHubSkillExp
 import F021_ContextHubSkillSources from "./ForkMigrations/F021_ContextHubSkillSources.ts";
 import F022_DropLegacyTables from "./ForkMigrations/F022_DropLegacyTables.ts";
 import F023_RoomDispatch from "./ForkMigrations/F023_RoomDispatch.ts";
+import F024_RoomDispatchUpgrade from "./ForkMigrations/F024_RoomDispatchUpgrade.ts";
 
 import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
 
@@ -64,6 +65,7 @@ const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F021_ContextHubSkillSources", F021_ContextHubSkillSources],
   ["F022_DropLegacyTables", F022_DropLegacyTables],
   ["F023_RoomDispatch", F023_RoomDispatch],
+  ["F024_RoomDispatchUpgrade", F024_RoomDispatchUpgrade],
 ];
 
 const forkMigrationId = (name: string): number => {

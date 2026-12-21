@@ -82,6 +82,7 @@ export interface AttemptRow {
   readonly placement_status: string;
   readonly death_evidence_json: string | null;
   readonly cleanup_state: string;
+  readonly cleanup_generation: number;
   readonly error_code: string | null;
   readonly created_at: string;
   readonly updated_at: string;
@@ -288,13 +289,32 @@ export const loadAttemptForThread = Effect.fn("DispatchStore.loadAttemptForThrea
   return rows[0];
 });
 
-export function listActiveAttemptRows(sql: SqlClient.SqlClient, limit = 32) {
+export function listActiveAttemptRows(
+  sql: SqlClient.SqlClient,
+  limit = 32,
+  after?: { readonly updatedAt: string; readonly dispatchId: string },
+) {
   return sql<AttemptRow>`
     SELECT * FROM room_dispatch_attempts
     WHERE live = 1
       AND phase IN (
         'placing','running','rest','cancel_requested','stop_unknown','lost','review_pending'
       )
+      AND NOT (phase = 'review_pending' AND death_evidence_json IS NOT NULL)
+      ${
+        after === undefined
+          ? sql``
+          : sql`AND (updated_at > ${after.updatedAt} OR (updated_at = ${after.updatedAt} AND dispatch_id > ${after.dispatchId}))`
+      }
+    ORDER BY updated_at ASC, dispatch_id ASC
+    LIMIT ${limit}
+  `;
+}
+
+export function listCleanupRetryAttemptRows(sql: SqlClient.SqlClient, limit = 32) {
+  return sql<AttemptRow>`
+    SELECT * FROM room_dispatch_attempts
+    WHERE cleanup_state IN ('pending','failed')
     ORDER BY updated_at ASC, dispatch_id ASC
     LIMIT ${limit}
   `;
@@ -330,6 +350,9 @@ function insertAttemptRow(
     readonly leaseOwner: string | null;
     readonly routeGeneration: number;
     readonly placementStatus: string;
+    readonly worktreePath?: string | null;
+    readonly threadOwned?: boolean;
+    readonly worktreeOwned?: boolean;
     readonly nowIso: string;
   },
 ) {
@@ -344,6 +367,7 @@ function insertAttemptRow(
       INSERT INTO room_dispatch_attempts (
         dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
         lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+        worktree_path, thread_owned, worktree_owned,
         placement_status, cleanup_state, created_at, updated_at
       ) VALUES (
         ${lease.dispatchId},
@@ -360,6 +384,9 @@ function insertAttemptRow(
         ${encodeRouteJson(lease.route)},
         ${lease.placement.projectId},
         ${lease.route?.threadId ?? null},
+        ${input.worktreePath ?? null},
+        ${input.threadOwned === true ? 1 : 0},
+        ${input.worktreeOwned === true ? 1 : 0},
         ${input.placementStatus},
         'none',
         ${input.nowIso},
@@ -417,6 +444,9 @@ export const syncAttemptRow = Effect.fn("DispatchStore.syncAttemptRow")(function
       RETURNING dispatch_id
     `;
   if (rows.length === 0) {
+    const placementStatus = current.placementStatus ?? "pending";
+    const placed = placementStatus === "placed";
+    const worktreePath = current.worktreePath ?? null;
     yield* insertAttemptRow(sql, {
       bindingId: input.bindingRow.binding_id,
       roomId: input.bindingRow.room_id,
@@ -426,7 +456,10 @@ export const syncAttemptRow = Effect.fn("DispatchStore.syncAttemptRow")(function
       phase: task.phase,
       leaseOwner: input.leaseOwner ?? null,
       routeGeneration: lease.route?.routeGeneration ?? input.bindingRow.route_generation,
-      placementStatus: current.placementStatus ?? "pending",
+      placementStatus,
+      worktreePath,
+      threadOwned: placed && lease.route?.threadId != null,
+      worktreeOwned: placed && worktreePath !== null,
       nowIso: input.nowIso,
     });
   } else {
@@ -499,6 +532,28 @@ export function updateAttemptAfterPlace(
   `;
 }
 
+// Gate before creating resources: a cancel/cleanup that already moved the row out of the active
+// placing state must win, so place never launches a thread for an attempt cleanup already finished.
+export function claimPlaceGate(
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly dispatchId: string;
+    readonly epoch: number;
+    readonly nowIso: string;
+  },
+) {
+  return sql<{ readonly dispatch_id: string }>`
+    UPDATE room_dispatch_attempts
+    SET updated_at = ${input.nowIso}
+    WHERE dispatch_id = ${input.dispatchId}
+      AND epoch = ${input.epoch}
+      AND live = 1
+      AND phase = 'placing'
+      AND cleanup_state = 'none'
+    RETURNING dispatch_id
+  `;
+}
+
 export function setAttemptOwnership(
   sql: SqlClient.SqlClient,
   input: {
@@ -507,6 +562,8 @@ export function setAttemptOwnership(
     readonly threadId: string;
     readonly worktreePath: string | null;
     readonly nowIso: string;
+    /** Normal placement only: refuse once cleanup was requested or the attempt left placing. */
+    readonly activeOnly?: boolean;
   },
 ) {
   return sql<{ readonly dispatch_id: string }>`
@@ -520,7 +577,8 @@ export function setAttemptOwnership(
         ELSE worktree_owned
       END,
       updated_at = ${input.nowIso}
-    WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch} AND live = 1
+    WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch}
+      ${input.activeOnly === true ? sql`AND live = 1 AND phase = 'placing' AND cleanup_state = 'none'` : sql``}
     RETURNING dispatch_id
   `;
 }
@@ -532,6 +590,7 @@ export function setAttemptWorktreeOwnership(
     readonly epoch: number;
     readonly worktreePath: string;
     readonly nowIso: string;
+    readonly activeOnly?: boolean;
   },
 ) {
   return sql<{ readonly dispatch_id: string }>`
@@ -540,7 +599,8 @@ export function setAttemptWorktreeOwnership(
       worktree_path = ${input.worktreePath},
       worktree_owned = 1,
       updated_at = ${input.nowIso}
-    WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch} AND live = 1
+    WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch}
+      ${input.activeOnly === true ? sql`AND live = 1 AND phase = 'placing' AND cleanup_state = 'none'` : sql``}
     RETURNING dispatch_id
   `;
 }
@@ -597,6 +657,8 @@ export function setAttemptCleanupState(
     readonly deathEvidence?: DispatchDeathEvidence | null;
     readonly errorCode?: string | null;
     readonly leaseOwner?: string | null;
+    readonly live?: 0 | 1;
+    readonly cleanupGeneration?: number;
   },
 ) {
   return sql<{ readonly dispatch_id: string }>`
@@ -610,9 +672,33 @@ export function setAttemptCleanupState(
         ELSE death_evidence_json END,
       error_code = COALESCE(${input.errorCode ?? null}, error_code),
       lease_owner = CASE WHEN ${input.leaseOwner === undefined ? 0 : 1} = 1 THEN ${input.leaseOwner ?? null} ELSE lease_owner END,
+      live = CASE WHEN ${input.live === undefined ? 0 : 1} = 1 THEN ${input.live ?? 0} ELSE live END,
+      cleanup_generation = CASE WHEN ${input.cleanupGeneration === undefined ? 0 : 1} = 1
+        THEN ${input.cleanupGeneration ?? 0} ELSE cleanup_generation END,
       updated_at = ${input.nowIso}
     WHERE dispatch_id = ${input.dispatchId}
     RETURNING dispatch_id
+  `;
+}
+
+export function incrementCleanupGeneration(
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly dispatchId: string;
+    readonly epoch: number;
+    readonly nowIso: string;
+  },
+) {
+  return sql<{ readonly cleanup_generation: number }>`
+    UPDATE room_dispatch_attempts
+    SET
+      cleanup_generation = cleanup_generation + 1,
+      cleanup_state = 'pending',
+      updated_at = ${input.nowIso}
+    WHERE dispatch_id = ${input.dispatchId}
+      AND epoch = ${input.epoch}
+      AND cleanup_state != 'done'
+    RETURNING cleanup_generation
   `;
 }
 
@@ -1110,7 +1196,8 @@ export const pruneDispatchData = Effect.fn("DispatchStore.pruneDispatchData")(fu
       DELETE FROM room_dispatch_attempts
       WHERE dispatch_id IN (
         SELECT dispatch_id FROM room_dispatch_attempts
-        WHERE phase IN ('failed','canceled','completed_unreported','accepted')
+        WHERE live = 0
+          AND phase IN ('failed','canceled','completed_unreported','accepted')
           AND cleanup_state IN ('none','done')
           AND updated_at < ${input.cutoffIso}
         LIMIT ${input.batch}

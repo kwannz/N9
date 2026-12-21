@@ -10075,7 +10075,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       [],
       { maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES, appendTruncationMarker: true },
     );
-    if (stdoutTruncated) return [];
+    if (stdoutTruncated) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.listWorktreePaths",
+          cwd,
+          args: ["worktree", "list", "--porcelain", "-z"],
+        }),
+        detail: "Git worktree list output was truncated.",
+      });
+    }
     const candidates = stdout.split("\0\0").flatMap((record, index) => {
       const [header, ...fields] = record.split("\0");
       if (

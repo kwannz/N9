@@ -177,6 +177,7 @@ describe("fork migrations", () => {
         [21, "F021_ContextHubSkillSources"],
         [22, "F022_DropLegacyTables"],
         [23, "F023_RoomDispatch"],
+        [24, "F024_RoomDispatchUpgrade"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -341,6 +342,7 @@ describe("fork migrations", () => {
         [21, "F021_ContextHubSkillSources"],
         [22, "F022_DropLegacyTables"],
         [23, "F023_RoomDispatch"],
+        [24, "F024_RoomDispatchUpgrade"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -434,6 +436,7 @@ describe("fork migrations", () => {
         [21, "F021_ContextHubSkillSources"],
         [22, "F022_DropLegacyTables"],
         [23, "F023_RoomDispatch"],
+        [24, "F024_RoomDispatchUpgrade"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

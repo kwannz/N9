@@ -91,6 +91,11 @@ export interface DispatchTestControl {
   }>;
   removeWorktreeFailuresRemaining: number;
   deleteLocalBranchFailuresRemaining: number;
+  listWorktreePathsError: unknown;
+  listLocalBranchNamesError: unknown;
+  threadDispatchFailure: unknown;
+  removeWorktreeError: unknown;
+  deleteLocalBranchError: unknown;
   trackGitResources: boolean;
   readonly worktreeRegistry: Set<string>;
   readonly branchRegistry: Set<string>;
@@ -174,6 +179,11 @@ export const makeControl = (): DispatchTestControl => ({
   deletedBranches: [],
   removeWorktreeFailuresRemaining: 0,
   deleteLocalBranchFailuresRemaining: 0,
+  listWorktreePathsError: undefined,
+  listLocalBranchNamesError: undefined,
+  threadDispatchFailure: undefined,
+  removeWorktreeError: undefined,
+  deleteLocalBranchError: undefined,
   trackGitResources: false,
   worktreeRegistry: new Set(),
   branchRegistry: new Set(),
@@ -187,7 +197,7 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       if (failure !== undefined) return Effect.fail(failure as never);
       const projection = control.threadProjection(threadId);
       return projection === undefined
-        ? Effect.fail(new HarnessError({ message: `thread ${threadId} not found` }))
+        ? Effect.fail({ _tag: "ProjectionStoreThreadNotFoundError", threadId } as never)
         : Effect.succeed(projection);
     },
     getThreadShell: (threadId: ThreadId) => Effect.succeed(control.threadShell(threadId)),
@@ -203,11 +213,15 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
           turnItem: null,
         };
       }),
-    dispatch: (command: OrchestrationV2ServerCommand) =>
-      Effect.sync(() => {
+    dispatch: (command: OrchestrationV2ServerCommand) => {
+      if (control.threadDispatchFailure !== undefined) {
+        return Effect.fail(control.threadDispatchFailure as never);
+      }
+      return Effect.sync(() => {
         control.threadCommands.push(command);
         return { accepted: true, sequence: 1 };
-      }),
+      });
+    },
   };
   const fakeLaunch = {
     launch: Effect.fn("testHarness.launch")(function* (
@@ -292,6 +306,9 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       readonly path: string;
       readonly force?: boolean;
     }) {
+      if (control.removeWorktreeError !== undefined) {
+        return yield* Effect.fail(control.removeWorktreeError as never);
+      }
       if (control.removeWorktreeFailuresRemaining > 0) {
         control.removeWorktreeFailuresRemaining -= 1;
         return yield* new HarnessError({ message: "simulated remove worktree failure" });
@@ -308,6 +325,9 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       readonly refName: string;
       readonly force?: boolean;
     }) {
+      if (control.deleteLocalBranchError !== undefined) {
+        return yield* Effect.fail(control.deleteLocalBranchError as never);
+      }
       if (control.deleteLocalBranchFailuresRemaining > 0) {
         control.deleteLocalBranchFailuresRemaining -= 1;
         return yield* new HarnessError({ message: "simulated delete branch failure" });
@@ -321,13 +341,22 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       control.deletedBranches.push(input);
     }),
   };
-  const fakeGit = control.trackGitResources
-    ? {
-        ...fakeGitBase,
-        listWorktreePaths: (_cwd: string) => Effect.succeed([...control.worktreeRegistry]),
-        listLocalBranchNames: (_cwd: string) => Effect.succeed([...control.branchRegistry]),
-      }
-    : fakeGitBase;
+  const fakeGit =
+    control.trackGitResources ||
+    control.listWorktreePathsError !== undefined ||
+    control.listLocalBranchNamesError !== undefined
+      ? {
+          ...fakeGitBase,
+          listWorktreePaths: (_cwd: string) =>
+            control.listWorktreePathsError !== undefined
+              ? Effect.fail(control.listWorktreePathsError as never)
+              : Effect.succeed([...control.worktreeRegistry]),
+          listLocalBranchNames: (_cwd: string) =>
+            control.listLocalBranchNamesError !== undefined
+              ? Effect.fail(control.listLocalBranchNamesError as never)
+              : Effect.succeed([...control.branchRegistry]),
+        }
+      : fakeGitBase;
 
   const sqlite = SqlitePersistence.layerMemory;
   const stores = EffectOutbox.layer.pipe(Layer.provideMerge(sqlite));

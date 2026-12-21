@@ -4,7 +4,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-const createDispatchTables = Effect.fn("F023.createDispatchTables")(function* (
+export const createDispatchTables = Effect.fn("F023.createDispatchTables")(function* (
   sql: SqlClient.SqlClient,
 ) {
   yield* sql`
@@ -60,6 +60,7 @@ const createDispatchTables = Effect.fn("F023.createDispatchTables")(function* (
         death_evidence_json TEXT,
         cleanup_state TEXT NOT NULL DEFAULT 'none'
           CHECK (cleanup_state IN ('none','pending','done','failed')),
+        cleanup_generation INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_generation >= 0),
         error_code TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -215,19 +216,18 @@ const createDispatchTables = Effect.fn("F023.createDispatchTables")(function* (
         FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
       )
     `;
+  // Dispatch ids stay globally reserved after a room is deleted; room_id is informational only.
   yield* sql`
       CREATE TABLE IF NOT EXISTS room_dispatch_used_ids (
         dispatch_id TEXT PRIMARY KEY,
         room_id TEXT NOT NULL,
         binding_id TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+        created_at TEXT NOT NULL
       )
     `;
   yield* sql`
       INSERT OR IGNORE INTO room_dispatch_used_ids (dispatch_id, room_id, binding_id, created_at)
       SELECT dispatch_id, room_id, binding_id, created_at FROM room_dispatch_attempts
-      WHERE room_id IN (SELECT room_id FROM rooms)
     `;
 });
 
@@ -250,38 +250,75 @@ const upgradeDispatchTables = Effect.fn("F023.upgradeDispatchTables")(function* 
         ADD COLUMN worktree_owned INTEGER NOT NULL DEFAULT 0 CHECK (worktree_owned IN (0,1))
       `;
   }
+  if (!attemptColumnNames.has("cleanup_generation")) {
+    yield* sql`
+        ALTER TABLE room_dispatch_attempts
+        ADD COLUMN cleanup_generation INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_generation >= 0)
+      `;
+  }
 
   const cursorFks = yield* sql<{ readonly table: string }>`
       PRAGMA foreign_key_list(room_dispatch_stream_cursors)
     `;
-  if (cursorFks.some((fk) => fk.table === "rooms")) return;
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* sql`DROP TABLE IF EXISTS room_dispatch_stream_cursors_next`;
-      yield* sql`
-          CREATE TABLE room_dispatch_stream_cursors_next (
-            source TEXT NOT NULL,
-            target TEXT NOT NULL CHECK (target IN ('timeline','hub')),
-            destination TEXT NOT NULL,
-            room_id TEXT NOT NULL,
-            route_generation INTEGER NOT NULL CHECK (route_generation >= 0),
-            next_sequence INTEGER NOT NULL DEFAULT 1 CHECK (next_sequence >= 1),
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (source, target, destination, room_id, route_generation),
-            FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
-          )
-        `;
-      yield* sql`
-          INSERT INTO room_dispatch_stream_cursors_next (
-            source, target, destination, room_id, route_generation, next_sequence, updated_at
-          )
-          SELECT source, target, destination, room_id, route_generation, next_sequence, updated_at
-          FROM room_dispatch_stream_cursors
-        `;
-      yield* sql`DROP TABLE room_dispatch_stream_cursors`;
-      yield* sql`ALTER TABLE room_dispatch_stream_cursors_next RENAME TO room_dispatch_stream_cursors`;
-    }),
-  );
+  if (!cursorFks.some((fk) => fk.table === "rooms")) {
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`
+            DELETE FROM room_dispatch_stream_cursors
+            WHERE room_id NOT IN (SELECT room_id FROM rooms)
+          `;
+        yield* sql`DROP TABLE IF EXISTS room_dispatch_stream_cursors_next`;
+        yield* sql`
+            CREATE TABLE room_dispatch_stream_cursors_next (
+              source TEXT NOT NULL,
+              target TEXT NOT NULL CHECK (target IN ('timeline','hub')),
+              destination TEXT NOT NULL,
+              room_id TEXT NOT NULL,
+              route_generation INTEGER NOT NULL CHECK (route_generation >= 0),
+              next_sequence INTEGER NOT NULL DEFAULT 1 CHECK (next_sequence >= 1),
+              updated_at TEXT NOT NULL,
+              PRIMARY KEY (source, target, destination, room_id, route_generation),
+              FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+            )
+          `;
+        yield* sql`
+            INSERT INTO room_dispatch_stream_cursors_next (
+              source, target, destination, room_id, route_generation, next_sequence, updated_at
+            )
+            SELECT source, target, destination, room_id, route_generation, next_sequence, updated_at
+            FROM room_dispatch_stream_cursors
+            WHERE room_id IN (SELECT room_id FROM rooms)
+          `;
+        yield* sql`DROP TABLE room_dispatch_stream_cursors`;
+        yield* sql`ALTER TABLE room_dispatch_stream_cursors_next RENAME TO room_dispatch_stream_cursors`;
+      }),
+    );
+  }
+
+  const usedIdFks = yield* sql<{ readonly table: string }>`
+      PRAGMA foreign_key_list(room_dispatch_used_ids)
+    `;
+  if (usedIdFks.length > 0) {
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`DROP TABLE IF EXISTS room_dispatch_used_ids_next`;
+        yield* sql`
+            CREATE TABLE room_dispatch_used_ids_next (
+              dispatch_id TEXT PRIMARY KEY,
+              room_id TEXT NOT NULL,
+              binding_id TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            )
+          `;
+        yield* sql`
+            INSERT INTO room_dispatch_used_ids_next (dispatch_id, room_id, binding_id, created_at)
+            SELECT dispatch_id, room_id, binding_id, created_at FROM room_dispatch_used_ids
+          `;
+        yield* sql`DROP TABLE room_dispatch_used_ids`;
+        yield* sql`ALTER TABLE room_dispatch_used_ids_next RENAME TO room_dispatch_used_ids`;
+      }),
+    );
+  }
 });
 
 const expandRoomCommandReceipts = Effect.fn("F023.expandRoomCommandReceipts")(function* (

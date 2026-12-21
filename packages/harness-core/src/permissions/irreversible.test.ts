@@ -387,7 +387,6 @@ describe("dispatch coordinator allowlist", () => {
       "mcp__n9-code__dispatch_ask",
       "mcp__n9-code__dispatch_progress",
       "mcp__n9-code__dispatch_wait",
-      "mcp__n9-code__dispatch_signal",
     ]) {
       expect(kindOf(toolName), toolName).toBeUndefined();
     }

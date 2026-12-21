@@ -11,7 +11,10 @@ import {
   RoomId,
   ThreadId,
 } from "@n9tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -712,6 +715,492 @@ describe("R3 dispatch closure", () => {
       assert.equal(row?.worktree_owned, 1);
       assert.equal(control.launchCalls[0]?.runtimeMode, "approval-required");
       assert.equal(control.launchCalls[0]?.modelSelection?.model, "custom-model");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R4 closure commands", () => {
+  const H1 = "a".repeat(40);
+  const H0 = "b".repeat(40);
+  const checkNode = {
+    task: TASK,
+    parent: null,
+    dependencies: [],
+    inputs: [],
+    rules: [{ key: "tests", kind: "check" as const, issuer: "ci" }],
+    reviewer: "owner" as const,
+    merge: null,
+  };
+  const artifactNode = {
+    ...node,
+    rules: [{ key: "tests", kind: "artifact" as const, issuer: "workspace" }],
+  };
+
+  const start = (nodePlan: unknown, options: { readonly dispatchId?: string } = {}) =>
+    Effect.gen(function* () {
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* provideTestCaller(
+        service.bind({
+          roomId: ROOM,
+          bindingId: BINDING,
+          nodes: [nodePlan],
+          expectedVersion: 0,
+        } as never),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+          ...(options.dispatchId === undefined
+            ? {}
+            : { dispatchId: DispatchAttemptId.make(options.dispatchId) }),
+        } as never),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const threadId = dispatchThreadId(attempt.lease.dispatchId);
+      const claimedEffect = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimedEffect));
+      if (Option.isNone(claimedEffect) || claimedEffect.value.request.type !== "dispatch.place") {
+        return yield* Effect.die("expected place effect");
+      }
+      yield* effects.place(claimedEffect.value.request, {
+        willRetry: true,
+        effectId: claimedEffect.value.id,
+      });
+      yield* outbox.succeed({ effectId: claimedEffect.value.id, workerId: "w" });
+      return { service, threadId, attempt, sql };
+    });
+
+  it.effect("rejects worker self-signal and accepts only a trusted reviewer signal", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, threadId, attempt } = yield* start(checkNode);
+      yield* service.workerWait({
+        threadId,
+        wait: "w1",
+        provider: "ci",
+        resource: "tests",
+        digest: H1,
+      });
+      control.gitHeads.push(H1, H1);
+      yield* service.workerReport({ threadId, outcome: "succeeded", artifact: "output" });
+      const base = control.threadProjection(threadId) as OrchestrationV2ThreadProjection;
+      control.threadProjection = (id) =>
+        id === threadId
+          ? ({
+              ...base,
+              runs: base.runs.map((run) => ({ ...run, status: "completed" as const })),
+            } as never)
+          : undefined;
+      const selfAccepted = yield* Effect.flip(
+        provideTestCaller(
+          service.accept({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            evidence: ["tests"],
+            proofs: [{ ref: "tests", result: "pass" }],
+          }),
+        ),
+      );
+      assert.equal(selfAccepted.code, "not_reviewable");
+      const wrongProvider = yield* Effect.flip(
+        provideTestCaller(
+          service.signal({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            wait: "w1",
+            provider: "evil",
+            resource: "tests",
+            digest: H1,
+          }),
+        ),
+      );
+      assert.equal(wrongProvider.code, "stale_signal");
+      const signaled = yield* provideTestCaller(
+        service.signal({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          wait: "w1",
+          provider: "ci",
+          resource: "tests",
+          digest: H1,
+        }),
+      );
+      assert.equal(
+        signaled.bindings[0]!.binding.tasks[0]!.current!.waits.find((entry) => entry.wait === "w1")
+          ?.attestedBy,
+        "owner",
+      );
+      control.gitHeads.push(H1, H1);
+      const accepted = yield* provideTestCaller(
+        service.accept({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      assert.equal(accepted.bindings[0]!.binding.tasks[0]!.phase, "accepted");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "expires stale waits, allows replacement, and ignores stale-digest waits on report",
+    () => {
+      const control = makeControl();
+      const { layer } = makeDispatchTestLayer(control);
+      return Effect.gen(function* () {
+        yield* seedDispatchRoom({});
+        const { service, threadId, attempt } = yield* start(checkNode);
+        yield* service.workerWait({
+          threadId,
+          wait: "w0",
+          provider: "ci",
+          resource: "tests",
+          digest: H0,
+        });
+        control.gitHeads.push(H1, H1);
+        yield* service.workerReport({ threadId, outcome: "succeeded", artifact: "output" });
+        const base = control.threadProjection(threadId) as OrchestrationV2ThreadProjection;
+        control.threadProjection = (id) =>
+          id === threadId
+            ? ({
+                ...base,
+                runs: base.runs.map((run) => ({ ...run, status: "completed" as const })),
+              } as never)
+            : undefined;
+        const shownReport = yield* service.show({ roomId: ROOM, bindingId: BINDING });
+        assert.equal(shownReport.bindings[0]!.binding.tasks[0]!.phase, "review_pending");
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* service.workerWait({
+          threadId,
+          wait: "w1",
+          provider: "ci",
+          resource: "tests",
+          digest: H1,
+          deadline: nowMs + 60_000,
+        });
+        yield* TestClock.adjust(Duration.millis(120_000));
+        const expiredSignal = yield* Effect.flip(
+          provideTestCaller(
+            service.signal({
+              roomId: ROOM,
+              bindingId: BINDING,
+              task: TASK,
+              dispatchId: attempt.lease.dispatchId,
+              epoch: 1,
+              wait: "w1",
+              provider: "ci",
+              resource: "tests",
+              digest: H1,
+            }),
+          ),
+        );
+        assert.equal(expiredSignal.code, "stale_signal");
+        control.gitHeads.push(H1);
+        const staleAccept = yield* Effect.flip(
+          provideTestCaller(
+            service.accept({
+              roomId: ROOM,
+              bindingId: BINDING,
+              task: TASK,
+              dispatchId: attempt.lease.dispatchId,
+              epoch: 1,
+              evidence: ["tests"],
+              proofs: [{ ref: "tests", result: "pass" }],
+            }),
+          ),
+        );
+        assert.equal(staleAccept.code, "invalid_evidence", staleAccept.message);
+        yield* service.workerWait({
+          threadId,
+          wait: "w2",
+          provider: "ci",
+          resource: "tests",
+          digest: H1,
+          deadline: nowMs + 300_000,
+        });
+        yield* provideTestCaller(
+          service.signal({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            wait: "w2",
+            provider: "ci",
+            resource: "tests",
+            digest: H1,
+          }),
+        );
+        control.gitHeads.push(H1, H1);
+        const accepted = yield* provideTestCaller(
+          service.accept({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            evidence: ["tests"],
+            proofs: [{ ref: "tests", result: "pass" }],
+          }),
+        );
+        assert.equal(accepted.bindings[0]!.binding.tasks[0]!.phase, "accepted");
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("keeps dispatch ids reserved across room deletion", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { sql, service } = yield* start(node, { dispatchId: "att-room-delete-reuse" });
+      yield* sql`PRAGMA foreign_keys = ON`;
+      const before = yield* sql<{ readonly dispatch_id: string }>`
+        SELECT dispatch_id FROM room_dispatch_used_ids WHERE dispatch_id = 'att-room-delete-reuse'
+      `;
+      assert.equal(before.length, 1);
+      yield* sql`DELETE FROM rooms WHERE room_id = ${ROOM}`;
+      const after = yield* sql<{ readonly dispatch_id: string }>`
+        SELECT dispatch_id FROM room_dispatch_used_ids WHERE dispatch_id = 'att-room-delete-reuse'
+      `;
+      assert.equal(after.length, 1);
+      const room2 = RoomId.make("room-2");
+      yield* seedDispatchRoom({ roomId: "room-2" });
+      const binding2 = DispatchBindingId.make("b2");
+      yield* provideTestCaller(
+        service.bind({ roomId: room2, bindingId: binding2, nodes: [node], expectedVersion: 0 }),
+      );
+      const reuse = yield* Effect.flip(
+        provideTestCaller(
+          service.launch({
+            roomId: room2,
+            bindingId: binding2,
+            task: TASK,
+            mode: "initial",
+            previous: null,
+            expectedVersion: 1,
+            projectId: PROJECT,
+            baseRef: "main",
+            dispatchId: DispatchAttemptId.make("att-room-delete-reuse"),
+          }),
+        ),
+      );
+      assert.equal(reuse.code, "dispatch_reused");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps accepted live attempts through prune and followUp", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { sql, service, attempt, threadId } = yield* start(artifactNode);
+      control.gitHeads.push(H1, H1);
+      yield* service.workerReport({ threadId, outcome: "succeeded", artifact: "output" });
+      const base = control.threadProjection(threadId) as OrchestrationV2ThreadProjection;
+      control.threadProjection = (id) =>
+        id === threadId
+          ? ({
+              ...base,
+              runs: base.runs.map((run) => ({ ...run, status: "completed" as const })),
+            } as never)
+          : undefined;
+      control.gitHeads.push(H1, H1);
+      const accepted = yield* provideTestCaller(
+        service.accept({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      assert.equal(accepted.bindings[0]!.binding.tasks[0]!.phase, "accepted");
+      yield* sql`UPDATE room_dispatch_attempts SET updated_at = '2026-01-01T00:00:00.000Z' WHERE dispatch_id = ${attempt.lease.dispatchId}`;
+      const pruned = yield* Store.pruneDispatchData(sql, {
+        nowIso: "2026-09-01T00:00:00.000Z",
+        cutoffIso: "2026-08-25T00:00:00.000Z",
+        batch: 100,
+      });
+      assert.equal(pruned.attempts, 0);
+      const kept = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(kept?.live, 1);
+      assert.equal(kept?.thread_owned, 1);
+      assert.equal(kept?.worktree_owned, 1);
+      assert.equal(kept?.cleanup_state, "none");
+      const followUpNode = { ...artifactNode, task: DispatchTaskId.make("B") };
+      yield* provideTestCaller(
+        service.followUp({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          node: followUpNode,
+          expectedVersion: accepted.bindings[0]!.binding.version,
+        } as never),
+      );
+      const revived = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(revived?.live, 1);
+      assert.equal(revived?.thread_owned, 1);
+      assert.equal(revived?.worktree_owned, 1);
+      assert.equal(revived?.worktree_path, kept?.worktree_path);
+      assert.isNotNull(revived?.thread_id);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fences wait and signal RPCs on paused rooms and old route generations", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, attempt } = yield* start(checkNode);
+      yield* provideTestCaller(
+        service.wait({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          wait: "w1",
+          provider: "ci",
+          resource: "tests",
+          digest: H1,
+          deadline: 4_000_000_000_000,
+        } as never),
+      );
+      const pauseSql = yield* SqlClient.SqlClient;
+      yield* pauseSql`UPDATE rooms SET paused = 1 WHERE room_id = ${ROOM}`;
+      const pausedSignal = yield* Effect.flip(
+        provideTestCaller(
+          service.signal({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            wait: "w1",
+            provider: "ci",
+            resource: "tests",
+            digest: H1,
+          }),
+        ),
+      );
+      assert.equal(pausedSignal.code, "route_unavailable");
+      const pausedWait = yield* Effect.flip(
+        provideTestCaller(
+          service.wait({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            wait: "w2",
+            provider: "ci",
+            resource: "tests",
+            digest: H1,
+            deadline: 4_000_000_000_000,
+          }),
+        ),
+      );
+      assert.equal(pausedWait.code, "route_unavailable");
+      yield* pauseSql`UPDATE rooms SET paused = 0, route_generation = route_generation + 1 WHERE room_id = ${ROOM}`;
+      const oldSignal = yield* Effect.flip(
+        provideTestCaller(
+          service.signal({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            wait: "w1",
+            provider: "ci",
+            resource: "tests",
+            digest: H1,
+          }),
+        ),
+      );
+      assert.equal(oldSignal.code, "route_unavailable");
+      const oldWait = yield* Effect.flip(
+        provideTestCaller(
+          service.wait({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            wait: "w2",
+            provider: "ci",
+            resource: "tests",
+            digest: H1,
+            deadline: 4_000_000_000_000,
+          }),
+        ),
+      );
+      assert.equal(oldWait.code, "route_unavailable");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rejects an artifact ref that collides with a rule key", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, threadId } = yield* start(artifactNode);
+      const collision = yield* Effect.flip(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "tests" }),
+      );
+      assert.equal(collision.code, "invalid_request");
+      control.gitHeads.push(H1, H1);
+      const reported = yield* service.workerReport({
+        threadId,
+        outcome: "succeeded",
+        artifact: "output",
+      });
+      assert.equal(reported.bindings[0]!.binding.tasks[0]!.phase, "review_pending");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rolls back cancel when attempt persistence errors", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { sql, service } = yield* start(checkNode);
+      yield* sql`DROP TABLE room_dispatch_attempts`;
+      const error = yield* Effect.flip(
+        provideTestCaller(service.cancel({ roomId: ROOM, bindingId: BINDING, task: TASK })),
+      );
+      assert.equal(error.code, "internal");
+      const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+      assert.equal(shown.bindings[0]!.binding.tasks[0]!.phase, "running");
     }).pipe(Effect.provide(layer));
   });
 });

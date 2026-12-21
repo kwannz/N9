@@ -31,8 +31,10 @@ export const dispatchNoticeEffectId = (
   ref: string,
 ) => `dispatch:notice:${dispatchId}:${epoch}:${subject}:${ref}`;
 
-export const dispatchCleanupEffectId = (dispatchId: string, epoch: number) =>
-  `dispatch:cleanup:${dispatchId}:${epoch}`;
+export const dispatchCleanupEffectId = (dispatchId: string, epoch: number, generation = 0) =>
+  generation <= 0
+    ? `dispatch:cleanup:${dispatchId}:${epoch}`
+    : `dispatch:cleanup:${dispatchId}:${epoch}:${generation}`;
 
 export const dispatchThreadId = (dispatchId: string) =>
   ThreadId.make(`dispatch-thread:${dispatchId}`);

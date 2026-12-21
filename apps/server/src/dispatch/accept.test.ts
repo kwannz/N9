@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DispatchEffects from "./DispatchEffects.ts";
+import * as DispatchRecoveryService from "./DispatchRecoveryService.ts";
 import * as DispatchService from "./DispatchService.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import { dispatchThreadId } from "./dispatchStreams.ts";
@@ -564,6 +565,97 @@ describe("R2 closure accept, merge and unlock", () => {
       );
       assert.equal(error.code, "worker_not_at_rest");
       assert.equal(control.resolveCommitCalls.length, before);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R4 closure accept recheck and principal", () => {
+  it.effect("rejects accept with exit-observed death evidence when the thread resumes", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, attempt } = yield* launchAndPlace();
+      const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+      const threadId = ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`);
+      const rest = projectionWithRuns(control, threadId, "completed");
+      control.threadProjection = (id) => (id === threadId ? rest : undefined);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+      );
+      yield* recovery.reconcileActiveAttempts;
+      const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+      assert.isTrue(shown.bindings[0]!.binding.tasks[0]!.current!.exited);
+      const active = projectionWithRuns(control, threadId, "running");
+      control.threadProjection = (id) => (id === threadId ? active : undefined);
+      const before = control.resolveCommitCalls.length;
+      const error = expectFailure(
+        yield* Effect.exit(
+          provideTestCaller(
+            service.accept(acceptInput(attempt, { commandId: CommandId.make("cmd-death-resume") })),
+          ),
+        ),
+      );
+      assert.equal(error.code, "worker_not_at_rest");
+      assert.equal(control.resolveCommitCalls.length, before);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rechecks an active run after HEAD with death evidence present", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, attempt } = yield* launchAndPlace();
+      const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+      const threadId = ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`);
+      const rest = projectionWithRuns(control, threadId, "completed");
+      const active = projectionWithRuns(control, threadId, "running");
+      control.threadProjection = (id) => (id === threadId ? rest : undefined);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+      );
+      yield* recovery.reconcileActiveAttempts;
+      const reportCalls = control.resolveCommitCalls.length;
+      control.onResolveCommit = (call) => {
+        if (call === reportCalls + 1) {
+          control.threadProjection = (id) => (id === threadId ? active : undefined);
+        }
+      };
+      control.gitHeads.push(H1, H1);
+      const error = expectFailure(
+        yield* Effect.exit(
+          provideTestCaller(
+            service.accept(acceptInput(attempt, { commandId: CommandId.make("cmd-death-active") })),
+          ),
+        ),
+      );
+      assert.equal(error.code, "conflict");
+      assert.equal(error.details?.reason, "active_run");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rejects accept without an authenticated ws session principal", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, attempt } = yield* launchAndPlace();
+      const threadId = ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`);
+      const rest = projectionWithRuns(control, threadId, "completed");
+      control.threadProjection = (id) => (id === threadId ? rest : undefined);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+      );
+      const error = expectFailure(
+        yield* Effect.exit(
+          service.accept(acceptInput(attempt, { commandId: CommandId.make("cmd-no-session") })),
+        ),
+      );
+      assert.equal(error.code, "session_required");
     }).pipe(Effect.provide(layer));
   });
 });

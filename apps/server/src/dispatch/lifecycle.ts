@@ -18,6 +18,29 @@ function omitKey<T extends object, K extends keyof T>(value: T, key: K): Omit<T,
   return rest;
 }
 
+export function activeWaiting(
+  current: Pick<Attempt, "waiting">,
+  now: number,
+): DispatchWait | undefined {
+  const waiting = current.waiting;
+  return waiting !== undefined && now < waiting.deadline ? waiting : undefined;
+}
+
+// Expired unattested waits auto-invalidate; attested waits stay as completed check evidence.
+export function pruneExpiredWaits(current: Attempt, now: number): Attempt {
+  const waiting = activeWaiting(current, now);
+  const kept = current.waits.filter((wait) => wait.attestedBy !== undefined || now < wait.deadline);
+  if (current.waiting === undefined && kept.length === current.waits.length) {
+    return current;
+  }
+  const waits =
+    waiting !== undefined && !kept.some((wait) => wait.wait === waiting.wait)
+      ? [...kept, waiting]
+      : kept;
+  const { waiting: _waiting, ...rest } = current;
+  return waiting === undefined ? { ...rest, waits } : { ...rest, waits, waiting };
+}
+
 export function cancel(
   item: DispatchBindingState,
   task: Task,
@@ -123,14 +146,25 @@ export function interact(
       !wait ||
       wait.wait !== cmd.wait ||
       wait.provider !== cmd.provider ||
-      policy.actor.id !== wait.provider ||
       wait.resource !== cmd.resource ||
       wait.digest !== cmd.digest ||
-      !(policy.now < wait.deadline)
+      !(policy.now < wait.deadline) ||
+      policy.actor.role !== "provider" ||
+      // The attestor identity is the server-trusted reviewer principal, not a worker string.
+      policy.actor.id !== task.node.reviewer
     ) {
       return "stale_signal";
     }
-    return { item: replace(item, { ...task, current: omitKey(current, "waiting") }), actions: [] };
+    const waits = current.waits.map((entry) =>
+      entry.wait === wait.wait ? { ...entry, attestedBy: policy.actor.id } : entry,
+    );
+    return {
+      item: replace(item, {
+        ...task,
+        current: { ...omitKey(current, "waiting"), waits },
+      }),
+      actions: [],
+    };
   }
   const reviewWaitingWindow = cmd.kind === "wait" && task.phase === "review_pending";
   if (!live && !reviewWaitingWindow) return "fenced";
@@ -191,11 +225,18 @@ export function interact(
       };
     }
     case "wait": {
+      const normalized = pruneExpiredWaits(current, policy.now);
       if (
         pending ||
-        current.waiting ||
-        current.waits.some((w) => w.wait === cmd.wait) ||
+        normalized.waits.some((w) => w.wait === cmd.wait) ||
         !(cmd.deadline > policy.now)
+      ) {
+        return "wait_conflict";
+      }
+      if (
+        normalized.waiting !== undefined &&
+        (normalized.waiting.provider !== cmd.provider ||
+          normalized.waiting.resource !== cmd.resource)
       ) {
         return "wait_conflict";
       }
@@ -206,10 +247,17 @@ export function interact(
         digest: cmd.digest,
         deadline: cmd.deadline,
       };
+      // Same provider+resource supersedes the prior wait so a retried check never deadlocks.
+      const waits = [
+        ...normalized.waits.filter(
+          (w) => !(w.provider === cmd.provider && w.resource === cmd.resource),
+        ),
+        waiting,
+      ];
       return {
         item: replace(item, {
           ...task,
-          current: { ...current, waiting, waits: [...current.waits, waiting] },
+          current: { ...normalized, waiting, waits },
         }),
         actions: [],
       };

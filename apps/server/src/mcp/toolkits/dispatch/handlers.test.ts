@@ -12,6 +12,7 @@ import {
   type ProjectId,
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
@@ -215,13 +216,14 @@ describe("dispatch MCP toolkit", () => {
       );
       assert.isFalse(waited.isError === true);
       assert.equal(waited.structuredContent?.accepted, true);
-      const signaled = yield* callTool(
-        "dispatch_signal",
-        { wait: "w1", provider: "ci", resource: "tests", digest: H1 },
-        workerThreadId,
+      const signaled = yield* Effect.exit(
+        callTool(
+          "dispatch_signal",
+          { wait: "w1", provider: "ci", resource: "tests", digest: H1 },
+          workerThreadId,
+        ),
       );
-      assert.isFalse(signaled.isError === true);
-      assert.equal(signaled.structuredContent?.accepted, true);
+      assert.isTrue(Exit.isFailure(signaled));
 
       const asked = yield* callTool("dispatch_ask", { question: "need-guidance" }, workerThreadId);
       assert.isFalse(asked.isError === true);

@@ -205,12 +205,15 @@ export const DispatchQuestion = Schema.Struct({
 });
 export type DispatchQuestion = typeof DispatchQuestion.Type;
 
+// v1 attestor semantics: an authenticated owner/reviewer session attests a check wait;
+// `attestedBy` records the trusted reviewer principal that signaled it, never a worker-supplied id.
 export const DispatchWait = Schema.Struct({
   wait: DispatchIdString,
   provider: DispatchIdString,
   resource: DispatchIdString,
   digest: DispatchCommitDigest,
   deadline: PositiveInt,
+  attestedBy: Schema.optional(DispatchIdString),
 });
 export type DispatchWait = typeof DispatchWait.Type;
 
@@ -572,9 +575,6 @@ export const DispatchWaitToolInput = Schema.Struct({
 });
 export type DispatchWaitToolInput = typeof DispatchWaitToolInput.Type;
 
-export const DispatchSignalToolInput = Schema.Struct(DispatchWaitFields);
-export type DispatchSignalToolInput = typeof DispatchSignalToolInput.Type;
-
 export const DispatchToolFailure = Schema.Struct({
   code: Schema.String,
   message: Schema.String,
@@ -916,6 +916,5 @@ export const DISPATCH_TOOL_NAMES = [
   "dispatch_ask",
   "dispatch_progress",
   "dispatch_wait",
-  "dispatch_signal",
 ] as const;
 export type DispatchToolName = (typeof DISPATCH_TOOL_NAMES)[number];

@@ -11,6 +11,7 @@ import type {
 import { ready, replace } from "./binding.ts";
 import { needsDecision } from "./decisions.ts";
 import { isDeadEvidence } from "./deathEvidence.ts";
+import { activeWaiting, pruneExpiredWaits } from "./lifecycle.ts";
 import {
   sameLease,
   sameRoot,
@@ -89,19 +90,28 @@ export function report(
     return "unanswered";
   }
   let artifact: string | undefined;
+  let reportCurrent: Attempt = pruneExpiredWaits(current, policy.now);
   if (receipt.artifact) {
     const evidence = proof(item, task, current, policy, receipt.artifact);
-    if (
-      evidence?.kind !== "artifact" ||
-      evidence.source !== "workspace" ||
-      current.waits.some((wait) => wait.digest !== evidence.digest)
-    ) {
+    if (evidence?.kind !== "artifact" || evidence.source !== "workspace") {
       return "invalid_artifact";
     }
+    const waiting = activeWaiting(reportCurrent, policy.now);
+    const { waiting: _staleWaiting, ...withoutWaiting } = reportCurrent;
+    reportCurrent =
+      waiting !== undefined && waiting.digest !== evidence.digest
+        ? {
+            ...withoutWaiting,
+            waits: reportCurrent.waits.filter((wait) => wait.digest === evidence.digest),
+          }
+        : {
+            ...reportCurrent,
+            waits: reportCurrent.waits.filter((wait) => wait.digest === evidence.digest),
+          };
     artifact = evidence.digest;
   }
   const updated: Attempt = {
-    ...current,
+    ...reportCurrent,
     receipt,
     ...(artifact === undefined ? {} : { artifact }),
     ...(artifact === undefined ? { exited: true } : {}),
@@ -126,6 +136,7 @@ function ruleEvidenced(
   entry: DispatchEvidence | undefined,
   current: Attempt,
   actorId: string,
+  now: number,
 ): boolean {
   if (
     entry?.kind !== "rule" ||
@@ -140,12 +151,13 @@ function ruleEvidenced(
   if (rule.kind === "approval") return rule.issuer === actorId;
   if (rule.kind === "artifact") return rule.issuer === "workspace";
   return (
-    !current.waiting &&
+    activeWaiting(current, now) === undefined &&
     current.waits.some(
       (wait) =>
         wait.provider === rule.issuer &&
         wait.resource === rule.key &&
-        wait.digest === current.artifact,
+        wait.digest === current.artifact &&
+        wait.attestedBy === actorId,
     )
   );
 }
@@ -161,10 +173,11 @@ export function accept(
   if (needsDecision(task) || !ready(task.node, item.tasks)) {
     return "decision_pending";
   }
+  const normalized = pruneExpiredWaits(current, policy.now);
   if (
     task.phase !== "review_pending" ||
     !current.artifact ||
-    current.waiting ||
+    activeWaiting(current, policy.now) ||
     policy.actor.id !== reviewer
   ) {
     return "not_reviewable";
@@ -182,7 +195,7 @@ export function accept(
   if (!dead && policy.workerAtRest !== true) return "worker_not_at_rest";
 
   const ref = current.receipt?.artifact;
-  const artifact = ref ? proof(item, task, current, policy, ref) : undefined;
+  const artifact = ref ? proof(item, task, normalized, policy, ref) : undefined;
   if (
     !artifact ||
     artifact.kind !== "artifact" ||
@@ -195,15 +208,15 @@ export function accept(
   if (refs.length !== rules.length || new Set(refs).size !== rules.length) {
     return "incomplete_evidence";
   }
-  const evidence = refs.map((entry) => proof(item, task, current, policy, entry));
+  const evidence = refs.map((entry) => proof(item, task, normalized, policy, entry));
   if (
     !rules.every((rule) =>
-      evidence.some((entry) => ruleEvidenced(rule, entry, current, policy.actor.id)),
+      evidence.some((entry) => ruleEvidenced(rule, entry, normalized, policy.actor.id, policy.now)),
     )
   ) {
     return "invalid_evidence";
   }
-  const updated: Attempt = { ...current, acceptance: { reviewer, evidence: refs } };
+  const updated: Attempt = { ...normalized, acceptance: { reviewer, evidence: refs } };
   const accepted = replace(item, { ...task, phase: "accepted", current: updated });
   const actions: Action[] = [summary(item, task, updated, "accepted")];
   const tasks = accepted.tasks.map((entry): DispatchTaskState => {

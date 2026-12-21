@@ -553,7 +553,7 @@ describe("R2 closure recovery", () => {
     const { layer } = makeDispatchTestLayer(control);
     return Effect.gen(function* () {
       const { recovery, sql, attempt } = yield* startPlaced();
-      control.threadProjection = () => undefined;
+      control.threadProjectionFailure = () => ({ _tag: "TransientProjectionError" });
       yield* recovery.reconcileActiveAttempts;
       const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
       assert.equal(row?.phase, "running");
@@ -771,6 +771,70 @@ describe("R2 closure recovery", () => {
         SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'dispatch.cleanup'
       `;
       assert.equal(cleanupRows.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R4 closure recovery pagination", () => {
+  it.effect("recovers a new attempt past 32 older skipped rows", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const sql = yield* SqlClient.SqlClient;
+      const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      yield* sql`
+        UPDATE orchestration_v2_effect_outbox
+        SET status = 'cancelled'
+        WHERE effect_id = ${`dispatch:place:${attempt.lease.dispatchId}:1`}
+      `;
+      yield* sql`
+        UPDATE room_dispatch_attempts
+        SET updated_at = '2026-09-01T00:00:00.000Z'
+        WHERE dispatch_id = ${attempt.lease.dispatchId}
+      `;
+      const old = "2026-01-01T00:00:00.000Z";
+      for (let index = 0; index < 40; index += 1) {
+        yield* sql`
+          INSERT INTO room_dispatch_attempts (
+            dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+            lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+            placement_status, cleanup_state, created_at, updated_at
+          ) VALUES (
+            ${`att-old-${index}`}, ${BINDING}, ${ROOM}, NULL, ${`old-${index}`}, 1, 'placing', 1,
+            NULL, 0, 1, '{}', ${PROJECT}, NULL, 'pending', 'none', ${old}, ${old}
+          )
+        `;
+      }
+      yield* recovery.reconcileActiveAttempts;
+      const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.phase, "failed");
+      assert.equal(row?.cleanup_state, "pending");
+      const cleanup = yield* sql`
+        SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'dispatch.cleanup'
+      `;
+      assert.equal(cleanup.length, 1);
+      const oldRows = yield* sql<{ readonly phase: string }>`
+        SELECT phase FROM room_dispatch_attempts WHERE dispatch_id LIKE 'att-old-%' LIMIT 1
+      `;
+      assert.equal(oldRows[0]?.phase, "placing");
     }).pipe(Effect.provide(layer));
   });
 });

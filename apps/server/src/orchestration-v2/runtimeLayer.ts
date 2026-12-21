@@ -316,7 +316,12 @@ const layerDispatchServiceProvided = DispatchService.layer.pipe(
 );
 const layerDispatchEffectsProvided = DispatchEffects.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerEventSink, layerThreadLaunchProvided, layerThreadManagementProvided),
+    Layer.mergeAll(
+      layerStores,
+      layerEventSink,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ),
   ),
 );
 const layerDispatchRecoveryProvided = DispatchRecoveryService.layer.pipe(

@@ -3417,7 +3417,6 @@ export const CLAUDE_READ_ONLY_N9_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__n9-code__dispatch_ask",
   "mcp__n9-code__dispatch_progress",
   "mcp__n9-code__dispatch_wait",
-  "mcp__n9-code__dispatch_signal",
 ];
 
 // The name this adapter registers N9's MCP server under, and so the one Claude gives for it.
