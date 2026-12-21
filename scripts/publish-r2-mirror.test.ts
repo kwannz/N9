@@ -4,6 +4,8 @@
  * 核心不变量：上传/回读失败或预发布/旧版本绝不更新根目录清单；清理计划绝不删除 latest 或非严格 v<X.Y.Z>/ 目录。
  */
 
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- ephemeral loopback HTTP server to verify multi-chunk streaming read-back
+import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -19,6 +21,7 @@ import {
   RELEASE_METADATA_NAME,
   VERSIONED_CACHE_CONTROL,
   hashBytes,
+  makeFetchPublicHttpClient,
   planRetentionPrune,
   renderVersionDownloadPageHtml,
   resolveR2Config,
@@ -118,20 +121,24 @@ function makeMemoryR2(
     failStatusKey?: string;
     cfCacheStatus?: string;
   }): PublicHttpClient => ({
-    get: (url) => {
+    getHash: (url) => {
       const parsed = new URL(url);
       const key = parsed.pathname.replace(/^\/+/, "");
       if (overrides?.failStatusKey === key) {
         return Effect.succeed({
           status: 500,
-          body: new Uint8Array(),
+          byteLength: 0,
+          sha256: "",
+          sha512: "",
         } satisfies PublicFetchResult);
       }
       const item = objects.get(key);
       if (!item) {
         return Effect.succeed({
           status: 404,
-          body: new Uint8Array(),
+          byteLength: 0,
+          sha256: "",
+          sha512: "",
         } satisfies PublicFetchResult);
       }
       let body = item.bytes;
@@ -141,7 +148,9 @@ function makeMemoryR2(
       }
       return Effect.succeed({
         status: 200,
-        body,
+        byteLength: body.byteLength,
+        sha256: hashBytes(body, "sha256"),
+        sha512: hashBytes(body, "sha512"),
         cacheControl: item.cacheControl,
         ...(overrides?.cfCacheStatus ? { cfCacheStatus: overrides.cfCacheStatus } : {}),
       } satisfies PublicFetchResult);
@@ -575,4 +584,73 @@ describe("renderVersionDownloadPageHtml", () => {
     expect(html).toContain('href="SHA256SUMS"');
     expect(html).toContain("N9_RELEASE_BASE_URL=https://download.berserkapi.com");
   });
+});
+
+describe("makeFetchPublicHttpClient.getHash", () => {
+  it.live("streams multi-chunk responses to compute sha256/sha512 and cancels non-2xx bodies", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chunkA = new Uint8Array(64 * 1024).fill(0x41);
+        const chunkB = new Uint8Array(64 * 1024).fill(0x42);
+        const combined = new Uint8Array(chunkA.byteLength + chunkB.byteLength);
+        combined.set(chunkA, 0);
+        combined.set(chunkB, chunkA.byteLength);
+
+        const server = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () =>
+              new Promise<NodeHttp.Server>((resolve) => {
+                const srv = NodeHttp.createServer((req, res) => {
+                  if (req.url === "/ok") {
+                    res.writeHead(200, {
+                      "Cache-Control": "public, max-age=31536000, immutable",
+                      "cf-cache-status": "HIT",
+                    });
+                    res.write(chunkA);
+                    res.end(chunkB);
+                    return;
+                  }
+                  res.writeHead(404, { "cf-cache-status": "DYNAMIC" });
+                  res.end("not-found-body");
+                });
+                srv.listen(0, "127.0.0.1", () => resolve(srv));
+              }),
+            catch: (cause) =>
+              new MirrorError({
+                code: "REMOTE_READ_FAILED",
+                message: `Failed starting test HTTP server: ${String(cause)}`,
+              }),
+          }),
+          (srv) =>
+            Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  srv.close(() => resolve());
+                }),
+            ),
+        );
+
+        const addr = server.address();
+        if (!addr || typeof addr === "string") {
+          throw new Error("Expected TCP server address");
+        }
+        const client = makeFetchPublicHttpClient();
+
+        const ok = yield* client.getHash(`http://127.0.0.1:${addr.port}/ok`);
+        expect(ok.status).toBe(200);
+        expect(ok.byteLength).toBe(combined.byteLength);
+        expect(ok.sha256).toBe(hashBytes(combined, "sha256"));
+        expect(ok.sha512).toBe(hashBytes(combined, "sha512"));
+        expect(ok.cacheControl).toBe("public, max-age=31536000, immutable");
+        expect(ok.cfCacheStatus).toBe("HIT");
+
+        const missing = yield* client.getHash(`http://127.0.0.1:${addr.port}/missing`);
+        expect(missing.status).toBe(404);
+        expect(missing.byteLength).toBe(0);
+        expect(missing.sha256).toBe("");
+        expect(missing.sha512).toBe("");
+        expect(missing.cfCacheStatus).toBe("DYNAMIC");
+      }),
+    ),
+  );
 });
