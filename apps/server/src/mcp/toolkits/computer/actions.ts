@@ -1,5 +1,5 @@
 // 职责：校验 computer_act 的扁平参数，并翻译成 provider 的方法与字段；报错时点名缺少或多余的字段。
-// 边界：纯函数；坐标仍是截图像素，由 handlers.ts 换算后再合并进 provider 参数。
+// 边界：纯函数；坐标原样返回，由 handlers.ts 按 coordinateSpace 换算后再合并进 provider 参数。
 // 不变量：返回的计划里，元素与坐标二选一且各自成对；多余字段一律拒绝，避免输入落到错误的位置。
 import * as Result from "effect/Result";
 
@@ -9,9 +9,15 @@ import type { COMPUTER_ACTIONS, ComputerActInput } from "./tools.ts";
 
 type Field = Exclude<
   keyof ComputerActInput,
-  "action" | "app" | "windowId" | "windowIndex" | "screenshot"
+  | "action"
+  | "app"
+  | "windowId"
+  | "windowIndex"
+  | "restoreWindow"
+  | "fullTree"
+  | `screenshot${string}`
 >;
-type InputAction = Exclude<(typeof COMPUTER_ACTIONS)[number], "launch">;
+export type InputAction = Exclude<(typeof COMPUTER_ACTIONS)[number], "launch">;
 
 interface ActionRule {
   readonly method: ComputerActionMethod;
@@ -23,22 +29,30 @@ const RULES: Readonly<Record<InputAction, ActionRule>> = {
   click: {
     method: "click",
     required: [],
-    optional: ["elementIndex", "x", "y", "mouseButton", "clickCount", "modifiers"],
+    optional: [
+      "elementIndex",
+      "x",
+      "y",
+      "coordinateSpace",
+      "mouseButton",
+      "clickCount",
+      "modifiers",
+    ],
   },
   type: { method: "typeText", required: ["text"], optional: ["elementIndex"] },
   paste: { method: "pasteText", required: ["text"], optional: [] },
   set_value: { method: "setValue", required: ["elementIndex", "text"], optional: [] },
-  press_key: { method: "pressKey", required: ["key"], optional: [] },
-  hotkey: { method: "hotkey", required: ["key"], optional: [] },
+  press_key: { method: "pressKey", required: ["key"], optional: ["allowSystemShortcut"] },
+  hotkey: { method: "hotkey", required: ["key"], optional: ["allowSystemShortcut"] },
   scroll: {
     method: "scroll",
     required: ["direction"],
-    optional: ["elementIndex", "x", "y", "pages"],
+    optional: ["elementIndex", "x", "y", "coordinateSpace", "pages"],
   },
   drag: {
     method: "drag",
     required: [],
-    optional: ["elementIndex", "toElementIndex", "x", "y", "toX", "toY"],
+    optional: ["elementIndex", "toElementIndex", "x", "y", "toX", "toY", "coordinateSpace"],
   },
   secondary_action: {
     method: "performSecondaryAction",
@@ -54,26 +68,45 @@ const FIELDS: ReadonlyArray<Field> = [
   "toElementIndex",
   "toX",
   "toY",
+  "coordinateSpace",
   "text",
   "key",
+  "allowSystemShortcut",
   "direction",
   "pages",
   "mouseButton",
   "clickCount",
   "modifiers",
   "secondaryAction",
+  "activate",
 ];
 
 export interface ComputerActionPlan {
   readonly method: ComputerActionMethod;
   readonly params: Omit<ComputerActionParams, "app">;
   readonly usesElements: boolean;
-  /** Screenshot pixels, still to be converted. A drag has two. */
-  readonly pixels: { readonly from: Point; readonly to?: Point } | undefined;
+  /** As the agent gave them: screenshot pixels unless `space` is "window". A drag has two. */
+  readonly points:
+    | { readonly space: "screenshot" | "window"; readonly from: Point; readonly to?: Point }
+    | undefined;
 }
 
 const list = (fields: ReadonlyArray<string>) =>
   fields.length < 2 ? (fields[0] ?? "") : `${fields.slice(0, -1).join(", ")} and ${fields.at(-1)}`;
+
+/** What a launch cannot take, or undefined when it can run. */
+export const launchProblem = (input: ComputerActInput): string | undefined => {
+  if (input.app.trim() === "") return "launch has an empty app.";
+  if (input.restoreWindow === true) {
+    return "launch does not take restoreWindow. Use activate to bring the app forward, and only when the user asked for that.";
+  }
+  const surplus = [
+    ...FIELDS.filter((field) => field !== "activate"),
+    "windowId" as const,
+    "windowIndex" as const,
+  ].filter((field) => input[field] !== undefined);
+  return surplus.length === 0 ? undefined : `launch does not take ${list(surplus)}.`;
+};
 
 type Place =
   | { readonly elementIndex: number }
@@ -142,13 +175,16 @@ export const planComputerAction = (
 
   const plan = (
     params: ComputerActionPlan["params"],
-    pixels?: ComputerActionPlan["pixels"],
+    points?: { readonly from: Point; readonly to?: Point },
   ): Result.Result<ComputerActionPlan, string> =>
     Result.succeed({
       method: rule.method,
       params,
       usesElements: params.elementIndex !== undefined || params.fromElementIndex !== undefined,
-      pixels,
+      points:
+        points === undefined
+          ? undefined
+          : { space: input.coordinateSpace ?? "screenshot", ...points },
     });
   const start = place(action, ["elementIndex", "x", "y"], [input.elementIndex, input.x, input.y]);
 
@@ -196,6 +232,11 @@ export const planComputerAction = (
       return plan({ text: input.text! });
     case "press_key":
     case "hotkey":
-      return plan({ key: input.key! });
+      return plan({
+        key: input.key!,
+        ...(input.allowSystemShortcut === undefined
+          ? {}
+          : { allowSystemShortcut: input.allowSystemShortcut }),
+      });
   }
 };

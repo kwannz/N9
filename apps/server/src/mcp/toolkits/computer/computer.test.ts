@@ -6,13 +6,15 @@ import { ComputerUseErrorCode } from "@n9tools/contracts";
 import * as Result from "effect/Result";
 import * as fc from "fast-check";
 
-import { planComputerAction } from "./actions.ts";
+import { launchProblem, planComputerAction } from "./actions.ts";
 import {
   insideScreenshot,
   screenshotPointToWindow,
   windowPointToScreenshot,
   windowSizeUnchanged,
 } from "./coordinates.ts";
+import { describeAction } from "./format.ts";
+import { computerGuide } from "./guide.ts";
 import { computerRecoverySteps } from "./recovery.ts";
 import { COMPUTER_ACTIONS } from "./tools.ts";
 import {
@@ -73,18 +75,26 @@ const labels = fc.oneof(
   { weight: 5, arbitrary: fc.string({ maxLength: 40, unit: "grapheme" }) },
   { weight: 1, arbitrary: fc.string({ minLength: 900, maxLength: 1_500, unit: "grapheme" }) },
 );
+// macOS keeps an element's index and gives a new one the next free number, wherever it appears.
 const trees = fc
-  .array(fc.record({ depth: fc.nat({ max: 5 }), label: labels }), { minLength: 1, maxLength: 120 })
+  .uniqueArray(
+    fc.record({
+      index: fc.nat({ max: 9_999 }),
+      depth: fc.nat({ max: 5 }),
+      label: labels,
+    }),
+    { minLength: 1, maxLength: 120, selector: ({ index }) => index },
+  )
   .map((elements) =>
     [
       "App=com.example.app (pid 7)",
       "",
       ...elements.map(
-        ({ depth, label }, index) =>
+        ({ index, depth, label }) =>
           `${"\t".repeat(depth)}${index} button ${label.replaceAll(/[\n\r\t]/gu, " ")}`,
       ),
       "",
-      "The focused UI element is 0 button.",
+      `The focused UI element is ${elements[0]!.index} button.`,
     ].join("\n"),
   );
 
@@ -103,16 +113,46 @@ it("keeps a cut tree inside its budget, in whole lines, and names where to go on
       for (const line of result.text.split("\n")) {
         expect(lines.has(line) || line.endsWith("... [line cut]")).toBe(true);
       }
-      // Reading on from the cut reaches every element that was left out.
-      const all = parseComputerTreeText(tree).elements.map((element) => element.index);
-      const next = parseComputerTreeText(
-        selectComputerTreeText(tree, { afterElementIndex: result.lastElementIndex ?? -1 }),
-      ).elements.map((element) => element.index);
-      const shown = parseComputerTreeText(result.text).elements.map((element) => element.index);
-      expect([...new Set([...shown, ...next])].toSorted((a, b) => a - b)).toEqual(all);
     }),
   );
   expect(capped).toBeGreaterThan(0);
+});
+
+it("reaches every element by following the cut note, whatever order the indexes are in", () => {
+  let paged = 0;
+  let outOfOrder = 0;
+  fc.assert(
+    fc.property(trees, (tree) => {
+      const all = parseComputerTreeText(tree).elements.map(({ index }) => index);
+      const seen = new Set<number>();
+      let page = capComputerTreeText(tree, 4_000);
+      for (let reads = 0; ; reads += 1) {
+        expect(reads).toBeLessThanOrEqual(all.length);
+        for (const { index } of parseComputerTreeText(page.text).elements) seen.add(index);
+        if (!page.capped) break;
+        paged += 1;
+        page = capComputerTreeText(
+          selectComputerTreeText(tree, { afterElementIndex: page.lastElementIndex }),
+          4_000,
+        );
+      }
+      expect([...seen].toSorted((a, b) => a - b)).toEqual(all.toSorted((a, b) => a - b));
+      if (all.some((index, at) => at > 0 && index < all[at - 1]!)) outOfOrder += 1;
+    }),
+  );
+  expect(paged).toBeGreaterThan(0);
+  expect(outOfOrder).toBeGreaterThan(0);
+});
+
+it("says when the element to continue after is gone, and stops at maxElements", () => {
+  const tree = ["App=x", "", "7 window Main", "\t900 row New", "\t8 row Old", "\t9 row Older"];
+  const read = (selection: Parameters<typeof selectComputerTreeText>[1]) =>
+    selectComputerTreeText(tree.join("\n"), selection);
+  expect(read({ afterElementIndex: 5 })).toContain("Element 5 is no longer in the tree");
+  expect(read({ afterElementIndex: 900, maxElements: 1 })).toContain(
+    "Elements after element 900: 2 of 4, showing the first 1.\n7 window Main\n\t8 row Old",
+  );
+  expect(read({ text: "row", maxElements: 2 })).not.toContain("Older");
 });
 
 it("filters by text, keeps ancestors, and does not match an element's own index", () => {
@@ -132,8 +172,19 @@ it("filters by text, keeps ancestors, and does not match an element's own index"
   expect(read("12")).toEqual([]);
 });
 
+it("prints a scroll that moved as two different numbers, and skips broken ones", () => {
+  const scrolled = (before: number, after: number) =>
+    describeAction("scroll", {
+      path: "accessibility",
+      scrollPosition: { axis: "vertical", before, after },
+    });
+  expect(scrolled(0.1, 0.1 + 0.2)).toContain("position 0.1 -> 0.3.");
+  expect(scrolled(0.123_456, 0.123_457)).toContain("position 0.123456 -> 0.123457.");
+  expect(scrolled(Number.NaN, 1)).not.toContain("position");
+});
+
 const problem = (input: { readonly action: (typeof COMPUTER_ACTIONS)[number] } & object) => {
-  if (input.action === "launch") throw new Error("launch has no plan");
+  if (input.action === "launch") return launchProblem({ app: "Notes", ...input, action: "launch" });
   const plan = planComputerAction(input.action, { app: "Notes", ...input });
   return Result.isFailure(plan) ? plan.failure : undefined;
 };
@@ -162,6 +213,15 @@ it.each([
     { action: "secondary_action" as const, elementIndex: 3 },
     "secondary_action is missing secondaryAction.",
   ],
+  [{ action: "click" as const, elementIndex: 1, activate: true }, "click does not take activate."],
+  [
+    { action: "type" as const, text: "a", allowSystemShortcut: true },
+    "type does not take allowSystemShortcut.",
+  ],
+  [
+    { action: "launch" as const, text: "a", windowId: 4 },
+    "launch does not take text and windowId.",
+  ],
   [
     { action: "paste" as const, text: "a", elementIndex: 3 },
     "paste does not take elementIndex. It pastes at the focus, so click the field first.",
@@ -175,6 +235,7 @@ it.each([
   { action: "hotkey" as const, key: "cmd++" },
   { action: "set_value" as const, elementIndex: 0, text: "" },
   { action: "drag" as const, x: 0, y: 0, toX: 1, toY: 1 },
+  { action: "launch" as const, activate: true },
 ])("accepts %j", (input) => {
   expect(problem(input)).toBeUndefined();
 });
@@ -183,6 +244,46 @@ it("gives every failure a next step that uses only N9's tools", () => {
   for (const code of ComputerUseErrorCode.literals) {
     const steps = computerRecoverySteps(code, "message").join(" ");
     expect(steps).not.toBe("");
-    expect(steps).not.toMatch(/orca|--|restore.?window/iu);
+    expect(steps).not.toMatch(/orca|--/iu);
   }
+});
+
+// The helper's own messages, which decide between the steps.
+const FAILURES = [
+  "message",
+  "Accessibility permission is missing",
+  "it may still have taken effect",
+  "The input may already have been delivered",
+  "restoreWindow was requested but the target is still not focused",
+  "nothing was sent. Ask the user before retrying with restoreWindow",
+  "window_not_responding",
+];
+
+it("never tells an agent to take the screen unasked, or to repeat an action it has not checked", () => {
+  let foreground = 0;
+  for (const code of ComputerUseErrorCode.literals) {
+    for (const message of FAILURES) {
+      const steps = computerRecoverySteps(code, message);
+      for (const step of steps.filter((step) => step.includes("restoreWindow=true"))) {
+        expect(step).toContain("only after they agree");
+        foreground += 1;
+      }
+      if (code === "accessibility_error" || code === "action_timeout") {
+        expect(steps[0], `${code}: ${message}`).toContain("Call computer_state");
+      }
+    }
+  }
+  expect(foreground).toBeGreaterThan(0);
+  expect(
+    computerRecoverySteps("window_not_focused", "restoreWindow was requested but failed"),
+  ).toEqual([expect.stringContaining("do not retry with restoreWindow")]);
+});
+
+it("fits the guide in every driver's text budget, with only this system's section", () => {
+  for (const platform of ["darwin", "linux", "win32"] as const) {
+    expect(textBytes(computerGuide(platform))).toBeLessThanOrEqual(8_000);
+    expect(computerGuide(platform)).not.toMatch(/orca/iu);
+  }
+  expect(computerGuide("linux")).toContain("On Linux");
+  expect(computerGuide("linux")).not.toContain("On macOS");
 });

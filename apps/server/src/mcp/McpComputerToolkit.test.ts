@@ -81,7 +81,13 @@ interface Desktop {
   diffBase: string | undefined;
   failure: ComputerUseError | undefined;
   readonly calls: Array<
-    readonly [string, (ComputerObserveParams & ComputerActionParams) | { readonly app: string }]
+    readonly [
+      string,
+      (
+        | (ComputerObserveParams & ComputerActionParams)
+        | { readonly app: string; readonly id?: string }
+      ),
+    ]
   >;
 }
 
@@ -141,8 +147,18 @@ const makeComputerLayer = (desktop: Desktop) => {
     });
   const provider: ComputerProvider = {
     platform: "darwin",
-    permissions: Effect.succeed({ permissions: [] }),
-    openPermissions: () => Effect.die("not used"),
+    permissions: Effect.succeed({
+      permissions: [
+        { id: "accessibility", granted: false },
+        { id: "screenshots", granted: true },
+      ],
+    }),
+    openPermissions: (id, options) =>
+      answer("openPermissions", { app: "", id, ...options }, () => ({
+        openedSettings: false,
+        launchedHelper: true,
+        nextStep: "Grant Accessibility to N9 Computer Use, then retry.",
+      })),
     resetPermissions: Effect.die("not used"),
     capabilities: Effect.succeed(capabilities),
     listApps: Effect.suspend(() =>
@@ -291,6 +307,7 @@ const CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
   ["computer_act", { action: "launch", app: "Notes" }],
   ["computer_act", { action: "press_key", app: "Notes", key: "Return" }],
   ["computer_wait", { app: "Notes", until: "text", text: "Save" }],
+  ["computer_setup", { openPermissions: "all" }],
 ];
 
 const outsideClient: McpInvocationContext.McpInvocationScope = {
@@ -358,6 +375,7 @@ it.effect("runs those same calls for a full access thread", () =>
         expect(yield* call(name, args), name).toMatchObject({ isError: false });
       }
       expect(desktop.calls).toHaveLength(CALLS.length);
+      // Taking the user's screen is never a default.
       for (const [, params] of desktop.calls) expect(params).not.toHaveProperty("restoreWindow");
     }),
   ),
@@ -397,7 +415,15 @@ it.effect("sends the image as content alone, sized for the model", () =>
       expect(state.text).toContain("Screenshot: 1350x900 pixels");
       expect(state.text).toContain("1 button Save");
       expect(desktop.calls).toEqual([
-        ["snapshot", { app: "Notes", screenshotFormat: "jpeg", screenshotMaxEdge: 1568 }],
+        [
+          "snapshot",
+          {
+            app: "Notes",
+            session: threadA,
+            screenshotFormat: "jpeg",
+            screenshotMaxEdge: 1568,
+          },
+        ],
       ]);
     }),
   ),
@@ -412,7 +438,10 @@ it.effect.each([
       const state = yield* call("computer_state", { app: "Notes" });
       expect(state).toMatchObject({ isError: false, image: undefined });
       expect(state.text).toContain(says);
-      expect(desktop.calls[0]).toEqual(["snapshot", { app: "Notes", noScreenshot: true }]);
+      expect(desktop.calls[0]).toEqual([
+        "snapshot",
+        { app: "Notes", session: threadA, noScreenshot: true },
+      ]);
 
       const clicked = yield* call("computer_act", {
         action: "click",
@@ -424,6 +453,10 @@ it.effect.each([
       expect(pixels.isError).toBe(true);
       expect(pixels.text).toContain("Use elementIndex");
       expect(desktop.calls).toHaveLength(2);
+
+      const point = { action: "click", app: "Notes", x: 12, y: 34, coordinateSpace: "window" };
+      expect((yield* call("computer_act", point)).isError).toBe(false);
+      expect(desktop.calls.at(-1)).toEqual(["click", expect.objectContaining({ x: 12, y: 34 })]);
     }),
   ),
 );
@@ -477,17 +510,102 @@ it.effect("refuses pixels without a screenshot, outside it, or after a resize", 
   ),
 );
 
-it.effect("refuses element indexes this thread did not read last", () =>
+it.effect("keeps each thread's element indexes apart", () =>
   withComputer({}, ({ desktop, call }) =>
     Effect.gen(function* () {
       const click = (threadId: ThreadId) =>
         call("computer_act", { action: "click", app: "Notes", elementIndex: 1 }, threadId);
       expect((yield* click(threadA)).text).toContain("has not read that window");
       yield* call("computer_state", { app: "Notes" }, threadA);
-      yield* call("computer_state", { app: "Notes" }, threadB);
-      expect((yield* click(threadA)).text).toContain("read again since this thread");
+      expect((yield* click(threadB)).text).toContain("has not read that window");
       expect(desktop.calls.some(([name]) => name === "click")).toBe(false);
+      yield* call("computer_state", { app: "Notes" }, threadB);
+      expect((yield* click(threadA)).isError).toBe(false);
       expect((yield* click(threadB)).isError).toBe(false);
+      expect(desktop.calls.map(([, params]) => "session" in params && params.session)).toEqual([
+        threadA,
+        threadB,
+        threadA,
+        threadB,
+      ]);
+    }),
+  ),
+);
+
+it.effect("asks for a fresh read after a failure that may have changed the window", () =>
+  withComputer({}, ({ desktop, call }) =>
+    Effect.gen(function* () {
+      const click = () => call("computer_act", { action: "click", app: "Notes", elementIndex: 1 });
+      const failWith = (code: ComputerUseError["code"]) =>
+        new ComputerUseError({ code, reason: "It failed." });
+      yield* call("computer_state", { app: "Notes" });
+      desktop.failure = failWith("background_unavailable");
+      yield* click();
+      desktop.failure = undefined;
+      expect((yield* click()).isError).toBe(false);
+
+      desktop.failure = failWith("accessibility_error");
+      yield* click();
+      desktop.failure = undefined;
+      expect((yield* click()).text).toContain("may have changed since this thread last saw");
+      yield* call("computer_state", { app: "Notes" });
+      expect((yield* click()).isError).toBe(false);
+    }),
+  ),
+);
+
+it.effect("passes the agent's own choices on, over the model's defaults", () =>
+  withComputer({}, ({ desktop, call }) =>
+    Effect.gen(function* () {
+      const last = () => desktop.calls.at(-1);
+      yield* call("computer_state", {
+        app: "Notes",
+        restoreWindow: true,
+        screenshotFormat: "png",
+        screenshotScale: 2,
+      });
+      expect(last()).toEqual([
+        "snapshot",
+        {
+          app: "Notes",
+          session: threadA,
+          restoreWindow: true,
+          screenshotFormat: "png",
+          screenshotScale: 2,
+        },
+      ]);
+      const quit = { action: "hotkey", app: "Notes", key: "cmd+q" };
+      expect((yield* call("computer_act", quit)).text).toContain("system_shortcut_blocked");
+      yield* call("computer_act", { ...quit, allowSystemShortcut: true, fullTree: true });
+      expect(last()).toEqual([
+        "hotkey",
+        expect.objectContaining({ key: "cmd+q", allowSystemShortcut: true }),
+      ]);
+      expect(last()![1]).not.toHaveProperty("treeDiff");
+      yield* call("computer_act", { action: "launch", app: "/Apps/Notes.app", activate: true });
+      expect(last()).toEqual(["launchApp", { app: "/Apps/Notes.app", activate: true }]);
+      // A bare process id gets the prefix the helpers need, and only when it is one.
+      yield* call("computer_apps", { app: "7" });
+      expect(last()).toEqual(["listWindows", { app: "pid:7" }]);
+      yield* call("computer_apps", { app: "2048" });
+      expect(last()).toEqual(["listWindows", { app: "2048" }]);
+    }),
+  ),
+);
+
+it.effect("shows what the machine can do, opens the permission window, and returns the guide", () =>
+  withComputer({}, ({ desktop, call }) =>
+    Effect.gen(function* () {
+      const shown = yield* call("computer_setup", {});
+      expect(shown.text).toContain("Permissions: accessibility MISSING, screenshots granted.");
+      expect(shown.text).toContain("(not: moveResize)");
+      expect(desktop.calls).toEqual([]);
+      const opened = yield* call("computer_setup", { openPermissions: "accessibility" });
+      expect(opened.text).toContain("Next: Grant Accessibility");
+      expect(desktop.calls).toEqual([
+        ["openPermissions", { app: "", id: "accessibility", skipGranted: true }],
+      ]);
+      expect((yield* call("computer_setup", { guide: true })).text).toContain("## On macOS");
     }),
   ),
 );
@@ -520,7 +638,9 @@ it.effect("says when an action was not verified or probably did nothing", () =>
   withComputer({}, ({ desktop, call }) =>
     Effect.gen(function* () {
       const act = () => call("computer_act", { action: "press_key", app: "Notes", key: "Return" });
-      expect((yield* act()).text).toContain("press_key (in the background): UNVERIFIED");
+      expect((yield* act()).text).toContain(
+        "press_key (via accessibility, in the background): UNVERIFIED",
+      );
       desktop.action = {
         path: "accessibility",
         verification: { state: "unverified", reason: "suspected_noop" },
@@ -574,7 +694,7 @@ it.effect("returns a failure's code with steps, and names a missing field", () =
       });
       expect(failed.isError).toBe(true);
       expect(failed.text).toContain("window_not_focused: The window is not focused.\nNext steps:");
-      expect(failed.text).toContain("ask the user");
+      expect(failed.text).toContain("tell the user");
     }),
   ),
 );
@@ -631,9 +751,13 @@ it.effect(
             app: "Notes",
             until: "text",
             text: "Save",
-            timeoutMs: 60_000,
+            timeoutMs: 120_001,
           })).text,
-        ).toContain("timeoutMs must be from 1 to 45000");
+        ).toContain("timeoutMs must be from 1 to 120000");
+        const oneWindow = { until: "window_title", text: "Save", windowId: 44 };
+        expect((yield* call("computer_wait", { app: "Notes", ...oneWindow })).text).toContain(
+          "Drop windowId and windowIndex",
+        );
       }),
     ),
 );

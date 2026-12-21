@@ -1,8 +1,9 @@
-// 职责：执行四个 computer 工具：每次调用都重新授权，按模型画像观察窗口，校验并换算目标后再动作。
+// 职责：执行五个 computer 工具：每次调用都重新授权，按模型画像观察窗口，校验并换算目标后再动作。
 // 边界：只经 ComputerUseService 触碰桌面；文本与校验规则在同目录的纯模块里，MCP 内容块由 McpHttpServer 生成。
-// 不变量：桌面全机共享，读与动作连同其有效性检查在同一把锁内完成；任何情况下都不请求前台输入（restoreWindow）。
+// 不变量：桌面全机共享，读与动作连同其有效性检查在同一把锁内完成；每次快照与动作都以线程 id 作 session，线程之间互不作废序号。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import { type ComputerUseError, OrchestratorMcpFailure, type ThreadId } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -25,25 +26,34 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
 import { assertFullAccess, loadCaller } from "../../threadAccess.ts";
-import { type ComputerActionPlan, planComputerAction } from "./actions.ts";
+import { type ComputerActionPlan, launchProblem, planComputerAction } from "./actions.ts";
 import {
   insideScreenshot,
   type Point,
-  type ScreenshotFrame,
   screenshotPointToWindow,
   windowSizeUnchanged,
 } from "./coordinates.ts";
 import {
   describeAction,
   describeApps,
+  describeCapabilities,
   describeLaunch,
+  describePermissions,
+  describeSetup,
   describeSnapshot,
   describeUnreadable,
   describeWindows,
 } from "./format.ts";
-import { computerFailure, type ComputerToolFailure, fromComputerUseError } from "./recovery.ts";
+import { computerGuide } from "./guide.ts";
+import {
+  COMPUTER_USE_SETTINGS,
+  computerFailure,
+  type ComputerToolFailure,
+  fromComputerUseError,
+} from "./recovery.ts";
 import {
   type ComputerActInput,
+  type ComputerSetupInput,
   type ComputerStateInput,
   type ComputerToolResult,
   ComputerToolkit,
@@ -74,11 +84,24 @@ const NOT_YET: ReadonlySet<string> = new Set([
   "window_stale",
 ] satisfies ReadonlyArray<ComputerUseError["code"]>);
 
+/** Refused before any input, so the app and the provider's snapshot are as this thread saw them. */
+const NOTHING_SENT: ReadonlySet<string> = new Set([
+  "app_blocked",
+  "system_shortcut_blocked",
+  "background_unavailable",
+  "unsupported_capability",
+  "provider_incompatible",
+  "element_not_clickable",
+  "element_not_enabled",
+  "action_not_supported",
+  "value_not_settable",
+  "invalid_argument",
+] satisfies ReadonlyArray<ComputerUseError["code"]>);
+
 const denied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
-const TURNED_OFF =
-  "Agent computer use is turned off for this environment. Only the user can turn it on, in N9's settings; it applies when the agent session next starts, such as in a new thread.";
+const TURNED_OFF = `Agent computer use is turned off for this environment. Only the user can turn it on, in ${COMPUTER_USE_SETTINGS}; it applies when the agent session next starts, such as in a new thread.`;
 const NEEDS_FULL_ACCESS =
   "Computer tools, reads included, need this thread in full access mode and not in plan mode, because they reach every app on the machine. Ask the user to change the mode, or work without them.";
 
@@ -114,13 +137,29 @@ const requireComputerAccess = Effect.fn("ComputerToolkit.requireAccess")(functio
   } satisfies Access;
 });
 
-const observeOptions = (profile: ComputerModelProfile, screenshot: boolean | undefined) =>
-  profile.images.readable && screenshot !== false
-    ? {
-        screenshotFormat: profile.screenshotFormat,
-        screenshotMaxEdge: profile.screenshotMaxEdge,
-      }
-    : { noScreenshot: true };
+type ObserveInput = Pick<
+  ComputerStateInput,
+  "screenshot" | "screenshotFormat" | "screenshotScale" | "screenshotMaxEdge" | "restoreWindow"
+>;
+
+/** What the agent asks for wins; the model's profile fills in the rest. */
+const observeOptions = ({ threadId, profile }: Access, input: ObserveInput) => {
+  const { screenshotFormat = profile.screenshotFormat, screenshotScale } = input;
+  const screenshotMaxEdge =
+    input.screenshotMaxEdge ??
+    (screenshotScale === undefined ? profile.screenshotMaxEdge : undefined);
+  return {
+    session: threadId,
+    ...(input.restoreWindow === true ? { restoreWindow: true } : {}),
+    ...(profile.images.readable && input.screenshot !== false
+      ? {
+          screenshotFormat,
+          ...(screenshotScale === undefined ? {} : { screenshotScale }),
+          ...(screenshotMaxEdge === undefined ? {} : { screenshotMaxEdge }),
+        }
+      : { noScreenshot: true }),
+  };
+};
 
 const windowTarget = ({ windowId, windowIndex }: Omit<WindowTarget, "app">) => ({
   ...(windowId === undefined ? {} : { windowId }),
@@ -180,8 +219,8 @@ export const layer = McpToolAccess.toLayer(
         readonly lead?: string;
         readonly selection?: ComputerTreeSelection;
         readonly screenshot?: boolean | undefined;
-        /** The tree text is part of the window: one element's branch. */
-        readonly partial?: boolean;
+        /** Set when the tree text is one element's branch, not the window. */
+        readonly rootElementIndex?: number | undefined;
       } = {},
     ): ComputerToolResult => {
       const { profile } = access;
@@ -193,7 +232,11 @@ export const layer = McpToolAccess.toLayer(
       const picture = !profile.images.readable
         ? describeUnreadable(profile.images.because)
         : image !== undefined
-          ? `Screenshot: ${image.width}x${image.height} pixels. For this window give x and y in these pixels.`
+          ? `Screenshot: ${image.width}x${image.height} pixels${image.scale > 0 ? `, ${Number(image.scale.toFixed(3))} per window point` : ""}. For this window give x and y in these pixels.${
+              Math.max(image.width, image.height) > profile.screenshotMaxEdge
+                ? " It is larger than the default for your model, which may see it scaled down: read it, but take a default screenshot before you give x and y."
+                : ""
+            }`
           : options.screenshot === false
             ? "No screenshot was asked for."
             : screenshotStatus.state === "failed"
@@ -213,13 +256,18 @@ export const layer = McpToolAccess.toLayer(
         ? ""
         : tree.lastElementIndex === undefined
           ? "\n\nTree cut. Call computer_state with `text` to find what you need."
-          : `\n\nTree cut after element ${tree.lastElementIndex} of ${snapshot.elementCount} elements. Read the rest with computer_state: afterElementIndex=${tree.lastElementIndex}, \`text\`, or rootElementIndex.`;
+          : `\n\nTree cut after element ${tree.lastElementIndex} of ${snapshot.elementCount} elements. Read the rest with computer_state: afterElementIndex=${tree.lastElementIndex}${
+              options.rootElementIndex === undefined
+                ? ", `text`, or rootElementIndex"
+                : ` and rootElementIndex=${options.rootElementIndex} again`
+            }.`;
       records.remember(access.threadId, requestedApp, snapshot, {
         fullTree:
           !tree.capped &&
-          options.partial !== true &&
+          options.rootElementIndex === undefined &&
           selection.text === undefined &&
-          selection.afterElementIndex === undefined,
+          selection.afterElementIndex === undefined &&
+          selection.maxElements === undefined,
         screenshot:
           image === undefined
             ? undefined
@@ -239,7 +287,7 @@ export const layer = McpToolAccess.toLayer(
       };
     };
 
-    const requireCurrentTree = (view: WindowView | undefined, app: string) =>
+    const requireCurrentTree = (threadId: ThreadId, view: WindowView | undefined, app: string) =>
       view === undefined
         ? Effect.fail(
             computerFailure(
@@ -247,14 +295,25 @@ export const layer = McpToolAccess.toLayer(
               `This thread has not read that window of ${app}, so it has no element indexes for it.`,
             ),
           )
-        : records.indexesAreCurrent(view)
+        : records.indexesAreCurrent(threadId, view)
           ? Effect.succeed(view)
           : Effect.fail(
               computerFailure(
                 "element_not_found",
-                "The window was read again since this thread last saw its tree, so its element indexes may have changed.",
+                "The window may have changed since this thread last saw its tree, so its element indexes may point elsewhere.",
               ),
             );
+
+    /** A bare number is a process id here; the helpers want `pid:` in front of it. */
+    const resolveApp = Effect.fn("ComputerToolkit.resolveApp")(function* (app: string) {
+      const number = app.trim();
+      if (!/^\d+$/u.test(number)) return app;
+      const computer = yield* ComputerUseService.ComputerUseService;
+      const { apps } = yield* computer.listApps;
+      return apps.some((listed) => listed.isRunning && String(listed.pid) === number)
+        ? `pid:${number}`
+        : app;
+    });
 
     const apps = Effect.fn("ComputerToolkit.apps")(function* (input: {
       readonly app?: string | undefined;
@@ -265,7 +324,10 @@ export const layer = McpToolAccess.toLayer(
         Effect.map(
           app === undefined
             ? Effect.map(computer.listApps, describeApps)
-            : Effect.map(computer.listWindows({ app }), describeWindows),
+            : resolveApp(app).pipe(
+                Effect.flatMap((app) => computer.listWindows({ app })),
+                Effect.map(describeWindows),
+              ),
           (listed): ComputerToolResult => {
             const { text, capped } = capComputerTreeText(
               listed,
@@ -282,41 +344,56 @@ export const layer = McpToolAccess.toLayer(
     const state = Effect.fn("ComputerToolkit.state")(function* (input: ComputerStateInput) {
       const computer = yield* ComputerUseService.ComputerUseService;
       yield* checkWindowTarget(input);
-      const { app, rootElementIndex } = input;
+      const { rootElementIndex, maxElements } = input;
+      if (maxElements !== undefined && maxElements < 1) {
+        return yield* computerFailure("invalid_argument", "maxElements must be 1 or more.");
+      }
       return yield* withDesktop((access) =>
         Effect.gen(function* () {
+          const app = yield* resolveApp(input.app);
           const seen =
             rootElementIndex === undefined
               ? undefined
-              : yield* requireCurrentTree(records.find(access.threadId, input), app);
+              : yield* requireCurrentTree(
+                  access.threadId,
+                  records.find(access.threadId, { ...input, app }),
+                  app,
+                );
           const result = yield* computer.snapshot({
             app,
             ...(seen === undefined ? windowTarget(input) : viewTarget(seen)),
-            ...observeOptions(access.profile, input.screenshot),
+            ...observeOptions(access, input),
             ...(rootElementIndex === undefined ? {} : { rootElementIndex }),
           });
           return present(access, app, result, {
-            selection: { text: input.text, afterElementIndex: input.afterElementIndex },
+            selection: {
+              text: input.text,
+              afterElementIndex: input.afterElementIndex,
+              maxElements,
+            },
             screenshot: input.screenshot,
-            partial: rootElementIndex !== undefined,
+            rootElementIndex,
           });
         }),
       );
     });
 
-    /** Turns the pixels of the image this thread saw into window points, or refuses. */
+    /** Turns pixels of the image this thread saw into window points, or refuses. */
     const windowPoints = Effect.fn("ComputerToolkit.windowPoints")(function* (
       access: Access,
       app: string,
       view: WindowView | undefined,
-      pixels: NonNullable<ComputerActionPlan["pixels"]>,
+      points: NonNullable<ComputerActionPlan["points"]>,
     ) {
+      const asParams = (from: Point, to: Point | undefined) =>
+        to === undefined ? from : { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
+      if (points.space === "window") return asParams(points.from, points.to);
       const computer = yield* ComputerUseService.ComputerUseService;
       if (!access.profile.images.readable) {
         return yield* computerFailure(
           "invalid_argument",
           "x and y need a screenshot, and this thread gets none.",
-          ["Use elementIndex from computer_state."],
+          ["Use elementIndex from computer_state, or window points with coordinateSpace=window."],
         );
       }
       const frame = view?.screenshot;
@@ -324,10 +401,12 @@ export const layer = McpToolAccess.toLayer(
         return yield* computerFailure(
           "invalid_argument",
           "x and y are pixels of a screenshot, and this thread has none of that window.",
-          ["Call computer_state for the window first, or use elementIndex."],
+          [
+            "Call computer_state for the window first, or use elementIndex, or window points with coordinateSpace=window.",
+          ],
         );
       }
-      const outside = [pixels.from, ...(pixels.to === undefined ? [] : [pixels.to])].find(
+      const outside = [points.from, ...(points.to === undefined ? [] : [points.to])].find(
         (point) => !insideScreenshot(frame, point),
       );
       if (outside !== undefined) {
@@ -352,15 +431,15 @@ export const layer = McpToolAccess.toLayer(
           ["Call computer_state for a new screenshot and read x and y from it."],
         );
       }
-      const convert = (point: Point, at: ScreenshotFrame) => screenshotPointToWindow(at, point);
-      const from = convert(pixels.from, frame);
-      if (pixels.to === undefined) return from;
-      const to = convert(pixels.to, frame);
-      return { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
+      return asParams(
+        screenshotPointToWindow(frame, points.from),
+        points.to === undefined ? undefined : screenshotPointToWindow(frame, points.to),
+      );
     });
 
     /** A diff counts only against the tree this thread saw; otherwise the full tree replaces it. */
     const readableTree = Effect.fn("ComputerToolkit.readableTree")(function* (
+      threadId: ThreadId,
       app: string,
       result: ComputerActionResult,
       base: string | undefined,
@@ -375,6 +454,7 @@ export const layer = McpToolAccess.toLayer(
             ? { windowIndex: window.index ?? undefined }
             : { windowId: window.id },
         ),
+        session: threadId,
         noScreenshot: true,
       });
       return { ...result, snapshot: { ...fresh.snapshot, window } };
@@ -383,12 +463,18 @@ export const layer = McpToolAccess.toLayer(
     const act = Effect.fn("ComputerToolkit.act")(function* (input: ComputerActInput) {
       const computer = yield* ComputerUseService.ComputerUseService;
       yield* checkWindowTarget(input);
-      const { action, app } = input;
+      const { action } = input;
       if (action === "launch") {
+        const problem = launchProblem(input);
+        if (problem !== undefined) return yield* computerFailure("invalid_argument", problem);
+        const { app, activate } = input;
         return yield* withDesktop(() =>
-          Effect.map(computer.launchApp({ app }), (launched): ComputerToolResult => ({
-            text: describeLaunch(launched),
-          })),
+          Effect.map(
+            computer.launchApp({ app, ...(activate === true ? { activate } : {}) }),
+            (launched): ComputerToolResult => ({
+              text: describeLaunch(launched, activate === true),
+            }),
+          ),
         );
       }
       const planned = planComputerAction(action, input);
@@ -398,8 +484,10 @@ export const layer = McpToolAccess.toLayer(
       const plan = planned.success;
       return yield* withDesktop((access) =>
         Effect.gen(function* () {
-          const view = records.find(access.threadId, input);
-          if (plan.usesElements) yield* requireCurrentTree(view, app);
+          const { threadId } = access;
+          const app = yield* resolveApp(input.app);
+          const view = records.find(threadId, { ...input, app });
+          if (plan.usesElements) yield* requireCurrentTree(threadId, view, app);
           if (plan.method === "typeText" && plan.usesElements) {
             const { supports } = yield* computer.capabilities;
             if (supports.actions.typeTextElement !== true) {
@@ -411,9 +499,9 @@ export const layer = McpToolAccess.toLayer(
             }
           }
           const points =
-            plan.pixels === undefined ? {} : yield* windowPoints(access, app, view, plan.pixels);
+            plan.points === undefined ? {} : yield* windowPoints(access, app, view, plan.points);
           const base =
-            view !== undefined && view.fullTree && records.indexesAreCurrent(view)
+            view !== undefined && view.fullTree && records.indexesAreCurrent(threadId, view)
               ? view.snapshotId
               : undefined;
           const result = yield* computer
@@ -423,10 +511,21 @@ export const layer = McpToolAccess.toLayer(
               ...(view === undefined ? windowTarget(input) : viewTarget(view)),
               ...plan.params,
               ...points,
-              ...observeOptions(access.profile, input.screenshot),
-              ...(access.profile.treeDiff && base !== undefined ? { treeDiff: true } : {}),
+              ...observeOptions(access, input),
+              ...(access.profile.treeDiff && input.fullTree !== true && base !== undefined
+                ? { treeDiff: true }
+                : {}),
             })
-            .pipe(Effect.flatMap((acted) => readableTree(app, acted, base)));
+            .pipe(
+              Effect.flatMap((acted) => readableTree(threadId, app, acted, base)),
+              Effect.onError((cause) =>
+                Effect.sync(() => {
+                  const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+                  if (view === undefined || (error && NOTHING_SENT.has(error.code))) return;
+                  records.outdateIndexes(threadId, view);
+                }),
+              ),
+            );
           return present(access, app, result, {
             lead: describeAction(action, result.action),
             screenshot: input.screenshot,
@@ -438,7 +537,16 @@ export const layer = McpToolAccess.toLayer(
     const wait = Effect.fn("ComputerToolkit.wait")(function* (input: ComputerWaitInput) {
       const computer = yield* ComputerUseService.ComputerUseService;
       yield* checkWindowTarget(input);
-      const { app, until, text } = input;
+      const { until, text } = input;
+      if (
+        until === "window_title" &&
+        (input.windowId !== undefined || input.windowIndex !== undefined)
+      ) {
+        return yield* computerFailure(
+          "invalid_argument",
+          "window_title looks at all of the app's windows. Drop windowId and windowIndex.",
+        );
+      }
       const timeoutMs = input.timeoutMs ?? DEFAULT_WAIT_MS;
       if (text.trim() === "") return yield* computerFailure("invalid_argument", "text is empty.");
       if (timeoutMs < 1 || timeoutMs > MAX_WAIT_MS) {
@@ -464,6 +572,7 @@ export const layer = McpToolAccess.toLayer(
       /** Either the finished result or what the window showed instead. */
       const poll = withDesktop((access) =>
         Effect.gen(function* () {
+          const app = yield* resolveApp(input.app);
           if (until === "window_title") {
             const found = yield* computer.listWindows({ app });
             const miss = windowTitleMiss(found.windows, text);
@@ -478,9 +587,10 @@ export const layer = McpToolAccess.toLayer(
           const read = yield* computer.snapshot({
             app,
             ...windowTarget(input),
+            session: access.threadId,
             noScreenshot: true,
           });
-          records.noteSnapshot(read.snapshot);
+          records.noteSnapshot(access.threadId, read.snapshot);
           const miss = snapshotMiss(until, text, read.snapshot);
           if (miss !== undefined) return { miss };
           return {
@@ -524,6 +634,38 @@ export const layer = McpToolAccess.toLayer(
       }
     });
 
+    const setup = Effect.fn("ComputerToolkit.setup")(function* (input: ComputerSetupInput) {
+      const computer = yield* ComputerUseService.ComputerUseService;
+      const { guide, openPermissions } = input;
+      return yield* withDesktop(() =>
+        Effect.gen(function* () {
+          const status = yield* computer.status;
+          const texts: Array<string> = [];
+          if (status.state === "unavailable") {
+            texts.push(`Computer use is not available on this machine: ${status.reason}`);
+          } else if (openPermissions !== undefined && status.permissions.length > 0) {
+            const opened = yield* openPermissions === "all"
+              ? computer.openPermissions(undefined)
+              : computer.openPermissions(openPermissions, { skipGranted: true });
+            texts.push(describeSetup(opened), describePermissions(status));
+          } else if (openPermissions !== undefined || guide !== true) {
+            const capabilities = yield* computer.capabilities.pipe(
+              Effect.map(describeCapabilities),
+              Effect.catchTags({
+                ComputerUseError: ({ code, message }) =>
+                  Effect.succeed(`The helper did not answer: ${code}: ${message}`),
+              }),
+            );
+            texts.push(capabilities, describePermissions(status));
+          }
+          if (guide === true) {
+            texts.push(computerGuide(status.state === "available" ? status.platform : undefined));
+          }
+          return { text: texts.join("\n\n") } satisfies ComputerToolResult;
+        }),
+      );
+    });
+
     const guarded = <P, R>(
       handle: (
         input: P,
@@ -546,6 +688,7 @@ export const layer = McpToolAccess.toLayer(
       computer_state: guarded(state),
       computer_act: guarded(act),
       computer_wait: guarded(wait),
+      computer_setup: guarded(setup),
     };
   }),
 );

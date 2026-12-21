@@ -99,6 +99,10 @@
       "types": "./src/server/notification.ts",
       "import": "./src/server/notification.ts"
     },
+    "./server/modelVision": {
+      "types": "./src/server/modelVision.ts",
+      "import": "./src/server/modelVision.ts"
+    },
     "./server/orchestrationInstructions": {
       "types": "./src/server/orchestrationInstructions.ts",
       "import": "./src/server/orchestrationInstructions.ts"

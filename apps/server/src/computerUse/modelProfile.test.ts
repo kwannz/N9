@@ -18,6 +18,7 @@ it.each([
   ["codex", "gpt-5.4", 1600],
   ["codex", "gpt-6.1-sol", 1280],
   ["pi", "deepseek/deepseek-flash", 1280],
+  ["n9", "deepseek-flash", 1280],
   ["antigravity", "gemini-4-pro", 1280],
   // The app withholds images itself where the model cannot read them.
   ["cursor", "some-new-model", 1280],
@@ -32,7 +33,7 @@ it.each([
   ["codex", "gpt-5.3-codex-spark", "model"],
   ["pi", "deepseek-v4-pro", "model"],
   ["opencode", "zai/glm-5.3", "model"],
-  ["n9", "claude-opus-5-5", "driver"],
+  ["n9", "some-new-model", "unknown"],
   ["muse", "muse-spark", "driver"],
   ["kiro", "claude-opus-5-5", "driver"],
   ["claudeAgent", "some-new-model", "unknown"],

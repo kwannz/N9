@@ -1,6 +1,6 @@
 // 职责：把 computer use 失败变成“错误码 + 说明 + 下一步”，下一步只提 N9 的工具名。
 // 边界：只产出文本；授权拒绝走 OrchestratorMcpFailure，不经过这里。
-// 不变量：需要前台输入或系统权限时只让代理去问用户，绝不给出抢占屏幕、键盘或指针的重试办法。
+// 不变量：restoreWindow 与 allowSystemShortcut 只以“用户同意或明确要求之后”的形式出现；结果未知的动作必须先查状态再谈重试。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import { ComputerUseError, ComputerUseErrorCode } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
@@ -27,11 +27,20 @@ export class ComputerToolFailure extends Schema.TaggedError<ComputerToolFailure>
   }
 }
 
+export const COMPUTER_USE_SETTINGS =
+  "Settings → Devices → Computer use (on mobile, Settings → Threads)";
+
 const READ_AGAIN = "Call computer_state for the app again and act on the fresh result.";
 const ASK_FOR_FOREGROUND =
-  "If only foreground input can do it, stop and ask the user to do that step or to bring the window forward. N9 does not take over their screen, keyboard or pointer.";
-const ASK_FOR_PERMISSION =
-  "Ask the user to grant the missing system permission from N9's computer use settings on the machine that runs this environment. You cannot grant it.";
+  "If only foreground input can do it, stop and tell the user what needs the foreground. Use restoreWindow=true only after they agree: it brings the app forward and takes over their screen, keyboard and pointer. Never add it on your own.";
+
+const askForPermission = (message: string) => {
+  const accessibility = /accessibility/iu.test(message);
+  const screenshots = /screen ?recording|screenshot/iu.test(message);
+  const id =
+    accessibility === screenshots ? "all" : accessibility ? "accessibility" : "screenshots";
+  return `Call computer_setup with openPermissions=${id}. It opens the permission window on the computer that runs this environment, where only the user can grant it, or later in ${COMPUTER_USE_SETTINGS}. Tell them, then retry.`;
+};
 
 export const computerRecoverySteps = (
   code: ComputerUseErrorCode,
@@ -40,7 +49,7 @@ export const computerRecoverySteps = (
   switch (code) {
     case "app_not_found":
       return [
-        "Call computer_apps and retry with the exact app name or bundle id.",
+        "Call computer_apps and retry with the exact app name, bundle id or pid:N.",
         "If it is not running, start it with computer_act action=launch, or ask the user to where launch is unsupported.",
         "For a website or web app, name the desktop browser that shows it. App names never refer to websites.",
       ];
@@ -54,16 +63,23 @@ export const computerRecoverySteps = (
     case "system_shortcut_blocked":
       return [
         "Do not retry this shortcut. Reach the goal with a button or menu item, or ask the user to do it.",
+        "Use allowSystemShortcut=true only when the user explicitly asked for this exact shortcut.",
       ];
     case "window_not_found":
       return [
         "Call computer_apps with this app to list its windows and target one of them.",
-        "If none is listed or usable, ask the user to open or show one.",
+        "If none is listed or usable, ask the user to open or show one. Do not add restoreWindow just to see it.",
       ];
     case "window_not_focused":
-      return message.includes("may already have been delivered")
+      if (message.includes("may already have been delivered")) {
+        return [
+          "Call computer_state and check whether the action already took effect before retrying it.",
+        ];
+      }
+      return message.includes("was requested") ||
+        message.includes("did not focus the target window")
         ? [
-            "Call computer_state and check whether the action already took effect before retrying it.",
+            "The window could not be brought forward, so do not retry with restoreWindow. Ask the user to bring it forward or to check permissions, or use action=set_value for an editable field.",
           ]
         : [
             "Nothing was sent. For an editable field use action=set_value, or action=type with elementIndex.",
@@ -78,17 +94,21 @@ export const computerRecoverySteps = (
     case "window_stale":
       return ["Call computer_apps with this app to list its current windows.", READ_AGAIN];
     case "provider_incompatible":
-      return ["Tell the user that this machine's computer use helper needs an update."];
+      return [
+        "Call computer_setup to see what this machine's helper supports.",
+        "If it does not support what you need, tell the user that N9 needs an update there.",
+      ];
     case "unsupported_capability":
       return [
-        "This machine cannot do that. Use another action such as set_value or click, or tell the user what the message says is missing.",
+        "This machine cannot do that. Call computer_setup to see what it supports, and use another action such as set_value or click.",
+        "If the message names something missing on the machine, tell the user.",
       ];
     case "permission_denied":
       return message.includes("target_elevated")
         ? [
             "Do not retry. The app runs as administrator and N9 does not. Ask the user to handle this window.",
           ]
-        : [ASK_FOR_PERMISSION];
+        : [askForPermission(message)];
     case "screen_locked":
       return [
         "Ask the user to unlock the screen.",
@@ -104,9 +124,7 @@ export const computerRecoverySteps = (
           ]
         : message.includes(" out of view")
           ? ["Scroll its container with action=scroll, then click it with a fresh index."]
-          : [
-              "Choose a parent or child element that can be clicked, or use x and y from the latest screenshot.",
-            ];
+          : ["Choose a parent or child element that can be clicked, or use x and y."];
     case "element_not_enabled":
       return [
         "Nothing was sent. Do what enables the element first, such as filling required fields.",
@@ -140,11 +158,15 @@ export const computerRecoverySteps = (
         "Do not repeat the same set_value. Click the field, select all with a hotkey, then use action=type.",
       ];
     case "screenshot_failed":
-      return ["Retry with screenshot=false if the tree is enough.", ASK_FOR_PERMISSION];
+      return [
+        "Call computer_state with screenshot=false if the tree is enough.",
+        ...(/permission|recording/iu.test(message) ? [askForPermission(message)] : []),
+      ];
     case "accessibility_error":
       return [
-        "Retry once. If it fails again, tell the user what the message says.",
-        ...(message.toLowerCase().includes("permission") ? [ASK_FOR_PERMISSION] : []),
+        "The action may already have run, and running it again can undo it. Call computer_state and check before you repeat it.",
+        "Call computer_setup to check the helper and its permissions. Do not repeat the same action while nothing has changed.",
+        ...(/permission/iu.test(message) ? [askForPermission(message)] : []),
       ];
   }
 };

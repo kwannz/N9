@@ -1,6 +1,6 @@
 // 职责：记住每个线程最近看到的窗口：哪份树、哪张截图、窗口多大；供元素序号、坐标与树差异的有效性判断。
 // 边界：只在内存里，服务重启即失效（随后要求重新 computer_state）；由 computer 工具处理器独占写入。
-// 不变量：provider 的快照缓存由所有线程共享，所以只有本线程看到的正是该窗口最新快照时，元素序号才算有效。
+// 不变量：provider 按 session（线程 id）分开保存快照，所以只有本线程看到的正是自己对该窗口的最新快照时，元素序号才算有效。
 import type { ThreadId } from "@n9tools/contracts";
 
 import type { ComputerAppInfo, ComputerSnapshotData } from "../../../computerUse/protocol.ts";
@@ -42,6 +42,8 @@ const windowKey = ({ app, window }: Pick<ComputerSnapshotData, "app" | "window">
     ? `${app.pid}:index:${window.index ?? 0}`
     : `${app.pid}:id:${window.id}`;
 
+const snapshotKey = (threadId: ThreadId, key: string) => `${threadId}\u0000${key}`;
+
 const names = (app: ComputerAppInfo) =>
   [app.name, app.bundleId, String(app.pid), `pid:${app.pid}`].flatMap((name) =>
     name === null ? [] : [name.toLowerCase()],
@@ -51,9 +53,9 @@ export const makeWindowRecords = () => {
   const threads = new Map<ThreadId, Map<string, WindowView>>();
   const latestSnapshots = new Map<string, string>();
 
-  /** A read replaced the provider's cached snapshot, whether or not a model saw it. */
-  const noteSnapshot = (snapshot: ComputerSnapshotData) =>
-    touch(latestSnapshots, windowKey(snapshot), snapshot.id, MAX_SNAPSHOTS);
+  /** A read replaced this thread's snapshot in the provider, whether or not its model saw it. */
+  const noteSnapshot = (threadId: ThreadId, snapshot: ComputerSnapshotData) =>
+    touch(latestSnapshots, snapshotKey(threadId, windowKey(snapshot)), snapshot.id, MAX_SNAPSHOTS);
 
   return {
     noteSnapshot,
@@ -63,7 +65,7 @@ export const makeWindowRecords = () => {
       snapshot: ComputerSnapshotData,
       seen: { readonly fullTree: boolean; readonly screenshot?: ScreenshotFrame | undefined },
     ) => {
-      noteSnapshot(snapshot);
+      noteSnapshot(threadId, snapshot);
       const views = threads.get(threadId) ?? new Map<string, WindowView>();
       const key = windowKey(snapshot);
       const previous = views.get(key);
@@ -99,6 +101,11 @@ export const makeWindowRecords = () => {
           (target.windowIndex === undefined || view.windowIndex === target.windowIndex),
       );
     },
-    indexesAreCurrent: (view: WindowView) => latestSnapshots.get(view.key) === view.snapshotId,
+    indexesAreCurrent: (threadId: ThreadId, view: WindowView) =>
+      latestSnapshots.get(snapshotKey(threadId, view.key)) === view.snapshotId,
+    /** The provider may hold a newer snapshot that this thread never saw. */
+    outdateIndexes: (threadId: ThreadId, view: WindowView) => {
+      latestSnapshots.delete(snapshotKey(threadId, view.key));
+    },
   };
 };

@@ -76,36 +76,56 @@ const withAncestors = (
 export interface ComputerTreeSelection {
   readonly text?: string | undefined;
   readonly afterElementIndex?: number | undefined;
+  readonly maxElements?: number | undefined;
 }
+
+/** Ancestors only say where a match sits; at full length a deep page could show nothing else. */
+const MAX_ANCESTOR_LINE_BYTES = 200;
 
 /** The matching elements with their ancestors, so every index stays where the full tree has it. */
 export const selectComputerTreeText = (
   treeText: string,
-  { text, afterElementIndex }: ComputerTreeSelection,
+  { text, afterElementIndex, maxElements }: ComputerTreeSelection,
 ): string => {
-  if (text === undefined && afterElementIndex === undefined) return treeText;
+  if (text === undefined && afterElementIndex === undefined && maxElements === undefined) {
+    return treeText;
+  }
   const { header, elements, footer } = parseComputerTreeText(treeText);
-  const rest =
-    afterElementIndex === undefined
-      ? elements
-      : elements.filter((element) => element.index > afterElementIndex);
-  const shown = new Set<ComputerTreeElement>(
-    text === undefined ? rest : computerTreeElementsMatching(rest, text),
-  );
+  const headerEnd = header.findLastIndex((line) => line !== "") + 1;
+  const page = (note: string, body: ReadonlyArray<string>) =>
+    [...header.slice(0, headerEnd), "", note, ...body, ...footer].join("\n");
+  // Position, not index: on macOS a new element gets a fresh high index wherever it appears.
+  const after = elements.findIndex((element) => element.index === afterElementIndex);
+  if (afterElementIndex !== undefined && after === -1) {
+    return page(
+      `Element ${afterElementIndex} is no longer in the tree, so there is no place to continue from. Read it again without afterElementIndex.`,
+      [],
+    );
+  }
+  const rest = elements.slice(after + 1);
+  const candidates = text === undefined ? rest : computerTreeElementsMatching(rest, text);
+  const shown = new Set<ComputerTreeElement>(candidates.slice(0, maxElements));
   const keep = withAncestors(elements, shown);
   // No note starts with a number: that is what marks an element line.
   const where = afterElementIndex === undefined ? "" : ` after element ${afterElementIndex}`;
+  const count = `${candidates.length} of ${elements.length}`;
+  const first = shown.size < candidates.length ? `, showing the first ${shown.size}` : "";
   const note =
     text === undefined
-      ? `Elements${where}: ${shown.size} of ${elements.length}.`
-      : shown.size === 0
+      ? `Elements${where}: ${count}${first}.`
+      : candidates.length === 0
         ? `No elements${where} contain "${text}".`
-        : `Elements${where} that contain "${text}": ${shown.size} of ${elements.length}, shown with their ancestors.`;
-  const body = elements.flatMap((element) =>
-    !keep.has(element) ? [] : shown.has(element) ? element.lines : element.lines.slice(0, 1),
+        : `Elements${where} that contain "${text}": ${count}${first}, shown with their ancestors.`;
+  return page(
+    note,
+    elements.flatMap((element) =>
+      !keep.has(element)
+        ? []
+        : shown.has(element)
+          ? element.lines
+          : [cutLine(element.lines[0]!, MAX_ANCESTOR_LINE_BYTES + 3 * element.depth)],
+    ),
   );
-  const headerEnd = header.findLastIndex((line) => line !== "") + 1;
-  return [...header.slice(0, headerEnd), "", note, ...body, ...footer].join("\n");
 };
 
 export const textBytes = (text: string) => Buffer.byteLength(text, "utf8");

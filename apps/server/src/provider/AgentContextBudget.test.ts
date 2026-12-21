@@ -44,6 +44,8 @@ it.effect("agent context matches the committed budget", () =>
     ).toEqual({
       claudeSystemAppendBytes: budget.claudeSystemAppendBytes,
       codexAdditionalContextBytes: budget.codexAdditionalContextBytes,
+      // Listed only while agent computer use is on.
+      computerToolListJsonBytes: budget.computerToolListJsonBytes,
       mcpToolListJsonBytes: budget.mcpToolListJsonBytes,
       mcpToolListWithDynamicWorkflowJsonBytes: budget.mcpToolListWithDynamicWorkflowJsonBytes,
     });
@@ -75,6 +77,9 @@ it.effect("exports every registered model-visible source deterministically", () 
       "codex-additional-context",
       "compaction-summary-prompt",
       "compaction-summary-serialization",
+      "computer-guide",
+      "computer-recovery-steps",
+      "computer-tool-list-json",
       "dynamic-workflow-correction-prompt",
       "dynamic-workflow-deep-research-limits",
       "dynamic-workflow-deep-research-prompts",

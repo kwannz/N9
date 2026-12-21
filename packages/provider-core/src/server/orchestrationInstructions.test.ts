@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  N9_CODE_COMPUTER_TOOL_INSTRUCTIONS,
   N9_CODE_DEVICE_TOOL_INSTRUCTIONS,
   N9_CODE_ORCHESTRATION_INSTRUCTIONS,
   n9AcpPromptWithInstructions,
@@ -13,6 +14,7 @@ describe("N9 device instructions", () => {
   it.each([
     ["device", "## N9 devices"],
     ["browser", "## N9 browser"],
+    ["computer", "## N9 computer use"],
   ] as const)(
     "reach OpenCode and Cursor only when the session holds %s access",
     (tool, heading) => {
@@ -26,16 +28,25 @@ describe("N9 device instructions", () => {
           hasN9Mcp: true,
           hasDeviceTools: tool === "device" && input.granted,
           hasBrowserTools: tool === "browser" && input.granted,
+          hasComputerTools: tool === "computer" && input.granted,
           orchestrationDelivered: input.orchestrationDelivered,
           deviceInstructionsDelivered: tool === "device" && input.delivered,
           browserInstructionsDelivered: tool === "browser" && input.delivered,
+          computerInstructionsDelivered: tool === "computer" && input.delivered,
         });
       const block =
         tool === "device"
           ? N9_CODE_DEVICE_TOOL_INSTRUCTIONS
-          : N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim();
+          : tool === "computer"
+            ? N9_CODE_COMPUTER_TOOL_INSTRUCTIONS
+            : N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim();
       assert.include(
-        n9OrchestrationSystemPrompt(true, tool === "device", tool === "browser"),
+        n9OrchestrationSystemPrompt(
+          true,
+          tool === "device",
+          tool === "browser",
+          tool === "computer",
+        ),
         block,
       );
       assert.notInclude(n9OrchestrationSystemPrompt(true, false, false), heading);
@@ -111,6 +122,14 @@ describe("N9 device instructions", () => {
         "## N9 browser",
       );
     }
+    assert.include(
+      n9AcpPromptWithInstructions({
+        prompt: "Read my note.",
+        state: { ...state, hasComputerTools: true },
+        previousState: state,
+      }),
+      N9_CODE_COMPUTER_TOOL_INSTRUCTIONS,
+    );
     assert.include(withDevices, N9_CODE_DEVICE_TOOL_INSTRUCTIONS);
     assert.equal(
       n9AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),

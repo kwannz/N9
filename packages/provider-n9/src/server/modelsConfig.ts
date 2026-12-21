@@ -4,6 +4,7 @@
 // POSIX 下文件权限恒为 0600/目录 0700，Windows 跳过不支持的 POSIX chmod。
 import { isSecretReference } from "@n9tools/contracts";
 import { DEFAULT_MODEL_PROFILES } from "@n9tools/harness-core/modelProfile";
+import { modelVision } from "@n9tools/provider-core/server/modelVision";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { normalizeCustomModelSlug, readCustomModelEntries } from "@n9tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -44,6 +45,8 @@ export interface N9HarnessModelsConfigModel {
   readonly contextWindow?: number;
   /** 显式声明模型支持推理链，否则 Pi 默认置为 false 并关闭 thinking。 */
   readonly reasoning?: boolean;
+  /** 不写时 Pi 只当文本模型，并把工具返回的图片换成一句说明。 */
+  readonly input?: ReadonlyArray<"text" | "image">;
 }
 
 /**
@@ -144,6 +147,7 @@ export function buildN9HarnessModelsConfig(settings: N9HarnessSettings): N9Harne
       ...(entry.name !== entry.slug ? { name: entry.name } : {}),
       ...(contextWindow === undefined ? {} : { contextWindow }),
       ...(reasoning ? { reasoning: true } : {}),
+      ...(modelVision(entry.slug)?.images === true ? { input: ["text", "image"] as const } : {}),
     };
   });
   return {
