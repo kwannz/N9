@@ -1015,6 +1015,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   `!apps/desktop/prod-resources/${BUNDLED_PI_ARCHIVE}`,
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/prod-resources/computer-use",
+  "!apps/desktop/prod-resources/computer-use/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1123,6 +1125,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: `apps/desktop/prod-resources/${BUNDLED_PI_ARCHIVE}`,
     to: BUNDLED_PI_ARCHIVE,
+  },
+  {
+    from: "apps/desktop/prod-resources/computer-use",
+    to: "computer-use",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2556,6 +2562,42 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
       { cwd: input.repoRoot },
     ),
     { label: "build macOS Apple Speech helper", verbose: input.verbose },
+  );
+});
+
+/** Every platform ships its own provider under `computer-use/`, where the server looks for it. */
+export const stageComputerUse = Effect.fn("stageComputerUse")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const destination = path.join(input.stageResourcesDir, "computer-use");
+  if (input.platform !== "mac") {
+    const script =
+      input.platform === "linux"
+        ? "computer-use-linux/runtime.py"
+        : "computer-use-windows/runtime.ps1";
+    yield* fs.makeDirectory(path.dirname(path.join(destination, script)), { recursive: true });
+    yield* fs.copyFile(path.join(input.repoRoot, "native", script), path.join(destination, script));
+    return;
+  }
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-computer-use.mjs"),
+        "--arch",
+        input.arch,
+        "--output",
+        path.join(destination, "N9 Computer Use.app"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build macOS computer use helper", verbose: input.verbose },
   );
 });
 
@@ -4121,6 +4163,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
   yield* stageAppleSpeech({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageComputerUse({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,
