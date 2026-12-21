@@ -276,6 +276,7 @@ export const executeWithRoomReceiptDetailed = Effect.fn(
 )(function* <A>(input: {
   readonly sql: SqlClient.SqlClient;
   readonly commandId: string | undefined;
+  readonly domain?: "room" | "dispatch";
   readonly scopeId: string;
   readonly action: string;
   readonly requestPayload: unknown;
@@ -290,6 +291,7 @@ export const executeWithRoomReceiptDetailed = Effect.fn(
     const value = yield* input.run;
     return { value, replayed: false, postCommit: input.postCommit?.() };
   }
+  const domain = input.domain ?? "room";
   const requestHash = canonicalJsonDigest(input.requestPayload);
   const existing = yield* input.sql<ReceiptRow>`
     SELECT domain, scope_id, action, request_hash, result_json
@@ -301,7 +303,7 @@ export const executeWithRoomReceiptDetailed = Effect.fn(
   const row = existing[0];
   if (row !== undefined) {
     if (
-      row.domain !== "room" ||
+      row.domain !== domain ||
       row.scope_id !== input.scopeId ||
       row.action !== input.action ||
       row.request_hash !== requestHash
@@ -332,7 +334,7 @@ export const executeWithRoomReceiptDetailed = Effect.fn(
     )
     VALUES (
       ${trimmedCommandId},
-      'room',
+      ${domain},
       ${input.scopeId},
       ${input.action},
       ${requestHash},
@@ -1376,6 +1378,15 @@ const makeRoomMemberService = Effect.gen(function* () {
                         narrowedThreadIds.add(row.thread_id);
                       }
                     }
+                    const dispatchRows = yield* sql<{ readonly thread_id: string }>`
+                      SELECT thread_id FROM room_dispatch_attempts
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${input.instanceId}
+                        AND thread_id IS NOT NULL
+                        AND live = 1
+                        AND phase IN ('placing','running','rest','review_pending')
+                    `.pipe(Effect.orElseSucceed(() => []));
+                    for (const row of dispatchRows) narrowedThreadIds.add(row.thread_id);
                   }
                   if (narrowedThreadIds.size > 0) {
                     const fences = yield* captureMemberThreadFences(
@@ -1727,6 +1738,15 @@ const makeRoomMemberService = Effect.gen(function* () {
                       narrowedIds.push(row.thread_id);
                     }
                   }
+                  const dispatchThreads = yield* sql<{ readonly thread_id: string }>`
+                    SELECT thread_id FROM room_dispatch_attempts
+                    WHERE room_id = ${input.roomId}
+                      AND instance_id = ${input.instanceId}
+                      AND thread_id IS NOT NULL
+                      AND live = 1
+                      AND phase IN ('placing','running','rest','review_pending')
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  for (const row of dispatchThreads) narrowedIds.push(row.thread_id);
                   const roomStateRows = yield* sql<{
                     readonly epoch: number;
                     readonly route_generation: number;
@@ -1892,7 +1912,20 @@ const makeRoomMemberService = Effect.gen(function* () {
                   FROM room_instance_threads
                   WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
                 `.pipe(Effect.mapError(mapSqlError));
-                threadsToStop = ownedThreads.map((t) => t.thread_id);
+                const dispatchAttempts = yield* sql<{
+                  readonly thread_id: string;
+                  readonly dispatch_id: string;
+                }>`
+                  SELECT thread_id, dispatch_id FROM room_dispatch_attempts
+                  WHERE room_id = ${input.roomId}
+                    AND instance_id = ${input.instanceId}
+                    AND thread_id IS NOT NULL
+                    AND live = 1
+                `.pipe(Effect.orElseSucceed(() => []));
+                threadsToStop = [
+                  ...ownedThreads.map((t) => t.thread_id),
+                  ...dispatchAttempts.map((attempt) => attempt.thread_id),
+                ];
 
                 yield* sql`
                   UPDATE room_instance_threads
@@ -1911,6 +1944,13 @@ const makeRoomMemberService = Effect.gen(function* () {
                   yield* sql`
                     DELETE FROM room_timeline_run_owners
                     WHERE room_id = ${input.roomId} AND thread_id = ${t.thread_id}
+                  `.pipe(Effect.mapError(mapSqlError));
+                }
+                for (const attempt of dispatchAttempts) {
+                  yield* sql`
+                    INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                      thread_id, room_id, instance_id, deleted_at
+                    ) VALUES (${attempt.thread_id}, ${input.roomId}, ${input.instanceId}, ${now})
                   `.pipe(Effect.mapError(mapSqlError));
                 }
 

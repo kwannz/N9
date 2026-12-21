@@ -66,6 +66,7 @@ import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@n9tools/shared/htmlRender";
+import { DISPATCH_INPUT_TOOL } from "@n9tools/contracts";
 import {
   compactN9McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
@@ -84,6 +85,8 @@ import * as RoomHandlers from "./toolkits/rooms/handlers.ts";
 import { RoomToolkit } from "./toolkits/rooms/tools.ts";
 import * as ContextHubHandlers from "./toolkits/contextHub/handlers.ts";
 import { ContextHubToolkit } from "./toolkits/contextHub/tools.ts";
+import * as DispatchHandlers from "./toolkits/dispatch/handlers.ts";
+import { DispatchToolkit } from "./toolkits/dispatch/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -1534,7 +1537,8 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const toolName = options.tool.name;
       // html_render tracks its own path/hash recovery with publish cleanup in HtmlRender.
-      if (toolName === HTML_RENDER_TOOL_NAME) {
+      // ctx_read_input returns private worker input; never persist it in the recovery cache.
+      if (toolName === HTML_RENDER_TOOL_NAME || toolName === DISPATCH_INPUT_TOOL) {
         return server.addTool(options);
       }
       return server.addTool({
@@ -1772,6 +1776,7 @@ export const layerContextHubToolkit = toolkitRegistration(
   ContextHubToolkit,
   ContextHubHandlers.layer,
 );
+const layerDispatchToolkit = toolkitRegistration(DispatchToolkit, DispatchHandlers.layer);
 
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
@@ -1882,6 +1887,7 @@ export const layerTools = Layer.mergeAll(
   layerRoomToolkit,
   layerDynamicWorkflowToolkit,
   layerContextHubToolkit,
+  layerDispatchToolkit,
 );
 
 const enabledWhenFallbackClient = {

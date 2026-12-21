@@ -1,0 +1,219 @@
+// 职责：dispatch MCP toolkit 回归：ctx_read_input 绑定调用线程/attempt/allowMcp/allowedTools，marker 输出与工具成功回执。
+import { assert, describe, it } from "@effect/vitest";
+import {
+  CommandId,
+  DISPATCH_TOOL_NAMES,
+  DispatchBindingId,
+  DispatchTaskId,
+  ProviderInstanceId,
+  RoomId,
+  ThreadId,
+  type EnvironmentId,
+  type ProjectId,
+} from "@n9tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { McpSchema, McpServer } from "effect/ai";
+
+import * as DispatchEffects from "../../../dispatch/DispatchEffects.ts";
+import * as DispatchService from "../../../dispatch/DispatchService.ts";
+import { contentDigest, inputPointer, inputScope } from "../../../dispatch/inputPolicy.ts";
+import { dispatchThreadId } from "../../../dispatch/dispatchStreams.ts";
+import {
+  makeControl,
+  makeDispatchTestLayer,
+  provideTestCaller,
+  seedDispatchRoom,
+} from "../../../dispatch/testHarness.ts";
+import * as EffectOutbox from "../../../orchestration-v2/EffectOutbox.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { DispatchToolkit } from "./tools.ts";
+import * as DispatchHandlers from "./handlers.ts";
+
+const ROOM = RoomId.make("room-1");
+const PROJECT = "proj-1" as ProjectId;
+const BINDING = DispatchBindingId.make("b1");
+const TASK = DispatchTaskId.make("A");
+const DISPATCH = "att-handler";
+
+const client = McpSchema.McpServerClient.of({
+  clientId: 1,
+  clientCapabilities: {},
+  clientInfo: { name: "dispatch-test", version: "1.0.0" },
+  protocolVersion: "2025-06-18",
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "dispatch-test", version: "1.0.0" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+const invocationFor = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
+  environmentId: "environment:dispatch-test" as EnvironmentId,
+  requestNamespace: "provider-session:dispatch-test",
+  thread: {
+    threadId,
+    providerSessionId: "provider-session:dispatch-test",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 1,
+  roomMember: true,
+});
+
+interface ToolResultView {
+  readonly isError?: boolean;
+  readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+  readonly structuredContent?: Record<string, unknown>;
+}
+
+const callTool = (name: string, args: Record<string, unknown>, threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    return (yield* server
+      .callTool({ name, arguments: args })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocationFor(threadId)),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      )) as ToolResultView;
+  });
+
+const resultText = (view: ToolResultView) =>
+  view.content?.map((part) => part.text ?? "").join("") ?? "";
+
+const setAccess = (
+  control: ReturnType<typeof makeControl>,
+  patch: { readonly allowMcp?: boolean; readonly allowedTools?: ReadonlyArray<string> | null },
+) => {
+  const current = control.access;
+  if (current.kind !== "active_room_member") throw new Error("expected active room access");
+  control.access = { ...current, ...patch };
+};
+
+const makeLayer = (control: ReturnType<typeof makeControl>) => {
+  const { layer: dispatchLayer } = makeDispatchTestLayer(control);
+  return McpHttpServer.toolkitRegistration(DispatchToolkit, DispatchHandlers.layer).pipe(
+    Layer.provideMerge(Layer.mergeAll(McpHttpServer.layerInProcessMcpServer, dispatchLayer)),
+  );
+};
+
+describe("dispatch MCP toolkit", () => {
+  it("registers exactly the dispatch worker tools", () => {
+    assert.deepEqual(Object.keys(DispatchToolkit.tools).sort(), [...DISPATCH_TOOL_NAMES].sort());
+  });
+
+  it.effect("binds ctx_read_input to the calling worker thread and enforces room MCP flags", () => {
+    const control = makeControl();
+    const layerTest = makeLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const text = "hello private world";
+      const scope = inputScope({ roomId: ROOM, bindingId: BINDING }, "owner");
+      const pointer = inputPointer(scope, TASK, contentDigest(text), true);
+      const node = {
+        task: TASK,
+        parent: null,
+        dependencies: [],
+        inputs: [{ pointer, digest: contentDigest(text), required: true }],
+        rules: [{ key: "tests", kind: "check" as const, issuer: "ci" }],
+        reviewer: "owner" as const,
+        merge: null,
+      };
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+      );
+      yield* provideTestCaller(
+        service.inputAdmin({
+          commandId: CommandId.make("cmd-tool-grant"),
+          roomId: ROOM,
+          bindingId: BINDING,
+          expectedVersion: 1,
+          operation: {
+            kind: "grant",
+            task: TASK,
+            reader: dispatchThreadId(DISPATCH),
+            required: true,
+            content: text,
+          },
+        }),
+      );
+      yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+          dispatchId: DISPATCH as never,
+        }),
+      );
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isSome(claimed) && claimed.value.request.type === "dispatch.place") {
+        yield* effects.place(claimed.value.request, {
+          willRetry: true,
+          effectId: claimed.value.id,
+        });
+        yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      }
+      const workerThreadId = ThreadId.make(dispatchThreadId(DISPATCH));
+
+      const read = yield* callTool("ctx_read_input", { pointer }, workerThreadId);
+      assert.isFalse(read.isError === true);
+      assert.equal(read.structuredContent?.n9_private_input_v1, true);
+      assert.equal(read.structuredContent?.untrusted_data, text);
+      assert.isNull(read.structuredContent?.next_offset);
+
+      const wrongThread = yield* callTool(
+        "ctx_read_input",
+        { pointer },
+        ThreadId.make("some-other-thread"),
+      );
+      assert.isTrue(wrongThread.isError === true);
+      assert.include(resultText(wrongThread), "unknown_dispatch");
+
+      setAccess(control, { allowMcp: false });
+      const mcpDenied = yield* callTool("ctx_read_input", { pointer }, workerThreadId);
+      assert.isTrue(mcpDenied.isError === true);
+      assert.isTrue(
+        resultText(mcpDenied).includes("input_mcp_denied") ||
+          resultText(mcpDenied).includes("capability_denied"),
+      );
+
+      setAccess(control, { allowMcp: true, allowedTools: ["ctx_get"] });
+      const toolsDenied = yield* callTool("ctx_read_input", { pointer }, workerThreadId);
+      assert.isTrue(toolsDenied.isError === true);
+      assert.isTrue(
+        resultText(toolsDenied).includes("input_mcp_denied") ||
+          resultText(toolsDenied).includes("capability_denied"),
+      );
+
+      setAccess(control, { allowMcp: true, allowedTools: null });
+      const progress = yield* callTool(
+        "dispatch_progress",
+        { body: "still working" },
+        workerThreadId,
+      );
+      assert.isFalse(progress.isError === true);
+      assert.equal(progress.structuredContent?.accepted, true);
+
+      const asked = yield* callTool("dispatch_ask", { question: "need-guidance" }, workerThreadId);
+      assert.isFalse(asked.isError === true);
+      assert.equal(asked.structuredContent?.accepted, true);
+      const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+      const questions = shown.bindings[0]!.binding.tasks[0]!.current!.questions;
+      assert.equal(questions.length, 1);
+      assert.equal(questions[0]!.question, "need-guidance");
+    }).pipe(Effect.provide(layerTest));
+  });
+});

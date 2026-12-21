@@ -5481,6 +5481,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const roomRows = yield* sql<{ readonly thread_id: string }>`
             SELECT thread_id FROM room_instance_threads WHERE room_id = ${roomId}
           `.pipe(Effect.orElseSucceed(() => []));
+          const dispatchRows = yield* sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_dispatch_attempts
+            WHERE room_id = ${roomId} AND thread_id IS NOT NULL AND live = 1
+          `.pipe(Effect.orElseSucceed(() => []));
           const roomStateRows = yield* sql<{
             readonly epoch: number;
             readonly route_generation: number;
@@ -5492,6 +5496,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             roomStateRows[0]?.route_generation ?? loaded.room.routeGeneration ?? 0;
           fences = yield* captureRoomThreadFences(roomId, epoch, routeGeneration, [
             ...roomRows.map((row) => row.thread_id),
+            ...dispatchRows.map((row) => row.thread_id),
             ...cancelledRounds.affectedThreadIds,
           ]);
           yield* persistRoomStopFences(fences, now, reason);
@@ -5559,11 +5564,23 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           FROM room_instance_threads
           WHERE room_id = ${roomId}
         `.pipe(Effect.mapError(toRoomError("read room threads before delete")));
+        const dispatchThreads = yield* sql<{
+          readonly thread_id: string;
+          readonly instance_id: string | null;
+          readonly dispatch_id: string;
+        }>`
+          SELECT thread_id, instance_id, dispatch_id
+          FROM room_dispatch_attempts
+          WHERE room_id = ${roomId} AND thread_id IS NOT NULL AND live = 1
+        `.pipe(Effect.orElseSucceed(() => []));
         const fences = yield* captureRoomThreadFences(
           roomId,
           loaded.state.epoch,
           loaded.room.routeGeneration ?? 0,
-          boundThreads.map((row) => row.thread_id),
+          [
+            ...boundThreads.map((row) => row.thread_id),
+            ...dispatchThreads.map((row) => row.thread_id),
+          ],
         );
         yield* sql
           .withTransaction(
@@ -5575,13 +5592,35 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   ) VALUES (${row.thread_id}, ${roomId}, ${row.instance_id}, ${now})
                 `;
               }
+              for (const row of dispatchThreads) {
+                yield* sql`
+                  INSERT OR REPLACE INTO room_deleted_tombstoned_threads (
+                    thread_id, room_id, instance_id, deleted_at
+                  ) VALUES (
+                    ${row.thread_id}, ${roomId},
+                    ${row.instance_id ?? `rmi:dispatch:${row.dispatch_id}`}, ${now}
+                  )
+                `;
+              }
               yield* cancelRoomRoundsInTransaction(sql, {
                 roomId,
                 stopReason: "room_deleted",
                 nowIso: now,
               });
               yield* persistRoomStopFences(fences, now, "Room deleted");
+              yield* sql`
+                DELETE FROM room_dispatch_evidence
+                WHERE binding_id IN (
+                  SELECT binding_id FROM room_dispatch_bindings WHERE room_id = ${roomId}
+                )
+              `.pipe(Effect.orElseSucceed(() => undefined));
               for (const table of [
+                "room_dispatch_receipts",
+                "room_dispatch_stream_cursors",
+                "room_dispatch_facts",
+                "room_dispatch_inputs",
+                "room_dispatch_attempts",
+                "room_dispatch_bindings",
                 "room_round_turns",
                 "room_rounds",
                 "room_timeline_run_owners",

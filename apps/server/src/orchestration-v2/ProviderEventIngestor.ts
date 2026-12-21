@@ -43,6 +43,7 @@ import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailureTurnItem } from "@n9tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { redactMessage, redactTurnItem } from "../dispatch/inputRedaction.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -729,7 +730,7 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "message.updated",
                   threadId: input.event.message.threadId,
-                  payload: input.event.message,
+                  payload: redactMessage(input.event.message),
                   runId: input.event.message.runId,
                   nodeId: input.event.message.nodeId,
                 }),
@@ -739,8 +740,10 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
-                  payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(input.event.turnItem),
+                  payload: redactTurnItem(
+                    boundFileChangeForStorage(
+                      stripUnservedToolOutputImageBytes(input.event.turnItem),
+                    ),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,

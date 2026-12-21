@@ -10,6 +10,26 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  DISPATCH_WS_METHODS,
+  DispatchAcceptInput,
+  DispatchAnswerInput,
+  DispatchBindInput,
+  DispatchCancelInput,
+  DispatchCloseInput,
+  DispatchError,
+  DispatchFollowUpInput,
+  DispatchInputAdminInput,
+  DispatchInputsInput,
+  DispatchInputsResult,
+  DispatchLaunchInput,
+  DispatchMergeInput,
+  DispatchReceiptsInput,
+  DispatchReceiptsResult,
+  DispatchShowInput,
+  DispatchShowResult,
+  DispatchStopInput,
+} from "./dispatch.ts";
+import {
   BotId,
   RoomAcceptPendingInput,
   RoomAddMemberInput,
@@ -909,6 +929,7 @@ export const WS_METHODS = {
   issuesLinkedThreads: "issues.linkedThreads",
 
   ...BOT_TEMPLATE_WS_METHODS,
+  ...DISPATCH_WS_METHODS,
 
   roomsListBots: "rooms.listBots",
   roomsCreateBot: "rooms.createBot",
@@ -1977,6 +1998,84 @@ const WsBotTemplatesExportDirectoryRpc = Rpc.make(WS_METHODS.botTemplatesExportD
   payload: BotTemplateExportDirectoryInput,
   success: BotTemplateExportDirectoryResult,
   error: BotTemplateError,
+});
+
+const WsDispatchBindRpc = Rpc.make(WS_METHODS.dispatchBind, {
+  payload: DispatchBindInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchLaunchRpc = Rpc.make(WS_METHODS.dispatchLaunch, {
+  payload: DispatchLaunchInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchFollowUpRpc = Rpc.make(WS_METHODS.dispatchFollowUp, {
+  payload: DispatchFollowUpInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchShowRpc = Rpc.make(WS_METHODS.dispatchShow, {
+  payload: DispatchShowInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchCancelRpc = Rpc.make(WS_METHODS.dispatchCancel, {
+  payload: DispatchCancelInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchAnswerRpc = Rpc.make(WS_METHODS.dispatchAnswer, {
+  payload: DispatchAnswerInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchAcceptRpc = Rpc.make(WS_METHODS.dispatchAccept, {
+  payload: DispatchAcceptInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchMergeRpc = Rpc.make(WS_METHODS.dispatchMerge, {
+  payload: DispatchMergeInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchCloseRpc = Rpc.make(WS_METHODS.dispatchClose, {
+  payload: DispatchCloseInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchStopRpc = Rpc.make(WS_METHODS.dispatchStop, {
+  payload: DispatchStopInput,
+  success: DispatchShowResult,
+  error: DispatchError,
+});
+
+const WsDispatchInputsRpc = Rpc.make(WS_METHODS.dispatchInputs, {
+  payload: DispatchInputsInput,
+  success: DispatchInputsResult,
+  error: DispatchError,
+});
+
+const WsDispatchInputAdminRpc = Rpc.make(WS_METHODS.dispatchInputAdmin, {
+  payload: DispatchInputAdminInput,
+  success: DispatchInputsResult,
+  error: DispatchError,
+});
+
+const WsDispatchReceiptsRpc = Rpc.make(WS_METHODS.dispatchReceipts, {
+  payload: DispatchReceiptsInput,
+  success: DispatchReceiptsResult,
+  error: DispatchError,
 });
 
 const WsRoomsListBotsRpc = Rpc.make(WS_METHODS.roomsListBots, {
@@ -3514,6 +3613,19 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsBotTemplatesRestoreRpc,
   WsBotTemplatesImportDirectoryRpc,
   WsBotTemplatesExportDirectoryRpc,
+  WsDispatchBindRpc,
+  WsDispatchLaunchRpc,
+  WsDispatchFollowUpRpc,
+  WsDispatchShowRpc,
+  WsDispatchCancelRpc,
+  WsDispatchAnswerRpc,
+  WsDispatchAcceptRpc,
+  WsDispatchMergeRpc,
+  WsDispatchCloseRpc,
+  WsDispatchStopRpc,
+  WsDispatchInputsRpc,
+  WsDispatchInputAdminRpc,
+  WsDispatchReceiptsRpc,
   WsRoomsListBotsRpc,
   WsRoomsCreateBotRpc,
   WsRoomsUpdateBotRpc,

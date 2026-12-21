@@ -1,0 +1,332 @@
+// 职责：启动进程丢失与在线巡检恢复：四类死亡证据派生、attempt 租约 CAS、清理效果入队。
+// 边界：同一个 SQL 事务内完成 outbox reconcile 与 attempt CAS/cleanup 入队；不读取 Orca structured registry。
+import {
+  DispatchAttemptId,
+  DispatchError,
+  ThreadId,
+  type DispatchDeathEvidence,
+  type DispatchLease,
+  type ProjectId,
+} from "@n9tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as Store from "./DispatchStore.ts";
+import { deriveDeathEvidence } from "./deathEvidence.ts";
+import {
+  attemptLane,
+  dispatchCleanupEffectId,
+  dispatchAttemptEffectId,
+  dispatchBootId,
+  pendingDispatchEffect,
+  type DispatchPendingEffect,
+} from "./dispatchStreams.ts";
+import { toDispatchError } from "./DispatchService.ts";
+
+interface RecoveryPlan {
+  readonly evidence: DispatchDeathEvidence;
+  readonly nextPhase: "failed" | "canceled" | "review_pending";
+  readonly placementStatus: "pending" | "placed" | "failed";
+  readonly cleanup: boolean;
+  readonly reason: string;
+}
+
+export interface DispatchRecoverySummary {
+  readonly requeued: number;
+  readonly cancelled: number;
+}
+
+export interface DispatchRecoveryServiceShape {
+  readonly reconcileAfterProcessLoss: Effect.Effect<DispatchRecoverySummary, DispatchError>;
+  readonly reconcileActiveAttempts: Effect.Effect<void, DispatchError>;
+}
+
+export class DispatchRecoveryService extends Context.Service<
+  DispatchRecoveryService,
+  DispatchRecoveryServiceShape
+>()("n9/dispatch/DispatchRecoveryService") {}
+
+const ACTIVE_RUN_STATUSES: readonly string[] = ["preparing", "starting", "running", "waiting"];
+const ACTIVE_PHASES: readonly string[] = [
+  "placing",
+  "running",
+  "rest",
+  "cancel_requested",
+  "stop_unknown",
+  "lost",
+];
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+
+  const loadThreadSignals = Effect.fn("DispatchRecoveryService.loadThreadSignals")(function* (
+    threadId: ThreadId,
+  ) {
+    const tombstoned = yield* Store.isThreadTombstoned(sql, threadId).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+    const projection = yield* threads
+      .getThreadProjection(threadId)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (projection === undefined) {
+      return {
+        threadMissing: true,
+        threadDeleted: false,
+        threadTombstoned: tombstoned,
+        threadActiveRun: false,
+        threadRunsTerminal: false,
+      };
+    }
+    const activeRun = projection.runs.some((run) => ACTIVE_RUN_STATUSES.includes(run.status));
+    const activeTurn = projection.providerTurns.some(
+      (turn) => turn.status === "pending" || turn.status === "running",
+    );
+    return {
+      threadMissing: false,
+      threadDeleted: projection.thread.deletedAt !== null,
+      threadTombstoned: tombstoned,
+      threadActiveRun: activeRun || activeTurn,
+      threadRunsTerminal: !activeRun && !activeTurn,
+    };
+  });
+
+  const stopSettledFor = (threadId: ThreadId) =>
+    sql<{ readonly status: string }>`
+      SELECT status FROM orchestration_v2_effect_outbox
+      WHERE effect_type = 'thread.stop' AND thread_id = ${threadId}
+      ORDER BY created_at DESC, effect_id DESC
+      LIMIT 1
+    `.pipe(
+      Effect.orElseSucceed(() => []),
+      Effect.map((rows) => rows[0]?.status === "succeeded"),
+    );
+
+  const planFor = Effect.fn("DispatchRecoveryService.planFor")(function* (
+    row: Store.AttemptRow,
+    mode: "process-loss" | "online",
+    nowMs: number,
+  ) {
+    if (!ACTIVE_PHASES.includes(row.phase)) return undefined;
+    const threadId = row.thread_id === null ? null : ThreadId.make(row.thread_id);
+    const signals =
+      threadId === null
+        ? {
+            threadMissing: true,
+            threadDeleted: false,
+            threadTombstoned: false,
+            threadActiveRun: false,
+            threadRunsTerminal: false,
+          }
+        : yield* loadThreadSignals(threadId);
+    if (row.phase === "placing") {
+      if (mode === "online") {
+        const effect = yield* outbox
+          .get(dispatchAttemptEffectId(row.dispatch_id, row.epoch))
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const status = Option.getOrUndefined(effect)?.status;
+        if (status !== "cancelled" && status !== "failed") return undefined;
+      }
+      const evidence = deriveDeathEvidence({
+        attempt: { lease: { epoch: row.epoch } as unknown as DispatchLease },
+        now: nowMs,
+        placeCancelled: true,
+        detail: mode,
+      });
+      if (evidence === undefined) return undefined;
+      return {
+        evidence,
+        nextPhase: "failed" as const,
+        placementStatus: "failed" as const,
+        cleanup: true,
+        reason: mode,
+      };
+    }
+    if (row.phase === "running" || row.phase === "rest" || row.phase === "lost") {
+      const evidence = deriveDeathEvidence({
+        attempt: { lease: { epoch: row.epoch } as unknown as DispatchLease },
+        now: nowMs,
+        ...signals,
+        placeCancelled: false,
+        detail: mode,
+      });
+      if (evidence === undefined) return undefined;
+      return {
+        evidence,
+        nextPhase: "failed" as const,
+        placementStatus: row.placement_status as "pending" | "placed" | "failed",
+        cleanup: true,
+        reason: mode,
+      };
+    }
+    if (row.phase === "cancel_requested" || row.phase === "stop_unknown") {
+      const stopSettled = threadId === null ? false : yield* stopSettledFor(threadId);
+      const evidence = deriveDeathEvidence({
+        attempt: { lease: { epoch: row.epoch } as unknown as DispatchLease },
+        now: nowMs,
+        ...signals,
+        stopSettled,
+        placeCancelled: false,
+        detail: mode,
+      });
+      if (evidence === undefined) return undefined;
+      return {
+        evidence,
+        nextPhase: "canceled" as const,
+        placementStatus: row.placement_status as "pending" | "placed" | "failed",
+        cleanup: false,
+        reason: mode,
+      };
+    }
+    return undefined;
+  });
+
+  const recoverRow = Effect.fn("DispatchRecoveryService.recoverRow")(function* (
+    row: Store.AttemptRow,
+    plan: RecoveryPlan,
+    nowIso: string,
+  ) {
+    const cas = yield* Store.casAttemptRow(sql, {
+      dispatchId: row.dispatch_id,
+      epoch: row.epoch,
+      leaseOwner: row.lease_owner ?? "",
+      leaseEpoch: row.lease_epoch,
+      phase: row.phase,
+      nextPhase: plan.nextPhase,
+      placementStatus: plan.placementStatus,
+      deathEvidence: plan.evidence,
+      nowIso,
+    });
+    if (cas.length !== 1) return undefined;
+    const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (bindingRow !== undefined) {
+      const state = yield* Store.decodeBindingState(bindingRow).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (state !== undefined) {
+        const task = state.binding.tasks.find(
+          (candidate) => candidate.current?.lease.dispatchId === row.dispatch_id,
+        );
+        const current = task?.current;
+        if (task !== undefined && current !== undefined && current.lease.epoch === row.epoch) {
+          const updatedTask = {
+            ...task,
+            phase: plan.nextPhase,
+            current: {
+              ...current,
+              exited: true,
+              placementStatus: plan.placementStatus,
+              deathEvidence: plan.evidence,
+            },
+          };
+          const nextState: Store.PersistedBindingState = {
+            binding: {
+              ...state.binding,
+              version: state.binding.version + 1,
+              tasks: state.binding.tasks.map((candidate) =>
+                candidate.node.task === task.node.task ? updatedTask : candidate,
+              ),
+            },
+            stops: state.stops,
+          };
+          yield* Store.saveBindingState(sql, bindingRow, nextState, nowIso);
+          if (plan.cleanup) {
+            const request: Extract<
+              EffectOutbox.OrchestrationEffectRequestV2,
+              { readonly type: "dispatch.cleanup" }
+            > = {
+              type: "dispatch.cleanup",
+              dispatchId: row.dispatch_id as DispatchAttemptId,
+              epoch: row.epoch,
+              reason: plan.reason,
+              placement: {
+                projectId: current.lease.placement.projectId as ProjectId,
+                ...(row.thread_id === null ? {} : { threadId: ThreadId.make(row.thread_id) }),
+                ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),
+                baseRef: current.lease.placement.baseRef,
+              },
+            };
+            return pendingDispatchEffect(
+              dispatchCleanupEffectId(row.dispatch_id, row.epoch),
+              attemptLane(row.dispatch_id),
+              request,
+            );
+          }
+        }
+      }
+    }
+    return undefined;
+  });
+
+  return DispatchRecoveryService.of({
+    reconcileAfterProcessLoss: Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const nowMs = DateTime.toEpochMillis(now);
+      const rows = yield* Store.listProcessLostAttemptRows(sql, dispatchBootId);
+      const plans: Array<{ readonly row: Store.AttemptRow; readonly plan: RecoveryPlan }> = [];
+      for (const row of rows) {
+        const plan = yield* planFor(row, "process-loss", nowMs);
+        if (plan !== undefined) plans.push({ row, plan });
+      }
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const outboxResult = yield* outbox.reconcileAfterProcessLoss;
+          const effects: DispatchPendingEffect[] = [];
+          for (const entry of plans) {
+            const effect = yield* recoverRow(entry.row, entry.plan, nowIso);
+            if (effect !== undefined) effects.push(effect);
+          }
+          if (effects.length > 0) yield* eventSink.writeWithEffects({ events: [], effects });
+          return { requeued: outboxResult.requeued, cancelled: outboxResult.cancelled };
+        }),
+      );
+    }).pipe(
+      Effect.catchDefect((defect) => Effect.fail(toDispatchError(defect))),
+      Effect.mapError(toDispatchError),
+    ),
+    reconcileActiveAttempts: Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const nowMs = DateTime.toEpochMillis(now);
+      const rows = yield* Store.listActiveAttemptRows(sql, 32);
+      for (const row of rows) {
+        const plan = yield* planFor(row, "online", nowMs);
+        if (plan === undefined) continue;
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const effect = yield* recoverRow(row, plan, nowIso);
+              if (effect !== undefined) {
+                yield* eventSink.writeWithEffects({ events: [], effects: [effect] });
+              }
+            }),
+          )
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Dispatch online recovery failed", {
+                dispatchId: row.dispatch_id,
+                error,
+              }).pipe(Effect.asVoid),
+            ),
+          );
+      }
+    }).pipe(
+      Effect.catchDefect((defect) => Effect.fail(toDispatchError(defect))),
+      Effect.mapError(toDispatchError),
+    ),
+  });
+});
+
+export const layer = Layer.effect(DispatchRecoveryService, make);

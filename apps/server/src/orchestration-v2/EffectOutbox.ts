@@ -5,11 +5,15 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  DispatchAttemptId,
+  DispatchBindingId,
+  DispatchTaskId,
   MessageId,
   ModelSelection,
   NodeId,
   NonNegativeInt,
   OrchestrationV2ProviderThread,
+  ProjectId,
   ProviderSessionId,
   RunAttemptId,
   ProviderApprovalDecision,
@@ -149,6 +153,46 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     reason: Schema.optional(Schema.String),
   }),
   Schema.Struct({
+    type: Schema.Literal("dispatch.place"),
+    bindingId: DispatchBindingId,
+    taskId: DispatchTaskId,
+    dispatchId: DispatchAttemptId,
+    epoch: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.forward"),
+    dispatchId: DispatchAttemptId,
+    epoch: Schema.Int.check(Schema.isGreaterThan(0)),
+    question: Schema.String,
+    answer: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.publish"),
+    factEvent: Schema.String,
+    target: Schema.Literals(["timeline", "hub"]),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.notice"),
+    dispatchId: DispatchAttemptId,
+    epoch: Schema.Int.check(Schema.isGreaterThan(0)),
+    subject: Schema.Literals(["question", "report", "deadline"]),
+    ref: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.cleanup"),
+    dispatchId: DispatchAttemptId,
+    epoch: Schema.Int.check(Schema.isGreaterThan(0)),
+    reason: Schema.String,
+    placement: Schema.optional(
+      Schema.Struct({
+        projectId: ProjectId,
+        threadId: Schema.optional(ThreadId),
+        worktreePath: Schema.optional(Schema.String),
+        baseRef: Schema.optional(Schema.String),
+      }),
+    ),
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread.stop"),
     runId: Schema.optional(RunId),
     executedRunId: Schema.optional(RunId),
@@ -179,6 +223,10 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-title.generate",
   "delegated-tasks.stop",
   "thread.stop",
+  "dispatch.forward",
+  "dispatch.publish",
+  "dispatch.notice",
+  "dispatch.cleanup",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -189,6 +237,7 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-turn.steer",
   "provider-turn.restart",
   "runtime-request.respond",
+  "dispatch.place",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const OrchestrationEffectStatusV2 = Schema.Literals([

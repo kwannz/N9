@@ -42,6 +42,17 @@ const N9_ROOM_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [`${N9_ROOM_TOOL_PRE
 
 const isN9RoomToolName = (toolName: string): boolean => toolName.startsWith(N9_ROOM_TOOL_PREFIX);
 
+const N9_DISPATCH_TOOL_PREFIXES: ReadonlyArray<string> = ["mcp__n9-code__dispatch_", "dispatch_"];
+const N9_DISPATCH_READ_ONLY_TOOL_NAMES: ReadonlyArray<string> = [
+  "mcp__n9-code__ctx_read_input",
+  "ctx_read_input",
+];
+const isN9DispatchReadOnlyToolName = (toolName: string): boolean =>
+  N9_DISPATCH_READ_ONLY_TOOL_NAMES.includes(toolName);
+const isN9DispatchToolName = (toolName: string): boolean =>
+  isN9DispatchReadOnlyToolName(toolName) ||
+  N9_DISPATCH_TOOL_PREFIXES.some((prefix) => toolName.startsWith(prefix));
+
 export const DEFAULT_FILE_CHANGE_TOOL_NAMES: ReadonlyArray<string> = ["edit", "write"];
 
 const DEFAULT_COMMAND_TOOL_NAMES: ReadonlyArray<string> = [
@@ -107,7 +118,8 @@ export function permissionToolKind(
 ): PermissionToolKind {
   if (
     includesName(input?.readOnlyToolNames, DEFAULT_READ_ONLY_TOOL_NAMES, toolName) ||
-    N9_ROOM_READ_ONLY_TOOL_NAMES.includes(toolName)
+    N9_ROOM_READ_ONLY_TOOL_NAMES.includes(toolName) ||
+    isN9DispatchReadOnlyToolName(toolName)
   ) {
     return "read-only";
   }
@@ -278,6 +290,7 @@ function assess(input: PermissionEvaluationInput): PermissionEvaluation {
       // Room coordination (ask/tell/post) is a bot's normal work at the edit level.
       return kind === "file-change" ||
         isN9RoomToolName(input.toolName) ||
+        isN9DispatchToolName(input.toolName) ||
         (kind === "command" && isReadOnlyCommandInput(input.input))
         ? decide("allow", "mode", base)
         : decide("ask", "mode", base);

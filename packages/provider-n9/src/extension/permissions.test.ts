@@ -127,6 +127,38 @@ describe("permission binding replay", () => {
     expect(harness.confirmCalls[0]!.detail).toContain("Protected path approval #1");
   });
 
+  it("allows dispatch worker tools in auto-accept-edits and reads private inputs without approval", async () => {
+    const harness = makeHarness();
+    registerN9HarnessPermissions(harness.pi, {
+      env: baseEnv("approval-required"),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+
+    expect(
+      await harness.invoke("tool_call", {
+        toolName: "mcp__n9-code__ctx_read_input",
+        input: { pointer: "ctx://input_abc" },
+      }),
+    ).toBeUndefined();
+
+    const auto = makeHarness();
+    registerN9HarnessPermissions(auto.pi, {
+      env: baseEnv("auto-accept-edits"),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+    for (const toolName of [
+      "mcp__n9-code__dispatch_report",
+      "mcp__n9-code__dispatch_ask",
+      "mcp__n9-code__dispatch_progress",
+    ]) {
+      expect(await auto.invoke("tool_call", { toolName, input: { body: "ok" } })).toBeUndefined();
+    }
+    expect(auto.confirmCalls).toHaveLength(0);
+    expect(harness.confirmCalls).toHaveLength(0);
+  });
+
   it("auto-accept-edits approves workspace edits but asks for protected paths", async () => {
     const harness = makeHarness();
     registerN9HarnessPermissions(harness.pi, {

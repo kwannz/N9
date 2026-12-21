@@ -59,6 +59,22 @@ interface DeletedTombstoneRow {
   readonly instance_id: string;
 }
 
+interface DispatchThreadRow {
+  readonly room_id: string;
+  readonly instance_id: string | null;
+  readonly dispatch_id: string;
+  readonly project_id: string | null;
+  readonly route_generation: number;
+  readonly runtime_mode_ceiling: string;
+  readonly archived_at: string | null;
+  readonly orchestration_json: string;
+  readonly member_status: string | null;
+  readonly baseline_json: string | null;
+  readonly overrides_json: string | null;
+  readonly folder_access_json: string | null;
+  readonly capabilities_json: string | null;
+}
+
 interface RoomFolderRow {
   readonly project_id: string;
   readonly access: string;
@@ -126,7 +142,137 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           instanceId: RoomMemberInstanceId.make(deleted.instance_id),
         } as const;
       }
-      return { kind: "unmanaged" } as const;
+      const dispatchRows = yield* sql<DispatchThreadRow>`
+        SELECT
+          a.room_id,
+          a.instance_id,
+          a.dispatch_id,
+          a.project_id,
+          a.route_generation,
+          r.runtime_mode_ceiling,
+          r.archived_at,
+          r.orchestration_json,
+          rmi.status AS member_status,
+          rmi.baseline_json,
+          rmi.overrides_json,
+          rmi.folder_access_json,
+          rmi.capabilities_json
+        FROM room_dispatch_attempts a
+        JOIN rooms r ON r.room_id = a.room_id
+        LEFT JOIN room_member_instances rmi ON rmi.instance_id = a.instance_id
+        WHERE a.thread_id = ${threadId}
+          AND a.live = 1
+          AND a.phase IN ('placing','running','rest','review_pending')
+        LIMIT 1
+      `.pipe(
+        Effect.orElseSucceed(
+          () =>
+            [
+              {
+                room_id: "unknown",
+                instance_id: null,
+                dispatch_id: "unknown",
+                project_id: null,
+                route_generation: 0,
+                runtime_mode_ceiling: "approval-required",
+                archived_at: "unknown",
+                orchestration_json: "{}",
+                member_status: null,
+                baseline_json: null,
+                overrides_json: null,
+                folder_access_json: null,
+                capabilities_json: null,
+              },
+            ] as ReadonlyArray<DispatchThreadRow>,
+        ),
+      );
+      const dispatchRow = dispatchRows[0];
+      if (dispatchRow === undefined) return { kind: "unmanaged" } as const;
+      const dispatchRoomId = RoomId.make(dispatchRow.room_id);
+      const dispatchInstanceId =
+        dispatchRow.instance_id !== null
+          ? RoomMemberInstanceId.make(dispatchRow.instance_id)
+          : RoomMemberInstanceId.make(`rmi:dispatch:${dispatchRow.dispatch_id}`);
+      if (
+        dispatchRow.archived_at !== null ||
+        (dispatchRow.instance_id !== null && dispatchRow.member_status !== "active")
+      ) {
+        return {
+          kind: "tombstoned",
+          roomId: dispatchRoomId,
+          instanceId: dispatchInstanceId,
+        } as const;
+      }
+      const dispatchFolders = yield* sql<RoomFolderRow>`
+        SELECT project_id, access
+        FROM room_folders
+        WHERE room_id = ${dispatchRow.room_id}
+        ORDER BY sort_order ASC, project_id ASC
+      `;
+      const dispatchMounts = dispatchFolders.map((folder) => ({
+        projectId: ProjectId.make(folder.project_id),
+        access: Option.getOrElse(decodeFolderMode(folder.access), () => "read-only" as const),
+      }));
+      const dispatchMemberAccess =
+        dispatchRow.instance_id === null
+          ? ({ kind: "all_mounted" } as const)
+          : parseJsonOrDefault<MemberFolderAccess>(
+              dispatchRow.folder_access_json ?? "{}",
+              decodeFolderAccess,
+              { kind: "none" },
+            );
+      const dispatchEffective = effectiveInstanceFolders(dispatchMounts, dispatchMemberAccess);
+      const dispatchAllowed = new Map<ProjectId, RoomFolderAccessMode>(
+        dispatchEffective.map((entry) => [entry.projectId, entry.access]),
+      );
+      const dispatchCeiling = Option.getOrElse(
+        decodeRuntimeMode(dispatchRow.runtime_mode_ceiling),
+        () => "approval-required" as const,
+      );
+      const dispatchOrchestration = Option.getOrUndefined(
+        decodeUnknownJson(dispatchRow.orchestration_json).pipe(Option.flatMap(decodeOrchestration)),
+      );
+      let dispatchEffectiveCeiling: RuntimeMode = dispatchCeiling;
+      let dispatchAllowMcp = true;
+      let dispatchAllowedTools: ReadonlyArray<string> | null = null;
+      let dispatchCapabilities: ReadonlyArray<RoomMemberCapability> = [];
+      if (dispatchRow.instance_id !== null && dispatchRow.baseline_json !== null) {
+        const parsedBaseline = decodeUnknownJson(dispatchRow.baseline_json).pipe(
+          Option.flatMap(decodeSpec),
+        );
+        if (Option.isSome(parsedBaseline)) {
+          const overrides = parseJsonOrDefault<RoomMemberOverrides>(
+            dispatchRow.overrides_json ?? "{}",
+            decodeOverrides,
+            {},
+          );
+          const effective = resolveEffectiveMemberConfig(
+            parsedBaseline.value,
+            overrides,
+            dispatchCeiling,
+          );
+          dispatchEffectiveCeiling = effective.effectiveRuntimeModeLimit;
+          dispatchAllowMcp = effective.allowMcp;
+          dispatchAllowedTools = effective.allowedTools;
+          dispatchCapabilities = parseCapabilities(dispatchRow.capabilities_json ?? "[]");
+        } else {
+          dispatchAllowMcp = false;
+          dispatchAllowedTools = [];
+        }
+      }
+      return {
+        kind: "active_room_member",
+        roomId: dispatchRoomId,
+        instanceId: dispatchInstanceId,
+        effectiveRuntimeModeCeiling: dispatchEffectiveCeiling,
+        allowedFolders: dispatchAllowed,
+        isScratchZeroFolder: dispatchMounts.length === 0 || dispatchAllowed.size === 0,
+        boundProjectId: ProjectId.make(dispatchRow.project_id ?? "dispatch"),
+        allowMcp: dispatchAllowMcp,
+        ...(dispatchAllowedTools === null ? {} : { allowedTools: dispatchAllowedTools }),
+        capabilities: dispatchCapabilities,
+        ...(dispatchOrchestration === undefined ? {} : { orchestration: dispatchOrchestration }),
+      } as const;
     }
 
     const roomId = RoomId.make(row.room_id);
