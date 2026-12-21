@@ -237,6 +237,8 @@ export type ComputerActionMethod =
 
 export interface ComputerObserveParams {
   readonly app: string;
+  /** Who is looking. Element indexes and tree diffs are kept apart per session. */
+  readonly session?: string;
   readonly windowId?: number;
   readonly windowIndex?: number;
   readonly noScreenshot?: boolean;
@@ -249,7 +251,7 @@ export interface ComputerObserveParams {
   readonly restoreWindow?: boolean;
 }
 
-/** Method-specific fields keep Orca's names; each provider validates them before sending. */
+/** Method-specific fields keep Orca's names; ComputerUseService validates them before a provider sees them. */
 export interface ComputerActionParams extends Omit<ComputerObserveParams, "rootElementIndex"> {
   readonly elementIndex?: number;
   readonly x?: number;
