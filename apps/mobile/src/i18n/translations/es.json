@@ -14424,5 +14424,23 @@
     ]
   ],
   "fff1c3d17603f394": "Este proveedor acepta un ID de revisor, pero no puede listar candidatos.",
-  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia."
+  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia.",
+  "e1d53e5a79790814": "Restablecer acceso",
+  "f82b9e072b524b3a": "No se pudo restablecer el acceso de uso del ordenador",
+  "3e61f2e6c2d4cbca": "Se restableció el acceso de uso del ordenador",
+  "88ffe12a25b4d1a9": "Restableciendo el acceso…",
+  "d41ca29da08b4323": "Accesibilidad",
+  "69a369f4b19909de": "Grabación de pantalla",
+  "1c683ad0ce1116f0": "Permitido",
+  "a7074e485249126d": "No concedido",
+  "34ea7b44fa34ebc9": ["Abrir ", ["permission"]],
+  "926f0cda71219044": "La ventana de permisos se abrirá en unos segundos, a menos que la sustituya una solicitud más reciente",
+  "3fe4a8592185526b": "Se abrió la ventana de permisos",
+  "5b8d4b01fd5574df": "Los permisos de uso del ordenador ya están concedidos",
+  "6dcc95312aa36407": "¿Restablecer el acceso de uso del ordenador?",
+  "a3d0dcdcbd94413a": [
+    "Esto elimina los permisos de Accesibilidad y Grabación de pantalla de N9 Computer Use en ",
+    ["environment"],
+    ". Los agentes no podrán usar aplicaciones allí hasta que alguien vuelva a permitir ambos en ese ordenador."
+  ]
 }

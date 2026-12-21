@@ -24314,5 +24314,19 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "34ea7b44fa34ebc9": ["Öppna ", ["permission"]],
+  "926f0cda71219044": "Behörighetsfönstret öppnas om några sekunder, om inte en nyare begäran ersätter det",
+  "3fe4a8592185526b": "Behörighetsfönstret öppnades",
+  "5b8d4b01fd5574df": "Behörigheterna för datoranvändning är redan beviljade",
+  "6dcc95312aa36407": "Återställa åtkomsten för datoranvändning?",
+  "a3d0dcdcbd94413a": [
+    "Detta tar bort behörigheterna Hjälpmedel och Skärminspelning för N9 Computer Use på ",
+    ["environment"],
+    ". Agenter kan inte använda appar där förrän någon tillåter båda igen på den datorn."
+  ],
+  "f82b9e072b524b3a": "Det gick inte att återställa åtkomsten för datoranvändning",
+  "3e61f2e6c2d4cbca": "Åtkomsten för datoranvändning återställdes",
+  "88ffe12a25b4d1a9": "Återställer åtkomst…",
+  "e1d53e5a79790814": "Återställ åtkomst"
 }

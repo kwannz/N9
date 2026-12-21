@@ -14469,5 +14469,23 @@
     ]
   ],
   "fff1c3d17603f394": "Ce fournisseur accepte un ID de relecteur mais ne peut pas lister les candidats.",
-  "fffee9da1a1944db": "La préférence de l’appareil a été enregistrée. Mettez à jour les anciens serveurs d’environnement pour l’y appliquer."
+  "fffee9da1a1944db": "La préférence de l’appareil a été enregistrée. Mettez à jour les anciens serveurs d’environnement pour l’y appliquer.",
+  "e1d53e5a79790814": "Réinitialiser l’accès",
+  "f82b9e072b524b3a": "Impossible de réinitialiser l’accès au contrôle de l’ordinateur",
+  "3e61f2e6c2d4cbca": "L’accès au contrôle de l’ordinateur a été réinitialisé",
+  "88ffe12a25b4d1a9": "Réinitialisation de l’accès…",
+  "d41ca29da08b4323": "Accessibilité",
+  "69a369f4b19909de": "Enregistrement de l’écran",
+  "1c683ad0ce1116f0": "Autorisé",
+  "a7074e485249126d": "Non accordé",
+  "34ea7b44fa34ebc9": ["Ouvrir ", ["permission"]],
+  "926f0cda71219044": "La fenêtre d’autorisation s’ouvrira dans quelques secondes, sauf si une demande plus récente la remplace",
+  "3fe4a8592185526b": "Fenêtre d’autorisation ouverte",
+  "5b8d4b01fd5574df": "Les autorisations de contrôle de l’ordinateur sont déjà accordées",
+  "6dcc95312aa36407": "Réinitialiser l’accès au contrôle de l’ordinateur ?",
+  "a3d0dcdcbd94413a": [
+    "Cela supprime les autorisations Accessibilité et Enregistrement de l’écran de N9 Computer Use sur ",
+    ["environment"],
+    ". Les agents ne pourront plus y utiliser d’applications tant que quelqu’un ne les aura pas accordées à nouveau sur cet ordinateur."
+  ]
 }

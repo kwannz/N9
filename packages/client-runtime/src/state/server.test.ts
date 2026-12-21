@@ -49,6 +49,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   createServerEnvironmentAtoms,
+  describeComputerUseOpenResult,
   describeComputerUseSetup,
   diagnosticsHistorySinceTimestamp,
   type FetchedMachineCatalog,
@@ -122,15 +123,46 @@ describe("describeComputerUseSetup", () => {
       sessionLocked,
     });
 
-  it("never asks for Accessibility while the screen is locked", () => {
+  it("never reports Accessibility as missing while the screen is locked", () => {
     for (const screenshots of [true, false]) {
-      expect(status(false, screenshots, true)).toMatchObject({ state: "locked", missing: [] });
-      expect(status(false, screenshots, false).missing.map(({ id }) => id)).toContain(
-        "accessibility",
-      );
+      expect(status(false, screenshots, true)).toMatchObject({ state: "locked", permissions: [] });
+      expect(status(false, screenshots, false).permissions).toMatchObject([
+        { id: "accessibility", granted: false },
+        { id: "screenshots", granted: screenshots },
+      ]);
     }
-    expect(status(true, false, true).missing.map(({ id }) => id)).toEqual(["screenshots"]);
+    expect(status(true, false, true).state).toBe("permissions");
     expect(status(true, true, true).state).toBe("ready");
+  });
+
+  it("offers a reset on every Mac and nowhere else", () => {
+    // A stale grant reads as missing, so the reset must not depend on what is granted.
+    for (const granted of [true, false]) {
+      for (const locked of [true, false]) {
+        expect(status(granted, granted, locked).canReset).toBe(true);
+      }
+    }
+    for (const platform of ["linux", "win32"] as const) {
+      expect(
+        describeComputerUseSetup({ state: "available", platform, permissions: [] }),
+      ).toMatchObject({ state: "ready", canReset: false });
+    }
+    expect(describeComputerUseSetup({ state: "unavailable", reason: "No helper" }).canReset).toBe(
+      false,
+    );
+  });
+
+  it("tells a queued permission window apart from an opened one and from nothing to do", () => {
+    const describeResult = (launchedHelper: boolean, launchQueued?: boolean) =>
+      describeComputerUseOpenResult({
+        openedSettings: false,
+        launchedHelper,
+        ...(launchQueued === undefined ? {} : { launchQueued }),
+        nextStep: "Grant Accessibility",
+      });
+    const results = [describeResult(false, true), describeResult(true), describeResult(false)];
+    expect(new Set(results.map(({ title }) => title)).size).toBe(3);
+    expect(results.every(({ nextStep }) => nextStep === "Grant Accessibility")).toBe(true);
   });
 });
 

@@ -14286,5 +14286,23 @@
     ]
   ],
   "fff1c3d17603f394": "Leverantören accepterar ett granskar-id men kan inte lista kandidater.",
-  "fffee9da1a1944db": "Enhetsinställningen sparades. Uppdatera äldre miljöservrar för att tillämpa inställningen där."
+  "fffee9da1a1944db": "Enhetsinställningen sparades. Uppdatera äldre miljöservrar för att tillämpa inställningen där.",
+  "e1d53e5a79790814": "Återställ åtkomst",
+  "f82b9e072b524b3a": "Det gick inte att återställa åtkomsten för datoranvändning",
+  "3e61f2e6c2d4cbca": "Åtkomsten för datoranvändning återställdes",
+  "88ffe12a25b4d1a9": "Återställer åtkomst…",
+  "d41ca29da08b4323": "Tillgänglighet",
+  "69a369f4b19909de": "Skärminspelning",
+  "1c683ad0ce1116f0": "Tillåtet",
+  "a7074e485249126d": "Inte beviljat",
+  "34ea7b44fa34ebc9": ["Öppna ", ["permission"]],
+  "926f0cda71219044": "Behörighetsfönstret öppnas om några sekunder, om inte en nyare begäran ersätter det",
+  "3fe4a8592185526b": "Behörighetsfönstret öppnades",
+  "5b8d4b01fd5574df": "Behörigheterna för datoranvändning är redan beviljade",
+  "6dcc95312aa36407": "Återställa åtkomsten för datoranvändning?",
+  "a3d0dcdcbd94413a": [
+    "Detta tar bort behörigheterna Hjälpmedel och Skärminspelning för N9 Computer Use på ",
+    ["environment"],
+    ". Agenter kan inte använda appar där förrän någon tillåter båda igen på den datorn."
+  ]
 }

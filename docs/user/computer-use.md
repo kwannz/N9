@@ -30,7 +30,9 @@ macOS asks for two permissions, both for **N9 Computer Use**, the helper app tha
 - **Accessibility**: read and control app windows.
 - **Screen Recording**: take window screenshots and read window titles.
 
-Each missing permission has a button under the switch that opens the permission window. The window opens on the computer that runs the environment, so if you are connected from elsewhere, finish the step at that computer or over screen sharing. The status updates when you come back to N9.
+The setting shows whether each one is allowed and opens the permission window for it. The window opens on the computer that runs the environment, so if you are connected from elsewhere, finish the step at that computer or over screen sharing. The status updates when you come back to N9, or when you choose **Refresh**.
+
+If System Settings lists **N9 Computer Use** as allowed but N9 still says it isn't, for example after an update, choose **Reset access** and allow both permissions again.
 
 Keep the Mac unlocked while agents work. They can't see or control windows behind the lock screen.
 

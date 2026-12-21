@@ -24475,5 +24475,19 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "34ea7b44fa34ebc9": ["Abrir ", ["permission"]],
+  "926f0cda71219044": "A janela de permissões abrirá em alguns segundos, a menos que uma solicitação mais recente a substitua",
+  "3fe4a8592185526b": "Janela de permissões aberta",
+  "5b8d4b01fd5574df": "As permissões de uso do computador já foram concedidas",
+  "6dcc95312aa36407": "Redefinir o acesso de uso do computador?",
+  "a3d0dcdcbd94413a": [
+    "Isso remove as permissões de Acessibilidade e Gravação de Tela do N9 Computer Use em ",
+    ["environment"],
+    ". Os agentes não poderão usar apps lá até que alguém permita ambas novamente nesse computador."
+  ],
+  "f82b9e072b524b3a": "Não foi possível redefinir o acesso de uso do computador",
+  "3e61f2e6c2d4cbca": "O acesso de uso do computador foi redefinido",
+  "88ffe12a25b4d1a9": "Redefinindo o acesso…",
+  "e1d53e5a79790814": "Redefinir acesso"
 }

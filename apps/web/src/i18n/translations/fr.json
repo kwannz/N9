@@ -24581,5 +24581,19 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "34ea7b44fa34ebc9": ["Ouvrir ", ["permission"]],
+  "926f0cda71219044": "La fenêtre d’autorisation s’ouvrira dans quelques secondes, sauf si une demande plus récente la remplace",
+  "3fe4a8592185526b": "Fenêtre d’autorisation ouverte",
+  "5b8d4b01fd5574df": "Les autorisations de contrôle de l’ordinateur sont déjà accordées",
+  "6dcc95312aa36407": "Réinitialiser l’accès au contrôle de l’ordinateur ?",
+  "a3d0dcdcbd94413a": [
+    "Cela supprime les autorisations Accessibilité et Enregistrement de l’écran de N9 Computer Use sur ",
+    ["environment"],
+    ". Les agents ne pourront plus y utiliser d’applications tant que quelqu’un ne les aura pas accordées à nouveau sur cet ordinateur."
+  ],
+  "f82b9e072b524b3a": "Impossible de réinitialiser l’accès au contrôle de l’ordinateur",
+  "3e61f2e6c2d4cbca": "L’accès au contrôle de l’ordinateur a été réinitialisé",
+  "88ffe12a25b4d1a9": "Réinitialisation de l’accès…",
+  "e1d53e5a79790814": "Réinitialiser l’accès"
 }
