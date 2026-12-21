@@ -2176,7 +2176,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  // Computer tools are outside layerTools: its budget measures what a thread lists by default.
+  // Computer tools are outside layerTools, so agentContextBudget.json counts them on their own.
   Layer.mergeAll(layerTools, layerComputerToolkit, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),
   ),

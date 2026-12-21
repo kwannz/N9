@@ -341,8 +341,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer)));
 
-// `layerToolSearch` and `layerComputerToolkit` sit outside `layerTools` because ordinary threads never
-// list their tools; merge them here and keep them out of the budget entries.
+// Both sit outside `layerTools`, so merge them here. Ordinary threads never list the tool search pair,
+// which stays out of the budget. They do list the computer tools, which have a budget entry of their own.
 export const layerModelVisibleSurface = Layer.mergeAll(
   McpHttpServer.layerTools,
   McpHttpServer.layerToolSearch,
@@ -368,6 +368,7 @@ const claudeSystemAppendText = (
     resume: false,
     cwd: null,
     mcpServers: { "n9-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+    computerToolsAvailable: true,
     ...tools,
   });
   return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
@@ -377,7 +378,7 @@ const codexAdditionalContextText = (): string =>
   Object.values(
     buildCodexAdditionalContext(
       { model: "gpt-6.1-sol", modelName: "GPT-6.1 Sol", reasoningEffort: "high" },
-      { browser: true, device: true },
+      { browser: true, device: true, computer: true },
     ),
   )
     .map((entry) => entry.value)
@@ -985,7 +986,10 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     // The prompt is only half of it: every role label and elision marker the serialized
     // conversation carries is model-visible too, and none of them appear in the prompt.
     "compaction-summary-serialization": compactionSummarySerializationText(),
-    "computer-guide": (["darwin", "win32", "linux"] as const).map(computerGuide).join("\n---\n"),
+    "computer-guide": [
+      ...(["darwin", "win32", "linux"] as const).map((platform) => computerGuide(platform, true)),
+      computerGuide(undefined, false),
+    ].join("\n---\n"),
     "computer-recovery-steps": computerRecoveryText(),
     "computer-tool-list-json": computerToolListJsonText(mcp),
     "dynamic-workflow-correction-prompt": [

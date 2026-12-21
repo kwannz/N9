@@ -103,9 +103,23 @@ export const makeWindowRecords = () => {
     },
     indexesAreCurrent: (threadId: ThreadId, view: WindowView) =>
       latestSnapshots.get(snapshotKey(threadId, view.key)) === view.snapshotId,
-    /** The provider may hold a newer snapshot that this thread never saw. */
-    outdateIndexes: (threadId: ThreadId, view: WindowView) => {
-      latestSnapshots.delete(snapshotKey(threadId, view.key));
+    /**
+     * The provider may hold a newer snapshot that this thread never saw. Only an id says which
+     * window it is of, and an app name this thread never used could be any app.
+     */
+    outdateIndexes: (threadId: ThreadId, target: WindowTarget) => {
+      const views = [...(threads.get(threadId)?.values() ?? [])];
+      const app = target.app.trim().toLowerCase();
+      const ofApp = views.filter((view) => view.aliases.has(app));
+      for (const view of ofApp.length === 0 ? views : ofApp) {
+        if (
+          target.windowId === undefined ||
+          view.windowId === undefined ||
+          view.windowId === target.windowId
+        ) {
+          latestSnapshots.delete(snapshotKey(threadId, view.key));
+        }
+      }
     },
   };
 };

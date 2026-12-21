@@ -30,11 +30,6 @@ export const screenshotPointToWindow = (frame: ScreenshotFrame, point: Point): P
   return { x: point.x / scales.x, y: point.y / scales.y };
 };
 
-export const windowPointToScreenshot = (frame: ScreenshotFrame, point: Point): Point => {
-  const scales = axisScales(frame);
-  return { x: point.x * scales.x, y: point.y * scales.y };
-};
-
 export const insideScreenshot = (frame: ScreenshotFrame, { x, y }: Point) =>
   x >= 0 && y >= 0 && x < frame.width && y < frame.height;
 

@@ -44,7 +44,7 @@ it.effect("agent context matches the committed budget", () =>
     ).toEqual({
       claudeSystemAppendBytes: budget.claudeSystemAppendBytes,
       codexAdditionalContextBytes: budget.codexAdditionalContextBytes,
-      // Listed only while agent computer use is on.
+      // Its own ceiling: a default thread lists these too, unless the user turns computer use off.
       computerToolListJsonBytes: budget.computerToolListJsonBytes,
       mcpToolListJsonBytes: budget.mcpToolListJsonBytes,
       mcpToolListWithDynamicWorkflowJsonBytes: budget.mcpToolListWithDynamicWorkflowJsonBytes,

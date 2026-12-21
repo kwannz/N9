@@ -10,7 +10,8 @@ import {
 } from "@n9tools/provider-core/server/modelVision";
 
 export type ComputerImageSupport =
-  | { readonly readable: true }
+  /** `certain`: the model is known to read images. Otherwise its app decides whether to pass them. */
+  | { readonly readable: true; readonly certain: boolean }
   /** `driver`: the agent's app drops tool images. `model`: the model reads text only. */
   | { readonly readable: false; readonly because: "driver" | "model" | "unknown" };
 
@@ -66,11 +67,13 @@ const DRIVERS: Readonly<Record<string, DriverRule>> = {
 const imageSupport = (driver: DriverRule, model: ModelVision | undefined): ComputerImageSupport => {
   if (driver.images === "drops") return { readable: false, because: "driver" };
   if (model !== undefined) {
-    return model.images ? { readable: true } : { readable: false, because: "model" };
+    return model.images ? { readable: true, certain: true } : { readable: false, because: "model" };
   }
   // An image sent to a model that cannot read it can fail the whole turn, so only a driver that
   // withholds it itself may carry one to an unknown model.
-  return driver.images === "filters" ? { readable: true } : { readable: false, because: "unknown" };
+  return driver.images === "filters"
+    ? { readable: true, certain: false }
+    : { readable: false, because: "unknown" };
 };
 
 export const computerModelProfile = (input: ComputerModelProfileInput): ComputerModelProfile => {

@@ -2,7 +2,10 @@
 // 边界：纯函数，只看模型 id；驱动是否转发工具图片由 apps/server 的 computerUse/modelProfile.ts 判断。
 // 不变量：每条都注明出处；没有出处的模型返回 undefined，调用方走保守默认值，不猜测。
 
-export const DEFAULT_IMAGE_MAX_EDGE = 1280;
+/** For a model of unknown size: the smallest size of any current Claude model, see claudeRule. */
+export const DEFAULT_IMAGE_MAX_EDGE = 1092;
+/** For a model whose documented limit is at least this; larger images only cost more tokens. */
+const COMFORTABLE_MAX_EDGE = 1280;
 
 export interface ModelVision {
   readonly images: boolean;
@@ -47,16 +50,23 @@ const MODELS: ReadonlyArray<readonly [RegExp, ModelVision | ((id: string) => Mod
   [/^gpt-.*-spark/, TEXT_ONLY],
   // developers.openai.com images-vision: these keep 2,500 patches of 32 px (50 x 50, 1600 px square).
   [/^gpt-(?:5\.[4-9]|6-astra)/, readsImages(1600, true)],
-  // Their model pages list image input, but the sizing table does not name them.
-  [/^gpt-6/, readsImages(DEFAULT_IMAGE_MAX_EDGE, true)],
+  // The same page: 6,144 patches within 2048 px.
+  [/^gpt-(?:5\.2|4\.1-mini)/, readsImages(1600, true)],
+  // Its model page lists image input, but the sizing table does not name it.
+  [/^gpt-5\.3-codex/, readsImages(DEFAULT_IMAGE_MAX_EDGE, true)],
+  // The same page: sized by tiles, which scale the shortest side down to 768 px.
+  [/^gpt-(?:4o|4\.1|5(?:\.1)?)(?:-|$)/, readsImages(768, true)],
+  // Not in the sizing table either, but every GPT there from 5.2 on keeps more than this.
+  [/^gpt-6/, readsImages(COMFORTABLE_MAX_EDGE, true)],
   // api-docs.deepseek.com/guides/vision: resized to an area of about 1300 x 1300.
-  [/^deepseek-flash/, readsImages(1280)],
+  [/^deepseek-flash/, readsImages(COMFORTABLE_MAX_EDGE)],
   // api-docs.deepseek.com/api/create-message: no image input.
   [/^deepseek-v4-pro/, TEXT_ONLY],
   // aistudio.google.com/docs/image-understanding: image input, no pixel cap given.
-  [/^gemini-/, readsImages(DEFAULT_IMAGE_MAX_EDGE, true)],
+  // Antigravity's default alias names no model; its default is a Gemini model.
+  [/^gemini-|^antigravity-default$/, readsImages(COMFORTABLE_MAX_EDGE, true)],
   // platform.kimi.ai: image input up to 4096 x 2160.
-  [/^kimi-k3/, readsImages()],
+  [/^kimi-k3/, readsImages(COMFORTABLE_MAX_EDGE)],
   // docs.z.ai: GLM-5.3-flash, 5.4 and 5V read images; GLM-5, 5.1, 5.2 and 5.3 do not.
   [/^glm-(?:5\.3-flash|5\.4|5v)/, readsImages()],
   [/^glm-5(?:\.[1-3])?$/, TEXT_ONLY],

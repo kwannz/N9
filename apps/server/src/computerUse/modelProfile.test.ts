@@ -17,11 +17,17 @@ it.each([
   ["cursor", "claude-4.6-sonnet", 1092],
   ["codex", "gpt-5.4", 1600],
   ["codex", "gpt-6.1-sol", 1280],
+  ["codex", "gpt-5.2", 1600],
+  ["codex", "gpt-5.3-codex", 1092],
+  ["opencode", "openai/gpt-5", 768],
+  ["opencode", "openai/gpt-5.1", 768],
+  ["pi", "gpt-4o", 768],
   ["pi", "deepseek/deepseek-flash", 1280],
   ["n9", "deepseek-flash", 1280],
   ["antigravity", "gemini-4-pro", 1280],
+  ["antigravity", "antigravity-default", 1280],
   // The app withholds images itself where the model cannot read them.
-  ["cursor", "some-new-model", 1280],
+  ["cursor", "some-new-model", 1092],
 ])("%s with %s gets screenshots of at most %i pixels", (driver, model, screenshotMaxEdge) => {
   expect(computerModelProfile({ driver, model })).toMatchObject({
     images: { readable: true },
@@ -51,7 +57,7 @@ it("gives every driver and model a working profile", () => {
       ),
       (driver, model) => {
         const profile = computerModelProfile({ driver, model });
-        expect(profile.screenshotMaxEdge).toBeGreaterThanOrEqual(1092);
+        expect(profile.screenshotMaxEdge).toBeGreaterThanOrEqual(768);
         expect(profile.textBudgetBytes).toBeGreaterThanOrEqual(8_000);
         expect(profile.textBudgetBytes).toBeLessThanOrEqual(20_000);
       },

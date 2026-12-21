@@ -409,7 +409,7 @@ export const McpToolUseCase = Schema.Struct({
     forge: Schema.optional(Schema.Boolean),
     /** True: Labs → Workflows is on and the thread passed C11, so N9 lists n9_dynamic_workflow. */
     dynamicWorkflows: Schema.optional(Schema.Boolean),
-    /** True: the user turned agent computer use on, so N9 lists the computer_* tools. */
+    /** True: agent computer use is on, as it is by default in N9, so the computer_* tools are listed. */
     computer: Schema.optional(Schema.Boolean),
     /** P77: the per-turn permission note N9 appends to a human message that allows workflows. */
     workflowPermission: Schema.optional(
@@ -628,7 +628,8 @@ const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedb
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
 // N9 lists the dynamic workflow tool where Labs is on, the provider is known, and N9 Harness passed C11.
 const hiddenUnlessDynamicWorkflow = enabledWhen(dynamicWorkflowToolVisible);
-// N9 lists the desktop app tools only while the user has turned agent computer use on.
+// N9 lists the desktop app tools unless the user turned agent computer use off. Cases opt in with
+// `setup.computer`, so the others keep running without them.
 const hiddenWithoutComputer = enabledWhen(McpInvocationContext.hiddenWithoutComputer);
 /**
  * `tools` is N9 as shipped. `raw` takes away N9's PR, CI and issue tools and their instructions,

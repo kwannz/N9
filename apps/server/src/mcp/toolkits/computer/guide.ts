@@ -4,7 +4,23 @@
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import type { ComputerProvider } from "../../../computerUse/protocol.ts";
 
-const COMMON = `# Using desktop apps
+/** What the guide says only to a thread that is sent screenshots, and what another gets instead. */
+const WITH_IMAGES = {
+  noop: " If the effect would show in this window, click once by x and y from a fresh screenshot. If it would show elsewhere, such as the clipboard, look there first.",
+  screenshots:
+    "Use the tree for indexes and the screenshot to confirm what you see. x and y are pixels of the newest screenshot. With coordinateSpace=window they are points from the window's top left corner, within the size the result gives. For small text raise screenshotMaxEdge or use screenshotFormat=png. A missing image usually means the window is hidden, minimized or offscreen, or a permission is missing.",
+  unfocused: ", or click by x and y",
+  staleRows: "Where the tree and the screenshot disagree, trust the screenshot.",
+};
+const WITHOUT_IMAGES: typeof WITH_IMAGES = {
+  noop: " If the effect would show elsewhere, such as the clipboard, look there first. If it would show in this window, try a secondary action or a key instead.",
+  screenshots:
+    "This thread gets no screenshots. Work with element indexes. x and y need coordinateSpace=window: points from the window's top left corner, within the size the result gives. Use them only where you know the position.",
+  unfocused: "",
+  staleRows: "Read the window again before you act on a row.",
+};
+
+const common = (sight: typeof WITH_IMAGES) => `# Using desktop apps
 
 Prefer a shell command, file, API or command line tool whenever one can do the task. Use these tools only for a window that needs its GUI. Read only what the user asked for. Do not send, submit, buy, delete, change account settings or reveal secrets unless the user asked for that action.
 
@@ -26,7 +42,7 @@ Start a closed app with action=launch, not \`open -a\` or \`Start-Process\`, whi
 ## What a result says
 - verified: the new value was read back.
 - accessibility_action_unasserted: the app accepted the action, but nothing checked its effect.
-- suspected_noop: the window looks the same about a second later. Web and Electron controls often ignore the action. Do not repeat the element click. If the effect would show in this window, click once by x and y from a fresh screenshot. If it would show elsewhere, such as the clipboard, look there first.
+- suspected_noop: the window looks the same about a second later. Web and Electron controls often ignore the action. Do not repeat the element click.${sight.noop}
 - synthetic_input, clipboard_paste: input was sent and nobody knows whether the app used it.
 - text_mismatch: the field does not hold what was typed. It may be partly entered, reformatted, autocompleted, or in an app such as a terminal that keeps its input field empty. Never type it again before you check, or it lands twice.
 - focus_not_text_field: the text went to a list, tab or button, which may have acted on it. See what changed, click the intended field, then type again.
@@ -48,12 +64,12 @@ Check the scroll position after each scroll instead of sending several. On suspe
 Actions run in the background where the system can, so the user keeps their screen, keyboard and pointer. Never add restoreWindow on your own, not even when an error mentions it or just to see a window. Say which action needs the foreground and why, and use it only after the user agrees. If an error says it was already requested, do not retry it.
 
 ## Screenshots
-Use the tree for indexes and the screenshot to confirm what you see. x and y are pixels of the newest screenshot. With coordinateSpace=window they are points from the window's top left corner, within the size the result gives. For small text raise screenshotMaxEdge or use screenshotFormat=png. A missing image usually means the window is hidden, minimized or offscreen, or a permission is missing.
+${sight.screenshots}
 
 ## App notes
 - Browsers: set the address field with set_value, then press Return. Do not assume that typed text reached the address bar. Long tab strips show only the active tab.
-- Web forms such as Gmail: check the focused element after every field. If a click or set_value does not move the focus, press Tab from a focused field, or click by x and y. Prefer paste into the confirmed field for long text.
-- Slack, KakaoTalk and other virtual lists: the tree can hold old rows after scrolling. Where the tree and the screenshot disagree, trust the screenshot.`;
+- Web forms such as Gmail: check the focused element after every field. If a click or set_value does not move the focus, press Tab from a focused field${sight.unfocused}. Prefer paste into the confirmed field for long text.
+- Slack, KakaoTalk and other virtual lists: the tree can hold old rows after scrolling. ${sight.staleRows}`;
 
 const PLATFORM: Readonly<Record<ComputerProvider["platform"], string>> = {
   darwin: `## On macOS
@@ -76,5 +92,10 @@ const PLATFORM: Readonly<Record<ComputerProvider["platform"], string>> = {
 - On X11, Hyprland and Sway a screenshot copies the screen under the window, so a covering window shows in it. Trust the tree over pixels that may be covered.`,
 };
 
-export const computerGuide = (platform: ComputerProvider["platform"] | undefined) =>
-  platform === undefined ? COMMON : `${COMMON}\n\n${PLATFORM[platform]}`;
+export const computerGuide = (
+  platform: ComputerProvider["platform"] | undefined,
+  readsImages: boolean,
+) => {
+  const guide = common(readsImages ? WITH_IMAGES : WITHOUT_IMAGES);
+  return platform === undefined ? guide : `${guide}\n\n${PLATFORM[platform]}`;
+};
