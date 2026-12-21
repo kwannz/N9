@@ -4939,3 +4939,161 @@ it.effect("R9-3: replaying cmd1 keeps stop fences after room archive", () =>
     }
   }),
 );
+
+it.effect(
+  "R5-11: RoomMemberService removal and folder narrowing fence and tombstone active dispatch threads",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r5-dispatch-member-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const layer = makeHarnessLayer(work);
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r5-dispatch-member");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "Dispatch Fence Members",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r5-member-tpl"),
+            name: "DispatchFenceBot",
+            spec: {
+              persona: "fence test",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: false,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const narrowMember = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+          });
+          const removeMember = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+          });
+          const narrowThread = ThreadId.make("thread-r5-dispatch-narrow");
+          const removeThread = ThreadId.make("thread-r5-dispatch-remove");
+          for (const [index, entry] of [
+            { threadId: narrowThread, member: narrowMember, dispatchId: "att-r5-dispatch-narrow" },
+            { threadId: removeThread, member: removeMember, dispatchId: "att-r5-dispatch-remove" },
+          ].entries()) {
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`cmd-r5-dispatch-create-${index}`),
+              threadId: entry.threadId,
+              projectId: projA,
+              title: `Dispatch thread ${index}`,
+              modelSelection: MODEL,
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            const bindingId = `binding-r5-${index}`;
+            const now = "2026-01-01T00:00:01.000Z";
+            yield* sql`
+              INSERT INTO room_dispatch_bindings (
+                binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+                version, closed, state_json, created_at, updated_at
+              ) VALUES (
+                ${bindingId}, ${room.id}, ${entry.member.instanceId}, ${entry.member.instanceId},
+                1, 'run-r5', 1, 1, 0, '{}', ${now}, ${now}
+              )
+            `;
+            yield* sql`
+              INSERT INTO room_dispatch_attempts (
+                dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+                lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+                placement_status, cleanup_state, created_at, updated_at
+              ) VALUES (
+                ${entry.dispatchId}, ${bindingId}, ${room.id}, ${entry.member.instanceId}, 'T1',
+                1, 'running', 1, NULL, 0, 1, 'null', ${projA}, ${entry.threadId}, 'placed',
+                'none', ${now}, ${now}
+              )
+            `;
+          }
+
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: narrowMember.instanceId,
+            folderAccess: {
+              kind: "subset",
+              folders: [{ projectId: projA, access: "read-only" }],
+            },
+            commandId: CommandId.make("cmd-r5-dispatch-narrow-readonly"),
+          });
+          assert.isAtLeast(
+            (yield* sql`
+              SELECT 1 FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${narrowThread} AND effect_type = 'thread.stop'
+            `).length,
+            1,
+          );
+          assert.strictEqual(
+            (yield* sql`
+              SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${narrowThread}
+            `).length,
+            0,
+          );
+
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: narrowMember.instanceId,
+            folderAccess: { kind: "none" },
+            commandId: CommandId.make("cmd-r5-dispatch-narrow-none"),
+          });
+          assert.strictEqual(
+            (yield* sql`
+              SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${narrowThread}
+            `).length,
+            1,
+          );
+          assert.isAtLeast(
+            (yield* sql`
+              SELECT 1 FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${narrowThread} AND effect_type = 'thread.stop'
+            `).length,
+            1,
+          );
+
+          yield* members.removeInstance({
+            roomId: room.id,
+            instanceId: removeMember.instanceId,
+            commandId: CommandId.make("cmd-r5-dispatch-remove-member"),
+          });
+          assert.strictEqual(
+            (yield* sql`
+              SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${removeThread}
+            `).length,
+            1,
+          );
+          assert.isAtLeast(
+            (yield* sql`
+              SELECT 1 FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${removeThread} AND effect_type = 'thread.stop'
+            `).length,
+            1,
+          );
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);

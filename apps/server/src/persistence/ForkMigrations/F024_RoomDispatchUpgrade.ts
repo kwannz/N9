@@ -113,8 +113,8 @@ const backfillUsedIds = Effect.fn("F024.backfillUsedIds")(function* (sql: SqlCli
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* rebuildUsedIdsWithoutRoomFk(sql);
   yield* createDispatchTables(sql);
+  yield* rebuildUsedIdsWithoutRoomFk(sql);
   yield* ensureAttemptColumns(sql);
   yield* rebuildCursorRoomFk(sql);
   yield* backfillUsedIds(sql);

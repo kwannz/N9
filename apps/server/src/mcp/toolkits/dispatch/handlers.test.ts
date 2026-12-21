@@ -255,4 +255,110 @@ describe("dispatch MCP toolkit", () => {
       assert.include(resultText(partial), "invalid_request");
     }).pipe(Effect.provide(layerTest));
   });
+
+  it.effect("worker wait + report cannot self-accept without a trusted signal", () => {
+    const control = makeControl();
+    const layerTest = makeLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const H1 = "a".repeat(40);
+      const dispatchId = "att-mcp-negative";
+      const node = {
+        task: TASK,
+        parent: null,
+        dependencies: [],
+        inputs: [],
+        rules: [{ key: "tests", kind: "check" as const, issuer: "ci" }],
+        reviewer: "owner" as const,
+        merge: null,
+      };
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+      );
+      yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+          dispatchId: dispatchId as never,
+        }),
+      );
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") {
+        return yield* Effect.die("expected place effect");
+      }
+      yield* effects.place(claimed.value.request, {
+        willRetry: true,
+        effectId: claimed.value.id,
+      });
+      yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      const workerThreadId = ThreadId.make(dispatchThreadId(dispatchId));
+      const waits = yield* callTool(
+        "dispatch_wait",
+        { wait: "w1", provider: "ci", resource: "tests", digest: H1 },
+        workerThreadId,
+      );
+      assert.isFalse(waits.isError === true);
+      assert.equal(waits.structuredContent?.accepted, true);
+      control.gitHeads.push(H1, H1);
+      const reported = yield* callTool(
+        "dispatch_report",
+        { outcome: "succeeded", artifact: "output", expectedDigest: H1 },
+        workerThreadId,
+      );
+      assert.isFalse(reported.isError === true);
+      assert.equal(reported.structuredContent?.accepted, true);
+      const baseProjection = control.threadProjection(workerThreadId)!;
+      control.threadProjection = (id) =>
+        id === workerThreadId
+          ? ({
+              ...baseProjection,
+              thread: {
+                ...baseProjection.thread,
+                id: workerThreadId,
+                projectId: PROJECT,
+                worktreePath: `/tmp/n9-dispatch-worktrees/${workerThreadId}`,
+                deletedAt: null,
+              },
+              runs: baseProjection.runs.map((run) => ({
+                ...run,
+                status: "completed" as const,
+              })),
+            } as never)
+          : undefined;
+      control.gitHeads.push(H1, H1);
+      const failure = yield* Effect.flip(
+        provideTestCaller(
+          service.accept({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: dispatchId as never,
+            epoch: 1,
+            evidence: ["tests"],
+            proofs: [{ ref: "tests", result: "pass" }],
+          }),
+        ),
+      );
+      assert.equal(failure.code, "not_reviewable");
+      assert.notInclude(DISPATCH_TOOL_NAMES, "dispatch_signal");
+      const signal = yield* Effect.exit(
+        callTool(
+          "dispatch_signal",
+          { wait: "w1", provider: "ci", resource: "tests", digest: H1 },
+          workerThreadId,
+        ),
+      );
+      assert.isTrue(Exit.isFailure(signal));
+    }).pipe(Effect.provide(layerTest));
+  });
 });

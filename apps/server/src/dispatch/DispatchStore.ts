@@ -23,6 +23,18 @@ import { DispatchRefusal } from "./model.ts";
 
 export type DispatchStoreError = SqlError.SqlError | DispatchRefusal;
 
+export const DISPATCH_CLEANUP_MAX_GENERATION = 5;
+export const DISPATCH_CLEANUP_EXHAUSTED_CODE = "cleanup_exhausted";
+const ACTIVE_SYNC_PHASES: ReadonlySet<string> = new Set([
+  "placing",
+  "running",
+  "rest",
+  "cancel_requested",
+  "stop_unknown",
+  "lost",
+  "review_pending",
+]);
+
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
@@ -315,6 +327,7 @@ export function listCleanupRetryAttemptRows(sql: SqlClient.SqlClient, limit = 32
   return sql<AttemptRow>`
     SELECT * FROM room_dispatch_attempts
     WHERE cleanup_state IN ('pending','failed')
+      AND COALESCE(error_code, '') != ${DISPATCH_CLEANUP_EXHAUSTED_CODE}
     ORDER BY updated_at ASC, dispatch_id ASC
     LIMIT ${limit}
   `;
@@ -324,6 +337,7 @@ export function listProcessLostAttemptRows(
   sql: SqlClient.SqlClient,
   currentBootId: string,
   limit = 64,
+  after?: { readonly updatedAt: string; readonly dispatchId: string },
 ) {
   return sql<AttemptRow>`
     SELECT * FROM room_dispatch_attempts
@@ -333,6 +347,11 @@ export function listProcessLostAttemptRows(
       )
       AND lease_owner IS NOT NULL
       AND lease_owner != ${currentBootId}
+      ${
+        after === undefined
+          ? sql``
+          : sql`AND (updated_at > ${after.updatedAt} OR (updated_at = ${after.updatedAt} AND dispatch_id > ${after.dispatchId}))`
+      }
     ORDER BY updated_at ASC, dispatch_id ASC
     LIMIT ${limit}
   `;
@@ -351,6 +370,7 @@ function insertAttemptRow(
     readonly routeGeneration: number;
     readonly placementStatus: string;
     readonly worktreePath?: string | null;
+    readonly live?: boolean;
     readonly threadOwned?: boolean;
     readonly worktreeOwned?: boolean;
     readonly nowIso: string;
@@ -377,7 +397,7 @@ function insertAttemptRow(
         ${input.taskId},
         ${lease.epoch},
         ${input.phase},
-        1,
+        ${input.live === false ? 0 : 1},
         ${input.leaseOwner},
         0,
         ${input.routeGeneration},
@@ -436,9 +456,8 @@ export const syncAttemptRow = Effect.fn("DispatchStore.syncAttemptRow")(function
         placement_status = ${current.placementStatus ?? (task.phase === "placing" ? "pending" : "placed")},
         death_evidence_json = ${deathJson},
         error_code = COALESCE(${input.errorCode ?? null}, error_code),
-        updated_at = ${input.nowIso},
-        ${input.leaseOwner === undefined ? sql`` : sql`lease_owner = ${input.leaseOwner},`}
-        live = 1
+        updated_at = ${input.nowIso}
+        ${input.leaseOwner === undefined ? sql`` : sql`, lease_owner = ${input.leaseOwner}`}
       WHERE dispatch_id = ${lease.dispatchId}
         AND binding_id = ${input.bindingRow.binding_id}
       RETURNING dispatch_id
@@ -448,6 +467,7 @@ export const syncAttemptRow = Effect.fn("DispatchStore.syncAttemptRow")(function
     const placed = placementStatus === "placed";
     const worktreePath = current.worktreePath ?? null;
     yield* insertAttemptRow(sql, {
+      live: ACTIVE_SYNC_PHASES.has(task.phase),
       bindingId: input.bindingRow.binding_id,
       roomId: input.bindingRow.room_id,
       instanceId: lease.route?.instanceId ?? null,
@@ -462,11 +482,6 @@ export const syncAttemptRow = Effect.fn("DispatchStore.syncAttemptRow")(function
       worktreeOwned: placed && worktreePath !== null,
       nowIso: input.nowIso,
     });
-  } else {
-    yield* sql`
-        UPDATE room_dispatch_attempts
-        SET live = 1 WHERE dispatch_id = ${lease.dispatchId}
-      `;
   }
 });
 
@@ -575,6 +590,10 @@ export function setAttemptOwnership(
       worktree_owned = CASE
         WHEN ${input.worktreePath} IS NOT NULL THEN 1
         ELSE worktree_owned
+      END,
+      cleanup_state = CASE
+        WHEN cleanup_state = 'done' THEN 'pending'
+        ELSE cleanup_state
       END,
       updated_at = ${input.nowIso}
     WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch}
@@ -698,6 +717,7 @@ export function incrementCleanupGeneration(
     WHERE dispatch_id = ${input.dispatchId}
       AND epoch = ${input.epoch}
       AND cleanup_state != 'done'
+      AND cleanup_generation < ${DISPATCH_CLEANUP_MAX_GENERATION}
     RETURNING cleanup_generation
   `;
 }

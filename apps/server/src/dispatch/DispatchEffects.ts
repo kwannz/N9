@@ -180,8 +180,10 @@ const isMissingBranchError = (error: unknown): boolean => {
   return reason === "not_a_repository" || reason === "ref_not_found";
 };
 
-const isMissingWorktreeError = (error: unknown): boolean =>
-  gitErrorReason(error) === "not_a_repository";
+const isMissingWorktreeError = (error: unknown): boolean => {
+  const reason = gitErrorReason(error);
+  return reason === "not_a_repository" || reason === "worktree_not_found";
+};
 
 const normalizePath = (value: string): string => value.replace(/\/+$/u, "");
 
@@ -324,6 +326,10 @@ const make = Effect.gen(function* () {
       readonly epoch: number;
       readonly reason: string;
       readonly force?: boolean;
+      readonly ownership?: {
+        readonly threadId: string;
+        readonly worktreePath: string | null;
+      };
       readonly placement?: {
         readonly projectId: string;
         readonly threadId?: string | undefined;
@@ -335,10 +341,19 @@ const make = Effect.gen(function* () {
         input.dispatchId,
         input.epoch,
         Effect.gen(function* () {
+          const now = yield* nowTuple;
+          if (input.ownership !== undefined) {
+            yield* Store.setAttemptOwnership(sql, {
+              dispatchId: input.dispatchId,
+              epoch: input.epoch,
+              threadId: input.ownership.threadId,
+              worktreePath: input.ownership.worktreePath,
+              nowIso: now.iso,
+            });
+          }
           const row = yield* Store.loadAttemptRow(sql, input.dispatchId);
           if (row === undefined) return;
           if (row.cleanup_state === "done" && input.force !== true) return;
-          const now = yield* nowTuple;
           const placement = input.placement;
           const threadIdRaw = row.thread_id ?? placement?.threadId ?? null;
           const threadId = threadIdRaw === null ? null : ThreadId.make(threadIdRaw);
@@ -355,42 +370,40 @@ const make = Effect.gen(function* () {
                 );
           const threadOwned = row.thread_owned === 1 || receiptOwned;
           const knownWorktreePath = row.worktree_path ?? placement?.worktreePath ?? null;
+          const errors: Array<unknown> = [];
+          const recordError = (error: unknown) => {
+            errors.push(error);
+          };
+          let waitFailed = false;
           if (
             threadOwned &&
             threadId !== null &&
             knownWorktreePath === null &&
             Option.isSome(setupTracker)
           ) {
-            yield* awaitWorkspaceReady(threadId, "cleanup");
+            const waitResult = yield* Effect.result(awaitWorkspaceReady(threadId, "cleanup"));
+            if (waitResult._tag === "Failure") {
+              recordError(waitResult.failure);
+              waitFailed = true;
+            }
           }
           let shellWorktreePath: string | null = null;
-          if (threadId !== null) {
+          if (!waitFailed && threadId !== null) {
             const shellResult = yield* Effect.result(threads.getThreadShell(threadId));
             if (shellResult._tag === "Success") {
               shellWorktreePath = shellResult.success?.worktreePath ?? null;
             }
           }
           const worktreePath = knownWorktreePath ?? shellWorktreePath;
-          const errors: Array<unknown> = [];
-          const recordError = (error: unknown) => {
-            errors.push(error);
-          };
-          if (threadOwned && threadId !== null) {
+          if (!waitFailed && threadOwned && threadId !== null) {
+            let shouldTombstone = false;
             const alreadyTombstoned = yield* Store.isThreadTombstoned(sql, threadId);
             if (!alreadyTombstoned) {
               const foundResult = yield* Effect.result(threadExists(threadId));
               if (foundResult._tag === "Failure") {
                 recordError(foundResult.failure);
               } else if (foundResult.success.missing) {
-                const tombstoneResult = yield* Effect.result(
-                  Store.insertTombstonedThread(sql, {
-                    threadId,
-                    roomId: row.room_id,
-                    instanceId: row.instance_id ?? `rmi:dispatch:${input.dispatchId}`,
-                    nowIso: now.iso,
-                  }),
-                );
-                if (tombstoneResult._tag === "Failure") recordError(tombstoneResult.failure);
+                shouldTombstone = true;
               } else {
                 const deleteResult = yield* Effect.result(
                   threads.dispatch({
@@ -402,27 +415,39 @@ const make = Effect.gen(function* () {
                   }),
                 );
                 if (deleteResult._tag === "Failure") {
-                  if (
-                    !isThreadNotFoundFailure(deleteResult.failure) &&
-                    !isRejectedReceiptReplay(deleteResult.failure)
-                  ) {
+                  const idempotent =
+                    isThreadNotFoundFailure(deleteResult.failure) ||
+                    isRejectedReceiptReplay(deleteResult.failure);
+                  if (idempotent) {
+                    const recheck = yield* Effect.result(threadExists(threadId));
+                    if (recheck._tag === "Failure") {
+                      recordError(recheck.failure);
+                    } else if (!recheck.success.missing) {
+                      recordError(deleteResult.failure);
+                    } else {
+                      shouldTombstone = true;
+                    }
+                  } else {
                     recordError(deleteResult.failure);
                   }
                 } else {
-                  const tombstoneResult = yield* Effect.result(
-                    Store.insertTombstonedThread(sql, {
-                      threadId,
-                      roomId: row.room_id,
-                      instanceId: row.instance_id ?? `rmi:dispatch:${input.dispatchId}`,
-                      nowIso: now.iso,
-                    }),
-                  );
-                  if (tombstoneResult._tag === "Failure") recordError(tombstoneResult.failure);
+                  shouldTombstone = true;
                 }
               }
             }
+            if (shouldTombstone) {
+              const tombstoneResult = yield* Effect.result(
+                Store.insertTombstonedThread(sql, {
+                  threadId,
+                  roomId: row.room_id,
+                  instanceId: row.instance_id ?? `rmi:dispatch:${input.dispatchId}`,
+                  nowIso: now.iso,
+                }),
+              );
+              if (tombstoneResult._tag === "Failure") recordError(tombstoneResult.failure);
+            }
           }
-          if (threadOwned) {
+          if (!waitFailed && threadOwned) {
             if (Option.isNone(git) || workspaceRoot === null) {
               recordError(
                 new DispatchError({
@@ -459,6 +484,12 @@ const make = Effect.gen(function* () {
             sql.withTransaction(
               Effect.gen(function* () {
                 const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id);
+                const latest = yield* Store.loadAttemptRow(sql, input.dispatchId);
+                const staleOwnership =
+                  resourceError === undefined &&
+                  latest !== undefined &&
+                  latest.thread_owned === 1 &&
+                  !threadOwned;
                 if (bindingRow !== undefined) {
                   const state = yield* Store.decodeBindingState(bindingRow);
                   const task = state.binding.tasks.find(
@@ -493,15 +524,28 @@ const make = Effect.gen(function* () {
                 }
                 yield* Store.setAttemptCleanupState(sql, {
                   dispatchId: input.dispatchId,
-                  cleanupState: resourceError === undefined ? "done" : "failed",
+                  cleanupState: staleOwnership
+                    ? "failed"
+                    : resourceError === undefined
+                      ? "done"
+                      : "failed",
                   nowIso: now.iso,
                   ...phaseSync,
-                  ...(resourceError === undefined ? { live: 0 as const } : {}),
+                  ...(staleOwnership || resourceError !== undefined ? {} : { live: 0 as const }),
                 });
+                return staleOwnership;
               }),
             ),
           );
           if (txResult._tag === "Failure") recordError(txResult.failure);
+          else if (txResult.success) {
+            recordError(
+              new DispatchError({
+                code: "conflict",
+                message: "Dispatch ownership changed during cleanup.",
+              }),
+            );
+          }
           if (errors.length > 0) {
             const first = errors[0];
             return yield* isDispatchError(first)
@@ -784,19 +828,16 @@ const make = Effect.gen(function* () {
           readonly projectId: string;
           readonly reason: string;
         }) {
-          yield* Store.setAttemptOwnership(sql, {
-            dispatchId: request.dispatchId,
-            epoch: request.epoch,
-            threadId: input.threadId,
-            worktreePath: input.worktreePath,
-            nowIso: now.iso,
-          });
           const result = yield* Effect.result(
             cleanupAttemptResources({
               dispatchId: request.dispatchId,
               epoch: request.epoch,
               reason: input.reason,
               force: true,
+              ownership: {
+                threadId: input.threadId,
+                worktreePath: input.worktreePath,
+              },
               placement: {
                 projectId: input.projectId,
                 threadId: input.threadId,

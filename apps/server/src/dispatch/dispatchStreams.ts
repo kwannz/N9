@@ -31,10 +31,13 @@ export const dispatchNoticeEffectId = (
   ref: string,
 ) => `dispatch:notice:${dispatchId}:${epoch}:${subject}:${ref}`;
 
-export const dispatchCleanupEffectId = (dispatchId: string, epoch: number, generation = 0) =>
-  generation <= 0
-    ? `dispatch:cleanup:${dispatchId}:${epoch}`
-    : `dispatch:cleanup:${dispatchId}:${epoch}:${generation}`;
+export const dispatchCleanupEffectId = (dispatchId: string, epoch: number, generation = 0) => {
+  // Escape the id segment so colons inside dispatch ids cannot collide with epoch/generation.
+  const segment = encodeURIComponent(dispatchId);
+  return generation <= 0
+    ? `dispatch:cleanup:${segment}:${epoch}`
+    : `dispatch:cleanup:${segment}:${epoch}:${generation}`;
+};
 
 export const dispatchThreadId = (dispatchId: string) =>
   ThreadId.make(`dispatch-thread:${dispatchId}`);

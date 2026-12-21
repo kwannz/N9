@@ -28,7 +28,7 @@ import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as Store from "./DispatchStore.ts";
 import { contentDigest, inputPointer, inputScope } from "./inputPolicy.ts";
-import { dispatchThreadId } from "./dispatchStreams.ts";
+import { dispatchCleanupEffectId, dispatchThreadId } from "./dispatchStreams.ts";
 import {
   makeControl,
   makeDispatchTestLayer,
@@ -1265,13 +1265,67 @@ describe("R4 closure place and cleanup lifecycle", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("treats rejected receipt replay as idempotent cleanup success", () => {
+  it.effect.each([
+    { label: "not found", tag: "ProjectionStoreThreadNotFoundError" },
+    { label: "rejected replay", tag: "OrchestratorCommandPreviouslyRejectedError" },
+  ])(
+    "confirms thread is missing before treating $label delete failure as cleanup success",
+    ({ tag: failureTag }) => {
+      const control = makeControl();
+      const { layer } = makeDispatchTestLayer(control);
+      return Effect.gen(function* () {
+        yield* seedDispatchRoom({});
+        const placed = yield* placeRunning();
+        const threadId = dispatchThreadId(placed.launch.lease.dispatchId);
+        const existingShell = control.threadShell;
+        let shellReads = 0;
+        control.threadShell = (id) =>
+          id === threadId && (shellReads += 1) > 2 ? null : existingShell(id);
+        control.threadProjectionFailure = () => ({
+          _tag: "OrchestratorProjectionError",
+          cause: { _tag: "ProjectionStoreThreadNotFoundError" },
+        });
+        control.threadDispatchFailure = { _tag: failureTag };
+        yield* cancelTask(placed.service);
+        const cleanupResult = yield* Effect.exit(
+          placed.effects.cleanup(
+            {
+              type: "dispatch.cleanup",
+              dispatchId: placed.launch.lease.dispatchId,
+              epoch: 1,
+              reason: "rejected-replay",
+            },
+            { willRetry: true, effectId: "cleanup-replay" },
+          ),
+        );
+        assert.isTrue(Exit.isSuccess(cleanupResult));
+        const after = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
+        assert.equal(after?.cleanup_state, "done");
+        assert.equal(after?.live, 0);
+        const tombstones = yield* placed.sql`
+          SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId}
+        `;
+        assert.equal(tombstones.length, 1);
+        assert.equal(
+          control.threadCommands.filter(
+            (command) => (command as { readonly type?: string }).type === "thread.delete",
+          ).length,
+          1,
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect.each([
+    { label: "not found", tag: "ProjectionStoreThreadNotFoundError" },
+    { label: "rejected replay", tag: "OrchestratorCommandPreviouslyRejectedError" },
+  ])("requires the thread to exist after $label delete failure", ({ tag: failureTag }) => {
     const control = makeControl();
     const { layer } = makeDispatchTestLayer(control);
     return Effect.gen(function* () {
       yield* seedDispatchRoom({});
       const placed = yield* placeRunning();
-      control.threadDispatchFailure = { _tag: "OrchestratorCommandPreviouslyRejectedError" };
+      control.threadDispatchFailure = { _tag: failureTag };
       yield* cancelTask(placed.service);
       const cleanupResult = yield* Effect.exit(
         placed.effects.cleanup(
@@ -1279,15 +1333,25 @@ describe("R4 closure place and cleanup lifecycle", () => {
             type: "dispatch.cleanup",
             dispatchId: placed.launch.lease.dispatchId,
             epoch: 1,
-            reason: "rejected-replay",
+            reason: "still-exists",
           },
-          { willRetry: true, effectId: "cleanup-replay" },
+          { willRetry: true, effectId: "cleanup-replay-exists" },
         ),
       );
-      assert.isTrue(Exit.isSuccess(cleanupResult));
+      assert.isTrue(Exit.isFailure(cleanupResult));
       const after = yield* Store.loadAttemptRow(placed.sql, placed.launch.lease.dispatchId);
-      assert.equal(after?.cleanup_state, "done");
-      assert.equal(after?.live, 0);
+      assert.equal(after?.cleanup_state, "failed");
+      assert.equal(after?.live, 1);
+      const tombstones = yield* placed.sql`
+        SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${dispatchThreadId(placed.launch.lease.dispatchId)}
+      `;
+      assert.equal(tombstones.length, 0);
+      assert.equal(
+        control.threadCommands.filter(
+          (command) => (command as { readonly type?: string }).type === "thread.delete",
+        ).length,
+        1,
+      );
     }).pipe(Effect.provide(layer));
   });
 
@@ -1513,7 +1577,7 @@ describe("R4 closure place and cleanup lifecycle", () => {
       const timeoutExit = yield* advanceUntilDone(cleanupFiber);
       assert.isTrue(Exit.isFailure(timeoutExit));
       const pending = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
-      assert.equal(pending?.cleanup_state, "pending");
+      assert.equal(pending?.cleanup_state, "failed");
       assert.equal(pending?.live, 1);
       yield* releaseHold;
       const retry = yield* Effect.exit(
@@ -1560,7 +1624,7 @@ describe("R4 closure place and cleanup lifecycle", () => {
       );
       assert.isTrue(Exit.isFailure(blocked));
       const pending = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
-      assert.equal(pending?.cleanup_state, "pending");
+      assert.equal(pending?.cleanup_state, "failed");
       assert.equal(pending?.live, 1);
       yield* tracker.finish(threadId, "done");
       const retry = yield* Effect.exit(
@@ -1688,5 +1752,259 @@ describe("R4 closure place and cleanup lifecycle", () => {
       assert.equal(done?.cleanup_state, "done");
       assert.equal(done?.live, 0);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "persists timed-out place compensation and recovery cleans the orphan thread and git resources",
+    () => {
+      const control = makeControl();
+      control.trackGitResources = true;
+      const { layer } = makeDispatchTestLayer(control);
+      return Effect.gen(function* () {
+        yield* seedDispatchRoom({});
+        const service = yield* DispatchService.DispatchService;
+        const effects = yield* DispatchEffects.DispatchEffects;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sql = yield* SqlClient.SqlClient;
+        const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        yield* provideTestCaller(
+          service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+        );
+        const launched = yield* provideTestCaller(
+          service.launch({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            mode: "initial",
+            previous: null,
+            expectedVersion: 1,
+            projectId: PROJECT,
+            baseRef: "main",
+          }),
+        );
+        const dispatchId = launched.bindings[0]!.binding.tasks[0]!.current!.lease.dispatchId;
+        const threadId = dispatchThreadId(dispatchId);
+        const worktreePath = `/tmp/n9-dispatch-worktrees/orphan-${dispatchId}`;
+        const branch = `dispatch/${dispatchId}`;
+        const started = yield* Deferred.make<void>();
+        const proceed = yield* Deferred.make<void>();
+        control.launchBehavior = (input) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(proceed);
+            control.worktreeRegistry.add(worktreePath);
+            control.branchRegistry.add(branch);
+            control.threadShell = (id) =>
+              id === threadId
+                ? ({
+                    id: threadId,
+                    projectId: PROJECT,
+                    worktreePath,
+                    branch,
+                    deletedAt: null,
+                    archivedAt: null,
+                  } as never)
+                : null;
+            control.threadProjection = (id) =>
+              id === threadId
+                ? ({
+                    thread: {
+                      id: threadId,
+                      projectId: PROJECT,
+                      worktreePath: null,
+                      deletedAt: null,
+                    },
+                    runs: [
+                      {
+                        id: RunId.make(`run:${threadId}`),
+                        threadId,
+                        ordinal: 1,
+                        status: "running",
+                      },
+                    ],
+                  } as never)
+                : undefined;
+            return {
+              threadId: input.threadId!,
+              projection: {
+                thread: {
+                  id: input.threadId,
+                  projectId: input.projectId,
+                  worktreePath: null,
+                  deletedAt: null,
+                },
+                runs: [
+                  {
+                    id: RunId.make(`run:${input.threadId}`),
+                    threadId,
+                    ordinal: 1,
+                    status: "running",
+                  },
+                ],
+              } as never,
+              resumed: false,
+            };
+          });
+        const claimedPlace = yield* outbox.claimNext({ workerId: "worker-a" });
+        assert.isTrue(Option.isSome(claimedPlace));
+        if (Option.isNone(claimedPlace) || claimedPlace.value.request.type !== "dispatch.place") {
+          return yield* Effect.die("expected place effect");
+        }
+        const placeFiber = yield* Effect.forkChild(
+          Effect.exit(
+            effects.place(claimedPlace.value.request, {
+              willRetry: true,
+              effectId: claimedPlace.value.id,
+            }),
+          ),
+        );
+        yield* Deferred.await(started);
+        yield* cancelTask(service);
+        const cleanupClaimed = yield* outbox.claimNext({ workerId: "worker-b" });
+        assert.isTrue(Option.isSome(cleanupClaimed));
+        if (
+          Option.isNone(cleanupClaimed) ||
+          cleanupClaimed.value.request.type !== "dispatch.cleanup"
+        ) {
+          return yield* Effect.die("expected cleanup effect");
+        }
+        const earlyCleanup = yield* Effect.exit(
+          effects.cleanup(cleanupClaimed.value.request, {
+            willRetry: true,
+            effectId: cleanupClaimed.value.id,
+          }),
+        );
+        assert.isTrue(Exit.isSuccess(earlyCleanup));
+        yield* outbox.succeed({ effectId: cleanupClaimed.value.id, workerId: "worker-b" });
+        const earlyRow = yield* Store.loadAttemptRow(sql, dispatchId);
+        assert.equal(earlyRow?.cleanup_state, "done");
+        assert.equal(earlyRow?.live, 0);
+        assert.equal(earlyRow?.thread_owned, 0);
+        assert.equal(control.threadCommands.length, 0);
+        assert.equal(control.removedWorktrees.length, 0);
+        assert.equal(control.deletedBranches.length, 0);
+
+        const releaseHold = yield* tracker.holdWorkspace(threadId);
+        yield* Deferred.succeed(proceed, undefined);
+        for (let index = 0; index < 8; index += 1) {
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust(Duration.seconds(5));
+        }
+        const placeExit = yield* Fiber.join(placeFiber);
+        assert.isTrue(Exit.isSuccess(placeExit));
+        yield* releaseHold;
+        const afterCompensation = yield* Store.loadAttemptRow(sql, dispatchId);
+        assert.equal(afterCompensation?.cleanup_state, "failed");
+        assert.equal(afterCompensation?.live, 0);
+        assert.equal(afterCompensation?.thread_owned, 1);
+        assert.equal(afterCompensation?.cleanup_generation, 0);
+
+        yield* recovery.reconcileActiveAttempts;
+        const pending = yield* Store.loadAttemptRow(sql, dispatchId);
+        assert.equal(pending?.cleanup_state, "pending");
+        assert.equal(pending?.cleanup_generation, 1);
+        const freshId = dispatchCleanupEffectId(dispatchId, 1, 1);
+        const fresh = yield* outbox.get(freshId);
+        assert.isTrue(Option.isSome(fresh));
+        const reclaimed = yield* outbox.claimNext({ workerId: "worker-c" });
+        assert.isTrue(Option.isSome(reclaimed));
+        if (Option.isNone(reclaimed) || reclaimed.value.request.type !== "dispatch.cleanup") {
+          return yield* Effect.die("expected cleanup effect");
+        }
+        yield* effects.cleanup(reclaimed.value.request, {
+          willRetry: true,
+          effectId: reclaimed.value.id,
+        });
+        yield* outbox.succeed({ effectId: freshId, workerId: "worker-c" });
+        const done = yield* Store.loadAttemptRow(sql, dispatchId);
+        assert.equal(done?.cleanup_state, "done");
+        assert.equal(done?.live, 0);
+        assert.equal(done?.thread_owned, 1);
+        assert.equal(
+          control.threadCommands.filter(
+            (command) => (command as { readonly type?: string }).type === "thread.delete",
+          ).length,
+          1,
+        );
+        assert.equal(control.removedWorktrees.length, 1);
+        assert.equal(control.removedWorktrees[0]?.path, worktreePath);
+        assert.equal(control.deletedBranches.length, 1);
+        assert.equal(control.deletedBranches[0]?.refName, branch);
+        assert.equal(control.worktreeRegistry.size, 0);
+        assert.equal(control.branchRegistry.size, 0);
+        const tombstones = yield* sql`
+          SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId}
+        `;
+        assert.equal(tombstones.length, 1);
+
+        yield* recovery.reconcileActiveAttempts;
+        const stable = yield* Store.loadAttemptRow(sql, dispatchId);
+        assert.equal(stable?.cleanup_state, "done");
+        assert.equal(stable?.cleanup_generation, 1);
+        assert.equal(stable?.live, 0);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("caps cleanup generations and converges at exhaustion", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const placed = yield* placeRunning();
+      const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+      const dispatchId = placed.launch.lease.dispatchId;
+      const MAX = Store.DISPATCH_CLEANUP_MAX_GENERATION;
+      yield* cancelTask(placed.service);
+      control.removeWorktreeError = gitError(undefined, "persistent failure");
+      for (let generation = 0; generation <= MAX; generation += 1) {
+        const claimed = yield* placed.outbox.claimNext({ workerId: `w-${generation}` });
+        assert.isTrue(Option.isSome(claimed));
+        if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.cleanup") {
+          return yield* Effect.die("expected cleanup effect");
+        }
+        assert.equal(claimed.value.id, dispatchCleanupEffectId(dispatchId, 1, generation));
+        const exit = yield* Effect.exit(
+          placed.effects.cleanup(claimed.value.request, {
+            willRetry: true,
+            effectId: claimed.value.id,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(exit));
+        yield* placed.outbox.fail({
+          effectId: claimed.value.id,
+          workerId: `w-${generation}`,
+          error: "cleanup failed",
+        });
+        if (generation < MAX) {
+          yield* recovery.reconcileActiveAttempts;
+          const pendingRow = yield* Store.loadAttemptRow(placed.sql, dispatchId);
+          assert.equal(pendingRow?.cleanup_state, "pending");
+          assert.equal(pendingRow?.cleanup_generation, generation + 1);
+        }
+      }
+      yield* recovery.reconcileActiveAttempts;
+      const exhausted = yield* Store.loadAttemptRow(placed.sql, dispatchId);
+      assert.equal(exhausted?.cleanup_state, "failed");
+      assert.equal(exhausted?.cleanup_generation, MAX);
+      assert.equal(exhausted?.error_code, Store.DISPATCH_CLEANUP_EXHAUSTED_CODE);
+      const rows = yield* placed.sql`
+        SELECT effect_id FROM orchestration_v2_effect_outbox WHERE effect_type = 'dispatch.cleanup'
+      `;
+      assert.equal(rows.length, 0);
+      yield* recovery.reconcileActiveAttempts;
+      const stable = yield* Store.loadAttemptRow(placed.sql, dispatchId);
+      assert.equal(stable?.cleanup_generation, MAX);
+      assert.equal(stable?.cleanup_state, "failed");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it("namespaces cleanup effect ids against colon-bearing dispatch ids", () => {
+    const first = dispatchCleanupEffectId("att:1", 2, 0);
+    const second = dispatchCleanupEffectId("att", 1, 2);
+    assert.notEqual(first, second);
+    assert.equal(first, "dispatch:cleanup:att%3A1:2");
+    assert.equal(second, "dispatch:cleanup:att:1:2");
   });
 });

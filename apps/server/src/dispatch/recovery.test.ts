@@ -837,4 +837,40 @@ describe("R4 closure recovery pagination", () => {
       assert.equal(oldRows[0]?.phase, "placing");
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("process-loss recovery drains more than 64 attempts", () =>
+    Effect.gen(function* () {
+      const control = makeControl();
+      const { layer } = makeDispatchTestLayer(control);
+      yield* Effect.gen(function* () {
+        yield* seedDispatchRoom({});
+        const service = yield* DispatchService.DispatchService;
+        const sql = yield* SqlClient.SqlClient;
+        const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+        yield* provideTestCaller(
+          service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+        );
+        const old = "2026-01-01T00:00:00.000Z";
+        for (let index = 0; index < 70; index += 1) {
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              ${`att-drain-${index}`}, ${BINDING}, ${ROOM}, NULL, ${`drain-${index}`}, 1,
+              'placing', 1, 'old-boot', 0, 1, '{}', ${PROJECT}, NULL, 'pending', 'none',
+              ${old}, ${old}
+            )
+          `;
+        }
+        const result = yield* recovery.reconcileAfterProcessLoss;
+        assert.deepEqual(result, { requeued: 0, cancelled: 0 });
+        const remaining = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM room_dispatch_attempts WHERE phase != 'failed'
+        `;
+        assert.equal(remaining[0]?.count, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

@@ -6,6 +6,7 @@ import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkMigrationManifest, runForkMigrations } from "../persistence/ForkMigrations.ts";
+import F023RoomDispatch from "../persistence/ForkMigrations/F023_RoomDispatch.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import {
   claimUsedDispatchId,
@@ -413,5 +414,76 @@ describe("F023/F024 dispatch schema", () => {
       const after = yield* sql`SELECT 1 FROM room_dispatch_used_ids`;
       assert.equal(after.length, 1);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "matches fresh F023+F024 schema with an R3-shaped upgrade through real migrations",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const capture = Effect.gen(function* () {
+          const attempts = yield* sql<{
+            readonly name: string;
+            readonly type: string;
+            readonly notnull: number;
+            readonly dflt_value: string | null;
+            readonly pk: number;
+          }>`PRAGMA table_info(room_dispatch_attempts)`;
+          const used = yield* sql<{
+            readonly name: string;
+            readonly type: string;
+            readonly notnull: number;
+            readonly dflt_value: string | null;
+            readonly pk: number;
+          }>`PRAGMA table_info(room_dispatch_used_ids)`;
+          const cursors = yield* sql<{
+            readonly name: string;
+            readonly type: string;
+            readonly notnull: number;
+            readonly dflt_value: string | null;
+            readonly pk: number;
+          }>`PRAGMA table_info(room_dispatch_stream_cursors)`;
+          const fks = yield* sql<{
+            readonly table: string;
+            readonly from: string;
+            readonly to: string | null;
+          }>`
+          SELECT "table", "from", "to" FROM pragma_foreign_key_list('room_dispatch_attempts')
+          UNION ALL
+          SELECT "table", "from", "to" FROM pragma_foreign_key_list('room_dispatch_used_ids')
+          UNION ALL
+          SELECT "table", "from", "to" FROM pragma_foreign_key_list('room_dispatch_stream_cursors')
+          ORDER BY "table", "from"
+        `;
+          const indexes = yield* sql<{ readonly name: string; readonly sql: string | null }>`
+          SELECT name, sql FROM sqlite_master
+          WHERE type = 'index' AND name LIKE 'idx_room_dispatch_%'
+          ORDER BY name
+        `;
+          const columns = (rows: typeof attempts) =>
+            rows.map((row) => [row.name, row.type, row.notnull, row.dflt_value, row.pk]);
+          return {
+            attempts: columns(attempts),
+            used: columns(used),
+            cursors: columns(cursors),
+            fks: fks.map((row) => [row.table, row.from, row.to]),
+            indexes: indexes.map((row) => [row.name, row.sql]),
+          };
+        });
+        const fresh = yield* capture;
+        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 24`;
+        yield* sql`DROP TABLE room_dispatch_attempts`;
+        yield* sql`DROP TABLE room_dispatch_used_ids`;
+        yield* F023RoomDispatch;
+        const ran = yield* runForkMigrations();
+        assert.deepEqual(
+          ran.map(([, name]) => name),
+          ["F024_RoomDispatchUpgrade"],
+        );
+        assert.deepEqual(yield* capture, fresh);
+        const fk = yield* sql`PRAGMA foreign_key_check`;
+        assert.deepEqual([...fk], []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

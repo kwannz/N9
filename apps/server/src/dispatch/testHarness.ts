@@ -213,15 +213,13 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
           turnItem: null,
         };
       }),
-    dispatch: (command: OrchestrationV2ServerCommand) => {
+    dispatch: Effect.fn("testHarness.dispatch")(function* (command: OrchestrationV2ServerCommand) {
+      control.threadCommands.push(command);
       if (control.threadDispatchFailure !== undefined) {
-        return Effect.fail(control.threadDispatchFailure as never);
+        return yield* Effect.fail(control.threadDispatchFailure as never);
       }
-      return Effect.sync(() => {
-        control.threadCommands.push(command);
-        return { accepted: true, sequence: 1 };
-      });
-    },
+      return { accepted: true, sequence: 1 };
+    }),
   };
   const fakeLaunch = {
     launch: Effect.fn("testHarness.launch")(function* (

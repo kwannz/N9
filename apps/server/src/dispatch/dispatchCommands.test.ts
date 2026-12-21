@@ -973,6 +973,163 @@ describe("R4 closure commands", () => {
     },
   );
 
+  it.effect("preserves attested wait evidence when a newer wait supersedes the same check", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, threadId, attempt } = yield* start(checkNode);
+      yield* service.workerWait({
+        threadId,
+        wait: "w1",
+        provider: "ci",
+        resource: "tests",
+        digest: H1,
+      });
+      control.gitHeads.push(H1, H1);
+      yield* service.workerReport({ threadId, outcome: "succeeded", artifact: "output" });
+      const base = control.threadProjection(threadId) as OrchestrationV2ThreadProjection;
+      control.threadProjection = (id) =>
+        id === threadId
+          ? ({
+              ...base,
+              runs: base.runs.map((run) => ({ ...run, status: "completed" as const })),
+            } as never)
+          : undefined;
+      yield* provideTestCaller(
+        service.signal({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          wait: "w1",
+          provider: "ci",
+          resource: "tests",
+          digest: H1,
+        }),
+      );
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      yield* service.workerWait({
+        threadId,
+        wait: "w2",
+        provider: "ci",
+        resource: "tests",
+        digest: H1,
+        deadline: nowMs + 60_000,
+      });
+      const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+      const waits = shown.bindings[0]!.binding.tasks[0]!.current!.waits;
+      assert.equal(waits.find((entry) => entry.wait === "w1")?.attestedBy, "owner");
+      assert.isTrue(waits.some((entry) => entry.wait === "w2"));
+      yield* TestClock.adjust(Duration.millis(120_000));
+      control.gitHeads.push(H1, H1);
+      const accepted = yield* provideTestCaller(
+        service.accept({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      assert.equal(accepted.bindings[0]!.binding.tasks[0]!.phase, "accepted");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not resurrect a cleaned terminal attempt when another task launches", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const taskB = DispatchTaskId.make("B");
+      const nodeB = { ...node, task: taskB };
+      yield* provideTestCaller(
+        service.bind({
+          roomId: ROOM,
+          bindingId: BINDING,
+          nodes: [node, nodeB],
+          expectedVersion: 0,
+        }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const claimed = yield* outbox.claimNext({ workerId: "place-worker" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") {
+        return yield* Effect.die("expected place effect");
+      }
+      yield* effects.place(claimed.value.request, {
+        willRetry: true,
+        effectId: claimed.value.id,
+      });
+      yield* outbox.succeed({ effectId: claimed.value.id, workerId: "place-worker" });
+      yield* provideTestCaller(service.cancel({ roomId: ROOM, bindingId: BINDING, task: TASK }));
+      const cleanupClaimed = yield* outbox.claimNext({ workerId: "cleanup-worker" });
+      assert.isTrue(Option.isSome(cleanupClaimed));
+      if (
+        Option.isNone(cleanupClaimed) ||
+        cleanupClaimed.value.request.type !== "dispatch.cleanup"
+      ) {
+        return yield* Effect.die("expected cleanup effect");
+      }
+      yield* effects.cleanup(cleanupClaimed.value.request, {
+        willRetry: true,
+        effectId: cleanupClaimed.value.id,
+      });
+      yield* outbox.succeed({ effectId: cleanupClaimed.value.id, workerId: "cleanup-worker" });
+      const cleaned = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(cleaned?.phase, "canceled");
+      assert.equal(cleaned?.cleanup_state, "done");
+      assert.equal(cleaned?.live, 0);
+      const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+      yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: taskB,
+          mode: "initial",
+          previous: null,
+          expectedVersion: shown.bindings[0]!.binding.version,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      const stillClean = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(stillClean?.live, 0);
+      const old = "2026-08-01T00:00:00.000Z";
+      yield* sql`
+        UPDATE room_dispatch_attempts SET updated_at = ${old}
+        WHERE dispatch_id = ${attempt.lease.dispatchId}
+      `;
+      const pruned = yield* Store.pruneDispatchData(sql, {
+        nowIso: "2026-09-01T00:00:00.000Z",
+        cutoffIso: "2026-08-25T00:00:00.000Z",
+        batch: 100,
+      });
+      assert.equal(pruned.attempts, 1);
+      const removed = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.isUndefined(removed);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("keeps dispatch ids reserved across room deletion", () => {
     const control = makeControl();
     const { layer } = makeDispatchTestLayer(control);

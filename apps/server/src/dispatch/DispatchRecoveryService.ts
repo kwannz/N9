@@ -245,6 +245,30 @@ const make = Effect.gen(function* () {
     return undefined;
   });
 
+  const exhaustCleanup = Effect.fn("DispatchRecoveryService.exhaustCleanup")(function* (
+    row: Store.AttemptRow,
+    nowIso: string,
+  ) {
+    if (row.error_code === Store.DISPATCH_CLEANUP_EXHAUSTED_CODE) return;
+    yield* Store.setAttemptCleanupState(sql, {
+      dispatchId: row.dispatch_id,
+      cleanupState: "failed",
+      errorCode: Store.DISPATCH_CLEANUP_EXHAUSTED_CODE,
+      nowIso,
+    });
+    yield* sql`
+      DELETE FROM orchestration_v2_effect_outbox
+      WHERE effect_type = 'dispatch.cleanup'
+        AND status = 'failed'
+        AND thread_id = ${attemptLane(row.dispatch_id)}
+    `;
+    yield* Effect.logWarning("Dispatch cleanup exhausted retries", {
+      dispatchId: row.dispatch_id,
+      generation: row.cleanup_generation,
+      errorCode: Store.DISPATCH_CLEANUP_EXHAUSTED_CODE,
+    });
+  });
+
   const recoverRow = Effect.fn("DispatchRecoveryService.recoverRow")(function* (
     row: Store.AttemptRow,
     plan: RecoveryPlan,
@@ -319,12 +343,20 @@ const make = Effect.gen(function* () {
       }
       return undefined;
     }
+    if (generation >= Store.DISPATCH_CLEANUP_MAX_GENERATION) {
+      yield* exhaustCleanup(row, nowIso);
+      return undefined;
+    }
     if (status !== undefined) {
       const incremented = yield* Store.incrementCleanupGeneration(sql, {
         dispatchId: row.dispatch_id,
         epoch: row.epoch,
         nowIso,
       });
+      if (incremented.length === 0) {
+        yield* exhaustCleanup(row, nowIso);
+        return undefined;
+      }
       generation = incremented[0]?.cleanup_generation ?? generation + 1;
     } else {
       yield* Store.setAttemptCleanupState(sql, {
@@ -366,6 +398,10 @@ const make = Effect.gen(function* () {
               .pipe(Effect.orElseSucceed(() => Option.none()));
             const status = Option.getOrUndefined(existing)?.status;
             if (status === "pending" || status === "running") return;
+            if (generation >= Store.DISPATCH_CLEANUP_MAX_GENERATION) {
+              yield* exhaustCleanup(row, nowIso);
+              return;
+            }
             const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id);
             let projectId = (row.project_id ?? "unknown") as ProjectId;
             let baseRef: string | undefined;
@@ -387,6 +423,10 @@ const make = Effect.gen(function* () {
               epoch: row.epoch,
               nowIso,
             });
+            if (incremented.length === 0) {
+              yield* exhaustCleanup(row, nowIso);
+              return;
+            }
             const nextGeneration = incremented[0]?.cleanup_generation ?? generation + 1;
             const request: Extract<
               EffectOutbox.OrchestrationEffectRequestV2,
@@ -431,11 +471,18 @@ const make = Effect.gen(function* () {
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
       const nowMs = DateTime.toEpochMillis(now);
-      const rows = yield* Store.listProcessLostAttemptRows(sql, dispatchBootId);
+      let after: { readonly updatedAt: string; readonly dispatchId: string } | undefined;
       const plans: Array<{ readonly row: Store.AttemptRow; readonly plan: RecoveryPlan }> = [];
-      for (const row of rows) {
-        const plan = yield* planFor(row, "process-loss", nowMs);
-        if (plan !== undefined) plans.push({ row, plan });
+      for (;;) {
+        const rows = yield* Store.listProcessLostAttemptRows(sql, dispatchBootId, 64, after);
+        if (rows.length === 0) break;
+        for (const row of rows) {
+          const plan = yield* planFor(row, "process-loss", nowMs);
+          if (plan !== undefined) plans.push({ row, plan });
+        }
+        if (rows.length < 64) break;
+        const last = rows[rows.length - 1]!;
+        after = { updatedAt: last.updated_at, dispatchId: last.dispatch_id };
       }
       return yield* sql.withTransaction(
         Effect.gen(function* () {

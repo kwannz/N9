@@ -676,6 +676,11 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
     /^fatal: (?:invalid reference: |not a valid object name|needed a single revision|bad revision |'.+' is not a commit and a branch '.+' cannot be created from it)/im,
     "ref_not_found",
   ],
+  [/^error: branch '[^'\r\n]+' not found\.?$/im, "ref_not_found"],
+  [
+    /^fatal: (?:'[^'\r\n]+' is not a working tree|cannot remove working tree\b)/im,
+    "worktree_not_found",
+  ],
   // `[remote rejected]` is only printed for a push. The remote's explanation
   // follows in parentheses; it is server text, so it is never quoted.
   [/^[ \t]*![ \t]+\[remote rejected\]/im, "push_rejected_by_remote"],
@@ -9767,12 +9772,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* Effect.logWarning(
       `GitVcsDriver.removeWorktree: git worktree remove exited with code ${result.exitCode} for ${input.path} (stderr length ${result.stderr.length}).`,
     );
+    const reason = classifyGitFailure(result.stderr);
     return yield* new GitCommandError({
       ...gitCommandContext({
         operation: "GitVcsDriver.removeWorktree",
         cwd: input.cwd,
         args: result.args,
       }),
+      ...(reason === null ? {} : { reason }),
       detail: "git worktree remove failed",
       ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
       stdoutLength: result.stdout.length,
@@ -10048,12 +10055,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const listLocalBranchNames: GitVcsDriver.GitVcsDriver["Service"]["listLocalBranchNames"] = (
     cwd,
   ) =>
-    runGitStdout("GitVcsDriver.listLocalBranchNames", cwd, [
-      "branch",
-      "--list",
-      "--no-column",
-      "--format=%(refname:lstrip=2)",
-    ]).pipe(
+    executeGit(
+      "GitVcsDriver.listLocalBranchNames",
+      cwd,
+      ["branch", "--list", "--no-column", "--format=%(refname:lstrip=2)"],
+      { appendTruncationMarker: true },
+    ).pipe(
+      Effect.flatMap((result) =>
+        result.stdoutTruncated
+          ? Effect.fail(
+              new GitCommandError({
+                ...gitCommandContext({
+                  operation: "GitVcsDriver.listLocalBranchNames",
+                  cwd,
+                  args: ["branch", "--list", "--no-column", "--format=%(refname:lstrip=2)"],
+                }),
+                detail: "Git branch list output was truncated.",
+              }),
+            )
+          : Effect.succeed(result.stdout),
+      ),
       Effect.map((stdout) => {
         const branchNames: Array<string> = [];
         for (const line of stdout.split("\n")) {

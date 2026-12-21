@@ -1293,6 +1293,33 @@ const makeRoomMemberService = Effect.gen(function* () {
                         `.pipe(Effect.mapError(mapSqlError));
                       }
                     }
+                    const activeDispatchRows = yield* sql<{
+                      readonly thread_id: string;
+                      readonly project_id: string;
+                    }>`
+                      SELECT thread_id, project_id FROM room_dispatch_attempts
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${input.instanceId}
+                        AND thread_id IS NOT NULL
+                        AND live = 1
+                        AND phase IN ('placing','running','rest','review_pending')
+                    `.pipe(Effect.orElseSucceed(() => []));
+                    for (const row of activeDispatchRows) {
+                      if (!allowedByProject.has(row.project_id)) {
+                        narrowedThreadIds.add(row.thread_id);
+                        yield* sql`
+                          INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                            thread_id, room_id, instance_id, deleted_at
+                          ) VALUES (${row.thread_id}, ${input.roomId}, ${input.instanceId}, ${now})
+                        `.pipe(Effect.mapError(mapSqlError));
+                        yield* sql`
+                          DELETE FROM room_timeline_run_owners
+                          WHERE room_id = ${input.roomId} AND thread_id = ${row.thread_id}
+                        `.pipe(Effect.orElseSucceed(() => undefined));
+                      } else if (forceStopProjectIds.has(row.project_id)) {
+                        narrowedThreadIds.add(row.thread_id);
+                      }
+                    }
                   }
                   if (forceStopProjectIds.size > 0) {
                     const forceStoppedRows = yield* sql<{ readonly thread_id: string }>`

@@ -5039,3 +5039,107 @@ describe("Phase 2.4 ordered stop and MCP revocation", () => {
     );
   });
 });
+
+it.effect("direct room stop fences active dispatch attempt threads", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(
+      db.file,
+      (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId } = yield* seed(harness.rooms, 4);
+          const now = "2026-01-01T00:00:01.000Z";
+          const dispatchId = "att-room-stop-dispatch";
+          const threadId = ThreadId.make(`dispatch-thread:${dispatchId}`);
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-room-stop', ${roomId}, 'owner', NULL, 1, 'run-stop', 1, 1, 0,
+              '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              ${dispatchId}, 'binding-room-stop', ${roomId}, NULL, 'T1', 1, 'running', 1,
+              NULL, 0, 1, 'null', ${projectId}, ${threadId}, 'placed', 'none', ${now}, ${now}
+            )
+          `;
+          yield* harness.rooms.stopWithReceipt(roomId);
+          const fences = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId} AND effect_type = 'thread.stop'
+          `;
+          assert.isAtLeast(fences.length, 1);
+        }),
+      { stopWaitTimeoutMs: 0 },
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+it.effect("direct room delete fences and tombstones active dispatch attempt threads", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(
+      db.file,
+      (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 4);
+          const now = "2026-01-01T00:00:01.000Z";
+          const dispatchId = "att-room-delete-dispatch";
+          const threadId = ThreadId.make(`dispatch-thread:${dispatchId}`);
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-room-delete', ${roomId}, ${redMemberId}, NULL, 1, 'run-delete', 1, 1, 0,
+              '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              ${dispatchId}, 'binding-room-delete', ${roomId}, ${redMemberId}, 'T1', 1,
+              'running', 1, NULL, 0, 1, 'null', ${projectId}, ${threadId}, 'placed', 'none',
+              ${now}, ${now}
+            )
+          `;
+          yield* harness.rooms.deleteRoom(roomId);
+          const tombstones = yield* sql<{
+            readonly room_id: string;
+            readonly instance_id: string;
+          }>`
+            SELECT room_id, instance_id FROM room_deleted_tombstoned_threads
+            WHERE thread_id = ${threadId}
+          `;
+          assert.deepEqual(
+            tombstones.map((row) => [row.room_id, row.instance_id]),
+            [[String(roomId), String(redMemberId)]],
+          );
+          const fences = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId} AND effect_type = 'thread.stop'
+          `;
+          assert.isAtLeast(fences.length, 1);
+          const attempts = yield* sql`
+            SELECT 1 FROM room_dispatch_attempts WHERE dispatch_id = ${dispatchId}
+          `;
+          assert.equal(attempts.length, 0);
+        }),
+      { stopWaitTimeoutMs: 0 },
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);

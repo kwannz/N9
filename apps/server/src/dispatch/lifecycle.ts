@@ -247,10 +247,12 @@ export function interact(
         digest: cmd.digest,
         deadline: cmd.deadline,
       };
-      // Same provider+resource supersedes the prior wait so a retried check never deadlocks.
+      // Same provider+resource supersedes the prior unattested wait; attested waits remain evidence.
       const waits = [
         ...normalized.waits.filter(
-          (w) => !(w.provider === cmd.provider && w.resource === cmd.resource),
+          (w) =>
+            w.attestedBy !== undefined ||
+            !(w.provider === cmd.provider && w.resource === cmd.resource),
         ),
         waiting,
       ];
