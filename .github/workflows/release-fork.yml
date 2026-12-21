@@ -307,3 +307,12 @@ jobs:
             gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
               --verify-tag --latest --title "N9 ${VERSION}" --notes "$notes"
           fi
+
+  mirror-r2:
+    name: Mirror release to Cloudflare R2
+    needs: [validate, publish-feed]
+    uses: ./.github/workflows/mirror-r2.yml
+    with:
+      tag: ${{ needs.validate.outputs.tag }}
+      prune_dry_run: true
+    secrets: inherit
