@@ -76,13 +76,12 @@ export const run = Effect.fn("FirstRunAgents.run")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const recordPath = path.join(config.baseDir, "tools", "first-run-agents.json");
-  const handled = new Set(
-    yield* fs.readFileString(recordPath).pipe(
-      Effect.flatMap(decodeHandled),
-      Effect.map((record) => record.handled),
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    ),
+  // The record exists from the moment a first run begins, so an interrupted one is resumed.
+  const record = yield* fs.readFileString(recordPath).pipe(
+    Effect.flatMap(decodeHandled),
+    Effect.orElseSucceed(() => null),
   );
+  const handled = new Set(record?.handled);
   const open = FIRST_RUN_DRIVERS.filter((driver) => !handled.has(driver));
   if (open.length === 0) return;
 
@@ -100,9 +99,13 @@ export const run = Effect.fn("FirstRunAgents.run")(function* () {
 
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   if (!(yield* serverSettings.getSettings).installAgentsOnFirstRun) return;
-  // Projects mean N9 was in use before this feature: what is missing here is missing by choice.
-  const projects = yield* ProjectStore.ProjectStoreV2;
-  if ((yield* projects.list({ includeDeleted: true })).length > 0) return yield* markHandled(open);
+  if (record === null) {
+    // Projects mean N9 was in use before this feature: what is missing here is missing by choice.
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const inUse = (yield* projects.list({ includeDeleted: true })).length > 0;
+    yield* markHandled(inUse ? open : []);
+    if (inUse) return;
+  }
 
   // Until the login shell answers, PATH can lack a CLI the user already has.
   const environment = yield* HostProcess.Environment;
@@ -132,25 +135,28 @@ export const run = Effect.fn("FirstRunAgents.run")(function* () {
     const env = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(instance.environment, environment),
     );
-    if ((yield* resolveCommandPath(vendorCliBinary(driver), { env })) === null) {
-      yield* Effect.logInfo("Installing a coding agent on first run.", { driver });
-      const { operationId } = yield* installation.start({ instanceId }, { automatic: true });
-      // Quitting ends this wait before the record is written, so the next start tries again.
-      yield* installation.subscribe({ instanceId }).pipe(
-        Stream.takeUntil((state) => state.operationId !== operationId || isTerminal(state)),
-        Stream.runDrain,
-      );
-    }
-    yield* markHandled([driver]);
+    if ((yield* resolveCommandPath(vendorCliBinary(driver), { env })) !== null) return;
+    yield* Effect.logInfo("Installing a coding agent on first run.", { driver });
+    const { operationId } = yield* installation.start({ instanceId }, { automatic: true });
+    yield* installation.subscribe({ instanceId }).pipe(
+      Stream.takeUntil((state) => state.operationId !== operationId || isTerminal(state)),
+      Stream.runDrain,
+    );
   });
   yield* Effect.forEach(
     open,
-    (driver) =>
-      installOne(driver).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not install a coding agent on first run.", { driver, cause }),
-        ),
-      ),
+    (driver) => {
+      const logFailure = Effect.catchCause((cause) =>
+        Effect.logWarning("Could not install a coding agent on first run.", { driver, cause }),
+      );
+      return installOne(driver).pipe(
+        logFailure,
+        // Skipped and failed agents count too: enabling one months later is not a first run.
+        // Quitting interrupts before this, so the next start tries again.
+        Effect.andThen(markHandled([driver])),
+        logFailure,
+      );
+    },
     { concurrency: "unbounded", discard: true },
   );
 });

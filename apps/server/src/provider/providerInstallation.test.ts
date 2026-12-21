@@ -8,9 +8,11 @@ import {
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -355,15 +357,16 @@ describe("provider installation routing", () => {
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("first-run agent installs", () => {
   /** One computer across app launches: its files, and what each launch asked to install. */
-  const makeComputer = Effect.fn("FirstRunAgents.test.makeComputer")(function* (
-    input: {
-      readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
-      readonly server?: Partial<ServerConfig.ServerConfig["Service"]>;
-      readonly projects?: number;
-      readonly outcome?: ProviderInstallState["phase"];
-      readonly allowedDrivers?: ReadonlyArray<ProviderDriverKind>;
-    } = {},
-  ) {
+  interface Launch {
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly server?: Partial<ServerConfig.ServerConfig["Service"]>;
+    readonly projects?: number;
+    readonly outcome?: ProviderInstallState["phase"];
+    readonly allowedDrivers?: ReadonlyArray<ProviderDriverKind>;
+    /** Installs report here and then never end. */
+    readonly downloading?: Queue.Queue<string>;
+  }
+  const makeComputer = Effect.fn("FirstRunAgents.test.makeComputer")(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-first-run-" });
     const bin = `${root}/user-bin`;
@@ -372,56 +375,75 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("first-run agen
       Effect.provide(ServerConfig.layerTest(root, `${root}/base`)),
     );
     const started: string[] = [];
-    const launch = FirstRunAgents.run().pipe(
-      Effect.provideService(HostProcess.Environment, { HOME: root, PATH: bin }),
-      Effect.provideService(HostProcess.HomeDirectory, root),
-      Effect.provideService(ServerConfig.ServerConfig, {
-        ...config,
-        mode: "desktop",
-        desktopBootstrapToken: "token",
-        desktopTelemetryFd: 4,
-        ...input.server,
-      }),
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.effect(
-            ServerSettings.ServerSettingsService,
-            Effect.service(ServerSettings.ServerSettingsService).pipe(
-              Effect.map((service) => ({
-                ...service,
-                ...(input.allowedDrivers
-                  ? {
-                      managedPolicy: {
-                        limits: { providers: { allowedDrivers: input.allowedDrivers } },
-                      } as never,
-                    }
-                  : {}),
-              })),
-            ),
-          ).pipe(Layer.provide(ServerSettings.layerTest(input.settings))),
-          Layer.mock(ProjectStore.ProjectStoreV2)({
-            list: () =>
-              Effect.succeed(Array.from({ length: input.projects ?? 0 }, () => ({}) as never)),
-          }),
-          Layer.mock(ProviderInstallation.ProviderInstallation)({
-            start: (target) =>
-              Effect.sync(() => {
-                started.push(target.instanceId);
-                return { ...state, operationId: "first", phase: "verifying" as const };
-              }),
-            subscribe: () =>
-              Stream.make(
-                { ...state, operationId: "first", phase: "downloading" as const },
-                { ...state, operationId: "first", phase: input.outcome ?? "succeeded" },
+    const launch = (input: Launch = {}) =>
+      FirstRunAgents.run().pipe(
+        Effect.provideService(HostProcess.Environment, { HOME: root, PATH: bin }),
+        Effect.provideService(HostProcess.HomeDirectory, root),
+        Effect.provideService(ServerConfig.ServerConfig, {
+          ...config,
+          mode: "desktop",
+          desktopBootstrapToken: "token",
+          desktopTelemetryFd: 4,
+          ...input.server,
+        }),
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.effect(
+              ServerSettings.ServerSettingsService,
+              Effect.service(ServerSettings.ServerSettingsService).pipe(
+                Effect.map((service) => ({
+                  ...service,
+                  ...(input.allowedDrivers
+                    ? {
+                        managedPolicy: {
+                          limits: { providers: { allowedDrivers: input.allowedDrivers } },
+                        } as never,
+                      }
+                    : {}),
+                })),
               ),
-          }),
+            ).pipe(Layer.provide(ServerSettings.layerTest(input.settings))),
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              list: () =>
+                Effect.succeed(Array.from({ length: input.projects ?? 0 }, () => ({}) as never)),
+            }),
+            Layer.mock(ProviderInstallation.ProviderInstallation)({
+              start: (target) =>
+                Effect.sync(() => {
+                  started.push(target.instanceId);
+                  return { ...state, operationId: "first", phase: "verifying" as const };
+                }),
+              subscribe: (target) =>
+                Stream.make({ ...state, operationId: "first", phase: "downloading" as const }).pipe(
+                  Stream.concat(
+                    input.downloading
+                      ? Stream.fromEffect(
+                          Queue.offer(input.downloading, target.instanceId).pipe(
+                            Effect.andThen(Effect.never),
+                          ),
+                        )
+                      : Stream.make({
+                          ...state,
+                          operationId: "first",
+                          phase: input.outcome ?? "succeeded",
+                        }),
+                  ),
+                ),
+            }),
+          ),
         ),
-      ),
-    );
+      );
     const own = (cli: string) =>
       fs.writeFileString(`${bin}/${cli}`, "#!/bin/sh\n", { mode: 0o755 });
     const disown = (cli: string) => fs.remove(`${bin}/${cli}`, { force: true });
-    return { started, launch, own, disown };
+    /** Starts the app and quits it while `count` installs are still downloading. */
+    const launchAndQuit = Effect.fn(function* (count: number) {
+      const downloading = yield* Queue.unbounded<string>();
+      const app = yield* launch({ downloading }).pipe(Effect.forkChild);
+      yield* Queue.takeN(downloading, count);
+      yield* Fiber.interrupt(app);
+    });
+    return { started, launch, launchAndQuit, own, disown };
   });
 
   // Every starting state with every ending, then launches after the user removes both CLIs.
@@ -434,19 +456,51 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("first-run agen
     "installs only what is missing, once, with $owned present and installs that end $outcome",
     ({ owned, outcome }) =>
       Effect.gen(function* () {
-        const computer = yield* makeComputer({ outcome });
+        const computer = yield* makeComputer();
         for (const driver of owned) yield* computer.own(clis[driver]);
-        yield* computer.launch;
+        yield* computer.launch({ outcome });
         const missing = (["claudeAgent", "codex"] as const).filter(
           (driver) => !owned.includes(driver),
         );
         assert.sameMembers(computer.started, missing);
 
         for (const cli of Object.values(clis)) yield* computer.disown(cli);
-        yield* computer.launch;
-        yield* computer.launch;
+        yield* computer.launch({ outcome });
+        yield* computer.launch({ outcome });
         assert.lengthOf(computer.started, missing.length);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.each(
+    starts.flatMap((owned) =>
+      [1, 2].flatMap((quits) => [0, 1].map((projects) => ({ owned: [...owned], quits, projects }))),
+    ),
+  )(
+    "resumes after quitting mid-install $quits time(s), with $owned present and $projects project(s) added",
+    ({ owned, quits, projects }) =>
+      Effect.gen(function* () {
+        const computer = yield* makeComputer();
+        for (const driver of owned) yield* computer.own(clis[driver]);
+        const missing = (["claudeAgent", "codex"] as const).filter(
+          (driver) => !owned.includes(driver),
+        );
+        for (let quit = 0; quit < quits; quit++) yield* computer.launchAndQuit(missing.length);
+        computer.started.length = 0;
+
+        yield* computer.launch({ projects });
+        assert.sameMembers(computer.started, missing);
+        yield* computer.launch({ projects });
+        assert.lengthOf(computer.started, missing.length);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("does not install an agent that only becomes eligible after the first run", () =>
+    Effect.gen(function* () {
+      const computer = yield* makeComputer();
+      yield* computer.launch({ allowedDrivers: [ProviderDriverKind.make("codex")] });
+      yield* computer.launch({ projects: 1 });
+      assert.deepEqual(computer.started, ["codex"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.live.each([
@@ -487,8 +541,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("first-run agen
     },
   ] as const)("starts $expected with $name", ({ input, expected }) =>
     Effect.gen(function* () {
-      const computer = yield* makeComputer(input);
-      yield* computer.launch;
+      const computer = yield* makeComputer();
+      yield* computer.launch(input);
       assert.deepEqual(computer.started, [...expected]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
