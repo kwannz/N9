@@ -33,7 +33,7 @@ const nodeFor = (task: string) => ({
   parent: null,
   dependencies: [],
   inputs: [],
-  rules: [{ key: "tests", kind: "check" as const, issuer: "ci" }],
+  rules: [{ key: "tests", kind: "artifact" as const, issuer: "workspace" }],
   reviewer: "owner" as const,
   merge: null,
 });

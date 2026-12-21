@@ -8,9 +8,11 @@ import {
   type DispatchLease,
   type ProjectId,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -53,7 +55,20 @@ export class DispatchRecoveryService extends Context.Service<
   DispatchRecoveryServiceShape
 >()("n9/dispatch/DispatchRecoveryService") {}
 
-const ACTIVE_RUN_STATUSES: readonly string[] = ["preparing", "starting", "running", "waiting"];
+const ACTIVE_RUN_STATUSES: readonly string[] = [
+  "queued",
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+];
+const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+]);
 const ACTIVE_PHASES: readonly string[] = [
   "placing",
   "running",
@@ -61,7 +76,19 @@ const ACTIVE_PHASES: readonly string[] = [
   "cancel_requested",
   "stop_unknown",
   "lost",
+  "review_pending",
 ];
+const NOT_FOUND_ERROR_TAGS: ReadonlySet<string> = new Set([
+  "ProjectionStoreThreadNotFoundError",
+  "ThreadManagementThreadNotFoundError",
+]);
+
+function isThreadNotFoundError(error: unknown, depth = 0): boolean {
+  if (depth > 8 || typeof error !== "object" || error === null) return false;
+  const record = error as { readonly _tag?: unknown; readonly cause?: unknown };
+  if (typeof record._tag === "string" && NOT_FOUND_ERROR_TAGS.has(record._tag)) return true;
+  return isThreadNotFoundError(record.cause, depth + 1);
+}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -75,11 +102,14 @@ const make = Effect.gen(function* () {
     const tombstoned = yield* Store.isThreadTombstoned(sql, threadId).pipe(
       Effect.orElseSucceed(() => false),
     );
-    const projection = yield* threads
-      .getThreadProjection(threadId)
-      .pipe(Effect.orElseSucceed(() => undefined));
-    if (projection === undefined) {
+    const outcome = yield* Effect.exit(threads.getThreadProjection(threadId));
+    if (Exit.isFailure(outcome)) {
+      const failure = Option.getOrUndefined(Cause.findErrorOption(outcome.cause));
+      if (failure === undefined || !isThreadNotFoundError(failure)) {
+        return { readError: true as const };
+      }
       return {
+        readError: false as const,
         threadMissing: true,
         threadDeleted: false,
         threadTombstoned: tombstoned,
@@ -87,16 +117,21 @@ const make = Effect.gen(function* () {
         threadRunsTerminal: false,
       };
     }
+    const projection = outcome.value;
     const activeRun = projection.runs.some((run) => ACTIVE_RUN_STATUSES.includes(run.status));
     const activeTurn = projection.providerTurns.some(
       (turn) => turn.status === "pending" || turn.status === "running",
     );
+    const runsTerminal =
+      projection.runs.length > 0 &&
+      projection.runs.every((run) => TERMINAL_RUN_STATUSES.has(run.status));
     return {
+      readError: false as const,
       threadMissing: false,
       threadDeleted: projection.thread.deletedAt !== null,
       threadTombstoned: tombstoned,
       threadActiveRun: activeRun || activeTurn,
-      threadRunsTerminal: !activeRun && !activeTurn,
+      threadRunsTerminal: runsTerminal && !activeRun && !activeTurn,
     };
   });
 
@@ -117,17 +152,7 @@ const make = Effect.gen(function* () {
     nowMs: number,
   ) {
     if (!ACTIVE_PHASES.includes(row.phase)) return undefined;
-    const threadId = row.thread_id === null ? null : ThreadId.make(row.thread_id);
-    const signals =
-      threadId === null
-        ? {
-            threadMissing: true,
-            threadDeleted: false,
-            threadTombstoned: false,
-            threadActiveRun: false,
-            threadRunsTerminal: false,
-          }
-        : yield* loadThreadSignals(threadId);
+    if (row.phase === "review_pending" && row.death_evidence_json !== null) return undefined;
     if (row.phase === "placing") {
       if (mode === "online") {
         const effect = yield* outbox
@@ -148,6 +173,36 @@ const make = Effect.gen(function* () {
         nextPhase: "failed" as const,
         placementStatus: "failed" as const,
         cleanup: true,
+        reason: mode,
+      };
+    }
+    const threadId = row.thread_id === null ? null : ThreadId.make(row.thread_id);
+    const signals =
+      threadId === null
+        ? {
+            readError: false as const,
+            threadMissing: true,
+            threadDeleted: false,
+            threadTombstoned: false,
+            threadActiveRun: false,
+            threadRunsTerminal: false,
+          }
+        : yield* loadThreadSignals(threadId);
+    if (signals.readError) return undefined;
+    if (row.phase === "review_pending") {
+      const evidence = deriveDeathEvidence({
+        attempt: { lease: { epoch: row.epoch } as unknown as DispatchLease },
+        now: nowMs,
+        ...signals,
+        placeCancelled: false,
+        detail: mode,
+      });
+      if (evidence === undefined) return undefined;
+      return {
+        evidence,
+        nextPhase: "review_pending" as const,
+        placementStatus: row.placement_status as "pending" | "placed" | "failed",
+        cleanup: false,
         reason: mode,
       };
     }
@@ -183,7 +238,7 @@ const make = Effect.gen(function* () {
         evidence,
         nextPhase: "canceled" as const,
         placementStatus: row.placement_status as "pending" | "placed" | "failed",
-        cleanup: false,
+        cleanup: true,
         reason: mode,
       };
     }
@@ -242,6 +297,11 @@ const make = Effect.gen(function* () {
           };
           yield* Store.saveBindingState(sql, bindingRow, nextState, nowIso);
           if (plan.cleanup) {
+            yield* Store.setAttemptCleanupState(sql, {
+              dispatchId: row.dispatch_id,
+              cleanupState: "pending",
+              nowIso,
+            });
             const request: Extract<
               EffectOutbox.OrchestrationEffectRequestV2,
               { readonly type: "dispatch.cleanup" }

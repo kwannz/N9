@@ -115,6 +115,7 @@ describe("F023 dispatch schema", () => {
           placement_status, cleanup_state, created_at, updated_at
         ) VALUES
           ('att-old', 'b1', 'room-1', NULL, 'A', 1, 'failed', 0, NULL, 0, 1, '{}', 'proj-1', NULL, 'placed', 'none', ${old}, ${old}),
+          ('att-accepted-live', 'b1', 'room-1', NULL, 'B', 1, 'accepted', 1, NULL, 0, 1, '{}', 'proj-1', NULL, 'placed', 'done', ${old}, ${old}),
           ('att-live', 'b1', 'room-1', NULL, 'A', 2, 'running', 1, 'boot', 0, 1, '{}', 'proj-1', NULL, 'placed', 'none', ${now}, ${now})
       `;
         yield* sql`
@@ -137,13 +138,18 @@ describe("F023 dispatch schema", () => {
            'tombstone', 0, NULL, 'gap_abandoned', 'seal', '{}', ${old})
       `;
 
+        yield* sql`
+        INSERT INTO room_dispatch_stream_cursors (
+          source, target, destination, room_id, route_generation, next_sequence, updated_at
+        ) VALUES ('src', 'timeline', 'room:room-1', 'room-1', 1, 2, ${old})
+      `;
         const pruned = yield* pruneDispatchData(sql, {
           nowIso: now,
           cutoffIso: cutoff,
           batch: 100,
         });
         assert.equal(pruned.inputs, 1);
-        assert.equal(pruned.attempts, 1);
+        assert.equal(pruned.attempts, 2);
         assert.equal(pruned.tombstones, 1);
         const recent = yield* sql<{ readonly content: string | null }>`
         SELECT content FROM room_dispatch_inputs WHERE grant_id = 'g-expired-recent'
@@ -164,10 +170,12 @@ describe("F023 dispatch schema", () => {
         const remainingAttempts = yield* sql`SELECT 1 FROM room_dispatch_attempts`;
         const remainingInputs = yield* sql`SELECT 1 FROM room_dispatch_inputs`;
         const remainingReceipts = yield* sql`SELECT 1 FROM room_dispatch_receipts`;
+        const remainingCursors = yield* sql`SELECT 1 FROM room_dispatch_stream_cursors`;
         assert.equal(remainingBindings.length, 0);
         assert.equal(remainingAttempts.length, 0);
         assert.equal(remainingInputs.length, 0);
         assert.equal(remainingReceipts.length, 0);
+        assert.equal(remainingCursors.length, 0);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

@@ -270,7 +270,7 @@ describe("W3-02 place failure retries and terminalizes", () => {
 
 describe("W3-06 cleanup without inputs and cancel-during-placing", () => {
   it.effect(
-    "cleans thread, worktree, branch and tombstone with zero inputs and is idempotent",
+    "cleans owned thread, worktree, branch and tombstone with zero inputs and is idempotent",
     () => {
       const control = makeControl();
       const { layer } = makeDispatchTestLayer(control);
@@ -282,29 +282,26 @@ describe("W3-06 cleanup without inputs and cancel-during-placing", () => {
         const { service, launch } = yield* bindAndLaunch();
         const threadId = dispatchThreadId(launch.lease.dispatchId);
         const worktreePath = `/tmp/n9-dispatch-worktrees/${threadId}`;
-        control.threadShell = (id) =>
-          id === threadId
-            ? ({
-                id: threadId,
-                projectId: PROJECT,
-                worktreePath,
-                branch: `dispatch/${launch.lease.dispatchId}`,
-                deletedAt: null,
-              } as never)
-            : null;
-        control.launchBehavior = () =>
-          Effect.fail(
-            new DispatchError({
-              code: "internal",
-              message: "launch failed after creating resources",
-            }),
-          );
         const claimed = yield* outbox.claimNext({ workerId: "w" });
         assert.isTrue(Option.isSome(claimed));
         if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
-        yield* Effect.exit(
-          effects.place(claimed.value.request, { willRetry: false, effectId: claimed.value.id }),
-        );
+        yield* effects.place(claimed.value.request, {
+          willRetry: true,
+          effectId: claimed.value.id,
+        });
+        yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+        yield* provideTestCaller(service.cancel({ roomId: ROOM, bindingId: BINDING, task: TASK }));
+        const enqueuedCleanup = yield* outbox.get(`dispatch:cleanup:${launch.lease.dispatchId}:1`);
+        assert.equal(Option.getOrThrow(enqueuedCleanup).status, "pending");
+        const pendingRow = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+        assert.equal(pendingRow?.cleanup_state, "pending");
+        const cleanupRequest = {
+          type: "dispatch.cleanup" as const,
+          dispatchId: launch.lease.dispatchId,
+          epoch: 1,
+          reason: "cancel",
+        };
+        yield* effects.cleanup(cleanupRequest, { willRetry: true, effectId: "cleanup" });
         assert.equal(control.threadCommands.length, 1);
         const deleteCommand = control.threadCommands[0] as {
           type: string;
@@ -329,20 +326,60 @@ describe("W3-06 cleanup without inputs and cancel-during-placing", () => {
         const row = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
         assert.equal(row?.cleanup_state, "done");
         const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
-        assert.equal(shown.bindings[0]!.binding.tasks[0]!.phase, "failed");
+        assert.equal(shown.bindings[0]!.binding.tasks[0]!.phase, "canceled");
 
-        const cleanupRequest = {
-          type: "dispatch.cleanup" as const,
-          dispatchId: launch.lease.dispatchId,
-          epoch: 1,
-          reason: "repeat",
-        };
         yield* effects.cleanup(cleanupRequest, { willRetry: true, effectId: "cleanup-repeat" });
         assert.equal(control.threadCommands.length, 1);
         assert.equal(control.removedWorktrees.length, 1);
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("does not delete pre-existing thread or worktree when placement never launches", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { launch } = yield* bindAndLaunch();
+      const threadId = dispatchThreadId(launch.lease.dispatchId);
+      const existingWorktree = "/tmp/existing-user-worktree";
+      control.threadShell = (id) =>
+        id === threadId
+          ? ({
+              id: threadId,
+              projectId: PROJECT,
+              worktreePath: existingWorktree,
+              branch: `dispatch/${launch.lease.dispatchId}`,
+              deletedAt: null,
+            } as never)
+          : null;
+      control.launchBehavior = () =>
+        Effect.fail(
+          new DispatchError({ code: "internal", message: "launch refused existing thread" }),
+        );
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
+      const failed = yield* Effect.exit(
+        effects.place(claimed.value.request, { willRetry: false, effectId: claimed.value.id }),
+      );
+      assert.isTrue(Exit.isFailure(failed));
+      // The attempt row has thread_id set pre-launch, but ownership was never recorded.
+      const row = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+      assert.equal(row?.phase, "failed");
+      assert.equal(row?.cleanup_state, "done");
+      assert.equal(control.threadCommands.length, 0);
+      assert.equal(control.removedWorktrees.length, 0);
+      assert.equal(control.deletedBranches.length, 0);
+      const tombstones = yield* sql`
+        SELECT thread_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId}
+      `;
+      assert.equal(tombstones.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("clears sealed input content on cancelled placing cleanup", () => {
     const control = makeControl();
@@ -443,7 +480,51 @@ describe("W3-06 cleanup without inputs and cancel-during-placing", () => {
       const row = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
       assert.equal(row?.phase, "failed");
       assert.equal(row?.cleanup_state, "done");
-      assert.equal(control.threadCommands.length, 1);
+      assert.equal(control.threadCommands.length, 0);
+      assert.equal(control.removedWorktrees.length, 0);
+      assert.equal(control.deletedBranches.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R2 closure cleanup failure propagation", () => {
+  it.effect("fails cleanup when persistence fails and leaves cleanup_state pending", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { launch } = yield* bindAndLaunch();
+      control.launchFailuresRemaining = 5;
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
+      yield* sql`
+        CREATE TRIGGER fail_cleanup_done BEFORE UPDATE ON room_dispatch_attempts
+        WHEN NEW.cleanup_state = 'done'
+        BEGIN
+          SELECT RAISE(ABORT, 'simulated cleanup persistence failure');
+        END
+      `;
+      yield* Effect.exit(
+        effects.place(claimed.value.request, { willRetry: false, effectId: claimed.value.id }),
+      );
+      const cleanupExit = yield* Effect.exit(
+        effects.cleanup(
+          {
+            type: "dispatch.cleanup",
+            dispatchId: launch.lease.dispatchId,
+            epoch: 1,
+            reason: "probe",
+          },
+          { willRetry: true, effectId: "cleanup-failure" },
+        ),
+      );
+      assert.isTrue(Exit.isFailure(cleanupExit));
+      const row = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+      assert.notEqual(row?.cleanup_state, "done");
     }).pipe(Effect.provide(layer));
   });
 });

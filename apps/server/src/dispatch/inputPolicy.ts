@@ -139,7 +139,12 @@ function checkRow(input: {
   if (row.reader !== lease.worker) return { failure: "input_reader_denied" };
   if (placed) {
     if (row.run !== binding.run) return { failure: "input_version_changed" };
-  } else if (row.version !== binding.version || row.run !== binding.run) {
+  } else if (
+    row.run !== binding.run ||
+    !Number.isSafeInteger(row.version) ||
+    row.version < 1 ||
+    row.version > binding.version
+  ) {
     return { failure: "input_version_changed" };
   }
   if (placed ? row.dispatch_id !== lease.dispatchId : row.dispatch_id !== null) {

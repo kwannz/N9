@@ -44,6 +44,8 @@ export type Publication = {
   readonly routeGeneration: number;
   readonly access?: Access;
   readonly storage?: "shared" | "restricted";
+  /** Durable stream cursor when supplied; allows pruned tombstone slots below it. */
+  readonly cursor?: number;
 };
 
 const factKinds: Record<DispatchFactStatus, "execution" | "acceptance" | "merge"> = {
@@ -191,8 +193,26 @@ export function project(
       ? { inbox, actions: [], replay: true }
       : reject("event_conflict");
   }
-  if (sequence <= stream.length) return reject("sequence_conflict");
-  if (sequence !== stream.length + 1) return reject("sequence_gap", stream.length + 1);
+  if (policy.cursor === undefined) {
+    if (sequence <= stream.length) return reject("sequence_conflict");
+    if (sequence !== stream.length + 1) return reject("sequence_gap", stream.length + 1);
+  } else {
+    const baseline = policy.cursor;
+    if (sequence < baseline) return reject("sequence_conflict");
+    if (stream.some((entry) => entry.sequence >= sequence)) {
+      return reject(
+        stream.some((entry) => entry.sequence === sequence)
+          ? "event_conflict"
+          : "sequence_conflict",
+      );
+    }
+    if (sequence > baseline) {
+      const present = new Set(stream.map((entry) => entry.sequence));
+      for (let missingSequence = baseline; missingSequence < sequence; missingSequence += 1) {
+        if (!present.has(missingSequence)) return reject("sequence_gap", missingSequence);
+      }
+    }
+  }
   const next: Inbox = [
     ...inbox,
     { ...channel, root: item.root, destination, dispatchId: fact.dispatchId, status: summary },

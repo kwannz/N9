@@ -214,6 +214,27 @@ describe("dispatch MCP toolkit", () => {
       const questions = shown.bindings[0]!.binding.tasks[0]!.current!.questions;
       assert.equal(questions.length, 1);
       assert.equal(questions[0]!.question, "need-guidance");
+
+      const escalated = yield* callTool(
+        "dispatch_ask",
+        { question: "need-guidance", decision: "d1", user: "owner" },
+        workerThreadId,
+      );
+      assert.isFalse(escalated.isError === true);
+      const afterEscalate = yield* provideTestCaller(
+        service.show({ roomId: ROOM, bindingId: BINDING }),
+      );
+      const escalatedQuestion = afterEscalate.bindings[0]!.binding.tasks[0]!.current!.questions[0]!;
+      assert.equal(escalatedQuestion.decision, "d1");
+      assert.equal(escalatedQuestion.user, "owner");
+
+      const partial = yield* callTool(
+        "dispatch_ask",
+        { question: "partial", decision: "d2" },
+        workerThreadId,
+      );
+      assert.isTrue(partial.isError === true);
+      assert.include(resultText(partial), "invalid_request");
     }).pipe(Effect.provide(layerTest));
   });
 });

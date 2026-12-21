@@ -100,15 +100,54 @@ export function report(
     }
     artifact = evidence.digest;
   }
-  const updated: Attempt = { ...current, receipt, ...(artifact === undefined ? {} : { artifact }) };
+  const updated: Attempt = {
+    ...current,
+    receipt,
+    ...(artifact === undefined ? {} : { artifact }),
+    ...(artifact === undefined ? { exited: true } : {}),
+  };
   return {
     item: replace(item, {
       ...task,
       current: updated,
       phase: artifact ? "review_pending" : "failed",
     }),
-    actions: [summary(item, task, updated, receipt.outcome)],
+    actions: [
+      summary(item, task, updated, receipt.outcome),
+      ...(artifact === undefined
+        ? [{ kind: "cleanup" as const, lease: current.lease, reason: "Dispatch reported failure" }]
+        : []),
+    ],
   };
+}
+
+function ruleEvidenced(
+  rule: DispatchTaskState["node"]["rules"][number],
+  entry: DispatchEvidence | undefined,
+  current: Attempt,
+  actorId: string,
+): boolean {
+  if (
+    entry?.kind !== "rule" ||
+    entry.result !== "pass" ||
+    entry.digest !== current.artifact ||
+    entry.rule.key !== rule.key ||
+    entry.rule.kind !== rule.kind ||
+    entry.rule.issuer !== rule.issuer
+  ) {
+    return false;
+  }
+  if (rule.kind === "approval") return rule.issuer === actorId;
+  if (rule.kind === "artifact") return rule.issuer === "workspace";
+  return (
+    !current.waiting &&
+    current.waits.some(
+      (wait) =>
+        wait.provider === rule.issuer &&
+        wait.resource === rule.key &&
+        wait.digest === current.artifact,
+    )
+  );
 }
 
 export function accept(
@@ -159,24 +198,22 @@ export function accept(
   const evidence = refs.map((entry) => proof(item, task, current, policy, entry));
   if (
     !rules.every((rule) =>
-      evidence.some(
-        (entry) =>
-          entry?.kind === "rule" &&
-          entry.result === "pass" &&
-          entry.digest === current.artifact &&
-          rule.key === entry.rule.key &&
-          rule.kind === entry.rule.kind &&
-          rule.issuer === entry.rule.issuer,
-      ),
+      evidence.some((entry) => ruleEvidenced(rule, entry, current, policy.actor.id)),
     )
   ) {
     return "invalid_evidence";
   }
   const updated: Attempt = { ...current, acceptance: { reviewer, evidence: refs } };
-  return {
-    item: replace(item, { ...task, phase: "accepted", current: updated }),
-    actions: [summary(item, task, updated, "accepted")],
-  };
+  const accepted = replace(item, { ...task, phase: "accepted", current: updated });
+  const actions: Action[] = [summary(item, task, updated, "accepted")];
+  const tasks = accepted.tasks.map((entry): DispatchTaskState => {
+    if (entry.phase !== "pending" || needsDecision(entry) || !ready(entry.node, accepted.tasks)) {
+      return entry;
+    }
+    actions.push({ kind: "unlock", task: entry.node.task });
+    return { ...entry, phase: "ready" };
+  });
+  return { item: { ...accepted, tasks }, actions };
 }
 
 export function merge(

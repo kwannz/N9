@@ -63,6 +63,7 @@ export interface DispatchTestControl {
       ) => Effect.Effect<ThreadLaunchService.ThreadLaunchResult, DispatchError | HarnessError>)
     | undefined;
   threadProjection: (threadId: ThreadId) => OrchestrationV2ThreadProjection | undefined;
+  threadProjectionFailure: ((threadId: ThreadId) => unknown) | undefined;
   threadShell: (threadId: ThreadId) => OrchestrationV2ThreadShell | null;
   threadRecords: (threadId: ThreadId, fields: ReadonlyArray<string>) => unknown;
   readonly sentMessages: Array<ThreadManagementService.ThreadManagementSendInput>;
@@ -71,6 +72,12 @@ export interface DispatchTestControl {
   gitResolveError: string | undefined;
   onResolveCommit: ((call: number) => void) | undefined;
   readonly resolveCommitCalls: Array<{ readonly cwd: string; readonly revision: string }>;
+  readonly gitExecuteCalls: Array<{
+    readonly operation: string;
+    readonly cwd: string;
+    readonly args: ReadonlyArray<string>;
+  }>;
+  gitAncestry: (ancestor: string, descendant: string) => boolean;
   readonly removedWorktrees: Array<{
     readonly cwd: string;
     readonly path: string;
@@ -141,6 +148,7 @@ export const makeControl = (): DispatchTestControl => ({
   launchFailuresRemaining: 0,
   launchBehavior: undefined,
   threadProjection: () => undefined,
+  threadProjectionFailure: undefined,
   threadShell: () => null,
   threadRecords: () => ({
     thread: { id: "thread", projectId: "proj-1", deletedAt: null, archivedAt: null },
@@ -154,6 +162,8 @@ export const makeControl = (): DispatchTestControl => ({
   gitResolveError: undefined,
   onResolveCommit: undefined,
   resolveCommitCalls: [],
+  gitExecuteCalls: [],
+  gitAncestry: () => false,
   removedWorktrees: [],
   deletedBranches: [],
   access: defaultAccess(),
@@ -162,6 +172,8 @@ export const makeControl = (): DispatchTestControl => ({
 export const makeDispatchTestLayer = (control: DispatchTestControl) => {
   const fakeThreads = {
     getThreadProjection: (threadId: ThreadId) => {
+      const failure = control.threadProjectionFailure?.(threadId);
+      if (failure !== undefined) return Effect.fail(failure as never);
       const projection = control.threadProjection(threadId);
       return projection === undefined
         ? Effect.fail(new HarnessError({ message: `thread ${threadId} not found` }))
@@ -199,8 +211,9 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       const threadId = input.threadId ?? ThreadId.make(`thread:${control.launchCalls.length}`);
       const worktreePath = `${DEFAULT_WORKSPACE_ROOT}/n9-dispatch-worktrees/${threadId}`;
       const projection = defaultProjection(threadId, input.projectId, worktreePath);
-      control.threadProjection = (id) =>
-        id === threadId ? projection : control.threadProjection(id);
+      const previousProjection = control.threadProjection;
+      const previousShell = control.threadShell;
+      control.threadProjection = (id) => (id === threadId ? projection : previousProjection(id));
       control.threadShell = (id) =>
         id === threadId
           ? ({
@@ -216,7 +229,7 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
               modelSelection: input.modelSelection,
               activeRunId: RunId.make(`run:${threadId}`),
             } as unknown as OrchestrationV2ThreadShell)
-          : control.threadShell(id);
+          : previousShell(id);
       return {
         threadId,
         projection,
@@ -225,6 +238,33 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
     }),
   };
   const fakeGit = {
+    execute: (input: {
+      readonly operation: string;
+      readonly cwd: string;
+      readonly args: ReadonlyArray<string>;
+    }) => {
+      control.gitExecuteCalls.push({
+        operation: input.operation,
+        cwd: input.cwd,
+        args: [...input.args],
+      });
+      if (
+        input.args[0] === "merge-base" &&
+        input.args[1] === "--is-ancestor" &&
+        input.args[2] !== undefined &&
+        input.args[3] !== undefined
+      ) {
+        const ok = control.gitAncestry(input.args[2], input.args[3]);
+        return Effect.succeed({
+          exitCode: ok ? 0 : 1,
+          stdout: "",
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        } as never);
+      }
+      return Effect.fail(new HarnessError({ message: "unsupported git execute" }));
+    },
     resolveCommit: (input: { readonly cwd: string; readonly revision: string }) => {
       control.resolveCommitCalls.push(input);
       control.onResolveCommit?.(control.resolveCommitCalls.length);

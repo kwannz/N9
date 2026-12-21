@@ -6,7 +6,7 @@ import {
   type DispatchCommand,
 } from "@n9tools/contracts";
 import { bind, launch } from "./binding.ts";
-import { answerQuestion, needsDecision } from "./decisions.ts";
+import { answerQuestion, canceled, needsDecision } from "./decisions.ts";
 import { cancel, interact, observe } from "./lifecycle.ts";
 import { accept, merge, report } from "./settlement.ts";
 import {
@@ -36,11 +36,9 @@ const permissions: Readonly<
     "escalate",
     "close",
     "comment",
-    "accept",
-    "merge",
   ],
   user: ["answer", "cancel", "comment"],
-  worker: ["report", "ask", "progress", "status", "comment"],
+  worker: ["report", "ask", "escalate", "progress", "status", "comment"],
   provider: ["signal"],
   runtime: ["observe"],
   reviewer: ["accept"],
@@ -66,13 +64,28 @@ function apply(
     return { item: { ...item, closed: true }, actions: [] };
   }
   if (cmd.kind === "stop") {
+    const matches = (task: DispatchBindingState["tasks"][number]) =>
+      task.current !== undefined && sameRoute(task.current.lease.route, cmd.route);
     if (
       !canRoute(item.root, cmd.route, policy.access, state.stops) ||
       !item.tasks.some((t) => t.current && sameRoute(t.current.lease.route, cmd.route))
     ) {
       return "unknown_route";
     }
-    return { item, actions: [], stop: { root: item.root, route: cmd.route, scope: cmd.scope } };
+    const actions: Change["actions"][number][] = [];
+    const tasks = item.tasks.map((task) => {
+      if (!matches(task) || task.current === undefined) return task;
+      if (task.phase === "accepted" || canceled(task)) return task;
+      if (task.current.exited) return { ...task, phase: "canceled" as const };
+      actions.push({ kind: "stop", lease: task.current.lease });
+      const { waiting: _waiting, ...rest } = task.current;
+      return { ...task, phase: "cancel_requested" as const, current: rest };
+    });
+    return {
+      item: { ...item, tasks },
+      actions,
+      stop: { root: item.root, route: cmd.route, scope: cmd.scope },
+    };
   }
   const ref = cmd.kind === "report" ? cmd.receipt : cmd;
   const task = item.tasks.find((t) => t.node.task === ref.task);

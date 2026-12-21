@@ -49,19 +49,21 @@ export interface RedactableTurnItem {
 
 export function redactTurnItem<T extends { readonly type: string }>(item: T): T {
   const candidate = item as T & RedactableTurnItem;
+  const inputHasMarker = containsMarker(candidate.input);
+  const redactedInput = inputHasMarker ? { input: PRIVATE_INPUT_PLACEHOLDER } : {};
   if (candidate.type === "dynamic_tool") {
     if (
       isPrivateInputToolName(candidate.toolName) ||
       containsMarker(candidate.output) ||
-      containsMarker(candidate.input)
+      inputHasMarker
     ) {
-      return { ...candidate, output: PRIVATE_INPUT_PLACEHOLDER };
+      return { ...candidate, ...redactedInput, output: PRIVATE_INPUT_PLACEHOLDER };
     }
     return item;
   }
   if (candidate.type === "command_execution") {
-    if (containsMarker(candidate.output) || containsMarker(candidate.input)) {
-      return { ...candidate, output: PRIVATE_INPUT_PLACEHOLDER };
+    if (containsMarker(candidate.output) || inputHasMarker) {
+      return { ...candidate, ...redactedInput, output: PRIVATE_INPUT_PLACEHOLDER };
     }
   }
   return item;

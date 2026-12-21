@@ -6,6 +6,7 @@ import {
   DispatchBindingId,
   DispatchError,
   DispatchTaskId,
+  type DispatchNodePlan,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
   RoomId,
@@ -20,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as DispatchEffects from "./DispatchEffects.ts";
 import * as DispatchService from "./DispatchService.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import { dispatchThreadId } from "./dispatchStreams.ts";
 import {
   makeControl,
   makeDispatchTestLayer,
@@ -39,7 +41,7 @@ const node = {
   parent: null,
   dependencies: [],
   inputs: [],
-  rules: [{ key: "tests", kind: "check" as const, issuer: "ci" }],
+  rules: [{ key: "tests", kind: "artifact" as const, issuer: "workspace" }],
   reviewer: "owner" as const,
   merge: null,
 };
@@ -343,6 +345,225 @@ describe("W3-04 accept fencing and HEAD stability", () => {
       const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
       assert.equal(shown.bindings[0]!.binding.tasks[0]!.phase, "review_pending");
       assert.equal(shown.bindings[0]!.binding.version, 4);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R2 closure accept, merge and unlock", () => {
+  const nodeWith = (task: string, overrides: Partial<DispatchNodePlan> = {}): DispatchNodePlan => ({
+    ...node,
+    task: DispatchTaskId.make(task),
+    ...overrides,
+  });
+
+  const bindAndPlace = (nodes: ReadonlyArray<ReturnType<typeof nodeWith>>) =>
+    Effect.gen(function* () {
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [...nodes], expectedVersion: 0 }),
+      );
+      const first = nodes[0]!;
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: first.task,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isSome(claimed) && claimed.value.request.type === "dispatch.place") {
+        yield* effects.place(claimed.value.request, {
+          willRetry: true,
+          effectId: claimed.value.id,
+        });
+        yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      }
+      return { service, attempt, launched };
+    });
+
+  const reportSucceeded = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const service = yield* DispatchService.DispatchService;
+      return yield* provideTestCaller(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+      );
+    });
+
+  it.effect("unlocks a dependent pending task when its dependency is accepted", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const nodes = [
+        nodeWith("A"),
+        nodeWith("B", {
+          dependencies: [DispatchTaskId.make("A")],
+          rules: [{ key: "tests", kind: "artifact" as const, issuer: "workspace" }],
+        }),
+      ];
+      const { service, attempt } = yield* bindAndPlace(nodes);
+      const shownBefore = yield* provideTestCaller(
+        service.show({ roomId: ROOM, bindingId: BINDING }),
+      );
+      assert.equal(shownBefore.bindings[0]!.binding.tasks[1]!.phase, "pending");
+      const workerThreadId = dispatchThreadId(attempt.lease.dispatchId);
+      control.gitHeads.push(H1, H1);
+      yield* reportSucceeded(workerThreadId);
+      const rest = projectionWithRuns(control, workerThreadId, "completed");
+      control.threadProjection = (id) => (id === workerThreadId ? rest : undefined);
+      control.gitHeads.push(H1, H1);
+      const accepted = yield* provideTestCaller(
+        service.accept({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: DispatchTaskId.make("A"),
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      assert.equal(accepted.bindings[0]!.binding.tasks[0]!.phase, "accepted");
+      assert.equal(accepted.bindings[0]!.binding.tasks[1]!.phase, "ready");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rejects self-asserted check rule proofs without a matching wait", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const rules = [{ key: "tests", kind: "check" as const, issuer: "ci" }];
+      const { service, attempt } = yield* bindAndPlace([nodeWith("A", { rules })]);
+      const workerThreadId = dispatchThreadId(attempt.lease.dispatchId);
+      control.gitHeads.push(H1, H1);
+      yield* reportSucceeded(workerThreadId);
+      const rest = projectionWithRuns(control, workerThreadId, "completed");
+      control.threadProjection = (id) => (id === workerThreadId ? rest : undefined);
+      const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+      assert.equal(shown.bindings[0]!.binding.tasks[0]!.phase, "review_pending");
+      control.gitHeads.push(H1, H1);
+      const error = expectFailure(
+        yield* Effect.exit(
+          provideTestCaller(
+            service.accept({
+              roomId: ROOM,
+              bindingId: BINDING,
+              task: TASK,
+              dispatchId: attempt.lease.dispatchId,
+              epoch: 1,
+              evidence: ["tests"],
+              proofs: [{ ref: "tests", result: "pass" }],
+            }),
+          ),
+        ),
+      );
+      assert.equal(error.code, "invalid_evidence");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rejects merge when project, target ref, or ancestry cannot be verified", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const H2 = "b".repeat(40);
+      const mergeNode = nodeWith("A", {
+        merge: { projectId: PROJECT, targetRef: "main" },
+      });
+      const { service, attempt, launched } = yield* bindAndPlace([mergeNode]);
+      const workerThreadId = dispatchThreadId(attempt.lease.dispatchId);
+      control.gitHeads.push(H1, H1);
+      yield* reportSucceeded(workerThreadId);
+      const rest = projectionWithRuns(control, workerThreadId, "completed");
+      control.threadProjection = (id) => (id === workerThreadId ? rest : undefined);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.accept({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      assert.equal(launched.bindings[0]!.binding.tasks[0]!.phase, "placing");
+      const merge = (commandId: string) =>
+        provideTestCaller(
+          service.merge({
+            commandId: CommandId.make(commandId),
+            roomId: ROOM,
+            bindingId: BINDING,
+            task: TASK,
+            dispatchId: attempt.lease.dispatchId,
+            epoch: 1,
+            evidence: "merge-ev",
+          }),
+        );
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE projection_projects SET deleted_at = '2026-09-02T00:00:00.000Z' WHERE project_id = ${PROJECT}`;
+      const missingProject = expectFailure(yield* Effect.exit(merge("merge-missing-project")));
+      assert.equal(missingProject.code, "unverified_merge");
+      yield* sql`UPDATE projection_projects SET deleted_at = NULL WHERE project_id = ${PROJECT}`;
+
+      control.gitHeads.push(H1);
+      const missingTarget = expectFailure(yield* Effect.exit(merge("merge-missing-target")));
+      assert.equal(missingTarget.code, "unverified_merge");
+
+      control.gitHeads.push(H1, H2);
+      control.gitAncestry = () => false;
+      const notAncestor = expectFailure(yield* Effect.exit(merge("merge-not-ancestor")));
+      assert.equal(notAncestor.code, "unverified_merge");
+
+      control.gitHeads.push(H1, H2);
+      control.gitAncestry = (ancestor, descendant) => ancestor === H1 && descendant === H2;
+      const merged = yield* merge("merge-ok");
+      const current = merged.bindings[0]!.binding.tasks[0]!.current!;
+      assert.equal(current.merge?.commit, H1);
+      assert.equal(current.merge?.evidence, "merge-ev");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rejects queued-only worker runs as not at rest before reading HEAD", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, attempt } = yield* launchAndPlace();
+      const threadId = ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+      );
+      const projection = control.threadProjection(threadId)!;
+      control.threadProjection = (id) =>
+        id === threadId
+          ? ({
+              ...projection,
+              runs: projection.runs.map((run) => ({ ...run, status: "queued" })),
+            } as never)
+          : undefined;
+      const before = control.resolveCommitCalls.length;
+      const error = expectFailure(
+        yield* Effect.exit(
+          provideTestCaller(
+            service.accept(acceptInput(attempt, { commandId: CommandId.make("cmd-queued") })),
+          ),
+        ),
+      );
+      assert.equal(error.code, "worker_not_at_rest");
+      assert.equal(control.resolveCommitCalls.length, before);
     }).pipe(Effect.provide(layer));
   });
 });

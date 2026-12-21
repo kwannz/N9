@@ -392,6 +392,16 @@ describe("I5: auto-approved writes stay inside the workspace and off protected p
       expect(call("mcp__n9-code__ctx_read_input", mode)).toBe("allow");
       expect(permissionToolKind("mcp__n9-code__ctx_read_input")).toBe("read-only");
     }
+    // Only exact full MCP names are exempt; bare or lookalike prefixes stay gated.
+    for (const tool of [
+      "dispatch_report",
+      "dispatch_delete",
+      "mcp__n9-code__dispatch_delete",
+      "ctx_read_input",
+    ]) {
+      expect(call(tool, "auto-accept-edits"), tool).toBe("ask");
+      expect(permissionToolKind(tool), tool).not.toBe("read-only");
+    }
   });
 
   it("runs only provably read-only shell commands without approval in auto-accept-edits", () => {

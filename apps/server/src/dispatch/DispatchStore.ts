@@ -77,6 +77,8 @@ export interface AttemptRow {
   readonly provider_session_id: string | null;
   readonly provider_turn_id: string | null;
   readonly worktree_path: string | null;
+  readonly thread_owned: number;
+  readonly worktree_owned: number;
   readonly placement_status: string;
   readonly death_evidence_json: string | null;
   readonly cleanup_state: string;
@@ -244,11 +246,16 @@ export const saveBindingState = Effect.fn("DispatchStore.saveBindingState")(func
   nowIso: string,
 ) {
   const expectedPrevious = state.binding.version - 1;
+  const routeGeneration = state.binding.tasks.reduce(
+    (latest, task) => Math.max(latest, task.current?.lease.route?.routeGeneration ?? 0),
+    row.route_generation,
+  );
   const rows = yield* sql<{ readonly binding_id: string }>`
       UPDATE room_dispatch_bindings
       SET
         version = ${state.binding.version},
         closed = ${state.binding.closed ? 1 : 0},
+        route_generation = ${routeGeneration},
         state_json = ${encodeBindingState(state)},
         updated_at = ${nowIso}
       WHERE binding_id = ${row.binding_id}
@@ -284,7 +291,10 @@ export const loadAttemptForThread = Effect.fn("DispatchStore.loadAttemptForThrea
 export function listActiveAttemptRows(sql: SqlClient.SqlClient, limit = 32) {
   return sql<AttemptRow>`
     SELECT * FROM room_dispatch_attempts
-    WHERE live = 1 AND phase IN ('placing','running','rest','cancel_requested','stop_unknown','lost')
+    WHERE live = 1
+      AND phase IN (
+        'placing','running','rest','cancel_requested','stop_unknown','lost','review_pending'
+      )
     ORDER BY updated_at ASC, dispatch_id ASC
     LIMIT ${limit}
   `;
@@ -298,7 +308,9 @@ export function listProcessLostAttemptRows(
   return sql<AttemptRow>`
     SELECT * FROM room_dispatch_attempts
     WHERE live = 1
-      AND phase IN ('placing','running','rest','cancel_requested','stop_unknown','lost')
+      AND phase IN (
+        'placing','running','rest','cancel_requested','stop_unknown','lost','review_pending'
+      )
       AND lease_owner IS NOT NULL
       AND lease_owner != ${currentBootId}
     ORDER BY updated_at ASC, dispatch_id ASC
@@ -487,6 +499,29 @@ export function updateAttemptAfterPlace(
   `;
 }
 
+export function setAttemptOwnership(
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly dispatchId: string;
+    readonly epoch: number;
+    readonly threadId: string;
+    readonly worktreePath: string | null;
+    readonly nowIso: string;
+  },
+) {
+  return sql<{ readonly dispatch_id: string }>`
+    UPDATE room_dispatch_attempts
+    SET
+      thread_id = ${input.threadId},
+      thread_owned = 1,
+      worktree_path = ${input.worktreePath},
+      worktree_owned = ${input.worktreePath === null ? 0 : 1},
+      updated_at = ${input.nowIso}
+    WHERE dispatch_id = ${input.dispatchId} AND epoch = ${input.epoch} AND live = 1
+    RETURNING dispatch_id
+  `;
+}
+
 export function setAttemptCleanupState(
   sql: SqlClient.SqlClient,
   input: {
@@ -620,6 +655,17 @@ export function insertInputGrantRow(
       ${input.required ? 1 : 0}, ${input.bytes}, ${input.expiresAt}, ${input.content},
       ${input.nowIso}
     )
+  `.pipe(Effect.asVoid);
+}
+
+export function expireInputRows(
+  sql: SqlClient.SqlClient,
+  input: { readonly scope: string; readonly nowIso: string },
+) {
+  return sql`
+    UPDATE room_dispatch_inputs
+    SET content = NULL, previous_offset = NULL, next_offset = 0
+    WHERE scope = ${input.scope} AND content IS NOT NULL AND expires_at <= ${input.nowIso}
   `.pipe(Effect.asVoid);
 }
 
@@ -1000,8 +1046,7 @@ export const pruneDispatchData = Effect.fn("DispatchStore.pruneDispatchData")(fu
       DELETE FROM room_dispatch_attempts
       WHERE dispatch_id IN (
         SELECT dispatch_id FROM room_dispatch_attempts
-        WHERE live = 0
-          AND phase IN ('failed','canceled','completed_unreported','accepted','review_pending','lost')
+        WHERE phase IN ('failed','canceled','completed_unreported','accepted','review_pending','lost')
           AND updated_at < ${input.cutoffIso}
         LIMIT ${input.batch}
       )
@@ -1026,6 +1071,7 @@ export const pruneDispatchData = Effect.fn("DispatchStore.pruneDispatchData")(fu
 export interface RoomRow {
   readonly room_id: string;
   readonly archived_at: string | null;
+  readonly paused: number;
   readonly route_generation: number;
   readonly runtime_mode_ceiling: string;
   readonly host_thread_id: string | null;
@@ -1037,7 +1083,7 @@ export const loadRoomRow = Effect.fn("DispatchStore.loadRoomRow")(function* (
   roomId: string,
 ) {
   const rows = yield* sql<RoomRow>`
-      SELECT room_id, archived_at, route_generation, runtime_mode_ceiling, host_thread_id, epoch
+      SELECT room_id, archived_at, paused, route_generation, runtime_mode_ceiling, host_thread_id, epoch
       FROM rooms WHERE room_id = ${roomId} LIMIT 1
     `;
   return rows[0];

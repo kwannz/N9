@@ -93,6 +93,7 @@ import { effectiveInstanceFolders } from "@n9tools/contracts";
 import * as Model from "./model.ts";
 import { transition } from "./transition.ts";
 
+const DIGEST = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const decodeErrorCode = Schema.decodeUnknownOption(DispatchErrorCode);
 const isDispatchError = Schema.is(DispatchError);
 const isDispatchRefusal = Schema.is(Model.DispatchRefusal);
@@ -204,7 +205,10 @@ export const resolveRouteAccess = Effect.fn("DispatchService.resolveRouteAccess"
   if (room === undefined) {
     return { route, exists: false, allowed: false, active: false };
   }
-  if (room.archived_at !== null) {
+  if (room.archived_at !== null || room.paused !== 0) {
+    return { route, exists: true, allowed: false, active: false };
+  }
+  if (route.routeGeneration !== room.route_generation) {
     return { route, exists: true, allowed: false, active: false };
   }
   if (route.instanceId !== null) {
@@ -304,6 +308,16 @@ const make = Effect.gen(function* () {
     return caller;
   });
 
+  const assertRouteActive = Effect.fn("DispatchService.assertRouteActive")(function* (
+    route: DispatchRoute | null,
+  ) {
+    if (route === null) return;
+    const access = yield* resolveRouteAccess(sql, route);
+    if (!access.allowed || !access.active) {
+      return yield* refuse("route_unavailable", "The dispatch route is no longer active.");
+    }
+  });
+
   const makePrincipal = (
     role: Model.Principal["role"],
     caller: { readonly sessionId: string },
@@ -395,6 +409,35 @@ const make = Effect.gen(function* () {
             epoch: action.lease.epoch,
           }),
         );
+      } else if (action.kind === "cleanup") {
+        const attemptRow = yield* Store.loadAttemptRow(sql, action.lease.dispatchId).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (attemptRow === undefined || attemptRow.cleanup_state === "done") continue;
+        const effectId = dispatchCleanupEffectId(action.lease.dispatchId, action.lease.epoch);
+        effects.push(
+          pendingDispatchEffect(effectId, attemptLane(action.lease.dispatchId), {
+            type: "dispatch.cleanup",
+            dispatchId: action.lease.dispatchId,
+            epoch: action.lease.epoch,
+            reason: action.reason,
+            placement: {
+              projectId: (attemptRow.project_id ?? action.lease.placement.projectId) as ProjectId,
+              ...(attemptRow.thread_id === null
+                ? {}
+                : { threadId: attemptRow.thread_id as import("@n9tools/contracts").ThreadId }),
+              ...(attemptRow.worktree_path === null
+                ? {}
+                : { worktreePath: attemptRow.worktree_path }),
+              baseRef: action.lease.placement.baseRef,
+            },
+          }),
+        );
+        yield* Store.setAttemptCleanupState(sql, {
+          dispatchId: action.lease.dispatchId,
+          cleanupState: "pending",
+          nowIso: input.nowIso,
+        });
       } else if (action.kind === "stop") {
         const attemptRow = yield* Store.loadAttemptRow(sql, action.lease.dispatchId).pipe(
           Effect.orElseSucceed(() => undefined),
@@ -404,15 +447,46 @@ const make = Effect.gen(function* () {
         );
         if (attemptRow === undefined || task === undefined) continue;
         const placing = attemptRow.placement_status !== "placed" || attemptRow.phase === "placing";
-        if (placing) {
-          const cancelledIds = yield* outbox
-            .cancelUnsettled({
-              threadId: attemptLane(action.lease.dispatchId),
-              effectTypes: ["dispatch.place"],
-              reason: input.reason,
-            })
-            .pipe(Effect.orElseSucceed(() => []));
-          cancelled.push(...cancelledIds);
+        const workerThreadIdRaw =
+          attemptRow.thread_id ?? action.lease.route?.threadId ?? action.lease.worker ?? null;
+        if (!placing && workerThreadIdRaw !== null) {
+          const threadId = workerThreadIdRaw as import("@n9tools/contracts").ThreadId;
+          const records = yield* threads
+            .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
+            .pipe(Effect.orElseSucceed(() => null));
+          const fence = captureThreadStopFence({
+            threadId,
+            records: records as never,
+            captureUnknown: records === null,
+            roomId: input.row.room_id as RoomId,
+            epoch: room?.epoch ?? 0,
+            routeGeneration: attemptRow.route_generation,
+          });
+          yield* persistThreadStopIntent(sql, fence, {
+            reason: input.reason,
+            nowIso: input.nowIso,
+          }).pipe(Effect.asVoid);
+        }
+        const lanes = [
+          attemptLane(action.lease.dispatchId),
+          ...(workerThreadIdRaw === null ? [] : [ThreadId.make(workerThreadIdRaw)]),
+          ...(action.lease.route?.threadId === null || action.lease.route?.threadId === undefined
+            ? []
+            : [action.lease.route.threadId]),
+          noticeLane(input.row.binding_id as DispatchBindingId),
+        ].filter((lane, index, all) => all.indexOf(lane) === index);
+        const cancelledIds = yield* outbox
+          .cancelUnsettled({
+            threadId: lanes[0]!,
+            threadIds: lanes,
+            effectTypes: placing
+              ? ["dispatch.place", "dispatch.forward", "dispatch.notice"]
+              : ["dispatch.forward", "dispatch.notice"],
+            reason: input.reason,
+          })
+          .pipe(Effect.orElseSucceed(() => []));
+        cancelled.push(...cancelledIds);
+        if (attemptRow.cleanup_state !== "done") {
           const effectId = dispatchCleanupEffectId(action.lease.dispatchId, action.lease.epoch);
           effects.push(
             pendingDispatchEffect(effectId, attemptLane(action.lease.dispatchId), {
@@ -436,43 +510,7 @@ const make = Effect.gen(function* () {
             dispatchId: action.lease.dispatchId,
             cleanupState: "pending",
             nowIso: input.nowIso,
-          }).pipe(Effect.orElseSucceed(() => []));
-        } else {
-          const threadIdRaw = attemptRow.thread_id ?? action.lease.route?.threadId ?? null;
-          if (threadIdRaw !== null) {
-            const threadId = threadIdRaw as import("@n9tools/contracts").ThreadId;
-            const records = yield* threads
-              .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
-              .pipe(Effect.orElseSucceed(() => null));
-            const fence = captureThreadStopFence({
-              threadId,
-              records: records as never,
-              captureUnknown: records === null,
-              roomId: input.row.room_id as RoomId,
-              epoch: room?.epoch ?? 0,
-              routeGeneration: attemptRow.route_generation,
-            });
-            yield* persistThreadStopIntent(sql, fence, {
-              reason: input.reason,
-              nowIso: input.nowIso,
-            }).pipe(Effect.asVoid);
-          }
-          const lanes = [
-            attemptLane(action.lease.dispatchId),
-            ...(action.lease.route?.threadId === null || action.lease.route?.threadId === undefined
-              ? []
-              : [action.lease.route.threadId]),
-            noticeLane(input.row.binding_id as DispatchBindingId),
-          ];
-          const cancelledIds = yield* outbox
-            .cancelUnsettled({
-              threadId: lanes[0]!,
-              threadIds: lanes,
-              effectTypes: ["dispatch.forward", "dispatch.notice"],
-              reason: input.reason,
-            })
-            .pipe(Effect.orElseSucceed(() => []));
-          cancelled.push(...cancelledIds);
+          });
         }
       } else if (action.kind === "forward") {
         const effectId = dispatchForwardEffectId(
@@ -791,7 +829,7 @@ const make = Effect.gen(function* () {
     if (projection.thread.deletedAt !== null)
       return { atRest: false as const, deleted: true as const };
     const activeRun = projection.runs.some((run) =>
-      ["preparing", "starting", "running", "waiting"].includes(run.status),
+      ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
     );
     const activeTurn = projection.providerTurns.some(
       (turn) => turn.status === "pending" || turn.status === "running",
@@ -898,8 +936,23 @@ const make = Effect.gen(function* () {
         const epoch = oldEpoch + 1;
         const dispatchId =
           input.dispatchId ?? DispatchAttemptId.make(`att_${SecureRandom.uuidV4Unsafe()}`);
-        const workerThreadId =
-          input.worker !== undefined ? ThreadId.make(input.worker) : dispatchThreadId(dispatchId);
+        const existingAttempt = yield* Store.loadAttemptRow(sql, dispatchId);
+        if (existingAttempt !== undefined) {
+          return yield* refuse(
+            "dispatch_reused",
+            `Dispatch attempt '${dispatchId}' already exists.`,
+          );
+        }
+        const workerThreadId = dispatchThreadId(dispatchId);
+        const existingThread = yield* threads
+          .getThreadShell(workerThreadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (existingThread !== null) {
+          return yield* refuse(
+            "conflict",
+            `Dispatch worker thread '${workerThreadId}' already exists.`,
+          );
+        }
         const route: DispatchRoute = {
           roomId: input.roomId,
           routeGeneration: room.route_generation,
@@ -1188,6 +1241,7 @@ const make = Effect.gen(function* () {
         if (task.phase !== "review_pending" || !current.artifact || current.waiting) {
           return yield* refuse("not_reviewable", "The task is not ready for review.");
         }
+        yield* assertRouteActive(current.lease.route);
         const expectedVersion = input.expectedVersion ?? state.binding.version;
         if (expectedVersion !== state.binding.version) {
           return yield* refuse("stale_version", "The binding changed; reload and retry.");
@@ -1243,11 +1297,32 @@ const make = Effect.gen(function* () {
           if (rule === undefined) {
             return yield* refuse("invalid_evidence", `Unknown rule '${proof.ref}'.`);
           }
+          if (proof.result !== "pass") {
+            return yield* refuse("invalid_evidence", "Rule evidence must be a passing result.");
+          }
           const digest = proof.digest ?? h1;
           if (digest !== current.artifact) {
             return yield* refuse(
               "invalid_evidence",
               "Rule evidence does not match the accepted artifact.",
+            );
+          }
+          const satisfied =
+            rule.kind === "approval"
+              ? rule.issuer === actor.id
+              : rule.kind === "artifact"
+                ? rule.issuer === "workspace"
+                : !current.waiting &&
+                  current.waits.some(
+                    (wait) =>
+                      wait.provider === rule.issuer &&
+                      wait.resource === rule.key &&
+                      wait.digest === current.artifact,
+                  );
+          if (!satisfied) {
+            return yield* refuse(
+              "invalid_evidence",
+              `Rule '${rule.key}' has no verifiable ${rule.kind} evidence.`,
             );
           }
           yield* Store.insertEvidenceRow(sql, {
@@ -1355,21 +1430,77 @@ const make = Effect.gen(function* () {
         }
         if (task.phase !== "accepted")
           return yield* refuse("unverified_merge", "The task is not accepted yet.");
-        if (task.node.merge === null)
+        const target = task.node.merge;
+        if (target === null)
           return yield* refuse("unverified_merge", "This task has no merge target.");
         if (!current.artifact)
           return yield* refuse("unverified_merge", "The accepted task has no artifact.");
-        const commit = input.commit ?? current.artifact;
-        if (Option.isSome(git)) {
-          const project = yield* Store.loadProjectRow(sql, task.node.merge.projectId);
-          if (project !== undefined) {
-            const resolved = yield* git.value
-              .resolveCommit({ cwd: project.workspace_root, revision: commit })
-              .pipe(Effect.orElseSucceed(() => null));
-            if (resolved === null) {
-              return yield* refuse("unverified_merge", "The merge commit could not be verified.");
-            }
+        if (Option.isNone(git)) {
+          return yield* refuse(
+            "unverified_merge",
+            "Git access is unavailable for merge verification.",
+          );
+        }
+        const driver = git.value;
+        const project = yield* Store.loadProjectRow(sql, target.projectId);
+        if (project === undefined) {
+          return yield* refuse("unverified_merge", "The merge project is unavailable.");
+        }
+        if (
+          target.targetRef.startsWith("-") ||
+          /[\s\u0000]/.test(target.targetRef) ||
+          target.targetRef.includes("..")
+        ) {
+          return yield* refuse("unverified_merge", "The merge target ref is invalid.");
+        }
+        const resolveOne = (revision: string) =>
+          driver
+            .resolveCommit({ cwd: project.workspace_root, revision })
+            .pipe(Effect.orElseSucceed(() => null));
+        const artifactResolved = yield* resolveOne(current.artifact);
+        if (artifactResolved === null || artifactResolved.commitSha !== current.artifact) {
+          return yield* refuse("unverified_merge", "The merge artifact could not be verified.");
+        }
+        const tipResolved = yield* resolveOne(target.targetRef);
+        if (tipResolved === null || !DIGEST.test(tipResolved.commitSha)) {
+          return yield* refuse("unverified_merge", "The merge target ref could not be verified.");
+        }
+        const isAncestor = (ancestor: string, descendant: string) =>
+          driver
+            .execute({
+              operation: "DispatchService.merge.ancestor",
+              cwd: project.workspace_root,
+              args: ["merge-base", "--is-ancestor", ancestor, descendant],
+              allowNonZeroExit: true,
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+        const reachable = yield* isAncestor(artifactResolved.commitSha, tipResolved.commitSha);
+        if (reachable === null || reachable.exitCode !== 0) {
+          return yield* refuse(
+            "unverified_merge",
+            "The accepted artifact is not reachable from the merge target ref.",
+          );
+        }
+        let commit = artifactResolved.commitSha;
+        if (input.commit !== undefined) {
+          const supplied = yield* resolveOne(input.commit);
+          if (supplied === null || !DIGEST.test(supplied.commitSha)) {
+            return yield* refuse("unverified_merge", "The merge commit could not be verified.");
           }
+          const fromArtifact = yield* isAncestor(artifactResolved.commitSha, supplied.commitSha);
+          const toTip = yield* isAncestor(supplied.commitSha, tipResolved.commitSha);
+          if (
+            fromArtifact === null ||
+            fromArtifact.exitCode !== 0 ||
+            toTip === null ||
+            toTip.exitCode !== 0
+          ) {
+            return yield* refuse(
+              "unverified_merge",
+              "The merge commit is not on the artifact-to-target path.",
+            );
+          }
+          commit = supplied.commitSha;
         }
         yield* Store.insertEvidenceRow(sql, {
           bindingId: row.binding_id,
@@ -1383,8 +1514,8 @@ const make = Effect.gen(function* () {
             root: state.binding.root,
             digest: current.artifact,
             expires: now.ms + 24 * 60 * 60 * 1000,
-            projectId: task.node.merge.projectId,
-            targetRef: task.node.merge.targetRef,
+            projectId: target.projectId,
+            targetRef: target.targetRef,
             commit,
             reachable: true,
           },
@@ -1498,12 +1629,6 @@ const make = Effect.gen(function* () {
         }
         const access = yield* resolveRouteAccess(sql, input.route);
         const expectedVersion = input.expectedVersion ?? state.binding.version;
-        const matchingTasks = state.binding.tasks.filter(
-          (task) =>
-            task.current !== undefined &&
-            !task.current.exited &&
-            Model.sameRoute(task.current.lease.route, input.route),
-        );
         const outcome = transition(
           stateFor(state),
           {
@@ -1528,45 +1653,13 @@ const make = Effect.gen(function* () {
           nextState,
           nowIso,
           actor,
-          actions: [],
+          actions: outcome.actions,
           reason: "Dispatch stopped",
         });
-        const cancelledIds = [...handled.cancelledEffectIds];
-        for (const task of matchingTasks) {
-          const current = task.current!;
-          const attemptRow = yield* Store.loadAttemptRow(sql, current.lease.dispatchId);
-          const threadIdRaw = attemptRow?.thread_id ?? current.lease.route?.threadId ?? null;
-          if (threadIdRaw === null) continue;
-          const threadId = threadIdRaw as import("@n9tools/contracts").ThreadId;
-          const records = yield* threads
-            .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
-            .pipe(Effect.orElseSucceed(() => null));
-          const fence = captureThreadStopFence({
-            threadId,
-            records: records as never,
-            captureUnknown: records === null,
-            roomId: input.roomId,
-            epoch: room.epoch,
-            routeGeneration: current.lease.route?.routeGeneration ?? room.route_generation,
-          });
-          yield* persistThreadStopIntent(sql, fence, { reason: "Dispatch stopped", nowIso }).pipe(
-            Effect.asVoid,
-          );
-          const lanes = [
-            attemptLane(current.lease.dispatchId),
-            noticeLane(row.binding_id as DispatchBindingId),
-          ];
-          const ids = yield* outbox
-            .cancelUnsettled({
-              threadId: lanes[0]!,
-              threadIds: lanes,
-              effectTypes: ["dispatch.forward", "dispatch.notice"],
-              reason: "Dispatch stopped",
-            })
-            .pipe(Effect.orElseSucceed(() => []));
-          cancelledIds.push(...ids);
-        }
-        return { result: showResultFor(row, nextState), cancelledEffectIds: cancelledIds };
+        return {
+          result: showResultFor(row, nextState),
+          cancelledEffectIds: handled.cancelledEffectIds,
+        };
       }),
     });
 
@@ -1679,6 +1772,7 @@ const make = Effect.gen(function* () {
           return yield* refuse("attempt_fenced", "An active attempt owns this task.");
         }
         const epoch = (task.current?.lease.epoch ?? 0) + 1;
+        yield* Store.expireInputRows(sql, { scope, nowIso });
         const existing = yield* listInputsFor({ binding: state.binding, nowIso });
         if (existing.length >= 128)
           return yield* refuse("input_limit", "Too many active input grants.");
@@ -1935,6 +2029,7 @@ const make = Effect.gen(function* () {
             if (access.kind === "tombstoned") {
               return yield* refuse("fenced", "The worker thread has been revoked.");
             }
+            yield* assertRouteActive(current.lease.route);
             let firstHead: string | undefined;
             if (input.outcome === "succeeded") {
               const worktreePath = yield* readWorktreePath({
@@ -2081,6 +2176,18 @@ const make = Effect.gen(function* () {
             const { bindingRow, state, task, current, actor, death } = yield* workerAttempt(
               input.threadId,
             );
+            const hasDecision = input.decision !== undefined;
+            const hasUser = input.user !== undefined;
+            if (hasDecision !== hasUser) {
+              return yield* refuse(
+                "invalid_request",
+                "Escalation requires both decision and user.",
+              );
+            }
+            if (hasDecision && input.user !== task.node.reviewer) {
+              return yield* refuse("invalid_request", "Escalation user must be the task reviewer.");
+            }
+            yield* assertRouteActive(current.lease.route);
             const policy = yield* workerPolicy({
               binding: state.binding,
               current,

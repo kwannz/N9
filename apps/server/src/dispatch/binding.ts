@@ -42,6 +42,22 @@ function validGraph(nodes: readonly DispatchNodePlan[]): boolean {
   );
 }
 
+function dispatchIdInUse(state: State, item: DispatchBindingState, dispatchId: string): boolean {
+  const items = state.items.some(
+    (entry) =>
+      entry.root.roomId === item.root.roomId && entry.root.bindingId === item.root.bindingId,
+  )
+    ? state.items
+    : [...state.items, item];
+  return items.some((entry) =>
+    entry.tasks.some(
+      (task) =>
+        task.current?.lease.dispatchId === dispatchId ||
+        task.history.some((attempt) => attempt.lease.dispatchId === dispatchId),
+    ),
+  );
+}
+
 export function ready(node: DispatchNodePlan, tasks: readonly DispatchTaskState[]): boolean {
   const checked = new Set<string>();
   function satisfied(id: string): boolean {
@@ -165,6 +181,7 @@ export function launch(
   policy: Policy,
 ): Change | string {
   const { lease, mode, previous } = command;
+  if (dispatchIdInUse(state, item, lease.dispatchId)) return "dispatch_reused";
   const old = task.current;
   if (old) {
     const dead =

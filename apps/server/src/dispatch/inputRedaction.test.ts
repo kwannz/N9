@@ -48,6 +48,7 @@ describe("dispatch input redaction", () => {
       output: "ok",
     });
     assert.equal(byMarker.output, PRIVATE_INPUT_PLACEHOLDER);
+    assert.equal(byMarker.input as unknown, PRIVATE_INPUT_PLACEHOLDER);
 
     const byOutputMarker = redactTurnItem({
       type: "dynamic_tool",

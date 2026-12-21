@@ -597,3 +597,112 @@ describe("dispatch input service policy", () => {
     }).pipe(Effect.provide(layer));
   });
 });
+
+describe("R2 closure input grants", () => {
+  it.effect("re-grants an expired input after clearing stale content", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const sql = yield* SqlClient.SqlClient;
+      const { node } = setupNode("private input", true);
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+      );
+      const grant = (commandId: string) => ({
+        commandId: CommandId.make(commandId),
+        roomId: ROOM,
+        bindingId: BINDING,
+        expectedVersion: 1,
+        operation: {
+          kind: "grant" as const,
+          task: TASK,
+          reader: dispatchThreadId("att-exp"),
+          required: true,
+          content: "private input",
+        },
+      });
+      const first = yield* provideTestCaller(service.inputAdmin(grant("grant-exp-1")));
+      assert.equal(first.inputs.length, 1);
+      yield* TestClock.adjust("61 minutes");
+      const second = yield* provideTestCaller(service.inputAdmin(grant("grant-exp-2")));
+      assert.equal(second.inputs.length, 1);
+      const rows = yield* sql<{ readonly content: string | null }>`
+        SELECT content FROM room_dispatch_inputs ORDER BY rowid
+      `;
+      assert.equal(rows.length, 2);
+      assert.isNull(rows[0]?.content);
+      assert.equal(rows[1]?.content, "private input");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("validates pre-authorized inputs for multiple tasks across launches", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const service = yield* DispatchService.DispatchService;
+      const taskA = TASK;
+      const taskB = DispatchTaskId.make("B");
+      const contentA = "input A";
+      const contentB = "input B";
+      const digestA = contentDigest(contentA);
+      const digestB = contentDigest(contentB);
+      const pointerA = inputPointer(SCOPE, taskA, digestA, true);
+      const pointerB = inputPointer(SCOPE, taskB, digestB, true);
+      const nodeFor = (task: DispatchTaskId, pointer: string, digest: string) => ({
+        task,
+        parent: null,
+        dependencies: [],
+        inputs: [{ pointer, digest, required: true }],
+        rules: [{ key: "tests", kind: "artifact" as const, issuer: "workspace" }],
+        reviewer: "owner" as const,
+        merge: null,
+      });
+      yield* provideTestCaller(
+        service.bind({
+          roomId: ROOM,
+          bindingId: BINDING,
+          nodes: [nodeFor(taskA, pointerA, digestA), nodeFor(taskB, pointerB, digestB)],
+          expectedVersion: 0,
+        }),
+      );
+      for (const [task, reader, content] of [
+        [taskA, dispatchThreadId("att-A"), contentA],
+        [taskB, dispatchThreadId("att-B"), contentB],
+      ] as const) {
+        yield* provideTestCaller(
+          service.inputAdmin({
+            commandId: CommandId.make(`grant-${task}`),
+            roomId: ROOM,
+            bindingId: BINDING,
+            expectedVersion: 1,
+            operation: { kind: "grant", task, reader, required: true, content },
+          }),
+        );
+      }
+      const launch = (task: DispatchTaskId, dispatchId: string, expectedVersion: number) =>
+        provideTestCaller(
+          service.launch({
+            roomId: ROOM,
+            bindingId: BINDING,
+            task,
+            mode: "initial",
+            previous: null,
+            expectedVersion,
+            projectId: PROJECT,
+            baseRef: "main",
+            dispatchId: dispatchId as never,
+          }),
+        );
+      const first = yield* launch(taskA, "att-A", 1);
+      assert.equal(first.bindings[0]!.binding.tasks[0]!.phase, "placing");
+      const second = yield* launch(taskB, "att-B", 2);
+      const secondTask = second.bindings[0]!.binding.tasks[1]!;
+      assert.equal(secondTask.phase, "placing");
+      assert.deepEqual(secondTask.current?.missing, []);
+      assert.equal(secondTask.current?.lease.route?.threadId, dispatchThreadId("att-B"));
+    }).pipe(Effect.provide(layer));
+  });
+});

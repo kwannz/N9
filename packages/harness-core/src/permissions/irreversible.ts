@@ -121,13 +121,18 @@ const hasWordSequence = (
   return false;
 };
 
+const N9_DISPATCH_COORDINATOR_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "mcp__n9-code__ctx_read_input",
+  "mcp__n9-code__dispatch_report",
+  "mcp__n9-code__dispatch_ask",
+  "mcp__n9-code__dispatch_progress",
+]);
+
 function toolNameOperation(toolName: string): IrreversibleOperationKind | undefined {
   // N9's own room tools (e.g. n9_room_post) write to the room timeline, not anywhere external.
   if (toolName.startsWith("mcp__n9-code__n9_room_")) return undefined;
-  // Dispatch worker/reviewer tools only reach the N9 dispatch coordinator, never an external system.
-  if (toolName.startsWith("mcp__n9-code__dispatch_") || toolName.startsWith("dispatch_")) {
-    return undefined;
-  }
+  // Exact dispatch coordinator tools only reach the N9 dispatch service, never an external system.
+  if (N9_DISPATCH_COORDINATOR_TOOL_NAMES.has(toolName)) return undefined;
   const words = toolNameWords(toolName);
   if (FORCE_PUSH_SEQUENCES.some((sequence) => hasWordSequence(words, sequence))) {
     return "force-push";

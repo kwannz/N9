@@ -53,6 +53,8 @@ const createDispatchTables = Effect.fn("F023.createDispatchTables")(function* (
         provider_session_id TEXT,
         provider_turn_id TEXT,
         worktree_path TEXT,
+        thread_owned INTEGER NOT NULL DEFAULT 0 CHECK (thread_owned IN (0,1)),
+        worktree_owned INTEGER NOT NULL DEFAULT 0 CHECK (worktree_owned IN (0,1)),
         placement_status TEXT NOT NULL DEFAULT 'pending'
           CHECK (placement_status IN ('pending','placed','failed')),
         death_evidence_json TEXT,
@@ -209,7 +211,8 @@ const createDispatchTables = Effect.fn("F023.createDispatchTables")(function* (
         route_generation INTEGER NOT NULL CHECK (route_generation >= 0),
         next_sequence INTEGER NOT NULL DEFAULT 1 CHECK (next_sequence >= 1),
         updated_at TEXT NOT NULL,
-        PRIMARY KEY (source, target, destination, room_id, route_generation)
+        PRIMARY KEY (source, target, destination, room_id, route_generation),
+        FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
       )
     `;
 });

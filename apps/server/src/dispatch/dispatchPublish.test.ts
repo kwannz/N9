@@ -38,7 +38,7 @@ const node = {
   parent: null,
   dependencies: [],
   inputs: [],
-  rules: [{ key: "tests", kind: "check" as const, issuer: "ci" }],
+  rules: [{ key: "tests", kind: "artifact" as const, issuer: "workspace" }],
   reviewer: "owner" as const,
   merge: null,
 };
@@ -379,6 +379,169 @@ describe("W3-03 dispatch publish errors and gaps", () => {
         nowIso: TEST_NOW,
       });
       assert.equal(cas.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R2 closure publish cursor and gap safety", () => {
+  it.effect("keeps projecting after pruned tombstones without wedging the cursor", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, effects, outbox, sql, attempt } = yield* startRunning();
+      const workerThreadId = ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({
+          threadId: workerThreadId,
+          outcome: "succeeded",
+          artifact: "output",
+        }),
+      );
+      yield* sql`UPDATE rooms SET archived_at = '2026-09-02T00:00:00.000Z' WHERE room_id = ${ROOM}`;
+      yield* drain(outbox, effects);
+      const denied = yield* sql<{ readonly status: string; readonly sequence: number }>`
+        SELECT status, sequence FROM room_dispatch_receipts WHERE room_id = ${ROOM}
+      `;
+      assert.deepEqual(
+        denied.map((row) => [row.status, row.sequence]),
+        [
+          ["tombstone", 1],
+          ["tombstone", 1],
+        ],
+      );
+      yield* sql`DELETE FROM room_dispatch_receipts WHERE room_id = ${ROOM} AND status = 'tombstone'`;
+      yield* sql`UPDATE rooms SET archived_at = NULL WHERE room_id = ${ROOM}`;
+      setThreadRest(control, workerThreadId);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.accept({
+          commandId: CommandId.make("cmd-accept-after-prune"),
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      const published = yield* drain(outbox, effects);
+      assert.equal(published, 2);
+      const rows = yield* sql<{
+        readonly target: string;
+        readonly sequence: number;
+        readonly status: string;
+        readonly visible: number;
+      }>`
+        SELECT target, sequence, status, visible FROM room_dispatch_receipts
+        WHERE room_id = ${ROOM} ORDER BY target
+      `;
+      assert.deepEqual(
+        rows.map((row) => [row.target, row.sequence, row.status, row.visible]),
+        [
+          ["hub", 2, "accepted", 1],
+          ["timeline", 2, "accepted", 1],
+        ],
+      );
+      const cursors = yield* sql<{ readonly next_sequence: number }>`
+        SELECT next_sequence FROM room_dispatch_stream_cursors WHERE room_id = ${ROOM}
+      `;
+      assert.isTrue(cursors.every((row) => row.next_sequence === 3));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not write gap tombstones when the high-sequence fact fails verification", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, effects, sql, attempt } = yield* startRunning();
+      const workerThreadId = ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({
+          threadId: workerThreadId,
+          outcome: "succeeded",
+          artifact: "output",
+        }),
+      );
+      const factRows = yield* sql<{
+        readonly source: string;
+        readonly event: string;
+        readonly record_json: string;
+      }>`SELECT source, event, record_json FROM room_dispatch_facts ORDER BY sequence`;
+      const actual = factRows[0]!;
+      const forged = JSON.parse(actual.record_json) as Record<string, unknown>;
+      forged.event = "forged-e2";
+      forged.sequence = 2;
+      forged.kind = "acceptance";
+      yield* sql`
+        INSERT INTO room_dispatch_facts (
+          source, sequence, binding_id, room_id, route_generation, dispatch_id, task_id,
+          event, kind, status, record_json, created_at
+        ) VALUES (
+          ${actual.source}, 2, ${BINDING}, ${ROOM}, 1, ${attempt.lease.dispatchId}, ${TASK},
+          'forged-e2', 'execution', 'succeeded', ${JSON.stringify(forged)}, ${TEST_NOW}
+        )
+      `;
+      yield* effects.publish(
+        { type: "dispatch.publish", factEvent: "forged-e2", target: "timeline" },
+        { willRetry: false, effectId: "forged-gap" },
+      );
+      const forgedReceipts = yield* sql`
+        SELECT 1 FROM room_dispatch_receipts WHERE room_id = ${ROOM} ORDER BY sequence
+      `;
+      assert.equal(forgedReceipts.length, 0);
+      const cursor = yield* sql<{ readonly next_sequence: number }>`
+        SELECT next_sequence FROM room_dispatch_stream_cursors
+        WHERE room_id = ${ROOM} AND target = 'timeline'
+      `;
+      assert.equal(cursor.length, 0);
+      yield* effects.publish(
+        { type: "dispatch.publish", factEvent: actual.event, target: "timeline" },
+        { willRetry: true, effectId: "real-seq-1" },
+      );
+      const real = yield* sql<{ readonly sequence: number; readonly status: string }>`
+        SELECT sequence, status FROM room_dispatch_receipts
+        WHERE room_id = ${ROOM} AND target = 'timeline'
+      `;
+      assert.deepEqual(
+        real.map((row) => [row.sequence, row.status]),
+        [[1, "succeeded"]],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("writes a route_unavailable tombstone when the room is paused before publish", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const { service, effects, outbox, sql, attempt } = yield* startRunning();
+      const workerThreadId = ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`);
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({
+          threadId: workerThreadId,
+          outcome: "succeeded",
+          artifact: "output",
+        }),
+      );
+      yield* sql`UPDATE rooms SET paused = 1 WHERE room_id = ${ROOM}`;
+      yield* drain(outbox, effects);
+      const timeline = yield* sql<{
+        readonly status: string;
+        readonly visible: number;
+        readonly denial_code: string | null;
+      }>`
+        SELECT status, visible, denial_code FROM room_dispatch_receipts
+        WHERE room_id = ${ROOM} AND target = 'timeline'
+      `;
+      assert.deepEqual(timeline, [
+        { status: "tombstone", visible: 0, denial_code: "route_unavailable" },
+      ]);
     }).pipe(Effect.provide(layer));
   });
 });

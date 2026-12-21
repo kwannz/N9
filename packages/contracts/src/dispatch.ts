@@ -133,14 +133,24 @@ export const DispatchNodePlan = Schema.Struct({
 });
 export type DispatchNodePlan = typeof DispatchNodePlan.Type;
 
-export const DispatchReceipt = Schema.Struct({
+const DispatchReceiptBase = {
   v: Schema.Literal(1),
   task: DispatchTaskId,
   dispatchId: DispatchAttemptId,
   epoch: PositiveInt,
-  outcome: Schema.Literals(["succeeded", "failed"]),
-  artifact: Schema.NullOr(EvidenceRef),
-});
+};
+export const DispatchReceipt = Schema.Union([
+  Schema.Struct({
+    ...DispatchReceiptBase,
+    outcome: Schema.Literal("succeeded"),
+    artifact: EvidenceRef,
+  }),
+  Schema.Struct({
+    ...DispatchReceiptBase,
+    outcome: Schema.Literal("failed"),
+    artifact: Schema.Null,
+  }),
+]);
 export type DispatchReceipt = typeof DispatchReceipt.Type;
 
 export const DispatchPhase = Schema.Literals([
@@ -703,7 +713,6 @@ export const DispatchLaunchInput = Schema.Struct({
   dispatchId: Schema.optional(DispatchAttemptId),
   session: Schema.optional(TrimmedNonEmptyString),
   incarnation: Schema.optional(TrimmedNonEmptyString),
-  worker: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
   runtimeMode: Schema.optional(RuntimeMode),
 });

@@ -61,7 +61,7 @@ const node: DispatchNodePlan = {
   parent: null,
   dependencies: [],
   inputs: [],
-  rules: [{ key: "tests", kind: "check", issuer: "ci" }],
+  rules: [{ key: "tests", kind: "approval", issuer: "owner" }],
   reviewer: "owner",
   merge: null,
 };
@@ -448,4 +448,175 @@ describe("W3-01 process-loss atomic CAS recovery", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+});
+
+describe("R2 closure recovery", () => {
+  const startPlaced = () =>
+    Effect.gen(function* () {
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const recovery = yield* DispatchRecoveryService.DispatchRecoveryService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedDispatchRoom({});
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      );
+      const attempt = launched.bindings[0]!.binding.tasks[0]!.current!;
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isSome(claimed) && claimed.value.request.type === "dispatch.place") {
+        yield* effects.place(claimed.value.request, {
+          willRetry: true,
+          effectId: claimed.value.id,
+        });
+        yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      }
+      return {
+        service,
+        recovery,
+        sql,
+        attempt,
+        threadId: ThreadId.make(`dispatch-thread:${attempt.lease.dispatchId}`),
+      };
+    });
+
+  const setRunsStatus = (
+    control: ReturnType<typeof makeControl>,
+    threadId: ThreadId,
+    status: "running" | "queued" | "completed",
+  ) => {
+    const base = control.threadProjection(threadId);
+    assert.isDefined(base);
+    const previous = control.threadProjection;
+    control.threadProjection = (id) =>
+      id === threadId
+        ? ({ ...base!, runs: base!.runs.map((run) => ({ ...run, status })) } as never)
+        : previous(id);
+  };
+
+  it.effect("recovers review_pending attempts without failing or cleaning up", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      const { service, recovery, sql, attempt, threadId } = yield* startPlaced();
+      control.gitHeads.push(H1, H1);
+      yield* provideTestCaller(
+        service.workerReport({ threadId, outcome: "succeeded", artifact: "output" }),
+      );
+      setRunsStatus(control, threadId, "completed");
+      yield* recovery.reconcileActiveAttempts;
+      const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.phase, "review_pending");
+      const evidence = Store.decodeDeathEvidenceJson(row?.death_evidence_json ?? null);
+      assert.equal(evidence?.kind, "exit-observed");
+      assert.equal(row?.cleanup_state, "none");
+      const cleanupEffects = yield* sql`
+        SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'dispatch.cleanup'
+      `;
+      assert.equal(cleanupEffects.length, 0);
+      const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
+      const task = shown.bindings[0]!.binding.tasks[0]!;
+      assert.equal(task.phase, "review_pending");
+      assert.isTrue(task.current!.exited);
+
+      control.gitHeads.push(H1, H1);
+      const accepted = yield* provideTestCaller(
+        service.accept({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          dispatchId: attempt.lease.dispatchId,
+          epoch: 1,
+          evidence: ["tests"],
+          proofs: [{ ref: "tests", result: "pass" }],
+        }),
+      );
+      assert.equal(accepted.bindings[0]!.binding.tasks[0]!.phase, "accepted");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("treats a transient projection read error as unknown instead of dead", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      const { recovery, sql, attempt } = yield* startPlaced();
+      control.threadProjection = () => undefined;
+      yield* recovery.reconcileActiveAttempts;
+      const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.phase, "running");
+      assert.isNull(row?.death_evidence_json);
+      assert.equal(row?.cleanup_state, "none");
+      const cleanupEffects = yield* sql`
+        SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'dispatch.cleanup'
+      `;
+      assert.equal(cleanupEffects.length, 0);
+
+      control.threadProjectionFailure = () => ({
+        _tag: "OrchestratorProjectionError",
+        cause: { _tag: "ProjectionStoreThreadNotFoundError" },
+      });
+      yield* recovery.reconcileActiveAttempts;
+      const recovered = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(recovered?.phase, "failed");
+      const evidence = Store.decodeDeathEvidenceJson(recovered?.death_evidence_json ?? null);
+      assert.equal(evidence?.kind, "identity-mismatch");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not treat a queued-only worker run as terminal death", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      const { recovery, sql, attempt, threadId } = yield* startPlaced();
+      setRunsStatus(control, threadId, "queued");
+      yield* recovery.reconcileActiveAttempts;
+      const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.phase, "running");
+      assert.isNull(row?.death_evidence_json);
+      assert.equal(row?.cleanup_state, "none");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("enqueues cleanup when recovering cancel_requested attempts", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      const { recovery, sql, attempt, threadId } = yield* startPlaced();
+      yield* sql`
+        UPDATE room_dispatch_attempts SET phase = 'cancel_requested', cleanup_state = 'none'
+        WHERE dispatch_id = ${attempt.lease.dispatchId}
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          attempt_count, available_at, lease_owner, created_at, updated_at
+        ) VALUES (
+          'stop-eff', 'cmd-stop', ${threadId}, 'thread.stop',
+          '{"type":"thread.stop"}', 'succeeded', 1, '2026-01-01T00:00:00.000Z',
+          NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* recovery.reconcileActiveAttempts;
+      const row = yield* Store.loadAttemptRow(sql, attempt.lease.dispatchId);
+      assert.equal(row?.phase, "canceled");
+      assert.equal(row?.cleanup_state, "pending");
+      const cleanupEffects = yield* sql`
+        SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'dispatch.cleanup'
+      `;
+      assert.equal(cleanupEffects.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
 });

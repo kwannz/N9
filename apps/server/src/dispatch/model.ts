@@ -87,6 +87,7 @@ export type State = {
 export type Action =
   | { readonly kind: "start"; readonly lease: DispatchLease; readonly missing: readonly string[] }
   | { readonly kind: "stop"; readonly lease: DispatchLease }
+  | { readonly kind: "cleanup"; readonly lease: DispatchLease; readonly reason: string }
   | { readonly kind: "unlock"; readonly task: string }
   | {
       readonly kind: "forward";

@@ -26,6 +26,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { resolveThreadAccessOrUnmanaged } from "../rooms/access/ThreadAccessPolicyPort.ts";
+import * as Model from "./model.ts";
 import * as Store from "./DispatchStore.ts";
 import {
   attemptLane,
@@ -161,105 +162,92 @@ const make = Effect.gen(function* () {
         readonly baseRef?: string | undefined;
       };
     }) {
-      const row = yield* Store.loadAttemptRow(sql, input.dispatchId).pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
+      const row = yield* Store.loadAttemptRow(sql, input.dispatchId);
       if (row === undefined) return;
       if (row.cleanup_state === "done") return;
       const now = yield* nowTuple;
-      const threadIdRaw = row.thread_id ?? input.placement?.threadId ?? null;
+      const placement = input.placement;
+      const threadIdRaw = row.thread_id ?? placement?.threadId ?? null;
       const threadId = threadIdRaw === null ? null : ThreadId.make(threadIdRaw);
-      const shell =
-        threadId === null
-          ? null
-          : yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
-      const projectId = row.project_id ?? input.placement?.projectId ?? null;
+      const projectId = row.project_id ?? placement?.projectId ?? null;
       const workspaceRoot = yield* workspaceRootFor(projectId);
-      const worktreePath =
-        row.worktree_path ?? shell?.worktreePath ?? input.placement?.worktreePath ?? null;
+      const worktreePath = row.worktree_path ?? placement?.worktreePath ?? null;
       const branch = `dispatch/${input.dispatchId}`;
-      if (threadId !== null) {
-        yield* threads
-          .dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make(`dispatch:cleanup-thread:${input.dispatchId}:${input.epoch}`),
-            threadId,
-          })
-          .pipe(Effect.ignore);
+      if (row.thread_owned === 1 && threadId !== null) {
+        yield* threads.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`dispatch:cleanup-thread:${input.dispatchId}:${input.epoch}`),
+          threadId,
+        });
         yield* Store.insertTombstonedThread(sql, {
           threadId,
           roomId: row.room_id,
           instanceId: row.instance_id ?? `rmi:dispatch:${input.dispatchId}`,
           nowIso: now.iso,
-        }).pipe(Effect.ignore);
+        });
       }
-      if (Option.isSome(git) && workspaceRoot !== null && worktreePath !== null) {
-        yield* git.value
-          .removeWorktree({ cwd: workspaceRoot, path: worktreePath, force: true })
-          .pipe(Effect.ignore);
+      if (row.worktree_owned === 1 && worktreePath !== null) {
+        if (Option.isNone(git) || workspaceRoot === null) {
+          return yield* new DispatchError({
+            code: "internal",
+            message: "Git access is unavailable for dispatch cleanup.",
+          });
+        }
+        yield* git.value.removeWorktree({
+          cwd: workspaceRoot,
+          path: worktreePath,
+          force: true,
+        });
+        yield* git.value.deleteLocalBranch({
+          cwd: workspaceRoot,
+          refName: branch,
+          force: true,
+        });
       }
-      if (
-        Option.isSome(git) &&
-        workspaceRoot !== null &&
-        (shell === null || shell.branch === branch || shell.branch === null)
-      ) {
-        yield* git.value
-          .deleteLocalBranch({ cwd: workspaceRoot, refName: branch, force: true })
-          .pipe(Effect.ignore);
-      }
-      yield* Store.clearInputContentForDispatch(sql, input.dispatchId).pipe(Effect.ignore);
-      yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id).pipe(
-              Effect.orElseSucceed(() => undefined),
+      yield* Store.clearInputContentForDispatch(sql, input.dispatchId);
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id);
+          if (bindingRow !== undefined) {
+            const state = yield* Store.decodeBindingState(bindingRow);
+            const task = state.binding.tasks.find(
+              (entry) => entry.current?.lease.dispatchId === input.dispatchId,
             );
-            if (bindingRow !== undefined) {
-              const state = yield* Store.decodeBindingState(bindingRow).pipe(
-                Effect.orElseSucceed(() => undefined),
-              );
-              const task = state?.binding.tasks.find(
-                (entry) => entry.current?.lease.dispatchId === input.dispatchId,
-              );
-              const current = task?.current;
-              if (
-                state !== undefined &&
-                task !== undefined &&
-                current !== undefined &&
-                current.lease.epoch === input.epoch &&
-                (task.phase === "cancel_requested" ||
-                  task.phase === "stop_unknown" ||
-                  task.phase === "placing")
-              ) {
-                const updatedTask = {
-                  ...task,
-                  phase: "canceled" as const,
-                  current: { ...current, exited: true },
-                };
-                const nextState: Store.PersistedBindingState = {
-                  binding: {
-                    ...state.binding,
-                    version: state.binding.version + 1,
-                    tasks: state.binding.tasks.map((entry) =>
-                      entry.node.task === task.node.task ? updatedTask : entry,
-                    ),
-                  },
-                  stops: state.stops,
-                };
-                yield* Store.saveBindingState(sql, bindingRow, nextState, now.iso).pipe(
-                  Effect.ignore,
-                );
-              }
+            const current = task?.current;
+            if (
+              task !== undefined &&
+              current !== undefined &&
+              current.lease.epoch === input.epoch &&
+              (task.phase === "cancel_requested" ||
+                task.phase === "stop_unknown" ||
+                task.phase === "placing")
+            ) {
+              const updatedTask = {
+                ...task,
+                phase: "canceled" as const,
+                current: { ...current, exited: true },
+              };
+              const nextState: Store.PersistedBindingState = {
+                binding: {
+                  ...state.binding,
+                  version: state.binding.version + 1,
+                  tasks: state.binding.tasks.map((entry) =>
+                    entry.node.task === task.node.task ? updatedTask : entry,
+                  ),
+                },
+                stops: state.stops,
+              };
+              yield* Store.saveBindingState(sql, bindingRow, nextState, now.iso);
             }
-            yield* Store.setAttemptCleanupState(sql, {
-              dispatchId: input.dispatchId,
-              cleanupState: "done",
-              nowIso: now.iso,
-              ...(row.phase === "placing" ? { phase: "failed", placementStatus: "failed" } : {}),
-            }).pipe(Effect.ignore);
-          }),
-        )
-        .pipe(Effect.ignore);
+          }
+          yield* Store.setAttemptCleanupState(sql, {
+            dispatchId: input.dispatchId,
+            cleanupState: "done",
+            nowIso: now.iso,
+            ...(row.phase === "placing" ? { phase: "failed", placementStatus: "failed" } : {}),
+          });
+        }),
+      );
     },
   );
 
@@ -282,100 +270,84 @@ const make = Effect.gen(function* () {
       return yield* new DispatchError({ code: input.code, message: input.reason });
     }
     const now = yield* nowTuple;
-    yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const row = yield* Store.loadAttemptRow(sql, input.dispatchId).pipe(
-            Effect.orElseSucceed(() => undefined),
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const row = yield* Store.loadAttemptRow(sql, input.dispatchId);
+        if (row === undefined) return;
+        const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id);
+        if (bindingRow !== undefined) {
+          const state = yield* Store.decodeBindingState(bindingRow);
+          const task = state.binding.tasks.find(
+            (entry) => entry.current?.lease.dispatchId === input.dispatchId,
           );
-          if (row !== undefined) {
-            const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id).pipe(
-              Effect.orElseSucceed(() => undefined),
-            );
-            if (bindingRow !== undefined) {
-              const state = yield* Store.decodeBindingState(bindingRow).pipe(
-                Effect.orElseSucceed(() => undefined),
-              );
-              const task = state?.binding.tasks.find(
-                (entry) => entry.current?.lease.dispatchId === input.dispatchId,
-              );
-              const current = task?.current;
-              if (
-                state !== undefined &&
-                task !== undefined &&
-                current !== undefined &&
-                current.lease.epoch === input.epoch &&
-                task.phase === "placing"
-              ) {
-                const updatedTask = {
-                  ...task,
-                  phase: "failed" as const,
-                  current: { ...current, exited: true, placementStatus: "failed" as const },
-                };
-                const nextState: Store.PersistedBindingState = {
-                  binding: {
-                    ...state.binding,
-                    version: state.binding.version + 1,
-                    tasks: state.binding.tasks.map((entry) =>
-                      entry.node.task === task.node.task ? updatedTask : entry,
-                    ),
-                  },
-                  stops: state.stops,
-                };
-                yield* Store.saveBindingState(sql, bindingRow, nextState, now.iso).pipe(
-                  Effect.ignore,
-                );
-              }
-            }
-            yield* Store.casAttemptRow(sql, {
-              dispatchId: input.dispatchId,
-              epoch: input.epoch,
-              leaseOwner: row.lease_owner ?? "",
-              leaseEpoch: row.lease_epoch,
-              phase: "placing",
-              nextPhase: "failed",
-              placementStatus: "failed",
-              deathEvidence: null,
-              nowIso: now.iso,
-            }).pipe(Effect.ignore);
-            yield* Store.setAttemptCleanupState(sql, {
-              dispatchId: input.dispatchId,
-              cleanupState: "pending",
-              nowIso: now.iso,
-              phase: "failed",
-              placementStatus: "failed",
-              errorCode: input.code,
-            }).pipe(Effect.ignore);
+          const current = task?.current;
+          if (
+            task !== undefined &&
+            current !== undefined &&
+            current.lease.epoch === input.epoch &&
+            task.phase === "placing"
+          ) {
+            const updatedTask = {
+              ...task,
+              phase: "failed" as const,
+              current: { ...current, exited: true, placementStatus: "failed" as const },
+            };
+            const nextState: Store.PersistedBindingState = {
+              binding: {
+                ...state.binding,
+                version: state.binding.version + 1,
+                tasks: state.binding.tasks.map((entry) =>
+                  entry.node.task === task.node.task ? updatedTask : entry,
+                ),
+              },
+              stops: state.stops,
+            };
+            yield* Store.saveBindingState(sql, bindingRow, nextState, now.iso);
           }
-          const cleanupRequest: DispatchCleanupRequest = {
-            type: "dispatch.cleanup",
-            dispatchId: DispatchAttemptId.make(input.dispatchId),
-            epoch: input.epoch,
-            reason: input.reason,
-            placement: {
-              projectId: ProjectId.make(input.placement?.projectId ?? "unknown"),
-              ...(input.placement?.threadId === undefined
-                ? {}
-                : { threadId: ThreadId.make(input.placement.threadId) }),
-              ...(input.placement?.worktreePath === undefined
-                ? {}
-                : { worktreePath: input.placement.worktreePath }),
-              ...(input.placement?.baseRef === undefined
-                ? {}
-                : { baseRef: input.placement.baseRef }),
-            },
-          };
-          const cleanupEffect = pendingDispatchEffect(
-            dispatchCleanupEffectId(input.dispatchId, input.epoch),
-            attemptLane(input.dispatchId),
-            cleanupRequest,
-          );
-          yield* eventSink
-            .writeWithEffects({ events: [], effects: [cleanupEffect] })
-            .pipe(Effect.ignore);
-        }),
-      )
-      .pipe(Effect.ignore);
+        }
+        yield* Store.casAttemptRow(sql, {
+          dispatchId: input.dispatchId,
+          epoch: input.epoch,
+          leaseOwner: row.lease_owner ?? "",
+          leaseEpoch: row.lease_epoch,
+          phase: "placing",
+          nextPhase: "failed",
+          placementStatus: "failed",
+          deathEvidence: null,
+          nowIso: now.iso,
+        });
+        yield* Store.setAttemptCleanupState(sql, {
+          dispatchId: input.dispatchId,
+          cleanupState: "pending",
+          nowIso: now.iso,
+          phase: "failed",
+          placementStatus: "failed",
+          errorCode: input.code,
+        });
+        const cleanupRequest: DispatchCleanupRequest = {
+          type: "dispatch.cleanup",
+          dispatchId: DispatchAttemptId.make(input.dispatchId),
+          epoch: input.epoch,
+          reason: input.reason,
+          placement: {
+            projectId: ProjectId.make(input.placement?.projectId ?? "unknown"),
+            ...(input.placement?.threadId === undefined
+              ? {}
+              : { threadId: ThreadId.make(input.placement.threadId) }),
+            ...(input.placement?.worktreePath === undefined
+              ? {}
+              : { worktreePath: input.placement.worktreePath }),
+            ...(input.placement?.baseRef === undefined ? {} : { baseRef: input.placement.baseRef }),
+          },
+        };
+        const cleanupEffect = pendingDispatchEffect(
+          dispatchCleanupEffectId(input.dispatchId, input.epoch),
+          attemptLane(input.dispatchId),
+          cleanupRequest,
+        );
+        yield* eventSink.writeWithEffects({ events: [], effects: [cleanupEffect] });
+      }),
+    );
     yield* cleanupAttemptResources({
       dispatchId: input.dispatchId,
       epoch: input.epoch,
@@ -450,7 +422,20 @@ const make = Effect.gen(function* () {
             "The dispatch route is no longer accessible.",
           );
         }
+        if (
+          lease.route !== null &&
+          routeAccess !== undefined &&
+          !Model.canRoute(state.binding.root, lease.route, routeAccess, state.stops)
+        ) {
+          return;
+        }
         const threadId = (lease.route?.threadId ?? ThreadId.make(lease.worker)) as ThreadId;
+        const existingThread = yield* threads
+          .getThreadShell(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (existingThread !== null) {
+          return yield* failWith("conflict", "The dispatch worker thread already exists.");
+        }
         yield* Store.setAttemptThreadBinding(sql, {
           dispatchId: request.dispatchId,
           epoch: request.epoch,
@@ -518,6 +503,13 @@ const make = Effect.gen(function* () {
           (left, right) => right.ordinal - left.ordinal,
         )[0];
         const worktreePath = projection.thread.worktreePath;
+        yield* Store.setAttemptOwnership(sql, {
+          dispatchId: request.dispatchId,
+          epoch: request.epoch,
+          threadId,
+          worktreePath,
+          nowIso: now.iso,
+        });
         const updatedCurrent = {
           ...current,
           placementStatus: "placed" as const,
@@ -678,15 +670,7 @@ const make = Effect.gen(function* () {
               }
               return { denied: "event_conflict" as const };
             }
-            yield* Store.ensureCursorRow(sql, {
-              source: factRow.source,
-              target: request.target,
-              destination,
-              roomId: factRow.room_id,
-              routeGeneration,
-              nowIso: now.iso,
-            });
-            let cursor =
+            const cursor =
               (yield* Store.getCursorRow(sql, {
                 source: factRow.source,
                 target: request.target,
@@ -719,6 +703,11 @@ const make = Effect.gen(function* () {
                 destination: entry.destination,
               });
             }
+            const gapWrites: Array<{
+              readonly event: string;
+              readonly sequence: number;
+              readonly recordJson: string;
+            }> = [];
             if (factRow.sequence > cursor) {
               if (context.willRetry) {
                 return yield* new DispatchError({
@@ -728,28 +717,14 @@ const make = Effect.gen(function* () {
               }
               for (let missingSeq = cursor; missingSeq < factRow.sequence; missingSeq += 1) {
                 const gapEvent = dispatchGapEventId(factRow.source, missingSeq);
-                yield* Store.insertReceiptRow(sql, {
-                  source: factRow.source,
+                gapWrites.push({
                   event: gapEvent,
                   sequence: missingSeq,
-                  target: request.target,
-                  destination,
-                  roomId: factRow.room_id,
-                  routeGeneration,
-                  bindingId: factRow.binding_id,
-                  dispatchId: factRow.dispatch_id,
-                  taskId: factRow.task_id,
-                  status: "tombstone",
-                  visible: false,
-                  summary: null,
-                  denialCode: "gap_abandoned",
-                  seal: `gap:${gapEvent}:${missingSeq}`,
                   recordJson: encodeJson({
                     kind: "gap",
                     source: factRow.source,
                     sequence: missingSeq,
                   }),
-                  nowIso: now.iso,
                 });
                 inbox.push({
                   v: 1,
@@ -816,6 +791,7 @@ const make = Effect.gen(function* () {
                 source: factRow.source,
                 records: [record],
                 routeGeneration,
+                cursor,
                 ...(access === undefined ? {} : { access }),
                 ...(storage === undefined ? {} : { storage }),
               },
@@ -830,6 +806,35 @@ const make = Effect.gen(function* () {
               ]);
               if (!tombstoneRejections.has(decision.rejection)) {
                 return { denied: decision.rejection };
+              }
+              yield* Store.ensureCursorRow(sql, {
+                source: factRow.source,
+                target: request.target,
+                destination,
+                roomId: factRow.room_id,
+                routeGeneration,
+                nowIso: now.iso,
+              });
+              for (const gap of gapWrites) {
+                yield* Store.insertReceiptRow(sql, {
+                  source: factRow.source,
+                  event: gap.event,
+                  sequence: gap.sequence,
+                  target: request.target,
+                  destination,
+                  roomId: factRow.room_id,
+                  routeGeneration,
+                  bindingId: factRow.binding_id,
+                  dispatchId: factRow.dispatch_id,
+                  taskId: factRow.task_id,
+                  status: "tombstone",
+                  visible: false,
+                  summary: null,
+                  denialCode: "gap_abandoned",
+                  seal: `gap:${gap.event}:${gap.sequence}`,
+                  recordJson: gap.recordJson,
+                  nowIso: now.iso,
+                });
               }
               yield* Store.insertReceiptRow(sql, {
                 source: factRow.source,
@@ -869,6 +874,35 @@ const make = Effect.gen(function* () {
               return { outcome: "tombstone" as const };
             }
             if (decision.replay === true) return { outcome: "duplicate" as const };
+            yield* Store.ensureCursorRow(sql, {
+              source: factRow.source,
+              target: request.target,
+              destination,
+              roomId: factRow.room_id,
+              routeGeneration,
+              nowIso: now.iso,
+            });
+            for (const gap of gapWrites) {
+              yield* Store.insertReceiptRow(sql, {
+                source: factRow.source,
+                event: gap.event,
+                sequence: gap.sequence,
+                target: request.target,
+                destination,
+                roomId: factRow.room_id,
+                routeGeneration,
+                bindingId: factRow.binding_id,
+                dispatchId: factRow.dispatch_id,
+                taskId: factRow.task_id,
+                status: "tombstone",
+                visible: false,
+                summary: null,
+                denialCode: "gap_abandoned",
+                seal: `gap:${gap.event}:${gap.sequence}`,
+                recordJson: gap.recordJson,
+                nowIso: now.iso,
+              });
+            }
             const visible = decision.actions.length > 0;
             if (visible) {
               yield* Store.hideVisibleReceiptsForDispatch(sql, {

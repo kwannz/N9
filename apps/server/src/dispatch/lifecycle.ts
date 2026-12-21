@@ -144,12 +144,29 @@ export function interact(
       };
     }
     case "escalate": {
-      if (
-        !pending ||
-        pending.question !== cmd.question ||
-        pending.decision ||
-        questions.some((q) => q.decision === cmd.decision)
-      ) {
+      if (cmd.user !== task.node.reviewer) return "invalid_request";
+      if (pending) {
+        if (
+          pending.question !== cmd.question ||
+          pending.decision ||
+          questions.some((q) => q.decision === cmd.decision)
+        ) {
+          return "stale_question";
+        }
+        return {
+          item: replace(item, {
+            ...task,
+            current: {
+              ...current,
+              questions: questions.map((q) =>
+                q === pending ? { ...q, decision: cmd.decision, user: cmd.user } : q,
+              ),
+            },
+          }),
+          actions: [],
+        };
+      }
+      if (questions.some((q) => q.question === cmd.question || q.decision === cmd.decision)) {
         return "stale_question";
       }
       return {
@@ -157,9 +174,10 @@ export function interact(
           ...task,
           current: {
             ...current,
-            questions: questions.map((q) =>
-              q === pending ? { ...q, decision: cmd.decision, user: cmd.user } : q,
-            ),
+            questions: [
+              ...questions,
+              { question: cmd.question, decision: cmd.decision, user: cmd.user },
+            ],
           },
         }),
         actions: [],
