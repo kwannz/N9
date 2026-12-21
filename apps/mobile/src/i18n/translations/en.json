@@ -14162,5 +14162,7 @@
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
   "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "189fdfe4f0f7d0d4": "Create an account"
+  "189fdfe4f0f7d0d4": "Create an account",
+  "8a54d82a9c6fcf15": "Hide full prompt",
+  "143848284ffdfa6d": "Show full prompt"
 }

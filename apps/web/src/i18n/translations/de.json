@@ -24411,5 +24411,25 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "7d66d310279a8a4e": [
+    "Update ",
+    ["version"],
+    " ist verfügbar. Diese Kopie von N9 kann sich nicht selbst ersetzen. Klicke, um die Downloadseite zu öffnen."
+  ],
+  "ff98238d55935e08": "Updateprüfung fehlgeschlagen",
+  "509b190b57e094b5": "Downloadseite öffnen",
+  "ce86e81f0ca73bfa": "Vollständigen Prompt kopieren",
+  "b34db6cab6f95bbe": "Vollständigen Prompt ausblenden",
+  "73d76361522f84b8": "Vollständigen Prompt anzeigen",
+  "83e47377d76c81af": "Automatische Updates konnten nicht geändert werden",
+  "d46278682b36fdc3": "Diese Kopie von N9 ist nicht mit einer Apple Developer ID signiert, daher lässt macOS nicht zu, dass sie sich selbst ersetzt. Lade neue Versionen manuell herunter.",
+  "c8200f4ac2b1dca5": "Updates auf diesem Rechner werden nur auf deine Anforderung installiert.",
+  "3e2c62608a17d036": "Lädt neue Versionen im Hintergrund herunter und installiert sie, wenn du N9 beendest. Startet N9 nie von selbst neu.",
+  "488894c9b68517b1": "Automatische Updates",
+  "cfe2685f583ca405": "Agenten beim ersten Start installieren",
+  "01df91d2bb93a68c": "Die Desktop-App installiert Claude Code und Codex beim ersten Start auf ihrem eigenen Computer, wenn sie fehlen. Was du entfernst, wird nie erneut installiert.",
+  "c04dbb3bfdc06e68": "Installation von Agenten beim ersten Start auf Standard zurücksetzen",
+  "7c9702ab0c5eae2e": "automatisch installieren claude code codex cli einrichtung download",
+  "8da91ad86db13869": "hintergrund download installieren beim beenden automatisches update upgrade"
 }

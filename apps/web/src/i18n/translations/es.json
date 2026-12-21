@@ -24347,5 +24347,25 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "7d66d310279a8a4e": [
+    "La actualización ",
+    ["version"],
+    " está disponible. Esta copia de N9 no puede reemplazarse a sí misma, así que haz clic para abrir la página de descarga."
+  ],
+  "ff98238d55935e08": "Error al buscar actualizaciones",
+  "509b190b57e094b5": "Abrir página de descarga",
+  "ce86e81f0ca73bfa": "Copiar prompt completo",
+  "b34db6cab6f95bbe": "Ocultar prompt completo",
+  "73d76361522f84b8": "Mostrar prompt completo",
+  "83e47377d76c81af": "No se pudieron cambiar las actualizaciones automáticas",
+  "d46278682b36fdc3": "Esta copia de N9 no está firmada con un Apple Developer ID, por lo que macOS no permite que se reemplace a sí misma. Descarga las versiones nuevas manualmente.",
+  "c8200f4ac2b1dca5": "En este equipo, las actualizaciones solo se instalan cuando lo pides.",
+  "3e2c62608a17d036": "Descarga las versiones nuevas en segundo plano y las instala al salir de N9. Nunca reinicia N9 por su cuenta.",
+  "488894c9b68517b1": "Actualizaciones automáticas",
+  "cfe2685f583ca405": "Instalar agentes en el primer inicio",
+  "01df91d2bb93a68c": "La aplicación de escritorio instala Claude Code y Codex en su propio equipo la primera vez que se inicia, si faltan. Nunca vuelve a instalar uno que hayas eliminado.",
+  "c04dbb3bfdc06e68": "Restablecer la instalación de agentes en el primer inicio",
+  "7c9702ab0c5eae2e": "instalación automática claude code codex cli configuración descarga",
+  "8da91ad86db13869": "descarga en segundo plano instalar al salir actualización automática"
 }

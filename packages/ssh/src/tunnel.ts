@@ -648,7 +648,10 @@ if ! n9_runtime_ready; then
     N9_ACTUAL="$(shasum -a 256 < "$N9_STAGING/$N9_ARCHIVE" | cut -d' ' -f1)"
   fi
   if [ -z "$N9_EXPECTED" ] || [ "$N9_ACTUAL" != "$N9_EXPECTED" ]; then
-    printf 'Checksum mismatch for %s.\\n' "$N9_ARCHIVE" >&2; exit 1
+    printf 'Checksum mismatch for %s.\\n' "$N9_ARCHIVE" >&2
+    # A proxy's block page downloads with HTTP 200, so wrong bytes mean this host cannot reach the feed.
+    [ -n "\${N9_UPLOADED_ARCHIVE_SHA256:-}" ] || n9_download_failed
+    exit 1
   fi
   if [ "$N9_PLATFORM_KEY" = "win32-x64" ]; then
     if command -v unzip >/dev/null 2>&1; then

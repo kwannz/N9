@@ -24198,5 +24198,25 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "7d66d310279a8a4e": [
+    "Uppdatering ",
+    ["version"],
+    " är tillgänglig. Den här kopian av N9 kan inte ersätta sig själv, så klicka för att öppna nedladdningssidan."
+  ],
+  "ff98238d55935e08": "Uppdateringskontrollen misslyckades",
+  "509b190b57e094b5": "Öppna nedladdningssidan",
+  "ce86e81f0ca73bfa": "Kopiera hela prompten",
+  "b34db6cab6f95bbe": "Dölj hela prompten",
+  "73d76361522f84b8": "Visa hela prompten",
+  "83e47377d76c81af": "Det gick inte att ändra automatiska uppdateringar",
+  "d46278682b36fdc3": "Den här kopian av N9 är inte signerad med ett Apple Developer ID, så macOS låter den inte ersätta sig själv. Ladda ner nya versioner manuellt.",
+  "c8200f4ac2b1dca5": "På den här datorn installeras uppdateringar bara när du ber om det.",
+  "3e2c62608a17d036": "Laddar ner nya versioner i bakgrunden och installerar dem när du avslutar N9. Startar aldrig om N9 på egen hand.",
+  "488894c9b68517b1": "Automatiska uppdateringar",
+  "cfe2685f583ca405": "Installera agenter vid första start",
+  "01df91d2bb93a68c": "Skrivbordsappen installerar Claude Code och Codex på sin egen dator första gången den körs, om de saknas. Den installerar aldrig om något du har tagit bort.",
+  "c04dbb3bfdc06e68": "Återställ installation av agenter vid första start till standard",
+  "7c9702ab0c5eae2e": "automatisk installation claude code codex cli konfiguration nedladdning",
+  "8da91ad86db13869": "bakgrundsnedladdning installera vid avslut automatisk uppdatering"
 }

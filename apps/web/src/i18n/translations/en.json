@@ -24044,5 +24044,25 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "7d66d310279a8a4e": [
+    "Update ",
+    ["version"],
+    " is available. This copy of N9 can't replace itself, so click to open the download page."
+  ],
+  "ff98238d55935e08": "Update check failed",
+  "509b190b57e094b5": "Open download page",
+  "ce86e81f0ca73bfa": "Copy full prompt",
+  "b34db6cab6f95bbe": "Hide full prompt",
+  "73d76361522f84b8": "Show full prompt",
+  "83e47377d76c81af": "Could not change automatic updates",
+  "d46278682b36fdc3": "This copy of N9 isn't signed with an Apple Developer ID, so macOS won't let it replace itself. Download new versions by hand.",
+  "c8200f4ac2b1dca5": "Updates on this machine install only when you ask for them.",
+  "3e2c62608a17d036": "Downloads new versions in the background and installs them when you quit N9. Never restarts N9 on its own.",
+  "488894c9b68517b1": "Automatic updates",
+  "cfe2685f583ca405": "Install agents on first run",
+  "01df91d2bb93a68c": "The desktop app installs Claude Code and Codex on its own computer the first time it runs, when they are missing. It never installs one again after you remove it.",
+  "c04dbb3bfdc06e68": "Reset installing agents on first run to default",
+  "7c9702ab0c5eae2e": "automatic install claude code codex cli setup download",
+  "8da91ad86db13869": "background download install on quit auto update upgrade"
 }

@@ -24359,5 +24359,25 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "7d66d310279a8a4e": [
+    "A atualização ",
+    ["version"],
+    " está disponível. Esta cópia do N9 não consegue se substituir, então clique para abrir a página de download."
+  ],
+  "ff98238d55935e08": "Falha ao verificar atualizações",
+  "509b190b57e094b5": "Abrir página de download",
+  "ce86e81f0ca73bfa": "Copiar prompt completo",
+  "b34db6cab6f95bbe": "Ocultar prompt completo",
+  "73d76361522f84b8": "Mostrar prompt completo",
+  "83e47377d76c81af": "Não foi possível alterar as atualizações automáticas",
+  "d46278682b36fdc3": "Esta cópia do N9 não está assinada com um Apple Developer ID, então o macOS não permite que ela se substitua. Baixe as novas versões manualmente.",
+  "c8200f4ac2b1dca5": "Nesta máquina, as atualizações só são instaladas quando você pede.",
+  "3e2c62608a17d036": "Baixa novas versões em segundo plano e as instala quando você sai do N9. Nunca reinicia o N9 por conta própria.",
+  "488894c9b68517b1": "Atualizações automáticas",
+  "cfe2685f583ca405": "Instalar agentes na primeira execução",
+  "01df91d2bb93a68c": "O aplicativo de desktop instala o Claude Code e o Codex no próprio computador na primeira execução, se estiverem ausentes. Ele nunca reinstala um que você removeu.",
+  "c04dbb3bfdc06e68": "Restaurar o padrão da instalação de agentes na primeira execução",
+  "7c9702ab0c5eae2e": "instalação automática claude code codex cli configuração download",
+  "8da91ad86db13869": "download em segundo plano instalar ao sair atualização automática"
 }

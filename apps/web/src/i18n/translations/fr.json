@@ -24465,5 +24465,25 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "7d66d310279a8a4e": [
+    "La mise à jour ",
+    ["version"],
+    " est disponible. Cette copie de N9 ne peut pas se remplacer elle-même : cliquez pour ouvrir la page de téléchargement."
+  ],
+  "ff98238d55935e08": "Échec de la recherche de mises à jour",
+  "509b190b57e094b5": "Ouvrir la page de téléchargement",
+  "ce86e81f0ca73bfa": "Copier le prompt complet",
+  "b34db6cab6f95bbe": "Masquer le prompt complet",
+  "73d76361522f84b8": "Afficher le prompt complet",
+  "83e47377d76c81af": "Impossible de modifier les mises à jour automatiques",
+  "d46278682b36fdc3": "Cette copie de N9 n'est pas signée avec un Apple Developer ID, macOS ne l'autorise donc pas à se remplacer. Téléchargez les nouvelles versions manuellement.",
+  "c8200f4ac2b1dca5": "Sur cette machine, les mises à jour ne s'installent que si vous le demandez.",
+  "3e2c62608a17d036": "Télécharge les nouvelles versions en arrière-plan et les installe lorsque vous quittez N9. Ne redémarre jamais N9 de lui-même.",
+  "488894c9b68517b1": "Mises à jour automatiques",
+  "cfe2685f583ca405": "Installer les agents au premier lancement",
+  "01df91d2bb93a68c": "L'application de bureau installe Claude Code et Codex sur son propre ordinateur au premier lancement s'ils sont absents. Elle ne réinstalle jamais un agent que vous avez supprimé.",
+  "c04dbb3bfdc06e68": "Réinitialiser l'installation des agents au premier lancement",
+  "7c9702ab0c5eae2e": "installation automatique claude code codex cli configuration téléchargement",
+  "8da91ad86db13869": "téléchargement arrière-plan installation à la fermeture mise à jour automatique"
 }

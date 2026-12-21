@@ -1537,7 +1537,7 @@ const canBind = (port) =>
   // A release feed, a remote home, and an ssh that runs remote commands in a local shell. The
   // remote's curl and this machine's download are told apart by user agent.
   const prepareInstall = (options: {
-    readonly remote: "serves" | "stalls" | "refuses";
+    readonly remote: "serves" | "stalls" | "refuses" | "block-page";
     readonly desktop?: "refuses" | "corrupts" | "drops-once";
     readonly password?: string;
     readonly cutUploadAt?: number;
@@ -1572,6 +1572,7 @@ const canBind = (port) =>
         const body = file === "SHA256SUMS" ? Buffer.from(`${sha256}  ${stem}.tar.gz\n`) : archive;
         if (request.headers["user-agent"]?.startsWith("curl/")) {
           if (options.remote === "refuses") return void request.socket.destroy();
+          if (options.remote === "block-page") return void response.end("<html>Blocked</html>");
           response.setHeader("content-length", body.length);
           if (options.remote === "serves") return void response.end(body);
           return void response.write(body.subarray(0, 1));
@@ -1752,6 +1753,18 @@ const canBind = (port) =>
         ]);
         assert.deepEqual(install.leftovers(), []);
         assert.deepEqual(install.cached(), ["n9-1.2.3-linux-x64.tar.gz"]);
+      }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "a host behind a proxy block page gets the archive from this machine",
+    () =>
+      Effect.gen(function* () {
+        const install = yield* prepareInstall({ remote: "block-page" });
+        yield* install.connect("devbox");
+        assert.isTrue(install.installed());
+        assert.equal(install.uploads(), 1);
+        assert.deepEqual(install.leftovers(), []);
       }).pipe(Effect.scoped, Effect.provide(layerInstall)),
   );
 

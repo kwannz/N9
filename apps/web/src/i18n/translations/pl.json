@@ -25992,5 +25992,25 @@
       "v": "v"
     },
     ")"
-  ]
+  ],
+  "7d66d310279a8a4e": [
+    "Aktualizacja ",
+    ["version"],
+    " jest dostępna. Ta kopia N9 nie może sama się zastąpić, więc kliknij, aby otworzyć stronę pobierania."
+  ],
+  "ff98238d55935e08": "Nie udało się sprawdzić aktualizacji",
+  "509b190b57e094b5": "Otwórz stronę pobierania",
+  "ce86e81f0ca73bfa": "Kopiuj pełny prompt",
+  "b34db6cab6f95bbe": "Ukryj pełny prompt",
+  "73d76361522f84b8": "Pokaż pełny prompt",
+  "83e47377d76c81af": "Nie udało się zmienić automatycznych aktualizacji",
+  "d46278682b36fdc3": "Ta kopia N9 nie jest podpisana identyfikatorem Apple Developer ID, więc macOS nie pozwala jej samej się zastąpić. Pobieraj nowe wersje ręcznie.",
+  "c8200f4ac2b1dca5": "Na tym komputerze aktualizacje instalują się tylko na Twoje żądanie.",
+  "3e2c62608a17d036": "Pobiera nowe wersje w tle i instaluje je po zamknięciu N9. Nigdy samodzielnie nie uruchamia N9 ponownie.",
+  "488894c9b68517b1": "Automatyczne aktualizacje",
+  "cfe2685f583ca405": "Instaluj agentów przy pierwszym uruchomieniu",
+  "01df91d2bb93a68c": "Aplikacja desktopowa przy pierwszym uruchomieniu instaluje na swoim komputerze Claude Code i Codex, jeśli ich brakuje. Nigdy nie instaluje ponownie agenta, którego usuniesz.",
+  "c04dbb3bfdc06e68": "Przywróć domyślne ustawienie instalowania agentów przy pierwszym uruchomieniu",
+  "7c9702ab0c5eae2e": "automatyczna instalacja claude code codex cli konfiguracja pobieranie",
+  "8da91ad86db13869": "pobieranie w tle instalacja przy zamykaniu automatyczna aktualizacja"
 }
