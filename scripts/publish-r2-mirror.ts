@@ -19,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Command, Flag } from "effect/cli";
 import { fromYaml } from "@n9tools/shared/schemaYaml";
@@ -971,11 +972,7 @@ export const runMirrorSync = Effect.fn("runMirrorSync")(function* (
   } satisfies MirrorRunResult;
 });
 
-function collectStreamBytes(stream: ReadableStream<Uint8Array>): Promise<string> {
-  return new Response(stream).text();
-}
-
-const runExternalCommand = Effect.fn("runExternalCommand")(function* (
+export const runExternalCommand = Effect.fn("runExternalCommand")(function* (
   commandName: string,
   args: ReadonlyArray<string>,
   env?: Readonly<Record<string, string>>,
@@ -992,22 +989,8 @@ const runExternalCommand = Effect.fn("runExternalCommand")(function* (
       const handle = yield* spawner.spawn(cmd);
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          Effect.tryPromise({
-            try: () => collectStreamBytes(handle.stdout as unknown as ReadableStream<Uint8Array>),
-            catch: (error) =>
-              new MirrorError({
-                code: "EXTERNAL_COMMAND_FAILED",
-                message: `Failed reading stdout of ${commandName}: ${String(error)}`,
-              }),
-          }),
-          Effect.tryPromise({
-            try: () => collectStreamBytes(handle.stderr as unknown as ReadableStream<Uint8Array>),
-            catch: (error) =>
-              new MirrorError({
-                code: "EXTERNAL_COMMAND_FAILED",
-                message: `Failed reading stderr of ${commandName}: ${String(error)}`,
-              }),
-          }),
+          handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
           handle.exitCode,
         ],
         { concurrency: "unbounded" },
