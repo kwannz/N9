@@ -41,6 +41,7 @@ import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ComputerUseService from "../computerUse/ComputerUseService.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
@@ -124,6 +125,9 @@ import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
+import { ComputerToolFailure } from "./toolkits/computer/recovery.ts";
+import { ComputerToolkit, type ComputerToolResult } from "./toolkits/computer/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -1091,6 +1095,30 @@ const imageToolFailure =
     }).pipe(Effect.as(result));
   };
 
+const screenshotResult = (encodedResult: unknown) => {
+  const { screenshot, ...rest } = encodedResult as ImageToolResult;
+  const metadata = {
+    ...rest,
+    screenshot: {
+      mimeType: screenshot.mimeType,
+      width: screenshot.width,
+      height: screenshot.height,
+    },
+  };
+  return new McpSchema.CallToolResult({
+    isError: false,
+    structuredContent: metadata,
+    content: [
+      { type: "text", text: JSON.stringify(metadata) },
+      {
+        type: "image" as const,
+        data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
+        mimeType: screenshot.mimeType,
+      },
+    ],
+  });
+};
+
 /**
  * `McpServer.toolkit` serializes every result as JSON text, which is the wrong
  * shape for a screenshot: the model needs image content.
@@ -1111,6 +1139,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   >,
   operation: string,
   failureText: string | ((error: E) => string),
+  toResult: (encodedResult: unknown) => McpSchema.CallToolResult = screenshotResult,
 ) {
   const server = yield* McpServer.McpServer;
   yield* server.addTool({
@@ -1140,31 +1169,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.matchCauseEffect({
             onFailure: imageToolFailure(tool.name, operation, failureText),
-            onSuccess: ({ encodedResult }) => {
-              const { screenshot, ...rest } = encodedResult as ImageToolResult;
-              const metadata = {
-                ...rest,
-                screenshot: {
-                  mimeType: screenshot.mimeType,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
-              };
-              return Effect.succeed(
-                new McpSchema.CallToolResult({
-                  isError: false,
-                  structuredContent: metadata,
-                  content: [
-                    { type: "text", text: JSON.stringify(metadata) },
-                    {
-                      type: "image" as const,
-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
-                      mimeType: screenshot.mimeType,
-                    },
-                  ],
-                }),
-              );
-            },
+            onSuccess: ({ encodedResult }) => Effect.succeed(toResult(encodedResult)),
           }),
         );
       }),
@@ -1226,6 +1231,56 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
         : "HTML preview failed.",
   );
 });
+
+/** No structuredContent: Codex gives the model that in place of the content, and drops the image. */
+const computerResult = (encodedResult: unknown) => {
+  const { text, image } = encodedResult as ComputerToolResult;
+  return new McpSchema.CallToolResult({
+    isError: false,
+    content: [
+      { type: "text", text },
+      ...(image === undefined
+        ? []
+        : [
+            {
+              type: "image" as const,
+              data: new Uint8Array(Buffer.from(image.data, "base64")),
+              mimeType: image.mimeType,
+            },
+          ]),
+    ],
+  });
+};
+
+const registerComputerTools = Effect.fn("McpHttpServer.registerComputerTools")(function* () {
+  const computer = yield* ComputerUseService.ComputerUseService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const built = yield* decodeAsAdvertised(ComputerToolkit);
+  for (const tool of Object.values(ComputerToolkit.tools)) {
+    yield* registerImageTool(
+      tool,
+      (payload) =>
+        built
+          .handle(tool.name, payload)
+          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+      (effect) =>
+        effect.pipe(
+          Effect.provideService(ComputerUseService.ComputerUseService, computer),
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+          Effect.provideService(ServerSettings.ServerSettingsService, settings),
+        ),
+      tool.name,
+      (error) =>
+        isComputerToolFailure(error) || isOrchestratorMcpFailure(error)
+          ? error.message
+          : (parameterValidationMessage(error) ?? "The computer tool failed."),
+      computerResult,
+    );
+  }
+});
+
+const isComputerToolFailure = Schema.is(ComputerToolFailure);
 
 /**
  * Tools that hand work to another thread's agent: they create it, message it,
@@ -1463,6 +1518,8 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
   "html_preview",
+  "computer_state",
+  "computer_act",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1799,6 +1856,11 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+export const layerComputerToolkit = imageToolRegistration(
+  registerComputerTools(),
+  ComputerHandlers.layer,
+);
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -2114,7 +2176,8 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  // Computer tools are outside layerTools: its budget measures what a thread lists by default.
+  Layer.mergeAll(layerTools, layerComputerToolkit, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

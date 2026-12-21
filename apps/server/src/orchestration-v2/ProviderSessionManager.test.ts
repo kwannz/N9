@@ -16,6 +16,7 @@ import {
   type ProviderSessionId,
   ThreadId,
   ServerSettingsError,
+  type OrchestrationV2LinkOrigin,
   type ThreadToolOverrides,
   type McpServerProjectOverrides,
   missingWorkspaceMessage,
@@ -307,6 +308,7 @@ function makeThreadCreatedEvent(input: {
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly linkOrigin?: OrchestrationV2LinkOrigin;
 }) {
   return Effect.gen(function* () {
     const projectId =
@@ -348,6 +350,7 @@ function makeThreadCreatedEvent(input: {
       lastVisitedAt: null,
       deletedAt: null,
       ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+      ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
     };
     return {
       id: yield* input.idAllocator.allocate.event({ threadId: input.threadId }),
@@ -883,6 +886,8 @@ function runBrowserAccessScenario(input: {
   readonly deviceOverride?: boolean;
   readonly enableAgentDeviceAccess?: boolean;
   readonly enableDeviceSupport?: boolean;
+  readonly enableAgentComputerUse?: boolean;
+  readonly linkOrigin?: OrchestrationV2LinkOrigin;
   readonly createThread?: boolean;
   readonly projectExists?: boolean;
   readonly delegatedBy?: ThreadId;
@@ -923,6 +928,7 @@ function runBrowserAccessScenario(input: {
               projectId,
               ...(input.delegatedBy === undefined ? {} : { delegatedBy: input.delegatedBy }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+              ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
             }),
           ],
         });
@@ -949,6 +955,9 @@ function runBrowserAccessScenario(input: {
               ...(input.enableAgentDeviceAccess === undefined
                 ? {}
                 : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
+              ...(input.enableAgentComputerUse === undefined
+                ? {}
+                : { enableAgentComputerUse: input.enableAgentComputerUse }),
               ...(input.enableDeviceSupport === undefined
                 ? {}
                 : { enableDeviceSupport: input.enableDeviceSupport }),
@@ -2180,6 +2189,30 @@ it.effect.each(["missing", "file"] as const)(
         );
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("ProviderSessionManagerV2 grants computer tools only where the user turned them on", () =>
+  Effect.gen(function* () {
+    const granted = Effect.fn("granted")(function* (
+      input: Partial<Parameters<typeof runBrowserAccessScenario>[0]>,
+    ) {
+      const config = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        ...input,
+      });
+      assert.isDefined(config);
+      return config?.capabilities?.has("computer");
+    });
+    const on = { enableAgentComputerUse: true };
+    const link = { sessionId: "link-session", label: "Laptop", access: "full-access" as const };
+
+    assert.isTrue(yield* granted(on));
+    assert.isTrue(yield* granted({ ...on, linkOrigin: { ...link, adopted: true } }));
+    assert.isFalse(yield* granted({}), "off by default");
+    assert.isFalse(yield* granted({ ...on, linkOrigin: link }), "a linked environment's thread");
+    assert.isFalse(yield* granted({ ...on, settingsUnreadable: true }), "unreadable settings");
+  }),
 );
 
 it.effect("ProviderSessionManagerV2 withholds device tools while device support is off", () =>

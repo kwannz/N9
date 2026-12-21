@@ -1,0 +1,159 @@
+// 职责：把 computer use 失败变成“错误码 + 说明 + 下一步”，下一步只提 N9 的工具名。
+// 边界：只产出文本；授权拒绝走 OrchestratorMcpFailure，不经过这里。
+// 不变量：需要前台输入或系统权限时只让代理去问用户，绝不给出抢占屏幕、键盘或指针的重试办法。
+// Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
+import { ComputerUseError, ComputerUseErrorCode } from "@n9tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { FailureCode } from "../../ToolFailures.ts";
+
+export class ComputerToolFailure extends Schema.TaggedError<ComputerToolFailure>()(
+  "ComputerToolFailure",
+  {
+    code: ComputerUseErrorCode,
+    reason: Schema.String,
+    nextSteps: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return [
+      `${this.code}: ${this.reason}`,
+      ...(this.nextSteps.length === 0 ? [] : ["Next steps:"]),
+      ...this.nextSteps.map((step) => `- ${step}`),
+    ].join("\n");
+  }
+  get [FailureCode]() {
+    return this.code;
+  }
+}
+
+const READ_AGAIN = "Call computer_state for the app again and act on the fresh result.";
+const ASK_FOR_FOREGROUND =
+  "If only foreground input can do it, stop and ask the user to do that step or to bring the window forward. N9 does not take over their screen, keyboard or pointer.";
+const ASK_FOR_PERMISSION =
+  "Ask the user to grant the missing system permission from N9's computer use settings on the machine that runs this environment. You cannot grant it.";
+
+export const computerRecoverySteps = (
+  code: ComputerUseErrorCode,
+  message: string,
+): ReadonlyArray<string> => {
+  switch (code) {
+    case "app_not_found":
+      return [
+        "Call computer_apps and retry with the exact app name or bundle id.",
+        "If it is not running, start it with computer_act action=launch, or ask the user to where launch is unsupported.",
+        "For a website or web app, name the desktop browser that shows it. App names never refer to websites.",
+      ];
+    case "app_blocked":
+      return ["Do not use this app through these tools. Ask the user to handle it."];
+    case "app_launch_failed":
+      return [
+        "Call computer_apps to check whether it started and to get its exact name.",
+        "Ask the user to start it if it is not running.",
+      ];
+    case "system_shortcut_blocked":
+      return [
+        "Do not retry this shortcut. Reach the goal with a button or menu item, or ask the user to do it.",
+      ];
+    case "window_not_found":
+      return [
+        "Call computer_apps with this app to list its windows and target one of them.",
+        "If none is listed or usable, ask the user to open or show one.",
+      ];
+    case "window_not_focused":
+      return message.includes("may already have been delivered")
+        ? [
+            "Call computer_state and check whether the action already took effect before retrying it.",
+          ]
+        : [
+            "Nothing was sent. For an editable field use action=set_value, or action=type with elementIndex.",
+            ASK_FOR_FOREGROUND,
+          ];
+    case "background_unavailable":
+      return [
+        "For a popup menu or select, use action=set_value on that element instead of clicking.",
+        "Otherwise try set_value or secondary_action if one fits.",
+        ASK_FOR_FOREGROUND,
+      ];
+    case "window_stale":
+      return ["Call computer_apps with this app to list its current windows.", READ_AGAIN];
+    case "provider_incompatible":
+      return ["Tell the user that this machine's computer use helper needs an update."];
+    case "unsupported_capability":
+      return [
+        "This machine cannot do that. Use another action such as set_value or click, or tell the user what the message says is missing.",
+      ];
+    case "permission_denied":
+      return message.includes("target_elevated")
+        ? [
+            "Do not retry. The app runs as administrator and N9 does not. Ask the user to handle this window.",
+          ]
+        : [ASK_FOR_PERMISSION];
+    case "screen_locked":
+      return [
+        "Ask the user to unlock the screen.",
+        "Then call computer_state and check whether an earlier action already took effect.",
+      ];
+    case "element_not_found":
+      return [READ_AGAIN, "Never guess an index or reuse one from before the window changed."];
+    case "element_not_clickable":
+      return message.includes(" is covered by ")
+        ? [
+            "Call computer_state and close or answer what covers the element, then click it with a fresh index.",
+            "Do not click by coordinates to get past the cover.",
+          ]
+        : message.includes(" out of view")
+          ? ["Scroll its container with action=scroll, then click it with a fresh index."]
+          : [
+              "Choose a parent or child element that can be clicked, or use x and y from the latest screenshot.",
+            ];
+    case "element_not_enabled":
+      return [
+        "Nothing was sent. Do what enables the element first, such as filling required fields.",
+        "computer_wait until=enabled tells you when it is ready. Do not click it by coordinates instead.",
+      ];
+    case "action_not_supported":
+      return [
+        "Call computer_state and use a secondary action the element lists, or click or set_value instead.",
+      ];
+    case "value_not_settable":
+      return [
+        "Choose an element that the tree marks settable, or click the field and use action=type.",
+      ];
+    case "invalid_argument":
+      return ["Fix the arguments as the message says. Do not repeat the same call."];
+    case "action_timeout":
+      return [
+        "Call computer_state first: the action may already have taken effect.",
+        message.includes("window_not_responding")
+          ? "If the app stays unresponsive, ask the user to restart it. Do not keep sending it input."
+          : "Retry only if it did not, with a simpler action or screenshot=false.",
+      ];
+    case "wait_timeout":
+      return [
+        "Call computer_state to see what the app shows now.",
+        "Wait again only if the app is still working; otherwise match text that the tree really shows.",
+      ];
+    case "verification_failed":
+      return [
+        "Call computer_state and check which field holds the value; another one may have changed.",
+        "Do not repeat the same set_value. Click the field, select all with a hotkey, then use action=type.",
+      ];
+    case "screenshot_failed":
+      return ["Retry with screenshot=false if the tree is enough.", ASK_FOR_PERMISSION];
+    case "accessibility_error":
+      return [
+        "Retry once. If it fails again, tell the user what the message says.",
+        ...(message.toLowerCase().includes("permission") ? [ASK_FOR_PERMISSION] : []),
+      ];
+  }
+};
+
+export const computerFailure = (
+  code: ComputerUseErrorCode,
+  reason: string,
+  nextSteps = computerRecoverySteps(code, reason),
+) => new ComputerToolFailure({ code, reason, nextSteps });
+
+export const fromComputerUseError = (error: ComputerUseError) =>
+  computerFailure(error.code, error.message);
