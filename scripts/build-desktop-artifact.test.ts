@@ -26,6 +26,7 @@ import {
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   renderGenericAppUpdateYml,
+  resolveDesktopUpdateFeedConfig,
   renderMacPasskeyEntitlements,
   resolveDesktopProductName,
   resolveMacFileExclusions,
@@ -397,6 +398,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(
           renderGenericAppUpdateYml("https://n9.codes/n9/"),
           "provider: generic\nurl: https://n9.codes/n9\n",
+        );
+        const githubFeed = "https://github.com/kwannz/N9/releases/latest/download";
+        assert.deepStrictEqual(
+          yield* resolveDesktopUpdateFeedConfig().pipe(
+            Effect.provide(env({ N9CODE_DESKTOP_UPDATE_FEED_URL: githubFeed })),
+          ),
+          { provider: "generic", url: githubFeed },
+        );
+        assert.equal(
+          renderGenericAppUpdateYml(githubFeed),
+          `provider: generic\nurl: ${githubFeed}\n`,
         );
         assert.throws(
           () => renderGenericAppUpdateYml("http://evil.example/n9"),

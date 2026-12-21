@@ -19,7 +19,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
-import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
+import { flushCallbacks, makeHarness, type UpdatesHarnessOptions } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
 
@@ -61,7 +61,7 @@ describe("DesktopUpdates", () => {
   );
 
   it.effect("re-checks an offered update without announcing it again", () => {
-    const harness = makeHarness();
+    const harness = makeHarness({ automaticUpdates: false });
 
     return Effect.scoped(
       Effect.gen(function* () {
@@ -146,7 +146,7 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("checks shortly after startup, every hour, and after a wake", () => {
+  it.effect("checks shortly after startup, every 15 minutes, after a wake, and on focus", () => {
     const harness = makeHarness();
 
     return Effect.scoped(
@@ -157,7 +157,8 @@ describe("DesktopUpdates", () => {
         yield* TestClock.adjust("15 seconds");
         assert.equal(harness.checkCount(), 1);
 
-        yield* TestClock.adjust("59 minutes");
+        harness.emit("browser-window-focus");
+        yield* TestClock.adjust("14 minutes");
         assert.equal(harness.checkCount(), 1);
 
         yield* TestClock.adjust("1 minute");
@@ -166,6 +167,13 @@ describe("DesktopUpdates", () => {
         harness.emit("resume");
         yield* TestClock.adjust("15 seconds");
         assert.equal(harness.checkCount(), 3);
+
+        yield* TestClock.adjust("5 minutes");
+        harness.emit("browser-window-focus");
+        harness.emit("browser-window-focus");
+        yield* flushCallbacks;
+        yield* TestClock.adjust("1 second");
+        assert.equal(harness.checkCount(), 4);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -321,7 +329,7 @@ describe("DesktopUpdates", () => {
         assert.notInclude(Object.values(loggedAnnotation).map(String).join(" "), "secret");
         assert.equal(
           state.message,
-          "Electron updater failed to check for updates on channel default.",
+          "Electron updater failed to check for updates on channel default. Error [ERR_UPDATER_LATEST_VERSION_NOT_FOUND]: request failed for [redacted URL]",
         );
         assert.notInclude(state.message ?? "", "secret");
       }),
@@ -341,6 +349,7 @@ describe("DesktopUpdates", () => {
     let published = "1.2.4";
     let lastChecked: string | undefined;
     const harness = makeHarness({
+      automaticUpdates: false,
       checkForUpdates: Effect.sync(() => {
         lastChecked = published;
         harness.emit("update-available", { version: published });
@@ -707,6 +716,143 @@ describe("DesktopUpdates", () => {
   });
 });
 
+describe("automatic desktop updates", () => {
+  const message = "Example Corp manages N9 updates.";
+  const updateDownloads = (options: UpdatesHarnessOptions = {}) => {
+    const harness: ReturnType<typeof makeHarness> = makeHarness({
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+      ...options,
+    });
+    return harness;
+  };
+
+  it.effect("installs on quit only what the user, the policy, and the build all allow", () =>
+    Effect.gen(function* () {
+      const booleans = [true, false];
+      let installed = 0;
+      for (const automatic of booleans)
+        for (const managed of booleans)
+          for (const cannotReplaceApp of booleans)
+            for (const failedBefore of booleans)
+              for (const quits of booleans) {
+                const harness = updateDownloads({
+                  automaticUpdates: automatic,
+                  cannotReplaceApp,
+                  installRecord: failedBefore
+                    ? '{"fromVersion":"1.2.3","targetVersion":"1.2.4"}'
+                    : undefined,
+                  policy: managed
+                    ? {
+                        ...DesktopUpdatePolicy.unmanagedUpdatePolicy,
+                        message,
+                        feedUrl: "https://updates.example.com/n9",
+                      }
+                    : DesktopUpdatePolicy.unmanagedUpdatePolicy,
+                });
+                yield* Effect.scoped(
+                  Effect.gen(function* () {
+                    const updates = yield* DesktopUpdates.DesktopUpdates;
+                    yield* updates.configure;
+                    yield* TestClock.adjust("15 seconds");
+                    const downloads = automatic && !managed && !cannotReplaceApp && !failedBefore;
+                    assert.equal(harness.downloadCount(), downloads ? 1 : 0);
+                    assert.equal(
+                      (yield* updates.getState).status,
+                      downloads ? "downloaded" : "available",
+                    );
+                    // A relaunch shuts down without this event, and must not start an installer.
+                    if (quits) harness.emit("before-quit");
+                  }),
+                ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+
+                const expected =
+                  automatic && !managed && !cannotReplaceApp && !failedBefore && quits;
+                assert.equal(harness.installsOnQuit(), expected ? 1 : 0);
+                assert.equal(harness.installRecords.size, expected ? 1 : 0);
+                assert.equal(harness.quitAndInstalls(), 0);
+                installed += harness.installsOnQuit();
+              }
+      assert.equal(installed, 1);
+    }),
+  );
+
+  it.effect("retries a failing background download hourly, not on every check", () => {
+    const harness = updateDownloads({
+      downloadUpdate: Effect.fail(
+        new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+          channel: null,
+          cause: new Error("sha512 checksum mismatch"),
+        }),
+      ),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("46 minutes");
+        assert.equal(harness.checkCount(), 4);
+        assert.equal(harness.downloadCount(), 1);
+        assert.include((yield* updates.getState).message ?? "", "checksum mismatch");
+        yield* TestClock.adjust("30 minutes");
+        assert.equal(harness.downloadCount(), 2);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("opens the download page when the build cannot replace itself", () => {
+    const harness = updateDownloads({ cannotReplaceApp: true });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const desktopState = yield* DesktopState.DesktopState;
+        yield* updates.configure;
+        assert.isFalse(yield* Ref.get(desktopState.canInstallUpdates));
+        yield* TestClock.adjust("2 hours");
+        assert.deepEqual(harness.openedUrls, []);
+        assert.isTrue((yield* updates.getState).manualInstall);
+
+        const result = yield* updates.download;
+        assert.isTrue(result.accepted);
+        assert.isFalse(result.completed);
+        assert.deepEqual(harness.openedUrls, ["https://github.com/kwannz/N9/releases/tag/v1.2.4"]);
+        assert.equal(harness.downloadCount(), 0);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("downloads a waiting offer once turned on, and a click joins that download", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const harness = updateDownloads({
+        automaticUpdates: false,
+        downloadUpdate: Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.andThen(
+            Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+          ),
+        ),
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* TestClock.adjust("1 hour");
+          assert.equal(harness.downloadCount(), 0);
+
+          assert.isTrue((yield* updates.setAutomatic(true)).automaticUpdates);
+          yield* Deferred.await(started);
+          const click = yield* updates.download.pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.succeed(finish, undefined);
+          assert.isTrue((yield* Fiber.join(click)).completed);
+          assert.equal(harness.downloadCount(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+});
+
 describe("app-update.yml feed parsing", () => {
   it.effect("accepts only provider=generic trusted HTTPS app-update.yml files", () =>
     Effect.gen(function* () {
@@ -797,7 +943,7 @@ describe("DesktopUpdates under a managed policy", () => {
     const harness = makeHarness({
       // Any user can set the mock flag; it must not redirect a managed feed.
       env: { N9CODE_DESKTOP_MOCK_UPDATES: "true" },
-      policy: managed({ feedUrl: "https://updates.example.com/n9code" }),
+      policy: managed({ feedUrl: "https://github.com/example/n9/releases" }),
     });
 
     return Effect.scoped(
@@ -806,7 +952,7 @@ describe("DesktopUpdates under a managed policy", () => {
         yield* updates.configure;
         assert.equal((yield* updates.getState).status, "idle");
         assert.deepEqual(harness.feedUrls(), [
-          { provider: "generic", url: "https://updates.example.com/n9code" },
+          { provider: "generic", url: "https://github.com/example/n9/releases/latest/download" },
         ]);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));

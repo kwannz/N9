@@ -299,6 +299,13 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  /**
+   * Whether offers download in the background and install on quit. Absent when that is not the
+   * user's choice: a managed policy or a build that cannot replace itself installs only on request.
+   */
+  automaticUpdates?: boolean;
+  /** This build cannot replace itself, so its download action opens the release page instead. */
+  manualInstall?: true;
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -344,6 +351,8 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  automaticUpdates: Schema.optionalKey(Schema.Boolean),
+  manualInstall: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({
@@ -1265,6 +1274,7 @@ export interface DesktopBridge {
     channel: DesktopUpdateChannel,
     minimumVersion?: string,
   ) => Promise<DesktopUpdateState>;
+  setAutomaticUpdates: (enabled: boolean) => Promise<DesktopUpdateState>;
   checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */

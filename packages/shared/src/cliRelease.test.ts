@@ -16,6 +16,7 @@ import {
   cliReleaseAssetUrl,
   cliReleaseIndexPageUrl,
   cliReleaseVersionBaseUrl,
+  desktopUpdaterFeedUrl,
   CLI_RELEASES_PAGE_URL,
   latestReleaseFileUrl,
   latestReleaseManifestUrl,
@@ -44,6 +45,44 @@ describe("cliRelease", () => {
       ok: false,
       reason: "The configured update feed URL is not a trusted HTTPS source.",
     });
+  });
+
+  it("sends electron-updater to the latest release's files for every GitHub feed spelling", () => {
+    const segment = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9_-]{0,20}$/);
+    fc.assert(
+      fc.property(
+        segment,
+        segment,
+        fc.constantFrom("https://github.com", "https://GitHub.com", "HTTPS://github.com:443"),
+        fc.constantFrom("", "/latest/download"),
+        fc.constantFrom("", "/", "//"),
+        fc.constantFrom("", " "),
+        (owner, repo, origin, suffix, slashes, space) => {
+          const raw = `${space}${origin}/${owner}/${repo}/releases${suffix}${slashes}${space}`;
+          const configured = resolveConfiguredReleaseFeedUrl(raw);
+          const releases = `https://github.com/${owner}/${repo}/releases`;
+          // The CLI keeps the repository's releases URL; only electron-updater needs the long one.
+          expect(configured).toBe(releases);
+          for (const accepted of [raw, configured!]) {
+            const url = desktopUpdaterFeedUrl(accepted);
+            expect(url).toBe(`${releases}/latest/download`);
+            expect(desktopUpdaterFeedUrl(url)).toBe(url);
+            // electron-updater resolves the manifest against the base with one trailing slash.
+            expect(new URL("latest.yml", `${url}/`).href).toBe(
+              latestReleaseFileUrl(releases, "latest.yml"),
+            );
+          }
+        },
+      ),
+    );
+    for (const other of [
+      "https://n9.codes/n9",
+      "http://localhost:4141",
+      "https://mirror.example/a/b/releases?token=x",
+      "https://github.com/kwannz/N9/releases/download/v0.3.0",
+    ]) {
+      expect(desktopUpdaterFeedUrl(other)).toBe(other);
+    }
   });
 
   it("aligns CLI archive naming with the three supported platforms", () => {

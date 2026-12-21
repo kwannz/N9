@@ -20,6 +20,7 @@ import {
 import { fromYaml } from "@n9tools/shared/schemaYaml";
 import {
   N9CODE_DESKTOP_UPDATE_FEED_URL_ENV,
+  desktopUpdaterFeedUrl,
   resolveConfiguredReleaseFeedUrl,
 } from "@n9tools/shared/cliRelease";
 import * as HostProcess from "@n9tools/shared/HostProcess";
@@ -2869,7 +2870,7 @@ export const resolveDesktopUpdateFeedConfig = Effect.fn("resolveDesktopUpdateFee
     if (!raw) return undefined;
     const url = resolveConfiguredReleaseFeedUrl(raw);
     if (url === undefined) return yield* new DesktopUpdateFeedUrlError({ feedUrl: raw });
-    return { provider: "generic" as const, url };
+    return { provider: "generic" as const, url: desktopUpdaterFeedUrl(url) };
   },
 );
 
@@ -2878,7 +2879,7 @@ export function renderGenericAppUpdateYml(feedUrl: string): string {
   if (url === undefined) {
     throw new DesktopUpdateFeedUrlError({ feedUrl });
   }
-  return `provider: generic\nurl: ${url}\n`;
+  return `provider: generic\nurl: ${desktopUpdaterFeedUrl(url)}\n`;
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (

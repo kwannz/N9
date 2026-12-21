@@ -112,6 +112,15 @@ export function latestReleaseFileUrl(baseUrl: string, fileName: string): string 
   return releaseAssetUrl(baseUrl, fileName);
 }
 
+/**
+ * The base URL electron-updater's generic provider needs: it appends `latest*.yml` itself, and
+ * GitHub answers `/releases/latest.yml` with an HTML page and status 200.
+ */
+export function desktopUpdaterFeedUrl(baseUrl: string): string {
+  const github = githubReleaseFeedBase(baseUrl);
+  return github === undefined ? baseUrl : `${github}/latest/download`;
+}
+
 export function latestReleaseManifestUrl(baseUrl: string): string {
   return latestReleaseFileUrl(baseUrl, LATEST_RELEASE_MANIFEST_FILE);
 }
