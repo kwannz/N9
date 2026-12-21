@@ -79,6 +79,9 @@ interface Desktop {
   tree: ReadonlyArray<string>;
   disabled: Array<number>;
   size: { width: number; height: number };
+  windowId: number;
+  /** False for a window the helper reads and acts on but leaves out of its list. */
+  listed: boolean;
   action: ComputerActionResult["action"] | undefined;
   /** The base a returned diff names, or no diff. */
   diffBase: string | undefined;
@@ -100,6 +103,8 @@ const makeDesktop = (): Desktop => ({
   tree: ["0 window All iCloud", "\t1 button Save", "\t2 text field (settable) Title"],
   disabled: [],
   size: { width: 900, height: 600 },
+  windowId: 44,
+  listed: true,
   action: { path: "accessibility", delivery: "background" },
   diffBase: undefined,
   failure: undefined,
@@ -109,7 +114,7 @@ const makeDesktop = (): Desktop => ({
 
 const makeComputerLayer = (desktop: Desktop) => {
   let reads = 0;
-  const window = () => ({ id: 44, index: 0, title: "All iCloud", ...desktop.size });
+  const window = () => ({ id: desktop.windowId, title: "All iCloud", ...desktop.size });
   const observe = (params: ComputerObserveParams): ComputerSnapshotResult => {
     reads += 1;
     return {
@@ -187,7 +192,10 @@ const makeComputerLayer = (desktop: Desktop) => {
       })),
     ),
     listWindows: (params) =>
-      answer("listWindows", params, () => ({ app, windows: [{ ...window(), app }] })),
+      answer("listWindows", params, () => ({
+        app,
+        windows: desktop.listed ? [{ ...window(), index: 0, app }] : [],
+      })),
     launchApp: (params, beforeSend) =>
       change("launchApp", params, beforeSend, () => ({
         app,
@@ -542,6 +550,54 @@ it.effect("refuses pixels without a screenshot, outside it, or after a resize", 
       yield* call("computer_state", { app: "Notes" });
       expect((yield* click(1, 1)).isError).toBe(false);
       expect(clicks()).toBe(1);
+    }),
+  ),
+);
+
+it.effect("clicks by pixel in a window that the helper does not list", () =>
+  withComputer({}, ({ desktop, call }) =>
+    Effect.gen(function* () {
+      const click = () => call("computer_act", { action: "click", app: "Notes", x: 300, y: 150 });
+      const clicks = () => desktop.calls.filter(([name]) => name === "click");
+      desktop.listed = false;
+      yield* call("computer_state", { app: "Notes" });
+      expect((yield* click()).isError).toBe(false);
+      expect(clicks()).toEqual([
+        ["click", expect.objectContaining({ windowId: 44, x: 200, y: 100 })],
+      ]);
+
+      desktop.size = { width: 700, height: 600 };
+      expect((yield* click()).text).toContain("changed size since the screenshot");
+      desktop.hold = [
+        "listWindows",
+        // The list still answers, and the read after it fails.
+        Effect.sync(() => {
+          desktop.failure = new ComputerUseError({ code: "window_not_found", reason: "Gone." });
+        }),
+      ];
+      expect((yield* click()).text).toContain("window_not_found: Gone.");
+      expect(clicks()).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("acts on the window it read by index, even after the window order changes", () =>
+  withComputer({}, ({ desktop, call }) =>
+    Effect.gen(function* () {
+      const target = { app: "Notes", windowIndex: 0 };
+      yield* call("computer_state", target);
+      yield* call("computer_act", { action: "click", ...target, elementIndex: 1 });
+      expect(desktop.calls.at(-1)).toEqual(["click", expect.objectContaining({ windowId: 44 })]);
+      yield* call("computer_act", { action: "click", ...target, x: 300, y: 150 });
+      expect(desktop.calls.at(-1)).toEqual(["click", expect.objectContaining({ windowId: 44 })]);
+      expect((yield* call("computer_state", { ...target, rootElementIndex: 1 })).isError).toBe(
+        false,
+      );
+
+      desktop.windowId = 45;
+      yield* call("computer_state", target);
+      yield* call("computer_act", { action: "click", ...target, elementIndex: 1 });
+      expect(desktop.calls.at(-1)).toEqual(["click", expect.objectContaining({ windowId: 45 })]);
     }),
   ),
 );

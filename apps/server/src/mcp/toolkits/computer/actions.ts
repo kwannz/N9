@@ -169,8 +169,8 @@ export const planComputerAction = (
   if (input.pages !== undefined && input.pages <= 0) {
     return Result.fail("pages must be above 0. Use direction to scroll the other way.");
   }
-  if (input.clickCount !== undefined && (input.clickCount < 1 || input.clickCount > 3)) {
-    return Result.fail("clickCount must be 1, 2 or 3.");
+  if (input.clickCount !== undefined && input.clickCount < 1) {
+    return Result.fail("clickCount must be 1 or more.");
   }
 
   const plan = (

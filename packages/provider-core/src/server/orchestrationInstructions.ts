@@ -79,7 +79,7 @@ const N9_CODE_COMPUTER_TOOLS = [
 
 const computerToolInstructions = (loadTools: string) => `## N9 computer use
 
-The \`computer_*\` tools read and use desktop app windows on the machine that runs this environment, mostly in the background. Use them when a task needs an app window that no shell command, file, API or browser tool reaches, not \`osascript\` UI scripting, \`cliclick\`, \`xdotool\` or \`screencapture\`.${loadTools} Call \`computer_state\` before \`computer_act\`. \`computer_setup\` opens missing permissions and returns the guide.`;
+The \`computer_*\` tools read and use desktop app windows on the machine that runs this environment, mostly in the background. Use them when a task needs an app window that no shell command, file, API or browser tool reaches, not \`osascript\` UI scripting, \`cliclick\`, \`xdotool\` or \`screencapture\`. They work only in full access mode and outside plan mode; in any other mode use your usual tools.${loadTools} Call \`computer_state\` before \`computer_act\`. \`computer_setup\` opens missing permissions and returns the guide.`;
 
 /** For sessions holding the `computer` capability. */
 export const N9_CODE_COMPUTER_TOOL_INSTRUCTIONS = computerToolInstructions("");
