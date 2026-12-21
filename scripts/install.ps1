@@ -1,5 +1,5 @@
-# Installs the N9 CLI from N9's GitHub releases or a trusted HTTPS update feed on Windows.
-# Needs only PowerShell 5.1+; no Node, npm, or compiler.
+# Installs the N9 CLI from N9's Cloudflare R2 mirror (with GitHub Releases fallback) or an
+# explicit trusted HTTPS update feed on Windows. Needs only PowerShell 5.1+; no Node, npm, or compiler.
 #
 #   irm https://n9.codes/install.ps1 | iex
 #
@@ -9,9 +9,11 @@
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
 #   N9_HOME              N9 home directory (default: ~\.n9)
 #   N9_INSTALL_BIN_DIR   where n9.cmd goes (default: ~\.local\bin)
-#   N9_RELEASE_BASE_URL  trusted update feed: N9's GitHub releases, or a Generic Feed with
-#                        v<version>/ folders (default: https://github.com/kwannz/N9/releases;
-#                        loopback allowed for local tests)
+#   N9_RELEASE_BASE_URL  explicit trusted update feed (disables automatic R2->GitHub fallback):
+#                        N9's GitHub releases, download.berserkapi.com, or a Generic Feed with
+#                        v<version>/ folders (default for stable: https://download.berserkapi.com
+#                        with fallback to https://github.com/kwannz/N9/releases; loopback allowed
+#                        for local tests)
 #
 # The archive is unpacked into $N9_HOME\runtime\versions\<version>, the
 # same layout `n9 service install` uses, so the service reuses this download.
@@ -25,8 +27,10 @@ foreach ($suffix in "CHANNEL", "VERSION", "HOME", "INSTALL_BIN_DIR", "RELEASE_BA
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repo = "kwannz/N9"
+$mirrorFeed = "https://download.berserkapi.com"
 $githubFeed = "https://github.com/$repo/releases"
-$baseUrl = if ($env:N9CODE_RELEASE_BASE_URL) { $env:N9CODE_RELEASE_BASE_URL.TrimEnd("/") } else { $githubFeed }
+$explicitBaseUrl = [bool]$env:N9CODE_RELEASE_BASE_URL
+$baseUrl = if ($explicitBaseUrl) { $env:N9CODE_RELEASE_BASE_URL.TrimEnd("/") } else { $githubFeed }
 # A GitHub feed keeps each release's files on its tag; a Generic Feed has v<version>/ folders.
 $githubLayout = $baseUrl -ceq $githubFeed
 $latestUrl = if ($githubLayout) { "$baseUrl/latest/download" } else { $baseUrl }
@@ -180,13 +184,23 @@ if (-not $version) {
     default { Fail "N9CODE_CHANNEL must be stable, nightly, or preview" }
   }
   if ($channel -eq "stable") {
-    # Unified Generic Feed manifest is authoritative; legacy release metadata on
-    # the same trusted origin remains only as a compatibility fallback.
     $tag = $null
-    try {
-      $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$latestUrl/latest-release.json" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
-      if ($manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
-    } catch {}
+    if (-not $explicitBaseUrl) {
+      # Default stable installs try the R2 mirror first and fall back to GitHub Releases on failure.
+      try {
+        $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$mirrorFeed/latest-release.json" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
+        if ($manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
+      } catch {}
+      if (-not $tag) { Step "Mirror unavailable; falling back to GitHub Releases..." }
+    }
+    if (-not $tag) {
+      # Unified Generic Feed manifest is authoritative; legacy release metadata on
+      # the same trusted origin remains only as a compatibility fallback.
+      try {
+        $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$latestUrl/latest-release.json" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
+        if ($manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
+      } catch {}
+    }
     if (-not $tag) {
       $release = Invoke-Retrying { Invoke-RestMethod -Uri $latestReleaseUrl -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
       $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
@@ -222,28 +236,61 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
   $staging = Join-Path $versionsDir (".staging-" + [System.IO.Path]::GetRandomFileName())
   New-Item -ItemType Directory -Path $staging | Out-Null
   try {
+    function Install-ArchiveFromFeed([string] $candidateUrl) {
+      $checksumsPath = Join-Path $staging "SHA256SUMS"
+      $archivePath = Join-Path $staging $archive
+      Remove-Item $checksumsPath, $archivePath -Force -ErrorAction SilentlyContinue
+      try {
+        Fetch "$candidateUrl/SHA256SUMS" $checksumsPath
+      } catch {
+        $status = $_.Exception.Response.StatusCode.value__
+        if ($status -eq 404) {
+          return @{
+            Ok = $false
+            Error = "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g n9@$version'"
+            Exception = $null
+          }
+        }
+        return @{ Ok = $false; Error = $null; Exception = $_.Exception }
+      }
+      $expectedLine = (Get-Content $checksumsPath | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
+      if (-not $expectedLine) {
+        return @{ Ok = $false; Error = "$archive is not listed in SHA256SUMS"; Exception = $null }
+      }
+      try {
+        Fetch "$candidateUrl/$archive" $archivePath -progress
+      } catch {
+        return @{ Ok = $false; Error = $null; Exception = $_.Exception }
+      }
+      Step "Verifying the download..."
+      $expected = ($expectedLine -split "\s+")[0].ToLowerInvariant()
+      $actual = (Get-FileHash -Algorithm SHA256 $archivePath).Hash.ToLowerInvariant()
+      if ($actual -ne $expected) {
+        return @{ Ok = $false; Error = "checksum mismatch for $archive"; Exception = $null }
+      }
+      return @{ Ok = $true; Error = $null; Exception = $null }
+    }
+
     if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
     [Console]::Error.WriteLine("  ${muted}Installing$reset N9 $bold$version$reset`n")
     Step "Downloading..."
     $versionUrl = if ($githubLayout) { "$baseUrl/download/v$version" } else { "$baseUrl/v$version" }
-    try {
-      Fetch "$versionUrl/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
-    } catch {
-      $status = $_.Exception.Response.StatusCode.value__
-      if ($status -eq 404) {
-        Fail "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g n9@$version'"
+    $isStrictStable = $version -match '^\d+\.\d+\.\d+$'
+    $downloadResult = if (-not $explicitBaseUrl -and $isStrictStable) {
+      $mirrorResult = Install-ArchiveFromFeed "$mirrorFeed/v$version"
+      if ($mirrorResult.Ok) {
+        $mirrorResult
+      } else {
+        Step "Mirror unavailable; falling back to GitHub Releases..."
+        Install-ArchiveFromFeed $versionUrl
       }
-      throw
+    } else {
+      Install-ArchiveFromFeed $versionUrl
     }
-    Fetch "$versionUrl/$archive" (Join-Path $staging $archive) -progress
-
-    Step "Verifying the download..."
-
-    $expected = (Get-Content (Join-Path $staging "SHA256SUMS") | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
-    if (-not $expected) { Fail "$archive is not listed in SHA256SUMS" }
-    $expected = ($expected -split "\s+")[0].ToLowerInvariant()
-    $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
-    if ($actual -ne $expected) { Fail "checksum mismatch for $archive" }
+    if (-not $downloadResult.Ok) {
+      if ($downloadResult.Error) { Fail $downloadResult.Error }
+      throw $downloadResult.Exception
+    }
 
     Step "Extracting N9..."
     # The archive module reads the global preference, not the caller's local scope.

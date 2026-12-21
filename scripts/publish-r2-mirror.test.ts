@@ -573,6 +573,10 @@ describe("renderVersionDownloadPageHtml", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain('href="N9-x86_64.AppImage"');
     expect(html).toContain('href="SHA256SUMS"');
+    expect(html).toContain(
+      "https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh | sh",
+    );
+    expect(html).toContain("N9CODE_RELEASE_BASE_URL");
     expect(html).toContain("N9_RELEASE_BASE_URL=https://download.berserkapi.com");
   });
 });

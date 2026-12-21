@@ -12,6 +12,8 @@
     " está disponible. Puede incluir una corrección."
   ],
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
+  "6c20f0e321c37953": ["Descargando ", ["version"], "."],
+  "c94fd55a1205c79a": ["Descargando ", ["version"], " (", ["percent"], " %)."],
   "bf2b26aeee1552f1": [
     "La versión ",
     ["version"],
@@ -111,24 +113,31 @@
   "8cfcc2b2943aae3e": "Elige una llave de acceso",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estable",
-  "401d077e95c45668": "¡Estás al día!",
-  "545392b19883825c": ["N9 ", ["version"], " es actualmente la versión más reciente disponible."],
-  "bc180ba81f137d59": "Actualización disponible",
-  "4e8c836150e2c40d": "Hay una nueva versión de N9 disponible.",
-  "70744971c2e2d839": ["N9 ", ["version"], " está disponible."],
-  "0303e4750daf2e2a": ["Estás usando N9 ", ["version"], "."],
-  "716c7a6c7bba40ad": "Descargar",
-  "e821adbeb7085e2f": "Más tarde",
   "6b1b0f96f8c91702": "Descargando actualización",
   "66cd3f17147e7954": "Ya se está descargando una nueva versión de N9.",
   "6f72ffd22c73514a": ["N9 ", ["version"], " ya se está descargando."],
+  "ff98238d55935e08": "Error al buscar actualizaciones",
+  "fd5639b545281ae6": "No se pudo buscar actualizaciones.",
+  "1f5f812f6dfbddce": "Se produjo un error desconocido. Vuelve a intentarlo más tarde.",
+  "401d077e95c45668": "¡Estás al día!",
+  "545392b19883825c": ["N9 ", ["version"], " es actualmente la versión más reciente disponible."],
+  "991b3d51f48d1cc3": [
+    "Estás usando N9 ",
+    ["version"],
+    ". Esta copia de N9 no puede reemplazarse automáticamente, así que abre la página de descarga para instalar la nueva compilación manualmente."
+  ],
+  "0303e4750daf2e2a": ["Estás usando N9 ", ["version"], "."],
+  "bc180ba81f137d59": "Actualización disponible",
+  "4e8c836150e2c40d": "Hay una nueva versión de N9 disponible.",
+  "70744971c2e2d839": ["N9 ", ["version"], " está disponible."],
+  "b674dfdf26f87242": "Abrir página de descarga",
+  "716c7a6c7bba40ad": "Descargar",
+  "e821adbeb7085e2f": "Más tarde",
+  "801ead4e4447fd3a": "N9 se reiniciará para instalarla. Se interrumpirán las tareas en curso.",
   "e53efea34895f488": "Actualización lista",
   "0b41617039602e5c": "Una nueva versión de N9 está lista para instalarse.",
   "f390713a39fdfe8b": ["N9 ", ["version"], " está listo para instalarse."],
-  "801ead4e4447fd3a": "N9 se reiniciará para instalarla. Se interrumpirán las tareas en curso.",
   "2a756fa33474e953": "Reiniciar",
-  "ff98238d55935e08": "Error al buscar actualizaciones",
-  "fd5639b545281ae6": "No se pudo buscar actualizaciones.",
   "e370358afa225f8f": [
     "Esta compilación ",
     ["build"],
@@ -140,7 +149,6 @@
     ["saved"],
     "."
   ],
-  "1f5f812f6dfbddce": "Se produjo un error desconocido. Vuelve a intentarlo más tarde.",
   "21f3082feec7a4a3": "Actualizaciones no disponibles",
   "f50c240922fc42a6": "Las actualizaciones automáticas no están disponibles ahora mismo.",
   "461d2709ee66419a": ["Acerca de ", ["appName"]],
@@ -207,7 +215,5 @@
   "699e785bd8e7ccee": "Copiar dirección de correo",
   "7b82ecc522028dbb": "Copiar imagen",
   "a99041bf11de0677": "Configuración de escritorio",
-  "4188ef53a7b02ef1": "Imágenes",
-  "6c20f0e321c37953": ["Descargando ", ["version"], "."],
-  "c94fd55a1205c79a": ["Descargando ", ["version"], " (", ["percent"], " %)."]
+  "4188ef53a7b02ef1": "Imágenes"
 }

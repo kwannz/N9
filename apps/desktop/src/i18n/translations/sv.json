@@ -12,6 +12,8 @@
     " är tillgänglig. Den kan innehålla en korrigering."
   ],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
+  "6c20f0e321c37953": ["Laddar ner ", ["version"], "."],
+  "c94fd55a1205c79a": ["Laddar ner ", ["version"], " (", ["percent"], " %)."],
   "bf2b26aeee1552f1": [
     "Version ",
     ["version"],
@@ -111,24 +113,31 @@
   "8cfcc2b2943aae3e": "Välj en lösenordsnyckel",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabil",
-  "401d077e95c45668": "Du har den senaste versionen!",
-  "545392b19883825c": ["N9 ", ["version"], " är just nu den senaste tillgängliga versionen."],
-  "bc180ba81f137d59": "Uppdatering tillgänglig",
-  "4e8c836150e2c40d": "En ny version av N9 finns tillgänglig.",
-  "70744971c2e2d839": ["N9 ", ["version"], " är tillgänglig."],
-  "0303e4750daf2e2a": ["Du kör N9 ", ["version"], "."],
-  "716c7a6c7bba40ad": "Ladda ned",
-  "e821adbeb7085e2f": "Senare",
   "6b1b0f96f8c91702": "Uppdateringen laddas ner",
   "66cd3f17147e7954": "En ny version av N9 laddas redan ned.",
   "6f72ffd22c73514a": ["N9 ", ["version"], " laddas redan ned."],
+  "ff98238d55935e08": "Sökningen efter uppdateringar misslyckades",
+  "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
+  "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
+  "401d077e95c45668": "Du har den senaste versionen!",
+  "545392b19883825c": ["N9 ", ["version"], " är just nu den senaste tillgängliga versionen."],
+  "991b3d51f48d1cc3": [
+    "Du kör N9 ",
+    ["version"],
+    ". Den här kopian av N9 kan inte ersätta sig själv automatiskt, så öppna nedladdningssidan för att installera den nya versionen manuellt."
+  ],
+  "0303e4750daf2e2a": ["Du kör N9 ", ["version"], "."],
+  "bc180ba81f137d59": "Uppdatering tillgänglig",
+  "4e8c836150e2c40d": "En ny version av N9 finns tillgänglig.",
+  "70744971c2e2d839": ["N9 ", ["version"], " är tillgänglig."],
+  "b674dfdf26f87242": "Öppna nedladdningssidan",
+  "716c7a6c7bba40ad": "Ladda ned",
+  "e821adbeb7085e2f": "Senare",
+  "801ead4e4447fd3a": "N9 startar om för att installera den. Pågående uppgifter avbryts.",
   "e53efea34895f488": "Uppdatering klar",
   "0b41617039602e5c": "En ny version av N9 är redo att installeras.",
   "f390713a39fdfe8b": ["N9 ", ["version"], " är redo att installeras."],
-  "801ead4e4447fd3a": "N9 startar om för att installera den. Pågående uppgifter avbryts.",
   "2a756fa33474e953": "Starta om",
-  "ff98238d55935e08": "Sökningen efter uppdateringar misslyckades",
-  "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
   "e370358afa225f8f": [
     "Den här ",
     ["build"],
@@ -140,7 +149,6 @@
     ["saved"],
     " igen."
   ],
-  "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "f50c240922fc42a6": "Automatiska uppdateringar är inte tillgängliga just nu.",
   "461d2709ee66419a": ["Om ", ["appName"]],
@@ -207,7 +215,5 @@
   "699e785bd8e7ccee": "Kopiera e-postadress",
   "7b82ecc522028dbb": "Kopiera bild",
   "a99041bf11de0677": "Skrivbordskonfiguration",
-  "4188ef53a7b02ef1": "Bilder",
-  "6c20f0e321c37953": ["Laddar ner ", ["version"], "."],
-  "c94fd55a1205c79a": ["Laddar ner ", ["version"], " (", ["percent"], " %)."]
+  "4188ef53a7b02ef1": "Bilder"
 }

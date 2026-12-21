@@ -123,7 +123,12 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
   } else if (updateState.status === "available") {
     const checkFailure =
       updateState.errorContext === "check" ? updateState.message?.trim() : undefined;
-    const versionDetail = m(msg`You're running N9 ${{ version: updateState.currentVersion }}.`);
+    const isManual = updateState.manualInstall === true;
+    const baseDetail = isManual
+      ? m(
+          msg`You're running N9 ${{ version: updateState.currentVersion }}. This copy of N9 can't replace itself automatically, so open the download page to install the new build manually.`,
+        )
+      : m(msg`You're running N9 ${{ version: updateState.currentVersion }}.`);
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update available")),
@@ -131,8 +136,13 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
         updateState.availableVersion === null
           ? m(msg("A new version of N9 is available."))
           : m(msg`N9 ${{ version: updateState.availableVersion }} is available.`),
-      detail: checkFailure ? `${versionDetail}\n\n${checkFailure}` : versionDetail,
-      buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
+      detail: checkFailure ? `${baseDetail}\n\n${checkFailure}` : baseDetail,
+      buttons: [
+        isManual
+          ? m(msg("Open Download Page"))
+          : m(msg({ context: "button, downloads an app update" })`Download`),
+        m(msg("Later")),
+      ],
       defaultId: 0,
       cancelId: 1,
     });

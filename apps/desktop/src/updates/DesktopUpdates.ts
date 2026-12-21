@@ -1,6 +1,6 @@
-// 职责：桌面端更新状态机与 electron-updater 驱动，解析受信 Generic Feed 的 app-update.yml 与策略覆盖。
+// 职责：桌面端更新状态机与 electron-updater 驱动，解析受信 Generic Feed，并为默认稳定版提供 R2 镜像优先与 GitHub 回退。
 // 边界：只通过 Electron updater 与本地文件系统交互；不直接实现网络下载或改写协议契约。
-// 不变量：仅接受 provider=generic 且 HTTPS/loopback 合法的 Feed；信任校验失败时禁用更新而非回退明文。
+// 不变量：仅接受 provider=generic 且 HTTPS/loopback 合法的 Feed；自定义或 nightly 源保持单源不回退，信任校验失败时禁用更新。
 import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
@@ -52,6 +52,7 @@ import {
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
 import {
+  DEFAULT_MIRROR_RELEASE_FEED_URL,
   DEFAULT_RELEASE_FEED_URL,
   desktopUpdateChannelOf,
   desktopUpdaterFeedUrl,
@@ -453,6 +454,20 @@ const trackLabel = (channel: DesktopUpdateChannel) =>
 const trackMismatchMessage = (build: DesktopUpdateChannel, saved: DesktopUpdateChannel) =>
   `This ${trackLabel(build)} build can't update from the ${trackLabel(saved)} track on its own. Switch the update track back to ${trackLabel(build)}, or use Review beside Update track to retry the switch to ${trackLabel(saved)}.`;
 
+const DEFAULT_MIRROR_UPDATER_FEED_URL = desktopUpdaterFeedUrl(DEFAULT_MIRROR_RELEASE_FEED_URL);
+const DEFAULT_GITHUB_UPDATER_FEED_URL = desktopUpdaterFeedUrl(DEFAULT_RELEASE_FEED_URL);
+
+export function isBuiltInDefaultFeedUrl(raw: string | undefined): boolean {
+  if (raw === undefined) return false;
+  const normalized = resolveConfiguredReleaseFeedUrl(raw);
+  if (normalized === undefined) return false;
+  const key = normalized.toLowerCase();
+  return (
+    key === DEFAULT_MIRROR_RELEASE_FEED_URL.toLowerCase() ||
+    key === DEFAULT_RELEASE_FEED_URL.toLowerCase()
+  );
+}
+
 function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean {
   return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
 }
@@ -476,6 +491,8 @@ export const make = Effect.gen(function* () {
   const mockUpdates = config.mockUpdates && policy.message === null;
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
+  const usesBuiltInDefaultFeedRef = yield* Ref.make(false);
+  const activeDefaultFeedRef = yield* Ref.make<"mirror" | "github">("mirror");
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -655,10 +672,47 @@ export const make = Effect.gen(function* () {
     return admission;
   });
 
+  const setDefaultUpdaterFeed = (feedKind: "mirror" | "github") =>
+    Ref.set(activeDefaultFeedRef, feedKind).pipe(
+      Effect.andThen(
+        electronUpdater.setFeedURL({
+          provider: "generic",
+          url:
+            feedKind === "mirror"
+              ? DEFAULT_MIRROR_UPDATER_FEED_URL
+              : DEFAULT_GITHUB_UPDATER_FEED_URL,
+        } as ElectronUpdater.ElectronUpdaterFeedUrl),
+      ),
+    );
+
+  const canFallbackToGithub = (channel: DesktopUpdateChannel) =>
+    Effect.all([Ref.get(usesBuiltInDefaultFeedRef), Ref.get(activeDefaultFeedRef)]).pipe(
+      Effect.map(
+        ([usesBuiltInDefaultFeed, activeDefaultFeed]) =>
+          usesBuiltInDefaultFeed && channel === "latest" && activeDefaultFeed === "mirror",
+      ),
+    );
+
+  const switchDefaultFeedToGithub = Effect.fn("desktop.updates.switchDefaultFeedToGithub")(
+    function* (reason: "check" | "download", cause: string) {
+      yield* setDefaultUpdaterFeed("github");
+      yield* logUpdaterWarning(
+        `mirror feed failed during ${reason}; falling back to GitHub releases`,
+        {
+          cause,
+          fallbackFeedUrl: DEFAULT_GITHUB_UPDATER_FEED_URL,
+        },
+      );
+    },
+  );
+
   const applyAutoUpdaterChannel = Effect.fn("desktop.updates.applyAutoUpdaterChannel")(function* (
     channel: DesktopUpdateChannel,
   ) {
     yield* Effect.annotateCurrentSpan({ channel });
+    if (yield* Ref.get(usesBuiltInDefaultFeedRef)) {
+      yield* setDefaultUpdaterFeed(channel === "latest" ? "mirror" : "github");
+    }
     const allowsPrerelease = channel === "nightly";
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
@@ -674,13 +728,33 @@ export const make = Effect.gen(function* () {
   });
 
   // The flag is shared updater state, so callers flip it only while holding a reservation.
-  const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
+  const runSingleUpdaterCheck = Effect.fn("desktop.updates.runSingleUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater.checkForUpdates.pipe(
       Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
+    );
+  });
+
+  const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
+    allowDowngrade: boolean,
+  ) {
+    const channel = (yield* Ref.get(updateStateRef)).channel;
+    return yield* runSingleUpdaterCheck(allowDowngrade).pipe(
+      Effect.catchTags({
+        ElectronUpdaterCheckForUpdatesError: (error) =>
+          canFallbackToGithub(channel).pipe(
+            Effect.flatMap((shouldFallback) =>
+              shouldFallback
+                ? switchDefaultFeedToGithub("check", describeUpdateErrorCause(error.cause)).pipe(
+                    Effect.andThen(runSingleUpdaterCheck(allowDowngrade)),
+                  )
+                : Effect.fail(error),
+            ),
+          ),
+      }),
     );
   });
 
@@ -839,7 +913,57 @@ export const make = Effect.gen(function* () {
         environment.platform === "darwin" && state.automaticUpdates === true,
       );
       yield* logUpdaterInfo("downloading update");
-      yield* electronUpdater.downloadUpdate;
+      yield* electronUpdater.downloadUpdate.pipe(
+        Effect.catchTags({
+          ElectronUpdaterDownloadUpdateError: (error) =>
+            canFallbackToGithub(state.channel).pipe(
+              Effect.flatMap((shouldFallback) => {
+                if (!shouldFallback) return Effect.fail(error);
+                return Effect.gen(function* () {
+                  // electron-updater pins downloadUpdate to the provider from the last checkForUpdates call.
+                  yield* switchDefaultFeedToGithub(
+                    "download",
+                    describeUpdateErrorCause(error.cause),
+                  );
+                  yield* runSingleUpdaterCheck(
+                    offered.channel !== desktopUpdateChannelOf(environment.appVersion),
+                  ).pipe(
+                    Effect.mapError(
+                      (checkError) =>
+                        new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                          channel: error.channel,
+                          cause: checkError.cause,
+                        }),
+                    ),
+                  );
+                  const refreshedState = yield* Ref.get(updateStateRef);
+                  if (refreshedState.status === "up-to-date" || refreshedState.status === "error") {
+                    return yield* new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                      channel: error.channel,
+                      cause: new Error("The GitHub fallback feed did not offer the update."),
+                    });
+                  }
+                  if (
+                    minimumVersion !== undefined &&
+                    (refreshedState.availableVersion === null ||
+                      compareSemverVersions(refreshedState.availableVersion, minimumVersion) < 0)
+                  ) {
+                    return yield* new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                      channel: error.channel,
+                      cause: new Error(
+                        `The GitHub fallback feed no longer offers ${minimumVersion}.`,
+                      ),
+                    });
+                  }
+                  if (refreshedState.status === "available") {
+                    yield* setState(reduceDesktopUpdateStateOnDownloadStart(refreshedState));
+                  }
+                  yield* electronUpdater.downloadUpdate;
+                });
+              }),
+            ),
+        }),
+      );
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
@@ -887,11 +1011,19 @@ export const make = Effect.gen(function* () {
   const openManualDownloadPage = Effect.fn("desktop.updates.openManualDownloadPage")(function* (
     version: string,
   ) {
-    const packagedFeed = Option.map(yield* Ref.get(appUpdateYmlConfigRef), ({ url }) => url);
-    const page = releaseDownloadPageUrl(
-      version,
-      policy.feedUrl ?? Option.getOrElse(packagedFeed, () => DEFAULT_RELEASE_FEED_URL),
+    const packagedUrl = Option.getOrUndefined(
+      Option.map(yield* Ref.get(appUpdateYmlConfigRef), ({ url }) => url),
     );
+    const isStableVersion = desktopUpdateChannelOf(version) === "latest";
+    const isDefaultFeed = packagedUrl === undefined || isBuiltInDefaultFeedUrl(packagedUrl);
+    const downloadFeedUrl =
+      policy.feedUrl ??
+      (isDefaultFeed
+        ? isStableVersion
+          ? DEFAULT_MIRROR_RELEASE_FEED_URL
+          : DEFAULT_RELEASE_FEED_URL
+        : packagedUrl);
+    const page = releaseDownloadPageUrl(version, downloadFeedUrl);
     if (!(yield* electronShell.openExternal(page))) {
       yield* failDownload(`Could not open the download page ${page}`);
       return;
@@ -1634,6 +1766,13 @@ export const make = Effect.gen(function* () {
           url: desktopUpdaterFeedUrl(policy.feedUrl),
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
       }
+      const usesBuiltInDefaultFeed =
+        !mockUpdates &&
+        policy.feedUrl === undefined &&
+        isBuiltInDefaultFeedUrl(
+          Option.getOrUndefined(Option.map(appUpdateYmlConfig, ({ url }) => url)),
+        );
+      yield* Ref.set(usesBuiltInDefaultFeedRef, usesBuiltInDefaultFeed);
 
       const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;

@@ -3,9 +3,11 @@ import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@n
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -816,7 +818,7 @@ describe("automatic desktop updates", () => {
         const result = yield* updates.download;
         assert.isTrue(result.accepted);
         assert.isFalse(result.completed);
-        assert.deepEqual(harness.openedUrls, ["https://github.com/kwannz/N9/releases/tag/v1.2.4"]);
+        assert.deepEqual(harness.openedUrls, ["https://download.berserkapi.com/v1.2.4/"]);
         assert.equal(harness.downloadCount(), 0);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -1369,4 +1371,340 @@ describe("DesktopUpdates under a managed policy", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+});
+
+describe("DesktopUpdates R2 mirror-first and GitHub fallback", () => {
+  const makeFeedLayer = (
+    harness: ReturnType<typeof makeHarness>,
+    appUpdateYml: string | undefined,
+    policy?: DesktopUpdatePolicy.UpdatePolicy,
+  ) => {
+    const fileSystem = FileSystem.layerNoop({
+      readFileString: (path) =>
+        path === "/missing/resources/app-update.yml" && appUpdateYml !== undefined
+          ? Effect.succeed(appUpdateYml)
+          : Effect.fail(
+              PlatformError.systemError({
+                module: "FileSystem",
+                method: "readFileString",
+                _tag: "NotFound",
+                pathOrDescriptor: path,
+              }),
+            ),
+      exists: () => Effect.succeed(true),
+      makeDirectory: () => Effect.void,
+      writeFileString: () => Effect.void,
+      rename: () => Effect.void,
+      remove: () => Effect.void,
+    });
+    return Layer.fresh(DesktopUpdates.layer).pipe(
+      Layer.provide(fileSystem),
+      Layer.provide(DesktopUpdatePolicy.layerTest(policy)),
+      Layer.provide(harness.layer),
+    );
+  };
+
+  it("property: isBuiltInDefaultFeedUrl matches only canonical mirror and GitHub default feeds", () => {
+    const builtInArb = fc.constantFrom(
+      "https://download.berserkapi.com",
+      "https://download.berserkapi.com/",
+      "https://github.com/kwannz/N9/releases",
+      "https://github.com/kwannz/N9/releases/",
+      "https://github.com/kwannz/N9/releases/latest/download",
+      "https://github.com/kwannz/N9/releases/latest/download/",
+    );
+    const nonDefaultArb = fc.constantFrom(
+      "https://releases.n9.codes",
+      "https://n9.codes/n9",
+      "https://updates.example.com",
+      "https://github.com/other/fork/releases",
+      "https://download.berserkapi.com/subpath",
+      "https://download.berserkapi.com.evil.example",
+      "http://download.berserkapi.com",
+      "https://download.berserkapi.com?override=1",
+      "",
+      undefined,
+    );
+
+    fc.assert(
+      fc.property(builtInArb, nonDefaultArb, (builtIn, nonDefault) => {
+        assert.isTrue(DesktopUpdates.isBuiltInDefaultFeedUrl(builtIn), builtIn);
+        assert.isFalse(DesktopUpdates.isBuiltInDefaultFeedUrl(nonDefault), String(nonDefault));
+      }),
+      { numRuns: 50 },
+    );
+  });
+
+  it.effect(
+    "switches from R2 mirror to GitHub on check failure and surfaces double ERR_UPDATER_INVALID_UPDATE_INFO",
+    () =>
+      Effect.gen(function* () {
+        let attempts = 0;
+        const harness: ReturnType<typeof makeHarness> = makeHarness({
+          env: { N9CODE_DESKTOP_MOCK_UPDATES: "false" },
+          checkForUpdates: Effect.suspend(() => {
+            attempts += 1;
+            return attempts === 1
+              ? Effect.fail(
+                  new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                    channel: "latest",
+                    cause: new Error("R2 edge 502"),
+                  }),
+                )
+              : Effect.sync(() => harness.emit("update-available", { version: "1.2.4" }));
+          }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            const result = yield* updates.check("menu");
+            assert.isTrue(result.checked, JSON.stringify(result.state));
+            assert.equal(result.state.status, "available");
+            assert.equal(result.state.availableVersion, "1.2.4");
+            assert.deepEqual(harness.feedUrls(), [
+              { provider: "generic", url: "https://download.berserkapi.com" },
+              {
+                provider: "generic",
+                url: "https://github.com/kwannz/N9/releases/latest/download",
+              },
+            ]);
+          }),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              TestClock.layer(),
+              makeFeedLayer(
+                harness,
+                "provider: generic\nurl: https://github.com/kwannz/N9/releases/latest/download\n",
+              ),
+            ),
+          ),
+        );
+
+        const yamlHarness = makeHarness({
+          env: { N9CODE_DESKTOP_MOCK_UPDATES: "false" },
+          checkForUpdates: Effect.fail(
+            new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+              channel: "latest",
+              cause: Object.assign(new Error("Cannot parse update info from latest.yml"), {
+                code: "ERR_UPDATER_INVALID_UPDATE_INFO",
+              }),
+            }),
+          ),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            const failed = yield* updates.check("menu");
+            assert.isTrue(failed.checked);
+            assert.equal(failed.state.status, "error");
+            assert.equal(failed.state.errorContext, "check");
+            assert.include(failed.state.message ?? "", "[ERR_UPDATER_INVALID_UPDATE_INFO]");
+            assert.equal(yamlHarness.checkCount(), 2);
+          }),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              TestClock.layer(),
+              makeFeedLayer(
+                yamlHarness,
+                "provider: generic\nurl: https://download.berserkapi.com\n",
+              ),
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "switches from R2 mirror to GitHub and re-checks before retrying downloadUpdate failure",
+    () =>
+      Effect.gen(function* () {
+        let downloadAttempts = 0;
+        const harness: ReturnType<typeof makeHarness> = makeHarness({
+          env: { N9CODE_DESKTOP_MOCK_UPDATES: "false" },
+          automaticUpdates: false,
+          checkForUpdates: Effect.sync(() =>
+            harness.emit("update-available", { version: "1.2.4" }),
+          ),
+          downloadUpdate: Effect.suspend(() => {
+            downloadAttempts += 1;
+            return downloadAttempts === 1
+              ? Effect.fail(
+                  new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                    channel: "latest",
+                    cause: new Error("R2 download reset"),
+                  }),
+                )
+              : Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" }));
+          }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            yield* updates.check("menu");
+            assert.equal(harness.checkCount(), 1);
+            const result = yield* updates.download;
+            assert.isTrue(result.accepted);
+            assert.isTrue(result.completed);
+            assert.equal(result.state.status, "downloaded");
+            // 1 initial check + 1 refresh check in downloadAvailableUpdate + 1 GitHub re-check after fallback.
+            assert.equal(harness.checkCount(), 3);
+            assert.equal(harness.downloadCount(), 2);
+            assert.deepEqual(harness.feedUrls(), [
+              { provider: "generic", url: "https://download.berserkapi.com" },
+              {
+                provider: "generic",
+                url: "https://github.com/kwannz/N9/releases/latest/download",
+              },
+            ]);
+          }),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              TestClock.layer(),
+              makeFeedLayer(harness, "provider: generic\nurl: https://download.berserkapi.com\n"),
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.effect("keeps custom and nightly feeds single-source and routes manual download pages", () =>
+    Effect.gen(function* () {
+      const scenarios = [
+        {
+          label: "custom feed",
+          appUpdateYml: "provider: generic\nurl: https://updates.example.com\n",
+          savedChannel: "latest" as const,
+          version: "1.2.4",
+          expectedFeedUrls: [] as readonly ElectronUpdater.ElectronUpdaterFeedUrl[],
+          expectedChecks: 1,
+          expectedPage: "https://updates.example.com/v1.2.4/",
+        },
+        {
+          label: "default nightly feed",
+          appUpdateYml: "provider: generic\nurl: https://download.berserkapi.com\n",
+          savedChannel: "nightly" as const,
+          version: "1.2.4-nightly.20261028.1",
+          expectedFeedUrls: [
+            {
+              provider: "generic",
+              url: "https://github.com/kwannz/N9/releases/latest/download",
+            },
+          ] as readonly ElectronUpdater.ElectronUpdaterFeedUrl[],
+          expectedChecks: 1,
+          expectedPage: "https://github.com/kwannz/N9/releases/tag/v1.2.4-nightly.20261028.1",
+        },
+        {
+          label: "default stable feed",
+          appUpdateYml: "provider: generic\nurl: https://github.com/kwannz/N9/releases\n",
+          savedChannel: "latest" as const,
+          version: "1.2.4",
+          expectedFeedUrls: [
+            { provider: "generic", url: "https://download.berserkapi.com" },
+            {
+              provider: "generic",
+              url: "https://github.com/kwannz/N9/releases/latest/download",
+            },
+          ] as readonly ElectronUpdater.ElectronUpdaterFeedUrl[],
+          expectedChecks: 2,
+          expectedPage: "https://download.berserkapi.com/v1.2.4/",
+        },
+      ] as const;
+
+      for (const scenario of scenarios) {
+        const harness = makeHarness({
+          env: { N9CODE_DESKTOP_MOCK_UPDATES: "false" },
+          savedChannel: scenario.savedChannel,
+          appVersion: scenario.savedChannel === "nightly" ? "1.2.3-nightly.20261020.1" : "1.2.3",
+          cannotReplaceApp: true,
+          checkForUpdates: Effect.fail(
+            new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+              channel: scenario.savedChannel,
+              cause: new Error("upstream failed"),
+            }),
+          ),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            yield* updates.check("menu");
+            assert.deepEqual(harness.feedUrls(), [...scenario.expectedFeedUrls], scenario.label);
+            assert.equal(harness.checkCount(), scenario.expectedChecks, scenario.label);
+            harness.emit("update-available", { version: scenario.version });
+            yield* flushCallbacks;
+            yield* updates.download;
+            assert.deepEqual(harness.openedUrls, [scenario.expectedPage], scenario.label);
+          }),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(TestClock.layer(), makeFeedLayer(harness, scenario.appUpdateYml)),
+          ),
+        );
+      }
+    }),
+  );
+
+  it.effect("property: mirror fallback occurs iff default feed + latest channel", () =>
+    Effect.forEach(
+      fc.sample(
+        fc.record({
+          feedKind: fc.constantFrom("mirror" as const, "github" as const, "custom" as const),
+          channel: fc.constantFrom("latest" as const, "nightly" as const),
+          mirrorFails: fc.boolean(),
+        }),
+        { numRuns: 24 },
+      ),
+      ({ feedKind, channel, mirrorFails }) => {
+        const appUpdateYml =
+          feedKind === "mirror"
+            ? "provider: generic\nurl: https://download.berserkapi.com\n"
+            : feedKind === "github"
+              ? "provider: generic\nurl: https://github.com/kwannz/N9/releases/latest/download\n"
+              : "provider: generic\nurl: https://releases.n9.codes\n";
+        let calls = 0;
+        const harness = makeHarness({
+          env: { N9CODE_DESKTOP_MOCK_UPDATES: "false" },
+          savedChannel: channel,
+          appVersion: channel === "nightly" ? "1.2.3-nightly.20261020.1" : "1.2.3",
+          checkForUpdates: Effect.suspend(() => {
+            calls += 1;
+            return mirrorFails && calls === 1
+              ? Effect.fail(
+                  new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                    channel,
+                    cause: new Error("primary failed"),
+                  }),
+                )
+              : Effect.void;
+          }),
+        });
+        const shouldFallback = feedKind !== "custom" && channel === "latest" && mirrorFails;
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            yield* updates.check("menu");
+            assert.equal(
+              harness.checkCount(),
+              shouldFallback ? 2 : 1,
+              JSON.stringify({ feedKind, channel, mirrorFails }),
+            );
+            assert.equal(
+              harness.feedUrls().length,
+              feedKind === "custom" ? 0 : shouldFallback ? 2 : 1,
+              JSON.stringify({ feedKind, channel, mirrorFails }),
+            );
+          }),
+        ).pipe(
+          Effect.provide(Layer.merge(TestClock.layer(), makeFeedLayer(harness, appUpdateYml))),
+        );
+      },
+    ),
+  );
 });
